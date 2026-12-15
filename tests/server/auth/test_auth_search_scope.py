@@ -2780,12 +2780,12 @@ def test_registered_model_auth_populates_request_filter(
         return_value=SimpleNamespace(comparator=comparator, resource_ids=resource_ids)
     )
     search = Mock(return_value=PagedList([], token=None))
-    hold_page_offset = Mock()
+    hold_continuation = Mock()
     monkeypatch.setattr(
         auth, "authenticate_request", Mock(return_value=SimpleNamespace(username="reader"))
     )
     monkeypatch.setattr(auth, "_get_resource_read_scope_for_user", read_scope)
-    monkeypatch.setattr(auth, "_hold_readable_page_offset", hold_page_offset)
+    monkeypatch.setattr(auth, "_hold_registry_search_continuation", hold_continuation)
     monkeypatch.setattr(
         handlers,
         "_get_model_registry_store",
@@ -2807,7 +2807,16 @@ def test_registered_model_auth_populates_request_filter(
         handlers._search_registered_models()
     assert search.call_args.kwargs["filter_string"] == expected
     read_scope.assert_called_once_with("reader", resource_type)
-    hold_page_offset.assert_called_once_with(ANY, versions=False)
+    # The continuation step is told exactly which names the store filter now admits.
+    hold_continuation.assert_called_once_with(
+        ANY,
+        versions=False,
+        store_scope=(
+            auth._ResourceReadScope({name for name in resource_ids if name}, comparator)
+            if scope_filter
+            else None
+        ),
+    )
 
 
 @pytest.mark.parametrize("comparator", ["LIKE", "ILIKE"])
@@ -2815,9 +2824,9 @@ def test_registered_model_search_leaves_prompt_tag_patterns_to_response_filter(
     monkeypatch, comparator
 ):
     read_scope = Mock()
-    hold_page_offset = Mock()
+    hold_continuation = Mock()
     monkeypatch.setattr(auth, "_get_resource_read_scope_for_user", read_scope)
-    monkeypatch.setattr(auth, "_hold_readable_page_offset", hold_page_offset)
+    monkeypatch.setattr(auth, "_hold_registry_search_continuation", hold_continuation)
     caller_filter = f"tags.`{IS_PROMPT_TAG_KEY}` {comparator} 'tr%'"
     app = Flask(__name__)
     with app.test_request_context(method="GET", query_string={"filter": caller_filter}):
@@ -2825,7 +2834,7 @@ def test_registered_model_search_leaves_prompt_tag_patterns_to_response_filter(
         assert handlers._get_request_message(SearchRegisteredModels()).filter == caller_filter
         assert getattr(g, SCOPED_REGISTERED_MODEL_FILTER, None) is None
     read_scope.assert_not_called()
-    hold_page_offset.assert_called_once_with(ANY, versions=False)
+    hold_continuation.assert_called_once_with(ANY, versions=False, store_scope=None)
 
 
 def test_registered_model_search_scopes_models_and_prompts_before_search(

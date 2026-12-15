@@ -11,6 +11,7 @@ Usage
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import hmac
 import importlib
@@ -528,6 +529,7 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
 from mlflow.utils import workspace_context
+from mlflow.utils.crypto import _encrypt_with_aes_gcm, decrypt_with_aes_gcm
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
@@ -540,7 +542,6 @@ from mlflow.utils.search_utils import (
     SearchMCPAccessEndpointUtils,
     SearchMCPServerUtils,
     SearchModelUtils,
-    SearchUtils,
 )
 from mlflow.utils.uri import _decode, get_uri_scheme, is_models_uri, validate_path_is_safe
 from mlflow.utils.validation import (
@@ -3951,60 +3952,161 @@ def _scope_experiment_search_query() -> None:
     _set_request_field(message, "filter", scoped_filter)
 
 
-def _registry_search_hides_rows(username: str, versions: bool) -> bool:
-    """Whether a registry search can match a row that ``username`` may not read."""
+@dataclass(frozen=True)
+class _SearchLandmark:
+    """A readable registry search row, ``index`` rows into the page ``store_token`` leads to."""
+
+    store_token: str
+    index: int
+    name: str
+    version: str
+
+
+@dataclass(frozen=True)
+class _SearchContinuation:
+    """
+    Where a registry search resumes for a caller the store's own pagination cannot serve.
+
+    ``offset`` is the number of readable rows the caller already has. ``landmark`` is the first
+    row of the page they are asking for and where the store last returned it, when their token
+    carried one this server can open.
+    """
+
+    offset: int
+    landmark: _SearchLandmark | None = None
+
+
+@functools.lru_cache(maxsize=8)
+def _search_continuation_key(server_secret: str | None) -> bytes:
+    # Without the server secret a key lasts for the process; other workers then resume by offset.
+    if server_secret is None:
+        return secrets.token_bytes(32)
+    return hmac.new(
+        server_secret.encode(), b"mlflow registry search continuation", "sha256"
+    ).digest()
+
+
+def _encode_search_continuation(offset: int, landmark: _SearchLandmark, username: str) -> str:
+    """
+    A page token that resumes a registry search at ``landmark``.
+
+    The offset counts readable rows, which the caller knows. The store position depends on rows
+    they cannot read, so it is encrypted, and padded so its length does not vary with it either.
+    """
+    position = json.dumps([landmark.store_token, landmark.index])
+    sealed = _encrypt_with_aes_gcm(
+        json.dumps([
+            position.ljust(-(-len(position) // 64) * 64),
+            landmark.name,
+            landmark.version,
+        ]).encode(),
+        _search_continuation_key(MLFLOW_FLASK_SERVER_SECRET_KEY.get()),
+        aad=username.encode(),
+    )
+    resume = base64.b64encode(sealed.nonce + sealed.ciphertext).decode()
+    return base64.b64encode(json.dumps({"offset": offset, "resume": resume}).encode()).decode()
+
+
+def _decode_search_continuation(page_token: str, username: str) -> _SearchContinuation:
+    if not page_token:
+        return _SearchContinuation(0)
+    try:
+        payload = json.loads(base64.b64decode(page_token))
+    except ValueError:
+        raise MlflowException.invalid_parameter_value("Invalid page token")
+    match payload:
+        case {"offset": int() as offset} if offset >= 0 and not isinstance(offset, bool):
+            pass
+        case _:
+            raise MlflowException.invalid_parameter_value("Invalid page token")
+    try:
+        opened = decrypt_with_aes_gcm(
+            base64.b64decode(payload["resume"]),
+            _search_continuation_key(MLFLOW_FLASK_SERVER_SECRET_KEY.get()),
+            aad=username.encode(),
+        )
+        position, name, version = json.loads(opened)
+        store_token, index = json.loads(position)
+    except (KeyError, TypeError, ValueError, MlflowException):
+        # No resume point this server sealed for this caller: the offset alone still resumes.
+        return _SearchContinuation(offset)
+    return _SearchContinuation(offset, _SearchLandmark(store_token, index, name, version))
+
+
+def _registry_search_hides_rows(
+    username: str, versions: bool, store_scope: _ResourceReadScope | None = None
+) -> bool:
+    """
+    Whether a registry search can return a row that ``username`` may not read.
+
+    ``store_scope`` is the name scope the request filter carries, if any. Stores do not all
+    keep to one of models or prompts for a given filter (FileStore drops its prompt exclusion
+    whenever the filter text mentions the prompt tag), so a name the scope admits counts as
+    readable only if it is readable as both.
+    """
     for resource_type, version_type in (
         (RESOURCE_TYPE_REGISTERED_MODEL, RESOURCE_TYPE_REGISTERED_MODEL_VERSION),
         (RESOURCE_TYPE_PROMPT, RESOURCE_TYPE_PROMPT_VERSION),
     ):
-        if _get_resource_read_scope(username, resource_type).comparator is not None:
-            return True
-        if versions and not _role_based_read_predicate(
+        can_read = _role_based_read_predicate(
             username,
             resource_type,
-            also_require=[Requirement(version_type, "*", ACTION_NOT_DENIED)],
-        )("*"):
+            also_require=([Requirement(version_type, "*", ACTION_NOT_DENIED)] if versions else ()),
+        )
+        if store_scope is not None and store_scope.comparator == "IN":
+            if not all(can_read(name) for name in store_scope.resource_ids):
+                return True
+            continue
+        if not can_read("*"):
+            return True
+        excluded = store_scope.resource_ids if store_scope is not None else set()
+        if not _get_resource_read_scope(username, resource_type).resource_ids <= excluded:
             return True
     return False
 
 
-def _readable_page_offset(message, versions: bool) -> int | None:
+def _registry_search_continuation(
+    message, versions: bool, store_scope: _ResourceReadScope | None = None
+) -> _SearchContinuation | None:
     """
-    The number of readable rows a registry search has already returned to the caller, or ``None``
-    when no row can be hidden from them and the store's own pagination applies.
+    The caller's place in a registry search, or ``None`` when the store returns only rows they
+    may read and its own pagination applies.
 
-    The store's token counts every matching row, so it would tell a caller about rows they cannot
-    see. Such a caller's token counts readable rows instead, and never reaches the store.
+    A store token counts every matching row, so it would tell a caller about rows they cannot
+    see. Such a caller pages by ``_SearchContinuation`` instead, and never holds a store token.
     """
-    if "_readable_page_offset" not in g:
-        offset = None
-        if _registry_search_hides_rows(authenticate_request().username, versions):
-            offset = SearchUtils.parse_start_offset_from_page_token(message.page_token)
-            if offset < 0:
-                raise MlflowException.invalid_parameter_value(
-                    f"Invalid page token, negative offset {offset}"
-                )
-        g._readable_page_offset = offset
-    return g._readable_page_offset
+    if "_registry_search_continuation" not in g:
+        username = authenticate_request().username
+        g._registry_search_continuation = (
+            _decode_search_continuation(message.page_token, username)
+            if _registry_search_hides_rows(username, versions, store_scope)
+            else None
+        )
+    return g._registry_search_continuation
 
 
-def _hold_readable_page_offset(message, versions: bool) -> None:
-    # The response filter pages over readable rows itself, so the store searches from the start.
-    if _readable_page_offset(message, versions) is not None and message.page_token:
-        _set_request_field(message, "page_token", "")
+def _hold_registry_search_continuation(
+    message, versions: bool, store_scope: _ResourceReadScope | None = None
+) -> None:
+    """Swap the caller's continuation for the store token it resumes at, if it has one."""
+    continuation = _registry_search_continuation(message, versions, store_scope)
+    if continuation is None:
+        return
+    store_token = continuation.landmark.store_token if continuation.landmark else ""
+    if message.page_token != store_token:
+        _set_request_field(message, "page_token", store_token)
 
 
 def _scope_model_version_search_query() -> None:
-    _hold_readable_page_offset(_get_request_message(SearchModelVersions()), versions=True)
+    _hold_registry_search_continuation(_get_request_message(SearchModelVersions()), versions=True)
 
 
 # Larger scopes can exceed old SQLite's 999 variables; the per-row filter handles them.
 _MAX_SCOPED_SEARCH_NAMES = 900
 
 
-def _scope_registered_model_search_query() -> None:
-    message = _get_request_message(SearchRegisteredModels(), schema={"filter": [_assert_string]})
-    _hold_readable_page_offset(message, versions=False)
+def _scope_registered_model_search_filter(message) -> _ResourceReadScope | None:
+    """Narrow the request filter to names the caller may read, and return the scope applied."""
     # Validate before composing so caller comments cannot swallow the authorization clause.
     parsed_filters = SearchModelUtils.parse_search_filter(message.filter)
     # FileStore returns prompts for a LIKE on the prompt tag, so leave those to the per-row filter.
@@ -4014,7 +4116,7 @@ def _scope_registered_model_search_query() -> None:
         and f["comparator"] in ("LIKE", "ILIKE")
         for f in parsed_filters
     ):
-        return
+        return None
     # Match the store, which returns either prompts or models for a given filter, never both.
     resource_type = (
         RESOURCE_TYPE_PROMPT
@@ -4023,13 +4125,13 @@ def _scope_registered_model_search_query() -> None:
     )
     scope = _get_resource_read_scope_for_user(authenticate_request().username, resource_type)
     if scope.comparator is None:
-        return
+        return None
     names = sorted(value for value in scope.resource_ids if value)
     if len(names) > _MAX_SCOPED_SEARCH_NAMES:
-        return
+        return None
     if not names:
         if scope.comparator == "NOT IN":
-            return
+            return None
         scope_filter = "name = '' AND name != ''"
     else:
         values = ", ".join(repr(value) for value in names)
@@ -4037,6 +4139,14 @@ def _scope_registered_model_search_query() -> None:
     scoped_filter = f"{message.filter} AND {scope_filter}" if message.filter else scope_filter
     setattr(g, SCOPED_REGISTERED_MODEL_FILTER, scoped_filter)
     _set_request_field(message, "filter", scoped_filter)
+    return _ResourceReadScope(set(names), scope.comparator)
+
+
+def _scope_registered_model_search_query() -> None:
+    message = _get_request_message(SearchRegisteredModels(), schema={"filter": [_assert_string]})
+    _hold_registry_search_continuation(
+        message, versions=False, store_scope=_scope_registered_model_search_filter(message)
+    )
 
 
 def _scope_experiment_ids(message, allow_missing: bool) -> list[str] | None:
@@ -7182,55 +7292,130 @@ def redact_update_registered_model_versions(resp: Response) -> None:
     _redact_registered_model_response(resp, UpdateRegisteredModel.Response())
 
 
-def _readable_rows(first_page, token: str, fetch, can_read):
-    """
-    Yield, in store order, the rows of a registry search that ``can_read`` accepts.
+def _search_row_key(row) -> tuple[str, str]:
+    return row.name, str(getattr(row, "version", ""))
 
-    ``first_page`` and ``token`` are what the handler got from the store, and ``fetch`` returns
-    the store page a token leads to. Store tokens are only followed here, never returned.
+
+def _store_token_text(token: str | bytes | None) -> str:
+    # Stores return their offset tokens as bytes; requests and responses carry text.
+    return token.decode() if isinstance(token, bytes) else token or ""
+
+
+def _located_readable_rows(first_page, first_token: str, next_token: str, fetch, can_read):
     """
-    yield from (row for row in first_page if can_read(row))
+    Yield each readable row of a registry search, in store order, with its ``_SearchLandmark``.
+
+    ``first_page`` is the store page ``first_token`` leads to and ``next_token`` the one after
+    it; ``fetch`` returns the page a token leads to.
+    """
+    page = first_page
+    token = first_token
     visited_tokens = set()
-    while token:
-        if token in visited_tokens:
+    while True:
+        for index, row in enumerate(page):
+            if can_read(row):
+                yield row, _SearchLandmark(token, index, *_search_row_key(row))
+        if not next_token:
+            return
+        if next_token in visited_tokens:
             raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
-        visited_tokens.add(token)
-        page = fetch(token)
-        yield from (row.to_proto() for row in page if can_read(row))
-        token = page.token
+        visited_tokens.add(next_token)
+        page = fetch(next_token)
+        token = next_token
+        next_token = _store_token_text(page.token)
+
+
+def _rows_from_continuation(
+    located, continuation: _SearchContinuation, limit: int
+) -> list[tuple[Any, _SearchLandmark]]:
+    """
+    Up to ``limit`` of ``located``, the readable rows from the store's first page on, starting at
+    the continuation's landmark row, or at its offset when no row is the landmark.
+    """
+    landmark = continuation.landmark
+    landmark_key = landmark and (landmark.name, landmark.version)
+    from_offset = []
+    for position, item in enumerate(located):
+        if _search_row_key(item[0]) == landmark_key:
+            return [item, *itertools.islice(located, limit - 1)]
+        if position >= continuation.offset and len(from_offset) < limit:
+            from_offset.append(item)
+            # With no landmark to look for, the rows at the offset are the answer.
+            if landmark is None and len(from_offset) == limit:
+                break
+    return from_offset
 
 
 def _keep_readable_page(
-    response_message, rows, fetch, can_read, max_results: int, offset: int | None
+    response_message,
+    rows,
+    fetch,
+    can_read,
+    max_results: int,
+    continuation: _SearchContinuation | None,
+    store_token: str,
+    username: str,
 ) -> None:
     """
     Reduce a registry search response to the caller's page of readable rows.
 
-    ``offset`` is ``_readable_page_offset``. When rows can be hidden from the caller, the page is
-    the next ``max_results`` readable rows after it, and the token is that count moved past the
-    page, set only when another readable row follows. Neither depends on the rows the caller
-    cannot read.
+    ``continuation`` is ``_registry_search_continuation`` and ``store_token`` the token the
+    handler searched with. With a continuation, the page starts at its landmark, or at its offset
+    among the readable rows if the landmark is gone, and a token is returned only when another
+    readable row follows. The page, and whether a token follows it, depend only on the rows the
+    caller may read.
+
+    The landmark's store position saves reading the pages before it, and is used only while the
+    landmark row is still there. Rows moving in the store therefore cost a rescan, never a
+    different answer.
     """
-    if offset is None:
-        # Nothing is hidden from this caller, so the store's page and token are already theirs.
+    if continuation is None:
+        # The store returned only rows the caller may read, so its page and token are theirs.
         readable = [row for row in rows if can_read(row)]
         del rows[:]
         rows.extend(readable)
         return
-    # One row past the page shows whether a readable row follows it.
-    window = list(
-        itertools.islice(
-            _readable_rows(list(rows), response_message.next_page_token, fetch, can_read),
-            offset,
-            offset + max_results + 1,
+
+    page = list(rows)
+    landmark = continuation.landmark
+    if (
+        landmark is not None
+        and store_token == landmark.store_token
+        and landmark.index < len(page)
+        and _search_row_key(page[landmark.index]) == (landmark.name, landmark.version)
+        and can_read(page[landmark.index])
+    ):
+        located = _located_readable_rows(
+            page, store_token, response_message.next_page_token, fetch, can_read
         )
-    )
+        # One row past the page shows whether a readable row follows it.
+        window = list(
+            itertools.islice(
+                itertools.dropwhile(lambda item: item[1].index < landmark.index, located),
+                max_results + 1,
+            )
+        )
+    else:
+        next_token = response_message.next_page_token
+        if store_token:
+            # The handler resumed at a position that no longer holds the landmark.
+            first = fetch(None)
+            page = list(first)
+            next_token = _store_token_text(first.token)
+        window = _rows_from_continuation(
+            _located_readable_rows(page, "", next_token, fetch, can_read),
+            continuation,
+            max_results + 1,
+        )
+
     del rows[:]
-    rows.extend(window[:max_results])
+    rows.extend(
+        row.to_proto() if hasattr(row, "to_proto") else row for row, _ in window[:max_results]
+    )
     if len(window) > max_results:
-        response_message.next_page_token = SearchUtils.create_page_token(
-            offset + max_results
-        ).decode()
+        response_message.next_page_token = _encode_search_continuation(
+            continuation.offset + max_results, window[max_results][1], username
+        )
     else:
         response_message.ClearField("next_page_token")
 
@@ -7254,7 +7439,9 @@ def filter_search_registered_models(resp: Response):
         ),
         _rm_or_prompt_read_predicate(username),
         request_message.max_results,
-        _readable_page_offset(request_message, versions=False),
+        _registry_search_continuation(request_message, versions=False),
+        request_message.page_token,
+        username,
     )
 
     # A row the caller may read can still embed versions the version tier withholds.
@@ -7291,7 +7478,9 @@ def filter_search_model_versions(resp: Response):
         ),
         _rm_or_prompt_version_read_predicate(username),
         request_message.max_results,
-        _readable_page_offset(request_message, versions=True),
+        _registry_search_continuation(request_message, versions=True),
+        request_message.page_token,
+        username,
     )
 
     # A version the caller may read can still carry a denied run's or model's content.

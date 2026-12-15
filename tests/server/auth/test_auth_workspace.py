@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -3110,7 +3111,6 @@ def test_search_model_versions_backfill_follows_opaque_backend_page_tokens(
 ):
     from mlflow.entities.model_registry import ModelVersion
     from mlflow.store.entities import PagedList
-    from mlflow.utils.search_utils import SearchUtils
 
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
     store = workspace_permission_setup["store"]
@@ -3157,7 +3157,10 @@ def test_search_model_versions_backfill_follows_opaque_backend_page_tokens(
         for token in ("opaque-start-token", "opaque-next-token")
     ]
     response = json.loads(flask_resp.get_data(as_text=True))
-    assert response["next_page_token"] == SearchUtils.create_page_token(1).decode()
+    # The caller's token counts the readable rows they hold; the store's tokens stay sealed in it.
+    token = base64.b64decode(response["next_page_token"])
+    assert json.loads(token)["offset"] == 1
+    assert b"opaque" not in token
     assert [version["version"] for version in response["model_versions"]] == ["1"]
 
 

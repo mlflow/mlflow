@@ -423,14 +423,49 @@ def test_retained_search_returns_no_token_before_unreadable_tail(
         assert call.kwargs["order_by"] == ["name ASC"]
 
 
-@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
-@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
-@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
-def test_retained_search_pages_and_tokens_ignore_unreadable_rows(
-    large_scope_search_setup, retained_search_setup, collection, grant
+def test_search_continuation_length_does_not_vary_with_the_store_position():
+    positions = [
+        ("", 0),
+        (SearchUtils.create_page_token(9).decode(), 9),
+        (SearchUtils.create_page_token(10**12).decode(), 99_999),
+    ]
+    lengths = {
+        len(
+            auth._encode_search_continuation(
+                5, auth._SearchLandmark(store_token, index, "model", "1"), "reader"
+            )
+        )
+        for store_token, index in positions
+    }
+    assert len(lengths) == 1
+
+
+def test_search_continuation_opens_only_for_the_caller_it_was_sealed_for():
+    landmark = auth._SearchLandmark("opaque-store-token", 3, "model", "7")
+    token = auth._encode_search_continuation(5, landmark, "reader")
+
+    assert b"opaque-store-token" not in base64.b64decode(token)
+    assert auth._decode_search_continuation(token, "reader") == auth._SearchContinuation(
+        5, landmark
+    )
+    assert auth._decode_search_continuation(token, "other") == auth._SearchContinuation(5)
+
+
+def _continuation_offset(token):
+    return json.loads(base64.b64decode(token))["offset"]
+
+
+@pytest.fixture
+def paged_search_setup(
+    large_scope_search_setup, retained_search_setup, monkeypatch, collection, grant
 ):
+    """
+    ``retained_search_setup`` plus more rows, so that name order is a-readable, hidden, m-private,
+    visible, z-readable. The caller reads three of the five, or all of them under the plain
+    ``wildcard`` grant. Pages hold one row.
+    """
     auth_store, _, registry, role, _, _ = large_scope_search_setup
-    _, _, _, _, result_key, search_request = retained_search_setup
+    backend, method, _, _, result_key, search_request = retained_search_setup
     for name, readable in [("a-readable", True), ("m-private", False), ("z-readable", True)]:
         registry.create_registered_model(name)
         if collection == "model-versions":
@@ -439,28 +474,171 @@ def test_retained_search_pages_and_tokens_ignore_unreadable_rows(
             auth_store.add_role_permission(role.id, "registered_model", name, READ.name)
         elif not readable and grant == "wildcard-deny":
             auth_store.add_role_permission(role.id, "registered_model", name, DENY.name)
+    search = Mock(wraps=getattr(backend, method))
+    monkeypatch.setattr(backend, method, search)
 
-    def token_at(offset):
-        return SearchUtils.create_page_token(offset).decode()
-
-    def page_at(offset):
-        response = search_request(token_at(offset) if offset else None)
+    def page(token=None):
+        response = search_request(token)
         assert response.status_code == 200
         names = [row["name"] for row in response.json.get(result_key, [])]
         return names, response.json.get("next_page_token")
 
-    # Name order is a-readable, hidden, m-private, visible, z-readable, and pages hold one row.
-    pages = [page_at(offset) for offset in range(4)]
-    assert pages == [
-        (["a-readable"], token_at(1)),
-        (["visible"], token_at(2)),
-        (["z-readable"], None),
-        ([], None),
-    ]
+    return registry, search, page
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+def test_retained_search_pages_and_tokens_ignore_unreadable_rows(paged_search_setup):
+    registry, _, page = paged_search_setup
+
+    def walk():
+        pages = []
+        token = None
+        for _ in range(5):
+            names, token = page(token)
+            # A token's length must not vary with the store position sealed inside it.
+            pages.append((names, token and (_continuation_offset(token), len(token))))
+            if not token:
+                return pages
+        pytest.fail("Pagination did not terminate")
+
+    pages = walk()
+    assert [names for names, _ in pages] == [["a-readable"], ["visible"], ["z-readable"]]
+    assert [token and token[0] for _, token in pages] == [1, 2, None]
 
     for name in ("hidden", "m-private"):
         registry.delete_registered_model(name)
-    assert [page_at(offset) for offset in range(4)] == pages
+    assert walk() == pages
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+def test_retained_search_resumes_without_reading_earlier_pages(paged_search_setup):
+    _, search, page = paged_search_setup
+    _, token = page()
+    resumed = []
+    while token:
+        search.reset_mock()
+        names, token = page(token)
+        resumed.append(names)
+        assert all(call.kwargs["page_token"] for call in search.call_args_list)
+    assert resumed == [["visible"], ["z-readable"]]
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["wildcard"])
+@pytest.mark.parametrize(
+    ("reads_prompts", "searches"),
+    [
+        # A caller who may not read prompts holds no backend token: each page but the last costs
+        # the search that returns it and one that finds the readable row after it.
+        (False, 9),
+        # Nothing can be hidden from a caller who reads both, so the backend paginates.
+        (True, 5),
+    ],
+)
+def test_search_walk_costs_at_most_two_backend_searches_a_page(
+    large_scope_search_setup, paged_search_setup, reads_prompts, searches
+):
+    auth_store, _, _, role, _, _ = large_scope_search_setup
+    if reads_prompts:
+        auth_store.add_role_permission(role.id, "prompt", "*", READ.name)
+    _, search, page = paged_search_setup
+    walked = []
+    token = None
+    for _ in range(5):
+        names, token = page(token)
+        walked += names
+    assert walked == ["a-readable", "hidden", "m-private", "visible", "z-readable"]
+    assert token is None
+    assert search.call_count == searches
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+@pytest.mark.parametrize(
+    ("deleted", "expected"),
+    [
+        # A row leaving before the resume point moves it in the store; the page still starts there.
+        ("a-readable", ["visible"]),
+        ("hidden", ["visible"]),
+        # Without the row the token names, the page starts at the readable offset.
+        ("visible", ["z-readable"]),
+    ],
+)
+def test_retained_search_resumes_at_the_same_row_after_rows_change(
+    paged_search_setup, collection, deleted, expected
+):
+    registry, search, page = paged_search_setup
+    _, token = page()
+    registry.delete_registered_model(deleted)
+    search.reset_mock()
+
+    names, _ = page(token)
+
+    assert names == expected
+    # A stale sealed position is not trusted: the search starts over. The name scope keeps the
+    # hidden row out of a registered-model search, so its removal leaves that position intact.
+    stale = deleted != "hidden" or collection == "model-versions"
+    assert (None in [call.kwargs["page_token"] for call in search.call_args_list]) == stale
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+@pytest.mark.parametrize("resume", [None, "", "not-sealed-by-this-server", 7])
+def test_retained_search_resumes_by_offset_without_a_usable_resume_point(
+    paged_search_setup, resume
+):
+    _, search, page = paged_search_setup
+    _, token = page()
+    payload = json.loads(base64.b64decode(token))
+    if resume is None:
+        del payload["resume"]
+    else:
+        payload["resume"] = resume
+    search.reset_mock()
+
+    names, _ = page(base64.b64encode(json.dumps(payload).encode()).decode())
+
+    assert names == ["visible"]
+    assert search.call_args_list[0].kwargs["page_token"] is None
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["wildcard-deny"])
+def test_search_scoped_to_readable_names_keeps_backend_continuation(
+    large_scope_search_setup, retained_search_setup, monkeypatch, collection
+):
+    auth_store, _, _, role, _, _ = large_scope_search_setup
+    # With every prompt readable, excluding the denied model leaves the store nothing to hide.
+    auth_store.add_role_permission(role.id, "prompt", "*", READ.name)
+    backend, method, visible, hidden, result_key, search_request = retained_search_setup
+    search = Mock(
+        side_effect=[
+            PagedList([visible], "opaque-backend-continuation"),
+            PagedList([hidden], None),
+        ]
+    )
+    monkeypatch.setattr(backend, method, search)
+
+    response = search_request()
+
+    assert response.status_code == 200
+    assert [row["name"] for row in response.json[result_key]] == [visible.name]
+    if collection == "registered-models":
+        assert response.json["next_page_token"] == "opaque-backend-continuation"
+        search.assert_called_once()
+        assert search.call_args.kwargs["filter_string"].endswith("AND name NOT IN ('hidden')")
+    else:
+        # Version searches carry no name scope, so the denied model's versions are still filtered.
+        assert "next_page_token" not in response.json
+        assert search.call_count == 2
 
 
 @pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
