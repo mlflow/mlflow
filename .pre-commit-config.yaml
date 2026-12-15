@@ -324,9 +324,9 @@ repos:
         stages: [pre-commit]
         pass_filenames: false
 
-      - id: check-md
-        name: check-md
-        entry: uv run --only-group lint .claude/scripts/check_md.py
+      - id: lychee
+        name: lychee
+        entry: bash -c 'git ls-files ":(glob).claude/**/*.md" | bin/lychee --offline --include-fragments --no-progress --files-from -'
         language: system
         # A link breaks when its target is renamed or deleted, which can happen anywhere.
         always_run: true
