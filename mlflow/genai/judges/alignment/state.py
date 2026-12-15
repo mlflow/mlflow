@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-import mlflow
+from mlflow.artifacts import download_artifacts
 from mlflow.tracking import MlflowClient
 
 
@@ -34,15 +34,11 @@ def load_state(experiment_id: str, name: str) -> dict[str, Any] | None:
     version = int(run.data.tags.get("state_version", "0"))
     if version == 0:
         return None
-    local_path = mlflow.artifacts.download_artifacts(
-        run_id=run_id, artifact_path=f"state/state_{version:04d}.json"
-    )
+    local_path = download_artifacts(run_id=run_id, artifact_path=f"state/state_{version:04d}.json")
     return json.loads(Path(local_path).read_text())
 
 
-def save_state(
-    client: MlflowClient, experiment_id: str, name: str, state: dict[str, Any]
-) -> str:
+def save_state(client: MlflowClient, experiment_id: str, name: str, state: dict[str, Any]) -> str:
     """Persist a new state version; returns the align run ID."""
     run_id = _get_align_run_id(client, experiment_id, name)
     if run_id is None:

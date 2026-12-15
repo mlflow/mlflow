@@ -1,3 +1,5 @@
+from typing import Any
+
 import click
 
 from mlflow.utils.string_utils import _create_table
@@ -9,7 +11,9 @@ def commands():
 
 
 @commands.command("evaluate")
-@click.option("--experiment-id", required=True, help="Experiment containing the traces to evaluate.")
+@click.option(
+    "--experiment-id", required=True, help="Experiment containing the traces to evaluate."
+)
 @click.option("--name", required=True, help="Name of the registered judge (scorer) to evaluate.")
 @click.option(
     "--split",
@@ -56,12 +60,16 @@ def evaluate(experiment_id, name, split, repeats, confidence, seed):
     help="Comma-separated options, required with --value-type categorical.",
 )
 @click.option(
-    "--optimizer", type=click.Choice(["memalign", "agent"]), default="memalign",
+    "--optimizer",
+    type=click.Choice(["memalign", "agent"]),
+    default="memalign",
     help="Stage-5 alignment optimizer.",
 )
 @click.option("--max-traces", type=int, default=50, help="Number of traces to sample for labeling.")
 @click.option("--filter-string", default=None, help="Trace search filter for sampling.")
-@click.option("--test-fraction", type=float, default=0.3, help="Fraction of labeled traces held out.")
+@click.option(
+    "--test-fraction", type=float, default=0.3, help="Fraction of labeled traces held out."
+)
 @click.option("--seed", type=int, default=0, help="Seed for the deterministic split.")
 @click.option(
     "--reflection-model",
@@ -92,9 +100,23 @@ def evaluate(experiment_id, name, split, repeats, confidence, seed):
     help="Redo alignment even if the judge is already aligned.",
 )
 def align(
-    experiment_id, name, instructions, model, value_type, categories, optimizer,
-    max_traces, filter_string, test_fraction, seed, reflection_model, embedding_model,
-    embedding_dim, optimizer_model, iterations, force_realign,
+    experiment_id,
+    name,
+    instructions,
+    model,
+    value_type,
+    categories,
+    optimizer,
+    max_traces,
+    filter_string,
+    test_fraction,
+    seed,
+    reflection_model,
+    embedding_model,
+    embedding_dim,
+    optimizer_model,
+    iterations,
+    force_realign,
 ):
     """Align a judge with human feedback collected via the review app."""
     from mlflow.genai.judges.alignment.align import align_judge
@@ -122,7 +144,7 @@ def align(
     click.echo(result["message"])
 
 
-def _format_summary(summary: dict) -> str:
+def _format_summary(summary: dict[str, Any]) -> str:
     header = ["metric", "value"]
     rows = [
         ["value type", summary["value_type"]],

@@ -8,14 +8,16 @@ same command picks up where it stopped.
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
-import mlflow
+from packaging.version import Version
+
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.alignment.evaluate import _human_label
 from mlflow.genai.judges.alignment.metrics import agreement, summarize
 from mlflow.genai.judges.alignment.state import load_state, save_state
-from mlflow.protos.databricks_pb2 import ErrorCode, RESOURCE_DOES_NOT_EXIST
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.tracing.fluent import search_traces
 from mlflow.tracking import MlflowClient
 from mlflow.utils.uri import is_databricks_uri
 
@@ -31,7 +33,8 @@ def make_split(
     trace_ids: list[str], test_fraction: float = 0.3, seed: int = 0
 ) -> dict[str, list[str]]:
     """Deterministic train/test split: SHA-256 of (trace_id, seed) uniform sample."""
-    train, test = [], []
+    train = []
+    test = []
     for trace_id in trace_ids:
         digest = hashlib.sha256(f"{trace_id}:{seed}".encode()).digest()
         if int.from_bytes(digest[:8], "big") / 2**64 < test_fraction:
@@ -62,8 +65,6 @@ def _feedback_value_type(value_type: str, categories: list[str] | None) -> Any:
         return float
     if not categories:
         raise MlflowException("--categories is required with --value-type categorical.")
-    from typing import Literal
-
     return Literal[tuple(categories)]
 
 
@@ -170,7 +171,7 @@ def align_judge(
 
     # Stage 2: collect traces (reused from state on rerun).
     if not state.get("trace_ids"):
-        traces = mlflow.search_traces(
+        traces = search_traces(
             experiment_ids=[experiment_id],
             filter_string=state["filter_string"],
             max_results=state["max_traces"],
@@ -189,7 +190,7 @@ def align_judge(
         log(f"Stage 2/4: reusing {len(state['trace_ids'])} collected traces.")
 
     trace_ids = set(state["trace_ids"])
-    all_traces = mlflow.search_traces(experiment_ids=[experiment_id], return_type="list")
+    all_traces = search_traces(experiment_ids=[experiment_id], return_type="list")
     traces = [t for t in all_traces if t.info.trace_id in trace_ids]
 
     # Stage 3: review queue — label schema + labeling session, then wait for labels.
@@ -251,12 +252,10 @@ def align_judge(
         )
 
     # Stage 5: align, then report baseline vs aligned agreement on the test split.
-    return _align_stage_five(
-        client, experiment_id, name, state, labeled, force_realign, log
-    )
+    return _align_stage_five(client, experiment_id, name, state, labeled, force_realign, log)
 
 
-def _judge_values(judge, traces: list) -> list:
+def _judge_values(judge, traces: list[Any]) -> list[Any]:
     values = []
     for trace in traces:
         out = judge(trace=trace)
@@ -285,15 +284,12 @@ def _ask_model(endpoint: str, prompt: str) -> str:
     from mlflow.deployments import get_deploy_client
 
     client = get_deploy_client("databricks")
-    resp = client.predict(
-        endpoint=name, inputs={"messages": [{"role": "user", "content": prompt}]}
-    )
+    resp = client.predict(endpoint=name, inputs={"messages": [{"role": "user", "content": prompt}]})
     if isinstance(resp, dict):
         # chat-completion shape from serving endpoints
         if resp.get("choices"):
             return resp["choices"][0]["message"]["content"]
-        preds = resp.get("predictions") or []
-        if preds:
+        if preds := resp.get("predictions"):
             pred = preds[0]
             return pred.get("content") if isinstance(pred, dict) else str(pred)
     return str(resp)
@@ -361,15 +357,12 @@ def _agent_optimize(
         except MlflowException as e:
             log(f"iteration {i + 1}: candidate instructions invalid ({e}); stopping")
             break
-        candidate_agreement = agreement(
-            human_train, _judge_values(candidate_judge, train_traces)
-        )
+        candidate_agreement = agreement(human_train, _judge_values(candidate_judge, train_traces))
         if candidate_agreement > best_agreement:
-            best_instructions, best_agreement = candidate, candidate_agreement
+            best_instructions = candidate
+            best_agreement = candidate_agreement
             current = candidate
-            log(
-                f"iteration {i + 1}: train agreement {candidate_agreement:.3f} (improved)"
-            )
+            log(f"iteration {i + 1}: train agreement {candidate_agreement:.3f} (improved)")
         else:
             log(
                 f"iteration {i + 1}: train agreement {candidate_agreement:.3f} "
@@ -413,13 +406,11 @@ def _align_stage_five(client, experiment_id, name, state, labeled, force_realign
     )
 
     if state["optimizer"] == "memalign":
-        from mlflow.genai.judges.optimizers import MemAlignOptimizer
+        import dspy
 
         # shortcut: dspy>=3.5 removed the lm(messages=[...]) API MemAlign uses,
         # and memalign swallows the failure, silently dropping semantic memory.
-        from packaging.version import Version
-
-        import dspy
+        from mlflow.genai.judges.optimizers import MemAlignOptimizer
 
         if Version(dspy.__version__) >= Version("3.5"):
             raise MlflowException(
@@ -441,8 +432,7 @@ def _align_stage_five(client, experiment_id, name, state, labeled, force_realign
         kind = "memalign"
     else:
         log(
-            f"Stage 5/5: aligning with the agent optimizer over "
-            f"{len(train_traces)} train traces..."
+            f"Stage 5/5: aligning with the agent optimizer over {len(train_traces)} train traces..."
         )
         aligned_instructions, train_agreement = _agent_optimize(
             name,

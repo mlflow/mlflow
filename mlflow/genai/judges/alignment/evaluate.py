@@ -6,7 +6,6 @@ import logging
 import time
 from typing import Any
 
-import mlflow
 from mlflow.entities import Metric
 from mlflow.entities.assessment_source import AssessmentSourceType
 from mlflow.entities.trace import Trace
@@ -14,7 +13,9 @@ from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.alignment.metrics import summarize
 from mlflow.genai.judges.alignment.state import load_split
 from mlflow.genai.scorers.registry import get_scorer
+from mlflow.tracing.fluent import search_traces
 from mlflow.tracking import MlflowClient
+from mlflow.tracking.fluent import set_experiment
 
 _logger = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def _human_label(trace: Trace, judge_name: str) -> Any:
 
 def load_labeled_traces(experiment_id: str, judge_name: str) -> list[Trace]:
     """Traces in the experiment that carry a human label for the judge."""
-    traces = mlflow.search_traces(experiment_ids=[experiment_id], return_type="list")
+    traces = search_traces(experiment_ids=[experiment_id], return_type="list")
     labeled = [t for t in traces if _human_label(t, judge_name) is not None]
     if not labeled:
         raise MlflowException(
@@ -59,7 +60,7 @@ def _ensure_active_experiment(experiment_id: str) -> None:
     memory.
     """
     experiment = MlflowClient().get_experiment(experiment_id)
-    mlflow.set_experiment(experiment_name=experiment.name)
+    set_experiment(experiment_name=experiment.name)
 
 
 def evaluate_judge(
@@ -82,9 +83,7 @@ def evaluate_judge(
     if split != "all":
         split_map = load_split(experiment_id, name)
         if split_map is None:
-            _logger.warning(
-                f"No persisted split for judge '{name}'; falling back to all traces."
-            )
+            _logger.warning(f"No persisted split for judge '{name}'; falling back to all traces.")
         else:
             wanted = set(split_map.get(split, []))
             labeled = [t for t in labeled if t.info.trace_id in wanted]
@@ -147,7 +146,8 @@ def _log_run(
     if summary["pooled"].get("mae") is not None:
         metrics["pooled_mae"] = summary["pooled"]["mae"]
     client.log_batch(
-        run_id, metrics=[Metric(k, float(v), int(time.time() * 1000), 0) for k, v in metrics.items()]
+        run_id,
+        metrics=[Metric(k, float(v), int(time.time() * 1000), 0) for k, v in metrics.items()],
     )
     client.log_dict(run_id, summary, "judge_evaluate_summary.json")
     client.set_terminated(run_id)

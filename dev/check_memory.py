@@ -1,6 +1,5 @@
 """Dev-only: check whether the registered aligned judge keeps its MemAlign memory."""
 
-import mlflow
 from mlflow.genai.judges.alignment.evaluate import _ensure_active_experiment
 from mlflow.genai.scorers.registry import get_scorer
 

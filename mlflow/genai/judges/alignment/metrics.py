@@ -40,9 +40,7 @@ def cohen_kappa(human: list[Any], judge: list[Any]) -> float:
     """Cohen's kappa for bool/categorical labels."""
     po = agreement(human, judge)
     labels = sorted(set(human) | set(judge), key=str)
-    pe = sum(
-        human.count(label) / len(human) * judge.count(label) / len(judge) for label in labels
-    )
+    pe = sum(human.count(label) / len(human) * judge.count(label) / len(judge) for label in labels)
     # shortcut: pe == 1 means both label the same way for every item; po must also
     # be 1, so kappa is degenerate and reported as perfect agreement.
     if pe == 1:
@@ -103,8 +101,8 @@ def t_interval(values: list[float], confidence: float = 0.95) -> tuple[float, fl
     if len(arr) < 2 or arr.std(ddof=1) == 0:
         return mean, mean, mean
     alpha = 1 - confidence
-    half_width = scipy_stats.t.ppf(1 - alpha / 2, df=len(arr) - 1) * arr.std(ddof=1) / math.sqrt(
-        len(arr)
+    half_width = (
+        scipy_stats.t.ppf(1 - alpha / 2, df=len(arr) - 1) * arr.std(ddof=1) / math.sqrt(len(arr))
     )
     return mean, mean - half_width, mean + half_width
 
@@ -175,9 +173,9 @@ def summarize(
     # contiguous slots in the pooled arrays).
     pooled_agreements = []
     for row in idx_traces:
-        pair_idx = np.concatenate(
-            [np.arange(t * len(repeats), t * len(repeats) + len(repeats)) for t in row]
-        )
+        pair_idx = np.concatenate([
+            np.arange(t * len(repeats), t * len(repeats) + len(repeats)) for t in row
+        ])
         pooled_agreements.append((h[pair_idx] == j[pair_idx]).mean())
     alpha = 1 - confidence
     lo, hi = np.quantile(pooled_agreements, [alpha / 2, 1 - alpha / 2])

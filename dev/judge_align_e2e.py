@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """Dev-only e2e seeding for `mlflow judge align` on e2-dogfood.
 
 NOT part of the shipped CLI and NOT collected by pytest. This script
