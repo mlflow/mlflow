@@ -43,7 +43,7 @@ type GeminiCandidate = {
 };
 
 type GeminiContent = {
-  role?: 'user' | 'model';
+  role?: 'user' | 'model' | 'system';
   parts: GeminiContentPart[];
 };
 
@@ -144,7 +144,7 @@ const isGeminiContent = (obj: unknown): obj is GeminiContent => {
   }
   // role may be omitted by some Gemini SDK versions; treat as valid if parts are present
   if ('role' in obj) {
-    return isString(record['role']) && ['user', 'model'].includes(record['role'] as string);
+    return isString(record['role']) && ['user', 'model', 'system'].includes(record['role'] as string);
   }
   return true;
 };

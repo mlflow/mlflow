@@ -8,14 +8,14 @@ import json
 from typing import Any
 
 from mlflow.entities.span import SpanType
+from mlflow.tracing.constant import GenAiSemconvKey
 from mlflow.tracing.otel.translation.base import OtelSchemaTranslator
+from mlflow.tracing.utils import dump_span_attribute_value
 
 
 class GenAiTranslator(OtelSchemaTranslator):
     """
     Translator for GenAI semantic conventions.
-
-    Only defines the attribute keys. All translation logic is inherited from the base class.
 
     Note: GenAI semantic conventions don't define a total_tokens field,
     so TOTAL_TOKEN_KEY is left as None (inherited from base).
@@ -23,18 +23,32 @@ class GenAiTranslator(OtelSchemaTranslator):
 
     # OpenTelemetry GenAI semantic conventions span kind attribute key
     # Reference: https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/#inference
-    SPAN_KIND_ATTRIBUTE_KEY = "gen_ai.operation.name"
+    SPAN_KIND_ATTRIBUTE_KEY = GenAiSemconvKey.OPERATION_NAME
 
     # Mapping from OpenTelemetry GenAI semantic conventions span kinds to MLflow span types
     SPAN_KIND_TO_MLFLOW_TYPE = {
         "chat": SpanType.CHAT_MODEL,
         "create_agent": SpanType.AGENT,
+        "create_memory": SpanType.MEMORY,
+        "create_memory_store": SpanType.MEMORY,
+        "delete_memory": SpanType.MEMORY,
+        "delete_memory_store": SpanType.MEMORY,
         "embeddings": SpanType.EMBEDDING,
         "execute_tool": SpanType.TOOL,
+        "fetch_response": SpanType.TASK,
         "generate_content": SpanType.LLM,
         "invoke_agent": SpanType.AGENT,
-        "text_completion": SpanType.LLM,
+        "invoke_runner": SpanType.CHAIN,
+        "invoke_workflow": SpanType.WORKFLOW,
+        "plan": SpanType.TASK,
+        "realtime_inference": SpanType.CHAT_MODEL,
         "response": SpanType.LLM,
+        "retrieval": SpanType.RETRIEVER,
+        "search_memory": SpanType.MEMORY,
+        "text_completion": SpanType.LLM,
+        "update_memory": SpanType.MEMORY,
+        "upsert_memory": SpanType.MEMORY,
+        "user_speech": SpanType.TASK,
     }
 
     # Token usage attribute keys from OTEL GenAI semantic conventions
@@ -57,6 +71,30 @@ class GenAiTranslator(OtelSchemaTranslator):
     MODEL_NAME_KEYS = ["gen_ai.response.model", "gen_ai.request.model"]
     LLM_PROVIDER_KEY = "gen_ai.provider.name"
     TOOL_DEFINITION_KEYS = ["gen_ai.tool.definitions"]
+
+    def get_input_value(self, attributes: dict[str, Any]) -> Any:
+        if (query := attributes.get(GenAiSemconvKey.RETRIEVAL_QUERY_TEXT)) is not None:
+            operation = attributes.get(self.SPAN_KIND_ATTRIBUTE_KEY)
+            if self._try_decode_if_json(operation) == "retrieval":
+                # OTLP ingestion keeps strings containing JSON objects and arrays verbatim.
+                # Encode the original text so the span input is decoded as a string.
+                if isinstance(query, str) and isinstance(
+                    self._try_decode_if_json(query), (dict, list)
+                ):
+                    return dump_span_attribute_value(query)
+                return query
+        return super().get_input_value(attributes)
+
+    def get_output_value(self, attributes: dict[str, Any]) -> Any:
+        if (documents := attributes.get(GenAiSemconvKey.RETRIEVAL_DOCUMENTS)) is not None:
+            operation = attributes.get(self.SPAN_KIND_ATTRIBUTE_KEY)
+            if self._try_decode_if_json(operation) == "retrieval":
+                return documents
+        return super().get_output_value(attributes)
+
+    def get_model_provider(self, attributes: dict[str, Any]) -> str | None:
+        provider = super().get_model_provider(attributes)
+        return "mistral" if provider == "mistral_ai" else provider
 
     def get_cache_creation_input_tokens(self, attributes: dict[str, Any]) -> int | None:
         if (value := super().get_cache_creation_input_tokens(attributes)) is not None:

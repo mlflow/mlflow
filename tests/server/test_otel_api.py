@@ -10,13 +10,14 @@ from unittest.mock import patch
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.protobuf.json_format import MessageToDict
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
 from opentelemetry.sdk.trace import TracerProvider
 from prometheus_client import REGISTRY
 
 from mlflow.entities import Workspace
-from mlflow.entities.span import create_mlflow_span
+from mlflow.entities.span import SpanType, create_mlflow_span
 from mlflow.environment_variables import (
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_OTLP_MAX_SPANS_PER_REQUEST,
@@ -32,7 +33,8 @@ from mlflow.server.otel_api import is_missing_experiment_id_header_error, otel_r
 from mlflow.store.tracing.abstract_store import AbstractTraceStore
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
-from mlflow.tracing.constant import TraceTagKey
+from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
+from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey, TraceTagKey
 from mlflow.tracing.utils import dump_span_attribute_value
 from mlflow.tracing.utils.otlp import OTLP_TRACES_PATH, _set_otel_proto_anyvalue
 from mlflow.utils import workspace_context
@@ -702,6 +704,100 @@ def test_otlp_json_string_attribute_is_not_reencoded(monkeypatch, db_uri, tmp_pa
     assert mock.call(messages) not in dump.call_args_list
     stored_span = store.get_trace(f"tr-{'0' * 32}").data.spans[0]
     assert stored_span._span.attributes["gen_ai.input.messages"] == messages
+
+
+@pytest.mark.parametrize("json_encoding", [False, True], ids=["protobuf", "json"])
+def test_otlp_ingests_genai_workflow_in_workspace(monkeypatch, db_uri, tmp_path, json_encoding):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    store = WorkspaceAwareSqlAlchemyStore(db_uri, tmp_path.as_uri())
+    monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
+    monkeypatch.setattr(
+        "mlflow.server.fastapi_app.resolve_workspace_for_request_if_enabled",
+        lambda _path, header_workspace: Workspace(name=header_workspace),
+    )
+    with workspace_context.WorkspaceContext("team-a"):
+        experiment_id = store.create_experiment("genai-workflow")
+    documents = [{"id": "doc-1"}, {"score": 0.95}]
+    messages = [{"role": "user", "parts": [{"type": "text", "content": "hello"}]}]
+    query = "python"
+    span_attributes = {
+        "workflow": {
+            "gen_ai.operation.name": "invoke_workflow",
+            "gen_ai.workflow.name": "gemini-cli",
+            "gen_ai.input.messages": messages,
+        },
+        "retrieval": {
+            "gen_ai.operation.name": "retrieval",
+            "gen_ai.retrieval.query.text": query,
+            "gen_ai.retrieval.documents": documents,
+            "gen_ai.retrieval.top_k": 5,
+        },
+        "chat": {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.input.messages": json.dumps(messages),
+            "gen_ai.provider.name": "mistral_ai",
+            "gen_ai.usage.input_tokens": 10,
+            "gen_ai.usage.output_tokens": 2,
+            "gen_ai.usage.cache_creation.input_tokens": 3,
+        },
+    }
+    trace_id = bytes.fromhex("0af7651916cd43dd8448eb211c80319c")
+    workflow_id = (1).to_bytes(8)
+    payload = ExportTraceServiceRequest()
+    scope_span = payload.resource_spans.add().scope_spans.add()
+    for index, (name, attributes) in enumerate(span_attributes.items(), start=1):
+        proto_span = scope_span.spans.add(
+            trace_id=trace_id,
+            span_id=index.to_bytes(8),
+            parent_span_id=b"" if name == "workflow" else workflow_id,
+            name=name,
+            start_time_unix_nano=1_000_000_000,
+            end_time_unix_nano=2_000_000_000,
+        )
+        for key, value in attributes.items():
+            _set_otel_proto_anyvalue(proto_span.attributes.add(key=key).value, value)
+
+    if json_encoding:
+        payload_json = MessageToDict(payload)
+        json_spans = payload_json["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        for span in json_spans:
+            for key in ("traceId", "spanId", "parentSpanId"):
+                if key in span:
+                    span[key] = base64.b64decode(span[key]).hex()
+        content = json.dumps(payload_json)
+        content_type = "application/json"
+    else:
+        content = payload.SerializeToString()
+        content_type = "application/x-protobuf"
+
+    response = _make_test_client().post(
+        OTLP_TRACES_PATH,
+        content=content,
+        headers={
+            "Content-Type": content_type,
+            "X-MLflow-Experiment-Id": experiment_id,
+            WORKSPACE_HEADER_NAME: "team-a",
+        },
+    )
+    assert response.status_code == 200
+    with workspace_context.WorkspaceContext("team-a"):
+        trace = store.get_trace(f"tr-{trace_id.hex()}")
+
+    spans = {span.name: span for span in trace.data.spans}
+    assert spans["workflow"].span_type == SpanType.WORKFLOW
+    assert spans["workflow"].get_attribute("gen_ai.agent.name") == "gemini-cli"
+    assert spans["workflow"].inputs == messages
+    assert spans["workflow"].get_attribute(SpanAttributeKey.MESSAGE_FORMAT) is None
+    assert spans["retrieval"].span_type == SpanType.RETRIEVER
+    assert spans["retrieval"].get_attribute("gen_ai.retrieval.query.text") == query
+    assert spans["retrieval"].inputs == query
+    assert spans["retrieval"].outputs == documents
+    assert spans["retrieval"].get_attribute("gen_ai.retrieval.top_k") == 5
+    assert spans["chat"].inputs == messages
+    assert spans["chat"].get_attribute(SpanAttributeKey.MODEL_PROVIDER) == "mistral"
+    assert spans["chat"].get_attribute("gen_ai.provider.name") == "mistral_ai"
+    assert trace.info.token_usage[TokenUsageKey.TOTAL_TOKENS] == 12
+    assert trace.info.token_usage[TokenUsageKey.CACHE_CREATION_INPUT_TOKENS] == 3
 
 
 @pytest.mark.parametrize(

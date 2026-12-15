@@ -799,77 +799,89 @@ def _to_dict(obj: Any) -> dict[str, Any]:
 
 def extract_retrieval_context_from_trace(trace: Trace | None) -> dict[str, list[Any]]:
     """
-    Extract the retrieval context from the trace.
-    Extracts all top-level retrieval spans from the trace if there are multiple retrieval spans.
-    If the trace does not have a retrieval span, return an empty dictionary.
-    ⚠️ Warning: Please make sure to not throw exception. If fails, return an empty dictionary.
+    Extract context from the outermost retrievers. Fall back to descendants when a parent
+    has no usable context. An explicit empty document list is authoritative.
     """
     if trace is None or trace.data is None:
         return {}
 
-    top_level_retrieval_spans = _get_top_level_retrieval_spans(trace)
-    if len(top_level_retrieval_spans) == 0:
-        return {}
-
     retrieved = {}
-
-    for retrieval_span in top_level_retrieval_spans:
+    spans_with_empty_outputs = set()
+    for retrieval_span in trace.search_spans(span_type=SpanType.RETRIEVER):
+        contexts = []
+        has_documents = False
         try:
             outputs = retrieval_span.outputs
             outputs = json.loads(outputs) if isinstance(outputs, str) else outputs
-            contexts = [_parse_chunk(chunk) for chunk in outputs or []]
-            retrieved[retrieval_span.span_id] = [c for c in contexts if c is not None]
+            for chunk in outputs or []:
+                if (context := _parse_chunk(chunk)) is not None:
+                    has_documents = True
+                    if context["content"] is not None or context.get("doc_uri"):
+                        contexts.append(context)
         except Exception as e:
             _logger.debug(
                 f"Fail to get retrieval context from span: {retrieval_span}. Error: {e!r}"
             )
+            continue
 
-    return retrieved
+        # GenAI spans can report document IDs and scores without any context to evaluate.
+        if has_documents and not contexts:
+            continue
+        retrieved[retrieval_span.span_id] = contexts
+        if outputs == []:
+            spans_with_empty_outputs.add(retrieval_span.span_id)
 
+    if not retrieved:
+        return {}
 
-def _get_top_level_retrieval_spans(trace: Trace) -> list[Span]:
-    """
-    Get the top-level retrieval spans in the trace.
-    Top-level retrieval spans are retrieval spans that are not children of other retrieval spans.
-    For example, given the following spans:
-    - Span A (Chain)
-      - Span B (Retriever)
-        - Span C (Retriever)
-      - Span D (Retriever)
-        - Span E (LLM)
-          - Span F (Retriever)
-    Span B and Span D are top-level retrieval spans.
-    Span C and Span F are NOT top-level because they are children of other retrieval spans.
-    """
-    top_level_retrieval_spans = []
-    # Cache span_id -> span mapping for fast lookup
     all_spans = {span.span_id: span for span in trace.data.spans}
-    for span in trace.search_spans(span_type=SpanType.RETRIEVER):
-        # Check if this span is a child of another retrieval span
+    spans_with_context = {
+        span_id
+        for span_id, contexts in retrieved.items()
+        if any(context.get("content") or context.get("doc_uri") for context in contexts)
+    }
+    authoritative_span_ids = spans_with_context | spans_with_empty_outputs
+    excluded_span_ids = set()
+    for span_id in retrieved:
+        span = all_spans[span_id]
+        visited_span_ids = {span_id}
+        parents_without_context = []
         parent_id = span.parent_id
         while parent_id:
+            if parent_id in visited_span_ids:
+                _logger.debug("Malformed trace: span %s has a cycle in its parent chain.", span_id)
+                excluded_span_ids.add(span_id)
+                break
+            visited_span_ids.add(parent_id)
+
             parent_span = all_spans.get(parent_id)
             if not parent_span:
-                # Malformed trace
                 _logger.debug(
                     f"Malformed trace: span {span} has parent span ID {parent_id}, "
                     "but the parent span is not found in the trace."
                 )
+                excluded_span_ids.add(span_id)
                 break
 
             if parent_span.span_type == SpanType.RETRIEVER:
-                # This span is a child of another retrieval span
-                break
+                if parent_id in authoritative_span_ids or span_id not in spans_with_context:
+                    excluded_span_ids.add(span_id)
+                    break
+                parents_without_context.append(parent_id)
 
             parent_id = parent_span.parent_id
         else:
-            top_level_retrieval_spans.append(span)
+            excluded_span_ids.update(parents_without_context)
 
-    return top_level_retrieval_spans
+    return {
+        span_id: context
+        for span_id, context in retrieved.items()
+        if span_id not in excluded_span_ids
+    }
 
 
 _RETRIEVER_DOCUMENT_CONTENT_KEYS = ("page_content", "content", "text")
-_RETRIEVER_DOCUMENT_METADATA_KEYS = ("metadata",)
+_RETRIEVER_DOCUMENT_METADATA_KEYS = {"metadata", "id", "score"}
 _MAX_RETRIEVER_DOCUMENT_WARNING_KEY_SETS = 128
 _WARNED_RETRIEVER_DOCUMENT_KEY_SETS: OrderedDict[frozenset[str], None] = OrderedDict()
 _WARNED_RETRIEVER_DOCUMENT_KEY_SETS_LOCK = threading.Lock()
@@ -902,7 +914,7 @@ def _parse_chunk(chunk: Any) -> dict[str, Any] | None:
         # Many retriever libraries store source/citation details under metadata.
         # Avoid warning for metadata-only chunks, but warn when other fields are
         # present because they may contain text under an unsupported key.
-        non_metadata_keys = set(chunk) - set(_RETRIEVER_DOCUMENT_METADATA_KEYS)
+        non_metadata_keys = chunk.keys() - _RETRIEVER_DOCUMENT_METADATA_KEYS
         if non_metadata_keys:
             key_set = frozenset(map(str, chunk.keys()))
             if _should_warn_for_retriever_document_key_set(key_set):
