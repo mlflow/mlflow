@@ -11,7 +11,7 @@ import json
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import pydantic
 
@@ -63,7 +63,6 @@ from mlflow.metrics.genai.model_utils import (
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, INTERNAL_ERROR, INVALID_PARAMETER_VALUE
 from mlflow.tracing.constant import AssessmentMetadataKey
 from mlflow.utils.provider_filter import normalize_provider_name
-from mlflow.utils.uri import append_to_uri_path
 from mlflow.utils.workspace_context import get_request_workspace
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
@@ -318,9 +317,16 @@ def _get_base_url_fallback_endpoint(
         return None
     chat_path = parsed_endpoint.path[len(base_path) + 1 :]
 
-    if not chat_path or urlparse(base_url).path.rstrip("/").endswith(f"/{chat_path}"):
+    # base_url is the caller's and is sent as given first, so it is not validated here: a URL
+    # that cannot be parsed gets no fallback, and its query string is kept as it is.
+    try:
+        parsed_url = urlparse(base_url)
+    except ValueError:
         return None
-    return append_to_uri_path(base_url, chat_path)
+    url_path = parsed_url.path.rstrip("/")
+    if not chat_path or url_path.endswith(f"/{chat_path}"):
+        return None
+    return urlunparse(parsed_url._replace(path=f"{url_path}/{chat_path}"))
 
 
 def _invoke_via_gateway(

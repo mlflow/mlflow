@@ -1187,6 +1187,15 @@ def test_custom_base_url_overrides_provider():
         ("openai", "http://host/v1/", "http://host/v1/chat/completions"),
         ("openai", "http://host", "http://host/chat/completions"),
         ("openai", "http://host/judge?key=1", "http://host/judge/chat/completions?key=1"),
+        # The query string is the caller's (a signed URL, say) and is kept as it is.
+        ("openai", "http://host/judge?sig=a..b", "http://host/judge/chat/completions?sig=a..b"),
+        (
+            "openai",
+            "http://host/judge?sig=a%2Fb&x=%2e%2e",
+            "http://host/judge/chat/completions?sig=a%2Fb&x=%2e%2e",
+        ),
+        # A URL that cannot be parsed gets no fallback and is left for the request to reject.
+        ("openai", "http://[host/v1", None),
         ("openai", "http://host/v1/chat/completions", None),
         ("openai", "http://host/v1/chat/completions/", None),
         ("anthropic", "http://host/v1", "http://host/v1/messages"),
@@ -1359,6 +1368,21 @@ def test_base_url_api_base_falls_back_for_openai_compatible_provider(
     assert [call.kwargs["url"] for call in mock_post.call_args_list] == [
         "http://localhost:11434/v1",
         "http://localhost:11434/v1/chat/completions",
+    ]
+
+
+def test_base_url_with_dots_in_query_string_is_called_as_given(monkeypatch, confirmed_endpoints):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post",
+        return_value=_http_response(200, _chat_response(json.dumps({"result": "yes"}))),
+    ) as mock_post:
+        output = _invoke_openai_judge("http://host/judge?sig=a..b")
+
+    assert json.loads(output.response) == {"result": "yes"}
+    assert [call.kwargs["url"] for call in mock_post.call_args_list] == [
+        "http://host/judge?sig=a..b"
     ]
 
 
