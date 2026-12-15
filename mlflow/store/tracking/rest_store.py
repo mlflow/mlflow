@@ -2,6 +2,7 @@ import functools
 import json
 import logging
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import quote
 
 from mlflow.entities.model_registry.prompt_version import PromptVersion
 
@@ -2492,9 +2493,15 @@ class RestStore(
             dataset_id: The ID of the dataset.
             key: The tag key to delete.
         """
-        self._call_endpoint(
-            DeleteDatasetTag, None, endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/tags/{key}"
-        )
+        endpoint = f"/api/3.0/mlflow/datasets/{dataset_id}/tags"
+        if key and "/" not in key and key not in (".", ".."):
+            self._call_endpoint(
+                DeleteDatasetTag, None, endpoint=f"{endpoint}/{quote(key, safe='')}"
+            )
+            return
+
+        req_body = message_to_json(DeleteDatasetTag(key=key))
+        self._call_endpoint(DeleteDatasetTag, req_body, endpoint=endpoint)
 
     @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
     def get_dataset_experiment_ids(self, dataset_id: str) -> list[str]:
