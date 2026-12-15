@@ -1906,7 +1906,7 @@ class FileStore(AbstractStore):
             trace_id: The ID of the trace.
             key: The string key of the tag.
         """
-        _validate_writable_trace_tag_key(key)
+        _validate_tag_name(key)
         _validate_file_store_key(key)
         trace_dir = self._find_trace_dir(trace_id, assert_exists=True)
         tag_path = os.path.join(trace_dir, FileStore.TRACE_TAGS_FOLDER_NAME, key)

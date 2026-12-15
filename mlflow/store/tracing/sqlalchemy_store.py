@@ -199,7 +199,6 @@ from mlflow.utils.validation import (
     _validate_trace_archival_location,
     _validate_trace_archival_retention_string,
     _validate_trace_tag,
-    _validate_writable_trace_tag_key,
     validate_delete_traces_parameters,
 )
 from mlflow.utils.workspace_context import get_request_workspace
@@ -1480,7 +1479,6 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             trace_id: The ID of the trace.
             key: The string key of the tag.
         """
-        _validate_writable_trace_tag_key(key)
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
             self._validate_trace_accessible(session, trace_id)
             if key == TraceTagKey.TRACE_NAME:
