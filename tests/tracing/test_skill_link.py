@@ -341,13 +341,14 @@ def test_alias_lookup_sends_workspace_only_when_it_differs_from_current(
 
 @skip_when_testing_trace_sdk
 @pytest.mark.parametrize("workspaces_enabled", [False, True], ids=["disabled", "enabled"])
-def test_alias_lookup_validates_registry_workspace(tmp_path, monkeypatch, workspaces_enabled):
+def test_alias_lookup_validates_registry_workspace(
+    tmp_path, monkeypatch, db_uri, workspaces_enabled
+):
     from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
     from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
     from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(workspaces_enabled).lower())
-    db_uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
     artifact_uri = (tmp_path / "artifacts").as_uri()
     store_cls = WorkspaceAwareSqlAlchemyStore if workspaces_enabled else SqlAlchemyStore
     store = store_cls(db_uri, artifact_uri)

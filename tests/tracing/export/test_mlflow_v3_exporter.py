@@ -217,12 +217,18 @@ def test_export_preserves_skill_link_attributes(monkeypatch):
 
     with (
         mock.patch("mlflow.tracing.client.TracingClient.log_spans") as mock_log_spans,
-        mock.patch("mlflow.tracing.client.TracingClient.start_trace", return_value=trace_info),
-        mock.patch("mlflow.tracing.client.TracingClient._upload_trace_data"),
+        mock.patch(
+            "mlflow.tracing.client.TracingClient.start_trace", return_value=trace_info
+        ) as mock_start_trace,
+        mock.patch(
+            "mlflow.tracing.client.TracingClient._upload_trace_data"
+        ) as mock_upload_trace_data,
     ):
         exporter = MlflowV3SpanExporter()
         exporter.export([otel_span])
 
+    mock_start_trace.assert_called_once()
+    mock_upload_trace_data.assert_called_once()
     mock_log_spans.assert_called_once()
     exported_span = mock_log_spans.call_args.args[1][0]
     assert exported_span.get_attribute(SpanAttributeKey.SKILL_NAME) == "code-review"

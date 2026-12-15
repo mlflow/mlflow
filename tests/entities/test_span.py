@@ -242,6 +242,10 @@ def test_link_skill_alias_reassignment_preserves_recorded_versions():
 
     assert first_span.get_attribute(SpanAttributeKey.SKILL_VERSION) == 1
     assert second_span.get_attribute(SpanAttributeKey.SKILL_VERSION) == 2
+    assert client_cls.return_value.store.get_skill_version_by_alias.call_args_list == [
+        mock.call(name="code-review", alias="production", organization=""),
+        mock.call(name="code-review", alias="production", organization=""),
+    ]
 
 
 @pytest.mark.parametrize(
