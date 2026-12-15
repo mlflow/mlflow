@@ -7,6 +7,9 @@ import {
   GenericSkeleton,
   LockIcon,
   TableSkeleton,
+  Button,
+  DropdownMenu,
+  OverflowIcon,
 } from '@databricks/design-system';
 import { withErrorBoundary } from '../../common/utils/withErrorBoundary';
 import { FormattedMessage, useIntl } from 'react-intl';
@@ -50,7 +53,19 @@ const breadcrumbs = (
   </Breadcrumb>
 );
 
-const AgentPluginDetailHeader = ({ plugin }: { plugin: AgentPlugin }) => {
+const AgentPluginDetailHeader = ({
+  plugin,
+  onCreateVersion,
+  onEdit,
+  onEditTags,
+  onDelete,
+}: {
+  plugin: AgentPlugin;
+  onCreateVersion: () => void;
+  onEdit: () => void;
+  onEditTags: () => void;
+  onDelete?: () => void;
+}) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const isDimmed = isAgentPluginDimmed(plugin);
@@ -81,6 +96,49 @@ const AgentPluginDetailHeader = ({ plugin }: { plugin: AgentPlugin }) => {
               />
             )}
           </span>
+        }
+        buttons={
+          <>
+            {onDelete && (
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                  <Button
+                    componentId="mlflow.agent_plugin_registry.detail.actions"
+                    icon={<OverflowIcon />}
+                    aria-label={intl.formatMessage({
+                      defaultMessage: 'More actions',
+                      description: 'Aria label for skill detail actions menu',
+                    })}
+                  />
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Content>
+                  <DropdownMenu.Item componentId="mlflow.agent_plugin_registry.detail.actions.edit" onClick={onEdit}>
+                    <FormattedMessage
+                      defaultMessage="Edit"
+                      description="Agnet Plugin detail action that edits description and icons"
+                    />
+                  </DropdownMenu.Item>
+                  {onDelete && (
+                    <DropdownMenu.Item
+                      componentId="mlflow.agent_plugin_registry.detail.actions.delete"
+                      onClick={onDelete}
+                    >
+                      <FormattedMessage
+                        defaultMessage="Delete"
+                        description="Agent Plugin detail action that deletes the agent plugin"
+                      />
+                    </DropdownMenu.Item>
+                  )}
+                </DropdownMenu.Content>
+              </DropdownMenu.Root>
+            )}
+            <Button componentId="mlflow.agent_plugin_registry.create_version" type="primary" onClick={onCreateVersion}>
+              <FormattedMessage
+                defaultMessage="Create agent plugin version"
+                description="Button that adds an external-source version to this agent plugin"
+              />
+            </Button>
+          </>
         }
       />
       {plugin.description && (
@@ -223,7 +281,13 @@ const AgentPluginDetailPage = () => {
   return (
     <ScrollablePageWrapper css={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       <Spacer shrinks={false} />
-      <AgentPluginDetailHeader plugin={plugin} />
+      <AgentPluginDetailHeader
+        plugin={plugin}
+        onCreateVersion={() => {}}
+        onEditTags={() => {}}
+        onEdit={() => {}}
+        onDelete={() => {}}
+      />
       <Spacer shrinks={false} />
       <div css={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
         <div css={{ flex: '0 0 320px', display: 'flex', flexDirection: 'column' }}>

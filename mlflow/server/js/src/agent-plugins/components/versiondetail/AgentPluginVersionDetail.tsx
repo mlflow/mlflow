@@ -25,7 +25,7 @@ import { isPermissionDeniedError } from '../../../skill-registry/utils';
 import { emptyValuePlaceholder } from '../const';
 import AgentPluginVersionDetailMembers from './AgentPluginVersionDetailMembers';
 import AgentPluginVersionDetailFiles from './AgentPluginVersionDetailFiles';
-import AgentPluginVersionDetailPluginJSON from './AgentPluginVersionDetailPluginJSON';
+import AgentPluginVersionDetailJSON from './AgentPluginVersionDetailJSON';
 import AgentPluginVersionDetailUsedBy from './AgentPluginVersionDetailUsedBy';
 
 enum PluginTabs {
@@ -356,7 +356,7 @@ export const AgentPluginVersionDetail = ({
           <AgentPluginVersionDetailFiles />
         </Tabs.Content>
         <Tabs.Content value={PluginTabs.JSON} css={{ ...flexColumnGapStyles(theme, theme.spacing.md) }}>
-          <AgentPluginVersionDetailPluginJSON />
+          <AgentPluginVersionDetailJSON manifest={version.plugin_json} />
         </Tabs.Content>
         <Tabs.Content value={PluginTabs.USEDBY} css={{ ...flexColumnGapStyles(theme, theme.spacing.md) }}>
           <AgentPluginVersionDetailUsedBy />

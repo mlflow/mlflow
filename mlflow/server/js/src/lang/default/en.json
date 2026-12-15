@@ -3375,6 +3375,10 @@
     "defaultMessage": "Actions ({count})",
     "description": "Label for the bulk actions dropdown trigger, showing how many traces are selected"
   },
+  "8Qx5As": {
+    "defaultMessage": "Raw plugin.json",
+    "description": "Accessible label for the read-only Agent Plugin manifest editor"
+  },
   "8Rlf8s": {
     "defaultMessage": "— The model decides whether to call one or more tools (default).",
     "description": "Description of the Auto tool choice in the Tools info popover"
@@ -3550,6 +3554,10 @@
   "8ypivi": {
     "defaultMessage": "percentage points",
     "description": "Unit for a pass-rate difference"
+  },
+  "8zGnnw": {
+    "defaultMessage": "No plugin.json available for this version.",
+    "description": "Empty Agent Plugin manifest tab"
   },
   "9+31Wm": {
     "defaultMessage": "Prompt name",
@@ -6347,6 +6355,10 @@
     "defaultMessage": "Compare this run with other evaluation runs",
     "description": "Tooltip for the compare button on the run detail page"
   },
+  "Hesv39": {
+    "defaultMessage": "Copy plugin.json",
+    "description": "Accessible label for the Agent Plugin manifest copy button"
+  },
   "Hf9XNb": {
     "defaultMessage": "All queues",
     "description": "Review queue sidebar: show-all-queues filter"
@@ -7330,6 +7342,10 @@
   "KcGozs": {
     "defaultMessage": "Endpoint:",
     "description": "Endpoint selector label"
+  },
+  "KdA5nW": {
+    "defaultMessage": "Delete",
+    "description": "Agent Plugin detail action that deletes the agent plugin"
   },
   "KdsrPi": {
     "defaultMessage": "Assessments",
@@ -14895,6 +14911,10 @@
     "defaultMessage": "just now",
     "description": "Review queue table: date-added cell, less than a minute ago"
   },
+  "hRo3eL": {
+    "defaultMessage": "Edit",
+    "description": "Agnet Plugin detail action that edits description and icons"
+  },
   "hScFL8": {
     "defaultMessage": "User",
     "description": "Column selector label for the user column"
@@ -17658,6 +17678,10 @@
   "pfyUes": {
     "defaultMessage": "See details",
     "description": "Evaluation review > assessments > see details button"
+  },
+  "pilsx4": {
+    "defaultMessage": "Create agent plugin version",
+    "description": "Button that adds an external-source version to this agent plugin"
   },
   "pjCmlG": {
     "defaultMessage": "Usage",

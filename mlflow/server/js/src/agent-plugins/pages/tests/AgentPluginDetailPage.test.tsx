@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DesignSystemProvider } from '@databricks/design-system';
@@ -17,6 +17,16 @@ import {
 } from '../../test-utils';
 import { AgentPluginStatus } from '../../types';
 import AgentPluginDetailPage from '../AgentPluginDetailPage';
+
+// Monaco does not render in jsdom.
+jest.mock(
+  '../../../experiment-tracking/pages/experiment-evaluation-datasets-v2/components/LazyJsonRecordEditor',
+  () => ({
+    LazyJsonRecordEditor: ({ ariaLabel, value, readOnly }: { ariaLabel: string; value: string; readOnly: boolean }) => (
+      <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} />
+    ),
+  }),
+);
 
 const plugin = createMockAgentPlugin({
   name: 'incident-response',
@@ -58,6 +68,13 @@ const latestVersion = createMockAgentPluginVersion({
   name: plugin.name,
   organization: plugin.organization,
   version: '10.2.0',
+  plugin_json: {
+    $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
+    name: plugin.name,
+    version: '10.2.0',
+    author: { name: 'Site Reliability' },
+    'x-release': { channel: 'production' },
+  },
   status: AgentPluginStatus.ACTIVE,
   aliases: ['production'],
   source_type: 'git',
@@ -256,11 +273,9 @@ describe('AgentPluginDetailPage', () => {
     await screen.findByRole('heading', { name: 'Viewing version 10.2.0' });
     const details = getSelectedVersionDetails();
 
-    expect(details.getByText('Active')).toBeInTheDocument();
+    expect(details.getByText('Status:').nextElementSibling).toHaveTextContent('Active');
     expect(details.getByText('alice@example.com')).toBeInTheDocument();
     expect(details.getByText('11/10/2026, 12:00:00 PM')).toBeInTheDocument();
-    expect(details.getByText('release-manager@example.com')).toBeInTheDocument();
-    expect(details.getByText('11/12/2026, 12:00:00 PM')).toBeInTheDocument();
     expect(details.getByText('Packaged')).toBeInTheDocument();
     expect(details.getByText('Git')).toBeInTheDocument();
     expect(details.getByRole('link', { name: 'https://github.com/acme/incident-plugins.git' })).toHaveAttribute(
@@ -297,15 +312,34 @@ describe('AgentPluginDetailPage', () => {
     expect(details.getByText(/^@\s*legacy$/)).toBeInTheDocument();
     expect(details.getByText('agent-plugins:/@platform/incident-response/2.9.0')).toBeInTheDocument();
     expect(details.getByText('agent-plugins:/@platform/incident-response@legacy')).toBeInTheDocument();
-    expect(details.queryByText('release-manager@example.com')).not.toBeInTheDocument();
     expect(details.queryByText('Ref: release/10.2')).not.toBeInTheDocument();
     expect(details.queryByTitle('production')).not.toBeInTheDocument();
     expect(details.queryByText('@ latest')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 2, name: '@platform/incident-response' })).toBeInTheDocument();
-    expect(screen.getByText('Latest version: 10.2.0')).toBeInTheDocument();
-    expect(screen.getByText('Updated by: registry-admin@example.com')).toBeInTheDocument();
     expect(screen.getByText('Investigate incidents and prepare remediation reports.')).toBeInTheDocument();
     expect(getVersionLabels()).toHaveLength(6);
+  });
+
+  it('shows and copies the complete manifest for the selected version', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const openManifest = async () => {
+      await user.click(await screen.findByRole('tab', { name: 'plugin.json' }));
+      return screen.getByRole('tabpanel', { name: 'plugin.json' });
+    };
+    const panel = await openManifest();
+    const json = JSON.stringify(latestVersion.plugin_json, null, 2);
+    const editor = within(panel).getByRole('textbox', { name: 'Raw plugin.json' });
+    expect(editor).toHaveAttribute('readonly');
+    expect(editor).toHaveValue(json);
+    await user.click(within(panel).getByRole('button', { name: 'Copy plugin.json' }));
+    expect(await navigator.clipboard.readText()).toBe(json);
+
+    await user.click(screen.getByText('Version 2.9.0'));
+    expect(within(await openManifest()).getByRole('textbox', { name: 'Raw plugin.json' })).toHaveValue(
+      JSON.stringify(legacyVersion.plugin_json, null, 2),
+    );
   });
 
   it('shows members for the selected version and links to the pinned skill version', async () => {

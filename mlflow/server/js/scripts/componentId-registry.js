@@ -550,11 +550,17 @@ module.exports = {
 
   // -- mlflow.agent_plugin_registry --
   "mlflow.agent_plugin_registry.create": "",
+  "mlflow.agent_plugin_registry.create_version": "",
+  "mlflow.agent_plugin_registry.detail.actions": "",
+  "mlflow.agent_plugin_registry.detail.actions.delete": "",
+  "mlflow.agent_plugin_registry.detail.actions.edit": "",
   "mlflow.agent_plugin_registry.detail.breadcrumb_back": "",
   "mlflow.agent_plugin_registry.detail.description_toggle": "",
   "mlflow.agent_plugin_registry.detail.error": "",
   "mlflow.agent_plugin_registry.detail.error.retry": "",
+  "mlflow.agent_plugin_registry.detail.manifest.copy": "",
   "mlflow.agent_plugin_registry.detail.members.count": "",
+  "mlflow.agent_plugin_registry.detail.members.mcp_link": "",
   "mlflow.agent_plugin_registry.detail.members.mcp_name": "",
   "mlflow.agent_plugin_registry.detail.members.name_header": "",
   "mlflow.agent_plugin_registry.detail.members.reference_header": "",

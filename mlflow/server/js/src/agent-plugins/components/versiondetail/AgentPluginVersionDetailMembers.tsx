@@ -11,11 +11,19 @@ import {
 import { FormattedMessage, FormattedNumber, useIntl } from 'react-intl';
 
 import { Link } from '../../../common/utils/RoutingUtils';
+import MCPRegistryRoutes from '../../../mcp-registry/routes';
 import SkillRegistryRoutes from '../../../skill-registry/routes';
 import { formatSkillIdentity, parsePinnedSkillUri } from '../../../skill-registry/utils';
 import type { AgentPluginStatus, AgentPluginVersion } from '../../types';
 import { formatAgentPluginStatusLabel, STATUS_TAG_COLOR } from '../../utils';
 import { emptyValuePlaceholder } from '../const';
+
+const memberLinkStyles = {
+  // Override Du Bois typography's nested link colors, including hover and focus.
+  '&&:any-link': { color: 'inherit' },
+  '&:hover': { textDecoration: 'underline' },
+  '&:focus-visible': { outline: '2px solid currentColor', outlineOffset: 1 },
+};
 
 const MemberState = ({ status }: { status?: AgentPluginStatus }) => {
   const intl = useIntl();
@@ -41,6 +49,7 @@ const SkillMemberRow = ({ uri, status }: { uri: string; status?: AgentPluginStat
             <Link
               componentId="mlflow.agent_plugin_registry.detail.members.skill_link"
               to={SkillRegistryRoutes.getSkillDetailRoute(pinned.name, pinned.organization, pinned.version)}
+              css={memberLinkStyles}
             >
               {formatSkillIdentity(pinned.name, pinned.organization)}
             </Link>
@@ -56,6 +65,34 @@ const SkillMemberRow = ({ uri, status }: { uri: string; status?: AgentPluginStat
     </TableRow>
   );
 };
+
+const MCPServerMemberRow = ({
+  name,
+  version,
+  status,
+}: {
+  name: string;
+  version?: string;
+  status?: AgentPluginStatus;
+}) => (
+  <TableRow>
+    <TableCell>
+      <Tag color="teal" componentId="mlflow.agent_plugin_registry.detail.members.mcp_name">
+        <Link
+          componentId="mlflow.agent_plugin_registry.detail.members.mcp_link"
+          to={MCPRegistryRoutes.getMCPServerDetailRoute(name, version)}
+          css={memberLinkStyles}
+        >
+          {name}
+        </Link>
+      </Tag>
+    </TableCell>
+    <TableCell>{version ?? emptyValuePlaceholder}</TableCell>
+    <TableCell>
+      <MemberState status={status} />
+    </TableCell>
+  </TableRow>
+);
 
 const MemberTable = ({
   headingId,
@@ -130,22 +167,9 @@ const AgentPluginVersionDetailMembers = ({ version }: { version: AgentPluginVers
           description="Empty Agent Plugin MCP members"
         />
       }
-      rows={Object.keys(version.mcp_servers ?? {}).map((name) => {
-        const member = version.dev_member_metadata?.mcp_versions?.[name];
-        return (
-          <TableRow key={name}>
-            <TableCell>
-              <Tag color="teal" componentId="mlflow.agent_plugin_registry.detail.members.mcp_name">
-                {name}
-              </Tag>
-            </TableCell>
-            <TableCell>{member?.version ?? emptyValuePlaceholder}</TableCell>
-            <TableCell>
-              <MemberState status={member?.status} />
-            </TableCell>
-          </TableRow>
-        );
-      })}
+      rows={Object.keys(version.mcp_servers ?? {}).map((name) => (
+        <MCPServerMemberRow key={name} name={name} {...version.dev_member_metadata?.mcp_versions?.[name]} />
+      ))}
     />
   </>
 );
