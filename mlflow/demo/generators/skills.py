@@ -45,7 +45,7 @@ class _DemoSkill:
         return f"@{self.organization}/{self.name}" if self.organization else self.name
 
 
-_SKILLS = (
+DEMO_SKILLS = (
     _DemoSkill(
         name=DEMO_SKILL_NAME,
         organization=DEMO_SKILL_ORGANIZATION,
@@ -100,7 +100,7 @@ class SkillsDemoGenerator(BaseDemoGenerator):
         client = MlflowClient()
         existing = self._get_skills(client)
         entity_ids = []
-        for demo in _SKILLS:
+        for demo in DEMO_SKILLS:
             skill = existing.get((demo.organization, demo.name))
             if skill is None:
                 skill = client.create_skill(
@@ -169,7 +169,7 @@ class SkillsDemoGenerator(BaseDemoGenerator):
 
     @staticmethod
     def _get_skills(client: MlflowClient) -> dict[tuple[str, str], Skill]:
-        identities = [demo.identity for demo in _SKILLS]
+        identities = [demo.identity for demo in DEMO_SKILLS]
         return {
             (skill.organization, skill.name): skill
             for skill in client.search_skills(include_skill_identities=identities)
@@ -184,7 +184,7 @@ class SkillsDemoGenerator(BaseDemoGenerator):
             from mlflow.server.skill_registry.deletion import delete_skill
         else:
             delete_skill = client.delete_skill
-        descriptions = {(demo.organization, demo.name): demo.description for demo in _SKILLS}
+        descriptions = {(demo.organization, demo.name): demo.description for demo in DEMO_SKILLS}
         for (organization, name), skill in self._get_skills(client).items():
             if skill.description == descriptions[organization, name]:
                 delete_skill(name=name, organization=organization)

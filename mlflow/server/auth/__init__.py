@@ -56,6 +56,7 @@ from mlflow import MlflowException
 from mlflow.entities.evaluation_dataset import EvaluationDataset
 from mlflow.entities.experiment import Experiment
 from mlflow.entities.lifecycle_stage import LifecycleStage
+from mlflow.entities.mcp_server import MCPStatus
 from mlflow.entities.skill import Skill
 from mlflow.environment_variables import (
     _MLFLOW_AUTH_ADMIN_BOOTSTRAPPED,
@@ -3019,9 +3020,76 @@ def _can_modify_existing_demo(username: str) -> bool:
     return True
 
 
+def _can_generate_demo_skills(username: str) -> bool:
+    from mlflow.demo.generators.skills import DEMO_SKILLS
+
+    for demo in DEMO_SKILLS:
+        if not validate_can_create_skill(username, demo.organization, demo.name):
+            return False
+        key = _format_skill_registry_resource_key(demo.organization, demo.name)
+        skill = _fetch_or_none(_get_skill_for_auth, key)
+        if skill is not None and skill.description == demo.description:
+            permission = _get_role_permission_or_default(
+                _role_permission_for_known_workspace(
+                    username, RESOURCE_TYPE_SKILL, key, skill.workspace
+                )
+            )
+            if not permission.can_manage:
+                return False
+    return True
+
+
+def _can_generate_demo_mcp_servers(username: str) -> bool:
+    from mlflow.demo.generators.mcp_servers import DEMO_MCP_SERVERS
+
+    tracking_store = _get_tracking_store()
+    for demo in DEMO_MCP_SERVERS:
+        if not _mcp_auto_create_not_denied(username, demo.name):
+            return False
+        # Publishing a deprecated sample includes an update after creating its version.
+        if any(
+            version.status == MCPStatus.DEPRECATED for version in demo.versions
+        ) and not authorize(
+            username,
+            (RESOURCE_TYPE_WORKSPACE, "*"),
+            [
+                Requirement(
+                    RESOURCE_TYPE_MCP_SERVER_VERSION,
+                    "*",
+                    "update",
+                    fallback_if_no_grant=(
+                        Requirement(RESOURCE_TYPE_WORKSPACE, "*", ACTION_NOT_DENIED),
+                    ),
+                )
+            ],
+        ):
+            return False
+
+        server = _fetch_or_none(tracking_store.get_mcp_server, demo.name)
+        if server is not None and demo.matches_description(server.description):
+            permission = _get_role_permission_or_default(
+                _role_permission_for_known_workspace(
+                    username, RESOURCE_TYPE_MCP_SERVER, server.name, server.workspace
+                )
+            )
+            # Refresh may demote active versions before deleting the server. Delete also
+            # implies update on both tiers.
+            if not permission.can_delete or not _mcp_server_version_action_allowed(
+                username, server.name, "delete"
+            ):
+                return False
+    return True
+
+
 def validate_can_generate_demo() -> bool:
     # Lazy: importing `mlflow.demo` loads every demo generator.
+    from mlflow.demo.base import DemoFeature
     from mlflow.demo.data import DEMO_PROMPTS
+
+    features = (
+        (request.get_json(silent=True) or {}).get("features") if has_request_context() else None
+    )
+    username = authenticate_request().username
 
     # Demo generation creates an experiment, prompts and their data in the request workspace
     # with server privileges, so it takes the same create checks as creating each one directly.
@@ -3036,7 +3104,15 @@ def validate_can_generate_demo() -> bool:
             _workspace_create_not_denied(resource_type)
             for resource_type in _DEMO_GENERATED_SUB_RESOURCE_TYPES
         )
-        and _can_modify_existing_demo(authenticate_request().username)
+        and _can_modify_existing_demo(username)
+        and (
+            (features is not None and DemoFeature.SKILLS not in features)
+            or _can_generate_demo_skills(username)
+        )
+        and (
+            (features is not None and DemoFeature.MCP_SERVERS not in features)
+            or _can_generate_demo_mcp_servers(username)
+        )
     )
 
 

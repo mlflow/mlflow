@@ -43,8 +43,14 @@ class _DemoServer:
     versions: tuple[_DemoVersion, ...]
     preview_description: str | None = None
 
+    def matches_description(self, description: str | None) -> bool:
+        return description is not None and description in (
+            self.description,
+            self.preview_description,
+        )
 
-_SERVERS = (
+
+DEMO_MCP_SERVERS = (
     _DemoServer(
         name=DEMO_MCP_SERVER_NAME,
         description="Demo MCP server with a sample customer support knowledge base tool.",
@@ -106,7 +112,7 @@ class MCPServersDemoGenerator(BaseDemoGenerator):
         client = MlflowClient()
         existing = self._get_servers(client)
         entity_ids = []
-        for demo in _SERVERS:
+        for demo in DEMO_MCP_SERVERS:
             server = existing.get(demo.name)
             if server is None:
                 server = client.create_mcp_server(demo.name, description=demo.description)
@@ -143,7 +149,7 @@ class MCPServersDemoGenerator(BaseDemoGenerator):
 
     @staticmethod
     def _get_servers(client: MlflowClient) -> dict[str, MCPServer]:
-        names = ", ".join(f"'{demo.name}'" for demo in _SERVERS)
+        names = ", ".join(f"'{demo.name}'" for demo in DEMO_MCP_SERVERS)
         return {
             server.name: server
             for server in client.search_mcp_servers(filter_string=f"name IN ({names})")
@@ -154,12 +160,10 @@ class MCPServersDemoGenerator(BaseDemoGenerator):
 
     def delete_demo(self) -> None:
         client = MlflowClient()
-        demos = {demo.name: demo for demo in _SERVERS}
+        demos = {demo.name: demo for demo in DEMO_MCP_SERVERS}
         for server in self._get_servers(client).values():
             demo = demos[server.name]
-            if server.description != demo.description and (
-                demo.preview_description is None or server.description != demo.preview_description
-            ):
+            if not demo.matches_description(server.description):
                 continue
             for version in client.search_mcp_server_versions(server.name):
                 if version.status == MCPStatus.ACTIVE:
