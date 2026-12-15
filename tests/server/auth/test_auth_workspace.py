@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import os
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
@@ -3113,6 +3114,9 @@ def test_search_model_versions_backfill_follows_opaque_backend_page_tokens(
     from mlflow.store.entities import PagedList
 
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    monkeypatch.setenv(
+        "MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode()
+    )
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     _set_workspace_permission(store, username, NO_PERMISSIONS.name)
@@ -3160,6 +3164,7 @@ def test_search_model_versions_backfill_follows_opaque_backend_page_tokens(
     # The caller's token counts the readable rows they hold; the store's tokens stay sealed in it.
     token = base64.b64decode(response["next_page_token"])
     assert json.loads(token)["offset"] == 1
+    assert base64.b64decode(json.loads(token)["resume"])
     assert b"opaque" not in token
     assert [version["version"] for version in response["model_versions"]] == ["1"]
 

@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -9,6 +10,8 @@ from starlette.testclient import TestClient
 from werkzeug.datastructures import Authorization
 
 from mlflow.entities.mcp_server import MCPStatus
+from mlflow.environment_variables import MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY
+from mlflow.exceptions import MlflowException
 from mlflow.server import auth, handlers
 from mlflow.server.auth.permissions import DENY, READ
 from mlflow.store.entities.paged_list import PagedList
@@ -423,6 +426,55 @@ def test_retained_search_returns_no_token_before_unreadable_tail(
         assert call.kwargs["order_by"] == ["name ASC"]
 
 
+def _new_page_token_key():
+    return base64.b64encode(os.urandom(32)).decode()
+
+
+@pytest.fixture
+def page_token_key(monkeypatch, request):
+    """Configure a page token key, or none under ``indirect`` parametrization with ``False``."""
+    if getattr(request, "param", True):
+        monkeypatch.setenv(MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name, _new_page_token_key())
+        return True
+    monkeypatch.delenv(MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name, raising=False)
+    return False
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # The example the basic-auth docs give for the Flask secret.
+        "my-secret-key",
+        "not base64!",
+        base64.b64encode(bytes(16)).decode(),
+        base64.b64encode(bytes(33)).decode(),
+        base64.urlsafe_b64encode(b"\xff" * 32).decode(),
+    ],
+)
+def test_page_token_key_must_be_32_base64_encoded_bytes(monkeypatch, value):
+    monkeypatch.setenv(MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name, value)
+    with pytest.raises(MlflowException, match="MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY"):
+        auth.get_page_token_encryption_key()
+
+
+@pytest.mark.parametrize("value", [None, "", " \n"])
+def test_page_token_key_is_optional(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv(MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name, raising=False)
+    else:
+        monkeypatch.setenv(MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name, value)
+    assert auth.get_page_token_encryption_key() is None
+
+
+def test_page_token_key_may_end_with_a_newline(monkeypatch):
+    key = os.urandom(32)
+    monkeypatch.setenv(
+        MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name, base64.b64encode(key).decode() + "\n"
+    )
+    assert auth.get_page_token_encryption_key() == key
+
+
+@pytest.mark.usefixtures("page_token_key")
 def test_search_continuation_length_does_not_vary_with_the_store_position():
     positions = [
         ("", 0),
@@ -440,7 +492,8 @@ def test_search_continuation_length_does_not_vary_with_the_store_position():
     assert len(lengths) == 1
 
 
-def test_search_continuation_opens_only_for_the_caller_it_was_sealed_for():
+@pytest.mark.usefixtures("page_token_key")
+def test_search_continuation_opens_only_for_the_caller_and_key_it_was_sealed_with(monkeypatch):
     landmark = auth._SearchLandmark("opaque-store-token", 3, "model", "7")
     token = auth._encode_search_continuation(5, landmark, "reader")
 
@@ -449,6 +502,20 @@ def test_search_continuation_opens_only_for_the_caller_it_was_sealed_for():
         5, landmark
     )
     assert auth._decode_search_continuation(token, "other") == auth._SearchContinuation(5)
+
+    monkeypatch.setenv(MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name, _new_page_token_key())
+    assert auth._decode_search_continuation(token, "reader") == auth._SearchContinuation(5)
+
+    monkeypatch.delenv(MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name)
+    assert auth._decode_search_continuation(token, "reader") == auth._SearchContinuation(5)
+
+
+@pytest.mark.parametrize("page_token_key", [False], indirect=True)
+def test_search_continuation_is_a_bare_readable_offset_without_a_page_token_key(page_token_key):
+    landmark = auth._SearchLandmark("opaque-store-token", 3, "model", "7")
+    token = auth._encode_search_continuation(5, landmark, "reader")
+
+    assert json.loads(base64.b64decode(token)) == {"offset": 5}
 
 
 def _continuation_offset(token):
@@ -489,7 +556,10 @@ def paged_search_setup(
 @pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
 @pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
 @pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
-def test_retained_search_pages_and_tokens_ignore_unreadable_rows(paged_search_setup):
+@pytest.mark.parametrize("page_token_key", [True, False], indirect=True)
+def test_retained_search_pages_and_tokens_ignore_unreadable_rows(
+    paged_search_setup, page_token_key
+):
     registry, _, page = paged_search_setup
 
     def walk():
@@ -497,6 +567,11 @@ def test_retained_search_pages_and_tokens_ignore_unreadable_rows(paged_search_se
         token = None
         for _ in range(5):
             names, token = page(token)
+            if token:
+                # Only a server with a page token key adds a resume point to the readable offset.
+                assert set(json.loads(base64.b64decode(token))) == (
+                    {"offset", "resume"} if page_token_key else {"offset"}
+                )
             # A token's length must not vary with the store position sealed inside it.
             pages.append((names, token and (_continuation_offset(token), len(token))))
             if not token:
@@ -515,6 +590,7 @@ def test_retained_search_pages_and_tokens_ignore_unreadable_rows(paged_search_se
 @pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
 @pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
 @pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+@pytest.mark.usefixtures("page_token_key")
 def test_retained_search_resumes_without_reading_earlier_pages(paged_search_setup):
     _, search, page = paged_search_setup
     _, token = page()
@@ -531,17 +607,22 @@ def test_retained_search_resumes_without_reading_earlier_pages(paged_search_setu
 @pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
 @pytest.mark.parametrize("grant", ["wildcard"])
 @pytest.mark.parametrize(
-    ("reads_prompts", "searches"),
+    ("page_token_key", "reads_prompts", "searches"),
     [
         # A caller who may not read prompts holds no backend token: each page but the last costs
         # the search that returns it and one that finds the readable row after it.
-        (False, 9),
+        (True, False, 9),
+        # Without a page token key there is no resume point, so each request reads the listing
+        # from its first page up to the row after the page it returns.
+        (False, False, 19),
         # Nothing can be hidden from a caller who reads both, so the backend paginates.
-        (True, 5),
+        (True, True, 5),
+        (False, True, 5),
     ],
+    indirect=["page_token_key"],
 )
-def test_search_walk_costs_at_most_two_backend_searches_a_page(
-    large_scope_search_setup, paged_search_setup, reads_prompts, searches
+def test_search_walk_backend_searches(
+    large_scope_search_setup, paged_search_setup, page_token_key, reads_prompts, searches
 ):
     auth_store, _, _, role, _, _ = large_scope_search_setup
     if reads_prompts:
@@ -570,6 +651,7 @@ def test_search_walk_costs_at_most_two_backend_searches_a_page(
         ("visible", ["z-readable"]),
     ],
 )
+@pytest.mark.usefixtures("page_token_key")
 def test_retained_search_resumes_at_the_same_row_after_rows_change(
     paged_search_setup, collection, deleted, expected
 ):
@@ -591,6 +673,7 @@ def test_retained_search_resumes_at_the_same_row_after_rows_change(
 @pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
 @pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
 @pytest.mark.parametrize("resume", [None, "", "not-sealed-by-this-server", 7])
+@pytest.mark.usefixtures("page_token_key")
 def test_retained_search_resumes_by_offset_without_a_usable_resume_point(
     paged_search_setup, resume
 ):
@@ -606,6 +689,25 @@ def test_retained_search_resumes_by_offset_without_a_usable_resume_point(
     names, _ = page(base64.b64encode(json.dumps(payload).encode()).decode())
 
     assert names == ["visible"]
+    assert search.call_args_list[0].kwargs["page_token"] is None
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+def test_retained_search_ignores_resume_points_without_a_page_token_key(
+    paged_search_setup, page_token_key, monkeypatch
+):
+    _, search, page = paged_search_setup
+    _, sealed = page()
+    assert "resume" in json.loads(base64.b64decode(sealed))
+    monkeypatch.delenv(MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name)
+    search.reset_mock()
+
+    names, token = page(sealed)
+
+    assert names == ["visible"]
+    assert json.loads(base64.b64decode(token)) == {"offset": 2}
     assert search.call_args_list[0].kwargs["page_token"] is None
 
 

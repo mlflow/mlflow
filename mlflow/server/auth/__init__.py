@@ -63,6 +63,7 @@ from mlflow.environment_variables import (
     MLFLOW_AUTH_ADMIN_PASSWORD,
     MLFLOW_AUTH_ADMIN_USERNAME,
     MLFLOW_AUTH_CONFIG_PATH,
+    MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY,
     MLFLOW_BASIC_AUTH_FAIL_CLOSED,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_FLASK_SERVER_SECRET_KEY,
@@ -529,7 +530,11 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
 from mlflow.utils import workspace_context
-from mlflow.utils.crypto import _encrypt_with_aes_gcm, decrypt_with_aes_gcm
+from mlflow.utils.crypto import (
+    AES_256_KEY_LENGTH,
+    _encrypt_with_aes_gcm,
+    decrypt_with_aes_gcm,
+)
 from mlflow.utils.mlflow_tags import (
     MLFLOW_ISSUE_DETECTION_SCHEDULE,
     MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
@@ -3968,8 +3973,8 @@ class _SearchContinuation:
     Where a registry search resumes for a caller the store's own pagination cannot serve.
 
     ``offset`` is the number of readable rows the caller already has. ``landmark`` is the first
-    row of the page they are asking for and where the store last returned it, when their token
-    carried one this server can open.
+    row of the page they are asking for and where the store last returned it, when a page token
+    key is configured and their token carried one it opens.
     """
 
     offset: int
@@ -3977,34 +3982,55 @@ class _SearchContinuation:
 
 
 @functools.lru_cache(maxsize=8)
-def _search_continuation_key(server_secret: str | None) -> bytes:
-    # Without the server secret a key lasts for the process; other workers then resume by offset.
-    if server_secret is None:
-        return secrets.token_bytes(32)
-    return hmac.new(
-        server_secret.encode(), b"mlflow registry search continuation", "sha256"
-    ).digest()
+def _decode_page_token_encryption_key(encoded: str) -> bytes:
+    try:
+        key = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        key = b""
+    if len(key) != AES_256_KEY_LENGTH:
+        raise MlflowException(
+            f"`{MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name}` must be {AES_256_KEY_LENGTH} random "
+            "bytes, base64-encoded. Generate one with `openssl rand -base64 32` and set the same "
+            "value on every server."
+        )
+    return key
+
+
+def get_page_token_encryption_key() -> bytes | None:
+    """
+    Return the key that seals store positions into registry search page tokens, if one is set.
+
+    The key is its own setting rather than one derived from the Flask secret, which only has to
+    be non-empty and so cannot be relied on to keep a store position from the caller. Like
+    ``get_flask_server_secret_key``, this runs before any worker exists and in every worker, so a
+    malformed key fails the server at startup.
+    """
+    encoded = (MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.get() or "").strip()
+    return _decode_page_token_encryption_key(encoded) if encoded else None
 
 
 def _encode_search_continuation(offset: int, landmark: _SearchLandmark, username: str) -> str:
     """
-    A page token that resumes a registry search at ``landmark``.
+    A page token for the registry search page that starts at ``landmark``.
 
-    The offset counts readable rows, which the caller knows. The store position depends on rows
-    they cannot read, so it is encrypted, and padded so its length does not vary with it either.
+    The offset counts readable rows, which the caller knows. The landmark's store position depends
+    on rows they cannot read, so it is added only when there is a key to encrypt it with, and
+    padded so that the token's length does not vary with it either.
     """
-    position = json.dumps([landmark.store_token, landmark.index])
-    sealed = _encrypt_with_aes_gcm(
-        json.dumps([
-            position.ljust(-(-len(position) // 64) * 64),
-            landmark.name,
-            landmark.version,
-        ]).encode(),
-        _search_continuation_key(MLFLOW_FLASK_SERVER_SECRET_KEY.get()),
-        aad=username.encode(),
-    )
-    resume = base64.b64encode(sealed.nonce + sealed.ciphertext).decode()
-    return base64.b64encode(json.dumps({"offset": offset, "resume": resume}).encode()).decode()
+    payload = {"offset": offset}
+    if key := get_page_token_encryption_key():
+        position = json.dumps([landmark.store_token, landmark.index])
+        sealed = _encrypt_with_aes_gcm(
+            json.dumps([
+                position.ljust(-(-len(position) // 64) * 64),
+                landmark.name,
+                landmark.version,
+            ]).encode(),
+            key,
+            aad=username.encode(),
+        )
+        payload["resume"] = base64.b64encode(sealed.nonce + sealed.ciphertext).decode()
+    return base64.b64encode(json.dumps(payload).encode()).decode()
 
 
 def _decode_search_continuation(page_token: str, username: str) -> _SearchContinuation:
@@ -4019,16 +4045,15 @@ def _decode_search_continuation(page_token: str, username: str) -> _SearchContin
             pass
         case _:
             raise MlflowException.invalid_parameter_value("Invalid page token")
+    key = get_page_token_encryption_key()
+    if key is None:
+        return _SearchContinuation(offset)
     try:
-        opened = decrypt_with_aes_gcm(
-            base64.b64decode(payload["resume"]),
-            _search_continuation_key(MLFLOW_FLASK_SERVER_SECRET_KEY.get()),
-            aad=username.encode(),
-        )
+        opened = decrypt_with_aes_gcm(base64.b64decode(payload["resume"]), key, username.encode())
         position, name, version = json.loads(opened)
         store_token, index = json.loads(position)
     except (KeyError, TypeError, ValueError, MlflowException):
-        # No resume point this server sealed for this caller: the offset alone still resumes.
+        # No resume point sealed with this key for this caller: the offset alone still resumes.
         return _SearchContinuation(offset)
     return _SearchContinuation(offset, _SearchLandmark(store_token, index, name, version))
 
@@ -10831,6 +10856,7 @@ def create_app(app: Flask = app):
     # CSRF protection. it's important that this is a static key,
     # otherwise CSRF validation won't work across workers.
     app.secret_key = get_flask_server_secret_key()
+    get_page_token_encryption_key()
 
     # we only need to protect the CREATE_USER_UI route, since that's
     # the only browser-accessible route. the rest are client / REST
