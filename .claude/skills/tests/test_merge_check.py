@@ -491,9 +491,8 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     verdicts = tmp_path / "verdicts"
     verdicts.mkdir()
-    rationale = "Guard `@cache`.\nCheck `a < b && c` and `<input>`."
     (verdicts / f"{entry['name']}.json").write_text(
-        json.dumps({"merge": True, "rationale": rationale})
+        json.dumps({"merge": True, "rationale": "Fix `x`.\nCovers <input> and @example."})
     )
     gh.assert_called_once_with(*issue.args)
     gh.reset_mock()
@@ -534,13 +533,13 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
             assert body == (
                 f"✅ Enabled auto-merge for {head} ([workflow run]"
                 "(https://github.com/mlflow/mlflow/actions/runs/456/attempts/2?pr=123)).\n\n"
-                f"{rationale}"
+                "Fix `x`.<br>Covers &lt;input&gt; and &#64;example."
             )
         else:
             status = "Would enable auto-merge"
     assert gh.call_args_list == expected
     summary = (tmp_path / "summary").read_text()
-    assert f"\n{rationale}\n\n" in summary
+    assert "\nFix `x`.<br>Covers &lt;input&gt; and @example.\n\n" in summary
     assert status in summary
 
 
