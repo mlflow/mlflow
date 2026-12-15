@@ -11,6 +11,7 @@ from mlflow.environment_variables import MLFLOW_ALIAS_SKILL_CACHE_TTL_SECONDS
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
+from mlflow.tracing.client import TracingClient
 from mlflow.utils.validation import _validate_organization_name, _validate_skill_name
 from mlflow.utils.workspace_context import ServerWorkspaceContext
 from mlflow.utils.workspace_utils import resolve_entity_workspace_name
@@ -124,7 +125,8 @@ def resolve_skill_alias(
         ServerWorkspaceContext(resolved_workspace) if workspace is not None else nullcontext()
     )
     with workspace_context:
-        skill_version = mlflow.MlflowClient().get_skill_version_by_alias(
+        # `TracingClient` rather than `MlflowClient`, which the mlflow-tracing package lacks.
+        skill_version = TracingClient(tracking_uri).store.get_skill_version_by_alias(
             name=name, alias=alias, organization=organization
         )
 

@@ -23,11 +23,10 @@ def reset_skill_alias_cache():
     SkillAliasCache._reset_instance()
 
 
-@skip_when_testing_trace_sdk
 def test_alias_lookup_is_cached():
     skill_version = SkillVersion(name="code-review", version=7, workspace="team-a")
-    with mock.patch("mlflow.MlflowClient") as client_cls:
-        client_cls.return_value.get_skill_version_by_alias.return_value = skill_version
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
+        client_cls.return_value.store.get_skill_version_by_alias.return_value = skill_version
 
         assert resolve_skill_alias(
             name="code-review",
@@ -44,16 +43,15 @@ def test_alias_lookup_is_cached():
             cache_ttl_seconds=60,
         ) == (7, "team-a")
 
-    client_cls.return_value.get_skill_version_by_alias.assert_called_once_with(
+    client_cls.return_value.store.get_skill_version_by_alias.assert_called_once_with(
         name="code-review", alias="production", organization="acme"
     )
 
 
-@skip_when_testing_trace_sdk
 def test_alias_cache_expires():
     skill_version = SkillVersion(name="code-review", version=7, workspace="team-a")
-    with mock.patch("mlflow.MlflowClient") as client_cls:
-        client_cls.return_value.get_skill_version_by_alias.return_value = skill_version
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
+        client_cls.return_value.store.get_skill_version_by_alias.return_value = skill_version
         with mock.patch("mlflow.tracing.skill_link.time.time", side_effect=[100, 101.1, 101.1]):
             for _ in range(2):
                 assert resolve_skill_alias(
@@ -64,20 +62,19 @@ def test_alias_cache_expires():
                     cache_ttl_seconds=1,
                 ) == (7, "team-a")
 
-    assert client_cls.return_value.get_skill_version_by_alias.call_count == 2
+    assert client_cls.return_value.store.get_skill_version_by_alias.call_count == 2
 
 
-@skip_when_testing_trace_sdk
 def test_alias_lookup_honors_shorter_ttl_after_alias_reassignment():
     skill_versions = [
         SkillVersion(name="code-review", version=1, workspace="team-a"),
         SkillVersion(name="code-review", version=2, workspace="team-a"),
     ]
     with (
-        mock.patch("mlflow.MlflowClient") as client_cls,
+        mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls,
         mock.patch("mlflow.tracing.skill_link.time.time", side_effect=[100, 110, 110]),
     ):
-        client_cls.return_value.get_skill_version_by_alias.side_effect = skill_versions
+        client_cls.return_value.store.get_skill_version_by_alias.side_effect = skill_versions
 
         assert resolve_skill_alias(
             name="code-review",
@@ -94,10 +91,9 @@ def test_alias_lookup_honors_shorter_ttl_after_alias_reassignment():
             cache_ttl_seconds=1,
         ) == (2, "team-a")
 
-    assert client_cls.return_value.get_skill_version_by_alias.call_count == 2
+    assert client_cls.return_value.store.get_skill_version_by_alias.call_count == 2
 
 
-@skip_when_testing_trace_sdk
 def test_alias_lookup_applies_default_ttl_after_longer_override(monkeypatch):
     monkeypatch.setenv("MLFLOW_ALIAS_SKILL_CACHE_TTL_SECONDS", "1")
     skill_versions = [
@@ -105,10 +101,10 @@ def test_alias_lookup_applies_default_ttl_after_longer_override(monkeypatch):
         SkillVersion(name="code-review", version=2, workspace="team-a"),
     ]
     with (
-        mock.patch("mlflow.MlflowClient") as client_cls,
+        mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls,
         mock.patch("mlflow.tracing.skill_link.time.time", side_effect=[100, 110, 110]),
     ):
-        client_cls.return_value.get_skill_version_by_alias.side_effect = skill_versions
+        client_cls.return_value.store.get_skill_version_by_alias.side_effect = skill_versions
 
         assert resolve_skill_alias(
             name="code-review",
@@ -125,7 +121,7 @@ def test_alias_lookup_applies_default_ttl_after_longer_override(monkeypatch):
             cache_ttl_seconds=None,
         ) == (2, "team-a")
 
-    assert client_cls.return_value.get_skill_version_by_alias.call_count == 2
+    assert client_cls.return_value.store.get_skill_version_by_alias.call_count == 2
 
 
 def test_alias_cache_removes_expired_entries_when_storing_new_entries():
@@ -167,12 +163,11 @@ def test_alias_cache_evicts_least_recently_used_entry(monkeypatch):
     assert cache.get(third_key, ttl_seconds=60) == skill_version
 
 
-@skip_when_testing_trace_sdk
 def test_default_alias_cache_ttl_can_be_disabled_with_environment_variable(monkeypatch):
     monkeypatch.setenv("MLFLOW_ALIAS_SKILL_CACHE_TTL_SECONDS", "0")
     skill_version = SkillVersion(name="code-review", version=7, workspace="team-a")
-    with mock.patch("mlflow.MlflowClient") as client_cls:
-        client_cls.return_value.get_skill_version_by_alias.return_value = skill_version
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
+        client_cls.return_value.store.get_skill_version_by_alias.return_value = skill_version
 
         for _ in range(2):
             assert resolve_skill_alias(
@@ -183,14 +178,13 @@ def test_default_alias_cache_ttl_can_be_disabled_with_environment_variable(monke
                 cache_ttl_seconds=None,
             ) == (7, "team-a")
 
-    assert client_cls.return_value.get_skill_version_by_alias.call_count == 2
+    assert client_cls.return_value.store.get_skill_version_by_alias.call_count == 2
 
 
-@skip_when_testing_trace_sdk
 def test_zero_ttl_bypasses_cache():
     skill_version = SkillVersion(name="code-review", version=7, workspace="team-a")
-    with mock.patch("mlflow.MlflowClient") as client_cls:
-        client_cls.return_value.get_skill_version_by_alias.return_value = skill_version
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
+        client_cls.return_value.store.get_skill_version_by_alias.return_value = skill_version
 
         for _ in range(2):
             assert resolve_skill_alias(
@@ -201,18 +195,17 @@ def test_zero_ttl_bypasses_cache():
                 cache_ttl_seconds=0,
             ) == (7, "team-a")
 
-    assert client_cls.return_value.get_skill_version_by_alias.call_count == 2
+    assert client_cls.return_value.store.get_skill_version_by_alias.call_count == 2
 
 
-@skip_when_testing_trace_sdk
 def test_alias_cache_isolated_by_workspace_and_organization():
     skill_versions = [
         SkillVersion(name="code-review", version=1, workspace="team-a"),
         SkillVersion(name="code-review", version=2, workspace="team-b"),
         SkillVersion(name="code-review", version=3, workspace="team-a"),
     ]
-    with mock.patch("mlflow.MlflowClient") as client_cls:
-        client_cls.return_value.get_skill_version_by_alias.side_effect = skill_versions
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
+        client_cls.return_value.store.get_skill_version_by_alias.side_effect = skill_versions
 
         assert resolve_skill_alias(
             name="code-review",
@@ -236,14 +229,13 @@ def test_alias_cache_isolated_by_workspace_and_organization():
             cache_ttl_seconds=60,
         ) == (3, "team-a")
 
-    assert client_cls.return_value.get_skill_version_by_alias.call_count == 3
+    assert client_cls.return_value.store.get_skill_version_by_alias.call_count == 3
 
 
-@skip_when_testing_trace_sdk
 def test_alias_lookup_uses_current_workspace_when_workspace_is_omitted():
     skill_version = SkillVersion(name="code-review", version=7, workspace="team-a")
-    with mock.patch("mlflow.MlflowClient") as client_cls:
-        client_cls.return_value.get_skill_version_by_alias.return_value = skill_version
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
+        client_cls.return_value.store.get_skill_version_by_alias.return_value = skill_version
 
         with WorkspaceContext("team-a"):
             assert resolve_skill_alias(
@@ -254,12 +246,11 @@ def test_alias_lookup_uses_current_workspace_when_workspace_is_omitted():
                 cache_ttl_seconds=0,
             ) == (7, "team-a")
 
-    client_cls.return_value.get_skill_version_by_alias.assert_called_once_with(
+    client_cls.return_value.store.get_skill_version_by_alias.assert_called_once_with(
         name="code-review", alias="production", organization="acme"
     )
 
 
-@skip_when_testing_trace_sdk
 def test_alias_lookup_does_not_override_default_workspace_for_concurrent_calls():
     skill_versions = {
         "team-a": SkillVersion(name="code-review", version=1, workspace="team-a"),
@@ -279,10 +270,12 @@ def test_alias_lookup_does_not_override_default_workspace_for_concurrent_calls()
 
     with (
         WorkspaceContext("team-a"),
-        mock.patch("mlflow.MlflowClient") as client_cls,
+        mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls,
         ThreadPoolExecutor(max_workers=2, thread_name_prefix="skill-link-test") as executor,
     ):
-        client_cls.return_value.get_skill_version_by_alias.side_effect = get_skill_version_by_alias
+        client_cls.return_value.store.get_skill_version_by_alias.side_effect = (
+            get_skill_version_by_alias
+        )
         explicit_future = executor.submit(
             resolve_skill_alias,
             name="code-review",
@@ -365,18 +358,20 @@ def test_alias_lookup_validates_registry_workspace(tmp_path, monkeypatch, worksp
 
 
 def test_alias_lookup_rejects_invalid_environment_workspace_before_lookup(monkeypatch):
-    monkeypatch.setenv("MLFLOW_WORKSPACE", "team_a")
+    # Scoped, so fixture teardown that talks to the tracking server runs without it.
     with (
-        mock.patch("mlflow.MlflowClient") as client_cls,
-        pytest.raises(MlflowException, match="Workspace name 'team_a'"),
+        monkeypatch.context() as env,
+        mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls,
     ):
-        resolve_skill_alias(
-            name="code-review",
-            alias="production",
-            organization="acme",
-            workspace=None,
-            cache_ttl_seconds=0,
-        )
+        env.setenv("MLFLOW_WORKSPACE", "team_a")
+        with pytest.raises(MlflowException, match="Workspace name 'team_a'"):
+            resolve_skill_alias(
+                name="code-review",
+                alias="production",
+                organization="acme",
+                workspace=None,
+                cache_ttl_seconds=0,
+            )
 
     client_cls.assert_not_called()
 
@@ -392,11 +387,10 @@ def test_negative_alias_cache_ttl_is_rejected():
         )
 
 
-@skip_when_testing_trace_sdk
 def test_alias_lookup_propagates_registry_error():
     error = MlflowException("Skill alias was not found", error_code=RESOURCE_DOES_NOT_EXIST)
-    with mock.patch("mlflow.MlflowClient") as client_cls:
-        client_cls.return_value.get_skill_version_by_alias.side_effect = error
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
+        client_cls.return_value.store.get_skill_version_by_alias.side_effect = error
 
         with pytest.raises(MlflowException, match="Skill alias was not found"):
             resolve_skill_alias(

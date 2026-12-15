@@ -184,7 +184,7 @@ def test_set_status_raise_for_invalid_value():
 
 
 def test_link_skill_records_explicit_identity():
-    with mock.patch("mlflow.MlflowClient") as client_cls:
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
         with mlflow.start_span("test_span") as span:
             span.link_skill(
                 name="code-review",
@@ -232,8 +232,8 @@ def test_link_skill_alias_reassignment_preserves_recorded_versions():
         SkillVersion(name="code-review", version=1),
         SkillVersion(name="code-review", version=2),
     ]
-    with mock.patch("mlflow.MlflowClient") as client_cls:
-        client_cls.return_value.get_skill_version_by_alias.side_effect = skill_versions
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
+        client_cls.return_value.store.get_skill_version_by_alias.side_effect = skill_versions
 
         with mlflow.start_span("first") as first_span:
             first_span.link_skill(name="code-review", alias="production", cache_ttl_seconds=0)
@@ -274,7 +274,7 @@ def test_link_skill_rejects_workspace_names_that_search_rejects(workspace):
 
 
 def test_link_skill_accepts_maximum_version():
-    with mock.patch("mlflow.MlflowClient") as client_cls:
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
         with mlflow.start_span("test_span") as span:
             span.link_skill(name="code-review", version=MAX_SKILL_VERSION)
 
@@ -283,7 +283,7 @@ def test_link_skill_accepts_maximum_version():
 
 
 def test_link_skill_rejects_version_above_maximum_without_mutating_span():
-    with mock.patch("mlflow.MlflowClient") as client_cls:
+    with mock.patch("mlflow.tracing.skill_link.TracingClient") as client_cls:
         with mlflow.start_span("test_span") as span:
             span.link_skill(
                 name="code-review",
