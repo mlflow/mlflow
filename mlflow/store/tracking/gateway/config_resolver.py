@@ -6,10 +6,11 @@ for resources. These functions are privileged operations that should only be
 called server-side and never exposed to clients via MlflowClient.
 """
 
+import functools
 import hashlib
 import json
 import logging
-from typing import Any
+from typing import Any, Callable
 
 from mlflow.entities.gateway_endpoint import GatewayModelLinkageType
 from mlflow.exceptions import MlflowException
@@ -165,7 +166,9 @@ def _tracing_settings(
 
 
 def _get_decrypted_secret(
-    store: SqlAlchemyStore, sql_secret: SqlGatewaySecret
+    store: SqlAlchemyStore,
+    sql_secret: SqlGatewaySecret,
+    get_kek_manager: Callable[[], KEKManager],
 ) -> str | dict[str, Any]:
     """
     Decrypt a secret row, caching the plaintext to skip the costly KEK derivation.
@@ -184,7 +187,7 @@ def _get_decrypted_secret(
     decrypted_value = _decrypt_secret(
         encrypted_value=sql_secret.encrypted_value,
         wrapped_dek=sql_secret.wrapped_dek,
-        kek_manager=KEKManager(),
+        kek_manager=get_kek_manager(),
         secret_id=sql_secret.secret_id,
         secret_name=sql_secret.secret_name,
     )
@@ -240,6 +243,8 @@ def get_endpoint_config(
 
         model_configs = []
         has_keyless_primary = False
+        # Deriving the KEK is costly, so do it at most once per call and only on a cache miss.
+        get_kek_manager = functools.cache(KEKManager)
 
         for sql_mapping in sql_endpoint.model_mappings:
             sql_model_def = store._get_entity_or_raise(
@@ -271,7 +276,7 @@ def get_endpoint_config(
                 "GatewaySecret",
             )
 
-            decrypted_value = _get_decrypted_secret(store, sql_secret)
+            decrypted_value = _get_decrypted_secret(store, sql_secret, get_kek_manager)
 
             model_configs.append(
                 GatewayModelConfig(

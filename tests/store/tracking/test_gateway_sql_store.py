@@ -65,6 +65,7 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, Gatewa
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.tracing.constant import TraceMetadataKey
+from mlflow.utils.crypto import KEKManager
 from mlflow.utils.workspace_context import WorkspaceContext
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
@@ -2134,6 +2135,51 @@ def test_endpoint_config_cache_hit_skips_decryption(store: SqlAlchemyStore):
 
     assert config2.endpoint_name == config1.endpoint_name
     assert config2.models[0].secret_value == config1.models[0].secret_value
+
+
+def test_endpoint_config_cold_call_derives_kek_once(store: SqlAlchemyStore):
+    model_defs = []
+    for i in range(3):
+        secret = store.create_gateway_secret(
+            secret_name=f"cold-kek-key-{i}", secret_value={"api_key": f"sk-{i}"}
+        )
+        model_defs.append(
+            store.create_gateway_model_definition(
+                name=f"cold-kek-model-{i}",
+                secret_id=secret.secret_id,
+                provider="openai",
+                model_name="gpt-4",
+            )
+        )
+    endpoint = store.create_gateway_endpoint(
+        name="cold-kek-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_defs[0].model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+            *(
+                GatewayEndpointModelConfig(
+                    model_definition_id=model_def.model_definition_id,
+                    linkage_type=GatewayModelLinkageType.FALLBACK,
+                    weight=1.0,
+                    fallback_order=order,
+                )
+                for order, model_def in enumerate(model_defs[1:])
+            ),
+        ],
+        fallback_config=FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=2),
+    )
+    store.secret_cache.clear()
+
+    with mock.patch(
+        "mlflow.store.tracking.gateway.config_resolver.KEKManager", wraps=KEKManager
+    ) as mock_kek:
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=store)
+
+    mock_kek.assert_called_once_with()
+    assert sorted(m.secret_value["api_key"] for m in config.models) == ["sk-0", "sk-1", "sk-2"]
 
 
 def test_endpoint_config_cache_invalidated_on_secret_update(store: SqlAlchemyStore):
