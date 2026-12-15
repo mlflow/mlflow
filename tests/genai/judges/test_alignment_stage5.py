@@ -187,6 +187,8 @@ def test_memalign_aligns_on_train_only_with_explicit_models(stage5_env, local_st
             return FakeJudge("aligned", env.record, env.correct_counts)
 
     monkeypatch.setattr("mlflow.genai.judges.optimizers.MemAlignOptimizer", FakeMemAlign)
+    # CI may install dspy>=3.5; pin the version so the dspy guard doesn't fire here
+    monkeypatch.setattr("dspy.__version__", "2.6.27")
 
     result = _run(
         local_store,
@@ -208,6 +210,12 @@ def test_memalign_aligns_on_train_only_with_explicit_models(stage5_env, local_st
     state = load_state(local_store, "j")
     assert state["aligned_instructions"] == "Rate {{ outputs }}"
     assert ("registered:aligned", "j") in env.record
+
+
+def test_memalign_rejects_dspy_3_5(stage5_env, local_store, monkeypatch):
+    monkeypatch.setattr("dspy.__version__", "3.5.0")
+    with pytest.raises(MlflowException, match=r"MemAlign requires dspy<3\.5"):
+        _run(local_store, optimizer="memalign")
 
 
 def test_rerun_after_aligned_prints_stored_result(stage5_env, local_store, monkeypatch):
