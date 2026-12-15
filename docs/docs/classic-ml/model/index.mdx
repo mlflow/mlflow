@@ -120,6 +120,20 @@ batches, the serving system checks that the first dimension of each input is the
 and a request whose dimensions don't match fails. Set `batchable: true` only when each row is
 processed independently of the other rows. MLflow doesn't verify this.
 
+`mlflow.onnx.save_model` also records `inference.triton` when Triton's onnxruntime backend can run
+the saved file natively: every operator domain is one that onnxruntime implements, and every input
+and output is a tensor with a variable first dimension.
+
+```yaml
+inference:
+  triton:
+    format_version: 1
+    backend: onnxruntime
+    path: model.onnx
+```
+
+The serving system may use this file instead of the Python model, but only for a batchable model.
+
 `inference` is different from `model_config`, which holds settings that the model reads at runtime
 and that can be overridden when the model is loaded. It is also separate from `metadata`, which is
 free-form user data that MLflow doesn't interpret.
