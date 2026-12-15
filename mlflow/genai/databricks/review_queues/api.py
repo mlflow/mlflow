@@ -1779,6 +1779,124 @@ def remove_review_queue_item_assignees(
     return _modify_item_assignees(experiment_id, queue_id, item_ids, assignees, add=False)
 
 
+_ASSIGNMENT_STRATEGIES = ("ROUND_ROBIN", "LEAST_ASSIGNED")
+
+
+@experimental(version="3.19.0")
+@_queues_only
+def assign_review_queue_items(
+    experiment_id: str,
+    queue_id: str,
+    *,
+    strategy: Literal["ROUND_ROBIN", "LEAST_ASSIGNED"],
+    assignees_per_item: int,
+    candidates: list[str] | None = None,
+    item_ids: list[str] | None = None,
+    validate_only: bool = False,
+) -> list[ReviewQueueItem]:
+    """
+    Assign the unassigned items of a ``CUSTOM`` queue to reviewers picked by a strategy.
+
+    The server picks the reviewers. It considers only ``PENDING`` items with no assignees and
+    never removes an assignee; named items that are assigned or not ``PENDING`` are skipped.
+    If no items are eligible, the call returns an empty list.
+
+    - ``ROUND_ROBIN`` splits the items evenly across the candidates, starting with the
+      candidates who have the fewest pending items (ties go by user ID).
+    - ``LEAST_ASSIGNED`` assigns each item to the ``assignees_per_item`` candidates who have
+      the fewest pending items.
+
+    Labeling sessions have no equivalent, so passing a
+    :py:class:`mlflow.genai.LabelingSession` raises an error. Migrate it to a review queue
+    with :py:func:`migrate_labeling_session` first.
+
+    The server writes the picks in transactions of up to about 95 items, so a failure can
+    leave earlier items assigned. Repeating the call is safe: it assigns only the items that
+    are still unassigned. Requires ``CAN_EDIT`` on the experiment.
+
+    With ``validate_only=True``, the picks are returned without being written. Picks are
+    deterministic, so a real call on an unchanged queue makes the same picks; if the queue
+    changed in between, the server picks again. Each request is previewed on its own, so
+    with more than 100 ``item_ids``, the preview of each batch of 100 doesn't account for the
+    picks in the other batches.
+
+    .. code-block:: python
+
+        from mlflow.genai.databricks.review_queues import assign_review_queue_items
+
+        preview = assign_review_queue_items(
+            "123", "rq-1", strategy="LEAST_ASSIGNED", assignees_per_item=2, validate_only=True
+        )
+        for item in preview:
+            print(item.item_id, item.assignees)
+
+        assign_review_queue_items("123", "rq-1", strategy="LEAST_ASSIGNED", assignees_per_item=2)
+
+    Args:
+        experiment_id: The experiment that owns the queue.
+        queue_id: The queue that contains the items.
+        strategy: How to pick reviewers: ``"ROUND_ROBIN"`` or ``"LEAST_ASSIGNED"``.
+        assignees_per_item: How many reviewers to assign to each item. Must be at least 1
+            and at most the number of candidates and the queue's limit per item, which is 5
+            by default and configurable per workspace, up to 8.
+        candidates: The reviewers to pick from, e.g. ``["alice@example.com"]``, sent as
+            given. Each must be a member of the queue. Omit to pick from every member of the
+            queue.
+        item_ids: The items (``ReviewQueueItem.item_id``) to consider, sent in batches of
+            100. Omit to consider every unassigned ``PENDING`` item in the queue.
+        validate_only: If ``True``, return the picks without assigning anything.
+
+    Returns:
+        The assigned items, or with ``validate_only=True`` the items that would be assigned,
+        as a list of :py:class:`ReviewQueueItem` in the order they were assigned.
+    """
+    if strategy not in _ASSIGNMENT_STRATEGIES:
+        raise MlflowException.invalid_parameter_value(
+            f"`strategy` must be one of {list(_ASSIGNMENT_STRATEGIES)}, got {strategy!r}."
+        )
+    if assignees_per_item < 1:
+        raise MlflowException.invalid_parameter_value(
+            f"`assignees_per_item` must be at least 1, got {assignees_per_item}."
+        )
+    body: dict[str, Any] = {
+        "strategy": {"type": strategy, "assignees_per_item": assignees_per_item}
+    }
+    if candidates is not None:
+        if not (candidates := _unique_users(candidates, "candidates")):
+            raise MlflowException.invalid_parameter_value(
+                "`candidates` must not be empty. Omit it to pick from every member of the queue."
+            )
+        body["candidates"] = candidates
+    if validate_only:
+        body["validate_only"] = True
+    parent = _queue(experiment_id, queue_id)
+    path = f"{parent}/items:assign"
+    if item_ids is None:
+        resp = _call_retrying_aborted("POST", path, json=body)
+        return [ReviewQueueItem.from_dict(i) for i in resp.get("review_queue_items", [])]
+
+    item_ids = _unique_item_ids(item_ids)
+    assigned: list[ReviewQueueItem] = []
+    for start in range(0, len(item_ids), _MAX_ITEMS_PER_REQUEST):
+        batch = item_ids[start : start + _MAX_ITEMS_PER_REQUEST]
+        try:
+            resp = _call_retrying_aborted(
+                "POST", path, json={**body, "names": [f"{parent}/items/{i}" for i in batch]}
+            )
+        except MlflowException as e:
+            if start == 0:
+                raise
+            raise MlflowException(
+                f"Assigned {len(assigned)} of {len(item_ids)} items in review queue "
+                f"{queue_id!r} before a request failed, which may also have assigned some; "
+                f"repeating the call is safe. "
+                f"Error: {e.message}",
+                error_code=ErrorCode.Value(e.error_code),
+            ) from e
+        assigned += [ReviewQueueItem.from_dict(i) for i in resp.get("review_queue_items", [])]
+    return assigned
+
+
 @experimental(version="3.17.1")
 @_queues_only
 def resolve_effective_review_questions(
