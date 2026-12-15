@@ -191,7 +191,9 @@ describe('EvalRunComparisonTracesV4Table', () => {
 
   test('switches a numeric scorer between Mean, Median, Min and Max from its column menu', async () => {
     renderTable();
-    await findMatchedRows();
+    // The footer can count the rows before the last run loads, and the header re-renders when it does.
+    // Input text renders only once the table is ready.
+    await screen.findByText('First question');
 
     const qualityHeader = await screen.findByRole('columnheader', { name: /quality/ });
     await userEvent.click(within(qualityHeader).getByRole('button', { name: /Column options/ }));
