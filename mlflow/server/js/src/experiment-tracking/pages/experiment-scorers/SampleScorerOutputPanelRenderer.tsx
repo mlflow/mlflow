@@ -80,6 +80,8 @@ interface SampleScorerOutputPanelRendererProps {
   totalTraces: number;
   selectedItemIds: string[];
   onSelectedItemIdsChange: (selectedItemIds: string[]) => void;
+  // Shown under the header, in every state
+  runModeSelector?: React.ReactNode;
 }
 
 const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererProps> = ({
@@ -97,6 +99,7 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
   totalTraces,
   selectedItemIds,
   onSelectedItemIdsChange,
+  runModeSelector,
 }) => {
   const { theme } = useDesignSystemTheme();
 
@@ -191,6 +194,16 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
           )}
         </div>
       </div>
+      {runModeSelector && (
+        <div
+          css={{
+            padding: `${theme.spacing.sm}px ${theme.spacing.md}px`,
+            borderBottom: `1px solid ${theme.colors.border}`,
+          }}
+        >
+          {runModeSelector}
+        </div>
+      )}
       {/* Content area */}
       <div
         css={{

@@ -207,4 +207,6 @@ export interface EvaluateChatAssessmentsParams extends EvaluateChatParamsBase {
  */
 export type EvaluateTracesParams = (EvaluateChatCompletionsParams | EvaluateChatAssessmentsParams) & {
   saveAssessment?: boolean;
+  // A dry run: the saved scorer with this name and version, run the way automatic evaluation runs it.
+  dryRunScorer?: { name: string; version: number };
 };

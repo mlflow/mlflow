@@ -19,7 +19,12 @@ type JobStatusMap = Record<string, { status: TrackingJobStatus; result?: unknown
 
 type EvaluateTracesAsyncJobResult = Record<
   string,
-  { assessments: FeedbackAssessment[]; failures?: { error_code: string; error_message: string }[] }
+  {
+    assessments: FeedbackAssessment[];
+    failures?: { error_code: string; error_message: string }[];
+    // Why a dry run didn't score the trace
+    reason?: string | null;
+  }
 >;
 
 /** Check if any job is still running or pending */
@@ -149,9 +154,16 @@ const buildResults = (evaluationRequest: ScorerEvaluation): JudgeEvaluationResul
       const traceErrors = traceData?.failures?.map((f) => f.error_message).join(', ');
       // If trace has no data and there were failed jobs, use the default error
       const error = traceErrors || (!traceData && defaultError) || null;
+      // A trace a dry run didn't score shows why, as the scorer's feedback.
+      const notScored: FeedbackAssessment | null = traceData?.reason
+        ? ({
+            assessment_name: evaluationRequest.label,
+            feedback: { error: { error_code: 'NOT_SCORED', error_message: traceData.reason } },
+          } as FeedbackAssessment)
+        : null;
       return {
         trace,
-        results: traceData?.assessments ?? [],
+        results: notScored ? [notScored] : (traceData?.assessments ?? []),
         error,
       };
     }),
@@ -287,6 +299,11 @@ export const useEvaluateTracesAsync = ({
           serialized_scorer: evaluateParams.serializedScorer,
           trace_ids: traceIds,
           log_assessments: evaluateParams.saveAssessment,
+          ...(evaluateParams.dryRunScorer && {
+            scorer_name: evaluateParams.dryRunScorer.name,
+            scorer_version: evaluateParams.dryRunScorer.version,
+            run_as_online_job: true,
+          }),
         },
       }),
     onSuccess: (data, { requestKey }) => {

@@ -38,6 +38,9 @@ interface ScorerFormRendererProps {
   isSubmitDisabled: boolean;
   experimentId: string;
   initialSelectedItemIds?: string[];
+  // See SampleScorerOutputPanelContainer
+  savedScorer?: { name: string; version?: number };
+  hasUnsavedChanges?: boolean;
 }
 
 // Extracted form content component
@@ -90,6 +93,8 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
   isSubmitDisabled,
   experimentId,
   initialSelectedItemIds,
+  savedScorer,
+  hasUnsavedChanges,
 }) => {
   const { theme } = useDesignSystemTheme();
   const [leftPaneWidth, setLeftPaneWidth] = useState(800);
@@ -128,8 +133,10 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
         overflow: 'hidden',
       }}
     >
-      {isRunningScorersFeatureEnabled && scorerType === 'llm' ? (
-        // Two-column resizable layout with sample scorer output panel (only for LLM scorers)
+      {isRunningScorersFeatureEnabled &&
+      (scorerType === 'llm' || (scorerType === 'custom-code' && mode === SCORER_FORM_MODE.EDIT)) ? (
+        // Two-column resizable layout with sample scorer output panel (LLM scorers, and saved custom code scorers,
+        // which can be dry run)
         <div css={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'hidden' }}>
           <ModelTraceExplorerResizablePane
             ref={resizablePaneRef}
@@ -192,6 +199,8 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
                   isSessionLevelScorer={isSessionLevelScorer}
                   selectedItemIds={selectedItemIds}
                   onSelectedItemIdsChange={setSelectedItemIds}
+                  savedScorer={savedScorer}
+                  hasUnsavedChanges={hasUnsavedChanges}
                 />
               </div>
             }

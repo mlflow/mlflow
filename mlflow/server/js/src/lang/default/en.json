@@ -6259,6 +6259,10 @@
     "defaultMessage": "to",
     "description": "Separator between the baseline run and the runs it is compared against"
   },
+  "HhGhn7": {
+    "defaultMessage": "About the test modes",
+    "description": "Accessible label for the info icon that describes the scorer preview's test modes"
+  },
   "Hia8kG": {
     "defaultMessage": "There is no version to resolve.",
     "description": "Tooltip for a registry entity without any version"
@@ -7614,6 +7618,10 @@
   "M3c7bs": {
     "defaultMessage": "Tags",
     "description": "Column label for tags"
+  },
+  "M3wCne": {
+    "defaultMessage": "Test mode",
+    "description": "Label for the scorer preview's test mode when the scorer can only be dry run"
   },
   "M5FR2f": {
     "defaultMessage": "Tags",
@@ -12899,6 +12907,10 @@
     "defaultMessage": "Reopen",
     "description": "Experiment issue reopen action"
   },
+  "cNGS9b": {
+    "defaultMessage": "Choose a test mode",
+    "description": "Label for choosing whether the scorer preview runs a quick test or a dry run"
+  },
   "cNkqxA": {
     "defaultMessage": "API key",
     "description": "Label for API key selector"
@@ -12938,6 +12950,10 @@
   "cV8FpL": {
     "defaultMessage": "Trace from session",
     "description": "Context shown above a trace opened from a session conversation"
+  },
+  "cVDPSO": {
+    "defaultMessage": "Quick test: Test your current edits for quick results and iteration.",
+    "description": "Description of the scorer preview's quick test mode"
   },
   "cVnOIo": {
     "defaultMessage": "Save",
@@ -13534,6 +13550,10 @@
   "eJgMS1": {
     "defaultMessage": "Tags and metadata",
     "description": "Trace filter field dropdown section for tag and metadata fields"
+  },
+  "eLAbKr": {
+    "defaultMessage": "A dry run runs on at most {max} traces. Choose {max} or fewer.",
+    "description": "Tooltip on the run button when more traces are chosen than a dry run scores"
   },
   "eLgTRT": {
     "defaultMessage": "Key",
@@ -14138,6 +14158,10 @@
   "g5myH8": {
     "defaultMessage": "Webhooks",
     "description": "Sidebar link: Settings > Webhooks"
+  },
+  "g6KHw+": {
+    "defaultMessage": "Edits to your scorer are detected. Make sure to save before running this test.",
+    "description": "Warning in the scorer preview that a dry run runs the saved version, not unsaved edits"
   },
   "g6PJid": {
     "defaultMessage": "Function",
@@ -15498,6 +15522,10 @@
   "jmQK7U": {
     "defaultMessage": "Ref is only used for Git sources.",
     "description": "Validation error when a skill ref is set for a non-Git source"
+  },
+  "jmkaAU": {
+    "defaultMessage": "Save the scorer first. A dry run runs the saved version.",
+    "description": "Why a scorer that is not saved yet cannot be dry run"
   },
   "jnbWGa": {
     "defaultMessage": "Path: {path}",
@@ -17999,6 +18027,10 @@
     "defaultMessage": "No assessment values to chart for the selected runs.",
     "description": "Empty state inside the eval-runs chart when selected assessments have no values"
   },
+  "rTUebH": {
+    "defaultMessage": "Dry run: Test the latest saved version the way automatic evaluation runs it. Nothing is saved to the traces.",
+    "description": "Description of the scorer preview's dry run mode"
+  },
   "rWMlUb": {
     "defaultMessage": "For {run}, the {aggregate} value for {column} is {value}.",
     "description": "Summary of a comparison run aggregate value"
@@ -18306,6 +18338,10 @@
   "sOQcFW": {
     "defaultMessage": "None",
     "description": "Label for the button disabling grouping in the logged model list page"
+  },
+  "sP56z+": {
+    "defaultMessage": "Dry run",
+    "description": "Scorer preview mode that tests the saved scorer the way automatic evaluation runs it"
   },
   "sPjG+W": {
     "defaultMessage": "Assistant unavailable",
@@ -19186,6 +19222,10 @@
   "vVsrrj": {
     "defaultMessage": "See less",
     "description": "Button that collapses the span link attributes back to the first few"
+  },
+  "vWWtm/": {
+    "defaultMessage": "Dry runs don't support session-level scorers yet",
+    "description": "Why a session-level scorer cannot be dry run"
   },
   "vWf6fP": {
     "defaultMessage": "Processing",
@@ -20455,6 +20495,10 @@
     "defaultMessage": "Span status",
     "description": "Trace filter field: span status"
   },
+  "zOJr2c": {
+    "defaultMessage": "Save your changes first. A dry run runs the saved version.",
+    "description": "Tooltip on the run button when a scorer has unsaved changes and so cannot be dry run"
+  },
   "zOe0KV": {
     "defaultMessage": "Run judge on {count} traces",
     "description": "Title for run judge modal when running on multiple traces"
@@ -20514,6 +20558,10 @@
   "zc5six": {
     "defaultMessage": "Set up manually instead",
     "description": "Link to open the manual tracing setup drawer"
+  },
+  "zcIL/U": {
+    "defaultMessage": "Quick test",
+    "description": "Scorer preview mode that tests the current edits"
   },
   "zckXYl": {
     "defaultMessage": "Cost is estimated from token usage and public model pricing.",

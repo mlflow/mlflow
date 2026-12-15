@@ -15,6 +15,9 @@ export const DEFAULT_TRACE_COUNT = 1;
 
 export const MAX_SELECTED_ITEM_COUNT = 100;
 
+// The most traces a dry run scores, as the server allows
+export const MAX_DRY_RUN_TRACE_COUNT = 20;
+
 export const ASSESSMENT_NAME_TEMPLATE_MAPPING = {
   Correctness: 'correctness',
   RelevanceToQuery: 'relevance_to_query',

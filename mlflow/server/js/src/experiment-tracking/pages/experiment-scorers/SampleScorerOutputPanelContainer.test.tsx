@@ -1,4 +1,5 @@
-import { render, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { IntlProvider } from '@databricks/i18n';
 import { FormProvider, useForm } from 'react-hook-form';
 import SampleScorerOutputPanelContainer from './SampleScorerOutputPanelContainer';
@@ -75,6 +76,8 @@ interface TestWrapperProps {
   selectedItemIds?: string[];
   onSelectedItemIdsChange?: (itemIds: string[]) => void;
   isSessionLevelScorer?: boolean;
+  savedScorer?: { name: string; version?: number };
+  hasUnsavedChanges?: boolean;
 }
 
 function TestWrapper({
@@ -83,6 +86,8 @@ function TestWrapper({
   selectedItemIds = [],
   onSelectedItemIdsChange = jest.fn(),
   isSessionLevelScorer,
+  savedScorer,
+  hasUnsavedChanges,
 }: TestWrapperProps) {
   const form = useForm<ScorerFormData>({
     defaultValues: {
@@ -107,6 +112,8 @@ function TestWrapper({
           selectedItemIds={selectedItemIds}
           onSelectedItemIdsChange={onSelectedItemIdsChange}
           isSessionLevelScorer={isSessionLevelScorer}
+          savedScorer={savedScorer}
+          hasUnsavedChanges={hasUnsavedChanges}
         />
       </FormProvider>
     </IntlProvider>
@@ -505,5 +512,65 @@ describe('SampleScorerOutputPanelContainer', () => {
 
     // With no request key, `reset` cancels every running evaluation.
     expect(reset.mock.calls).toEqual([[]]);
+  });
+
+  describe('Dry run', () => {
+    const latestProps = () => mockedRenderer.mock.calls[mockedRenderer.mock.calls.length - 1][0];
+    const runModeSelectorProps = () => (latestProps().runModeSelector as ReactElement).props;
+    const chooseDryRun = () => act(() => runModeSelectorProps().onChange('dryRun'));
+    const savedScorer = { name: 'Saved Scorer', version: 3 };
+
+    it('runs the saved scorer by name and version, without the form edits', async () => {
+      renderComponent({ savedScorer, selectedItemIds: ['trace-1'] });
+
+      chooseDryRun();
+      expect(runModeSelectorProps().mode).toBe('dryRun');
+      await act(() => latestProps().handleRunScorer());
+
+      expect(mockEvaluateTraces).toHaveBeenCalledWith(
+        expect.objectContaining({
+          itemIds: ['trace-1'],
+          experimentId,
+          serializedScorer: JSON.stringify({ name: 'Saved Scorer' }),
+          dryRunScorer: { name: 'Saved Scorer', version: 3 },
+        }),
+      );
+    });
+
+    it('only offers a dry run for a custom code scorer', () => {
+      renderComponent({
+        savedScorer,
+        selectedItemIds: ['trace-1'],
+        defaultValues: { scorerType: 'custom-code' } as Partial<ScorerFormData>,
+      });
+
+      expect(runModeSelectorProps()).toMatchObject({ mode: 'dryRun', isDryRunOnly: true });
+      expect(latestProps().isRunScorerDisabled).toBe(false);
+    });
+
+    it.each([
+      [{ savedScorer: undefined }, 'Save the scorer first. A dry run runs the saved version.'],
+      [{ isSessionLevelScorer: true }, "Dry runs don't support session-level scorers yet"],
+    ])('says why a scorer can not be dry run: %j', (props, reason) => {
+      renderComponent({ savedScorer, selectedItemIds: ['trace-1'], ...props });
+
+      expect(runModeSelectorProps().dryRunUnavailableReason).toBe(reason);
+      chooseDryRun();
+      expect(runModeSelectorProps().mode).toBe('quick');
+    });
+
+    it.each([
+      [{ hasUnsavedChanges: true }, 'Save your changes first. A dry run runs the saved version.'],
+      [
+        { selectedItemIds: Array.from({ length: 21 }, (_, i) => `trace-${i}`) },
+        'A dry run runs on at most 20 traces. Choose 20 or fewer.',
+      ],
+    ])('says why a dry run can not start: %j', (props, reason) => {
+      renderComponent({ savedScorer, selectedItemIds: ['trace-1'], ...props });
+
+      chooseDryRun();
+
+      expect(latestProps()).toMatchObject({ isRunScorerDisabled: true, runScorerDisabledTooltip: reason });
+    });
   });
 });
