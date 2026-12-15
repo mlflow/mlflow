@@ -272,6 +272,35 @@ def test_mcp_version_roundtrip_preserves_identity(store, versions, source):
 
 
 @pytest.mark.parametrize(
+    "versions",
+    [
+        ("1.0.0+é", "1.0.0+e\u0301"),
+        ("1.0.0+葛", "1.0.0+葛\U000e0100"),
+        ("1.0.0+build", "1.0.0+build ", "1.0.0+build  "),
+        ("发布🧪", "发布🧪 ", "发布🧪  "),
+    ],
+)
+def test_mcp_version_list_filter_preserves_identity(store, versions):
+    if store.db_type not in (MSSQL, SQLITE):
+        pytest.skip(
+            "MySQL and PostgreSQL compare versions by column collation, which may equate "
+            "distinct strings"
+        )
+    experiment_id = store.create_experiment("mcp-unicode-version-list")
+    for index, version in enumerate(versions):
+        trace_id = f"tr-unicode-{index}"
+        _create_trace(store, trace_id, experiment_id=experiment_id)
+        upsert_mcp_server_links_for_test(
+            store, trace_id, [MCPServerSpanObservation("span-1", "com.example/weather", version)]
+        )
+    for index, version in enumerate(versions):
+        traces, _ = store.search_traces(
+            [experiment_id], filter_string=f"mcp_server.version IN ('{version}', 'x')"
+        )
+        assert [trace.trace_id for trace in traces] == [f"tr-unicode-{index}"]
+
+
+@pytest.mark.parametrize(
     ("initial_version", "updated_version"),
     [(None, "1.0.0"), ("1.0.0", "2.0.0"), ("1.0.0", None)],
 )
@@ -907,6 +936,34 @@ def test_search_traces_mcp_filters(store_with_mcp_links, filter_string, expected
     assert token is None
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "expected_ids"),
+    [
+        (
+            "mcp_server = 'com.example/weather' AND mcp_server.version IN ('1.0.0', '2.0.0')",
+            ["tr-a", "tr-c"],
+        ),
+        (
+            "mcp_server = 'com.example/weather' AND mcp_server.version IN ('2.0.0', '3.0.0')",
+            ["tr-c"],
+        ),
+        # tr-a links search at 2.0.0 and weather at 1.0.0; name and version must share a link.
+        ("mcp_server = 'com.example/search' AND mcp_server.version IN ('1.0.0')", []),
+        ("mcp_server.version IN ('1.0.0', '2.0.0')", ["tr-a", "tr-c"]),
+        (
+            "mcp_server.version IN ('1.0.0', '2.0.0') AND mcp_server.version = '2.0.0' "
+            "AND mcp_server = 'com.example/weather'",
+            ["tr-c"],
+        ),
+    ],
+)
+def test_search_traces_mcp_version_list_filters(store_with_mcp_links, filter_string, expected_ids):
+    store, experiment_id = store_with_mcp_links
+    traces, token = store.search_traces([experiment_id], filter_string=filter_string)
+    assert [trace.trace_id for trace in traces] == expected_ids
+    assert token is None
+
+
 def test_search_traces_mcp_filters_before_pagination(store_with_mcp_links):
     store, experiment_id = store_with_mcp_links
     trace_ids = []
@@ -942,7 +999,7 @@ def test_search_traces_mcp_filters_respect_experiments(store_with_mcp_links):
     "dialect", [sqlite.dialect(), postgresql.dialect(), mysql.dialect(), mssql.dialect()]
 )
 @pytest.mark.parametrize("version", ["1.0.0", "发布🧪 "])
-def test_search_traces_mcp_filters_use_one_correlated_exists(store, dialect, version):
+def test_search_traces_mcp_filters_use_one_link_subquery(store, dialect, version):
     with store.ManagedSessionMaker() as session:
         query = session.query(SqlTraceInfo)
         attribute_filters, non_attribute_filters, span_attribute_filters, span_filters, run_id = (
@@ -951,14 +1008,14 @@ def test_search_traces_mcp_filters_use_one_correlated_exists(store, dialect, ver
                 session,
                 dialect.name,
                 query,
+                workspace="team-a",
             )
         )
         compiled = query.filter(*attribute_filters).statement.compile(dialect=dialect)
         compiled_sql = str(compiled).lower()
-    assert compiled_sql.count("exists") == 1
-    assert "span_mcp_server_links.trace_id = trace_info.request_id" in compiled_sql
-    assert "experiments.experiment_id = trace_info.experiment_id" in compiled_sql
-    assert "experiments.workspace = span_mcp_server_links.mcp_workspace" in compiled_sql
+    assert "trace_info.request_id in (select span_mcp_server_links.trace_id" in compiled_sql
+    assert compiled_sql.count("from span_mcp_server_links") == 1
+    assert "span_mcp_server_links.mcp_workspace = " in compiled_sql
     assert "span_mcp_server_links.mcp_name" in compiled_sql
     assert "span_mcp_server_links.mcp_version" in compiled_sql
     if dialect.name == "mssql":
@@ -972,6 +1029,194 @@ def test_search_traces_mcp_filters_use_one_correlated_exists(store, dialect, ver
         )
     else:
         assert "datalength(" not in compiled_sql
-    assert "span_mcp_server_links" not in compiled_sql.split("exists")[0]
+    assert "span_mcp_server_links" not in compiled_sql.split(" in (select ")[0]
     assert non_attribute_filters == span_attribute_filters == span_filters == []
     assert run_id is None
+
+
+@pytest.mark.parametrize(
+    "dialect", [sqlite.dialect(), postgresql.dialect(), mysql.dialect(), mssql.dialect()]
+)
+@pytest.mark.parametrize("versions", [["1.0.0"], ["1.0.0", "发布🧪 ", "2.0.0"]])
+def test_search_traces_mcp_version_list_filter_uses_one_link_subquery(store, dialect, versions):
+    version_list = ", ".join(f"'{version}'" for version in versions)
+    with store.ManagedSessionMaker() as session:
+        query = session.query(SqlTraceInfo)
+        attribute_filters, non_attribute_filters, span_attribute_filters, span_filters, run_id = (
+            _get_filter_clauses_for_search_traces(
+                f"mcp_server = 'com.example/weather' AND mcp_server.version IN ({version_list})",
+                session,
+                dialect.name,
+                query,
+                workspace="team-a",
+            )
+        )
+        compiled = query.filter(*attribute_filters).statement.compile(dialect=dialect)
+        compiled_sql = str(compiled).lower()
+    # Name and version stay in one subquery, so both are matched against the same link.
+    assert "trace_info.request_id in (select span_mcp_server_links.trace_id" in compiled_sql
+    assert compiled_sql.count("from span_mcp_server_links") == 1
+    assert "exists" not in compiled_sql
+    assert "experiments" not in compiled_sql
+    assert "span_mcp_server_links.mcp_workspace = " in compiled_sql
+    assert compiled.params["mcp_workspace_1"] == "team-a"
+    assert "span_mcp_server_links.mcp_name" in compiled_sql
+    assert "span_mcp_server_links" not in compiled_sql.split(" in (select ")[0]
+    if dialect.name == "mssql":
+        # A plain IN would ignore trailing spaces; every version keeps the exact comparison.
+        assert " in " not in compiled_sql.split(" in (select ")[1]
+        assert compiled_sql.count(
+            "span_mcp_server_links.mcp_version collate latin1_general_100_bin2"
+        ) == len(versions)
+        assert compiled_sql.count(
+            "datalength(span_mcp_server_links.mcp_version) = datalength("
+        ) == len(versions)
+        assert compiled_sql.count(" or ") == len(versions) - 1
+        for version in versions:
+            version_binds = [bind for bind in compiled.binds.values() if bind.value == version]
+            assert version_binds
+            assert all(
+                isinstance(bind.type.dialect_impl(dialect), sa.Unicode) for bind in version_binds
+            )
+    else:
+        assert "datalength(" not in compiled_sql
+        assert "span_mcp_server_links.mcp_version in " in compiled_sql
+        if dialect.name == "mysql":
+            assert "binary span_mcp_server_links.mcp_version in " in compiled_sql
+    assert non_attribute_filters == span_attribute_filters == span_filters == []
+    assert run_id is None
+
+
+def test_search_traces_mcp_filter_does_not_scan_unrelated_traces(store):
+    if store.db_type != SQLITE:
+        pytest.skip("Measures SQLite VM instructions without planner statistics")
+    experiment_id = store.create_experiment("mcp-search-index-lookup")
+    rare_trace_ids = [f"tr-rare-{index}" for index in range(5)]
+    for index, trace_id in enumerate(rare_trace_ids):
+        _create_trace(store, trace_id, experiment_id=experiment_id, request_time=index)
+        upsert_mcp_server_links_for_test(
+            store, trace_id, [MCPServerSpanObservation("s1", "com.example/rare")]
+        )
+
+    instructions = 0
+
+    def count_instructions():
+        nonlocal instructions
+        instructions += 100
+        return 0
+
+    def on_checkout(dbapi_connection, connection_record, connection_proxy):
+        dbapi_connection.set_progress_handler(count_instructions, 100)
+
+    def on_checkin(dbapi_connection, connection_record):
+        if dbapi_connection is not None:
+            dbapi_connection.set_progress_handler(None, 0)
+
+    instruction_counts = []
+    for unrelated_count in [0, 5000]:
+        if unrelated_count:
+            with store.ManagedSessionMaker(read_only=False) as session:
+                session.execute(
+                    sa.insert(SqlTraceInfo),
+                    [
+                        {
+                            "request_id": f"tr-unrelated-{index}",
+                            "experiment_id": int(experiment_id),
+                            "timestamp_ms": 100 + index,
+                            "status": "OK",
+                        }
+                        for index in range(unrelated_count)
+                    ],
+                )
+                session.execute(
+                    sa.insert(SqlSpanMCPServerLink),
+                    [
+                        {
+                            "trace_id": f"tr-unrelated-{index}",
+                            "span_id": "s1",
+                            "mcp_workspace": DEFAULT_WORKSPACE_NAME,
+                            "mcp_name": "com.example/busy",
+                        }
+                        for index in range(unrelated_count)
+                    ],
+                )
+        instructions = 0
+        sa.event.listen(store.engine, "checkout", on_checkout)
+        sa.event.listen(store.engine, "checkin", on_checkin)
+        try:
+            traces, _ = store.search_traces(filter_string="mcp_server = 'com.example/rare'")
+        finally:
+            sa.event.remove(store.engine, "checkout", on_checkout)
+            sa.event.remove(store.engine, "checkin", on_checkin)
+        assert [trace.trace_id for trace in traces] == rare_trace_ids[::-1]
+        instruction_counts.append(instructions)
+
+    assert instruction_counts[0] > 0
+    assert instruction_counts[1] <= instruction_counts[0] + 1000
+
+
+def test_search_traces_mcp_filter_scales_with_busy_server_links(store):
+    if store.db_type != SQLITE:
+        pytest.skip("Measures SQLite VM instructions without planner statistics")
+    experiment_id = store.create_experiment("mcp-search-busy-server")
+
+    instructions = 0
+
+    def count_instructions():
+        nonlocal instructions
+        instructions += 100
+        return 0
+
+    def on_checkout(dbapi_connection, connection_record, connection_proxy):
+        dbapi_connection.set_progress_handler(count_instructions, 100)
+
+    def on_checkin(dbapi_connection, connection_record):
+        if dbapi_connection is not None:
+            dbapi_connection.set_progress_handler(None, 0)
+
+    instruction_counts = []
+    link_count = 0
+    for busy_count in [1000, 4000]:
+        with store.ManagedSessionMaker(read_only=False) as session:
+            session.execute(
+                sa.insert(SqlTraceInfo),
+                [
+                    {
+                        "request_id": f"tr-busy-{index}",
+                        "experiment_id": int(experiment_id),
+                        "timestamp_ms": index,
+                        "status": "OK",
+                    }
+                    for index in range(link_count, busy_count)
+                ],
+            )
+            session.execute(
+                sa.insert(SqlSpanMCPServerLink),
+                [
+                    {
+                        "trace_id": f"tr-busy-{index}",
+                        "span_id": "s1",
+                        "mcp_workspace": DEFAULT_WORKSPACE_NAME,
+                        "mcp_name": "com.example/busy",
+                    }
+                    for index in range(link_count, busy_count)
+                ],
+            )
+        link_count = busy_count
+        instructions = 0
+        sa.event.listen(store.engine, "checkout", on_checkout)
+        sa.event.listen(store.engine, "checkin", on_checkin)
+        try:
+            traces, _ = store.search_traces(filter_string="mcp_server = 'com.example/busy'")
+        finally:
+            sa.event.remove(store.engine, "checkout", on_checkout)
+            sa.event.remove(store.engine, "checkin", on_checkin)
+        assert [trace.trace_id for trace in traces] == [
+            f"tr-busy-{index}" for index in range(busy_count - 1, busy_count - 101, -1)
+        ]
+        instruction_counts.append(instructions)
+
+    assert instruction_counts[0] > 0
+    # 4x the links cost about 4x when the search starts from the server's links, and about 16x
+    # when every trace is checked against every link of the server.
+    assert instruction_counts[1] <= 8 * instruction_counts[0]

@@ -370,6 +370,7 @@ from mlflow.server._request_keys import (
     SCOPED_EXPERIMENT_IDS,
     SCOPED_REGISTERED_MODEL_FILTER,
     SCOPED_SCORER_LIST,
+    SCOPED_TRACE_FILTER,
     SCORER_LIST_SCOPE_REQUIRED,
 )
 from mlflow.server._search_limits import translate_scoped_search_limits
@@ -403,6 +404,8 @@ from mlflow.store.db.db_types import DATABASE_ENGINES, MSSQL
 from mlflow.store.jobs.abstract_store import AbstractJobStore
 from mlflow.store.model_registry.abstract_store import AbstractStore as AbstractModelRegistryStore
 from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRestStore
+from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
+from mlflow.store.tracing.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyTraceStore
 from mlflow.store.tracking import (
     MAX_RESULTS_QUERY_TRACE_METRICS,
     SEARCH_MAX_RESULTS_DEFAULT,
@@ -1276,6 +1279,10 @@ def _get_scoped_experiment_filter() -> str | None:
 
 def _get_scoped_registered_model_filter() -> str | None:
     return getattr(g, SCOPED_REGISTERED_MODEL_FILTER, None) if has_request_context() else None
+
+
+def _get_scoped_trace_filter() -> str | None:
+    return getattr(g, SCOPED_TRACE_FILTER, None) if has_request_context() else None
 
 
 def _get_request_message(request_message, flask_request=request, schema=None):
@@ -4786,16 +4793,22 @@ def _get_trace() -> Response:
     return _wrap_response(response_message, pretty=False)
 
 
-@catch_mlflow_exception
-@_disable_if_artifacts_only
-def _search_traces_v3():
-    """
-    A request handler for `GET /mlflow/traces` to search for TraceInfo records in tracking store.
-    """
-    request_message = _get_request_message(
+def _raw_request_has_locations() -> bool:
+    # The parsed message cannot tell an empty `locations` from an omitted one, so read the raw body.
+    # A `null` counts as omitted, as it does when protobuf parses the JSON.
+    request_json = _get_normalized_request_json()
+    if not isinstance(request_json, dict):
+        raise MlflowException.invalid_parameter_value(
+            "Invalid request: the request body must be a JSON object."
+        )
+    return request_json.get("locations") is not None
+
+
+def _get_search_traces_v3_request() -> SearchTracesV3:
+    return _get_request_message(
         SearchTracesV3(),
         schema={
-            "locations": [_assert_array, _assert_required],
+            "locations": [_assert_array],
             "filter": [_assert_string],
             "max_results": [
                 _assert_intlike,
@@ -4805,19 +4818,46 @@ def _search_traces_v3():
             "page_token": [_assert_string],
         },
     )
-    experiment_ids = [
-        location.mlflow_experiment.experiment_id
-        for location in request_message.locations
-        if location.HasField("mlflow_experiment")
-    ]
 
-    traces, token = _get_tracking_store().search_traces(
-        locations=experiment_ids,
-        filter_string=request_message.filter,
-        max_results=request_message.max_results,
-        order_by=request_message.order_by,
-        page_token=request_message.page_token or None,
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _search_traces_v3():
+    request_message = _get_search_traces_v3_request()
+    # An omitted `locations` searches the workspace; the store decides whether it supports that.
+    experiment_ids = (
+        [
+            location.mlflow_experiment.experiment_id
+            for location in request_message.locations
+            if location.HasField("mlflow_experiment")
+        ]
+        if request_message.locations or _raw_request_has_locations()
+        else None
     )
+
+    store = _get_tracking_store()
+    # Workspace-wide authorization uses a native SQL filter to enforce experiment read grants.
+    if (
+        not experiment_ids
+        and isinstance(store, AbstractTrackingStore)
+        and store.supports_trace_stores()
+        and type(store.trace_store)
+        not in (SqlAlchemyTraceStore, WorkspaceAwareSqlAlchemyTraceStore)
+    ):
+        if experiment_ids is None:
+            raise MlflowException.invalid_parameter_value(
+                "Searching traces without `locations` requires the built-in SQL trace store."
+            )
+        return _wrap_trace_info_response(SearchTracesV3.Response())
+
+    with translate_scoped_search_limits(_get_scoped_trace_filter() is not None):
+        traces, token = store.search_traces(
+            locations=experiment_ids,
+            filter_string=request_message.filter,
+            max_results=request_message.max_results,
+            order_by=request_message.order_by,
+            page_token=request_message.page_token or None,
+        )
     response_message = SearchTracesV3.Response()
     response_message.traces.extend([e.to_proto() for e in traces])
     if token:
