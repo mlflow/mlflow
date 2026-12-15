@@ -519,6 +519,7 @@ from mlflow.server.workspace_helpers import (
 )
 from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.entities import PagedList
+from mlflow.store.model_registry import SEARCH_REGISTERED_MODEL_MAX_RESULTS_THRESHOLD
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
 from mlflow.store.tracking.scorer_list_scope import (
     ScorerListScope,
@@ -3965,10 +3966,14 @@ def _scope_experiment_search_query() -> None:
 
 @dataclass(frozen=True)
 class _SearchLandmark:
-    """A readable registry search row, ``index`` rows into the page ``store_token`` leads to."""
+    """
+    A readable registry search row, ``index`` rows into the page of up to ``size`` rows that
+    ``store_token`` leads to.
+    """
 
     store_token: str
     index: int
+    size: int
     name: str
     version: str
 
@@ -4025,7 +4030,7 @@ def _encode_search_continuation(offset: int, landmark: _SearchLandmark, username
     """
     payload = {"offset": offset}
     if key := get_page_token_encryption_key():
-        position = json.dumps([landmark.store_token, landmark.index])
+        position = json.dumps([landmark.store_token, landmark.index, landmark.size])
         sealed = _encrypt_with_aes_gcm(
             json.dumps([
                 position.ljust(-(-len(position) // 64) * 64),
@@ -4057,11 +4062,11 @@ def _decode_search_continuation(page_token: str, username: str) -> _SearchContin
     try:
         opened = decrypt_with_aes_gcm(base64.b64decode(payload["resume"]), key, username.encode())
         position, name, version = json.loads(opened)
-        store_token, index = json.loads(position)
+        store_token, index, size = json.loads(position)
     except (KeyError, TypeError, ValueError, MlflowException):
         # No resume point sealed with this key for this caller: the offset alone still resumes.
         return _SearchContinuation(offset)
-    return _SearchContinuation(offset, _SearchLandmark(store_token, index, name, version))
+    return _SearchContinuation(offset, _SearchLandmark(store_token, index, size, name, version))
 
 
 def _registry_search_hides_rows(
@@ -4113,19 +4118,26 @@ def _registry_search_continuation(
             if _registry_search_hides_rows(username, versions, store_scope)
             else None
         )
+        # The page size the caller asked for, which the request may stop carrying below.
+        g._registry_search_max_results = message.max_results
     return g._registry_search_continuation
 
 
 def _hold_registry_search_continuation(
     message, versions: bool, store_scope: _ResourceReadScope | None = None
 ) -> None:
-    """Swap the caller's continuation for the store token it resumes at, if it has one."""
+    """Swap the caller's continuation for the store page it resumes in, if it has one."""
     continuation = _registry_search_continuation(message, versions, store_scope)
     if continuation is None:
         return
-    store_token = continuation.landmark.store_token if continuation.landmark else ""
+    landmark = continuation.landmark
+    store_token = landmark.store_token if landmark else ""
     if message.page_token != store_token:
         _set_request_field(message, "page_token", store_token)
+    # The landmark's index counts rows of the page it was found in, which a skip may have read
+    # in larger pages than the caller asks for. The response filter returns the caller's size.
+    if landmark and 0 < message.max_results < landmark.size:
+        _set_request_field(message, "max_results", str(landmark.size))
 
 
 def _scope_model_version_search_query() -> None:
@@ -7375,26 +7387,37 @@ def _store_token_text(token: str | bytes | None) -> str:
     return token.decode() if isinstance(token, bytes) else token or ""
 
 
-def _located_readable_rows(first_page, first_token: str, next_token: str, fetch, can_read):
+# The most rows a skip reads from the store in one search. Both registry searches allow it.
+_SEARCH_SKIP_PAGE_ROWS = SEARCH_REGISTERED_MODEL_MAX_RESULTS_THRESHOLD
+
+
+def _located_readable_rows(
+    first_page, first_token: str, first_size: int, next_token: str, fetch, can_read, next_size
+):
     """
     Yield each readable row of a registry search, in store order, with its ``_SearchLandmark``.
 
-    ``first_page`` is the store page ``first_token`` leads to and ``next_token`` the one after
-    it; ``fetch`` returns the page a token leads to.
+    ``first_page`` is the store page of up to ``first_size`` rows that ``first_token`` leads to,
+    and ``next_token`` the one after it. ``fetch`` returns the page of a given size that a token
+    leads to, and ``next_size`` gives the size to ask for after a number of rows were yielded.
     """
     page = first_page
     token = first_token
+    size = first_size
+    yielded = 0
     visited_tokens = set()
     while True:
         for index, row in enumerate(page):
             if can_read(row):
-                yield row, _SearchLandmark(token, index, *_search_row_key(row))
+                yielded += 1
+                yield row, _SearchLandmark(token, index, size, *_search_row_key(row))
         if not next_token:
             return
         if next_token in visited_tokens:
             raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
         visited_tokens.add(next_token)
-        page = fetch(next_token)
+        size = next_size(yielded)
+        page = fetch(next_token, size)
         token = next_token
         next_token = _store_token_text(page.token)
 
@@ -7438,6 +7461,7 @@ def _keep_readable_page(
     get_row,
     can_read,
     max_results: int,
+    store_max_results: int,
     continuation: _SearchContinuation | None,
     store_token: str,
     username: str,
@@ -7445,16 +7469,21 @@ def _keep_readable_page(
     """
     Reduce a registry search response to the caller's page of readable rows.
 
-    ``continuation`` is ``_registry_search_continuation`` and ``store_token`` the token the
-    handler searched with. With a continuation, the page starts at its landmark, or at its offset
-    among the readable rows if the landmark is gone, and a token is returned only when another
-    readable row follows. The page, and whether a token follows it, depend only on the rows the
-    caller may read.
+    ``continuation`` is ``_registry_search_continuation``, and ``store_token`` and
+    ``store_max_results`` the token and page size the handler searched with; ``max_results`` is
+    the page size the caller asked for. With a continuation, the page starts at its landmark, or
+    at its offset among the readable rows if the landmark is gone, and a token is returned only
+    when another readable row follows. The page, and whether a token follows it, depend only on
+    the rows the caller may read.
 
     The landmark's store position saves reading the pages before it, and is used only while the
     landmark row is still there. Rows moving in the store therefore cost a rescan, never a
     different answer. ``get_row`` returns a landmark's row from the store, or raises
     ``RESOURCE_DOES_NOT_EXIST``.
+
+    Rows before the offset are only counted. They are read in pages of up to
+    ``_SEARCH_SKIP_PAGE_ROWS``, whatever the caller's page size, so that an offset costs a store
+    search per that many rows and not one per row.
     """
     if continuation is None:
         # The store returned only rows the caller may read, so its page and token are theirs.
@@ -7473,7 +7502,13 @@ def _keep_readable_page(
         and can_read(page[landmark.index])
     ):
         located = _located_readable_rows(
-            page, store_token, response_message.next_page_token, fetch, can_read
+            page,
+            store_token,
+            store_max_results,
+            response_message.next_page_token,
+            fetch,
+            can_read,
+            lambda _yielded: max_results,
         )
         # One row past the page shows whether a readable row follows it.
         window = list(
@@ -7483,10 +7518,22 @@ def _keep_readable_page(
             )
         )
     else:
+
+        def next_size(yielded: int) -> int:
+            if not continuation.offset:
+                return max_results
+            # Past the offset's page, what is left to read is the way to a landmark that moved.
+            wanted = continuation.offset + max_results + 1 - yielded
+            return max(
+                max_results,
+                min(_SEARCH_SKIP_PAGE_ROWS, wanted) if wanted > 0 else _SEARCH_SKIP_PAGE_ROWS,
+            )
+
         next_token = response_message.next_page_token
         if store_token:
             # The handler resumed at a position that no longer holds the landmark.
-            first = fetch(None)
+            store_max_results = next_size(0)
+            first = fetch(None, store_max_results)
             page = list(first)
             next_token = _store_token_text(first.token)
         if landmark is not None and not _landmark_is_readable(landmark, get_row, can_read):
@@ -7494,7 +7541,9 @@ def _keep_readable_page(
             # for the row anyway would read the listing to its end.
             continuation = _SearchContinuation(continuation.offset)
         window = _rows_from_continuation(
-            _located_readable_rows(page, "", next_token, fetch, can_read),
+            _located_readable_rows(
+                page, "", store_max_results, next_token, fetch, can_read, next_size
+            ),
             continuation,
             max_results + 1,
         )
@@ -7519,19 +7568,21 @@ def filter_search_registered_models(resp: Response):
     parse_dict(resp.json, response_message)
     request_message = _get_request_message(SearchRegisteredModels())
     username = authenticate_request().username
+    continuation = _registry_search_continuation(request_message, versions=False)
     _keep_readable_page(
         response_message,
         response_message.registered_models,
-        lambda token: _get_model_registry_store().search_registered_models(
+        lambda token, max_results: _get_model_registry_store().search_registered_models(
             filter_string=request_message.filter,
-            max_results=request_message.max_results,
+            max_results=max_results,
             order_by=request_message.order_by,
             page_token=token,
         ),
         lambda landmark: _get_model_registry_store().get_registered_model(landmark.name),
         _rm_or_prompt_read_predicate(username),
+        g._registry_search_max_results,
         request_message.max_results,
-        _registry_search_continuation(request_message, versions=False),
+        continuation,
         request_message.page_token,
         username,
     )
@@ -7559,12 +7610,13 @@ def filter_search_model_versions(resp: Response):
     parse_dict(resp.json, response_message)
     request_message = _get_request_message(SearchModelVersions())
     username = authenticate_request().username
+    continuation = _registry_search_continuation(request_message, versions=True)
     _keep_readable_page(
         response_message,
         response_message.model_versions,
-        lambda token: _get_model_registry_store().search_model_versions(
+        lambda token, max_results: _get_model_registry_store().search_model_versions(
             filter_string=request_message.filter,
-            max_results=request_message.max_results,
+            max_results=max_results,
             order_by=request_message.order_by,
             page_token=token,
         ),
@@ -7572,8 +7624,9 @@ def filter_search_model_versions(resp: Response):
             landmark.name, landmark.version
         ),
         _rm_or_prompt_version_read_predicate(username),
+        g._registry_search_max_results,
         request_message.max_results,
-        _registry_search_continuation(request_message, versions=True),
+        continuation,
         request_message.page_token,
         username,
     )

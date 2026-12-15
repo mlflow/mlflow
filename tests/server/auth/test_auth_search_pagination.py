@@ -201,6 +201,7 @@ def test_scoped_search_preserves_opaque_backend_continuation(
 @pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
 @pytest.mark.parametrize("empty_pages", [0, 2])
 @pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+@pytest.mark.usefixtures("page_token_key")
 def test_retained_registry_filter_fills_pages_with_opaque_tokens(
     large_scope_search_setup, search_client, monkeypatch, collection, prefix, empty_pages, grant
 ):
@@ -478,24 +479,24 @@ def test_page_token_key_may_end_with_a_newline(monkeypatch):
 @pytest.mark.usefixtures("page_token_key")
 def test_search_continuation_length_does_not_vary_with_the_store_position():
     positions = [
-        ("", 0),
-        (SearchUtils.create_page_token(9).decode(), 9),
-        (SearchUtils.create_page_token(10**12).decode(), 99_999),
+        ("", 0, 1),
+        (SearchUtils.create_page_token(9).decode(), 9, 25),
+        (SearchUtils.create_page_token(10**12).decode(), 99_999, 200_000),
     ]
     lengths = {
         len(
             auth._encode_search_continuation(
-                5, auth._SearchLandmark(store_token, index, "model", "1"), "reader"
+                5, auth._SearchLandmark(store_token, index, size, "model", "1"), "reader"
             )
         )
-        for store_token, index in positions
+        for store_token, index, size in positions
     }
     assert len(lengths) == 1
 
 
 @pytest.mark.usefixtures("page_token_key")
 def test_search_continuation_opens_only_for_the_caller_and_key_it_was_sealed_with(monkeypatch):
-    landmark = auth._SearchLandmark("opaque-store-token", 3, "model", "7")
+    landmark = auth._SearchLandmark("opaque-store-token", 3, 25, "model", "7")
     token = auth._encode_search_continuation(5, landmark, "reader")
 
     assert b"opaque-store-token" not in base64.b64decode(token)
@@ -513,7 +514,7 @@ def test_search_continuation_opens_only_for_the_caller_and_key_it_was_sealed_wit
 
 @pytest.mark.parametrize("page_token_key", [False], indirect=True)
 def test_search_continuation_is_a_bare_readable_offset_without_a_page_token_key(page_token_key):
-    landmark = auth._SearchLandmark("opaque-store-token", 3, "model", "7")
+    landmark = auth._SearchLandmark("opaque-store-token", 3, 25, "model", "7")
     token = auth._encode_search_continuation(5, landmark, "reader")
 
     assert json.loads(base64.b64decode(token)) == {"offset": 5}
@@ -614,8 +615,9 @@ def test_retained_search_resumes_without_reading_earlier_pages(paged_search_setu
         # the search that returns it and one that finds the readable row after it.
         (True, False, 9),
         # Without a page token key there is no resume point, so each request reads the listing
-        # from its first page up to the row after the page it returns.
-        (False, False, 19),
+        # from its first page: the caller's page, then one sized to reach the row after the page
+        # it returns.
+        (False, False, 10),
         # Nothing can be hidden from a caller who reads both, so the backend paginates.
         (True, True, 5),
         (False, True, 5),
@@ -693,11 +695,54 @@ def test_retained_search_does_not_read_the_listing_for_a_deleted_resume_row(
     names, _ = page(token)
 
     assert names == ["z-readable"]
-    # Reading on for the deleted row would take a search for each of the rows that follow it.
-    # A token with a resume point costs the search at its stale position on top of the rest.
-    assert search.call_count < 10
-    without_resume_point = 3 if collection == "registered-models" else 5
-    assert search.call_count == without_resume_point + page_token_key
+    # Reading on for the deleted row would take the listing to its end. The offset is two rows
+    # away, past two unreadable rows in a version search, which has no name scope.
+    assert search.call_count == (2 if collection == "registered-models" else 3)
+    assert all(call.kwargs["max_results"] <= 3 for call in search.call_args_list)
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+@pytest.mark.parametrize("page_token_key", [True, False], indirect=True)
+def test_retained_search_skips_to_an_offset_in_large_backend_pages(
+    paged_search_setup, page_token_key
+):
+    _, search, page = paged_search_setup
+    search.reset_mock()
+
+    names, token = page(base64.b64encode(json.dumps({"offset": 10**9}).encode()).decode())
+
+    assert names == []
+    assert token is None
+    # The caller's page of one row, then the rest of the listing in a single search.
+    assert [call.kwargs["max_results"] for call in search.call_args_list] == [
+        1,
+        auth._SEARCH_SKIP_PAGE_ROWS,
+    ]
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+@pytest.mark.usefixtures("page_token_key")
+def test_retained_search_resumes_in_the_larger_page_a_skip_read(paged_search_setup):
+    _, search, page = paged_search_setup
+    names, token = page(base64.b64encode(json.dumps({"offset": 1}).encode()).decode())
+    assert names == ["visible"]
+    skip_sizes = [call.kwargs["max_results"] for call in search.call_args_list]
+    assert max(skip_sizes) > 1
+    search.reset_mock()
+
+    names, token = page(token)
+
+    # The resume point counts rows of the page the skip read, so the backend is asked for a page
+    # of that size again, and the caller still gets the one row they asked for.
+    assert names == ["z-readable"]
+    assert token is None
+    first = search.call_args_list[0].kwargs
+    assert first["page_token"]
+    assert first["max_results"] == skip_sizes[-1]
 
 
 @pytest.mark.parametrize(
@@ -713,7 +758,7 @@ def test_retained_search_does_not_read_the_listing_for_a_deleted_resume_row(
     ],
 )
 def test_landmark_is_readable_while_its_row_exists_and_is_readable(get_row, readable, expected):
-    landmark = auth._SearchLandmark("", 0, "model", "1")
+    landmark = auth._SearchLandmark("", 0, 1, "model", "1")
     can_read = Mock(return_value=readable)
 
     assert auth._landmark_is_readable(landmark, get_row, can_read) is expected
@@ -723,7 +768,7 @@ def test_landmark_is_readable_while_its_row_exists_and_is_readable(get_row, read
 def test_landmark_lookup_errors_other_than_missing_rows_are_raised():
     get_row = Mock(side_effect=MlflowException("store is down"))
     with pytest.raises(MlflowException, match="store is down"):
-        auth._landmark_is_readable(auth._SearchLandmark("", 0, "model", "1"), get_row, Mock())
+        auth._landmark_is_readable(auth._SearchLandmark("", 0, 1, "model", "1"), get_row, Mock())
     get_row.assert_called_once()
 
 
