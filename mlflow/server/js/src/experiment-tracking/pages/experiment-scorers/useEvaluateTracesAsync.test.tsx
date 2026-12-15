@@ -1,4 +1,4 @@
-import { jest, describe, beforeEach, it, expect } from '@jest/globals';
+import { jest, describe, beforeEach, afterEach, it, expect } from '@jest/globals';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 import { useEvaluateTracesAsync } from './useEvaluateTracesAsync';
@@ -98,6 +98,269 @@ describe('useEvaluateTracesAsync', () => {
     );
 
     jest.clearAllMocks();
+  });
+
+  describe('Trace retrieval failures', () => {
+    beforeEach(() => {
+      jest.useRealTimers();
+    });
+    afterEach(() => {
+      jest.useFakeTimers();
+    });
+    it.each([ScorerEvaluationScope.TRACES, ScorerEvaluationScope.SESSIONS])(
+      'finalizes the evaluation when %s selection fails',
+      async (evaluationScope) => {
+        server.use(
+          rest.post('ajax-api/3.0/mlflow/traces/search', (_req, res, ctx) =>
+            res(ctx.status(500), ctx.json({ message: 'Trace search failed' })),
+          ),
+        );
+        const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+
+        act(() => {
+          result.current[0](
+            {
+              locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' }],
+              experimentId: 'exp-123',
+              itemCount: 1,
+              serializedScorer: 'mock-serialized-scorer',
+              judgeInstructions: 'Test instructions',
+              evaluationScope,
+            },
+            'failed-selection',
+          ).catch(() => {});
+        });
+
+        await waitFor(() => {
+          expect(result.current[1].isLoading).toBe(false);
+          expect(result.current[1].error?.message).toContain('Trace search failed');
+        });
+        expect(result.current[1].allEvaluations['failed-selection']).toMatchObject({
+          isLoading: false,
+          error: expect.any(Error),
+        });
+      },
+    );
+
+    it('allows retrying a failed evaluation with the same request key', async () => {
+      const trace = createMockTrace('trace-1');
+      setupTraceFetchHandlers(server, new Map([['trace-1', trace]]));
+      server.use(rest.get('ajax-api/3.0/mlflow/traces/:traceId', (_req, res, ctx) => res(ctx.status(500))));
+      const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+      const params = {
+        locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' as const }],
+        experimentId: 'exp-123',
+        itemIds: ['trace-1'],
+        serializedScorer: 'mock-serialized-scorer',
+        judgeInstructions: 'Test instructions',
+      };
+      await act(async () => {
+        await expect(result.current[0](params, 'retry')).rejects.toThrow('Internal server error');
+      });
+      setupTraceFetchHandlers(server, new Map([['trace-1', trace]]));
+      server.use(
+        rest.post('ajax-api/3.0/mlflow/scorer/invoke', (_req, res, ctx) =>
+          res(ctx.json({ jobs: [{ job_id: 'retry-job' }] })),
+        ),
+      );
+      await act(async () => {
+        await result.current[0](params, 'retry');
+      });
+      await waitFor(() => expect(result.current[1].allEvaluations['retry'].jobIds).toEqual(['retry-job']));
+      expect(result.current[1].error).toBeNull();
+      expect(result.current[1].isLoading).toBe(true);
+    });
+
+    it('clears a previous invoke error while the next evaluation retrieves traces', async () => {
+      const trace = createMockTrace('trace-1');
+      setupTraceFetchHandlers(server, new Map([['trace-1', trace]]));
+      server.use(
+        rest.post('ajax-api/3.0/mlflow/scorer/invoke', (_req, res, ctx) =>
+          res(ctx.status(500), ctx.json({ message: 'Invoke failed' })),
+        ),
+      );
+      const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+      const params = {
+        locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' as const }],
+        experimentId: 'exp-123',
+        serializedScorer: 'mock-serialized-scorer',
+        judgeInstructions: 'Test instructions',
+      };
+      await act(async () => {
+        await result.current[0]({ ...params, itemIds: ['trace-1'] }, 'first');
+      });
+      await waitFor(() => expect(result.current[1].error?.message).toContain('Invoke failed'));
+      let releaseFetch!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseFetch = resolve;
+      });
+      server.use(
+        rest.get('ajax-api/3.0/mlflow/traces/trace-2', async (_req, res, ctx) => {
+          await gate;
+          return res(ctx.status(500));
+        }),
+      );
+      let evaluation!: Promise<unknown>;
+      act(() => {
+        evaluation = result.current[0]({ ...params, itemIds: ['trace-2'] }, 'second').catch((error) => error);
+      });
+      expect(result.current[1].error).toBeNull();
+      expect(result.current[1].isLoading).toBe(true);
+      act(() => result.current[1].reset());
+      expect(result.current[1].error).toBeNull();
+      expect(result.current[1].isLoading).toBe(false);
+      await act(async () => {
+        releaseFetch();
+        await evaluation;
+      });
+    });
+
+    it('ignores a cancelled fetch failure after the request key is reused', async () => {
+      const firstTrace = createMockTrace('trace-1');
+      const secondTrace = createMockTrace('trace-2');
+      setupTraceFetchHandlers(
+        server,
+        new Map([
+          ['trace-1', firstTrace],
+          ['trace-2', secondTrace],
+        ]),
+      );
+      let releaseFetch!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseFetch = resolve;
+      });
+      const fetchStarted = jest.fn();
+      server.use(
+        rest.get('ajax-api/3.0/mlflow/traces/trace-1', async (_req, res, ctx) => {
+          fetchStarted();
+          await gate;
+          return res(ctx.status(500));
+        }),
+        rest.post('ajax-api/3.0/mlflow/scorer/invoke', (_req, res, ctx) =>
+          res(ctx.json({ jobs: [{ job_id: 'retry-job' }] })),
+        ),
+      );
+      const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+      const params = {
+        locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' as const }],
+        experimentId: 'exp-123',
+        serializedScorer: 'mock-serialized-scorer',
+        judgeInstructions: 'Test instructions',
+      };
+      let firstEvaluation!: Promise<unknown>;
+      act(() => {
+        firstEvaluation = result.current[0]({ ...params, itemIds: ['trace-1'] }, 'retry').catch((error) => error);
+      });
+      await waitFor(() => expect(fetchStarted).toHaveBeenCalled());
+      act(() => result.current[1].reset('retry'));
+      await act(async () => {
+        await result.current[0]({ ...params, itemIds: ['trace-2'] }, 'retry');
+      });
+      await waitFor(() => expect(result.current[1].allEvaluations['retry'].jobIds).toEqual(['retry-job']));
+      await act(async () => {
+        releaseFetch();
+        await firstEvaluation;
+      });
+      expect(result.current[1].error).toBeNull();
+      expect(result.current[1].allEvaluations['retry']).toMatchObject({
+        isLoading: true,
+        jobIds: ['retry-job'],
+        tracesData: { 'trace-2': secondTrace },
+      });
+    });
+
+    it.each([
+      [false, false],
+      [false, true],
+      [true, false],
+      [true, true],
+    ])('does not restore a reset evaluation (resetAll=%s, fetchFails=%s)', async (resetAll, fetchFails) => {
+      const trace = createMockTrace('trace-1');
+      setupTraceFetchHandlers(server, new Map([['trace-1', trace]]));
+      let releaseFetch!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseFetch = resolve;
+      });
+      const fetchStarted = jest.fn();
+      const invoke = jest.fn();
+      server.use(
+        rest.get('ajax-api/3.0/mlflow/traces/:traceId', async (_req, res, ctx) => {
+          fetchStarted();
+          await gate;
+          return fetchFails ? res(ctx.status(500)) : res(ctx.json({ trace: { trace_info: trace.info } }));
+        }),
+        rest.post('ajax-api/3.0/mlflow/scorer/invoke', (_req, res, ctx) => {
+          invoke();
+          return res(ctx.json({ jobs: [{ job_id: 'job-1' }] }));
+        }),
+      );
+      const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+      let evaluation!: Promise<unknown>;
+      act(() => {
+        evaluation = result.current[0](
+          {
+            locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' }],
+            experimentId: 'exp-123',
+            itemIds: ['trace-1'],
+            serializedScorer: 'mock-serialized-scorer',
+            judgeInstructions: 'Test instructions',
+          },
+          'cancelled',
+        ).catch((error) => error);
+      });
+      await waitFor(() => expect(fetchStarted).toHaveBeenCalled());
+      act(() => result.current[1].reset(resetAll ? undefined : 'cancelled'));
+      let outcome: unknown;
+      await act(async () => {
+        releaseFetch();
+        outcome = await evaluation;
+      });
+      expect(outcome).toEqual(fetchFails ? expect.any(Error) : 'cancelled');
+      expect(result.current[1].allEvaluations).toEqual({});
+      expect(result.current[1].isLoading).toBe(false);
+      expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it.each(['metadata', 'artifact'])('finalizes the evaluation when trace %s retrieval fails', async (failure) => {
+      const invoke = jest.fn();
+      const trace = createMockTrace('trace-1');
+      setupTraceFetchHandlers(server, new Map([['trace-1', trace]]));
+      server.use(
+        rest.get(
+          failure === 'metadata' ? 'ajax-api/3.0/mlflow/traces/:traceId' : 'ajax-api/3.0/mlflow/get-trace-artifact',
+          (_req, res, ctx) => res(ctx.status(500), ctx.json({ message: 'Trace retrieval failed' })),
+        ),
+        rest.post('ajax-api/3.0/mlflow/scorer/invoke', (_req, res, ctx) => {
+          invoke();
+          return res(ctx.json({ jobs: [{ job_id: 'job-1' }] }));
+        }),
+      );
+      const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+
+      act(() => {
+        result.current[0](
+          {
+            locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' }],
+            experimentId: 'exp-123',
+            itemIds: ['trace-1'],
+            serializedScorer: 'mock-serialized-scorer',
+            judgeInstructions: 'Test instructions',
+          },
+          'failed-retrieval',
+        ).catch(() => {});
+      });
+
+      await waitFor(() => {
+        expect(result.current[1].error?.message).toBe('Internal server error');
+        expect(result.current[1].isLoading).toBe(false);
+        expect(result.current[1].allEvaluations['failed-retrieval'].isLoading).toBe(false);
+      });
+      expect(invoke).not.toHaveBeenCalled();
+      expect(result.current[1].allEvaluations['failed-retrieval']).toMatchObject({
+        isLoading: false,
+        error: expect.any(Error),
+      });
+    });
   });
 
   describe('Happy Path - Job Initiation and Job Succeeds', () => {
