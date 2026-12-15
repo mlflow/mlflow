@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import sqlalchemy
 
 from mlflow.entities import (
     BudgetAction,
@@ -1993,6 +1994,86 @@ def test_get_gateway_endpoint_config_skips_keyless_model_when_a_primary_has_a_ke
         keyless_model.model_definition_id,
         endpoint.name,
     )
+
+
+def test_get_gateway_endpoint_config_rate_limits_keyless_model_warning(store: SqlAlchemyStore):
+    kept_secret = store.create_gateway_secret(
+        secret_name="kept-key", secret_value={"api_key": "kept"}
+    )
+    deleted_secret = store.create_gateway_secret(
+        secret_name="deleted-key", secret_value={"api_key": "deleted"}
+    )
+    kept_model = store.create_gateway_model_definition(
+        name="kept-model", secret_id=kept_secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+    keyless_model = store.create_gateway_model_definition(
+        name="keyless-model",
+        secret_id=deleted_secret.secret_id,
+        provider="openai",
+        model_name="gpt-4o",
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="warn-once-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+            for model in (kept_model, keyless_model)
+        ],
+    )
+    store.delete_gateway_secret(deleted_secret.secret_id)
+
+    with mock.patch("mlflow.store.tracking.gateway.config_resolver._logger.warning") as warning:
+        for _ in range(3):
+            get_endpoint_config(endpoint_name=endpoint.name, store=store)
+
+    warning.assert_called_once()
+
+
+def test_get_gateway_endpoint_config_query_count_does_not_grow_with_models(
+    store: SqlAlchemyStore,
+):
+    def create_endpoint(name: str, num_models: int):
+        model_configs = []
+        for i in range(num_models):
+            secret = store.create_gateway_secret(
+                secret_name=f"{name}-key-{i}", secret_value={"api_key": f"sk-{i}"}
+            )
+            model_def = store.create_gateway_model_definition(
+                name=f"{name}-model-{i}",
+                secret_id=secret.secret_id,
+                provider="openai",
+                model_name="gpt-4",
+            )
+            model_configs.append(
+                GatewayEndpointModelConfig(
+                    model_definition_id=model_def.model_definition_id,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                    weight=1.0,
+                )
+            )
+        return store.create_gateway_endpoint(name=name, model_configs=model_configs)
+
+    def count_queries(endpoint_name: str) -> int:
+        statements = []
+
+        def record(conn, cursor, statement, *args):
+            statements.append(statement)
+
+        sqlalchemy.event.listen(store.engine, "before_cursor_execute", record)
+        try:
+            config = get_endpoint_config(endpoint_name=endpoint_name, store=store)
+        finally:
+            sqlalchemy.event.remove(store.engine, "before_cursor_execute", record)
+        assert config.endpoint_name == endpoint_name
+        return len(statements)
+
+    single = create_endpoint("single-model-endpoint", 1)
+    multi = create_endpoint("multi-model-endpoint", 4)
+
+    assert count_queries(multi.name) == count_queries(single.name)
 
 
 def test_get_gateway_endpoint_config_experiment_id_is_string(store: SqlAlchemyStore):

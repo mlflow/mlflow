@@ -10,7 +10,10 @@ import functools
 import hashlib
 import json
 import logging
+import threading
 from typing import Any, Callable
+
+from cachetools import TTLCache
 
 from mlflow.entities.gateway_endpoint import GatewayModelLinkageType
 from mlflow.exceptions import MlflowException
@@ -26,8 +29,17 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, Gatewa
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.utils.crypto import KEKManager, _decrypt_secret
+from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
+
+# The endpoint configuration is resolved on every invocation, so the warning about a model
+# definition without an API key is logged at most once per interval per model definition.
+_KEYLESS_MODEL_WARNING_INTERVAL_SECONDS = 300
+_keyless_model_warnings: TTLCache[tuple[str, str, str], bool] = TTLCache(
+    maxsize=1024, ttl=_KEYLESS_MODEL_WARNING_INTERVAL_SECONDS
+)
+_keyless_model_warnings_lock = threading.Lock()
 
 
 def get_resource_endpoint_configs(
@@ -195,6 +207,25 @@ def _get_decrypted_secret(
     return decrypted_value
 
 
+def _warn_keyless_model(
+    endpoint_name: str, model_definition_id: str, linkage_type: GatewayModelLinkageType
+) -> None:
+    warning_key = (get_request_workspace() or "", endpoint_name, model_definition_id)
+    with _keyless_model_warnings_lock:
+        if warning_key in _keyless_model_warnings:
+            return
+        _keyless_model_warnings[warning_key] = True
+    # Skipping a model shifts traffic to the remaining ones (a 50/50 traffic split becomes
+    # 100/0), so leave a trace for operators.
+    _logger.warning(
+        "Skipping %s model definition '%s' of gateway endpoint '%s': it has no API key "
+        "(secret) attached.",
+        linkage_type.value,
+        model_definition_id,
+        endpoint_name,
+    )
+
+
 def get_endpoint_config(
     endpoint_name: str,
     store: AbstractStore | None = None,
@@ -241,40 +272,55 @@ def get_endpoint_config(
             "GatewayEndpoint",
         )
 
+        sql_mappings = sql_endpoint.model_mappings
+        # Load the model definitions and secrets in bulk to keep the number of queries per
+        # invocation constant, regardless of how many models the endpoint has.
+        model_definition_ids = {m.model_definition_id for m in sql_mappings}
+        sql_model_defs = {
+            model_def.model_definition_id: model_def
+            for model_def in store._get_query(session, SqlGatewayModelDefinition).filter(
+                SqlGatewayModelDefinition.model_definition_id.in_(model_definition_ids)
+            )
+        }
+        secret_ids = {
+            model_def.secret_id
+            for model_def in sql_model_defs.values()
+            if model_def.secret_id is not None
+        }
+        sql_secrets = {
+            secret.secret_id: secret
+            for secret in store._get_query(session, SqlGatewaySecret).filter(
+                SqlGatewaySecret.secret_id.in_(secret_ids)
+            )
+        }
+
         model_configs = []
         has_keyless_primary = False
         # Deriving the KEK is costly, so do it at most once per call and only on a cache miss.
         get_kek_manager = functools.cache(KEKManager)
 
-        for sql_mapping in sql_endpoint.model_mappings:
-            sql_model_def = store._get_entity_or_raise(
-                session,
-                SqlGatewayModelDefinition,
-                {"model_definition_id": sql_mapping.model_definition_id},
-                "GatewayModelDefinition",
-            )
+        for sql_mapping in sql_mappings:
+            sql_model_def = sql_model_defs.get(sql_mapping.model_definition_id)
+            if sql_model_def is None:
+                raise MlflowException(
+                    "GatewayModelDefinition not found "
+                    f"(model_definition_id='{sql_mapping.model_definition_id}')",
+                    error_code=RESOURCE_DOES_NOT_EXIST,
+                )
             linkage_type = GatewayModelLinkageType(sql_mapping.linkage_type)
 
             # Deleting a secret sets secret_id to NULL on the model definitions that used it.
             if sql_model_def.secret_id is None:
-                # Skipping a model shifts traffic to the remaining ones (a 50/50 traffic split
-                # becomes 100/0), so leave a trace for operators.
-                _logger.warning(
-                    "Skipping %s model definition '%s' of gateway endpoint '%s': it has no "
-                    "API key (secret) attached.",
-                    linkage_type.value,
-                    sql_model_def.model_definition_id,
-                    endpoint_name,
-                )
+                _warn_keyless_model(endpoint_name, sql_model_def.model_definition_id, linkage_type)
                 has_keyless_primary |= linkage_type == GatewayModelLinkageType.PRIMARY
                 continue
 
-            sql_secret = store._get_entity_or_raise(
-                session,
-                SqlGatewaySecret,
-                {"secret_id": sql_model_def.secret_id},
-                "GatewaySecret",
-            )
+            sql_secret = sql_secrets.get(sql_model_def.secret_id)
+            if sql_secret is None:
+                raise MlflowException(
+                    f"GatewaySecret not found (secret_id='{sql_model_def.secret_id}')",
+                    error_code=RESOURCE_DOES_NOT_EXIST,
+                )
 
             decrypted_value = _get_decrypted_secret(store, sql_secret, get_kek_manager)
 
@@ -306,13 +352,11 @@ def get_endpoint_config(
                 error_code=RESOURCE_DOES_NOT_EXIST,
             )
 
-        endpoint_entity = sql_endpoint.to_mlflow_entity()
-
         return GatewayEndpointConfig(
             endpoint_id=sql_endpoint.endpoint_id,
             models=model_configs,
-            routing_strategy=endpoint_entity.routing_strategy,
-            fallback_config=endpoint_entity.fallback_config,
+            routing_strategy=sql_endpoint.get_routing_strategy(),
+            fallback_config=sql_endpoint.get_fallback_config(),
             **_tracing_settings(
                 name=sql_endpoint.name,
                 usage_tracking=sql_endpoint.usage_tracking,
