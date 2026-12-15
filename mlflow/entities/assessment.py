@@ -751,7 +751,8 @@ def _prefer_serialized_value(value: Any, serialization_format: str | None, seria
         return value
     try:
         exact = json.loads(serialized)
-        same = MessageToDict(ParseDict(exact, Value())) == MessageToDict(ParseDict(value, Value()))
+        # Compared as protobuf values, because in Python `1 == True`
+        same = ParseDict(exact, Value()) == ParseDict(value, Value())
     except Exception:
         return value
     return exact if same else value

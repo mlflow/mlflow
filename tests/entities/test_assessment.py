@@ -428,25 +428,30 @@ def test_feedback_without_an_int_is_not_serialized(value):
 
 
 @pytest.mark.parametrize(
-    ("serialization_format", "serialized"),
+    ("value", "serialization_format", "serialized"),
     [
         # A client changed `value` and sent back the `serialized_value` it had read
-        ("JSON_FORMAT", "4"),
-        ("JSON_FORMAT", '{"rating": 5}'),
-        ("JSON_FORMAT", "not json"),
-        ("OTHER_FORMAT", "5"),
+        (5, "JSON_FORMAT", "4"),
+        (5, "JSON_FORMAT", '{"rating": 5}'),
+        (True, "JSON_FORMAT", "1"),
+        (False, "JSON_FORMAT", "0"),
+        ([True, 2], "JSON_FORMAT", "[1, 2]"),
+        ({"pass": False}, "JSON_FORMAT", '{"pass": 0}'),
+        (5, "JSON_FORMAT", "not json"),
+        (5, "OTHER_FORMAT", "5"),
     ],
 )
 def test_feedback_ignores_serialized_value_that_does_not_match_value(
-    serialization_format, serialized
+    value, serialization_format, serialized
 ):
-    proto = ProtoFeedback(value=ParseDict(5, Value()))
+    proto = ProtoFeedback(value=ParseDict(value, Value()))
     proto.serialized_value.serialization_format = serialization_format
     proto.serialized_value.value = serialized
 
-    assert json.dumps(FeedbackValue.from_proto(proto).value) == "5.0"
+    expected = json.dumps(MessageToDict(proto.value))
+    assert json.dumps(FeedbackValue.from_proto(proto).value) == expected
     feedback_dict = MessageToDict(proto, preserving_proto_field_name=True)
-    assert json.dumps(FeedbackValue.from_dictionary(feedback_dict).value) == "5.0"
+    assert json.dumps(FeedbackValue.from_dictionary(feedback_dict).value) == expected
 
 
 @pytest.mark.parametrize("stack_trace_length", [500, 2000])
