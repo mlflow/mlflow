@@ -364,6 +364,23 @@ def test_alias_lookup_validates_registry_workspace(tmp_path, monkeypatch, worksp
         store._dispose_engine()
 
 
+def test_alias_lookup_rejects_invalid_environment_workspace_before_lookup(monkeypatch):
+    monkeypatch.setenv("MLFLOW_WORKSPACE", "team_a")
+    with (
+        mock.patch("mlflow.MlflowClient") as client_cls,
+        pytest.raises(MlflowException, match="Workspace name 'team_a'"),
+    ):
+        resolve_skill_alias(
+            name="code-review",
+            alias="production",
+            organization="acme",
+            workspace=None,
+            cache_ttl_seconds=0,
+        )
+
+    client_cls.assert_not_called()
+
+
 def test_negative_alias_cache_ttl_is_rejected():
     with pytest.raises(MlflowException, match="greater than or equal to 0"):
         resolve_skill_alias(

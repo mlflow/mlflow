@@ -7,6 +7,7 @@ from mlflow.store.entities.span_skill_link import (
     SpanSkillLink,
     _validate_span_skill_links,
 )
+from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
 from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.tracing.otel.translation import _parse_int_attribute
 from mlflow.utils.validation import _validate_organization_name, _validate_skill_name
@@ -54,6 +55,7 @@ def extract_span_skill_links(span: Span) -> list[SpanSkillLink]:
         _validate_span_skill_links(span.trace_id, [link])
         _validate_skill_name(link.skill_name)
         _validate_organization_name(link.skill_organization)
+        WorkspaceNameValidator.validate(link.skill_workspace)
     except (MlflowException, TypeError, ValueError) as e:
         _logger.warning(
             "Ignoring invalid skill attributes on span %s of trace %s: %s",

@@ -1150,6 +1150,7 @@ class LiveSpan(Span):
                 "Exactly one of `version` and `alias` must be provided."
             )
 
+        from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
         from mlflow.tracing.skill_link import resolve_skill_alias
         from mlflow.utils.validation import (
             _validate_organization_name,
@@ -1163,6 +1164,7 @@ class LiveSpan(Span):
         if version is not None:
             _validate_skill_version(version)
             resolved_workspace = resolve_entity_workspace_name(workspace)
+            WorkspaceNameValidator.validate(resolved_workspace)
         else:
             version, resolved_workspace = resolve_skill_alias(
                 name=name,

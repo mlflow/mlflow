@@ -264,6 +264,15 @@ def test_link_skill_rejects_invalid_version(version):
             span.link_skill(name="code-review", version=version)
 
 
+@pytest.mark.parametrize("workspace", ["team_a", "Shared", "w" * 64])
+def test_link_skill_rejects_workspace_names_that_search_rejects(workspace):
+    with mlflow.start_span("test_span") as span:
+        with pytest.raises(MlflowException, match="Workspace name"):
+            span.link_skill(name="code-review", version=1, workspace=workspace)
+
+    assert span.get_attribute(SpanAttributeKey.SKILL_NAME) is None
+
+
 def test_link_skill_accepts_maximum_version():
     with mock.patch("mlflow.MlflowClient") as client_cls:
         with mlflow.start_span("test_span") as span:
