@@ -17,6 +17,8 @@ MLflow is OpenTelemetry-compatible and propagates trace context using the HTTP `
 
 Create a new root span for each independent request, and extract the incoming context inside each request handler. The context manager restores the previous context when the handler exits its scope.
 
+To connect later requests, such as the next turn of a conversation, start a new trace for each request and give the traces the same session ID, instead of reusing headers from an earlier request. See [Track Users & Sessions](/genai/tracing/track-users-sessions).
+
 ![Distributed tracing flow](/images/llms/tracing/distributed-tracing-flow.png)
 
 ## Prerequisites
