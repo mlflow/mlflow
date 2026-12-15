@@ -328,6 +328,7 @@ repos:
         name: check-md
         entry: uv run --only-group lint .claude/scripts/check_md.py
         language: system
-        files: '^\.claude/'
+        # A link breaks when its target is renamed or deleted, which can happen anywhere.
+        always_run: true
         stages: [pre-commit]
         pass_filenames: false
