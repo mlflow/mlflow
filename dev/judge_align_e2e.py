@@ -9,7 +9,7 @@ Requires env: MLFLOW_TRACKING_URI=databricks, DATABRICKS_HOST,
 DATABRICKS_TOKEN, MLFLOW_DISABLE_TELEMETRY=true.
 
 Usage:
-  python dev/judge_align_e2e.py seed [--count 30]
+  python dev/judge_align_e2e.py seed --experiment-name /Users/<you>/judge-align-e2e [--count 30]
   python dev/judge_align_e2e.py label --experiment-id ID --name correctness
   python dev/judge_align_e2e.py status --experiment-id ID --name correctness
 """
@@ -17,7 +17,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import time
 
 import mlflow
 from mlflow.entities import AssessmentSource, AssessmentSourceType
@@ -74,11 +73,7 @@ def _expected(question: str) -> str:
     return dict(QA)[question]
 
 
-def seed(count: int) -> None:
-    from databricks.sdk import WorkspaceClient
-
-    user = WorkspaceClient().current_user.me().user_name
-    experiment_name = f"/Users/{user}/judge-align-e2e-{int(time.time())}"
+def seed(experiment_name: str, count: int) -> None:
     experiment_id = mlflow.set_experiment(experiment_name).experiment_id
     print(f"experiment_id={experiment_id}")
     print(f"experiment_name={experiment_name}")
@@ -127,10 +122,11 @@ def status(experiment_id: str, name: str) -> None:
     print(f"traces={len(traces)} labeled={labeled}")
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_seed = sub.add_parser("seed")
+    p_seed.add_argument("--experiment-name", required=True)
     p_seed.add_argument("--count", type=int, default=30)
     p_label = sub.add_parser("label")
     p_label.add_argument("--experiment-id", required=True)
@@ -140,7 +136,7 @@ def main():
     p_status.add_argument("--name", default=JUDGE_NAME)
     args = parser.parse_args()
     if args.cmd == "seed":
-        seed(args.count)
+        seed(args.experiment_name, args.count)
     elif args.cmd == "label":
         label(args.experiment_id, args.name)
     else:
