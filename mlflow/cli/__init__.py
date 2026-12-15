@@ -1437,6 +1437,11 @@ from mlflow.cli import scorers
 
 cli.add_command(scorers.commands)
 
+# Add judge CLI commands
+from mlflow.cli import judge
+
+cli.add_command(judge.commands)
+
 # Add datasets CLI commands
 from mlflow.cli import datasets
 
