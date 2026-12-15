@@ -27,6 +27,8 @@ on:
       - mlflow/tracing/export/mlflow_v3.py
       - mlflow/tracing/otel/translation/__init__.py
       - mlflow/tracing/processor/otel.py
+      - mlflow/tracing/provider.py
+      - mlflow/tracing/trace_manager.py
       - mlflow/tracing/utils/mcp.py
       - mlflow/tracing/utils/otlp.py
       - "mlflow/utils/autologging_utils/**"
