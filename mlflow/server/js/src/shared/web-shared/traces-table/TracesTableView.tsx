@@ -15,6 +15,7 @@ import type {
   TraceHrefGetter,
   TraceSortColumnId,
   TraceTableColumn,
+  TracesTableSkeletonAnimation,
 } from './types';
 import { TracesTable } from './TracesTable';
 import { TracesTableToolbar } from './TracesTableToolbar';
@@ -61,6 +62,8 @@ export interface TracesTableViewProps {
   isLoading: boolean;
   isFetching: boolean;
   skeletonRowCount: number;
+  /** Passthrough: skeleton row loading treatment; defaults to the design-system shimmer. */
+  skeletonAnimation?: TracesTableSkeletonAnimation;
   onTraceSelected: (trace: ModelTraceInfoV3) => void;
   selectedTraceId?: string;
   selectedForBulk: ReadonlyMap<string, ModelTraceInfoV3>;
@@ -236,6 +239,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
       isLoading={props.isLoading}
       isFetching={props.isFetching}
       skeletonRowCount={props.skeletonRowCount}
+      skeletonAnimation={props.skeletonAnimation}
       onTraceSelected={props.onTraceSelected}
       selectedTraceId={props.selectedTraceId}
       selectedForBulk={props.selectedForBulk}

@@ -758,6 +758,7 @@ const TracesV4PageContentBody = ({
     isLoading: controller.isResultsPending,
     isFetching: controller.isResultsPending,
     skeletonRowCount: url.pageSize,
+    skeletonAnimation: 'pulse',
     onTraceSelected: handleTraceSelected,
     selectedTraceId: url.traceId,
     selectedForBulk: bulk.selected,
