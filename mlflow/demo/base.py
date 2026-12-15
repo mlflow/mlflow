@@ -9,6 +9,7 @@ _logger = logging.getLogger(__name__)
 
 DEMO_EXPERIMENT_NAME = "MLflow Demo"
 DEMO_PROMPT_PREFIX = "mlflow-demo"
+DEMO_VERSION_TAG_PREFIX = "mlflow.demo.version."
 
 
 class DemoFeature(str, Enum):
@@ -118,7 +119,7 @@ class BaseDemoGenerator(ABC):
             experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
             if experiment is None:
                 return None
-            version_tag = experiment.tags.get(f"mlflow.demo.version.{self.name}")
+            version_tag = experiment.tags.get(f"{DEMO_VERSION_TAG_PREFIX}{self.name}")
             return int(version_tag) if version_tag else None
         except Exception:
             _logger.debug("Failed to get stored version for %s", self.name, exc_info=True)
@@ -131,7 +132,7 @@ class BaseDemoGenerator(ABC):
         store = _get_store()
         if experiment := store.get_experiment_by_name(DEMO_EXPERIMENT_NAME):
             tag = ExperimentTag(
-                key=f"mlflow.demo.version.{self.name}",
+                key=f"{DEMO_VERSION_TAG_PREFIX}{self.name}",
                 value=str(self.version),
             )
             store.set_experiment_tag(experiment.experiment_id, tag)

@@ -34,6 +34,8 @@ from mlflow.server.auth.routes import (
     ADD_ROLE_PERMISSION,
     AJAX_ADD_ROLE_PERMISSION,
     AJAX_CREATE_ROLE,
+    AJAX_GET_ROLE,
+    AJAX_LIST_ROLE_PERMISSIONS,
     AJAX_REMOVE_ROLE_PERMISSION,
     AJAX_UPDATE_ROLE_PERMISSION,
     CREATE_PROMPTLAB_RUN,
@@ -42,9 +44,11 @@ from mlflow.server.auth.routes import (
     GET_METRIC_HISTORY_BULK,
     GET_METRIC_HISTORY_BULK_INTERVAL,
     GET_MODEL_VERSION_ARTIFACT,
+    GET_ROLE,
     GET_TRACE_ARTIFACT,
     GET_TRACE_ARTIFACT_V3,
     INVOKE_GENAI_EVALUATE,
+    LIST_ROLE_PERMISSIONS,
     REMOVE_ROLE_PERMISSION,
     SEARCH_DATASETS,
     UPDATE_ROLE_PERMISSION,
@@ -287,6 +291,7 @@ class _TrackingStore:
         self._experiment_names = experiment_names or {}
         self._logged_model_experiments = logged_model_experiments or {}
         self._experiment_tags: dict[str, dict[str, str]] = {}
+        self._deleted_experiments: set[str] = set()
         self._gateway_secret_workspaces = gateway_secret_workspaces or {}
         self._gateway_endpoint_workspaces = gateway_endpoint_workspaces or {}
         self._gateway_model_def_workspaces = gateway_model_def_workspaces or {}
@@ -312,6 +317,7 @@ class _TrackingStore:
         return SimpleNamespace(
             experiment_id=experiment_id,
             workspace=self._experiment_workspaces[experiment_id],
+            lifecycle_stage="deleted" if experiment_id in self._deleted_experiments else "active",
         )
 
     def get_run(self, run_id: str):
@@ -1291,6 +1297,155 @@ def test_workspace_permission_max_merges_legacy_and_role(workspace_permission_se
 
     with workspace_context.WorkspaceContext("team-a"):
         assert auth_module.validate_can_create_experiment()
+
+
+@pytest.mark.parametrize(
+    ("permission", "allowed"),
+    [(MANAGE.name, True), (USE.name, True), (NO_PERMISSIONS.name, False)],
+)
+def test_demo_generate_requires_create_in_request_workspace(
+    workspace_permission_setup, permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, permission)
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo() is allowed
+
+
+def test_demo_generate_denied_in_workspace_without_grant(workspace_permission_setup):
+    with workspace_context.WorkspaceContext("team-b"):
+        assert not auth_module.validate_can_generate_demo()
+
+
+def test_demo_generate_allowed_when_workspaces_disabled(workspace_permission_setup, monkeypatch):
+    _set_workspace_permission(
+        workspace_permission_setup["store"],
+        workspace_permission_setup["username"],
+        NO_PERMISSIONS.name,
+    )
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+
+    assert auth_module.validate_can_generate_demo()
+
+
+@pytest.mark.parametrize(
+    ("resource_type", "pattern"),
+    [
+        ("experiment", "*"),
+        ("prompt", "*"),
+        ("prompt", "mlflow-demo.prompts.customer-support"),
+        ("prompt_version", "*"),
+        ("run", "*"),
+        ("trace", "*"),
+        ("assessment", "*"),
+        ("scorer", "*"),
+        ("scorer_version", "*"),
+        ("review_queue", "*"),
+    ],
+)
+def test_demo_generate_honors_create_deny(workspace_permission_setup, resource_type, pattern):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo()
+
+    _grant(store, username, "team-a", [(resource_type, pattern, DENY.name)])
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert not auth_module.validate_can_generate_demo()
+
+
+def _add_existing_demo_experiment(deleted: bool = False) -> None:
+    tracking_store = auth_module._get_tracking_store()
+    tracking_store._experiment_names["MLflow Demo"] = "1"
+    if deleted:
+        tracking_store._deleted_experiments.add("1")
+
+
+def _add_existing_demo_prompt(name: str = "mlflow-demo.prompts.customer-support") -> None:
+    registry_store = auth_module._get_model_registry_store()
+    registry_store._model_workspaces[name] = "team-a"
+    registry_store._prompts.add(name)
+
+
+@pytest.mark.parametrize(
+    ("workspace_permission", "experiment_permission", "allowed"),
+    [
+        (USE.name, None, False),
+        (USE.name, READ.name, False),
+        (USE.name, EDIT.name, True),
+        (MANAGE.name, None, True),
+    ],
+)
+def test_demo_generate_requires_update_on_existing_demo_experiment(
+    workspace_permission_setup, workspace_permission, experiment_permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, workspace_permission)
+    _add_existing_demo_experiment()
+    if experiment_permission:
+        _grant(store, username, "team-a", [("experiment", "1", experiment_permission)])
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo() is allowed
+
+
+@pytest.mark.parametrize(
+    ("experiment_permission", "allowed"), [(EDIT.name, False), (MANAGE.name, True)]
+)
+def test_demo_generate_requires_delete_to_restore_deleted_demo_experiment(
+    workspace_permission_setup, experiment_permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _add_existing_demo_experiment(deleted=True)
+    _grant(store, username, "team-a", [("experiment", "1", experiment_permission)])
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo() is allowed
+
+
+@pytest.mark.parametrize(
+    ("prompt_permission", "allowed"), [(None, False), (EDIT.name, False), (MANAGE.name, True)]
+)
+def test_demo_generate_requires_delete_on_existing_demo_prompts(
+    workspace_permission_setup, prompt_permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _add_existing_demo_prompt()
+    if prompt_permission:
+        _grant(
+            store,
+            username,
+            "team-a",
+            [("prompt", "mlflow-demo.prompts.customer-support", prompt_permission)],
+        )
+
+    with workspace_context.WorkspaceContext("team-a"):
+        assert auth_module.validate_can_generate_demo() is allowed
+
+
+def test_demo_generate_denies_default_read_on_existing_demo_when_workspaces_disabled(
+    workspace_permission_setup, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    monkeypatch.setattr(
+        auth_module,
+        "auth_config",
+        auth_module.auth_config._replace(default_permission=READ.name),
+    )
+    assert auth_module.validate_can_generate_demo()
+
+    _add_existing_demo_experiment()
+
+    assert not auth_module.validate_can_generate_demo()
 
 
 def test_use_workspace_permission_allows_create_but_blocks_reads_and_writes_on_others(
@@ -5870,6 +6025,95 @@ def test_validate_can_view_roles_authorization(role_auth_setup, actor, workspace
     role_auth_setup["login_as"](actor)
     with _request_context_for_shape("role_id", role_auth_setup, workspace):
         assert auth_module.validate_can_view_roles() is expected
+
+
+@pytest.fixture
+def synthetic_role_ids(role_auth_setup):
+    # Direct grants land on each user's ``__user_<id>__`` role. ``outsider`` gets one, so
+    # that role is their only presence in ``foo``.
+    store = role_auth_setup["store"]
+    with workspace_context.WorkspaceContext("foo"):
+        store.grant_user_resource_permission("ws_member_foo", "experiment", "1", READ.name)
+        store.grant_user_resource_permission("outsider", "experiment", "2", READ.name)
+    return {
+        username: store.get_role_by_name("foo", f"__user_{store.get_user(username).id}__").id
+        for username in ("ws_member_foo", "outsider")
+    }
+
+
+@pytest.mark.parametrize(
+    ("actor", "owner", "expected"),
+    [
+        ("super_admin", "ws_member_foo", True),
+        ("ws_admin_foo", "ws_member_foo", True),
+        ("ws_member_foo", "ws_member_foo", True),
+        ("outsider", "outsider", True),
+        ("ws_member_foo", "outsider", False),
+        ("outsider", "ws_member_foo", False),
+        # A member of ``foo`` who administers only ``bar`` gets no admin exemption in ``foo``.
+        ("ws_admin_bar", "ws_member_foo", False),
+    ],
+)
+@pytest.mark.parametrize(
+    ("path", "handler"),
+    [
+        (GET_ROLE, auth_module.get_role),
+        (AJAX_GET_ROLE, auth_module.get_role),
+        (LIST_ROLE_PERMISSIONS, auth_module.list_role_permissions),
+        (AJAX_LIST_ROLE_PERMISSIONS, auth_module.list_role_permissions),
+    ],
+)
+def test_role_read_endpoints_synthetic_role_authorization(
+    role_auth_setup, synthetic_role_ids, monkeypatch, actor, owner, expected, path, handler
+):
+    store = role_auth_setup["store"]
+    if actor == "ws_admin_bar":
+        member_role = store.get_role_by_name("foo", "member-foo")
+        store.assign_role_to_user(store.get_user(actor).id, member_role.id)
+    monkeypatch.setattr(
+        auth_module,
+        "authenticate_request",
+        lambda: Authorization("basic", {"username": actor, "password": "supersecurepassword"}),
+    )
+    app = Flask(__name__)
+    app.before_request(auth_module._before_request)
+    app.add_url_rule(path, view_func=handler, methods=["GET"])
+
+    response = app.test_client().get(path, query_string={"role_id": str(synthetic_role_ids[owner])})
+
+    assert response.status_code == (200 if expected else 403)
+
+
+def test_validate_can_view_roles_named_role_for_direct_grant_holder(
+    role_auth_setup, synthetic_role_ids
+):
+    role_auth_setup["login_as"]("outsider")
+    with _request_context_for_shape("role_id", role_auth_setup, "foo"):
+        assert auth_module.validate_can_view_roles() is True
+
+
+@pytest.mark.parametrize(
+    ("actor", "expected_synthetic_owners"),
+    [
+        ("super_admin", {"ws_member_foo", "outsider"}),
+        ("ws_admin_foo", {"ws_member_foo", "outsider"}),
+        ("ws_member_foo", {"ws_member_foo"}),
+        ("outsider", {"outsider"}),
+    ],
+)
+def test_list_roles_hides_other_users_synthetic_roles(
+    role_auth_setup, synthetic_role_ids, actor, expected_synthetic_owners
+):
+    store = role_auth_setup["store"]
+    role_auth_setup["login_as"](actor)
+    with auth_module.app.test_request_context(
+        "/api/3.0/mlflow/roles/list", method="GET", query_string={"workspace": "foo"}
+    ):
+        roles = auth_module.list_roles().get_json()["roles"]
+    names = {r["name"] for r in roles}
+    expected_synthetic = {f"__user_{store.get_user(u).id}__" for u in expected_synthetic_owners}
+    assert {n for n in names if n.startswith("__user_")} == expected_synthetic
+    assert {"admin-foo", "member-foo", "target-foo"} <= names
 
 
 @pytest.mark.parametrize(

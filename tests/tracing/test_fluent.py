@@ -97,7 +97,7 @@ class DefaultAsyncTestModel:
 
     async def square(self, t):
         res = t**2
-        time.sleep(0.1)
+        await asyncio.sleep(0.1)
         return res
 
 

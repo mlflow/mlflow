@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import pydantic
+from pydantic_core import PydanticUndefined
 
 if TYPE_CHECKING:
     from mlflow.genai.utils.type import FunctionCall
@@ -880,7 +881,7 @@ class ToolCallEfficiency(BuiltInScorer):
 
     def __call__(self, *, trace: Trace) -> Feedback:
         request = extract_request_from_trace(trace)
-        available_tools = extract_available_tools_from_trace(trace)
+        available_tools = extract_available_tools_from_trace(trace, model=self.model)
         tools_called = extract_tools_called_from_trace(trace)
 
         return judges.is_tool_call_efficient(
@@ -1121,7 +1122,6 @@ class ToolCallCorrectness(BuiltInScorer):
 
     def __call__(self, *, trace: Trace, expectations: dict[str, Any] | None = None) -> Feedback:
         request = extract_request_from_trace(trace)
-        available_tools = extract_available_tools_from_trace(trace)
         actual_calls = extract_tools_called_from_trace(trace)
 
         expected_calls = parse_tool_call_expectations(expectations)
@@ -1135,7 +1135,7 @@ class ToolCallCorrectness(BuiltInScorer):
             return judges.is_tool_call_correct(
                 request=request,
                 tools_called=actual_calls,
-                available_tools=available_tools,
+                available_tools=extract_available_tools_from_trace(trace, model=self.model),
                 check_order=self.should_consider_ordering,
                 name=self.name,
                 model=self.model,
@@ -1166,7 +1166,7 @@ class ToolCallCorrectness(BuiltInScorer):
         return judges.is_tool_call_correct(
             request=request,
             tools_called=actual_calls,
-            available_tools=available_tools,
+            available_tools=extract_available_tools_from_trace(trace, model=self.model),
             expected_tool_calls=expected_calls,
             include_arguments=include_arguments,
             check_order=self.should_consider_ordering,
@@ -3677,6 +3677,58 @@ def _get_all_concrete_builtin_scorers() -> list[type[BuiltInScorer]]:
         return concrete
 
     return get_concrete_subclasses(BuiltInScorer)
+
+
+# Fields shared by all built-in scorers (name, description, required_columns,
+# inference_params, extra_headers). Excluded when deriving the constructor arguments a
+# specific scorer requires, so only scorer-specific required fields (e.g. Guidelines'
+# ``guidelines``) are reported.
+_SHARED_SCORER_FIELDS = set(BuiltInScorer.model_fields)
+
+
+def _builtin_scorer_catalog() -> list[dict[str, Any]]:
+    """Describe every built-in scorer by reading its class, without instantiating it.
+
+    ``get_all_scorers()`` only returns scorers instantiable with no arguments, so
+    scorers with required constructor arguments (``Guidelines``, ``RegexMatch``,
+    ``ResponseLength``, ``ConversationalGuidelines``) never appear. Reading fields off
+    the class instead surfaces all of them, along with the data contract and the
+    arguments needed to construct each one.
+
+    Reports the statically declared requirements only. Some scorers enforce
+    additional, alternative, or conditional requirements at construction or evaluation
+    time that this flat view does not represent:
+
+    - ``required_columns`` reflects the field default; scorers such as ``correctness``,
+      ``equivalence``, and ``expectations_guidelines`` require one of
+      ``expectations/expected_response`` or ``expectations/expected_facts`` (enforced in
+      ``validate_columns()``).
+    - ``required_args`` lists individually required constructor fields; it does not
+      capture one-of requirements such as ``response_length`` needing at least one of
+      ``min_length`` or ``max_length`` (enforced by a model validator).
+    """
+    catalog = []
+    for cls in _get_all_concrete_builtin_scorers():
+        fields = cls.model_fields
+        required_columns_field = fields.get("required_columns")
+        required_columns = (
+            required_columns_field.default
+            if required_columns_field is not None
+            and required_columns_field.default is not PydanticUndefined
+            else None
+        )
+        catalog.append({
+            "name": fields["name"].default,
+            "description": fields["description"].default,
+            "required_columns": sorted(required_columns) if required_columns else [],
+            "session_level": issubclass(cls, SessionLevelScorer),
+            "required_args": sorted(
+                name
+                for name, field in fields.items()
+                if field.is_required() and name not in _SHARED_SCORER_FIELDS
+            ),
+        })
+    return sorted(catalog, key=lambda s: s["name"])
 
 
 def get_all_scorers() -> list[BuiltInScorer]:
