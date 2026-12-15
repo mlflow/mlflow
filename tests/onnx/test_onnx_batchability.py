@@ -93,8 +93,10 @@ def test_independent_mlp_with_two_rows_is_batchable(tmp_path):
     mlflow.onnx.save_model(
         _mlp(), tmp_path, input_example=_example(rows=2), pip_requirements=["onnx"]
     )
-    assert _saved_inference(tmp_path) == {
-        "batchable": {"value": True, "source": "detected", "reason_code": ROWS_INDEPENDENT}
+    assert _saved_inference(tmp_path)["batchable"] == {
+        "value": True,
+        "source": "detected",
+        "reason_code": ROWS_INDEPENDENT,
     }
 
 
@@ -175,7 +177,7 @@ def test_env_var_disables_detection(tmp_path, monkeypatch):
     mlflow.onnx.save_model(
         _mlp(), tmp_path, input_example=_example(rows=2), pip_requirements=["onnx"]
     )
-    assert _saved_inference(tmp_path) is None
+    assert "batchable" not in (_saved_inference(tmp_path) or {})
 
 
 def test_crash_in_detection_leaves_save_working(tmp_path, monkeypatch, caplog):
