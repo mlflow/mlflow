@@ -405,3 +405,75 @@ def test_nested_run_model_versions_use_requested_workspace_grants(workspace_setu
         tracking_uri, workspace_a, auth=(username, password), filter_string=f"run_id='{run_a}'"
     )
     assert {v["name"] for v in top_level} == {granted_model}
+
+
+def test_graphql_search_model_versions_refill_uses_requested_workspace_grants(workspace_setup):
+    client, tracking_uri, workspace_a, username, password = workspace_setup
+    workspace_b = f"team-{random_str()}"
+    _create_workspace(tracking_uri, workspace_b)
+
+    # Under ``name ASC`` the hidden model sorts first, so a one-row page always starts on an
+    # unreadable version and has to be refilled. The hidden name is readable in workspace B
+    # only, so a refill judged by B's grants would leak its versions into A.
+    prefix = f"refill-{random_str()}"
+    hidden_model = f"{prefix}-a-hidden"
+    visible_model = f"{prefix}-b-visible"
+    exp_a = _create_experiment(tracking_uri, workspace_a)
+    run_a = _create_run(tracking_uri, workspace_a, exp_a)
+    for name in (hidden_model, visible_model):
+        _create_registered_model(tracking_uri, workspace_a, name)
+        for _ in range(2):
+            _create_model_version(tracking_uri, workspace_a, name, run_a)
+    exp_b = _create_experiment(tracking_uri, workspace_b)
+    run_b = _create_run(tracking_uri, workspace_b, exp_b)
+    _create_registered_model(tracking_uri, workspace_b, hidden_model)
+    _create_model_version(tracking_uri, workspace_b, hidden_model, run_b)
+
+    grant_role_permission(
+        tracking_uri, username, "registered_model", visible_model, "READ", workspace=workspace_a
+    )
+    grant_role_permission(
+        tracking_uri, username, "registered_model", hidden_model, "READ", workspace=workspace_b
+    )
+
+    query = """
+    query SearchModelVersions($input: MlflowSearchModelVersionsInput){
+      mlflowSearchModelVersions(input: $input){
+        modelVersions { name version }
+        nextPageToken
+      }
+    }
+    """
+
+    def search(filter_string, page_token=None):
+        variables = {
+            "input": {
+                "filter": filter_string,
+                "maxResults": "1",
+                "orderBy": ["name ASC", "version_number ASC"],
+            }
+        }
+        if page_token:
+            variables["input"]["pageToken"] = page_token
+        resp = requests.post(
+            f"{tracking_uri}/graphql",
+            json={"query": query, "variables": variables},
+            auth=(username, password),
+            headers={WORKSPACE_HEADER_NAME: workspace_a},
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        assert payload.get("errors") in (None, [])
+        return payload["data"]["mlflowSearchModelVersions"]
+
+    assert search(f"name = '{hidden_model}'") == {"modelVersions": [], "nextPageToken": ""}
+
+    seen = []
+    page = search(f"name LIKE '{prefix}-%'")
+    while True:
+        assert len(page["modelVersions"]) == 1
+        seen.extend((mv["name"], mv["version"]) for mv in page["modelVersions"])
+        if not page["nextPageToken"]:
+            break
+        page = search(f"name LIKE '{prefix}-%'", page["nextPageToken"])
+    assert seen == [(visible_model, "1"), (visible_model, "2")]
