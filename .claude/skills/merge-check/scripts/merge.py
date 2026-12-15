@@ -1,5 +1,4 @@
 import hashlib
-import html
 import json
 import os
 import re
@@ -424,10 +423,9 @@ def enable_auto_merge(entry: Candidate, rationale: str) -> str:
                 return "This revision was removed from the merge queue."
     if os.environ.get("AUTO_MERGE") != "true":
         return "Would enable auto-merge for the assessed commit."
-    text = html.escape(rationale, quote=False).replace("@", "&#64;")
     head = entry["head"]
     run_url = f"{os.environ['RUN_URL']}?pr={number}"
-    comment = f"✅ Enabled auto-merge for {head} ([workflow run]({run_url})).\n\n{text}"
+    comment = f"✅ Enabled auto-merge for {head} ([workflow run]({run_url})).\n\n{rationale}"
     gh("pr", "merge", number, "--repo", REPO, "--auto", "--match-head-commit", head)
     try:
         gh(
@@ -461,8 +459,7 @@ def auto_merge() -> None:
                 continue
             emoji = "✅" if result["merge"] else "✋"
             print(f"{emoji} `merge: {json.dumps(result['merge'])}`\n", file=summary)
-            rationale = html.escape(result["rationale"], quote=False)
-            print(f"{rationale}\n", file=summary)
+            print(result["rationale"], end="\n\n", file=summary)
             if not result["merge"]:
                 continue
             try:
