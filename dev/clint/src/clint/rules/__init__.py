@@ -2,6 +2,7 @@ from clint.rules.assign_before_append import AssignBeforeAppend
 from clint.rules.base import Rule
 from clint.rules.do_not_disable import DoNotDisable
 from clint.rules.docstring_param_order import DocstringParamOrder
+from clint.rules.duplicate_test_name import DuplicateTestName
 from clint.rules.empty_notebook_cell import EmptyNotebookCell
 from clint.rules.example_syntax_error import ExampleSyntaxError
 from clint.rules.except_bool_op import ExceptBoolOp
@@ -10,6 +11,7 @@ from clint.rules.forbidden_deprecation_warning import ForbiddenDeprecationWarnin
 from clint.rules.forbidden_make_judge_in_builtin_scorers import (
     ForbiddenMakeJudgeInBuiltinScorers,
 )
+from clint.rules.forbidden_root_import import ForbiddenRootImport
 from clint.rules.forbidden_set_active_model_usage import ForbiddenSetActiveModelUsage
 from clint.rules.forbidden_top_level_import import ForbiddenTopLevelImport
 from clint.rules.forbidden_trace_ui_in_notebook import ForbiddenTraceUIInNotebook
@@ -40,6 +42,7 @@ from clint.rules.prefer_dict_union import PreferDictUnion
 from clint.rules.prefer_next import PreferNext
 from clint.rules.prefer_os_environ import PreferOsEnviron
 from clint.rules.pytest_mark_repeat import PytestMarkRepeat
+from clint.rules.redundant_lazy_import import RedundantLazyImport
 from clint.rules.redundant_mock_return_value import RedundantMockReturnValue
 from clint.rules.redundant_test_docstring import RedundantTestDocstring
 from clint.rules.subprocess_check_call import SubprocessCheckCall
@@ -66,12 +69,14 @@ __all__ = [
     "Rule",
     "DoNotDisable",
     "DocstringParamOrder",
+    "DuplicateTestName",
     "EmptyNotebookCell",
     "ExampleSyntaxError",
     "ExceptBoolOp",
     "ExtraneousDocstringParam",
     "ForbiddenDeprecationWarning",
     "ForbiddenMakeJudgeInBuiltinScorers",
+    "ForbiddenRootImport",
     "ForbiddenSetActiveModelUsage",
     "ForbiddenTopLevelImport",
     "GetArtifactUri",
@@ -101,6 +106,7 @@ __all__ = [
     "PreferNext",
     "PreferOsEnviron",
     "PytestMarkRepeat",
+    "RedundantLazyImport",
     "RedundantMockReturnValue",
     "RedundantTestDocstring",
     "SubprocessCheckCall",

@@ -73,6 +73,7 @@ class RagasScorer(Scorer):
     _llm: BaseRagasLLM | None = PrivateAttr(default=None)
     _metric_kwargs: dict[str, Any] = PrivateAttr(default_factory=dict)
     _metric_name: str = PrivateAttr(default="")
+    _threshold: float | None = PrivateAttr(default=None)
 
     def __init__(
         self,
@@ -87,6 +88,7 @@ class RagasScorer(Scorer):
         super().__init__(name=metric_name)
         self._metric_name = metric_name
         self._metric_kwargs = dict(metric_kwargs)
+        self._threshold = metric_kwargs.get("threshold")
         accepts_model = requires_llm_in_constructor(metric_name) or requires_llm_at_score_time(
             metric_name
         )
@@ -172,14 +174,15 @@ class RagasScorer(Scorer):
             except (TypeError, ValueError):
                 score = None
 
-            # RAGAS metrics may have thresholds to map to binary feedback
-            threshold = getattr(self._metric, "threshold", None)
+            # Only binarize on a user-provided threshold. Some RAGAS metrics define their own
+            # `threshold` attribute with a different meaning (e.g. NonLLMContextRecall uses it as
+            # a per-context string similarity cutoff), so it must not be read from the metric.
             metadata = {FRAMEWORK_METADATA_KEY: "ragas"}
 
-            if score is not None and threshold is not None:
-                metadata["threshold"] = threshold
+            if score is not None and self._threshold is not None:
+                metadata["threshold"] = self._threshold
                 metadata["score"] = score
-                value = CategoricalRating.YES if score >= threshold else CategoricalRating.NO
+                value = CategoricalRating.YES if score >= self._threshold else CategoricalRating.NO
             else:
                 value = score if score is not None else raw_value
 

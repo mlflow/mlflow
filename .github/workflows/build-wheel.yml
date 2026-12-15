@@ -25,6 +25,8 @@ on:
       - "libs/typescript/**"
       - ".github/workflows/typescript.yml"
       - ".claude/**"
+      - "bin/**"
+      - ".pre-commit-config.yaml"
   workflow_dispatch:
     inputs:
       ref:

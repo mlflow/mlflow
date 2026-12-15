@@ -162,6 +162,26 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "glm-5.4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.4,
+        "output_per_million_tokens": 4.4,
+        "cache_read_per_million_tokens": 0.26
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-13"
+    },
     "gpt-5.6-luna": {
       "mode": "responses",
       "context_window": {
@@ -244,6 +264,46 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "hy4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 983040,
+        "max_output": 65536
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.834,
+        "output_per_million_tokens": 2.501,
+        "cache_read_per_million_tokens": 0.042
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-13"
+    },
+    "hy4-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 983040,
+        "max_output": 65536
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.07,
+        "output_per_million_tokens": 0.281,
+        "cache_read_per_million_tokens": 0.003
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-13"
+    },
     "hy4-preview": {
       "mode": "chat",
       "context_window": {
@@ -288,7 +348,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1048576,
-        "max_output": 131072
+        "max_output": 1048576
       },
       "pricing": {
         "input_per_million_tokens": 3.0,
@@ -303,13 +363,13 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-13"
     },
     "kimi-k3.1-pro": {
       "mode": "chat",
       "context_window": {
         "max_input": 1048576,
-        "max_output": 131072
+        "max_output": 1048576
       },
       "pricing": {
         "input_per_million_tokens": 2.0,
@@ -324,7 +384,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-13"
     },
     "longcat-2.0": {
       "mode": "chat",
@@ -345,6 +405,27 @@
         "response_schema": false
       },
       "last_updated_at": "2026-10-27"
+    },
+    "longcat-2.5": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 262144
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-13"
     },
     "longcat-2.5-preview-free": {
       "mode": "chat",
@@ -470,7 +551,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 512000
+        "max_output": 524288
       },
       "pricing": {
         "input_per_million_tokens": 0.15,
@@ -484,7 +565,27 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-13"
+    },
+    "minimax-m4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 262144
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.8,
+        "output_per_million_tokens": 3.1,
+        "cache_read_per_million_tokens": 0.05
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-13"
     },
     "muse-spark-1.2-contributor": {
       "mode": "responses",
@@ -589,6 +690,48 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "qwen4-max": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 262144
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.5,
+        "output_per_million_tokens": 4.5,
+        "cache_read_per_million_tokens": 0.075,
+        "cache_write_per_million_tokens": 1.875,
+        "cache_write_1hr_per_million_tokens": 3.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-13"
+    },
+    "step-5": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 65536
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 2.7,
+        "cache_read_per_million_tokens": 0.1
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-13"
+    },
     "step-5-preview": {
       "mode": "chat",
       "context_window": {
@@ -608,6 +751,25 @@
         "response_schema": false
       },
       "last_updated_at": "2026-10-27"
+    },
+    "subq-savant-1.4-free": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 4194304,
+        "max_output": 4194304
+      },
+      "pricing": {
+        "input_per_million_tokens": 0,
+        "output_per_million_tokens": 0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-13"
     }
   }
 }

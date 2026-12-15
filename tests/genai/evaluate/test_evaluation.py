@@ -713,6 +713,54 @@ def test_evaluate_passed_ignores_dataset_expectations(server_config, scorer_valu
     assert result.result_df["expected_response/value"].tolist() == ["hello"]
 
 
+def test_evaluate_result_df_includes_list_and_dict_expectations(server_config):
+    @scorer
+    def judged(outputs):
+        return "yes"
+
+    result = mlflow.genai.evaluate(
+        data=[
+            {
+                "inputs": {"q": "x"},
+                "outputs": "hello",
+                "expectations": {
+                    "expected_facts": ["fact 1", "fact 2"],
+                    "expected_schema": {"type": "object"},
+                },
+            }
+        ],
+        scorers=[judged],
+    )
+    assert result.result_df["expected_facts/value"].tolist() == [["fact 1", "fact 2"]]
+    assert result.result_df["expected_schema/value"].tolist() == [{"type": "object"}]
+    # Expectations are not scorer results, so they don't count toward `passed`
+    assert result.passed
+
+
+def test_evaluate_passed_uses_feedback_when_expectation_shares_scorer_name(server_config):
+    @scorer(name="refund_saved")
+    def grade_refund(outputs, expectations):
+        return outputs["refund_saved"] == expectations["refund_saved"]
+
+    result = mlflow.genai.evaluate(
+        data=[
+            {
+                "inputs": {"ticket": "A"},
+                "outputs": {"refund_saved": True},
+                "expectations": {"refund_saved": True},
+            },
+            {
+                "inputs": {"ticket": "B"},
+                "outputs": {"refund_saved": False},
+                "expectations": {"refund_saved": True},
+            },
+        ],
+        scorers=[grade_refund],
+    )
+    assert result.result_df["refund_saved/value"].tolist() == [True, False]
+    assert not result.passed
+
+
 def test_evaluate_passed_ignores_feedback_logged_outside_the_run(server_config):
     @mlflow.trace
     def app(q):

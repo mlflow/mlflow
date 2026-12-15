@@ -15,6 +15,7 @@ from opentelemetry.trace import NoOpTracer
 from pydantic import BaseModel, Field
 
 import mlflow
+from mlflow.entities.assessment import ExpectationValue
 from mlflow.entities.assessment_source import AssessmentSourceType
 from mlflow.entities.span import Span, SpanType
 from mlflow.entities.trace import Trace
@@ -962,8 +963,6 @@ def clean_up_extra_traces(
                 f"Found {len(extra_trace_ids)} extra traces generated during evaluation run. "
                 "Deleting them."
             )
-            # Import MlflowClient locally to avoid issues with tracing-only SDK
-            from mlflow.tracking.client import MlflowClient
 
             MlflowClient().delete_traces(experiment_id=experiment_id, trace_ids=extra_trace_ids)
             for trace_id in extra_trace_ids:
@@ -1054,6 +1053,7 @@ def construct_eval_result_df(
 
 def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> dict[str, Any]:
     result = {}
+    feedback_names = set()
     for a in assessments:
         if (
             # Exclude feedbacks from other evaluation runs
@@ -1063,6 +1063,7 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             continue
         name = a["assessment_name"]
         if feedback := a.get("feedback"):
+            feedback_names.add(name)
             result[f"{name}/value"] = feedback.get("value")
             # Carry the rationale and any scorer error so downstream consumers (e.g.
             # EvaluationResult.passed/reason) can surface them. Emitted only when
@@ -1072,7 +1073,10 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             if (error := feedback.get("error")) and (msg := error.get("error_message")):
                 result[f"{name}/error_message"] = msg
         elif expectation := a.get("expectation"):
-            result[f"{name}/value"] = expectation.get("value")
+            # Feedback takes precedence over a same-name expectation. Otherwise keep
+            # last-wins, matching the expectations passed to scorers.
+            if name not in feedback_names:
+                result[f"{name}/value"] = ExpectationValue.from_dictionary(expectation).value
 
     return result
 

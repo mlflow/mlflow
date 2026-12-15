@@ -1280,6 +1280,35 @@ def test_sql_expression_comparison_func_delegates_on_other_dialects(dialect, com
     assert expression_func(column, "act%").compare(column_func(column, "act%"))
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("4", 4.0),
+        ("4.0", 4.0),
+        ("-0.5", -0.5),
+        ("1e3", 1000.0),
+        ("9007199254740991", 9007199254740991.0),
+        # Not the JSON spelling of a number
+        ("", None),
+        ("good", None),
+        ("true", None),
+        (" 4", None),
+        ("+4", None),
+        ("4.", None),
+        (".5", None),
+        ("1_000", None),
+        ("NaN", None),
+        ("Infinity", None),
+        # Too large to be told apart from its neighbors as a double
+        ("9007199254740992", None),
+        ("-9007199254740993", None),
+        ("1e999", None),
+    ],
+)
+def test_parse_assessment_number(value: str, expected: float | None):
+    assert SearchTraceUtils._parse_assessment_number(value) == expected
+
+
 @pytest.mark.parametrize("comparator", ["LIKE", "ILIKE"])
 def test_json_pattern_comparison_decodes_strings_with_openjson_on_mssql(comparator):
     from sqlalchemy.dialects import mssql

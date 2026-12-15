@@ -353,6 +353,18 @@ def _record_scorer_call_with_context(func):
     return wrapper
 
 
+def _hint_databricks_monitoring_started() -> None:
+    """Tell a coding agent how long Databricks monitoring takes once a scorer starts."""
+    from mlflow.agent.hint import maybe_warn_agent
+
+    maybe_warn_agent(
+        "databricks-monitoring-started",
+        "Databricks monitoring scores new traces asynchronously, so STARTED doesn't mean "
+        "anything has been scored yet; first scores take about 15-20 minutes. If none appear "
+        "after about 30 minutes, consider pausing polling and tell the user the current status.",
+    )
+
+
 def _in_job_executor() -> bool:
     """True while running inside a job-executor subprocess permitted to reconstruct scorer code."""
     return _MLFLOW_IN_JOB_EXECUTOR.get()
@@ -648,7 +660,6 @@ class Scorer(BaseModel):
 
     def _extract_source_code_info(self) -> dict[str, str | None]:
         """Extract source code information for the original decorated function."""
-        from mlflow.genai.scorers.scorer_utils import extract_function_body
 
         result = {"call_source": None, "call_signature": None, "original_func_name": None}
 
@@ -1345,13 +1356,15 @@ class Scorer(BaseModel):
         store = _get_scorer_store()
 
         if isinstance(store, DatabricksStore):
-            return store.update_registered_scorer(
+            started = store.update_registered_scorer(
                 name=scorer_name,
                 scorer=self,
                 sample_rate=sample_rate,
                 filter_string=sampling_config.filter_string,
                 experiment_id=experiment_id,
             )
+            _hint_databricks_monitoring_started()
+            return started
 
         # For MLflow backend, use provided experiment_id or fall back to scorer's experiment_id
         exp_id = experiment_id or self._experiment_id

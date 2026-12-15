@@ -144,7 +144,7 @@ def is_api_endpoint(path: str) -> bool:
     # Imported lazily to keep this shared module's own import graph light.
     from mlflow.server.handlers import _add_static_prefix
 
-    return (
+    return path == _add_static_prefix("/mcp") or (
         path.startswith((
             _add_static_prefix(API_PATH_PREFIX),
             _add_static_prefix(AJAX_API_PATH_PREFIX),

@@ -11,7 +11,6 @@ Usage
 from __future__ import annotations
 
 import asyncio
-import base64
 import functools
 import hmac
 import importlib
@@ -52,7 +51,9 @@ from starlette.routing import BaseRoute, Match, Mount
 from werkzeug.datastructures import Authorization
 
 from mlflow import MlflowException
+from mlflow.entities.evaluation_dataset import EvaluationDataset
 from mlflow.entities.experiment import Experiment
+from mlflow.entities.lifecycle_stage import LifecycleStage
 from mlflow.entities.model_registry import RegisteredModel
 from mlflow.entities.skill import Skill
 from mlflow.environment_variables import (
@@ -67,6 +68,7 @@ from mlflow.environment_variables import (
     MLFLOW_FLASK_SERVER_SECRET_KEY,
     MLFLOW_RBAC_SEED_DEFAULT_ROLES,
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
+    MLFLOW_SERVER_ENABLE_MCP,
 )
 from mlflow.genai.discovery.schedule import (
     DetectionScheduleOwner,
@@ -81,6 +83,7 @@ from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
+    PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
@@ -303,7 +306,7 @@ from mlflow.server._request_keys import (
 )
 from mlflow.server.asgi_utils import get_routed_asgi_path
 from mlflow.server.auth.config import DEFAULT_AUTHORIZATION_FUNCTION, read_auth_config
-from mlflow.server.auth.entities import GetUserPermissionResult, User
+from mlflow.server.auth.entities import GetUserPermissionResult, Role, User
 from mlflow.server.auth.logo import MLFLOW_LOGO
 from mlflow.server.auth.permissions import (
     DENY as DENY,
@@ -452,6 +455,7 @@ from mlflow.server.handlers import (
     STATIC_PREFIX_ENV_VAR,
     _add_static_prefix,
     _assert_array,
+    _assert_intlike,
     _assert_item_type_string,
     _assert_required,
     _assert_string,
@@ -524,6 +528,9 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
     SkillArtifactIdentity,
     is_skill_upload_namespace,
     parse_skill_upload_path,
+)
+from mlflow.store.tracking.sqlalchemy_store import (
+    SqlAlchemyStore as SqlAlchemyTrackingStore,
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
 from mlflow.utils import workspace_context
@@ -2957,6 +2964,70 @@ def validate_can_create_experiment() -> bool:
     return all(_can_write_issue_detection_tag(tag.key, tag.value) for tag in msg.tags)
 
 
+# Resource types the demo generators create in the request workspace besides the experiment
+# and the named prompts.
+_DEMO_GENERATED_SUB_RESOURCE_TYPES = (
+    RESOURCE_TYPE_PROMPT_VERSION,
+    RESOURCE_TYPE_RUN,
+    RESOURCE_TYPE_TRACE,
+    RESOURCE_TYPE_ASSESSMENT,
+    RESOURCE_TYPE_SCORER,
+    RESOURCE_TYPE_SCORER_VERSION,
+    RESOURCE_TYPE_REVIEW_QUEUE,
+)
+
+
+def _can_modify_existing_demo(username: str) -> bool:
+    # Lazy: importing `mlflow.demo` loads every demo generator.
+    from mlflow.demo.base import DEMO_EXPERIMENT_NAME
+    from mlflow.demo.data import DEMO_PROMPTS
+
+    # A refresh deletes and rewrites the data in an existing demo experiment, and deletes and
+    # re-registers any existing demo prompt (even when the experiment is gone), so it needs
+    # the same rights as doing that directly. Restoring a deleted experiment takes `can_delete`.
+    if experiment := _get_tracking_store().get_experiment_by_name(DEMO_EXPERIMENT_NAME):
+        permission = _get_experiment_permission(experiment.experiment_id, username)
+        if experiment.lifecycle_stage == LifecycleStage.DELETED:
+            if not permission.can_delete:
+                return False
+        elif not permission.can_update:
+            return False
+    registry_store = _get_model_registry_store()
+    for prompt_def in DEMO_PROMPTS:
+        prompt = _fetch_or_none(registry_store.get_registered_model, prompt_def.name)
+        if prompt is None:
+            continue
+        permission = _get_role_permission_or_default(
+            _role_permission_for_known_workspace(
+                username, "prompt", prompt.name, getattr(prompt, "workspace", None)
+            )
+        )
+        if not permission.can_delete:
+            return False
+    return True
+
+
+def validate_can_generate_demo() -> bool:
+    # Lazy: importing `mlflow.demo` loads every demo generator.
+    from mlflow.demo.data import DEMO_PROMPTS
+
+    # Demo generation creates an experiment, prompts and their data in the request workspace
+    # with server privileges, so it takes the same create checks as creating each one directly.
+    return (
+        _user_can_create_in_workspace()
+        and _workspace_create_not_denied(RESOURCE_TYPE_EXPERIMENT)
+        and all(
+            _workspace_create_not_denied(RESOURCE_TYPE_PROMPT, prompt_def.name)
+            for prompt_def in DEMO_PROMPTS
+        )
+        and all(
+            _workspace_create_not_denied(resource_type)
+            for resource_type in _DEMO_GENERATED_SUB_RESOURCE_TYPES
+        )
+        and _can_modify_existing_demo(authenticate_request().username)
+    )
+
+
 def validate_can_create_registered_model() -> bool:
     """The created type's veto, on whichever family the request is creating.
 
@@ -3189,14 +3260,14 @@ def sender_is_admin():
 
 
 def _allow_authenticated():
-    # For routes open to any logged-in user (no tenant-scoped data): discovery, demo.
+    # For routes open to any logged-in user (no tenant-scoped data), such as discovery.
     return True
 
 
 def validate_is_job_owner():
     # Jobs have no experiment scope, so ownership is the boundary: the recorded
     # creator must match the caller. Missing creator or missing job -> denied.
-    from mlflow.server.jobs import get_job
+    from mlflow.server.jobs import get_job  # clint: disable=redundant-lazy-import
 
     job_id = _get_request_param("job_id")
     try:
@@ -3224,8 +3295,14 @@ def _request_params() -> dict[str, object]:
 
 
 def _get_role_workspace_from_request() -> str | None:
+    return _resolve_role_request()[0]
+
+
+def _resolve_role_request() -> tuple[str | None, Role | None]:
     """
-    Resolve the workspace the request is targeting for role-authorization purposes.
+    Resolve the workspace the request is targeting for role-authorization purposes,
+    along with the role identified by ``role_id`` or ``role_permission_id`` (``None``
+    for a ``workspace``-only request or when the workspace resolves to ``None``).
 
     Requests identify a role either directly (``role_id``), indirectly via a role
     permission (``role_permission_id``), or by supplying ``workspace`` on create.
@@ -3269,21 +3346,21 @@ def _get_role_workspace_from_request() -> str | None:
         if role_permission_id is not None:
             role_ids.add(store.get_role_permission(role_permission_id).role_id)
         if len(role_ids) > 1:
-            return None
-        workspaces = {store.get_role(role_id).workspace for role_id in role_ids}
+            return None, None
+        role = store.get_role(role_ids.pop()) if role_ids else None
     except MlflowException as e:
         if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
             # Fail closed as soon as any supplied identifier cannot be resolved, even
             # if another identifier (e.g. ``workspace``) could have resolved on its
             # own: the handler may act on the unresolved one, and falling back would
             # let the caller choose which identifier gets authorized.
-            return None
+            return None, None
         raise
-    if workspace is not None:
-        workspaces.add(workspace)
-    if len(workspaces) > 1:
-        return None
-    return workspaces.pop()
+    if role is None:
+        return workspace, None
+    if workspace is not None and workspace != role.workspace:
+        return None, None
+    return role.workspace, role
 
 
 def validate_can_manage_roles():
@@ -3297,15 +3374,29 @@ def validate_can_manage_roles():
     return _is_workspace_admin(user.id, workspace)
 
 
+def _is_other_users_synthetic_role(role_name: str, user_id: int) -> bool:
+    # A synthetic ``__user_<id>__`` role holds one user's direct grants, which only super
+    # admins, workspace admins and that user may read, as in ``list_user_permissions``.
+    return SqlAlchemyStore._is_synthetic_role_name(
+        role_name
+    ) and role_name != SqlAlchemyStore._synthetic_user_role_name(user_id)
+
+
 def validate_can_view_roles():
     username = authenticate_request().username
     user = store.get_user(username)
     if user.is_admin:
         return True
-    workspace = _get_role_workspace_from_request()
+    workspace, role = _resolve_role_request()
     if workspace is None:
         return False
-    return store.user_has_any_role_in_workspace(user.id, workspace)
+    if not store.user_has_any_role_in_workspace(user.id, workspace):
+        return False
+    if role is None:
+        return True
+    return not _is_other_users_synthetic_role(role.name, user.id) or _is_workspace_admin(
+        user.id, workspace
+    )
 
 
 def validate_can_list_roles():
@@ -5748,8 +5839,8 @@ BEFORE_REQUEST_VALIDATORS.update({
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
     (INVOKE_GENAI_EVALUATE, "POST"): validate_can_invoke_genai_evaluate,
-    # Demo: generate is open to any authenticated user; delete is admin-only.
-    (DEMO_GENERATE, "POST"): _allow_authenticated,
+    # Demo: generate needs create rights in the request workspace; delete is admin-only.
+    (DEMO_GENERATE, "POST"): validate_can_generate_demo,
     (DEMO_DELETE, "POST"): sender_is_admin,
     # Discovery + config back the gateway UI for any signed-in user: static capability
     # lists and provider/secret setup shapes, with no tenant-scoped secret material.
@@ -5919,6 +6010,112 @@ def validate_can_search_evaluation_datasets():
     return bool(experiment_ids) and all(
         _get_experiment_permission(eid, username).can_read for eid in experiment_ids
     )
+
+
+def _search_readable_evaluation_datasets(
+    tracking_store: SqlAlchemyTrackingStore, request_message, username: str
+) -> PagedList[EvaluationDataset]:
+    experiment_ids = list(request_message.experiment_ids)
+    if not experiment_ids:
+        # validate_can_search_evaluation_datasets requires a scope. An unscoped search would
+        # also match datasets with no experiment, which only admins may read.
+        raise MlflowException("Permission denied", PERMISSION_DENIED)
+    filter_string = request_message.filter_string or None
+    # One grants query decides READ for every experiment the matching datasets are linked to.
+    can_read_experiment = _role_based_read_predicate(username, RESOURCE_TYPE_EXPERIMENT)
+    linked_experiment_ids = tracking_store.search_dataset_experiment_ids(
+        experiment_ids=experiment_ids, filter_string=filter_string
+    )
+    # The search itself requires every link of a dataset to be in the allowed list, so a
+    # link added after the lookup above hides the dataset instead of going unchecked.
+    return tracking_store.search_datasets(
+        experiment_ids=experiment_ids,
+        filter_string=filter_string,
+        max_results=request_message.max_results,
+        order_by=list(request_message.order_by) or None,
+        page_token=request_message.page_token or None,
+        allowed_experiment_ids=[
+            experiment_id
+            for experiment_id in linked_experiment_ids
+            if can_read_experiment(experiment_id)
+        ],
+    )
+
+
+def filter_search_evaluation_datasets(resp: Response) -> None:
+    # The store returns a dataset when any of its experiments is in the search scope, but
+    # reading one requires READ on all of them.
+    if sender_is_admin():
+        return
+
+    request_message = _get_request_message(
+        SearchEvaluationDatasets(),
+        schema={
+            "experiment_ids": [_assert_array],
+            "filter_string": [_assert_string],
+            "max_results": [_assert_intlike],
+            "order_by": [_assert_array],
+            "page_token": [_assert_string],
+        },
+    )
+    username = authenticate_request().username
+    tracking_store = _get_tracking_store()
+    response_message = SearchEvaluationDatasets.Response()
+
+    if isinstance(tracking_store, SqlAlchemyTrackingStore):
+        # Search again with the unreadable datasets left out of the query, so the page size
+        # and the page token are the same as if those datasets did not exist.
+        datasets = _search_readable_evaluation_datasets(tracking_store, request_message, username)
+        response_message.datasets.extend(d.to_proto() for d in datasets)
+        if datasets.token:
+            response_message.next_page_token = datasets.token
+        resp.data = message_to_json(response_message)
+        return
+
+    # Other stores cannot filter in the query: drop the unreadable datasets from the page.
+    parse_dict(resp.json, response_message)
+
+    # Datasets in one search usually share experiments, so look up each grant once.
+    @functools.cache
+    def can_read_experiment(experiment_id):
+        return _get_experiment_permission(experiment_id, username).can_read
+
+    def can_read_dataset(dataset_id):
+        # Same rule as _can_read_dataset: a missing or unlinked dataset is denied.
+        experiment_ids, _ = _experiment_permissions_for_dataset(dataset_id, username)
+        return bool(experiment_ids) and all(can_read_experiment(eid) for eid in experiment_ids)
+
+    def readable(datasets):
+        return [d for d in datasets if can_read_dataset(d.dataset_id)]
+
+    kept = readable(response_message.datasets)
+    if len(kept) == len(response_message.datasets):
+        return
+
+    # Refetch to fill the page, like the other search filters.
+    page_token = response_message.next_page_token
+    visited_tokens = set()
+    while len(kept) < request_message.max_results and page_token:
+        if page_token in visited_tokens:
+            raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
+        visited_tokens.add(page_token)
+        refetched = tracking_store.search_datasets(
+            experiment_ids=list(request_message.experiment_ids),
+            filter_string=request_message.filter_string or None,
+            max_results=request_message.max_results - len(kept),
+            order_by=list(request_message.order_by) or None,
+            page_token=page_token,
+        )
+        kept.extend(readable(d.to_proto() for d in refetched))
+        page_token = refetched.token or ""
+
+    del response_message.datasets[:]
+    response_message.datasets.extend(kept)
+    if page_token:
+        response_message.next_page_token = page_token
+    else:
+        response_message.ClearField("next_page_token")
+    resp.data = message_to_json(response_message)
 
 
 def validate_can_add_dataset_to_experiments():
@@ -6687,6 +6884,16 @@ def list_roles():
                 "Parameter 'workspace' must be a non-empty string when provided."
             )
     roles = store.list_roles(workspaces) if workspaces else store.list_roles()
+    username = getattr(g, "mlflow_authenticated_user", None) or authenticate_request().username
+    user = store.get_user(username)
+    if not user.is_admin:
+        admin_workspaces = store.list_workspace_admin_workspaces(user.id)
+        roles = [
+            r
+            for r in roles
+            if r.workspace in admin_workspaces
+            or not _is_other_users_synthetic_role(r.name, user.id)
+        ]
     return jsonify({"roles": [r.to_json() for r in roles]})
 
 
@@ -7994,6 +8201,7 @@ AFTER_REQUEST_PATH_HANDLERS = {
     BatchGetTraceInfos: redact_batch_trace_info_assessments,
     SearchTracesV3: redact_search_traces_v3_assessments,
     SearchModelVersions: filter_search_model_versions,
+    SearchEvaluationDatasets: filter_search_evaluation_datasets,
     GetRegisteredModel: redact_get_registered_model_versions,
     SearchRegisteredModels: filter_search_registered_models,
     UpdateRegisteredModel: redact_update_registered_model_versions,
@@ -8928,16 +9136,10 @@ def _basic_auth_credentials(request: StarletteRequest, request_path: str) -> tup
         auth = request.headers.get(MLFLOW_GATEWAY_AUTH_HEADER)
     if not auth:
         auth = request.headers.get("Authorization")
-    if not auth:
-        return None
-    try:
-        scheme, encoded = auth.split()
-        if scheme.lower() != "basic":
-            return None
-        username, _, password = base64.b64decode(encoded).decode("ascii").partition(":")
-    except Exception:
-        return None
-    return username, password
+    credentials = Authorization.from_header(auth)
+    if credentials and credentials.type == "basic":
+        return credentials.username, credentials.password
+    return None
 
 
 def _authenticate_internal_gateway_token(request: StarletteRequest) -> User | None:
@@ -9436,7 +9638,6 @@ def _mcp_path_targets_an_access_endpoint(parts: list[str]) -> bool:
 def _mcp_endpoint_filter_selects_version_status(filter_string: str) -> bool:
     if not filter_string:
         return False
-    from mlflow.utils.search_utils import SearchMCPAccessEndpointUtils
 
     try:
         parsed = SearchMCPAccessEndpointUtils.parse_search_filter(filter_string)
@@ -9793,7 +9994,7 @@ def _get_job_route_validator(
     async def validator(username: str, request: StarletteRequest) -> bool:
         if job_id is None:
             return is_search
-        from mlflow.server.jobs import get_job
+        from mlflow.server.jobs import get_job  # clint: disable=redundant-lazy-import
 
         try:
             creator = get_job(job_id).creator
@@ -9927,6 +10128,10 @@ def _find_fastapi_validator(
 
     if unprefixed.startswith("/ajax-api/3.0/mlflow/assistant"):
         return _get_assistant_validator(unprefixed, method)
+
+    if unprefixed == "/mcp" and method != "OPTIONS" and MLFLOW_SERVER_ENABLE_MCP.get():
+        # Each tool's tracking operations then run their normal Flask auth hooks.
+        return _get_require_authentication_validator()
 
     # `artifact_router` serves both the prefixed and the unprefixed paths under
     # `--static-prefix`. Match the raw path first so an unprefixed request still

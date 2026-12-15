@@ -1,8 +1,11 @@
 import threading
 from unittest import mock
 
+import pytest
+
+import mlflow
 from mlflow.demo import generate_all_demos
-from mlflow.demo.base import BaseDemoGenerator, DemoFeature, DemoResult
+from mlflow.demo.base import DEMO_EXPERIMENT_NAME, BaseDemoGenerator, DemoFeature, DemoResult
 from mlflow.environment_variables import MLFLOW_WORKSPACE
 from mlflow.utils.workspace_context import (
     clear_server_request_workspace,
@@ -37,6 +40,25 @@ def test_generate_all_demos_skips_existing(stub_generator):
 
         assert len(results) == 0
         assert not stub_generator.generate_called
+
+
+def test_generate_all_demos_retry_succeeds_after_generator_fails(stub_generator):
+    def failing_generate():
+        mlflow.set_experiment(DEMO_EXPERIMENT_NAME)
+        raise RuntimeError("generation interrupted")
+
+    with mock.patch("mlflow.demo.demo_registry") as mock_registry:
+        mock_registry.list_generators.return_value = ["stub"]
+        mock_registry.get.return_value = lambda: stub_generator
+
+        with mock.patch.object(stub_generator, "generate", side_effect=failing_generate):
+            with pytest.raises(RuntimeError, match="generation interrupted"):
+                generate_all_demos()
+
+        results = generate_all_demos()
+
+    assert len(results) == 1
+    assert stub_generator.generate_called
 
 
 def test_generate_all_demos_empty_registry():

@@ -1,6 +1,9 @@
 # Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
 # gh workflow run review.yml --ref <branch> -F pr_number=<number> -F dry_run=true
+# Share the Actions run URL when reporting a dry run in a PR description or comment.
+# To avoid unnecessary cross-references, don't mention the PR used for the dry run.
 # To publish the review, use the default branch for --ref and set -F dry_run=false.
+# Override either setting for one review with /review -m sonnet -e high.
 name: Review
 
 on:
@@ -25,7 +28,7 @@ on:
         description: "Reasoning effort"
         required: false
         type: choice
-        default: medium
+        default: high
         options: [low, medium, high, xhigh, max]
       dry_run:
         description: "Preview without posting a review or uploading media"
@@ -73,6 +76,8 @@ jobs:
     outputs:
       allowed: ${{ steps.pr.outputs.allowed }}
       head: ${{ steps.pr.outputs.head }}
+      model: ${{ steps.pr.outputs.model }}
+      effort: ${{ steps.pr.outputs.effort }}
     steps:
       # The job-level author_association check is only a prefilter: it admits any collaborator
       # or org member, and dispatch skips it.
@@ -136,9 +141,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           COMMENT_ID: ${{ github.event.comment.id }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}?pr=${{ github.event.issue.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}?pr=${{ github.event.issue.number }}
         run: |
-          marker="<!-- review-run:$GITHUB_RUN_ID -->"
+          marker="<!-- review-run:$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT -->"
           body=$(gh api "repos/$REPO/issues/comments/$COMMENT_ID" --jq .body)
           if [[ "$body" != *"$marker"* ]]; then
             body=$(printf '%s\n\n---\n\n[Review run](%s) %s' "$body" "$RUN_URL" "$marker")
@@ -165,7 +170,37 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+    outputs:
+      model: ${{ steps.agent.outputs.model }}
+      effort: ${{ steps.agent.outputs.effort }}
+      usage: ${{ steps.usage.outputs.usage }}
     steps:
+      - name: Resolve agent model and effort
+        id: agent
+        env:
+          MODEL: ${{ inputs.model || needs.gate.outputs.model || vars.REVIEW_MODEL || 'system.ai.claude-opus-5-5' }}
+          EFFORT: ${{ inputs.effort || needs.gate.outputs.effort || vars.REVIEW_EFFORT || 'high' }}
+        run: |
+          # Keep the allowed values in sync with the workflow_dispatch choices.
+          case "$MODEL" in
+            opus | system.ai.claude-opus-5-5) MODEL=system.ai.claude-opus-5-5 ;;
+            sonnet | system.ai.claude-sonnet-5-5) MODEL=system.ai.claude-sonnet-5-5 ;;
+            haiku | system.ai.claude-haiku-5-5) MODEL=system.ai.claude-haiku-5-5 ;;
+            *)
+              echo "::error::Invalid model. Check --model or the REVIEW_MODEL repository variable."
+              exit 1
+              ;;
+          esac
+          case "$EFFORT" in
+            low | medium | high | xhigh | max) ;;
+            *)
+              echo "::error::Invalid effort. Check --effort or the REVIEW_EFFORT repository variable."
+              exit 1
+              ;;
+          esac
+          echo "model=$MODEL" >> "$GITHUB_OUTPUT"
+          echo "effort=$EFFORT" >> "$GITHUB_OUTPUT"
+          echo "Agent model: \`$MODEL\`, effort: \`$EFFORT\`" >> "$GITHUB_STEP_SUMMARY"
       # The workflow ref is the default branch for /review and the selected ref for dispatch.
       - parallel:
           - name: Checkout trusted workflow files
@@ -209,7 +244,9 @@ jobs:
             exit 1
           fi
       - parallel:
-          - run: |
+          - env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            run: |
               trusted/.claude/scripts/install-claude.sh
           - run: |
               trusted/.claude/scripts/install-agent-browser.sh
@@ -232,6 +269,9 @@ jobs:
           GATEWAY_BURST_SIZE: "30"
           GATEWAY_TOKEN: ${{ steps.gateway.outputs.token }}
           GATEWAY_URL: ${{ steps.gateway.outputs.base-url }}
+          # Keep in sync with .claude/skills/model-providers.md.
+          GATEWAY_PROVIDERS: anthropic,openai,gemini
+          GATEWAY_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
         run: |
           placeholder_token=$(openssl rand -hex 32)
           echo "::add-mask::$placeholder_token"
@@ -312,8 +352,8 @@ jobs:
           ANTHROPIC_DEFAULT_SONNET_MODEL: system.ai.claude-sonnet-5
           # WebFetch reads fetched pages with this model. Without it, the main model reads them.
           ANTHROPIC_DEFAULT_HAIKU_MODEL: system.ai.claude-haiku-5-5
-          MODEL: ${{ inputs.model || 'system.ai.claude-opus-5-5' }}
-          EFFORT: ${{ inputs.effort || 'medium' }}
+          MODEL: ${{ steps.agent.outputs.model }}
+          EFFORT: ${{ steps.agent.outputs.effort }}
           SESSION_ID: ${{ steps.session.outputs.id }}
           CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
           CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
@@ -329,7 +369,7 @@ jobs:
           OTEL_LOG_ASSISTANT_RESPONSES: "1"
           OTEL_LOG_TOOL_DETAILS: "1"
           OTEL_LOG_TOOL_CONTENT: "1"
-          OTEL_RESOURCE_ATTRIBUTES: github.pr_number=${{ github.event.issue.number || inputs.pr_number }},github.pr_url=${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.issue.number || inputs.pr_number }},github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OTEL_RESOURCE_ATTRIBUTES: github.pr_number=${{ github.event.issue.number || inputs.pr_number }},github.pr_url=${{ github.server_url }}/${{ github.repository }}/pull/${{ github.event.issue.number || inputs.pr_number }},github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           AGENT_BROWSER_ARGS: --no-sandbox
           AGENT_BROWSER_SCREENSHOT_DIR: ${{ env.REVIEW_TMP_DIR }}/out/media
         run: |
@@ -379,6 +419,16 @@ jobs:
               kill "$(cat "$RUNNER_TEMP/review-$proxy-proxy.pid")" 2>/dev/null || true
             fi
           done
+      - name: Extract review usage
+        id: usage
+        continue-on-error: true
+        run: |
+          usage=$(jq -c '
+            select(.type == "result")
+            | {num_turns, total_cost_usd, duration_ms}
+            | map_values(select(type == "number" and . >= 0))
+          ' "$RUNNER_TEMP/stream.jsonl" | tail -n 1)
+          echo "usage=$usage" >> "$GITHUB_OUTPUT"
       - name: Upload agent stream
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -461,10 +511,14 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
           HEAD_SHA: ${{ needs.gate.outputs.head }}
+          MODEL: ${{ needs.review.outputs.model }}
+          EFFORT: ${{ needs.review.outputs.effort }}
+          USAGE: ${{ needs.review.outputs.usage }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           args=(--repo "$REPO" --pr-number "$PR_NUMBER" --head-sha "$HEAD_SHA" --run-url "$RUN_URL")
+          args+=(--model "$MODEL" --effort "$EFFORT" --usage "$USAGE")
           args+=(--payload "$REVIEW_TMP_DIR/out/payload.json")
           if [ "$DRY_RUN" != true ]; then
             args+=(--no-dry-run)
@@ -540,6 +594,8 @@ jobs:
             .github/actions/mint-telemetry-token
             .github/actions/setup-python
       - name: Install Claude Code
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           .claude/scripts/install-claude.sh
           claude --version
