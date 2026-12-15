@@ -1869,7 +1869,7 @@ def assign_review_queue_items(
             raise MlflowException.invalid_parameter_value(
                 "`candidates` must not be empty. Omit it to pick from every member of the queue."
             )
-        body["candidates"] = candidates
+        body["strategy"]["candidates"] = candidates
     if validate_only:
         body["validate_only"] = True
     parent = _queue(experiment_id, queue_id)

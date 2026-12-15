@@ -2161,8 +2161,11 @@ def test_assign_review_queue_items_least_assigned_over_the_whole_queue():
         "POST",
         _ASSIGN,
         json={
-            "strategy": {"type": "LEAST_ASSIGNED", "assignees_per_item": 1},
-            "candidates": ["Alice@example.com", "b@x.com"],
+            "strategy": {
+                "type": "LEAST_ASSIGNED",
+                "assignees_per_item": 1,
+                "candidates": ["Alice@example.com", "b@x.com"],
+            },
         },
     )
     assert [i.item_id for i in items] == ["i0"]
