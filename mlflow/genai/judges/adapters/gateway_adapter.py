@@ -11,6 +11,7 @@ import json
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 import pydantic
 
@@ -36,6 +37,7 @@ from mlflow.genai.judges.adapters.base_adapter import (
 from mlflow.genai.judges.adapters.utils import (
     ChatCompletionError,
     is_response_format_error,
+    redact_url,
     send_chat_request,
 )
 from mlflow.genai.judges.tools import list_judge_tools
@@ -61,6 +63,7 @@ from mlflow.metrics.genai.model_utils import (
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, INTERNAL_ERROR, INVALID_PARAMETER_VALUE
 from mlflow.tracing.constant import AssessmentMetadataKey
 from mlflow.utils.provider_filter import normalize_provider_name
+from mlflow.utils.uri import append_to_uri_path
 from mlflow.utils.workspace_context import get_request_workspace
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
@@ -277,6 +280,41 @@ def _parse_response_message(
 # ---------------------------------------------------------------------------
 # Single-shot gateway invocation (no tool calling)
 # ---------------------------------------------------------------------------
+
+
+def _get_base_url_fallback_endpoint(
+    provider: str, provider_instance: "BaseProvider", base_url: str
+) -> str | None:
+    """Return ``base_url`` with the provider's chat path appended.
+
+    For example, ``http://host/v1`` becomes ``http://host/v1/chat/completions`` for OpenAI and
+    ``http://host/v1/messages`` for Anthropic. Returns None when there is nothing to fall back
+    to: ``base_url`` already ends with that path, the path cannot be derived for the provider,
+    or the provider is the MLflow AI Gateway, whose callers pass the full endpoint URL.
+    """
+    if provider == "gateway":
+        return None
+
+    # The chat path is whatever the provider appends to its own API base.
+    try:
+        default_base = provider_instance.base_url
+        default_endpoint = provider_instance.get_endpoint_url("llm/v1/chat")
+    except Exception:
+        # Without a base_url fallback the request is sent as before, so a provider that
+        # cannot report these must not make the call fail.
+        return None
+    if not isinstance(default_base, str) or not isinstance(default_endpoint, str):
+        return None
+
+    base_path = urlparse(default_base).path.rstrip("/")
+    endpoint_path = urlparse(default_endpoint).path
+    if not endpoint_path.startswith(f"{base_path}/"):
+        return None
+    chat_path = endpoint_path[len(base_path) + 1 :]
+
+    if not chat_path or urlparse(base_url).path.rstrip("/").endswith(f"/{chat_path}"):
+        return None
+    return append_to_uri_path(base_url, chat_path)
 
 
 def _invoke_via_gateway(
@@ -564,6 +602,13 @@ class GatewayAdapter(BaseJudgeAdapter):
         # (e.g. OpenAI: .../chat/completions, Anthropic: .../messages).
         provider_instance = _get_provider_instance(provider, model_name, base_url=base_url)
         endpoint = base_url or provider_instance.get_endpoint_url("llm/v1/chat")
+        # A base_url is sent to as given. If it turns out to be an API base (e.g. ".../v1")
+        # rather than a full endpoint URL, send_chat_request falls back to this URL.
+        fallback_endpoint = (
+            _get_base_url_fallback_endpoint(provider, provider_instance, base_url)
+            if base_url
+            else None
+        )
         headers = dict(provider_instance.headers or {})
         # Tag gateway requests so the server can attribute traffic to the judge, or to the
         # built-in feature that runs it
@@ -617,6 +662,7 @@ class GatewayAdapter(BaseJudgeAdapter):
                         headers=headers,
                         payload=chat_payload,
                         num_retries=num_retries,
+                        fallback_endpoint=fallback_endpoint,
                     )
                 except ChatCompletionError as e:
                     if e.is_context_window_error:
@@ -652,10 +698,18 @@ class GatewayAdapter(BaseJudgeAdapter):
                     else:
                         error_code = INTERNAL_ERROR
 
-                    raise MlflowException(
-                        f"Failed to invoke judge model: {e.message}",
-                        error_code=error_code,
-                    ) from e
+                    message = f"Failed to invoke judge model: {e.message}"
+                    # With a custom base_url, a wrong URL path is a likely cause, and the
+                    # response body often does not show which URL was called.
+                    if base_url and e.endpoint:
+                        message += (
+                            f" (request to {redact_url(e.endpoint)} returned HTTP {e.status_code}"
+                        )
+                        if e.fallback_failure:
+                            message += f"; {e.fallback_failure}"
+                        message += ")"
+
+                    raise MlflowException(message, error_code=error_code) from e
 
                 # Use the provider adapter to normalize the response
                 message, usage = _parse_response_message(response_data, provider_instance)

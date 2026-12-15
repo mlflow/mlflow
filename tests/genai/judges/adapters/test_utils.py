@@ -1,3 +1,5 @@
+import json
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -9,7 +11,12 @@ from mlflow.genai.judges.adapters.databricks_managed_judge_adapter import (
 )
 from mlflow.genai.judges.adapters.gateway_adapter import GatewayAdapter
 from mlflow.genai.judges.adapters.litellm_adapter import LiteLLMAdapter
-from mlflow.genai.judges.adapters.utils import get_adapter, send_chat_request
+from mlflow.genai.judges.adapters.utils import (
+    ChatCompletionError,
+    get_adapter,
+    redact_url,
+    send_chat_request,
+)
 from mlflow.genai.judges.constants import _DATABRICKS_DEFAULT_JUDGE_MODEL
 from mlflow.types.llm import ChatMessage
 
@@ -147,3 +154,199 @@ def test_send_chat_request_timeout_error_uses_timeout_from_env_var(monkeypatch):
         )
 
     mock_post.assert_called_once()
+
+
+# --- send_chat_request fallback_endpoint tests ---
+
+BASE_URL = "http://host/v1"
+FALLBACK_URL = "http://host/v1/chat/completions"
+CHAT_RESPONSE = {"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
+
+
+@pytest.fixture
+def confirmed_endpoints(monkeypatch):
+    confirmed = {}
+    monkeypatch.setattr("mlflow.genai.judges.adapters.utils._CONFIRMED_ENDPOINTS", confirmed)
+    return confirmed
+
+
+def _response(status_code: int, body: dict[str, Any] | str) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = status_code
+    resp._content = (json.dumps(body) if isinstance(body, dict) else body).encode()
+    return resp
+
+
+def _mock_post(outcomes: dict[str, list[requests.Response | Exception]]):
+    """Mock requests.post: each URL returns or raises its outcomes in order, repeating the last."""
+
+    def post(url, **kwargs):
+        remaining = outcomes[url]
+        outcome = remaining.pop(0) if len(remaining) > 1 else remaining[0]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    return mock.patch("mlflow.genai.judges.adapters.utils.requests.post", side_effect=post)
+
+
+def _send(num_retries: int = 0, fallback_endpoint: str = FALLBACK_URL):
+    return send_chat_request(
+        endpoint=BASE_URL,
+        headers={},
+        payload={"messages": []},
+        num_retries=num_retries,
+        fallback_endpoint=fallback_endpoint,
+    )
+
+
+def _called_urls(mock_post) -> list[str]:
+    return [call.kwargs["url"] for call in mock_post.call_args_list]
+
+
+def test_send_chat_request_does_not_try_fallback_when_endpoint_answers(confirmed_endpoints):
+    with _mock_post({BASE_URL: [_response(200, CHAT_RESPONSE)]}) as mock_post:
+        assert _send() == CHAT_RESPONSE
+
+    assert _called_urls(mock_post) == [BASE_URL]
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): BASE_URL}
+
+
+@pytest.mark.parametrize("status_code", [400, 403, 404, 405, 503])
+def test_send_chat_request_falls_back_and_remembers_the_endpoint(
+    confirmed_endpoints, status_code: int
+):
+    outcomes = {
+        BASE_URL: [_response(status_code, "<html>not here</html>")],
+        FALLBACK_URL: [_response(200, CHAT_RESPONSE)],
+    }
+    # num_retries is nonzero to check that a retryable status falls back before it is retried.
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+    ):
+        assert _send(num_retries=3) == CHAT_RESPONSE
+        assert _send(num_retries=3) == CHAT_RESPONSE
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, FALLBACK_URL]
+    mock_sleep.assert_not_called()
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): FALLBACK_URL}
+
+
+@pytest.mark.parametrize(
+    ("fallback_outcome", "expected_failure"),
+    [
+        (_response(404, "not found"), f"{FALLBACK_URL} returned HTTP 404"),
+        (_response(401, "unauthorized"), f"{FALLBACK_URL} returned HTTP 401"),
+        # A page that answers 200 to anything is not a chat API.
+        (_response(200, "<html>welcome</html>"), f"{FALLBACK_URL} returned HTTP 200"),
+        (
+            requests.exceptions.ConnectionError("boom"),
+            f"{FALLBACK_URL} failed with ConnectionError",
+        ),
+    ],
+)
+def test_send_chat_request_raises_the_original_error_when_fallback_does_not_answer(
+    confirmed_endpoints, fallback_outcome, expected_failure: str
+):
+    outcomes = {
+        BASE_URL: [_response(404, {"error": {"message": "no such route"}})],
+        FALLBACK_URL: [fallback_outcome],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        pytest.raises(ChatCompletionError, match="no such route") as exc_info,
+    ):
+        _send()
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL]
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.message == "no such route"
+    assert exc_info.value.endpoint == BASE_URL
+    assert exc_info.value.fallback_failure == expected_failure
+    assert confirmed_endpoints == {}
+
+
+def test_send_chat_request_tries_fallback_once_per_call_and_keeps_retrying_endpoint(
+    confirmed_endpoints,
+):
+    outcomes = {
+        BASE_URL: [_response(503, "busy"), _response(503, "busy"), _response(200, CHAT_RESPONSE)],
+        FALLBACK_URL: [_response(404, "not found")],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+    ):
+        assert _send(num_retries=3) == CHAT_RESPONSE
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, BASE_URL, BASE_URL]
+    assert mock_sleep.call_count == 2
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): BASE_URL}
+
+
+def test_send_chat_request_does_not_try_fallback_after_endpoint_has_answered(
+    confirmed_endpoints,
+):
+    outcomes = {BASE_URL: [_response(200, CHAT_RESPONSE), _response(500, "oops")]}
+    with _mock_post(outcomes) as mock_post:
+        assert _send() == CHAT_RESPONSE
+        with pytest.raises(ChatCompletionError, match="oops") as exc_info:
+            _send()
+
+    assert _called_urls(mock_post) == [BASE_URL, BASE_URL]
+    assert exc_info.value.fallback_failure is None
+
+
+def test_send_chat_request_adopts_fallback_that_rejects_the_payload(confirmed_endpoints):
+    context_error = {"error": {"message": "This model's maximum context length is 8192 tokens"}}
+    outcomes = {
+        BASE_URL: [_response(404, "not found")],
+        FALLBACK_URL: [_response(400, context_error)],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        pytest.raises(ChatCompletionError, match="maximum context length") as exc_info,
+    ):
+        _send()
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL]
+    assert exc_info.value.is_context_window_error
+    assert exc_info.value.endpoint == FALLBACK_URL
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): FALLBACK_URL}
+
+
+def test_send_chat_request_remembers_the_endpoint_per_fallback(confirmed_endpoints):
+    messages_url = "http://host/v1/messages"
+    outcomes = {
+        BASE_URL: [_response(404, "not found")],
+        FALLBACK_URL: [_response(200, CHAT_RESPONSE)],
+        messages_url: [_response(200, CHAT_RESPONSE)],
+    }
+    with _mock_post(outcomes) as mock_post:
+        _send()
+        _send(fallback_endpoint=messages_url)
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, BASE_URL, messages_url]
+
+
+def test_send_chat_request_does_not_try_fallback_on_connection_error(confirmed_endpoints):
+    outcomes = {BASE_URL: [requests.exceptions.ConnectionError("refused")]}
+    with (
+        _mock_post(outcomes) as mock_post,
+        pytest.raises(MlflowException, match="Failed to connect to http://host/v1"),
+    ):
+        _send()
+
+    assert _called_urls(mock_post) == [BASE_URL]
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("http://host/v1", "http://host/v1"),
+        ("https://user:pass@host:8080/v1?token=secret#frag", "https://host:8080/v1"),
+    ],
+)
+def test_redact_url(url: str, expected: str):
+    assert redact_url(url) == expected

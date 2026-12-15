@@ -1,8 +1,10 @@
 import json
+from typing import Any
 from unittest import mock
 
 import pydantic
 import pytest
+import requests
 
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_info import TraceInfo
@@ -18,6 +20,7 @@ from mlflow.genai.judges.adapters.gateway_adapter import (
     GatewayAdapter,
     InvokeOutput,
     _build_request,
+    _get_base_url_fallback_endpoint,
     _get_max_context_tokens,
     _invoke_via_gateway,
     _parse_response_message,
@@ -1175,6 +1178,140 @@ def test_custom_base_url_overrides_provider():
 
     call_kwargs = mock_send.call_args[1]
     assert "custom.proxy.com" in call_kwargs["endpoint"]
+
+
+@pytest.mark.parametrize(
+    ("provider", "base_url", "expected"),
+    [
+        ("openai", "http://host/v1", "http://host/v1/chat/completions"),
+        ("openai", "http://host/v1/", "http://host/v1/chat/completions"),
+        ("openai", "http://host", "http://host/chat/completions"),
+        ("openai", "http://host/judge?key=1", "http://host/judge/chat/completions?key=1"),
+        ("openai", "http://host/v1/chat/completions", None),
+        ("openai", "http://host/v1/chat/completions/", None),
+        ("anthropic", "http://host/v1", "http://host/v1/messages"),
+        ("anthropic", "http://host/v1/messages", None),
+        ("mistral", "http://host/v1", "http://host/v1/chat/completions"),
+    ],
+)
+def test_get_base_url_fallback_endpoint(
+    monkeypatch, provider: str, base_url: str, expected: str | None
+):
+    monkeypatch.setenv(f"{provider.upper()}_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    provider_instance = _get_provider_instance(provider, "test-model")
+
+    assert _get_base_url_fallback_endpoint(provider, provider_instance, base_url) == expected
+
+
+def test_get_base_url_fallback_endpoint_ignores_openai_api_base_env_var(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://env-host/custom/v2")
+    provider_instance = _get_provider_instance("openai", "test-model")
+
+    assert (
+        _get_base_url_fallback_endpoint("openai", provider_instance, "http://host/v1")
+        == "http://host/v1/chat/completions"
+    )
+
+
+def test_get_base_url_fallback_endpoint_is_none_for_gateway_provider():
+    provider_instance = _get_provider_instance(
+        "gateway", "my-endpoint", base_url="http://localhost:5000/gateway/mlflow/v1"
+    )
+
+    assert (
+        _get_base_url_fallback_endpoint(
+            "gateway", provider_instance, "http://localhost:5000/gateway/mlflow/v1"
+        )
+        is None
+    )
+
+
+def test_get_base_url_fallback_endpoint_is_none_when_provider_cannot_report_its_urls():
+    provider_instance = mock.MagicMock()
+    provider_instance.get_endpoint_url.side_effect = NotImplementedError
+
+    assert _get_base_url_fallback_endpoint("openai", provider_instance, "http://host/v1") is None
+    provider_instance.get_endpoint_url.assert_called_once_with("llm/v1/chat")
+
+
+def _http_response(status_code: int, body: dict[str, Any] | str) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = status_code
+    resp._content = (json.dumps(body) if isinstance(body, dict) else body).encode()
+    return resp
+
+
+@pytest.fixture
+def confirmed_endpoints(monkeypatch):
+    confirmed = {}
+    monkeypatch.setattr("mlflow.genai.judges.adapters.utils._CONFIRMED_ENDPOINTS", confirmed)
+    return confirmed
+
+
+def _invoke_openai_judge(base_url: str) -> InvokeOutput:
+    return GatewayAdapter()._invoke_and_handle_tools(
+        provider="openai",
+        model_name="gpt-4",
+        messages=[ChatMessage(role="user", content="test")],
+        trace=None,
+        num_retries=0,
+        base_url=base_url,
+    )
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected_urls"),
+    [
+        # A full endpoint URL, standard or not, is called exactly as before.
+        ("http://host/v1/chat/completions", ["http://host/v1/chat/completions"]),
+        ("http://host/judge", ["http://host/judge"]),
+        # An API base falls back to the provider's chat path.
+        ("http://host/v1", ["http://host/v1", "http://host/v1/chat/completions"]),
+    ],
+)
+def test_base_url_accepts_full_endpoint_url_or_api_base(
+    monkeypatch, confirmed_endpoints, base_url: str, expected_urls: list[str]
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    working_urls = {"http://host/v1/chat/completions", "http://host/judge"}
+
+    def post(url, **kwargs):
+        if url in working_urls:
+            return _http_response(200, _chat_response(json.dumps({"result": "yes"})))
+        return _http_response(404, "404 page not found")
+
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post", side_effect=post
+    ) as mock_post:
+        output = _invoke_openai_judge(base_url)
+
+    assert json.loads(output.response) == {"result": "yes"}
+    assert [call.kwargs["url"] for call in mock_post.call_args_list] == expected_urls
+    for call in mock_post.call_args_list:
+        assert call.kwargs["headers"]["authorization"] == "Bearer test-key"
+
+
+def test_base_url_error_names_the_urls_that_were_called(monkeypatch, confirmed_endpoints):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    with (
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            return_value=_http_response(404, "404 page not found"),
+        ) as mock_post,
+        pytest.raises(MlflowException, match="Failed to invoke judge model") as exc_info,
+    ):
+        _invoke_openai_judge("http://user:secret@host/v1?token=secret")
+
+    assert mock_post.call_count == 2
+    assert exc_info.value.message == (
+        "Failed to invoke judge model: 404 page not found "
+        "(request to http://host/v1 returned HTTP 404; "
+        "http://host/v1/chat/completions returned HTTP 404)"
+    )
 
 
 # --- _get_max_context_tokens tests ---

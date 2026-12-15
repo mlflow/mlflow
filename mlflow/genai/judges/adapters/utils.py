@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse, urlunparse
 
 import requests
 
@@ -17,6 +19,13 @@ from mlflow.gateway.constants import (
     MLFLOW_GATEWAY_CLIENT_QUERY_RETRY_CODES,
 )
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, INTERNAL_ERROR
+
+_logger = logging.getLogger(__name__)
+
+# Maps a judge's (``base_url``, fallback endpoint) pair to whichever of the two URLs answered, so
+# that ``send_chat_request`` stops probing once one of them has. The fallback endpoint is part of
+# the key because it differs by provider: one ``base_url`` can serve several provider APIs.
+_CONFIRMED_ENDPOINTS: dict[tuple[str, str], str] = {}
 
 # ---------------------------------------------------------------------------
 # Adapter selection
@@ -72,11 +81,50 @@ def get_adapter(
 
 
 class ChatCompletionError(Exception):
-    def __init__(self, status_code: int, message: str, is_context_window_error: bool = False):
+    def __init__(
+        self,
+        status_code: int,
+        message: str,
+        is_context_window_error: bool = False,
+        endpoint: str | None = None,
+        fallback_failure: str | None = None,
+    ):
         self.status_code = status_code
         self.message = message
         self.is_context_window_error = is_context_window_error
+        # URL that returned this error.
+        self.endpoint = endpoint
+        # Set when a fallback endpoint was also tried and did not answer, e.g.
+        # "http://host/v1/chat/completions returned HTTP 404".
+        self.fallback_failure = fallback_failure
         super().__init__(message)
+
+
+def redact_url(url: str) -> str:
+    """Drop the credentials, query string and fragment of a URL so it can go in an error."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return "<invalid URL>"
+    netloc = parsed.netloc.rsplit("@", 1)[-1]
+    return urlunparse((parsed.scheme, netloc, parsed.path, "", "", ""))
+
+
+def _is_chat_api_response(resp: requests.Response) -> bool:
+    """Whether a response shows that the URL is a chat API.
+
+    True for a successful JSON response, and for a 400 that rejects the payload itself (context
+    window or response format), which only a chat API returns.
+    """
+    if resp.status_code < 400:
+        try:
+            return isinstance(resp.json(), dict)
+        except ValueError:
+            return False
+    if resp.status_code != 400:
+        return False
+    error_body = _safe_parse_error(resp)
+    return is_context_window_error(error_body) or is_response_format_error(error_body)
 
 
 def send_chat_request(
@@ -84,8 +132,33 @@ def send_chat_request(
     headers: dict[str, str],
     payload: dict[str, Any],
     num_retries: int,
+    fallback_endpoint: str | None = None,
 ) -> dict[str, Any]:
-    """Send a chat completions request with retry logic."""
+    """Send a chat completions request with retry logic.
+
+    Args:
+        endpoint: URL to send the request to.
+        headers: Request headers.
+        payload: JSON request body.
+        num_retries: Number of retries for retryable failures.
+        fallback_endpoint: URL to try once when ``endpoint`` responds with an HTTP error and has
+            not answered successfully in this process yet. It is for a judge ``base_url``, which
+            callers set either to a full endpoint URL or to an API base: pass the ``base_url`` as
+            ``endpoint`` and the same URL with the provider's chat path appended as
+            ``fallback_endpoint``. Requests to ``endpoint`` are sent exactly as they are without a
+            fallback, so a ``base_url`` that works as a full endpoint URL is unaffected. The URL
+            that answers is remembered and used for later calls with the same arguments.
+    """
+    base_url = endpoint
+    # The fallback endpoint, until it has been tried.
+    untried_fallback = None
+    if fallback_endpoint is not None:
+        if confirmed := _CONFIRMED_ENDPOINTS.get((base_url, fallback_endpoint)):
+            endpoint = confirmed
+        else:
+            untried_fallback = fallback_endpoint
+    fallback_failure = None
+
     last_exception = None
     timeout = MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS.get()
     for attempt in range(1 + num_retries):
@@ -97,6 +170,32 @@ def send_chat_request(
                 timeout=timeout,
             )
 
+            if resp.status_code >= 400 and untried_fallback is not None:
+                fallback = untried_fallback
+                untried_fallback = None
+                try:
+                    fallback_resp = requests.post(
+                        url=fallback,
+                        headers={"Content-Type": "application/json", **headers},
+                        json=payload,
+                        timeout=timeout,
+                    )
+                except requests.exceptions.RequestException as e:
+                    fallback_failure = f"{redact_url(fallback)} failed with {type(e).__name__}"
+                else:
+                    if _is_chat_api_response(fallback_resp):
+                        _logger.info(
+                            f"Judge base_url {redact_url(base_url)} returned HTTP "
+                            f"{resp.status_code}; using {redact_url(fallback)} instead."
+                        )
+                        _CONFIRMED_ENDPOINTS[base_url, fallback] = fallback
+                        endpoint = fallback
+                        resp = fallback_resp
+                    else:
+                        fallback_failure = (
+                            f"{redact_url(fallback)} returned HTTP {fallback_resp.status_code}"
+                        )
+
             if resp.status_code == 400:
                 # Don't retry 400s — raise immediately for caller to handle
                 error_body = _safe_parse_error(resp)
@@ -104,12 +203,16 @@ def send_chat_request(
                     status_code=400,
                     message=error_body,
                     is_context_window_error=is_context_window_error(error_body),
+                    endpoint=endpoint,
+                    fallback_failure=fallback_failure,
                 )
 
             if resp.status_code in MLFLOW_GATEWAY_CLIENT_QUERY_RETRY_CODES:
                 last_exception = ChatCompletionError(
                     status_code=resp.status_code,
                     message=_safe_parse_error(resp),
+                    endpoint=endpoint,
+                    fallback_failure=fallback_failure,
                 )
                 if attempt < num_retries:
                     _sleep_with_backoff(attempt)
@@ -120,9 +223,14 @@ def send_chat_request(
                 raise ChatCompletionError(
                     status_code=resp.status_code,
                     message=_safe_parse_error(resp),
+                    endpoint=endpoint,
+                    fallback_failure=fallback_failure,
                 )
 
-            return resp.json()
+            response_data = resp.json()
+            if fallback_endpoint is not None:
+                _CONFIRMED_ENDPOINTS.setdefault((base_url, fallback_endpoint), endpoint)
+            return response_data
 
         except requests.exceptions.Timeout as e:
             last_exception = e

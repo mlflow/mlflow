@@ -166,6 +166,12 @@ def make_judge(
                         requests to the LLM provider will be routed through this URL.
                         This is useful when LLM access must go through an internal gateway,
                         security proxy, or custom API endpoint.
+                        For chat providers such as ``openai:/``, this can be either the full
+                        endpoint URL (e.g. ``http://localhost:11434/v1/chat/completions``) or
+                        an API base (e.g. ``http://localhost:11434/v1``). MLflow sends the
+                        request to the URL as given first; if that returns an HTTP error, it
+                        retries with the provider's chat path appended and uses whichever URL
+                        answers for the rest of the process.
                         Not supported for Databricks-backed models (including Databricks
                         endpoints, the default managed judge model, or "databricks:/..."
                         model URIs).
