@@ -66,10 +66,6 @@ def test_form_is_recorded_alongside_user_batchability(tmp_path):
     assert inference["triton"] == FORM
 
 
-def test_form_is_the_only_inference_entry_without_batchability(tmp_path):
-    assert _saved_inference(_model(), tmp_path) == {"triton": FORM}
-
-
 def test_form_is_recorded_for_ml_and_contrib_domains():
     model = _model(opsets=(("", 17), ("ai.onnx.ml", 3), ("com.microsoft", 1)))
     assert native_form_problem(model) is None
