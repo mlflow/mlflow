@@ -20,9 +20,8 @@ case "$(uname -m)" in
     ;;
 esac
 
-# The download bucket only exposes `latest` and `stable` pointers, so pick the version from
-# GitHub releases: the newest one published at least a day ago. This keeps a release that
-# gets pulled within hours of publishing out of CI.
+# One-day cooldown: use the newest release at least a day old. The download bucket has no
+# publish times, so read them from GitHub releases.
 VERSION="$(gh api 'repos/anthropics/claude-code/releases?per_page=20' | jq -er '
   (now - 24 * 3600) as $cutoff
   | map(select((.draft or .prerelease) | not)
