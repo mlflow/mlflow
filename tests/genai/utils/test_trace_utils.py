@@ -2009,3 +2009,22 @@ def test_evaluate_with_trace_column_preserves_traces():
 )
 def test_get_assessment_values_same_name_precedence(assessments, expected):
     assert _get_assessment_values(assessments, run_id="run") == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Lists and dicts are carried as a JSON string in `serialized_value`
+        ["fact 1", "fact 2"],
+        [],
+        {"city": "Paris", "ids": [1, 2]},
+        "text",
+        0.5,
+        True,
+    ],
+)
+def test_get_assessment_values_reads_expectation_value(value):
+    expectation = Expectation(name="expected", value=value)
+    assert _get_assessment_values([expectation.to_dictionary()], run_id="run") == {
+        "expected/value": value
+    }

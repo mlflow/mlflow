@@ -1,5 +1,6 @@
 import { describe, expect, it, jest } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
+import { v4 as uuidv4 } from 'uuid';
 import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.react18';
 import { TrafficSplitConfigurator } from './TrafficSplitConfigurator';
 import type { TrafficSplitModel } from '../../hooks/useEditEndpointForm';
@@ -14,6 +15,7 @@ jest.mock('./TrafficSplitModelItem', () => ({
 }));
 
 const makeModel = (overrides: Partial<TrafficSplitModel> = {}): TrafficSplitModel => ({
+  clientId: uuidv4(),
   modelDefinitionName: '',
   provider: 'openai',
   modelName: 'gpt-4',

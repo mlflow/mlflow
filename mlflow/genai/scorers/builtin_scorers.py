@@ -1125,7 +1125,6 @@ class ToolCallCorrectness(BuiltInScorer):
 
     def __call__(self, *, trace: Trace, expectations: dict[str, Any] | None = None) -> Feedback:
         request = extract_request_from_trace(trace)
-        available_tools = extract_available_tools_from_trace(trace, model=self.model)
         actual_calls = extract_tools_called_from_trace(trace)
 
         expected_calls = parse_tool_call_expectations(expectations)
@@ -1139,7 +1138,7 @@ class ToolCallCorrectness(BuiltInScorer):
             return judges.is_tool_call_correct(
                 request=request,
                 tools_called=actual_calls,
-                available_tools=available_tools,
+                available_tools=extract_available_tools_from_trace(trace, model=self.model),
                 check_order=self.should_consider_ordering,
                 name=self.name,
                 model=self.model,
@@ -1171,7 +1170,7 @@ class ToolCallCorrectness(BuiltInScorer):
         return judges.is_tool_call_correct(
             request=request,
             tools_called=actual_calls,
-            available_tools=available_tools,
+            available_tools=extract_available_tools_from_trace(trace, model=self.model),
             expected_tool_calls=expected_calls,
             include_arguments=include_arguments,
             check_order=self.should_consider_ordering,

@@ -244,7 +244,9 @@ jobs:
             exit 1
           fi
       - parallel:
-          - run: |
+          - env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            run: |
               trusted/.claude/scripts/install-claude.sh
           - run: |
               trusted/.claude/scripts/install-agent-browser.sh
@@ -390,7 +392,7 @@ jobs:
               --max-budget-usd 5 \
               --permission-mode auto \
               --settings .claude/skills/review/settings.json \
-              --disallowed-tools ScheduleWakeup \
+              --disallowed-tools "Monitor,ScheduleWakeup" \
               --print \
               --verbose \
               --output-format stream-json \
@@ -592,6 +594,8 @@ jobs:
             .github/actions/mint-telemetry-token
             .github/actions/setup-python
       - name: Install Claude Code
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           .claude/scripts/install-claude.sh
           claude --version
@@ -677,7 +681,7 @@ jobs:
             --model "$MODEL" \
             --max-budget-usd 1 \
             --permission-mode auto \
-            --disallowed-tools "WebSearch,WebFetch,Task,Edit,NotebookEdit" \
+            --disallowed-tools "WebSearch,WebFetch,Task,Edit,NotebookEdit,Monitor,ScheduleWakeup" \
             --print \
             "/merge-risk $RUNNER_TEMP/pr.json $RUNNER_TEMP/pr.diff $RUNNER_TEMP/merge-risk-out" \
             > "$RUNNER_TEMP/merge-risk-claude.log" 2>&1 \

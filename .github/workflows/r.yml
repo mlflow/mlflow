@@ -24,6 +24,8 @@ on:
       - "libs/typescript/**"
       - ".github/workflows/typescript.yml"
       - ".claude/**"
+      - "bin/**"
+      - ".pre-commit-config.yaml"
   schedule:
     - cron: "0 2 * * *"
       timezone: "Asia/Tokyo"

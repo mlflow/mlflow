@@ -4665,6 +4665,81 @@ class SqlAlchemyStore(
 
             session.delete(sql_dataset)
 
+    def _dataset_experiment_links(self, session):
+        """
+        Query the associations between evaluation datasets and experiments. Workspace-aware
+        subclasses only see the links to experiments in the active workspace.
+        """
+        query = session.query(SqlEntityAssociation).filter(
+            SqlEntityAssociation.source_type == EntityAssociationType.EVALUATION_DATASET,
+            SqlEntityAssociation.destination_type == EntityAssociationType.EXPERIMENT,
+        )
+        return self._filter_association_query(
+            session, query, EntityAssociationType.EXPERIMENT, SqlEntityAssociation.destination_id
+        )
+
+    def _filtered_dataset_query(
+        self, session, experiment_ids: list[str] | None, filter_string: str | None
+    ):
+        """
+        Query the evaluation datasets that ``search_datasets`` matches for ``experiment_ids``
+        and ``filter_string``, before ordering and pagination.
+        """
+        if filter_string:
+            parsed_filters = SearchEvaluationDatasetsUtils.parse_search_filter(filter_string)
+            attribute_filters, non_attribute_filters = _get_search_datasets_filter_clauses(
+                parsed_filters, self._get_dialect()
+            )
+        else:
+            attribute_filters = []
+            non_attribute_filters = []
+
+        query = self._dataset_query(session)
+        for f in non_attribute_filters:
+            query = query.join(f)
+
+        if experiment_ids:
+            scoped_links = self._dataset_experiment_links(session).filter(
+                SqlEntityAssociation.destination_id.in_(
+                    self._filter_entity_ids(
+                        session, EntityAssociationType.EXPERIMENT, experiment_ids
+                    )
+                )
+            )
+            query = query.filter(
+                SqlEvaluationDataset.dataset_id.in_(
+                    scoped_links.with_entities(SqlEntityAssociation.source_id)
+                )
+            )
+
+        return query.filter(*attribute_filters)
+
+    def search_dataset_experiment_ids(
+        self,
+        experiment_ids: list[str] | None = None,
+        filter_string: str | None = None,
+    ) -> list[str]:
+        """
+        Get the IDs of every experiment associated with an evaluation dataset that
+        ``search_datasets`` matches.
+
+        Args:
+            experiment_ids: Filter by associated experiment IDs.
+            filter_string: SQL-like filter string.
+
+        Returns:
+            List of distinct experiment IDs.
+        """
+        with self.ManagedSessionMaker() as session:
+            matching = self._filtered_dataset_query(session, experiment_ids, filter_string)
+            links = self._dataset_experiment_links(session).filter(
+                SqlEntityAssociation.source_id.in_(
+                    matching.with_entities(SqlEvaluationDataset.dataset_id)
+                )
+            )
+            rows = links.with_entities(SqlEntityAssociation.destination_id).distinct().all()
+            return [row[0] for row in rows]
+
     def search_datasets(
         self,
         experiment_ids: list[str] | None = None,
@@ -4672,6 +4747,7 @@ class SqlAlchemyStore(
         max_results: int = 1000,
         order_by: list[str] | None = None,
         page_token: str | None = None,
+        allowed_experiment_ids: list[str] | None = None,
     ) -> PagedList[EvaluationDataset]:
         """
         Search for evaluation datasets.
@@ -4682,6 +4758,9 @@ class SqlAlchemyStore(
             max_results: Maximum number of results to return.
             order_by: List of fields to order by.
             page_token: Token for pagination.
+            allowed_experiment_ids: If set, omit datasets associated with any experiment that
+                is not in this list. They are left out before pagination, so they do not
+                count toward ``max_results`` or the page token.
 
         Returns:
             PagedList of EvaluationDataset objects (without records).
@@ -4691,29 +4770,17 @@ class SqlAlchemyStore(
         offset = SearchUtils.parse_start_offset_from_page_token(page_token)
 
         with self.ManagedSessionMaker() as session:
-            if filter_string:
-                parsed_filters = SearchEvaluationDatasetsUtils.parse_search_filter(filter_string)
-                attribute_filters, non_attribute_filters = _get_search_datasets_filter_clauses(
-                    parsed_filters, self._get_dialect()
+            query = self._filtered_dataset_query(session, experiment_ids, filter_string)
+
+            if allowed_experiment_ids is not None:
+                other_links = self._dataset_experiment_links(session).filter(
+                    ~_dataset_link_experiment_predicate(allowed_experiment_ids, self._get_dialect())
                 )
-            else:
-                attribute_filters = []
-                non_attribute_filters = []
-
-            query = self._dataset_query(session)
-            for f in non_attribute_filters:
-                query = query.join(f)
-
-            if experiment_ids:
-                dataset_ids_result = self.search_entities_by_destination(
-                    destination_ids=experiment_ids,
-                    destination_type=EntityAssociationType.EXPERIMENT,
-                    source_type=EntityAssociationType.EVALUATION_DATASET,
+                query = query.filter(
+                    SqlEvaluationDataset.dataset_id.not_in(
+                        other_links.with_entities(SqlEntityAssociation.source_id)
+                    )
                 )
-                dataset_ids = dataset_ids_result.to_list()
-                query = query.filter(SqlEvaluationDataset.dataset_id.in_(dataset_ids))
-
-            query = query.filter(*attribute_filters)
 
             order_by_clauses = _get_search_datasets_order_by_clauses(order_by)
             query = query.order_by(*order_by_clauses)
@@ -7361,6 +7428,67 @@ def _get_search_experiments_order_by_clauses(order_by):
 
 
 # Keep child-query IN clauses below SQLite and MSSQL bound-parameter limits.
+
+
+# SQL Server limits a statement to 2,100 parameters, and SQLite builds before 3.32 to 999. A
+# longer list of experiment IDs is passed to them in a fixed number of parameters, which leaves
+# room for the search scope, filters and pagination.
+_MAX_BOUND_EXPERIMENT_IDS = 300
+_SQLITE_PACKED_ID_PARAMS = 100
+_SQLITE_PACKED_ID_LENGTH_DIGITS = 4
+
+
+def _sqlite_packed_id_select(ids: list[str]):
+    """
+    A ``SELECT`` of ``ids`` that binds at most ``_SQLITE_PACKED_ID_PARAMS`` strings.
+
+    SQLite's JSON functions are optional before 3.38, so the IDs are not passed as JSON. Each
+    string holds a share of the IDs, every ID prefixed with its length, and a recursive CTE
+    takes one ID off the front of each string per step. Spreading the IDs over several strings
+    keeps each one short, because every step copies the rest of its string.
+    """
+    digits = _SQLITE_PACKED_ID_LENGTH_DIGITS
+    # No stored ID is this long, so one in the list cannot match anything.
+    ids = [id_ for id_ in ids if len(id_) < 10**digits]
+    per_string = max(1, math.ceil(len(ids) / _SQLITE_PACKED_ID_PARAMS))
+    packed = [
+        "".join(f"{len(id_):0{digits}d}{id_}" for id_ in ids[start : start + per_string])
+        for start in range(0, len(ids), per_string)
+    ] or [""]
+    strings = sqlalchemy.union_all(
+        *(
+            select(sqlalchemy.literal(string, type_=sqlalchemy.UnicodeText()).label("rest"))
+            for string in packed
+        )
+    ).subquery("packed_ids")
+    unpacked = select(sqlalchemy.null().label("value"), strings.c.rest).cte(
+        "unpacked_ids", recursive=True
+    )
+    length = sqlalchemy.cast(func.substr(unpacked.c.rest, 1, digits), sqlalchemy.Integer)
+    unpacked = unpacked.union_all(
+        select(
+            func.substr(unpacked.c.rest, digits + 1, length),
+            func.substr(unpacked.c.rest, digits + 1 + length),
+        ).where(unpacked.c.rest != "")
+    )
+    return select(unpacked.c.value).where(unpacked.c.value.is_not(None))
+
+
+def _dataset_link_experiment_predicate(experiment_ids: list[str], dialect: str):
+    """
+    A predicate on ``SqlEntityAssociation`` rows that link an evaluation dataset to one of
+    ``experiment_ids``.
+    """
+    if dialect not in (MSSQL, SQLITE) or len(experiment_ids) <= _MAX_BOUND_EXPERIMENT_IDS:
+        return SqlEntityAssociation.destination_id.in_(experiment_ids)
+    if dialect == SQLITE:
+        return SqlEntityAssociation.destination_id.in_(_sqlite_packed_id_select(experiment_ids))
+    rows = func.OPENJSON(
+        sqlalchemy.literal(json.dumps(experiment_ids), type_=sqlalchemy.UnicodeText())
+    ).table_valued("key", "value", "type")
+    return exists(
+        select(1).select_from(rows).where(rows.c.value == SqlEntityAssociation.destination_id)
+    )
 
 
 def _get_search_datasets_filter_clauses(parsed_filters, dialect):

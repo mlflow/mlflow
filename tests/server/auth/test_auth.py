@@ -9509,6 +9509,76 @@ def test_dataset_search_omits_datasets_with_unreadable_linked_experiments(client
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
 )
+def test_dataset_search_paging_does_not_reveal_unreadable_datasets(client):
+    base = client.tracking_uri
+    alice = create_user(base)
+    bob = create_user(base)
+    private_exp = _create_experiment(base, alice, "private-exp")
+    shared_exp = _create_experiment(base, alice, "shared-exp")
+    grant = requests.post(
+        f"{base}/api/3.0/mlflow/users/permissions/grant",
+        json={
+            "username": bob[0],
+            "resource_type": "experiment",
+            "resource_id": shared_exp,
+            "permission": "READ",
+        },
+        auth=alice,
+    )
+    assert grant.status_code == 200
+    for name in ["ds-b", "ds-d"]:
+        _create_dataset(base, alice, name, shared_exp)
+
+    searches = [
+        {"max_results": 1, "order_by": ["name ASC"]},
+        {"max_results": 1, "order_by": ["name DESC"]},
+        {"max_results": 2, "order_by": ["name ASC"]},
+        {"max_results": 1, "order_by": ["name ASC"], "filter_string": "name IN ('ds-b', 'ds-c')"},
+        {"max_results": 1, "order_by": ["name DESC"], "filter_string": "name LIKE 'ds-%'"},
+    ]
+
+    def search_pages(auth):
+        # Every page of every search: the dataset names and the token that follows them.
+        results = []
+        for search in searches:
+            pages = []
+            page_token = None
+            while True:
+                body = {"experiment_ids": [shared_exp], **search}
+                if page_token:
+                    body["page_token"] = page_token
+                response = requests.post(f"{base}{_DATASETS_SEARCH}", json=body, auth=auth)
+                assert response.status_code == 200
+                page_token = response.json().get("next_page_token")
+                names = [d["name"] for d in response.json().get("datasets", [])]
+                pages.append((names, page_token))
+                if not page_token:
+                    break
+            results.append(pages)
+        return results
+
+    before = search_pages(bob)
+    assert [names for names, _ in before[0]] == [["ds-b"], ["ds-d"]]
+
+    # Datasets bob cannot read, sorting before, between and after the ones he can.
+    for name in ["ds-a", "ds-c", "ds-e"]:
+        body = {"name": name, "experiment_ids": [private_exp, shared_exp]}
+        response = requests.post(f"{base}{_DATASETS_CREATE}", json=body, auth=alice)
+        assert response.status_code == 200
+
+    assert search_pages(bob) == before
+    assert [names for names, _ in search_pages(alice)[2]] == [
+        ["ds-a", "ds-b"],
+        ["ds-c", "ds-d"],
+        ["ds-e"],
+    ]
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
 def test_run_creating_endpoints_require_experiment_update_permission(client):
     # These routes create runs in an experiment -> a user without update on it is denied.
     base = client.tracking_uri
