@@ -774,13 +774,16 @@ _LAZY_SCHEMAS = frozenset({
     "COMPLETIONS_MODEL_OUTPUT_SCHEMA",
     "EMBEDDING_MODEL_INPUT_SCHEMA",
     "EMBEDDING_MODEL_OUTPUT_SCHEMA",
+    "_custom_inputs_col_spec",
+    "_custom_outputs_col_spec",
+    "_token_usage_stats_col_spec",
 })
 
 
 def __getattr__(name: str) -> Any:
-    # The model signatures are built from `mlflow.types.schema`, which requires numpy. Loading
-    # them on first access keeps the dataclasses in this module importable on `mlflow-skinny`,
-    # which does not install numpy.
+    # The model signatures and their column specs are built from `mlflow.types.schema`, which
+    # requires numpy. Loading them on first access keeps the dataclasses in this module importable
+    # on `mlflow-skinny`, which does not install numpy.
     if name in _LAZY_SCHEMAS:
         from mlflow.types import _llm_schemas
 
