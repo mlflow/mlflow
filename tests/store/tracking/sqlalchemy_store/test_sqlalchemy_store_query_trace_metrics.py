@@ -3718,6 +3718,47 @@ def test_query_assessment_metrics_excludes_overridden_assessments(store: SqlAlch
     }
 
 
+def test_query_assessment_count_by_value_groups_equal_numbers(store: SqlAlchemyStore):
+    exp_id = store.create_experiment("test_assessment_count_by_value_groups_equal_numbers")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    store.start_trace(
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=trace_location.TraceLocation.from_experiment_id(exp_id),
+            request_time=get_current_time_millis(),
+            execution_duration=100,
+            state=TraceStatus.OK,
+            tags={TraceTagKey.TRACE_NAME: "test_trace"},
+        )
+    )
+    # An int is stored as `4` and a float as `4.0`. `"4.0"` is a string, not a number.
+    for value in [4, 4.0, 4, 10.0, 10, 4.5, 4.05, "4.0", True]:
+        store.create_assessment(
+            Feedback(
+                trace_id=trace_id,
+                name="rating",
+                value=value,
+                source=AssessmentSource(
+                    source_type=AssessmentSourceType.HUMAN, source_id="user@test.com"
+                ),
+            )
+        )
+
+    result = store.query_trace_metrics(
+        experiment_ids=[exp_id],
+        view_type=MetricViewType.ASSESSMENTS,
+        metric_name=AssessmentMetricKey.ASSESSMENT_COUNT,
+        aggregations=[MetricAggregation(aggregation_type=AggregationType.COUNT)],
+        dimensions=[AssessmentMetricDimensionKey.ASSESSMENT_VALUE],
+    )
+
+    counts = {
+        point.dimensions[AssessmentMetricDimensionKey.ASSESSMENT_VALUE]: point.values["COUNT"]
+        for point in result
+    }
+    assert counts == {"4": 3, "10": 2, "4.5": 1, "4.05": 1, '"4.0"': 1, "true": 1}
+
+
 def test_query_assessment_value_avg_by_name(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_assessment_value_avg_by_name")
 
