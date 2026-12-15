@@ -682,6 +682,8 @@ jobs:
             run: |
               .claude/scripts/install-ffmpeg.sh
           - name: Install Claude Code
+            env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
             run: |
               .claude/scripts/install-claude.sh
               claude --version

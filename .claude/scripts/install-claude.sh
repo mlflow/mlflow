@@ -20,7 +20,16 @@ case "$(uname -m)" in
     ;;
 esac
 
-VERSION="$(curl -fsSL --retry 3 --retry-delay 2 "$DOWNLOAD_URL/latest")"
+# The download bucket only exposes `latest` and `stable` pointers, so pick the version from
+# GitHub releases: the newest one published at least a day ago. This keeps a release that
+# gets pulled within hours of publishing out of CI.
+VERSION="$(gh api 'repos/anthropics/claude-code/releases?per_page=20' | jq -er '
+  (now - 24 * 3600) as $cutoff
+  | map(select((.draft or .prerelease) | not)
+        | select((.published_at | fromdateiso8601) <= $cutoff))
+  | max_by(.published_at).tag_name // error("No eligible Claude Code release")
+  | ltrimstr("v")
+')"
 CHECKSUM="$(curl -fsSL --retry 3 --retry-delay 2 "$DOWNLOAD_URL/$VERSION/manifest.json" \
   | jq -r ".platforms[\"$PLATFORM\"].checksum")"
 
