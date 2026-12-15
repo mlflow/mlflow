@@ -761,6 +761,35 @@ def test_dataset_output_schema_merging(store, outputs, expected_schema):
     assert json.loads(store.get_dataset(dataset.dataset_id).schema)["outputs"] == expected_schema
 
 
+@pytest.mark.parametrize(
+    ("record_patch", "expected_output", "expected_schema"),
+    [
+        ({"outputs": {}}, {}, {}),
+        ({"outputs": None}, None, "string"),
+        ({}, "original", "string"),
+    ],
+)
+def test_dataset_scalar_output_update_semantics(
+    store, record_patch, expected_output, expected_schema
+):
+    dataset = store.create_dataset(name="scalar_output_update")
+    store.upsert_dataset_records(dataset.dataset_id, [{"inputs": {"id": 1}, "outputs": "original"}])
+    original_records, _ = store._load_dataset_records(dataset.dataset_id)
+
+    result = store.upsert_dataset_records(
+        dataset.dataset_id, [{"inputs": {"id": 1}, **record_patch}]
+    )
+
+    assert result == {"inserted": 0, "updated": 1}
+    records, _ = store._load_dataset_records(dataset.dataset_id)
+    assert len(records) == 1
+    assert records[0].dataset_record_id == original_records[0].dataset_record_id
+    assert records[0].outputs == expected_output
+    updated_dataset = store.get_dataset(dataset.dataset_id)
+    assert json.loads(updated_dataset.schema)["outputs"] == expected_schema
+    assert json.loads(updated_dataset.profile) == {"num_records": 1}
+
+
 def test_dataset_user_detection(store):
     test_prefix = "test_user_detection_"
     exp_ids = _create_experiments(store, [f"{test_prefix}exp"])
