@@ -16,8 +16,9 @@ from mlflow.utils.mlflow_tags import (
 
 @pytest.fixture
 def databricks_uri():
-    with mock.patch("mlflow.tracking.fluent.is_databricks_uri", return_value=True):
+    with mock.patch("mlflow.tracking.fluent.is_databricks_uri", return_value=True) as mock_uri:
         yield
+        mock_uri.assert_called()
 
 
 @pytest.fixture
@@ -27,9 +28,11 @@ def mock_link():
             "mlflow.tracking.fluent._resolve_experiment_to_trace_location",
             side_effect=lambda experiment, trace_location: trace_location,
         ) as mock_resolve,
-        mock.patch("mlflow.tracking.fluent._sync_trace_destination_and_provider"),
+        mock.patch("mlflow.tracking.fluent._sync_trace_destination_and_provider") as mock_sync,
     ):
         yield mock_resolve
+        mock_resolve.assert_called_once()
+        mock_sync.assert_called_once_with(mock_resolve.call_args.kwargs["trace_location"])
 
 
 def test_set_agent_creates_genai_experiment():
@@ -125,7 +128,6 @@ def test_set_agent_keeps_existing_trace_location(mock_link):
     assert mock_link.call_args.kwargs["trace_location"] is None
 
 
-@pytest.mark.usefixtures("databricks_uri")
 def test_set_agent_prefers_explicit_trace_location(mock_link):
     location = UnityCatalog("catalog", "schema", table_prefix="pfx")
 

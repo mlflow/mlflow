@@ -387,7 +387,8 @@ def set_agent(
 
     Args:
         name: Case sensitive name of the agent's experiment. If an experiment with this name does
-            not exist, a new experiment is created.
+            not exist, a new experiment is created. On Databricks, the name must be an absolute
+            workspace path, for example ``"/Users/<username>/my-agent"``.
         experiment_id: ID of the agent's experiment. Cannot be specified together with ``name``.
         trace_location: Optional UC trace location to link to the experiment. Must be an instance
             of ``mlflow.entities.trace_location.UnityCatalog(...)``. Only supported with a
