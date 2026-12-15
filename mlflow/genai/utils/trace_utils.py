@@ -15,6 +15,7 @@ from opentelemetry.trace import NoOpTracer
 from pydantic import BaseModel, Field
 
 import mlflow
+from mlflow.entities.assessment import ExpectationValue
 from mlflow.entities.assessment_source import AssessmentSourceType
 from mlflow.entities.span import Span, SpanType
 from mlflow.entities.trace import Trace
@@ -1075,7 +1076,7 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             # Feedback takes precedence over a same-name expectation. Otherwise keep
             # last-wins, matching the expectations passed to scorers.
             if name not in feedback_names:
-                result[f"{name}/value"] = expectation.get("value")
+                result[f"{name}/value"] = ExpectationValue.from_dictionary(expectation).value
 
     return result
 
