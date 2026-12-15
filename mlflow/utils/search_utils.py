@@ -1939,6 +1939,12 @@ class SearchTraceUtils(SearchUtils):
             elif comparator == "IS NOT NULL":
                 return key in trace.request_metadata
             lhs = trace.request_metadata.get(key)
+        elif type_ == cls._ATTRIBUTE_IDENTIFIER and key == "skill":
+            raise MlflowException(
+                "Skill filtering requires database support and cannot be performed "
+                "on in-memory trace data.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
         elif cls.is_attribute(type_, key, comparator):
             lhs = getattr(trace, key)
         elif cls.is_span(type_, key, comparator):

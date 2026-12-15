@@ -503,6 +503,19 @@ def test_skill_trace_filter_parses_workspace_qualified_identity(value, expected)
     assert SearchTraceUtils._parse_skill_filter_identity(value) == expected
 
 
+def test_skill_trace_filter_is_rejected_for_in_memory_traces():
+    # Stores without SQL, such as the FileStore, filter traces in memory. Skill links live
+    # only in the SQL store, so they must reject the filter instead of failing on lookup.
+    trace = TraceInfo(
+        trace_id="t1",
+        trace_location=trace_location.TraceLocation.from_experiment_id("0"),
+        request_time=0,
+        state=TraceState.OK,
+    )
+    with pytest.raises(MlflowException, match="Skill filtering requires database support"):
+        SearchTraceUtils.filter([trace], "skill = 'code-review/1'")
+
+
 @pytest.mark.parametrize(
     ("filter_string", "error_message"),
     [
