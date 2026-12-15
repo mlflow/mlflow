@@ -511,10 +511,10 @@ export const IssueEvidenceCard = ({
       css={{
         display: 'flex',
         flexDirection: 'column',
-        gap: theme.spacing.sm,
+        gap: 'var(--db-space-2)',
         minWidth: 0,
         padding: theme.spacing.sm + theme.spacing.xs / 2,
-        backgroundColor: theme.colors.backgroundSecondary,
+        backgroundColor: 'var(--db-surface-subtle)',
         borderRadius: theme.borders.borderRadiusMd,
         // "Open trace" appears while the card is hovered, or while something in it holds a visible
         // focus ring so a keyboard reader can reach the button. Gated on `:focus-visible` rather
@@ -531,7 +531,7 @@ export const IssueEvidenceCard = ({
         css={{
           display: 'flex',
           alignItems: 'center',
-          gap: theme.spacing.sm,
+          gap: 'var(--db-space-2)',
           minWidth: 0,
           paddingLeft: theme.spacing.xs / 2,
           paddingRight: theme.spacing.xs / 2,
@@ -543,9 +543,9 @@ export const IssueEvidenceCard = ({
           size="small"
           icon={
             isExpanded ? (
-              <ChevronDownIcon css={{ color: theme.colors.textSecondary }} />
+              <ChevronDownIcon css={{ color: 'var(--db-text-subtle)' }} />
             ) : (
-              <ChevronRightIcon css={{ color: theme.colors.textSecondary }} />
+              <ChevronRightIcon css={{ color: 'var(--db-text-subtle)' }} />
             )
           }
           css={{

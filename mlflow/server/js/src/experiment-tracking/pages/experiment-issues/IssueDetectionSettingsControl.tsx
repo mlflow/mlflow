@@ -183,7 +183,7 @@ export const IssueDetectionSettingsControl = ({ experimentId }: IssueDetectionSe
         onOk={() => void save()}
         onCancel={close}
       >
-        <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.lg }}>
+        <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-6)' }}>
           {(loadError || saveMutation.error) && (
             <Alert
               componentId={`${COMPONENT_ID}.error`}
@@ -195,7 +195,7 @@ export const IssueDetectionSettingsControl = ({ experimentId }: IssueDetectionSe
               closable={false}
             />
           )}
-          <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+          <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
             <FormUI.Label htmlFor={`${COMPONENT_ID}.instructions`}>
               {intl.formatMessage({
                 defaultMessage: 'Detection priorities',
@@ -220,7 +220,7 @@ export const IssueDetectionSettingsControl = ({ experimentId }: IssueDetectionSe
             />
           </div>
 
-          <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+          <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
             <Typography.Title level={4} withoutMargins>
               {intl.formatMessage({
                 defaultMessage: 'Focus areas',

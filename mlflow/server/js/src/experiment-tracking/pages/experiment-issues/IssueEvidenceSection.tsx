@@ -1,4 +1,4 @@
-import { Alert, Button, TableSkeleton, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { Alert, Button, TableSkeleton, Typography } from '@databricks/design-system';
 import { useCallback, useMemo, useState } from 'react';
 import { FormattedMessage } from 'react-intl';
 import { compact } from 'lodash';
@@ -63,7 +63,6 @@ const getIssueReference = (info: ModelTraceInfoV3, issueId: string): TraceIssueR
  * card's spans are read only for that card.
  */
 export const IssueEvidenceSection = ({ experimentId, issueId, onViewTrace }: IssueEvidenceSectionProps) => {
-  const { theme } = useDesignSystemTheme();
   const [expandedTraceIds, setExpandedTraceIds] = useState<string[] | undefined>(undefined);
   const traces = useIssueEvidenceTraces(experimentId, issueId);
 
@@ -177,7 +176,7 @@ export const IssueEvidenceSection = ({ experimentId, issueId, onViewTrace }: Iss
   return (
     <div
       data-testid="experiment-issue-evidence"
-      css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}
+      css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}
     >
       <IssueDetailSectionTitle>
         <FormattedMessage
@@ -219,7 +218,7 @@ export const IssueEvidenceSection = ({ experimentId, issueId, onViewTrace }: Iss
           />
         </Typography.Text>
       ) : (
-        <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+        <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
           {headers.map((header, index) => (
             <IssueEvidenceCard
               key={header.traceId}
