@@ -323,3 +323,11 @@ repos:
         files: '(^|/)(SKILL\.md|agents/openai\.yaml)$'
         stages: [pre-commit]
         pass_filenames: false
+
+      - id: check-md
+        name: check-md
+        entry: uv run --only-group lint .claude/scripts/check_md.py
+        language: system
+        files: '^\.claude/'
+        stages: [pre-commit]
+        pass_filenames: false
