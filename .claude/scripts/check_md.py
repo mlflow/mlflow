@@ -17,9 +17,9 @@ from pathlib import Path
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 CODE_SPAN_RE = re.compile(r"(`+).+?\1")
 # An inline link or image, with an optional title: `[text](target "title")`.
-LINK_RE = re.compile(r"""\[[^\]]*\]\(([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)""")
+LINK_RE = re.compile(r"""\[[^\]]*\]\((<[^>]*>|[^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\)""")
 # A reference-style link definition: `[label]: target`. `[^label]:` is a footnote.
-REF_DEF_RE = re.compile(r"^\s{0,3}\[(?!\^)[^\]]+\]:\s*(\S+)")
+REF_DEF_RE = re.compile(r"^\s{0,3}\[(?!\^)[^\]]+\]:\s*(<[^>]*>|\S+)")
 # A URL scheme, an absolute path, or an anchor in the same file.
 NON_RELATIVE_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*:|/|#)")
 
@@ -41,7 +41,9 @@ def find_broken_links(path: Path) -> list[tuple[int, str]]:
         targets = [m.group(1) for m in LINK_RE.finditer(text)]
         if m := REF_DEF_RE.match(text):
             targets.append(m.group(1))
-        for target in targets:
+        for raw in targets:
+            # `<target>` is the same destination as `target`, and may contain spaces.
+            target = raw[1:-1] if raw.startswith("<") and raw.endswith(">") else raw
             if NON_RELATIVE_RE.match(target):
                 continue
             if not (path.parent / target.partition("#")[0]).exists():
