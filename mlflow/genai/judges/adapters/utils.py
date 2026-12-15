@@ -127,6 +127,17 @@ def _is_chat_api_response(resp: requests.Response) -> bool:
     return is_context_window_error(error_body) or is_response_format_error(error_body)
 
 
+def _is_api_error_response(resp: requests.Response) -> bool:
+    """Whether an error response has the JSON ``error`` body that provider APIs return."""
+    if resp.status_code < 400:
+        return False
+    try:
+        body = resp.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and "error" in body
+
+
 def send_chat_request(
     endpoint: str,
     headers: dict[str, str],
@@ -200,9 +211,20 @@ def send_chat_request(
                         endpoint = fallback
                         resp = fallback_resp
                         fallback = None
-                    elif fallback_is_transient and resp.status_code in (404, 405):
-                        # The base_url is not an endpoint itself, and the appended URL is failing
-                        # in a way that may pass, so apply the retry policy to the appended URL.
+                    elif (
+                        resp.status_code in (404, 405)
+                        and fallback_resp.status_code >= 400
+                        and (
+                            fallback_is_transient
+                            or _is_api_error_response(fallback_resp)
+                            or not _is_api_error_response(resp)
+                        )
+                    ):
+                        # The base_url is not an endpoint itself, so the appended URL's error is
+                        # the one to report, and the retry policy applies to the appended URL.
+                        # The exception is a base_url whose error comes from an API while the
+                        # appended URL's does not: that base_url is a full endpoint URL (one
+                        # reporting an unknown model, say), so its own error is kept.
                         other_url_failure = (
                             f"{redact_url(endpoint)} returned HTTP {resp.status_code}"
                         )

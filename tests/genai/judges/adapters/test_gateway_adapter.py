@@ -1377,8 +1377,39 @@ def test_base_url_error_names_the_urls_that_were_called(monkeypatch, confirmed_e
     assert mock_post.call_count == 2
     assert exc_info.value.message == (
         "Failed to invoke judge model: 404 page not found "
-        "(request to http://host/v1 returned HTTP 404; "
-        "http://host/v1/chat/completions returned HTTP 404)"
+        "(request to http://host/v1/chat/completions returned HTTP 404; "
+        "http://host/v1 returned HTTP 404)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("status_code", "expected_error_code"),
+    [(401, "INVALID_PARAMETER_VALUE"), (400, "BAD_REQUEST")],
+)
+def test_base_url_api_base_reports_the_chat_endpoint_error(
+    monkeypatch, confirmed_endpoints, status_code: int, expected_error_code: str
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    def post(url, **kwargs):
+        if url == "http://host/v1/chat/completions":
+            return _http_response(status_code, {"error": {"message": "rejected by the API"}})
+        return _http_response(404, "404 page not found")
+
+    with (
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post", side_effect=post
+        ) as mock_post,
+        pytest.raises(MlflowException, match="rejected by the API") as exc_info,
+    ):
+        _invoke_openai_judge("http://host/v1")
+
+    assert mock_post.call_count == 2
+    assert exc_info.value.error_code == expected_error_code
+    assert exc_info.value.message == (
+        "Failed to invoke judge model: rejected by the API "
+        f"(request to http://host/v1/chat/completions returned HTTP {status_code}; "
+        "http://host/v1 returned HTTP 404)"
     )
 
 

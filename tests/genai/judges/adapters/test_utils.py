@@ -236,6 +236,7 @@ def test_send_chat_request_falls_back_and_remembers_the_endpoint(
 @pytest.mark.parametrize(
     ("fallback_outcome", "expected_failure"),
     [
+        # The endpoint's error comes from an API and the fallback's does not.
         (_response(404, "not found"), f"{FALLBACK_URL} returned HTTP 404"),
         (_response(401, "unauthorized"), f"{FALLBACK_URL} returned HTTP 401"),
         # A page that answers 200 to anything is not a chat API.
@@ -265,6 +266,89 @@ def test_send_chat_request_raises_the_original_error_when_fallback_does_not_answ
     assert exc_info.value.endpoint == BASE_URL
     assert exc_info.value.other_url_failure == expected_failure
     assert confirmed_endpoints == {}
+
+
+@pytest.mark.parametrize(
+    ("endpoint_body", "fallback_status", "fallback_body", "expected_message"),
+    [
+        # Ollama: the API base is a plain 404 and the chat endpoint reports an unknown model.
+        (
+            "404 page not found",
+            404,
+            {"error": {"message": "model 'm' not found"}},
+            "model 'm' not found",
+        ),
+        (
+            "404 page not found",
+            401,
+            {"error": {"message": "Incorrect API key"}},
+            "Incorrect API key",
+        ),
+        (
+            "404 page not found",
+            400,
+            {"error": {"message": "Unsupported parameter"}},
+            "Unsupported parameter",
+        ),
+        # Neither error comes from an API.
+        ("404 page not found", 401, "unauthorized", "unauthorized"),
+        # Both errors come from an API (e.g. api.openai.com/v1 answers 404 with a JSON error).
+        (
+            {"error": {"message": "Invalid URL (POST /v1)"}},
+            401,
+            {"error": {"message": "Incorrect API key"}},
+            "Incorrect API key",
+        ),
+    ],
+)
+@pytest.mark.parametrize("endpoint_status", [404, 405])
+def test_send_chat_request_raises_fallback_error_when_base_url_is_not_an_endpoint(
+    confirmed_endpoints,
+    endpoint_status: int,
+    endpoint_body: dict[str, Any] | str,
+    fallback_status: int,
+    fallback_body: dict[str, Any] | str,
+    expected_message: str,
+):
+    outcomes = {
+        BASE_URL: [_response(endpoint_status, endpoint_body)],
+        FALLBACK_URL: [_response(fallback_status, fallback_body)],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+        pytest.raises(ChatCompletionError, match=expected_message) as exc_info,
+    ):
+        _send(num_retries=3)
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL]
+    mock_sleep.assert_not_called()
+    assert exc_info.value.status_code == fallback_status
+    assert exc_info.value.message == expected_message
+    assert exc_info.value.endpoint == FALLBACK_URL
+    assert exc_info.value.other_url_failure == f"{BASE_URL} returned HTTP {endpoint_status}"
+    # An error does not show which URL is the endpoint, so the next call tries both again.
+    assert confirmed_endpoints == {}
+
+
+@pytest.mark.parametrize("endpoint_status", [401, 403, 500])
+def test_send_chat_request_raises_endpoint_error_when_it_is_not_a_missing_route(
+    confirmed_endpoints, endpoint_status: int
+):
+    outcomes = {
+        BASE_URL: [_response(endpoint_status, "denied")],
+        FALLBACK_URL: [_response(401, {"error": {"message": "Incorrect API key"}})],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        pytest.raises(ChatCompletionError, match="denied") as exc_info,
+    ):
+        _send()
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL]
+    assert exc_info.value.status_code == endpoint_status
+    assert exc_info.value.endpoint == BASE_URL
+    assert exc_info.value.other_url_failure == f"{FALLBACK_URL} returned HTTP 401"
 
 
 def test_send_chat_request_tries_fallback_once_per_call_and_keeps_retrying_endpoint(
