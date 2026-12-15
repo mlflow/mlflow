@@ -57,8 +57,8 @@ def _assertion_outcome(
 class ScorerStat:
     """Statistics for a single scorer's invocations during evaluation.
 
-    Tracks the total number of invocations and how many failed with errors.
-    An invocation fails if any returned feedback has an error, even if other feedback is valid.
+    Tracks total invocations and counts an invocation as failed when any returned
+    feedback contains an error.
     """
 
     failure_count: int = 0
