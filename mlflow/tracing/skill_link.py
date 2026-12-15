@@ -5,13 +5,13 @@ from collections import OrderedDict
 from contextlib import nullcontext
 from typing import NamedTuple
 
-import mlflow
 from mlflow.entities.skill_version import SkillVersion
 from mlflow.environment_variables import MLFLOW_ALIAS_SKILL_CACHE_TTL_SECONDS
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
 from mlflow.tracing.client import TracingClient
+from mlflow.tracking._tracking_service.utils import get_tracking_uri
 from mlflow.utils.validation import _validate_organization_name, _validate_skill_name
 from mlflow.utils.workspace_context import ServerWorkspaceContext
 from mlflow.utils.workspace_utils import resolve_entity_workspace_name
@@ -108,7 +108,7 @@ def resolve_skill_alias(
 
     skill_workspace = resolve_entity_workspace_name(workspace)
     WorkspaceNameValidator.validate(skill_workspace)
-    tracking_uri = mlflow.get_tracking_uri()
+    tracking_uri = get_tracking_uri()
     cache_key = SkillAliasCacheKey(
         tracking_namespace=_get_skill_cache_namespace(tracking_uri),
         workspace=skill_workspace,
