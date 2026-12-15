@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import json
+import os
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
@@ -3107,23 +3109,33 @@ def test_search_logged_models_redaction_preserves_backend_page_without_queries(
     predicate.assert_not_called()
 
 
-def test_search_model_versions_backfill_preserves_opaque_backend_page_tokens(
+def test_search_model_versions_backfill_follows_opaque_backend_page_tokens(
     workspace_permission_setup, monkeypatch
 ):
     from mlflow.entities.model_registry import ModelVersion
     from mlflow.store.entities import PagedList
 
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
-    monkeypatch.setattr(
-        auth_module,
-        "_role_based_read_predicate",
-        lambda *_args, **_kwargs: lambda resource_id: resource_id != "denied",
+    monkeypatch.setenv(
+        "MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode()
     )
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, NO_PERMISSIONS.name)
+    role = store.create_role(name="model-reader", workspace="team-a")
+    store.add_role_permission(role.id, "registered_model", "model", READ.name)
+    store.assign_role_to_user(store.get_user(username).id, role.id)
     search = Mock(
-        return_value=PagedList(
-            [ModelVersion(name="model", version="1", creation_timestamp=1)],
-            "opaque-next-token",
-        )
+        side_effect=[
+            PagedList(
+                [ModelVersion(name="model", version="1", creation_timestamp=1)],
+                "opaque-next-token",
+            ),
+            PagedList(
+                [ModelVersion(name="model", version="2", creation_timestamp=2)],
+                "opaque-last-token",
+            ),
+        ]
     )
     monkeypatch.setattr(
         auth_module,
@@ -3145,12 +3157,18 @@ def test_search_model_versions_backfill_preserves_opaque_backend_page_tokens(
     ):
         auth_module.filter_search_model_versions(flask_resp)
 
-    search.assert_called_once_with(
-        filter_string="", max_results=1, order_by=[], page_token="opaque-start-token"
-    )
+    # The page is full after the first refetch; the second only shows a readable row follows it.
+    assert [call.kwargs for call in search.call_args_list] == [
+        {"filter_string": "", "max_results": 1, "order_by": [], "page_token": token}
+        for token in ("opaque-start-token", "opaque-next-token")
+    ]
     response = json.loads(flask_resp.get_data(as_text=True))
-    assert response["next_page_token"] == "opaque-next-token"
-    assert [version["name"] for version in response["model_versions"]] == ["model"]
+    # The caller's token counts the readable rows they hold; the store's tokens stay sealed in it.
+    token = base64.b64decode(response["next_page_token"])
+    assert json.loads(token)["offset"] == 1
+    assert base64.b64decode(json.loads(token)["resume"])
+    assert b"opaque" not in token
+    assert [version["version"] for version in response["model_versions"]] == ["1"]
 
 
 def test_delete_can_manage_registered_model_permission_rejects_missing_name(
