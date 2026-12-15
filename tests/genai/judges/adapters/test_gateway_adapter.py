@@ -1371,6 +1371,38 @@ def test_base_url_api_base_falls_back_for_openai_compatible_provider(
     ]
 
 
+@pytest.mark.parametrize(
+    "api_base_body",
+    ["<html>welcome</html>", {"status": "ok"}, {"id": "x", "choices": []}],
+)
+def test_base_url_api_base_that_answers_without_a_chat_response_falls_back(
+    monkeypatch, confirmed_endpoints, api_base_body: dict[str, Any] | str
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    def post(url, **kwargs):
+        if url == "http://host/v1/chat/completions":
+            return _http_response(200, _chat_response(json.dumps({"result": "yes"})))
+        return _http_response(200, api_base_body)
+
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post", side_effect=post
+    ) as mock_post:
+        first = _invoke_openai_judge("http://host/v1")
+        second = _invoke_openai_judge("http://host/v1")
+
+    assert json.loads(first.response) == {"result": "yes"}
+    assert json.loads(second.response) == {"result": "yes"}
+    assert [call.kwargs["url"] for call in mock_post.call_args_list] == [
+        "http://host/v1",
+        "http://host/v1/chat/completions",
+        "http://host/v1/chat/completions",
+    ]
+    assert confirmed_endpoints == {
+        ("http://host/v1", "http://host/v1/chat/completions"): "http://host/v1/chat/completions"
+    }
+
+
 def test_base_url_with_dots_in_query_string_is_called_as_given(monkeypatch, confirmed_endpoints):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
 

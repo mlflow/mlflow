@@ -7,6 +7,7 @@ window management, and proactive pruning.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 from dataclasses import dataclass
@@ -279,6 +280,15 @@ def _parse_response_message(
 # ---------------------------------------------------------------------------
 # Single-shot gateway invocation (no tool calling)
 # ---------------------------------------------------------------------------
+
+
+def _is_chat_response(response_data: dict[str, Any], provider: "BaseProvider") -> bool:
+    """Whether a JSON response is one that ``_parse_response_message`` can read."""
+    try:
+        chat_response = provider.adapter_class.model_to_chat(response_data, provider.config)
+    except Exception:
+        return False
+    return bool(chat_response.choices)
 
 
 def _get_base_url_fallback_endpoint(
@@ -675,6 +685,9 @@ class GatewayAdapter(BaseJudgeAdapter):
                         payload=chat_payload,
                         num_retries=num_retries,
                         fallback_endpoint=fallback_endpoint,
+                        is_chat_response=functools.partial(
+                            _is_chat_response, provider=provider_instance
+                        ),
                     )
                 except ChatCompletionError as e:
                     if e.is_context_window_error:

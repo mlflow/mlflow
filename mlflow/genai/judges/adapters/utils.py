@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse, urlunparse
 
@@ -110,17 +111,23 @@ def redact_url(url: str) -> str:
     return urlunparse((parsed.scheme, netloc, parsed.path, "", "", ""))
 
 
-def _is_chat_api_response(resp: requests.Response) -> bool:
+def _is_chat_api_response(
+    resp: requests.Response,
+    is_chat_response: Callable[[dict[str, Any]], bool] | None = None,
+) -> bool:
     """Whether a response shows that the URL is a chat API.
 
-    True for a successful JSON response, and for a 400 that rejects the payload itself (context
-    window or response format), which only a chat API returns.
+    True for a successful chat response, and for a 400 that rejects the payload itself (context
+    window or response format), which only a chat API returns. A successful response is a chat
+    response if it is a JSON object that ``is_chat_response`` accepts, which rules out pages
+    that answer 200 to anything (a welcome page, a health check).
     """
     if resp.status_code < 400:
         try:
-            return isinstance(resp.json(), dict)
+            body = resp.json()
         except ValueError:
             return False
+        return isinstance(body, dict) and (is_chat_response is None or is_chat_response(body))
     if resp.status_code != 400:
         return False
     error_body = _safe_parse_error(resp)
@@ -144,6 +151,7 @@ def send_chat_request(
     payload: dict[str, Any],
     num_retries: int,
     fallback_endpoint: str | None = None,
+    is_chat_response: Callable[[dict[str, Any]], bool] | None = None,
 ) -> dict[str, Any]:
     """Send a chat completions request with retry logic.
 
@@ -152,13 +160,17 @@ def send_chat_request(
         headers: Request headers.
         payload: JSON request body.
         num_retries: Number of retries for retryable failures.
-        fallback_endpoint: URL to try when ``endpoint`` responds with an HTTP error and has not
-            answered successfully in this process yet. It is for a judge ``base_url``, which
-            callers set either to a full endpoint URL or to an API base: pass the ``base_url`` as
-            ``endpoint`` and the same URL with the provider's chat path appended as
-            ``fallback_endpoint``. A ``base_url`` that works as a full endpoint URL is unaffected:
-            it answers first, so the fallback is never requested. The URL that answers is
-            remembered and used for later calls with the same arguments.
+        fallback_endpoint: URL to try when ``endpoint`` does not answer with a chat response (an
+            HTTP error, or a successful response that is not one) and has not done so in this
+            process yet. It is for a judge ``base_url``, which callers set either to a full
+            endpoint URL or to an API base: pass the ``base_url`` as ``endpoint`` and the same URL
+            with the provider's chat path appended as ``fallback_endpoint``. A ``base_url`` that
+            works as a full endpoint URL is unaffected: it answers first, so the fallback is never
+            requested. The URL that answers is remembered and used for later calls with the same
+            arguments.
+        is_chat_response: Returns whether a successful JSON response is a chat response of the
+            provider. Used only with ``fallback_endpoint``, to tell a chat endpoint from a URL
+            that answers 200 to anything. Without it, any JSON object counts.
     """
     base_url = endpoint
     # The fallback endpoint, until it has answered or been ruled out.
@@ -181,13 +193,18 @@ def send_chat_request(
                 timeout=timeout,
             )
 
-            if resp.status_code >= 400 and fallback is not None and _is_chat_api_response(resp):
-                # The base_url rejected the payload the way only a chat API does, so it is the
-                # endpoint: there is nothing to fall back to.
+            if fallback is not None and _is_chat_api_response(resp, is_chat_response):
+                # The base_url answered the way only a chat API does (a chat response, or a 400
+                # that rejects the payload itself), so it is the endpoint: there is nothing to
+                # fall back to.
                 _CONFIRMED_ENDPOINTS.setdefault((base_url, fallback_endpoint), endpoint)
                 fallback = None
 
-            if resp.status_code >= 400 and fallback is not None:
+            if fallback is not None:
+                # A missing route, or a successful response that is not a chat response (a
+                # welcome page, a health check), shows that the base_url is not an endpoint
+                # itself. The request fails without the fallback in both cases.
+                base_url_is_not_endpoint = resp.status_code in (404, 405) or resp.status_code < 400
                 try:
                     fallback_resp = requests.post(
                         url=fallback,
@@ -196,23 +213,35 @@ def send_chat_request(
                         timeout=timeout,
                     )
                 except requests.exceptions.RequestException as e:
+                    if base_url_is_not_endpoint and isinstance(
+                        e, (requests.exceptions.Timeout, requests.exceptions.ConnectionError)
+                    ):
+                        # The appended URL is the one to retry: hand its transport error to the
+                        # retry policy below, as if the request had been sent to it directly.
+                        other_url_failure = (
+                            f"{redact_url(endpoint)} returned HTTP {resp.status_code}"
+                        )
+                        endpoint = fallback
+                        fallback = None
+                        raise
                     other_url_failure = f"{redact_url(fallback)} failed with {type(e).__name__}"
                     fallback = None
                 else:
                     fallback_is_transient = (
                         fallback_resp.status_code in MLFLOW_GATEWAY_CLIENT_QUERY_RETRY_CODES
                     )
-                    if _is_chat_api_response(fallback_resp):
+                    if _is_chat_api_response(fallback_resp, is_chat_response):
                         _logger.info(
-                            f"Judge base_url {redact_url(base_url)} returned HTTP "
-                            f"{resp.status_code}; using {redact_url(fallback)} instead."
+                            f"Judge base_url {redact_url(base_url)} did not return a chat "
+                            f"response (HTTP {resp.status_code}); using {redact_url(fallback)} "
+                            "instead."
                         )
                         _CONFIRMED_ENDPOINTS[base_url, fallback] = fallback
                         endpoint = fallback
                         resp = fallback_resp
                         fallback = None
                     elif (
-                        resp.status_code in (404, 405)
+                        base_url_is_not_endpoint
                         and fallback_resp.status_code >= 400
                         and (
                             fallback_is_transient
@@ -272,8 +301,14 @@ def send_chat_request(
                 )
 
             response_data = resp.json()
-            if fallback_endpoint is not None:
-                _CONFIRMED_ENDPOINTS.setdefault((base_url, fallback_endpoint), endpoint)
+            # Remember the URL only once it has returned a chat response: a JSON object from a
+            # URL that is not a chat API must not be used for the rest of the process.
+            if (
+                fallback_endpoint is not None
+                and (base_url, fallback_endpoint) not in _CONFIRMED_ENDPOINTS
+                and _is_chat_api_response(resp, is_chat_response)
+            ):
+                _CONFIRMED_ENDPOINTS[base_url, fallback_endpoint] = endpoint
             return response_data
 
         except requests.exceptions.Timeout as e:
@@ -281,19 +316,19 @@ def send_chat_request(
             if attempt < num_retries:
                 _sleep_with_backoff(attempt)
                 continue
-            raise MlflowException(
-                f"Request to {endpoint} timed out after {timeout}s",
-                error_code=INTERNAL_ERROR,
-            ) from e
+            message = f"Request to {endpoint} timed out after {timeout}s"
+            if other_url_failure:
+                message += f" ({other_url_failure})"
+            raise MlflowException(message, error_code=INTERNAL_ERROR) from e
         except requests.exceptions.ConnectionError as e:
             last_exception = e
             if attempt < num_retries:
                 _sleep_with_backoff(attempt)
                 continue
-            raise MlflowException(
-                f"Failed to connect to {endpoint}: {e}",
-                error_code=INTERNAL_ERROR,
-            ) from e
+            message = f"Failed to connect to {endpoint}: {e}"
+            if other_url_failure:
+                message += f" ({other_url_failure})"
+            raise MlflowException(message, error_code=INTERNAL_ERROR) from e
 
     raise last_exception
 

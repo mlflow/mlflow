@@ -190,6 +190,10 @@ def _mock_post(outcomes: dict[str, list[requests.Response | Exception]]):
     return mock.patch("mlflow.genai.judges.adapters.utils.requests.post", side_effect=post)
 
 
+def _has_choices(response_data: dict[str, Any]) -> bool:
+    return "choices" in response_data
+
+
 def _send(num_retries: int = 0, fallback_endpoint: str = FALLBACK_URL):
     return send_chat_request(
         endpoint=BASE_URL,
@@ -197,6 +201,7 @@ def _send(num_retries: int = 0, fallback_endpoint: str = FALLBACK_URL):
         payload={"messages": []},
         num_retries=num_retries,
         fallback_endpoint=fallback_endpoint,
+        is_chat_response=_has_choices,
     )
 
 
@@ -241,9 +246,11 @@ def test_send_chat_request_falls_back_and_remembers_the_endpoint(
         (_response(401, "unauthorized"), f"{FALLBACK_URL} returned HTTP 401"),
         # A page that answers 200 to anything is not a chat API.
         (_response(200, "<html>welcome</html>"), f"{FALLBACK_URL} returned HTTP 200"),
+        (_response(200, {"status": "ok"}), f"{FALLBACK_URL} returned HTTP 200"),
+        # Not a timeout or a connection error, so not something a retry could fix.
         (
-            requests.exceptions.ConnectionError("boom"),
-            f"{FALLBACK_URL} failed with ConnectionError",
+            requests.exceptions.TooManyRedirects("boom"),
+            f"{FALLBACK_URL} failed with TooManyRedirects",
         ),
     ],
 )
@@ -349,6 +356,187 @@ def test_send_chat_request_raises_endpoint_error_when_it_is_not_a_missing_route(
     assert exc_info.value.status_code == endpoint_status
     assert exc_info.value.endpoint == BASE_URL
     assert exc_info.value.other_url_failure == f"{FALLBACK_URL} returned HTTP 401"
+
+
+@pytest.mark.parametrize(
+    "endpoint_body",
+    ["<html>welcome</html>", {"status": "ok"}, {"choices_": []}],
+)
+def test_send_chat_request_falls_back_when_endpoint_answers_without_a_chat_response(
+    confirmed_endpoints, endpoint_body: dict[str, Any] | str
+):
+    outcomes = {
+        BASE_URL: [_response(200, endpoint_body)],
+        FALLBACK_URL: [_response(200, CHAT_RESPONSE)],
+    }
+    with _mock_post(outcomes) as mock_post:
+        assert _send() == CHAT_RESPONSE
+        assert _send() == CHAT_RESPONSE
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, FALLBACK_URL]
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): FALLBACK_URL}
+
+
+def test_send_chat_request_does_not_remember_endpoint_that_answers_without_a_chat_response(
+    confirmed_endpoints,
+):
+    outcomes = {
+        BASE_URL: [_response(200, {"status": "ok"})],
+        FALLBACK_URL: [_response(200, {"status": "ok"}), _response(200, CHAT_RESPONSE)],
+    }
+    with _mock_post(outcomes) as mock_post:
+        # Neither URL returns a chat response: the caller gets what it got before.
+        assert _send() == {"status": "ok"}
+        assert confirmed_endpoints == {}
+        # Nothing was remembered, so the fallback is tried again and now answers.
+        assert _send() == CHAT_RESPONSE
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, BASE_URL, FALLBACK_URL]
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): FALLBACK_URL}
+
+
+def test_send_chat_request_raises_decode_error_when_neither_url_returns_json(confirmed_endpoints):
+    outcomes = {
+        BASE_URL: [_response(200, "<html>welcome</html>")],
+        FALLBACK_URL: [_response(200, "<html>welcome</html>")],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        pytest.raises(requests.exceptions.JSONDecodeError, match="Expecting value"),
+    ):
+        _send()
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL]
+    assert confirmed_endpoints == {}
+
+
+def test_send_chat_request_raises_fallback_error_when_endpoint_answers_without_a_chat_response(
+    confirmed_endpoints,
+):
+    outcomes = {
+        BASE_URL: [_response(200, "<html>welcome</html>")],
+        FALLBACK_URL: [_response(401, {"error": {"message": "Incorrect API key"}})],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        pytest.raises(ChatCompletionError, match="Incorrect API key") as exc_info,
+    ):
+        _send()
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL]
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.endpoint == FALLBACK_URL
+    assert exc_info.value.other_url_failure == f"{BASE_URL} returned HTTP 200"
+    assert confirmed_endpoints == {}
+
+
+def test_send_chat_request_accepts_any_json_object_without_a_chat_response_check(
+    confirmed_endpoints,
+):
+    with _mock_post({BASE_URL: [_response(200, {"status": "ok"})]}) as mock_post:
+        response = send_chat_request(
+            endpoint=BASE_URL,
+            headers={},
+            payload={"messages": []},
+            num_retries=0,
+            fallback_endpoint=FALLBACK_URL,
+        )
+
+    assert response == {"status": "ok"}
+    assert _called_urls(mock_post) == [BASE_URL]
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): BASE_URL}
+
+
+@pytest.mark.parametrize(
+    "transport_error",
+    [requests.exceptions.Timeout("slow"), requests.exceptions.ConnectionError("reset")],
+)
+@pytest.mark.parametrize(
+    "endpoint_outcome",
+    [
+        _response(404, "404 page not found"),
+        _response(404, {"error": {"message": "Invalid URL"}}),
+        _response(405, "method not allowed"),
+        _response(200, "<html>welcome</html>"),
+    ],
+)
+def test_send_chat_request_retries_transport_error_on_fallback_when_base_url_is_not_an_endpoint(
+    confirmed_endpoints, endpoint_outcome: requests.Response, transport_error: Exception
+):
+    outcomes = {
+        BASE_URL: [endpoint_outcome],
+        FALLBACK_URL: [transport_error, _response(200, CHAT_RESPONSE)],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+    ):
+        assert _send(num_retries=2) == CHAT_RESPONSE
+        assert _send(num_retries=2) == CHAT_RESPONSE
+
+    # The retry goes to the fallback, as it would if the fallback had been the endpoint.
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, FALLBACK_URL, FALLBACK_URL]
+    mock_sleep.assert_called_once_with(0)
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): FALLBACK_URL}
+
+
+@pytest.mark.parametrize(
+    ("transport_error", "expected_message"),
+    [
+        (
+            requests.exceptions.Timeout("slow"),
+            f"Request to {FALLBACK_URL} timed out after 300s ({BASE_URL} returned HTTP 404)",
+        ),
+        (
+            requests.exceptions.ConnectionError("reset"),
+            f"Failed to connect to {FALLBACK_URL}: reset ({BASE_URL} returned HTTP 404)",
+        ),
+    ],
+)
+def test_send_chat_request_raises_fallback_transport_error_when_its_retries_run_out(
+    monkeypatch, confirmed_endpoints, transport_error: Exception, expected_message: str
+):
+    monkeypatch.delenv("MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS", raising=False)
+    outcomes = {
+        BASE_URL: [_response(404, "404 page not found")],
+        FALLBACK_URL: [transport_error],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+        pytest.raises(MlflowException, match="returned HTTP 404") as exc_info,
+    ):
+        _send(num_retries=2)
+
+    assert exc_info.value.message == expected_message
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, FALLBACK_URL, FALLBACK_URL]
+    assert mock_sleep.call_count == 2
+    assert confirmed_endpoints == {}
+
+
+@pytest.mark.parametrize("endpoint_status", [401, 403, 500, 503])
+@pytest.mark.parametrize(
+    "transport_error",
+    [requests.exceptions.Timeout("slow"), requests.exceptions.ConnectionError("reset")],
+)
+def test_send_chat_request_does_not_retry_fallback_transport_error_when_endpoint_is_not_missing(
+    confirmed_endpoints, endpoint_status: int, transport_error: Exception
+):
+    outcomes = {
+        BASE_URL: [_response(endpoint_status, "denied")],
+        FALLBACK_URL: [transport_error],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        pytest.raises(ChatCompletionError, match="denied") as exc_info,
+    ):
+        _send()
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL]
+    assert exc_info.value.endpoint == BASE_URL
+    assert exc_info.value.other_url_failure == (
+        f"{FALLBACK_URL} failed with {type(transport_error).__name__}"
+    )
 
 
 def test_send_chat_request_tries_fallback_once_per_call_and_keeps_retrying_endpoint(

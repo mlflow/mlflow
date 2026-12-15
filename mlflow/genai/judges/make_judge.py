@@ -169,9 +169,9 @@ def make_judge(
                         For chat providers such as ``openai:/``, this can be either the full
                         endpoint URL (e.g. ``http://localhost:11434/v1/chat/completions``) or
                         an API base (e.g. ``http://localhost:11434/v1``). MLflow sends the
-                        request to the URL as given first; if that returns an HTTP error, it
-                        retries with the provider's chat path appended and uses whichever URL
-                        answers for the rest of the process.
+                        request to the URL as given first; if that does not return a chat
+                        response, it retries with the provider's chat path appended and uses
+                        whichever URL answers for the rest of the process.
                         Not supported for Databricks-backed models (including Databricks
                         endpoints, the default managed judge model, or "databricks:/..."
                         model URIs).
