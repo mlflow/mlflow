@@ -7420,10 +7420,22 @@ def _rows_from_continuation(
     return from_offset
 
 
+def _landmark_is_readable(landmark: _SearchLandmark, get_row, can_read) -> bool:
+    """Whether the landmark's row still exists and the caller may still read it."""
+    try:
+        row = get_row(landmark)
+    except MlflowException as e:
+        if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+            return False
+        raise
+    return can_read(row)
+
+
 def _keep_readable_page(
     response_message,
     rows,
     fetch,
+    get_row,
     can_read,
     max_results: int,
     continuation: _SearchContinuation | None,
@@ -7441,7 +7453,8 @@ def _keep_readable_page(
 
     The landmark's store position saves reading the pages before it, and is used only while the
     landmark row is still there. Rows moving in the store therefore cost a rescan, never a
-    different answer.
+    different answer. ``get_row`` returns a landmark's row from the store, or raises
+    ``RESOURCE_DOES_NOT_EXIST``.
     """
     if continuation is None:
         # The store returned only rows the caller may read, so its page and token are theirs.
@@ -7476,6 +7489,10 @@ def _keep_readable_page(
             first = fetch(None)
             page = list(first)
             next_token = _store_token_text(first.token)
+        if landmark is not None and not _landmark_is_readable(landmark, get_row, can_read):
+            # No search returns a row that is gone or unreadable. The offset answers, and looking
+            # for the row anyway would read the listing to its end.
+            continuation = _SearchContinuation(continuation.offset)
         window = _rows_from_continuation(
             _located_readable_rows(page, "", next_token, fetch, can_read),
             continuation,
@@ -7511,6 +7528,7 @@ def filter_search_registered_models(resp: Response):
             order_by=request_message.order_by,
             page_token=token,
         ),
+        lambda landmark: _get_model_registry_store().get_registered_model(landmark.name),
         _rm_or_prompt_read_predicate(username),
         request_message.max_results,
         _registry_search_continuation(request_message, versions=False),
@@ -7549,6 +7567,9 @@ def filter_search_model_versions(resp: Response):
             max_results=request_message.max_results,
             order_by=request_message.order_by,
             page_token=token,
+        ),
+        lambda landmark: _get_model_registry_store().get_model_version(
+            landmark.name, landmark.version
         ),
         _rm_or_prompt_version_read_predicate(username),
         request_message.max_results,

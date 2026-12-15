@@ -12,6 +12,7 @@ from werkzeug.datastructures import Authorization
 from mlflow.entities.mcp_server import MCPStatus
 from mlflow.environment_variables import MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from mlflow.server import auth, handlers
 from mlflow.server.auth.permissions import DENY, READ
 from mlflow.store.entities.paged_list import PagedList
@@ -667,6 +668,63 @@ def test_retained_search_resumes_at_the_same_row_after_rows_change(
     # hidden row out of a registered-model search, so its removal leaves that position intact.
     stale = deleted != "hidden" or collection == "model-versions"
     assert (None in [call.kwargs["page_token"] for call in search.call_args_list]) == stale
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+@pytest.mark.parametrize("page_token_key", [True, False], indirect=True)
+def test_retained_search_does_not_read_the_listing_for_a_deleted_resume_row(
+    large_scope_search_setup, paged_search_setup, page_token_key, collection, grant
+):
+    auth_store, _, _, role, _, _ = large_scope_search_setup
+    registry, search, page = paged_search_setup
+    for index in range(10):
+        name = f"zz-more-{index}"
+        registry.create_registered_model(name)
+        if collection == "model-versions":
+            registry.create_model_version(name, source="/model", run_id=None)
+        if grant == "named":
+            auth_store.add_role_permission(role.id, "registered_model", name, READ.name)
+    _, token = page()
+    registry.delete_registered_model("visible")
+    search.reset_mock()
+
+    names, _ = page(token)
+
+    assert names == ["z-readable"]
+    # Reading on for the deleted row would take a search for each of the rows that follow it.
+    # A token with a resume point costs the search at its stale position on top of the rest.
+    assert search.call_count < 10
+    without_resume_point = 3 if collection == "registered-models" else 5
+    assert search.call_count == without_resume_point + page_token_key
+
+
+@pytest.mark.parametrize(
+    ("get_row", "readable", "expected"),
+    [
+        (Mock(return_value=SimpleNamespace(name="model")), True, True),
+        (Mock(return_value=SimpleNamespace(name="model")), False, False),
+        (
+            Mock(side_effect=MlflowException("gone", error_code=RESOURCE_DOES_NOT_EXIST)),
+            True,
+            False,
+        ),
+    ],
+)
+def test_landmark_is_readable_while_its_row_exists_and_is_readable(get_row, readable, expected):
+    landmark = auth._SearchLandmark("", 0, "model", "1")
+    can_read = Mock(return_value=readable)
+
+    assert auth._landmark_is_readable(landmark, get_row, can_read) is expected
+    get_row.assert_called_once_with(landmark)
+
+
+def test_landmark_lookup_errors_other_than_missing_rows_are_raised():
+    get_row = Mock(side_effect=MlflowException("store is down"))
+    with pytest.raises(MlflowException, match="store is down"):
+        auth._landmark_is_readable(auth._SearchLandmark("", 0, "model", "1"), get_row, Mock())
+    get_row.assert_called_once()
 
 
 @pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
