@@ -16,6 +16,7 @@ from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from mlflow.server import auth, handlers
 from mlflow.server.auth.permissions import DENY, READ
 from mlflow.store.entities.paged_list import PagedList
+from mlflow.store.model_registry.file_store import FileStore
 from mlflow.utils import workspace_context
 from mlflow.utils.search_utils import SearchUtils
 
@@ -325,8 +326,9 @@ def retained_search_setup(large_scope_search_setup, collection, prefix, grant):
         ).to_header()
     }
 
-    def search_request(page_token=None):
+    def search_request(page_token=None, max_results=1):
         payload["page_token"] = page_token
+        payload["max_results"] = max_results
         options = {"json": payload} if http_method == "POST" else {"query_string": payload}
         return client.open(path, method=http_method, headers=headers, **options)
 
@@ -546,9 +548,9 @@ def paged_search_setup(
     search = Mock(wraps=getattr(backend, method))
     monkeypatch.setattr(backend, method, search)
 
-    def page(token=None):
-        response = search_request(token)
-        assert response.status_code == 200
+    def page(token=None, max_results=1):
+        response = search_request(token, max_results)
+        assert response.status_code == 200, response.json
         names = [row["name"] for row in response.json.get(result_key, [])]
         return names, response.json.get("next_page_token")
 
@@ -743,6 +745,112 @@ def test_retained_search_resumes_in_the_larger_page_a_skip_read(paged_search_set
     first = search.call_args_list[0].kwargs
     assert first["page_token"]
     assert first["max_results"] == skip_sizes[-1]
+
+
+class _OpaqueTokenRegistryStore:
+    """
+    A registry store of a type the auth app does not know, whose page tokens are only valid for
+    the page size of the search that issued them.
+    """
+
+    def __init__(self, store):
+        self._store = store
+        self.search_registered_models = Mock(
+            side_effect=self._paging(store.search_registered_models)
+        )
+        self.search_model_versions = Mock(side_effect=self._paging(store.search_model_versions))
+
+    def __getattr__(self, name):
+        return getattr(self._store, name)
+
+    @staticmethod
+    def _paging(search):
+        def strict_search(**kwargs):
+            token = kwargs.get("page_token")
+            if token:
+                size, _, token = token.partition(":")
+                if int(size) != kwargs["max_results"]:
+                    raise MlflowException.invalid_parameter_value(
+                        "max_results must not change between pages"
+                    )
+            page = search(**{**kwargs, "page_token": token or None})
+            next_token = auth._store_token_text(page.token)
+            return PagedList(list(page), next_token and f"{kwargs['max_results']}:{next_token}")
+
+        return strict_search
+
+
+@pytest.fixture
+def opaque_token_store(large_scope_search_setup, monkeypatch):
+    _, _, registry, _, _, _ = large_scope_search_setup
+    store = _OpaqueTokenRegistryStore(registry)
+    monkeypatch.setattr(handlers, "_get_model_registry_store", lambda: store)
+    monkeypatch.setattr(auth, "_get_model_registry_store", lambda: store)
+    return store
+
+
+def test_only_stores_that_page_by_offset_are_searched_in_other_page_sizes(
+    large_scope_search_setup, monkeypatch
+):
+    _, _, registry, _, _, _ = large_scope_search_setup
+    for store, expected in [
+        (registry, True),
+        (Mock(spec=FileStore), True),
+        (_OpaqueTokenRegistryStore(registry), False),
+    ]:
+        monkeypatch.setattr(auth, "_get_model_registry_store", lambda store=store: store)
+        assert auth._registry_store_pages_by_offset() is expected
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+@pytest.mark.parametrize("page_token_key", [True, False], indirect=True)
+def test_retained_search_keeps_one_page_size_for_opaque_backend_tokens(
+    paged_search_setup, opaque_token_store, page_token_key, collection
+):
+    _, _, page = paged_search_setup
+    search = (
+        opaque_token_store.search_registered_models
+        if collection == "registered-models"
+        else opaque_token_store.search_model_versions
+    )
+    walked = []
+    token = None
+    for _ in range(5):
+        names, token = page(token)
+        walked.append(names)
+        if not token:
+            break
+    assert walked == [["a-readable"], ["visible"], ["z-readable"]]
+
+    names, token = page(base64.b64encode(json.dumps({"offset": 10**9}).encode()).decode())
+    assert names == []
+    assert token is None
+    assert {call.kwargs["max_results"] for call in search.call_args_list} == {1}
+
+
+@pytest.mark.parametrize("collection", ["registered-models", "model-versions"])
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("grant", ["named", "wildcard-deny"])
+@pytest.mark.usefixtures("page_token_key")
+def test_retained_search_does_not_resume_an_opaque_backend_token_in_another_page_size(
+    paged_search_setup, opaque_token_store, collection
+):
+    _, _, page = paged_search_setup
+    search = (
+        opaque_token_store.search_registered_models
+        if collection == "registered-models"
+        else opaque_token_store.search_model_versions
+    )
+    _, token = page()
+    search.reset_mock()
+
+    names, _ = page(token, max_results=2)
+
+    assert names == ["visible", "z-readable"]
+    assert search.call_args_list[0].kwargs["page_token"] is None
+    assert {call.kwargs["max_results"] for call in search.call_args_list} == {2}
 
 
 @pytest.mark.parametrize(

@@ -520,6 +520,10 @@ from mlflow.server.workspace_helpers import (
 from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.entities import PagedList
 from mlflow.store.model_registry import SEARCH_REGISTERED_MODEL_MAX_RESULTS_THRESHOLD
+from mlflow.store.model_registry.file_store import FileStore as FileModelRegistryStore
+from mlflow.store.model_registry.sqlalchemy_store import (
+    SqlAlchemyStore as SqlAlchemyModelRegistryStore,
+)
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
 from mlflow.store.tracking.scorer_list_scope import (
     ScorerListScope,
@@ -4101,6 +4105,17 @@ def _registry_search_hides_rows(
     return False
 
 
+def _registry_store_pages_by_offset() -> bool:
+    """
+    Whether the registry store's page tokens are row offsets, which a search of any page size
+    can follow. Another store's tokens are opaque, and may only be valid for the page size of
+    the search that issued them.
+    """
+    return isinstance(
+        _get_model_registry_store(), (SqlAlchemyModelRegistryStore, FileModelRegistryStore)
+    )
+
+
 def _registry_search_continuation(
     message, versions: bool, store_scope: _ResourceReadScope | None = None
 ) -> _SearchContinuation | None:
@@ -4113,11 +4128,21 @@ def _registry_search_continuation(
     """
     if "_registry_search_continuation" not in g:
         username = authenticate_request().username
-        g._registry_search_continuation = (
+        continuation = (
             _decode_search_continuation(message.page_token, username)
             if _registry_search_hides_rows(username, versions, store_scope)
             else None
         )
+        if (
+            continuation
+            and continuation.landmark
+            and continuation.landmark.size != message.max_results
+            and not _registry_store_pages_by_offset()
+        ):
+            # The landmark's store token was issued for pages of the landmark's size, and this
+            # request asks for another. The offset resumes it in pages of one size throughout.
+            continuation = _SearchContinuation(continuation.offset)
+        g._registry_search_continuation = continuation
         # The page size the caller asked for, which the request may stop carrying below.
         g._registry_search_max_results = message.max_results
     return g._registry_search_continuation
@@ -7481,9 +7506,11 @@ def _keep_readable_page(
     different answer. ``get_row`` returns a landmark's row from the store, or raises
     ``RESOURCE_DOES_NOT_EXIST``.
 
-    Rows before the offset are only counted. They are read in pages of up to
-    ``_SEARCH_SKIP_PAGE_ROWS``, whatever the caller's page size, so that an offset costs a store
-    search per that many rows and not one per row.
+    Rows before the offset are only counted. Where the store's tokens are row offsets, they are
+    read in pages of up to ``_SEARCH_SKIP_PAGE_ROWS``, whatever the caller's page size, so that
+    an offset costs a store search per that many rows and not one per row. Any other store is
+    searched in the caller's page size throughout, since its tokens may not outlive a change of
+    page size.
     """
     if continuation is None:
         # The store returned only rows the caller may read, so its page and token are theirs.
@@ -7518,9 +7545,10 @@ def _keep_readable_page(
             )
         )
     else:
+        skip_in_large_pages = continuation.offset > 0 and _registry_store_pages_by_offset()
 
         def next_size(yielded: int) -> int:
-            if not continuation.offset:
+            if not skip_in_large_pages:
                 return max_results
             # Past the offset's page, what is left to read is the way to a landmark that moved.
             wanted = continuation.offset + max_results + 1 - yielded
