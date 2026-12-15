@@ -563,6 +563,52 @@ def test_search_evaluation_datasets_name_in_is_workspace_scoped(workspace_tracki
             assert results.token is None
 
 
+def test_search_evaluation_datasets_allowed_experiment_ids_is_workspace_scoped(
+    workspace_tracking_store,
+):
+    with WorkspaceContext("team-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-b")
+        workspace_tracking_store.create_dataset(name="other", experiment_ids=[exp_b])
+
+    with WorkspaceContext("team-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-a")
+        private_a = workspace_tracking_store.create_experiment("private-a")
+        workspace_tracking_store.create_dataset(name="shared", experiment_ids=[exp_a])
+        workspace_tracking_store.create_dataset(name="linked", experiment_ids=[exp_a, private_a])
+        # The store does not check that an experiment belongs to the active workspace.
+        foreign = workspace_tracking_store.create_dataset(
+            name="foreign-link", experiment_ids=[exp_a, exp_b]
+        )
+        assert workspace_tracking_store.get_dataset_experiment_ids(foreign.dataset_id) == [exp_a]
+
+        # Like get_dataset_experiment_ids, neither call sees the link to another workspace's
+        # experiment, so it is not reported and does not have to be allowed.
+        assert set(workspace_tracking_store.search_dataset_experiment_ids([exp_a])) == {
+            exp_a,
+            private_a,
+        }
+        search_args = {
+            "experiment_ids": [exp_a],
+            "max_results": 1,
+            "order_by": ["name ASC"],
+            "allowed_experiment_ids": [exp_a],
+        }
+        page1 = workspace_tracking_store.search_datasets(**search_args)
+        assert [dataset.name for dataset in page1] == ["foreign-link"]
+        page2 = workspace_tracking_store.search_datasets(**search_args, page_token=page1.token)
+        assert [dataset.name for dataset in page2] == ["shared"]
+        assert page2.token is None
+
+    with WorkspaceContext("team-b"):
+        assert workspace_tracking_store.search_dataset_experiment_ids([exp_b]) == [exp_b]
+        results = workspace_tracking_store.search_datasets(
+            experiment_ids=[exp_b], allowed_experiment_ids=[exp_b]
+        )
+        assert [dataset.name for dataset in results] == ["other"]
+        # Experiments of another workspace are not a search scope here.
+        assert workspace_tracking_store.search_dataset_experiment_ids([exp_a]) == []
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_search_evaluation_datasets_name_list_requires_in(
@@ -1819,6 +1865,52 @@ def test_search_traces_with_assessment_numeric_filters_is_workspace_scoped(
             workspace_tracking_store.search_traces(
                 locations=[exp_b], filter_string='feedback.score > "high"'
             )
+
+
+def test_search_traces_with_assessment_numeric_equality_filters_is_workspace_scoped(
+    workspace_tracking_store,
+):
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+
+    with WorkspaceContext("team-assessment-equality-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-assessment-equality-a")
+        _create_trace(workspace_tracking_store, "trace-a", exp_a)
+        workspace_tracking_store.create_assessment(
+            Feedback(trace_id="trace-a", name="rating", value=4.0, source=source)
+        )
+
+    with WorkspaceContext("team-assessment-equality-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-assessment-equality-b")
+        for trace_id, rating, count in [
+            ("trace-b1", 4, 42),
+            ("trace-b2", 4.0, 42.0),
+            ("trace-b3", "4", "42"),
+            ("trace-b4", 4.5, 42.5),
+        ]:
+            _create_trace(workspace_tracking_store, trace_id, exp_b)
+            workspace_tracking_store.create_assessment(
+                Feedback(trace_id=trace_id, name="rating", value=rating, source=source)
+            )
+            workspace_tracking_store.create_assessment(
+                Expectation(trace_id=trace_id, name="count", value=count, source=source)
+            )
+
+        def search(filter_string):
+            traces, _ = workspace_tracking_store.search_traces(
+                locations=[exp_b], filter_string=filter_string
+            )
+            return {trace.trace_id for trace in traces}
+
+        assert search("feedback.rating = '4'") == {"trace-b1", "trace-b2", "trace-b3"}
+        assert search("feedback.rating = '4.0'") == {"trace-b1", "trace-b2"}
+        assert search("feedback.rating != '4'") == {"trace-b4"}
+        assert search("expectation.count = '42'") == {"trace-b1", "trace-b2", "trace-b3"}
+        assert search("expectation.count != '42.0'") == {"trace-b3", "trace-b4"}
+
+        traces, _ = workspace_tracking_store.search_traces(
+            locations=[exp_a], filter_string="feedback.rating = '4'"
+        )
+        assert traces == []
 
 
 def test_search_traces_with_assessment_pattern_filters_is_workspace_scoped(

@@ -147,6 +147,8 @@ jobs:
                 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
               fi
           - name: Install Claude Code
+            env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
             run: |
               .claude/scripts/install-claude.sh
               claude --version

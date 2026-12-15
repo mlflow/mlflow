@@ -2243,6 +2243,61 @@ def test_search_traces_numeric_filters_exclude_nan_and_infinity(store: SqlAlchem
 @pytest.mark.parametrize(
     ("filter_string", "expected_trace_ids"),
     [
+        ("feedback.rating = '4'", {"trace_int", "trace_float", "trace_string"}),
+        ("feedback.rating = '4.0'", {"trace_int", "trace_float"}),
+        ("feedback.rating = '4.00'", {"trace_int", "trace_float"}),
+        ("feedback.rating = '4.5'", {"trace_fraction"}),
+        ("feedback.rating = 'true'", {"trace_bool"}),
+        # `True` is not the number 1
+        ("feedback.rating = '1'", set()),
+        (
+            "feedback.rating != '4'",
+            {"trace_fraction", "trace_bool", "trace_big", "trace_big_neighbor"},
+        ),
+        (
+            "feedback.rating != '4.0'",
+            {"trace_string", "trace_fraction", "trace_bool", "trace_big", "trace_big_neighbor"},
+        ),
+        # Both integers are the same double, so they are only told apart as text
+        ("feedback.rating = '9007199254740992'", {"trace_big"}),
+        ("feedback.rating = '9007199254740993'", {"trace_big_neighbor"}),
+        ("expectation.count = '42'", {"trace_int", "trace_float", "trace_string"}),
+        ("expectation.count = '42.0'", {"trace_int", "trace_float"}),
+        ("expectation.count != '42'", {"trace_fraction"}),
+    ],
+)
+def test_search_traces_assessment_equality_filters_compare_numbers_numerically(
+    store: SqlAlchemyStore, filter_string: str, expected_trace_ids: set[str]
+):
+    exp_id = store.create_experiment("test_assessment_numeric_equality")
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+    # An integer logged through a tracking server is stored as a float (`4` becomes `4.0`), see
+    # https://github.com/mlflow/mlflow/issues/28770
+    for trace_id, feedback_value, expectation_value in [
+        ("trace_int", 4, 42),
+        ("trace_float", 4.0, 42.0),
+        ("trace_string", "4", "42"),
+        ("trace_fraction", 4.5, 42.5),
+        ("trace_bool", True, None),
+        ("trace_big", 2**53, None),
+        ("trace_big_neighbor", 2**53 + 1, None),
+    ]:
+        _create_trace(store, trace_id, exp_id)
+        store.create_assessment(
+            Feedback(trace_id=trace_id, name="rating", value=feedback_value, source=source)
+        )
+        if expectation_value is not None:
+            store.create_assessment(
+                Expectation(trace_id=trace_id, name="count", value=expectation_value, source=source)
+            )
+
+    traces, _ = store.search_traces([exp_id], filter_string=filter_string)
+    assert {trace.request_id for trace in traces} == expected_trace_ids
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
         ("feedback.rating LIKE 'good'", {"trace_string"}),
         ("feedback.rating LIKE 'go%'", {"trace_string"}),
         ("feedback.rating LIKE '%good%'", {"trace_string"}),

@@ -319,7 +319,7 @@ def _create_virtualenv(
                             " Copying instead. Exception: %s",
                             e,
                         )
-                        _copy_model_to_writeable_destination(local_model_path, tmpdir)
+                        _copy_model_to_writable_destination(local_model_path, tmpdir)
 
                     tmp_req_file = f"requirements.{uuid.uuid4().hex}.txt"
                     Path(tmpdir).joinpath(tmp_req_file).write_text("\n".join(deps))
@@ -362,9 +362,9 @@ def _create_virtualenv(
         return activate_cmd
 
 
-def _copy_model_to_writeable_destination(model_src, dst):
+def _copy_model_to_writable_destination(model_src, dst):
     """
-    Copies the specified `model_src` directory, which may be read-only, to the writeable `dst`
+    Copies the specified `model_src` directory, which may be read-only, to the writable `dst`
     directory.
     """
     os.makedirs(dst, exist_ok=True)

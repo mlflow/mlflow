@@ -159,7 +159,9 @@ jobs:
       - uses: ./trusted/.github/actions/setup-python
       - uses: ./trusted/.github/actions/setup-node
       - parallel:
-          - run: |
+          - env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            run: |
               trusted/.claude/scripts/install-claude.sh
           - run: |
               trusted/.claude/scripts/install-agent-browser.sh
