@@ -252,3 +252,27 @@ def test_field_validation_error_verbose_mode(runner):
         assert "info.state" in result.output
         assert "info.request_time" in result.output
         assert "Tip: Use --verbose" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("command", "options", "source_type", "source_id"),
+    [
+        ("log-feedback", ["--source-type", "HUMAN"], "HUMAN", "default"),
+        ("log-feedback", ["--source-id", "alice"], "CODE", "alice"),
+        ("log-expectation", ["--source-type", "LLM_JUDGE"], "LLM_JUDGE", "default"),
+        ("log-expectation", ["--source-id", "alice"], "HUMAN", "alice"),
+    ],
+)
+def test_log_assessment_with_partial_source(runner, command, options, source_type, source_id):
+    target = f"mlflow.cli.traces._{command.replace('-', '_')}"
+    with mock.patch(target) as log_assessment:
+        result = runner.invoke(
+            commands,
+            [command, "--trace-id", "tr-1", "--name", "quality", "--value", "good", *options],
+        )
+
+    assert result.exit_code == 0
+    log_assessment.assert_called_once()
+    source = log_assessment.call_args.kwargs["source"]
+    assert source.source_type == source_type
+    assert source.source_id == source_id

@@ -508,6 +508,17 @@ def delete_trace_tag(trace_id: str, key: str) -> None:
     click.echo(f"Deleted tag '{key}' from trace {trace_id}.")
 
 
+def _build_source(
+    source_type: str | None, source_id: str | None, default_source_type: str
+) -> AssessmentSource | None:
+    if source_type is None and source_id is None:
+        return None
+    return AssessmentSource(
+        source_type=source_type or default_source_type,
+        source_id=source_id or "default",
+    )
+
+
 @commands.command("log-feedback")
 @mlflow_mcp(tool_name="log_trace_feedback")
 @TRACE_ID
@@ -584,15 +595,7 @@ def log_feedback(
     # Parse metadata
     metadata_dict = json.loads(metadata) if metadata else None
 
-    # Create source if provided
-    source = None
-    if source_type and source_id:
-        # Map CLI choices to AssessmentSourceType constants
-        source_type_value = getattr(AssessmentSourceType, source_type)
-        source = AssessmentSource(
-            source_type=source_type_value,
-            source_id=source_id,
-        )
+    source = _build_source(source_type, source_id, AssessmentSourceType.CODE)
 
     assessment = _log_feedback(
         trace_id=trace_id,
@@ -675,15 +678,7 @@ def log_expectation(
     # Parse metadata
     metadata_dict = json.loads(metadata) if metadata else None
 
-    # Create source if provided
-    source = None
-    if source_type and source_id:
-        # Map CLI choices to AssessmentSourceType constants
-        source_type_value = getattr(AssessmentSourceType, source_type)
-        source = AssessmentSource(
-            source_type=source_type_value,
-            source_id=source_id,
-        )
+    source = _build_source(source_type, source_id, AssessmentSourceType.HUMAN)
 
     assessment = _log_expectation(
         trace_id=trace_id,
