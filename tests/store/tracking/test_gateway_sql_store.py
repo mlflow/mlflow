@@ -1,5 +1,4 @@
 import json
-import time
 import uuid
 from pathlib import Path
 from unittest import mock
@@ -1718,29 +1717,82 @@ def _create_cached_endpoint(store: SqlAlchemyStore, name: str):
 
 
 @pytest.mark.parametrize("setting", ["exclude_content", "usage_tracking"])
-def test_endpoint_config_reflects_tracing_changes_after_cache_expiry(
+def test_endpoint_config_reflects_tracing_changes_from_another_store(
     store: SqlAlchemyStore, tmp_path: Path, setting: str
 ):
     gateway_store = type(store)(store.db_uri, (tmp_path / "gateway-artifacts").as_uri())
     endpoint = _create_cached_endpoint(store, "cross-worker-endpoint")
-    cached_at = time.time()
-    with mock.patch("mlflow.store.tracking._secret_cache.time.time", return_value=cached_at):
-        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
-        assert (config.usage_tracking, config.exclude_content) == (True, False)
+    config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+    assert (config.usage_tracking, config.exclude_content) == (True, False)
 
-        store.update_gateway_endpoint(
-            endpoint_id=endpoint.endpoint_id, **{setting: setting == "exclude_content"}
-        )
-        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
-        assert (config.usage_tracking, config.exclude_content) == (True, False)
+    store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id, **{setting: setting == "exclude_content"}
+    )
+    config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+    expected_settings = (True, True) if setting == "exclude_content" else (False, False)
+    assert (config.usage_tracking, config.exclude_content) == expected_settings
 
-    with mock.patch(
-        "mlflow.store.tracking._secret_cache.time.time",
-        return_value=cached_at + gateway_store.secret_cache._ttl + 1,
-    ):
-        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
-        expected_settings = (True, True) if setting == "exclude_content" else (False, False)
-        assert (config.usage_tracking, config.exclude_content) == expected_settings
+
+def test_endpoint_config_reflects_changes_from_another_store(
+    store: SqlAlchemyStore, tmp_path: Path
+):
+    # Each server worker has its own store and cache; a mutation handled by one worker
+    # must be visible to the others on their next call.
+    other_store = type(store)(store.db_uri, (tmp_path / "other-artifacts").as_uri())
+    secret = store.create_gateway_secret(
+        secret_name="cross-store-key", secret_value={"api_key": "sk-old"}, provider="openai"
+    )
+    model_def = store.create_gateway_model_definition(
+        name="cross-store-model",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="model-a",
+    )
+    fallback_def = store.create_gateway_model_definition(
+        name="cross-store-fallback",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="model-fallback",
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="cross-store-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+            GatewayEndpointModelConfig(
+                model_definition_id=fallback_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.FALLBACK,
+                weight=1.0,
+                fallback_order=0,
+            ),
+        ],
+    )
+
+    def resolve():
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=other_store)
+        return [(m.model_name, m.secret_value["api_key"]) for m in config.models]
+
+    assert resolve() == [("model-a", "sk-old"), ("model-fallback", "sk-old")]
+
+    store.update_gateway_model_definition(model_def.model_definition_id, model_name="model-b")
+    assert resolve() == [("model-b", "sk-old"), ("model-fallback", "sk-old")]
+
+    store.update_gateway_secret(secret.secret_id, secret_value={"api_key": "sk-new"})
+    assert resolve() == [("model-b", "sk-new"), ("model-fallback", "sk-new")]
+
+    store.detach_model_from_endpoint(
+        endpoint.endpoint_id,
+        fallback_def.model_definition_id,
+        GatewayModelLinkageType.FALLBACK,
+    )
+    assert resolve() == [("model-b", "sk-new")]
+
+    store.delete_gateway_endpoint(endpoint.endpoint_id)
+    with pytest.raises(MlflowException, match="GatewayEndpoint not found"):
+        resolve()
 
 
 def test_get_gateway_endpoint_config_with_auth_config(store: SqlAlchemyStore):
@@ -2047,7 +2099,7 @@ def test_gateway_endpoint_config_roundtrip_no_fallback():
     assert restored == original
 
 
-def test_endpoint_config_cache_hit_skips_db(store: SqlAlchemyStore):
+def test_endpoint_config_cache_hit_skips_decryption(store: SqlAlchemyStore):
     secret = store.create_gateway_secret(
         secret_name="cache-hit-key", secret_value={"api_key": "sk-cache"}
     )
@@ -2069,19 +2121,15 @@ def test_endpoint_config_cache_hit_skips_db(store: SqlAlchemyStore):
     )
 
     # First call populates the cache
-    with mock.patch.object(
-        store, "ManagedSessionMaker", wraps=store.ManagedSessionMaker
-    ) as mock_session:
-        config1 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
-        mock_session.assert_called_once_with()
+    config1 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
     assert config1.endpoint_name == endpoint.name
 
     with (
-        mock.patch.object(store, "ManagedSessionMaker") as mock_session,
+        mock.patch("mlflow.store.tracking.gateway.config_resolver.KEKManager") as mock_kek,
         mock.patch("mlflow.store.tracking.gateway.config_resolver._decrypt_secret") as mock_decrypt,
     ):
         config2 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
-        mock_session.assert_not_called()
+        mock_kek.assert_not_called()
         mock_decrypt.assert_not_called()
 
     assert config2.endpoint_name == config1.endpoint_name

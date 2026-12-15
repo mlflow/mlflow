@@ -6,6 +6,7 @@ for resources. These functions are privileged operations that should only be
 called server-side and never exposed to clients via MlflowClient.
 """
 
+import hashlib
 import json
 import logging
 from typing import Any
@@ -24,7 +25,6 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, Gatewa
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.utils.crypto import KEKManager, _decrypt_secret
-from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
 
@@ -164,6 +164,34 @@ def _tracing_settings(
     }
 
 
+def _get_decrypted_secret(
+    store: SqlAlchemyStore, sql_secret: SqlGatewaySecret
+) -> str | dict[str, Any]:
+    """
+    Decrypt a secret row, caching the plaintext to skip the costly KEK derivation.
+
+    The cache key includes a digest of the ciphertext, so a rotated secret is never served
+    from a cache entry made before the rotation, whichever server worker made the entry.
+    """
+    ciphertext_digest = hashlib.sha256(sql_secret.wrapped_dek + sql_secret.encrypted_value)
+    cache_key = (
+        f"secret_value:{sql_secret.secret_id}:{sql_secret.secret_name}:"
+        f"{len(sql_secret.wrapped_dek)}:{ciphertext_digest.hexdigest()}"
+    )
+    if (cached := store.secret_cache.get(cache_key)) is not None:
+        return cached
+
+    decrypted_value = _decrypt_secret(
+        encrypted_value=sql_secret.encrypted_value,
+        wrapped_dek=sql_secret.wrapped_dek,
+        kek_manager=KEKManager(),
+        secret_id=sql_secret.secret_id,
+        secret_name=sql_secret.secret_name,
+    )
+    store.secret_cache.set(cache_key, decrypted_value)
+    return decrypted_value
+
+
 def get_endpoint_config(
     endpoint_name: str,
     store: AbstractStore | None = None,
@@ -200,11 +228,8 @@ def get_endpoint_config(
             f"Current store type: {type(store).__name__}"
         )
 
-    workspace = get_request_workspace() or ""
-    cache_key = f"endpoint_config:{workspace}:{endpoint_name}"
-    if cached := store.secret_cache.get(cache_key):
-        return GatewayEndpointConfig.from_dict(cached)
-
+    # The configuration rows are read on every call rather than cached, because the cache is
+    # local to each server worker and is only cleared in the worker that handles a mutation.
     with store.ManagedSessionMaker() as session:
         sql_endpoint = store._get_entity_or_raise(
             session,
@@ -213,7 +238,6 @@ def get_endpoint_config(
             "GatewayEndpoint",
         )
 
-        kek_manager = KEKManager()
         model_configs = []
         has_keyless_primary = False
 
@@ -247,13 +271,7 @@ def get_endpoint_config(
                 "GatewaySecret",
             )
 
-            decrypted_value = _decrypt_secret(
-                encrypted_value=sql_secret.encrypted_value,
-                wrapped_dek=sql_secret.wrapped_dek,
-                kek_manager=kek_manager,
-                secret_id=sql_secret.secret_id,
-                secret_name=sql_secret.secret_name,
-            )
+            decrypted_value = _get_decrypted_secret(store, sql_secret)
 
             model_configs.append(
                 GatewayModelConfig(
@@ -285,7 +303,7 @@ def get_endpoint_config(
 
         endpoint_entity = sql_endpoint.to_mlflow_entity()
 
-        result = GatewayEndpointConfig(
+        return GatewayEndpointConfig(
             endpoint_id=sql_endpoint.endpoint_id,
             models=model_configs,
             routing_strategy=endpoint_entity.routing_strategy,
@@ -297,6 +315,3 @@ def get_endpoint_config(
                 experiment_id=sql_endpoint.experiment_id,
             ),
         )
-
-    store.secret_cache.set(cache_key, result.to_dict())
-    return result
