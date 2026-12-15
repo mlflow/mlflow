@@ -18,6 +18,8 @@ on:
       - "mlflow/server/js/**"
       - ".github/workflows/js.yml"
       - ".claude/**"
+      - "bin/**"
+      - ".pre-commit-config.yaml"
   push:
     branches:
       - master
