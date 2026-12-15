@@ -4184,6 +4184,7 @@ langchain = [
 mcp = [
     { name = "click" },
     { name = "fastmcp" },
+    { name = "httpx" },
 ]
 sqlserver = [
     { name = "mlflow-dbstore" },
@@ -4343,7 +4344,7 @@ requires-dist = [
     { name = "fastapi", specifier = "<1" },
     { name = "fastapi", marker = "extra == 'gateway'", specifier = "<1" },
     { name = "fastapi", marker = "extra == 'genai'", specifier = "<1" },
-    { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=2.11.3,<4" },
+    { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=2.11.3,<5" },
     { name = "flask", specifier = "<4" },
     { name = "flask-cors", specifier = "<7" },
     { name = "flask-wtf", marker = "extra == 'auth'", specifier = "<2" },
@@ -4352,6 +4353,7 @@ requires-dist = [
     { name = "google-cloud-storage", marker = "extra == 'extras'", specifier = ">=1.30.0" },
     { name = "graphene", specifier = "<4" },
     { name = "gunicorn", marker = "sys_platform != 'win32'", specifier = "<28" },
+    { name = "httpx", marker = "extra == 'mcp'", specifier = ">=0.28.1,<1" },
     { name = "huey", specifier = ">=2.5.4,<4" },
     { name = "kubernetes", marker = "extra == 'extras'" },
     { name = "kubernetes", marker = "extra == 'kubernetes'" },

@@ -569,14 +569,23 @@ def test_resolve_tools_for_create_skips_discovery_when_env_disabled(monkeypatch)
     mock_discover.assert_not_called()
 
 
-@pytest.fixture
-def live_fastmcp_server_url():
+@pytest.fixture(
+    params=[
+        pytest.param(
+            (MCPRemoteTransportType.STREAMABLE_HTTP, "streamable-http", "/mcp"),
+            id="streamable-http",
+        ),
+        pytest.param((MCPRemoteTransportType.SSE, "sse", "/sse"), id="sse"),
+    ]
+)
+def live_fastmcp_server_url(request):
     # Optional e2e scrape (real fastmcp Client + transport + Tool shape); skips
     # when mlflow[mcp] / fastmcp is not installed.
     pytest.importorskip("fastmcp")
     import uvicorn
     from fastmcp import FastMCP
 
+    transport_type, server_transport, path = request.param
     mcp = FastMCP(name="mlflow-discovery-it")
 
     @mcp.tool
@@ -584,12 +593,19 @@ def live_fastmcp_server_url():
         """Echo a message (integration fixture)."""
         return message
 
+    try:
+        app = mcp.http_app(path=path, transport=server_transport)
+    except TypeError:
+        if server_transport != "streamable-http":
+            raise
+        app = mcp.http_app(path=path)
+
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         server = uvicorn.Server(
             uvicorn.Config(
-                mcp.http_app(path="/mcp"),
+                app,
                 host="127.0.0.1",
                 port=port,
                 lifespan="on",
@@ -610,7 +626,7 @@ def live_fastmcp_server_url():
                 if not thread.is_alive() or time.monotonic() >= deadline:
                     pytest.fail("FastMCP test server did not become ready")
                 time.sleep(0.1)
-            yield f"http://127.0.0.1:{port}/mcp"
+            yield transport_type, f"http://127.0.0.1:{port}{path}"
         finally:
             server.should_exit = True
             thread.join(timeout=10)
@@ -622,8 +638,10 @@ def live_fastmcp_server_url():
 def test_discover_mcp_tools_against_live_fastmcp_server(
     live_fastmcp_server_url, fail_first, running_loop
 ):
+    transport_type, url = live_fastmcp_server_url
     endpoint = _endpoint("live", "1.0.0", creation_timestamp=2)
-    endpoint.url = live_fastmcp_server_url
+    endpoint.url = url
+    endpoint.transport_type = transport_type
     endpoints = [endpoint]
     with socket.socket() as unavailable:
         unavailable.bind(("127.0.0.1", 0))
