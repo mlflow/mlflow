@@ -581,6 +581,7 @@ class RetrievalSufficiency(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "retrieval_sufficiency".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -719,6 +720,7 @@ class RetrievalGroundedness(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "retrieval_groundedness".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -831,6 +833,8 @@ class ToolCallEfficiency(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "tool_call_efficiency".
         model: {{ model }}
+        inference_params: {{ inference_params }}
+            These parameters also apply when the model extracts tool definitions from the trace.
 
     Example (direct usage):
 
@@ -883,7 +887,9 @@ class ToolCallEfficiency(BuiltInScorer):
 
     def __call__(self, *, trace: Trace) -> Feedback:
         request = extract_request_from_trace(trace)
-        available_tools = extract_available_tools_from_trace(trace, model=self.model)
+        available_tools = extract_available_tools_from_trace(
+            trace, model=self.model, inference_params=self.inference_params
+        )
         tools_called = extract_tools_called_from_trace(trace)
 
         return judges.is_tool_call_efficient(
@@ -925,6 +931,9 @@ class ToolCallCorrectness(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "tool_call_correctness".
         model: {{ model }}
+        inference_params: {{ inference_params }}
+            These parameters also apply when the model extracts tool definitions from the trace.
+            Exact matching does not call the model.
         should_exact_match: If True, use exact matching for tool names and arguments.
             If False (default), use LLM-based fuzzy matching for semantic comparison.
         should_consider_ordering: If True, consider the order of tool calls when comparing.
@@ -1138,7 +1147,9 @@ class ToolCallCorrectness(BuiltInScorer):
             return judges.is_tool_call_correct(
                 request=request,
                 tools_called=actual_calls,
-                available_tools=extract_available_tools_from_trace(trace, model=self.model),
+                available_tools=extract_available_tools_from_trace(
+                    trace, model=self.model, inference_params=self.inference_params
+                ),
                 check_order=self.should_consider_ordering,
                 name=self.name,
                 model=self.model,
@@ -1170,7 +1181,9 @@ class ToolCallCorrectness(BuiltInScorer):
         return judges.is_tool_call_correct(
             request=request,
             tools_called=actual_calls,
-            available_tools=extract_available_tools_from_trace(trace, model=self.model),
+            available_tools=extract_available_tools_from_trace(
+                trace, model=self.model, inference_params=self.inference_params
+            ),
             expected_tool_calls=expected_calls,
             include_arguments=include_arguments,
             check_order=self.should_consider_ordering,
@@ -1194,6 +1207,7 @@ class Guidelines(BuiltInScorer):
         name: The name of the scorer. Defaults to "guidelines".
         guidelines: A single guideline text or a list of guidelines.
         model: {{ model }}
+        inference_params: {{ inference_params }}
         model_api: Model API to use. Set to ``"decisions"`` for a Databricks System One
             model service. Direct ``typesafe:/`` models select Decisions automatically.
 
@@ -1357,6 +1371,7 @@ class ExpectationsGuidelines(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "expectations_guidelines".
         model: {{ model }}
+        inference_params: {{ inference_params }}
         model_api: Model API to use. Set to ``"decisions"`` for a Databricks System One
             model service. Direct ``typesafe:/`` models select Decisions automatically.
 
@@ -1524,6 +1539,7 @@ class RelevanceToQuery(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "relevance_to_query".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -1646,6 +1662,7 @@ class Safety(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "safety".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -1763,6 +1780,7 @@ class Correctness(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "correctness".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -1949,6 +1967,7 @@ class Fluency(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "fluency".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -3067,6 +3086,7 @@ class Completeness(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "completeness".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -3170,6 +3190,7 @@ class Summarization(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "summarization".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 

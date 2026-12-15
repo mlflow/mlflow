@@ -37,6 +37,9 @@ variable and the tracking URI setup:
 * Databricks tracking URI: `databricks`
 * Otherwise: `openai:/gpt-4.1-mini`.
 """,
+    "inference_params": """Optional dictionary of parameters such as ``temperature`` and
+``max_tokens`` to pass to the judge model. The Databricks managed judge ignores these
+parameters. System One decision models reject them.""",
 }
 
 

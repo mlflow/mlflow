@@ -2178,26 +2178,38 @@ def test_tool_call_correctness_fuzzy_match_with_expectations(tool_call_trace_one
         mock_invoke.assert_called_once()
 
 
-@pytest.mark.parametrize("scorer_class", [ToolCallEfficiency, ToolCallCorrectness])
-@pytest.mark.parametrize("inference_params", [None, {"temperature": 0.0}])
-def test_tool_call_scorers_extract_available_tools_with_scorer_model(
-    scorer_class, inference_params, tool_call_trace_one_tool
+@pytest.mark.parametrize(
+    ("scorer_class", "kwargs"),
+    [
+        (ToolCallEfficiency, {}),
+        (ToolCallCorrectness, {}),
+        (ToolCallCorrectness, {"expectations": {"expected_tool_calls": [{"name": "search"}]}}),
+    ],
+)
+@pytest.mark.parametrize("inference_params", [None, {"temperature": 0.0, "max_tokens": 500}])
+def test_tool_call_scorers_use_scorer_settings_for_extraction_and_judging(
+    scorer_class, kwargs, inference_params, tool_call_trace_one_tool
 ):
     model = "anthropic:/claude-sonnet-4-5"
     feedback = Feedback(name="tool_call", value=CategoricalRating.YES, rationale="ok")
     with (
         patch(
-            "mlflow.genai.scorers.builtin_scorers.extract_available_tools_from_trace",
-            return_value=[],
+            "mlflow.genai.utils.trace_utils.get_chat_completions_with_structured_output",
+            return_value=Mock(tools=[]),
         ) as mock_extract,
         patch(
             "mlflow.genai.judges.builtin.invoke_judge_model", return_value=feedback
         ) as mock_invoke,
     ):
-        scorer_class(model=model, inference_params=inference_params)(trace=tool_call_trace_one_tool)
+        scorer = scorer_class(model=model, inference_params=inference_params)
+        scorer(trace=tool_call_trace_one_tool, **kwargs)
 
-    mock_extract.assert_called_once_with(tool_call_trace_one_tool, model=model)
+    mock_extract.assert_called_once()
+    assert mock_extract.call_args.kwargs["trace"] == tool_call_trace_one_tool
+    assert mock_extract.call_args.kwargs["model_uri"] == model
+    assert mock_extract.call_args.kwargs.get("inference_params") == inference_params
     mock_invoke.assert_called_once()
+    assert mock_invoke.call_args.args[0] == model
     assert mock_invoke.call_args.kwargs["inference_params"] == inference_params
 
 
