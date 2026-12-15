@@ -60,13 +60,21 @@ cache-mode: none
 
 jobs:
   fastmcp:
-    name: FastMCP 4.x tracing
+    name: FastMCP ${{ matrix.major }}.x tracing
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
       contents: read
     env:
       PIP_CONSTRAINT: ${{ github.workspace }}/requirements/constraints.txt
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - major: 3
+            requirement: "fastmcp>=3.4.8,<4"
+          - major: 4
+            requirement: "fastmcp>=4,<5"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,15 +82,21 @@ jobs:
       - uses: ./.github/actions/setup-python
         with:
           python-version: "3.12"
-      - name: Install the latest stable FastMCP 4.x release
+      - name: Install the latest stable FastMCP ${{ matrix.major }}.x release
+        env:
+          FASTMCP_REQUIREMENT: ${{ matrix.requirement }}
         run: |
           uv venv --seed --python 3.12
           uv pip install --resolution highest --group pytest \
-            -e . opentelemetry-exporter-otlp-proto-common 'fastmcp>=4,<5'
-      - name: Verify HTTP trace linking
+            -e . opentelemetry-exporter-otlp-proto-common "$FASTMCP_REQUIREMENT"
+      - name: Verify HTTP trace propagation
         run: |
           .venv/bin/python -m pytest \
-            tests/mcp/test_tracing.py::test_fastmcp_client_propagates_trace_to_server_span \
+            tests/mcp/test_tracing.py::test_fastmcp_client_propagates_trace_to_server_span
+      - name: Verify trace linking on cache hits
+        if: matrix.major == 4
+        run: |
+          .venv/bin/python -m pytest \
             tests/mcp/test_tracing.py::test_cached_http_tool_call_keeps_registry_identity
 
   langchain:
