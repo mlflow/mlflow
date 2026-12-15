@@ -684,15 +684,29 @@ class FeedbackValue(_MlflowObject):
     error: AssessmentError | None = None
 
     def to_proto(self):
-        return ProtoFeedback(
+        proto = ProtoFeedback(
             value=ParseDict(self.value, Value(), ignore_unknown_fields=True),
             error=self.error.to_proto() if self.error else None,
         )
+        # A protobuf `Value` holds every number as a double, which turns an int into a float and
+        # rounds it beyond 2**53, so a value with an int in it is also sent as a JSON string.
+        # `value` is still set, for a reader that does not know `serialized_value`.
+        if _contains_int(self.value):
+            proto.serialized_value.serialization_format = _JSON_SERIALIZATION_FORMAT
+            proto.serialized_value.value = json.dumps(self.value)
+        return proto
 
     @classmethod
     def from_proto(cls, proto) -> "FeedbackValue":
+        value = MessageToDict(proto.value)
+        if proto.HasField("serialized_value"):
+            value = _prefer_serialized_value(
+                value,
+                proto.serialized_value.serialization_format,
+                proto.serialized_value.value,
+            )
         return FeedbackValue(
-            value=MessageToDict(proto.value),
+            value=value,
             error=AssessmentError.from_proto(proto.error) if proto.HasField("error") else None,
         )
 
@@ -701,7 +715,43 @@ class FeedbackValue(_MlflowObject):
 
     @classmethod
     def from_dictionary(cls, d):
+        value = d["value"]
+        if serialized := d.get("serialized_value"):
+            value = _prefer_serialized_value(
+                value, serialized.get("serialization_format"), serialized.get("value")
+            )
         return cls(
-            value=d["value"],
+            value=value,
             error=AssessmentError.from_dictionary(err) if (err := d.get("error")) else None,
         )
+
+
+def _contains_int(value: Any) -> bool:
+    match value:
+        # `bool` is a subclass of `int`, but a protobuf `Value` holds it exactly
+        case bool():
+            return False
+        case int():
+            return True
+        case dict():
+            return any(_contains_int(v) for v in value.values())
+        case list():
+            return any(_contains_int(v) for v in value)
+        case _:
+            return False
+
+
+def _prefer_serialized_value(value: Any, serialization_format: str | None, serialized: Any) -> Any:
+    """
+    Return the value that ``serialized`` holds, or ``value`` if ``serialized`` does not describe the
+    same value. They differ when a client changes ``value`` and sends back the ``serialized_value``
+    it had read.
+    """
+    if serialization_format != _JSON_SERIALIZATION_FORMAT:
+        return value
+    try:
+        exact = json.loads(serialized)
+        same = MessageToDict(ParseDict(exact, Value())) == MessageToDict(ParseDict(value, Value()))
+    except Exception:
+        return value
+    return exact if same else value

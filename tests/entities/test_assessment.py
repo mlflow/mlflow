@@ -3,6 +3,8 @@ import time
 from unittest.mock import patch
 
 import pytest
+from google.protobuf.json_format import MessageToDict, ParseDict
+from google.protobuf.struct_pb2 import Value
 
 from mlflow.entities.assessment import (
     Assessment,
@@ -378,6 +380,73 @@ def test_feedback_value_proto_dict_conversion(value, error):
     result = FeedbackValue.from_dictionary(feedback_dict)
     assert result.value == feedback.value
     assert result.error == feedback.error
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        4,
+        0,
+        -7,
+        2**53 + 1,
+        {"rating": 4, "ids": [1, 2]},
+        [1, 2.5, "a", True, {"n": 3}],
+    ],
+)
+def test_feedback_int_keeps_its_value_and_type(value):
+    feedback = FeedbackValue(value)
+    proto = feedback.to_proto()
+    # A protobuf `Value` holds every number as a double, so the exact value is also sent as JSON
+    # text. `value` is still set, for a reader that does not know `serialized_value`.
+    assert proto.HasField("value")
+    assert proto.serialized_value.serialization_format == "JSON_FORMAT"
+    assert json.loads(proto.serialized_value.value) == value
+
+    for result in (
+        FeedbackValue.from_proto(proto),
+        FeedbackValue.from_dictionary(feedback.to_dictionary()),
+    ):
+        # `json.dumps` tells `4` from `4.0`, at any depth
+        assert json.dumps(result.value, sort_keys=True) == json.dumps(value, sort_keys=True)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, False, 4.5, 4.0, "4", ["a", "b"], {"score": 0.5, "pass": True}, None],
+)
+def test_feedback_without_an_int_is_not_serialized(value):
+    feedback = FeedbackValue(value)
+    proto = feedback.to_proto()
+    assert not proto.HasField("serialized_value")
+    assert "serialized_value" not in feedback.to_dictionary()
+
+    for result in (
+        FeedbackValue.from_proto(proto),
+        FeedbackValue.from_dictionary(feedback.to_dictionary()),
+    ):
+        assert json.dumps(result.value, sort_keys=True) == json.dumps(value, sort_keys=True)
+
+
+@pytest.mark.parametrize(
+    ("serialization_format", "serialized"),
+    [
+        # A client changed `value` and sent back the `serialized_value` it had read
+        ("JSON_FORMAT", "4"),
+        ("JSON_FORMAT", '{"rating": 5}'),
+        ("JSON_FORMAT", "not json"),
+        ("OTHER_FORMAT", "5"),
+    ],
+)
+def test_feedback_ignores_serialized_value_that_does_not_match_value(
+    serialization_format, serialized
+):
+    proto = ProtoFeedback(value=ParseDict(5, Value()))
+    proto.serialized_value.serialization_format = serialization_format
+    proto.serialized_value.value = serialized
+
+    assert json.dumps(FeedbackValue.from_proto(proto).value) == "5.0"
+    feedback_dict = MessageToDict(proto, preserving_proto_field_name=True)
+    assert json.dumps(FeedbackValue.from_dictionary(feedback_dict).value) == "5.0"
 
 
 @pytest.mark.parametrize("stack_trace_length", [500, 2000])
