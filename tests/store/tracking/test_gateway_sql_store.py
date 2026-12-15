@@ -1774,7 +1774,7 @@ def test_endpoint_config_reflects_changes_from_another_store(
 
     def resolve():
         config = get_endpoint_config(endpoint_name=endpoint.name, store=other_store)
-        return [(m.model_name, m.secret_value["api_key"]) for m in config.models]
+        return sorted((m.model_name, m.secret_value["api_key"]) for m in config.models)
 
     assert resolve() == [("model-a", "sk-old"), ("model-fallback", "sk-old")]
 
