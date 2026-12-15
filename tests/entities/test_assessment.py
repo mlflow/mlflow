@@ -454,6 +454,35 @@ def test_feedback_ignores_serialized_value_that_does_not_match_value(
     assert json.dumps(FeedbackValue.from_dictionary(feedback_dict).value) == expected
 
 
+@pytest.mark.parametrize("value", [4, 2**53 + 1, {"rating": 4, "ids": [1, 2]}, 4.5, "x", True])
+def test_feedback_reads_serialized_value_without_value(value):
+    proto = ProtoFeedback()
+    proto.serialized_value.serialization_format = "JSON_FORMAT"
+    proto.serialized_value.value = json.dumps(value)
+
+    for result in (
+        FeedbackValue.from_proto(proto),
+        FeedbackValue.from_dictionary(MessageToDict(proto, preserving_proto_field_name=True)),
+    ):
+        assert json.dumps(result.value, sort_keys=True) == json.dumps(value, sort_keys=True)
+
+
+@pytest.mark.parametrize(
+    ("serialization_format", "serialized"),
+    [("JSON_FORMAT", "not json"), ("OTHER_FORMAT", "4")],
+)
+def test_feedback_without_value_ignores_unreadable_serialized_value(
+    serialization_format, serialized
+):
+    proto = ProtoFeedback()
+    proto.serialized_value.serialization_format = serialization_format
+    proto.serialized_value.value = serialized
+
+    assert FeedbackValue.from_proto(proto).value is None
+    feedback_dict = MessageToDict(proto, preserving_proto_field_name=True)
+    assert FeedbackValue.from_dictionary(feedback_dict).value is None
+
+
 @pytest.mark.parametrize("stack_trace_length", [500, 2000])
 def test_feedback_from_exception(stack_trace_length):
     err = None

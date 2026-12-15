@@ -702,6 +702,7 @@ class FeedbackValue(_MlflowObject):
         if proto.HasField("serialized_value"):
             value = _prefer_serialized_value(
                 value,
+                proto.HasField("value"),
                 proto.serialized_value.serialization_format,
                 proto.serialized_value.value,
             )
@@ -715,10 +716,13 @@ class FeedbackValue(_MlflowObject):
 
     @classmethod
     def from_dictionary(cls, d):
-        value = d["value"]
-        if serialized := d.get("serialized_value"):
+        has_value = "value" in d
+        serialized = d.get("serialized_value")
+        # Without `serialized_value`, a missing `value` is an error
+        value = d["value"] if has_value or not serialized else None
+        if serialized:
             value = _prefer_serialized_value(
-                value, serialized.get("serialization_format"), serialized.get("value")
+                value, has_value, serialized.get("serialization_format"), serialized.get("value")
             )
         return cls(
             value=value,
@@ -741,18 +745,20 @@ def _contains_int(value: Any) -> bool:
             return False
 
 
-def _prefer_serialized_value(value: Any, serialization_format: str | None, serialized: Any) -> Any:
+def _prefer_serialized_value(
+    value: Any, has_value: bool, serialization_format: str | None, serialized: Any
+) -> Any:
     """
-    Return the value that ``serialized`` holds, or ``value`` if ``serialized`` does not describe the
-    same value. They differ when a client changes ``value`` and sends back the ``serialized_value``
-    it had read.
+    Return the value that ``serialized`` holds. If ``value`` is set and ``serialized`` does not
+    describe the same value, return ``value``. They differ when a client changes ``value`` and
+    sends back the ``serialized_value`` it had read.
     """
     if serialization_format != _JSON_SERIALIZATION_FORMAT:
         return value
     try:
         exact = json.loads(serialized)
         # Compared as protobuf values, because in Python `1 == True`
-        same = ParseDict(exact, Value()) == ParseDict(value, Value())
+        same = not has_value or ParseDict(exact, Value()) == ParseDict(value, Value())
     except Exception:
         return value
     return exact if same else value

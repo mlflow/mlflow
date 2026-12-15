@@ -8219,9 +8219,10 @@ Feedback provided on the model / agent output(s) contained in the trace
 | error            | :ref:`mlflowassessmentsassessmenterror`            | An error encountered while generating the feedback. Required if value is set to null.                                        |
 +------------------+----------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------+
 | serialized_value | :ref:`mlflowassessmentsexpectationserializedvalue` | The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every number as a |
-|                  |                                                    | double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that sets this field must also  |
-|                  |                                                    | set ``value``, so that a reader that does not know this field still gets the value. A reader should prefer this field, and   |
-|                  |                                                    | ignore it when it does not describe the same value as ``value``.                                                             |
+|                  |                                                    | double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that sets this field should     |
+|                  |                                                    | also set ``value``, because a server or reader that does not know this field only gets ``value``. A reader should prefer     |
+|                  |                                                    | this field. When ``value`` is also set, a reader should ignore this field if it does not describe the same value as          |
+|                  |                                                    | ``value``.                                                                                                                   |
 +------------------+----------------------------------------------------+------------------------------------------------------------------------------------------------------------------------------+
 
 .. _mlflowFileInfo:

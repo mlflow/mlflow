@@ -3772,6 +3772,26 @@ def test_int_feedback_keeps_its_value_through_tracking_server(mlflow_client):
     assert response.status_code == 200
     assert json.dumps(read_values()["rating"]) == "3.0"
 
+    # `serialized_value` alone is enough for a server that knows it
+    response = requests.post(
+        f"{mlflow_client.tracking_uri}/api/3.0/mlflow/traces/{trace_id}/assessments",
+        json={
+            "assessment": {
+                "assessment_name": "serialized_only",
+                "trace_id": trace_id,
+                "source": {"source_type": "HUMAN", "source_id": "user"},
+                "feedback": {
+                    "serialized_value": {
+                        "serialization_format": "JSON_FORMAT",
+                        "value": str(2**53 + 1),
+                    }
+                },
+            }
+        },
+    )
+    assert response.status_code == 200
+    assert json.dumps(read_values()["serialized_only"]) == str(2**53 + 1)
+
 
 def test_graphql_nan_metric_handling(mlflow_client):
     experiment_id = mlflow_client.create_experiment("test_graphql_nan_metrics")

@@ -4144,8 +4144,9 @@ public final class Assessments {
      * <pre>
      * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
      * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+     * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+     * does not describe the same value as ``value``.
      * </pre>
      *
      * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -4156,8 +4157,9 @@ public final class Assessments {
      * <pre>
      * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
      * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+     * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+     * does not describe the same value as ``value``.
      * </pre>
      *
      * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -4168,8 +4170,9 @@ public final class Assessments {
      * <pre>
      * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
      * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+     * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+     * does not describe the same value as ``value``.
      * </pre>
      *
      * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -4401,8 +4404,9 @@ public final class Assessments {
      * <pre>
      * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
      * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+     * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+     * does not describe the same value as ``value``.
      * </pre>
      *
      * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -4416,8 +4420,9 @@ public final class Assessments {
      * <pre>
      * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
      * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+     * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+     * does not describe the same value as ``value``.
      * </pre>
      *
      * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -4431,8 +4436,9 @@ public final class Assessments {
      * <pre>
      * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
      * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-     * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-     * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+     * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+     * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+     * does not describe the same value as ``value``.
      * </pre>
      *
      * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -5219,8 +5225,9 @@ public final class Assessments {
        * <pre>
        * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
        * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+       * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+       * does not describe the same value as ``value``.
        * </pre>
        *
        * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -5233,8 +5240,9 @@ public final class Assessments {
        * <pre>
        * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
        * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+       * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+       * does not describe the same value as ``value``.
        * </pre>
        *
        * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -5251,8 +5259,9 @@ public final class Assessments {
        * <pre>
        * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
        * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+       * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+       * does not describe the same value as ``value``.
        * </pre>
        *
        * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -5274,8 +5283,9 @@ public final class Assessments {
        * <pre>
        * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
        * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+       * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+       * does not describe the same value as ``value``.
        * </pre>
        *
        * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -5295,8 +5305,9 @@ public final class Assessments {
        * <pre>
        * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
        * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+       * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+       * does not describe the same value as ``value``.
        * </pre>
        *
        * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -5322,8 +5333,9 @@ public final class Assessments {
        * <pre>
        * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
        * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+       * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+       * does not describe the same value as ``value``.
        * </pre>
        *
        * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -5342,8 +5354,9 @@ public final class Assessments {
        * <pre>
        * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
        * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+       * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+       * does not describe the same value as ``value``.
        * </pre>
        *
        * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -5357,8 +5370,9 @@ public final class Assessments {
        * <pre>
        * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
        * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+       * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+       * does not describe the same value as ``value``.
        * </pre>
        *
        * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
@@ -5375,8 +5389,9 @@ public final class Assessments {
        * <pre>
        * The same value as ``value``, serialized as a string in a specified format. ``google.protobuf.Value`` holds every
        * number as a double, so an integer in ``value`` loses its type, and its exact value beyond 2^53. A writer that
-       * sets this field must also set ``value``, so that a reader that does not know this field still gets the value. A
-       * reader should prefer this field, and ignore it when it does not describe the same value as ``value``.
+       * sets this field should also set ``value``, because a server or reader that does not know this field only gets
+       * ``value``. A reader should prefer this field. When ``value`` is also set, a reader should ignore this field if it
+       * does not describe the same value as ``value``.
        * </pre>
        *
        * <code>optional .mlflow.assessments.Expectation.SerializedValue serialized_value = 4;</code>
