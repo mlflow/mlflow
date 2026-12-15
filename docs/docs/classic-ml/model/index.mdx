@@ -121,8 +121,8 @@ and a request whose dimensions don't match fails. Set `batchable: true` only whe
 processed independently of the other rows. MLflow doesn't verify this.
 
 `mlflow.onnx.save_model` also records `inference.triton` when Triton's onnxruntime backend can run
-the saved file natively: every operator domain is one that onnxruntime implements, and every input
-and output is a tensor with a variable first dimension.
+the saved file natively: every operator is one that onnxruntime implements or a function defined
+in the model, and every input and output is a tensor with a variable first dimension.
 
 ```yaml
 inference:

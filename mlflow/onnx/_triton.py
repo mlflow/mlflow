@@ -4,7 +4,8 @@ run natively, without Python. See :py:mod:`mlflow.models.inference`.
 
 The form is written only when the file itself can be served by Triton with dynamic batching:
 
-- every operator domain is one that onnxruntime implements, or a function defined in the model;
+- every operator, including those inside subgraphs and local functions, is in a domain that
+  onnxruntime implements or is a function defined in the model;
 - every graph input and output is a tensor of a type Triton supports, with a known rank and a
   variable first dimension, which Triton uses as the batch dimension.
 
@@ -69,6 +70,17 @@ def _io_problem(value_info, kind, elem_types):
     return None
 
 
+def _nodes(nodes):
+    """The nodes and, recursively, the nodes of their subgraphs (for example in If or Loop)."""
+    for node in nodes:
+        yield node
+        for attr in node.attribute:
+            if attr.HasField("g"):
+                yield from _nodes(attr.g.node)
+            for subgraph in attr.graphs:
+                yield from _nodes(subgraph.node)
+
+
 def native_form_problem(onnx_model):
     """
     Why ``onnx_model`` can't be served by Triton's onnxruntime backend with batching, or None if
@@ -77,13 +89,14 @@ def native_form_problem(onnx_model):
     Args:
         onnx_model: An ``onnx.ModelProto``. Its weights need not be loaded.
     """
-    local_domains = {f.domain for f in onnx_model.functions}
-    if unknown := sorted(
-        o.domain
-        for o in onnx_model.opset_import
-        if o.domain not in _RUNTIME_DOMAINS and o.domain not in local_domains
-    ):
-        return f"the model uses operator domains that onnxruntime doesn't implement: {unknown}"
+    local_functions = {(f.domain, f.name) for f in onnx_model.functions}
+    if unknown := sorted({
+        f"{n.domain}.{n.op_type}"
+        for function_or_graph in (onnx_model.graph, *onnx_model.functions)
+        for n in _nodes(function_or_graph.node)
+        if n.domain not in _RUNTIME_DOMAINS and (n.domain, n.op_type) not in local_functions
+    }):
+        return f"the model uses operators that onnxruntime doesn't implement: {unknown}"
     graph = onnx_model.graph
     initializers = {i.name for i in graph.initializer}
     initializers.update(i.values.name for i in graph.sparse_initializer)
@@ -121,11 +134,14 @@ def _maybe_record_triton_form(mlflow_model, onnx_model, model_data_subpath):
     if problem:
         _logger.info("The ONNX model can't be served natively by Triton: %s.", problem)
         return
-    mlflow_model.inference = {
-        **inference,
-        TRITON: {
-            TRITON_FORMAT_VERSION_KEY: TRITON_FORMAT_VERSION,
-            TRITON_BACKEND: TRITON_BACKEND_ONNXRUNTIME,
-            TRITON_PATH: model_data_subpath,
-        },
+    form = {
+        TRITON_FORMAT_VERSION_KEY: TRITON_FORMAT_VERSION,
+        TRITON_BACKEND: TRITON_BACKEND_ONNXRUNTIME,
+        TRITON_PATH: model_data_subpath,
     }
+    try:
+        mlflow_model.inference = {**inference, TRITON: form}
+    except Exception as e:
+        # The setter validates the whole section, which can fail for a section loaded as-is, for
+        # example one written by a newer MLflow. Keep it unchanged.
+        _logger.info("The Triton form was not recorded (%s: %s).", type(e).__name__, e)
