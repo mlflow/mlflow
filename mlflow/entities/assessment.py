@@ -672,8 +672,12 @@ class ExpectationValue(_MlflowObject):
             )
 
     def _need_serialization(self):
-        # Values like None, lists, dicts, should be serialized as a JSON string
-        return self.value is not None and not isinstance(self.value, (int, float, bool, str))
+        # A protobuf `Value` holds every number as a double, which turns an int into a float and
+        # rounds it beyond 2**53, so an int is serialized as a JSON string like lists and dicts.
+        # `bool` is a subclass of `int`, but `Value` holds it exactly.
+        if isinstance(self.value, int) and not isinstance(self.value, bool):
+            return True
+        return self.value is not None and not isinstance(self.value, (float, bool, str))
 
 
 @dataclass
