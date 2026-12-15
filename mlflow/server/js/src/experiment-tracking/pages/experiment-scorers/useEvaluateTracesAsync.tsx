@@ -239,29 +239,6 @@ export const useEvaluateTracesAsync = ({
             }
           }
         }
-        // Check for completions (deriveRequestStatus returns SUCCEEDED/FAILED only when all jobs complete)
-        for (const evaluationRequest of Object.values(next)) {
-          if (finalizedRef.current.has(evaluationRequest.requestKey)) {
-            continue;
-          }
-          const status = deriveRequestStatus(evaluationRequest);
-          if (status === TrackingJobStatus.SUCCEEDED) {
-            const evalResults = buildResults(evaluationRequest);
-            if (evalResults) {
-              finalizedRef.current.add(evaluationRequest.requestKey);
-              next[evaluationRequest.requestKey] = {
-                ...next[evaluationRequest.requestKey],
-                results: evalResults,
-                isLoading: false,
-              };
-              finishedCallbackRef.current?.({ requestKey: evaluationRequest.requestKey, status, results: evalResults });
-            }
-          } else if (status === TrackingJobStatus.FAILED) {
-            const error = extractError(evaluationRequest.jobStatuses, evaluationRequest.jobIds);
-            finalizedRef.current.add(evaluationRequest.requestKey);
-            next[evaluationRequest.requestKey] = { ...next[evaluationRequest.requestKey], error, isLoading: false };
-          }
-        }
         return next;
       });
     };
@@ -269,6 +246,35 @@ export const useEvaluateTracesAsync = ({
     const intervalId = setInterval(poll, JOB_POLLING_INTERVAL);
     return () => clearInterval(intervalId);
   }, []);
+
+  // Jobs and traces can finish in either order.
+  useEffect(() => {
+    for (const evaluationRequest of Object.values(evaluations)) {
+      const { requestKey } = evaluationRequest;
+      if (finalizedRef.current.has(requestKey)) {
+        continue;
+      }
+      const status = deriveRequestStatus(evaluationRequest);
+      if (status === TrackingJobStatus.SUCCEEDED) {
+        const results = buildResults(evaluationRequest);
+        if (results) {
+          finalizedRef.current.add(requestKey);
+          setEvaluations((prev) => ({
+            ...prev,
+            [requestKey]: { ...prev[requestKey], results, isLoading: false },
+          }));
+          finishedCallbackRef.current?.({ requestKey, status, results });
+        }
+      } else if (status === TrackingJobStatus.FAILED) {
+        const error = extractError(evaluationRequest.jobStatuses, evaluationRequest.jobIds);
+        finalizedRef.current.add(requestKey);
+        setEvaluations((prev) => ({
+          ...prev,
+          [requestKey]: { ...prev[requestKey], error, isLoading: false },
+        }));
+      }
+    }
+  }, [evaluations]);
 
   const {
     mutate: startEvaluationJob,
@@ -291,18 +297,23 @@ export const useEvaluateTracesAsync = ({
       }),
     onSuccess: (data, { requestKey }) => {
       const jobIds = data.jobs.map((j) => j.job_id);
-      setEvaluations((prev) => ({
-        ...prev,
-        [requestKey]: {
-          ...prev[requestKey],
-          jobIds,
-          isLoading: isJobsLoading(prev[requestKey]?.jobStatuses ?? {}, jobIds),
-        },
-      }));
+      setEvaluations((prev) => {
+        if (!prev[requestKey]) return prev;
+        return {
+          ...prev,
+          [requestKey]: {
+            ...prev[requestKey],
+            jobIds,
+            isLoading: isJobsLoading(prev[requestKey].jobStatuses, jobIds),
+          },
+        };
+      });
     },
     onError: (error, { requestKey }) => {
       finalizedRef.current.add(requestKey);
-      setEvaluations((prev) => ({ ...prev, [requestKey]: { ...prev[requestKey], error, isLoading: false } }));
+      setEvaluations((prev) =>
+        prev[requestKey] ? { ...prev, [requestKey]: { ...prev[requestKey], error, isLoading: false } } : prev,
+      );
     },
   });
 
@@ -360,10 +371,13 @@ export const useEvaluateTracesAsync = ({
         ),
       );
 
-      setEvaluations((prev) => ({
-        ...prev,
-        [key]: { ...prev[key], tracesData: zipObject(traceIds, traces), sessionsData },
-      }));
+      setEvaluations((prev) => {
+        if (!prev[key]) return prev;
+        return {
+          ...prev,
+          [key]: { ...prev[key], tracesData: zipObject(traceIds, traces), sessionsData },
+        };
+      });
 
       return key;
     },
