@@ -1,4 +1,5 @@
 import json
+from contextlib import nullcontext
 from typing import Literal
 from unittest import mock
 
@@ -10,7 +11,13 @@ import mlflow.genai.scorers as _public_scorers
 from mlflow.entities.assessment import Feedback
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.exceptions import MlflowException
+from mlflow.genai.evaluation.rate_limiter import (
+    NoOpRateLimiter,
+    call_with_retry,
+    eval_retry_context,
+)
 from mlflow.genai.judges import make_judge
+from mlflow.genai.judges.adapters.utils import ChatCompletionError
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.scorers import scorer
 from mlflow.genai.scorers.base import (
@@ -893,3 +900,34 @@ def test_ensemble_rejects_session_level_on_non_session_sub_scorer():
             scorers=[Correctness(session_level="episode")],
             ensemble_fn="majority_vote",
         )
+
+
+@pytest.mark.parametrize("status", [429, 500])
+@pytest.mark.parametrize("evaluation", [False, True])
+def test_ensemble_preserves_retryable_judge_failures(status, evaluation):
+    attempts = []
+    error = MlflowException("Judge invocation failed")
+    error.__cause__ = ChatCompletionError(status, "Temporarily unavailable")
+
+    @scorer
+    def transient_judge(outputs) -> bool:
+        attempts.append(outputs)
+        if len(attempts) == 1:
+            raise error
+        return True
+
+    def aggregate(feedbacks):
+        return all(feedback.value is True for feedback in feedbacks)
+
+    ensemble = make_scorer_ensemble(
+        name="retry_ensemble", scorers=[transient_judge], ensemble_fn=aggregate
+    )
+    sleeps = []
+    with eval_retry_context() if evaluation else nullcontext():
+        result = call_with_retry(
+            lambda: ensemble(outputs="answer"), NoOpRateLimiter(), 2, sleep=sleeps.append
+        )
+    retries = evaluation and status == 429
+    assert result.value is retries
+    assert len(attempts) == (2 if retries else 1)
+    assert sleeps == ([1] if retries else [])

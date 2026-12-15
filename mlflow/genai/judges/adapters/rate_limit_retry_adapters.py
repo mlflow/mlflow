@@ -86,3 +86,13 @@ register_retry_adapter(
         disable_internal_retries=disable_429_retry,
     )
 )
+
+
+# Native Gateway judges are always available and share the HTTP retry flag.
+register_retry_adapter(
+    RateLimitRetryAdapter(
+        name="gateway",
+        is_adapter_active=lambda: True,
+        disable_internal_retries=disable_429_retry,
+    )
+)

@@ -1,4 +1,5 @@
 import json
+from contextlib import nullcontext
 from typing import Literal
 from unittest import mock
 from unittest.mock import Mock, call, patch
@@ -12,7 +13,13 @@ from mlflow.entities.assessment_error import AssessmentError
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.entities.span import SpanType
 from mlflow.exceptions import MlflowException
+from mlflow.genai.evaluation.rate_limiter import (
+    NoOpRateLimiter,
+    call_with_retry,
+    eval_retry_context,
+)
 from mlflow.genai.judges.adapters.gateway_adapter import InvokeOutput, _build_request
+from mlflow.genai.judges.adapters.utils import ChatCompletionError
 from mlflow.genai.judges.base import JudgeField
 from mlflow.genai.judges.builtin import CategoricalRating, _RationaleFirstJudgeEvaluation
 from mlflow.genai.judges.utils import FieldExtraction
@@ -3075,3 +3082,34 @@ def test_rule_based_scorers_in_evaluate(is_in_databricks):
     assert any("regex_match" in m for m in metric_names)
     assert any("pii_detection" in m for m in metric_names)
     assert any("response_length" in m for m in metric_names)
+
+
+@pytest.mark.parametrize("status", [429, 500])
+@pytest.mark.parametrize("evaluation", [False, True])
+def test_field_extraction_preserves_retryable_judge_failures(
+    trace_without_inputs_outputs, mock_judge_with_inputs_outputs, status, evaluation
+):
+    error = MlflowException("Judge invocation failed")
+    error.__cause__ = ChatCompletionError(status, "Temporarily unavailable")
+    extracted = Mock(inputs="extracted input", outputs="extracted output")
+    sleeps = []
+    with (
+        patch(
+            "mlflow.genai.scorers.builtin_scorers.get_chat_completions_with_structured_output",
+            side_effect=[error, extracted],
+        ) as extract,
+        eval_retry_context() if evaluation else nullcontext(),
+    ):
+        fields = call_with_retry(
+            lambda: resolve_scorer_fields(
+                trace=trace_without_inputs_outputs, judge=mock_judge_with_inputs_outputs
+            ),
+            NoOpRateLimiter(),
+            2,
+            sleep=sleeps.append,
+        )
+    retries = evaluation and status == 429
+    assert fields.inputs == ("extracted input" if retries else None)
+    assert fields.outputs == ("extracted output" if retries else None)
+    assert extract.call_count == (2 if retries else 1)
+    assert sleeps == ([1] if retries else [])

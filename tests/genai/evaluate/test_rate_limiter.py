@@ -226,6 +226,32 @@ def test_is_rate_limit_error(exc, expected):
     assert is_rate_limit_error(exc) == expected
 
 
+@pytest.mark.parametrize(("status", "expected"), [(429, True), (400, False), (500, False)])
+@pytest.mark.parametrize("depth", [1, 3])
+def test_is_rate_limit_error_explicit_causes(status, expected, depth):
+    exc = _FakeStatusCodeError(status)
+    for _ in range(depth):
+        wrapped = RuntimeError("Invocation failed")
+        wrapped.__cause__ = exc
+        exc = wrapped
+    assert is_rate_limit_error(exc) is expected
+
+
+@pytest.mark.parametrize("rate_limited", [False, True])
+def test_is_rate_limit_error_cyclic_causes(rate_limited):
+    outer = RuntimeError("Invocation failed")
+    inner = _FakeStatusCodeError(429) if rate_limited else RuntimeError("Other failure")
+    outer.__cause__ = inner
+    inner.__cause__ = outer
+    assert is_rate_limit_error(outer) is rate_limited
+
+
+def test_is_rate_limit_error_ignores_incidental_context():
+    exc = ValueError("Invalid input")
+    exc.__context__ = _FakeStatusCodeError(429)
+    assert not is_rate_limit_error(exc)
+
+
 # ── AIMD tests ──
 
 

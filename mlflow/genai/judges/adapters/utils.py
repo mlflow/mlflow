@@ -17,6 +17,7 @@ from mlflow.gateway.constants import (
     MLFLOW_GATEWAY_CLIENT_QUERY_RETRY_CODES,
 )
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, INTERNAL_ERROR
+from mlflow.utils.rest_utils import is_429_retry_disabled
 
 # ---------------------------------------------------------------------------
 # Adapter selection
@@ -111,7 +112,9 @@ def send_chat_request(
                     status_code=resp.status_code,
                     message=_safe_parse_error(resp),
                 )
-                if attempt < num_retries:
+                if attempt < num_retries and not (
+                    resp.status_code == 429 and is_429_retry_disabled()
+                ):
                     _sleep_with_backoff(attempt)
                     continue
                 raise last_exception

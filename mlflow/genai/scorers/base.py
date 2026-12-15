@@ -2048,6 +2048,11 @@ class EnsembleScorer(Scorer):
         try:
             return sub_scorer.run(**kwargs)
         except Exception as e:
+            from mlflow.genai.evaluation.rate_limiter import is_rate_limit_error
+            from mlflow.utils.rest_utils import is_429_retry_disabled
+
+            if is_429_retry_disabled() and is_rate_limit_error(e):
+                raise
             return Feedback(name=sub_scorer.name, error=e)
 
     def _describe_failed_sub_scorers(self, sub_feedbacks: list[Feedback]) -> str:

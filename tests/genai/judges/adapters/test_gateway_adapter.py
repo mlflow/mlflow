@@ -13,6 +13,11 @@ from mlflow.gateway.config import EndpointConfig
 from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewayCaller
 from mlflow.gateway.providers.openai import OpenAIConfig
 from mlflow.gateway.providers.openai_compatible import OpenAICompatibleAdapter
+from mlflow.genai.evaluation.rate_limiter import (
+    NoOpRateLimiter,
+    call_with_retry,
+    eval_retry_context,
+)
 from mlflow.genai.judges.adapters.base_adapter import AdapterInvocationInput
 from mlflow.genai.judges.adapters.gateway_adapter import (
     GatewayAdapter,
@@ -1538,3 +1543,88 @@ def test_invoke_and_handle_tools_attributes_calls_to_the_owning_feature(caller, 
         )
 
     assert captured_headers[MLFLOW_GATEWAY_CALLER_HEADER] == expected
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 429, 500, 503])
+def test_gateway_judge_retries_only_throttling(status):
+    failure = mock.Mock(status_code=status)
+    failure.json.return_value = {"error": {"message": "Temporarily unavailable"}}
+    success = mock.Mock(status_code=200)
+    success.json.return_value = _chat_response("yes")
+    sleeps = []
+    limiter = mock.Mock(wraps=NoOpRateLimiter())
+
+    def invoke():
+        return GatewayAdapter()._invoke_and_handle_tools(
+            provider="openai",
+            model_name="gpt-4",
+            messages=[ChatMessage(role="user", content="evaluate this")],
+            trace=None,
+            num_retries=10 if status == 429 else 0,
+        )
+
+    with (
+        eval_retry_context(),
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as inner_sleep,
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
+            return_value=_mock_provider(),
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            side_effect=[failure, success],
+        ) as post,
+    ):
+        if status == 429:
+            output = call_with_retry(invoke, limiter, max_retries=2, sleep=sleeps.append)
+            assert output.response == "yes"
+            assert post.call_count == 2
+            assert sleeps == [1]
+            inner_sleep.assert_not_called()
+            limiter.report_throttle.assert_called_once()
+            limiter.report_success.assert_called_once()
+        else:
+            with pytest.raises(
+                MlflowException, match="Failed to invoke judge model: Temporarily unavailable"
+            ) as exc:
+                call_with_retry(invoke, limiter, max_retries=2, sleep=sleeps.append)
+            assert exc.value.__cause__.status_code == status
+            assert post.call_count == 1
+            assert sleeps == []
+            limiter.report_throttle.assert_not_called()
+            limiter.report_success.assert_not_called()
+
+
+def test_gateway_judge_throttling_exhausts_retry_budget():
+    failure = mock.Mock(status_code=429)
+    failure.json.return_value = {"error": {"message": "Temporarily unavailable"}}
+    sleeps = []
+    with (
+        eval_retry_context(),
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as inner_sleep,
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
+            return_value=_mock_provider(),
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post", return_value=failure
+        ) as post,
+    ):
+
+        def invoke():
+            return GatewayAdapter()._invoke_and_handle_tools(
+                provider="openai",
+                model_name="gpt-4",
+                messages=[ChatMessage(role="user", content="evaluate this")],
+                trace=None,
+                num_retries=10,
+            )
+
+        with pytest.raises(
+            MlflowException, match="Failed to invoke judge model: Temporarily unavailable"
+        ) as exc:
+            call_with_retry(invoke, NoOpRateLimiter(), max_retries=2, sleep=sleeps.append)
+    assert exc.value.__cause__.status_code == 429
+    assert post.call_count == 3
+    inner_sleep.assert_not_called()
+    assert sleeps == [1, 2]
