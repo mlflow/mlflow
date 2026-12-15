@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Any
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any, Iterator
 
 import requests
 
@@ -17,7 +19,24 @@ from mlflow.gateway.constants import (
     MLFLOW_GATEWAY_CLIENT_QUERY_RETRY_CODES,
 )
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, INTERNAL_ERROR
-from mlflow.utils.rest_utils import is_429_retry_disabled
+
+_DISABLE_GATEWAY_RATE_LIMIT_RETRIES = ContextVar(
+    "_DISABLE_GATEWAY_RATE_LIMIT_RETRIES", default=False
+)
+
+
+@contextmanager
+def disable_gateway_rate_limit_retries() -> Iterator[None]:
+    token = _DISABLE_GATEWAY_RATE_LIMIT_RETRIES.set(True)
+    try:
+        yield
+    finally:
+        _DISABLE_GATEWAY_RATE_LIMIT_RETRIES.reset(token)
+
+
+def is_gateway_rate_limit_retries_disabled() -> bool:
+    return _DISABLE_GATEWAY_RATE_LIMIT_RETRIES.get()
+
 
 # ---------------------------------------------------------------------------
 # Adapter selection
@@ -80,6 +99,20 @@ class ChatCompletionError(Exception):
         super().__init__(message)
 
 
+def _should_propagate_gateway_rate_limit_error(exc: BaseException) -> bool:
+    if not is_gateway_rate_limit_retries_disabled():
+        return False
+
+    # Only this transport has yielded its inner retries to evaluation.
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, ChatCompletionError) and exc.status_code == 429:
+            return True
+        exc = exc.__cause__
+    return False
+
+
 def send_chat_request(
     endpoint: str,
     headers: dict[str, str],
@@ -113,7 +146,7 @@ def send_chat_request(
                     message=_safe_parse_error(resp),
                 )
                 if attempt < num_retries and not (
-                    resp.status_code == 429 and is_429_retry_disabled()
+                    resp.status_code == 429 and is_gateway_rate_limit_retries_disabled()
                 ):
                     _sleep_with_backoff(attempt)
                     continue

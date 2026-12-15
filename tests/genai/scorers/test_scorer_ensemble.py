@@ -902,12 +902,16 @@ def test_ensemble_rejects_session_level_on_non_session_sub_scorer():
         )
 
 
+@pytest.mark.parametrize("gateway_error", [False, True])
 @pytest.mark.parametrize("status", [429, 500])
 @pytest.mark.parametrize("evaluation", [False, True])
-def test_ensemble_preserves_retryable_judge_failures(status, evaluation):
+def test_ensemble_preserves_retryable_judge_failures(status, evaluation, gateway_error):
     attempts = []
     error = MlflowException("Judge invocation failed")
-    error.__cause__ = ChatCompletionError(status, "Temporarily unavailable")
+    if gateway_error:
+        error.__cause__ = ChatCompletionError(status, "Temporarily unavailable")
+    else:
+        error = MlflowException(f"TypeSafe evaluation failed with HTTP {status}.")
 
     @scorer
     def transient_judge(outputs) -> bool:
@@ -927,7 +931,7 @@ def test_ensemble_preserves_retryable_judge_failures(status, evaluation):
         result = call_with_retry(
             lambda: ensemble(outputs="answer"), NoOpRateLimiter(), 2, sleep=sleeps.append
         )
-    retries = evaluation and status == 429
+    retries = evaluation and gateway_error and status == 429
     assert result.value is retries
     assert len(attempts) == (2 if retries else 1)
     assert sleeps == ([1] if retries else [])

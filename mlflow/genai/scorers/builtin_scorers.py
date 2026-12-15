@@ -291,10 +291,11 @@ def resolve_scorer_fields(
             if needs_outputs:
                 outputs = outputs or extracted.outputs
         except Exception as e:
-            from mlflow.genai.evaluation.rate_limiter import is_rate_limit_error
-            from mlflow.utils.rest_utils import is_429_retry_disabled
+            from mlflow.genai.judges.adapters.utils import (
+                _should_propagate_gateway_rate_limit_error,
+            )
 
-            if is_429_retry_disabled() and is_rate_limit_error(e):
+            if _should_propagate_gateway_rate_limit_error(e):
                 raise
             _logger.warning(
                 "Failed to extract required fields from trace using LLM: %s",

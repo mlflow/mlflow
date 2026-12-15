@@ -11,10 +11,16 @@ from mlflow.genai.judges.adapters.databricks_managed_judge_adapter import (
 )
 from mlflow.genai.judges.adapters.gateway_adapter import GatewayAdapter
 from mlflow.genai.judges.adapters.litellm_adapter import LiteLLMAdapter
-from mlflow.genai.judges.adapters.utils import ChatCompletionError, get_adapter, send_chat_request
+from mlflow.genai.judges.adapters.utils import (
+    ChatCompletionError,
+    _should_propagate_gateway_rate_limit_error,
+    disable_gateway_rate_limit_retries,
+    get_adapter,
+    is_gateway_rate_limit_retries_disabled,
+    send_chat_request,
+)
 from mlflow.genai.judges.constants import _DATABRICKS_DEFAULT_JUDGE_MODEL
 from mlflow.types.llm import ChatMessage
-from mlflow.utils.rest_utils import is_429_retry_disabled
 
 
 @pytest.fixture
@@ -181,16 +187,35 @@ def test_send_chat_request_retry_ownership(status, evaluation):
 
 
 def test_gateway_retry_suppression_nests_and_resets_after_error():
-    assert not is_429_retry_disabled()
+    assert not is_gateway_rate_limit_retries_disabled()
 
     def fail_in_nested_context():
         with eval_retry_context():
-            assert is_429_retry_disabled()
+            assert is_gateway_rate_limit_retries_disabled()
             with eval_retry_context():
-                assert is_429_retry_disabled()
-            assert is_429_retry_disabled()
+                assert is_gateway_rate_limit_retries_disabled()
+            assert is_gateway_rate_limit_retries_disabled()
             raise ValueError("failed")
 
     with pytest.raises(ValueError, match="failed"):
         fail_in_nested_context()
-    assert not is_429_retry_disabled()
+    assert not is_gateway_rate_limit_retries_disabled()
+
+
+@pytest.mark.parametrize("depth", [0, 2])
+def test_gateway_rate_limit_propagation_requires_suppressed_transport(depth):
+    error = ChatCompletionError(429, "Temporarily unavailable")
+    for _ in range(depth):
+        wrapper = MlflowException("Invocation failed")
+        wrapper.__cause__ = error
+        error = wrapper
+    assert not _should_propagate_gateway_rate_limit_error(error)
+    with disable_gateway_rate_limit_retries():
+        assert _should_propagate_gateway_rate_limit_error(error)
+
+
+def test_gateway_rate_limit_propagation_terminates_cyclic_causes():
+    error = MlflowException("Invocation failed")
+    error.__cause__ = error
+    with disable_gateway_rate_limit_retries():
+        assert not _should_propagate_gateway_rate_limit_error(error)

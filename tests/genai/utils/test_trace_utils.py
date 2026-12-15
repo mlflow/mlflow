@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections import OrderedDict
+from contextlib import nullcontext
 from typing import Any
 from unittest import mock
 
@@ -18,8 +19,15 @@ from mlflow.entities.dataset_record_source import DatasetRecordSource, DatasetRe
 from mlflow.entities.span import Span, SpanType
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_data import TraceData
+from mlflow.exceptions import MlflowException
 from mlflow.genai.evaluation.entities import EvalItem
+from mlflow.genai.evaluation.rate_limiter import (
+    NoOpRateLimiter,
+    call_with_retry,
+    eval_retry_context,
+)
 from mlflow.genai.evaluation.utils import is_none_or_nan
+from mlflow.genai.judges.adapters.utils import ChatCompletionError
 from mlflow.genai.scorers.base import scorer
 from mlflow.genai.utils.trace_utils import (
     _does_store_support_trace_linking,
@@ -2009,3 +2017,38 @@ def test_evaluate_with_trace_column_preserves_traces():
 )
 def test_get_assessment_values_same_name_precedence(assessments, expected):
     assert _get_assessment_values(assessments, run_id="run") == expected
+
+
+@pytest.mark.parametrize("gateway_error", [False, True])
+@pytest.mark.parametrize("status", [429, 500])
+@pytest.mark.parametrize("evaluation", [False, True])
+def test_tool_extraction_preserves_retryable_judge_failures(status, evaluation, gateway_error):
+    with mlflow.start_span(name="tool-extraction", span_type=SpanType.LLM) as span:
+        span.set_inputs({"messages": [{"role": "user", "content": "test"}]})
+        span.set_outputs({"response": "result"})
+    trace = mlflow.get_trace(span.trace_id)
+    error = MlflowException("Judge invocation failed")
+    if gateway_error:
+        error.__cause__ = ChatCompletionError(status, "Temporarily unavailable")
+    else:
+        error = MlflowException(f"TypeSafe evaluation failed with HTTP {status}.")
+    tool = ChatTool(type="function", function=FunctionToolDefinition(name="search"))
+    extracted = mock.Mock(tools=[tool])
+    sleeps = []
+    with (
+        mock.patch(
+            "mlflow.genai.utils.trace_utils.get_chat_completions_with_structured_output",
+            side_effect=[error, extracted],
+        ) as extract,
+        eval_retry_context() if evaluation else nullcontext(),
+    ):
+        tools = call_with_retry(
+            lambda: _try_extract_available_tools_with_llm(trace, model="openai:/gpt-4"),
+            NoOpRateLimiter(),
+            2,
+            sleep=sleeps.append,
+        )
+    retries = evaluation and gateway_error and status == 429
+    assert tools == ([tool] if retries else [])
+    assert extract.call_count == (2 if retries else 1)
+    assert sleeps == ([1] if retries else [])

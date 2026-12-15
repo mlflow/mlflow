@@ -3084,13 +3084,17 @@ def test_rule_based_scorers_in_evaluate(is_in_databricks):
     assert any("response_length" in m for m in metric_names)
 
 
+@pytest.mark.parametrize("gateway_error", [False, True])
 @pytest.mark.parametrize("status", [429, 500])
 @pytest.mark.parametrize("evaluation", [False, True])
 def test_field_extraction_preserves_retryable_judge_failures(
-    trace_without_inputs_outputs, mock_judge_with_inputs_outputs, status, evaluation
+    trace_without_inputs_outputs, mock_judge_with_inputs_outputs, status, evaluation, gateway_error
 ):
     error = MlflowException("Judge invocation failed")
-    error.__cause__ = ChatCompletionError(status, "Temporarily unavailable")
+    if gateway_error:
+        error.__cause__ = ChatCompletionError(status, "Temporarily unavailable")
+    else:
+        error = MlflowException(f"TypeSafe evaluation failed with HTTP {status}.")
     extracted = Mock(inputs="extracted input", outputs="extracted output")
     sleeps = []
     with (
@@ -3108,7 +3112,7 @@ def test_field_extraction_preserves_retryable_judge_failures(
             2,
             sleep=sleeps.append,
         )
-    retries = evaluation and status == 429
+    retries = evaluation and gateway_error and status == 429
     assert fields.inputs == ("extracted input" if retries else None)
     assert fields.outputs == ("extracted output" if retries else None)
     assert extract.call_count == (2 if retries else 1)

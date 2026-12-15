@@ -1344,6 +1344,10 @@ def _try_extract_available_tools_with_llm(
         return result.tools
 
     except Exception as e:
+        from mlflow.genai.judges.adapters.utils import _should_propagate_gateway_rate_limit_error
+
+        if _should_propagate_gateway_rate_limit_error(e):
+            raise
         _logger.warning(
             f"Failed to extract tools from trace using LLM. Returning empty list. Error: {e!r}"
         )
