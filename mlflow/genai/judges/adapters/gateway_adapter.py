@@ -303,14 +303,20 @@ def _get_base_url_fallback_endpoint(
         # Without a base_url fallback the request is sent as before, so a provider that
         # cannot report these must not make the call fail.
         return None
-    if not isinstance(default_base, str) or not isinstance(default_endpoint, str):
+    if not (default_base and isinstance(default_base, str) and isinstance(default_endpoint, str)):
         return None
 
-    base_path = urlparse(default_base).path.rstrip("/")
-    endpoint_path = urlparse(default_endpoint).path
-    if not endpoint_path.startswith(f"{base_path}/"):
+    parsed_base = urlparse(default_base)
+    parsed_endpoint = urlparse(default_endpoint)
+    base_path = parsed_base.path.rstrip("/")
+    # The endpoint must extend the API base, or what follows the base is not a chat path
+    # (e.g. sap-ai-core has no API base and takes its whole endpoint URL from an env var).
+    if (parsed_base.scheme, parsed_base.netloc) != (
+        parsed_endpoint.scheme,
+        parsed_endpoint.netloc,
+    ) or not parsed_endpoint.path.startswith(f"{base_path}/"):
         return None
-    chat_path = endpoint_path[len(base_path) + 1 :]
+    chat_path = parsed_endpoint.path[len(base_path) + 1 :]
 
     if not chat_path or urlparse(base_url).path.rstrip("/").endswith(f"/{chat_path}"):
         return None

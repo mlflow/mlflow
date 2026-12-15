@@ -1192,6 +1192,20 @@ def test_custom_base_url_overrides_provider():
         ("anthropic", "http://host/v1", "http://host/v1/messages"),
         ("anthropic", "http://host/v1/messages", None),
         ("mistral", "http://host/v1", "http://host/v1/chat/completions"),
+        ("togetherai", "http://host/v1", "http://host/v1/chat/completions"),
+        # Providers built on OpenAICompatibleProvider
+        ("ollama", "http://host:11434/v1", "http://host:11434/v1/chat/completions"),
+        ("ollama", "http://host:11434/v1/chat/completions", None),
+        ("groq", "http://host/v1", "http://host/v1/chat/completions"),
+        ("deepseek", "http://host/v1", "http://host/v1/chat/completions"),
+        ("xai", "http://host/v1", "http://host/v1/chat/completions"),
+        ("openrouter", "http://host/v1", "http://host/v1/chat/completions"),
+        # Gemini's chat path includes the model name
+        (
+            "gemini",
+            "http://host/v1beta/models",
+            "http://host/v1beta/models/test-model:generateContent",
+        ),
     ],
 )
 def test_get_base_url_fallback_endpoint(
@@ -1227,6 +1241,31 @@ def test_get_base_url_fallback_endpoint_is_none_for_gateway_provider():
         )
         is None
     )
+
+
+@pytest.mark.parametrize("judge_base_url_env", [None, "http://sap-host/v2/completion"])
+def test_get_base_url_fallback_endpoint_is_none_for_sap_ai_core(
+    monkeypatch, judge_base_url_env: str | None
+):
+    # sap-ai-core has no API base: its endpoint is a full URL taken from an env var.
+    if judge_base_url_env is None:
+        monkeypatch.delenv("MLFLOW_GENAI_JUDGE_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("MLFLOW_GENAI_JUDGE_BASE_URL", judge_base_url_env)
+    provider_instance = _get_provider_instance("sap-ai-core", "test-model")
+
+    assert (
+        _get_base_url_fallback_endpoint("sap-ai-core", provider_instance, "http://host/v1") is None
+    )
+
+
+def test_get_base_url_fallback_endpoint_is_none_for_bedrock(monkeypatch):
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-id")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+    provider_instance = _get_provider_instance("bedrock", "anthropic.claude-3")
+
+    assert _get_base_url_fallback_endpoint("bedrock", provider_instance, "http://host/v1") is None
 
 
 def test_get_base_url_fallback_endpoint_is_none_when_provider_cannot_report_its_urls():
@@ -1292,6 +1331,35 @@ def test_base_url_accepts_full_endpoint_url_or_api_base(
     assert [call.kwargs["url"] for call in mock_post.call_args_list] == expected_urls
     for call in mock_post.call_args_list:
         assert call.kwargs["headers"]["authorization"] == "Bearer test-key"
+
+
+def test_base_url_api_base_falls_back_for_openai_compatible_provider(
+    monkeypatch, confirmed_endpoints
+):
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+
+    def post(url, **kwargs):
+        if url == "http://localhost:11434/v1/chat/completions":
+            return _http_response(200, _chat_response(json.dumps({"result": "yes"})))
+        return _http_response(404, "404 page not found")
+
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post", side_effect=post
+    ) as mock_post:
+        output = GatewayAdapter()._invoke_and_handle_tools(
+            provider="ollama",
+            model_name="qwen2.5:0.5b",
+            messages=[ChatMessage(role="user", content="test")],
+            trace=None,
+            num_retries=0,
+            base_url="http://localhost:11434/v1",
+        )
+
+    assert json.loads(output.response) == {"result": "yes"}
+    assert [call.kwargs["url"] for call in mock_post.call_args_list] == [
+        "http://localhost:11434/v1",
+        "http://localhost:11434/v1/chat/completions",
+    ]
 
 
 def test_base_url_error_names_the_urls_that_were_called(monkeypatch, confirmed_endpoints):
