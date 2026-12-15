@@ -138,6 +138,8 @@ jobs:
       - uses: ./trusted/.github/actions/setup-node
       - name: Install Claude Code
         working-directory: trusted
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           .claude/scripts/install-claude.sh
       - id: gateway

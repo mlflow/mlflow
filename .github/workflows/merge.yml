@@ -115,6 +115,8 @@ jobs:
         if: steps.prepare.outputs.ready == 'true'
       - name: Install Claude Code
         if: steps.prepare.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           .claude/scripts/install-claude.sh
       - uses: ./.github/actions/setup-gateway
