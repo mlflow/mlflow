@@ -538,7 +538,9 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         else:
             status = "Would enable auto-merge"
     assert gh.call_args_list == expected
-    assert status in (tmp_path / "summary").read_text()
+    summary = (tmp_path / "summary").read_text()
+    assert "\nFix `x`.\nCovers &lt;input&gt; and @example.\n" in summary
+    assert status in summary
 
 
 @pytest.mark.parametrize(

@@ -461,8 +461,8 @@ def auto_merge() -> None:
                 continue
             emoji = "✅" if result["merge"] else "✋"
             print(f"{emoji} `merge: {json.dumps(result['merge'])}`\n", file=summary)
-            rationale = "<br>".join(html.escape(result["rationale"]).splitlines())
-            print(f"<p>{rationale}</p>\n", file=summary)
+            rationale = html.escape(result["rationale"], quote=False)
+            print(f"{rationale}\n", file=summary)
             if not result["merge"]:
                 continue
             try:
