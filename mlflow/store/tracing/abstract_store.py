@@ -356,7 +356,10 @@ class AbstractTraceStore(ABC):
             page_token: Token specifying the next page of results. It should be obtained from
                 a ``search_traces`` call.
             model_id: If specified, return traces associated with the model ID.
-            locations: A list of locations to search over.
+            locations: A list of locations to search over. The built-in SQL trace store
+                searches all active experiments in the active workspace when neither this
+                nor ``experiment_ids`` is specified. An empty list matches nothing. Backends
+                that require explicit locations can reject a workspace-wide search.
 
         Returns:
             A tuple of a list of :py:class:`TraceInfo <mlflow.entities.TraceInfo>` objects that
