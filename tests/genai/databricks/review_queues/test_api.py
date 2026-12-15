@@ -2169,11 +2169,14 @@ def test_assign_review_queue_items_least_assigned_over_the_whole_queue():
 
 
 def test_assign_review_queue_items_with_no_eligible_items_returns_nothing():
-    with mock.patch(_CALL, return_value={}):
+    with mock.patch(_CALL, return_value={}) as mock_call:
         assert (
             assign_review_queue_items("1", "rq1", strategy="ROUND_ROBIN", assignees_per_item=1)
             == []
         )
+    mock_call.assert_called_once_with(
+        "POST", _ASSIGN, json={"strategy": {"type": "ROUND_ROBIN", "assignees_per_item": 1}}
+    )
 
 
 def test_assign_review_queue_items_with_no_item_ids_sends_nothing():
@@ -2223,12 +2226,37 @@ def test_assign_review_queue_items_reports_the_earlier_batches_when_a_later_one_
 
 def test_assign_review_queue_items_first_batch_failure_is_unchanged():
     error = MlflowException("Assignment strategies are disabled.", FEATURE_DISABLED)
-    with mock.patch(_CALL, side_effect=error):
+    with mock.patch(_CALL, side_effect=error) as mock_call:
         with pytest.raises(MlflowException, match="^Assignment strategies are disabled.$") as e:
             assign_review_queue_items(
                 "1", "rq1", strategy="ROUND_ROBIN", assignees_per_item=1, item_ids=["i0"]
             )
     assert e.value.error_code == "FEATURE_DISABLED"
+    mock_call.assert_called_once_with(
+        "POST",
+        _ASSIGN,
+        json={
+            "strategy": {"type": "ROUND_ROBIN", "assignees_per_item": 1},
+            "names": _item_names(1),
+        },
+    )
+
+
+def test_assign_review_queue_items_preview_failure_says_nothing_was_assigned():
+    error = MlflowException("Transient error.", INVALID_PARAMETER_VALUE)
+    first = _assign_response("POST", _ASSIGN, json={"names": _item_names(100)})
+    with mock.patch(_CALL, side_effect=[first, error]):
+        with pytest.raises(MlflowException, match="Previewed 100 of 150 items") as e:
+            assign_review_queue_items(
+                "1",
+                "rq1",
+                strategy="ROUND_ROBIN",
+                assignees_per_item=1,
+                item_ids=[f"i{i}" for i in range(150)],
+                validate_only=True,
+            )
+    assert "nothing was assigned" in e.value.message
+    assert "may also have assigned" not in e.value.message
 
 
 def test_assign_review_queue_items_validate_only():

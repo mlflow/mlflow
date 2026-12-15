@@ -1812,7 +1812,10 @@ def assign_review_queue_items(
 
     The server writes the picks in transactions of up to about 95 items, so a failure can
     leave earlier items assigned. Repeating the call is safe: it assigns only the items that
-    are still unassigned. Requires ``CAN_EDIT`` on the experiment.
+    are still unassigned. For the same reason, if a request is retried after a conflicting
+    concurrent write, the returned list can leave out items the first attempt assigned; use
+    :py:func:`list_review_queue_items` with ``assignee`` for the queue's current
+    assignments. Requires ``CAN_EDIT`` on the experiment.
 
     With ``validate_only=True``, the picks are returned without being written. Picks are
     deterministic, so a real call on an unchanged queue makes the same picks; if the queue
@@ -1886,11 +1889,15 @@ def assign_review_queue_items(
         except MlflowException as e:
             if start == 0:
                 raise
+            progress = (
+                f"Previewed {len(assigned)} of {len(item_ids)} items in review queue "
+                f"{queue_id!r} before a request failed; nothing was assigned"
+                if validate_only
+                else f"Assigned {len(assigned)} of {len(item_ids)} items in review queue "
+                f"{queue_id!r} before a request failed, which may also have assigned some"
+            )
             raise MlflowException(
-                f"Assigned {len(assigned)} of {len(item_ids)} items in review queue "
-                f"{queue_id!r} before a request failed, which may also have assigned some; "
-                f"repeating the call is safe. "
-                f"Error: {e.message}",
+                f"{progress}; repeating the call is safe. Error: {e.message}",
                 error_code=ErrorCode.Value(e.error_code),
             ) from e
         assigned += [ReviewQueueItem.from_dict(i) for i in resp.get("review_queue_items", [])]
