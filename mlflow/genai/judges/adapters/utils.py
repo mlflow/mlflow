@@ -213,9 +213,10 @@ def send_chat_request(
                         timeout=timeout,
                     )
                 except requests.exceptions.RequestException as e:
-                    if base_url_is_not_endpoint and isinstance(
+                    is_transport_error = isinstance(
                         e, (requests.exceptions.Timeout, requests.exceptions.ConnectionError)
-                    ):
+                    )
+                    if is_transport_error and base_url_is_not_endpoint:
                         # The appended URL is the one to retry: hand its transport error to the
                         # retry policy below, as if the request had been sent to it directly.
                         other_url_failure = (
@@ -225,7 +226,13 @@ def send_chat_request(
                         fallback = None
                         raise
                     other_url_failure = f"{redact_url(fallback)} failed with {type(e).__name__}"
-                    fallback = None
+                    # A transport error does not rule the fallback out while the base_url is
+                    # failing in a way that is retried: try it again with the next attempt.
+                    if not (
+                        is_transport_error
+                        and resp.status_code in MLFLOW_GATEWAY_CLIENT_QUERY_RETRY_CODES
+                    ):
+                        fallback = None
                 else:
                     fallback_is_transient = (
                         fallback_resp.status_code in MLFLOW_GATEWAY_CLIENT_QUERY_RETRY_CODES

@@ -539,6 +539,81 @@ def test_send_chat_request_does_not_retry_fallback_transport_error_when_endpoint
     )
 
 
+@pytest.mark.parametrize("endpoint_status", [429, 500, 502, 503])
+@pytest.mark.parametrize(
+    "transport_error",
+    [requests.exceptions.Timeout("slow"), requests.exceptions.ConnectionError("reset")],
+)
+def test_send_chat_request_keeps_trying_fallback_after_transport_error_while_endpoint_is_retried(
+    confirmed_endpoints, endpoint_status: int, transport_error: Exception
+):
+    outcomes = {
+        BASE_URL: [_response(endpoint_status, "<html>unavailable</html>")],
+        FALLBACK_URL: [transport_error, _response(200, CHAT_RESPONSE)],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+    ):
+        assert _send(num_retries=2) == CHAT_RESPONSE
+        assert _send(num_retries=2) == CHAT_RESPONSE
+
+    assert _called_urls(mock_post) == [
+        BASE_URL,
+        FALLBACK_URL,
+        BASE_URL,
+        FALLBACK_URL,
+        FALLBACK_URL,
+    ]
+    mock_sleep.assert_called_once_with(0)
+    assert confirmed_endpoints == {(BASE_URL, FALLBACK_URL): FALLBACK_URL}
+
+
+@pytest.mark.parametrize(
+    "transport_error",
+    [requests.exceptions.Timeout("slow"), requests.exceptions.ConnectionError("reset")],
+)
+def test_send_chat_request_raises_endpoint_error_when_fallback_transport_errors_never_stop(
+    confirmed_endpoints, transport_error: Exception
+):
+    outcomes = {
+        BASE_URL: [_response(503, "<html>unavailable</html>")],
+        FALLBACK_URL: [transport_error],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+        pytest.raises(ChatCompletionError, match="unavailable") as exc_info,
+    ):
+        _send(num_retries=2)
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL] * 3
+    assert mock_sleep.call_count == 2
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.endpoint == BASE_URL
+    assert exc_info.value.other_url_failure == (
+        f"{FALLBACK_URL} failed with {type(transport_error).__name__}"
+    )
+    assert confirmed_endpoints == {}
+
+
+def test_send_chat_request_rules_fallback_out_after_a_non_transport_error(confirmed_endpoints):
+    outcomes = {
+        BASE_URL: [_response(503, "<html>unavailable</html>")],
+        FALLBACK_URL: [requests.exceptions.TooManyRedirects("loop")],
+    }
+    with (
+        _mock_post(outcomes) as mock_post,
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as mock_sleep,
+        pytest.raises(ChatCompletionError, match="unavailable") as exc_info,
+    ):
+        _send(num_retries=2)
+
+    assert _called_urls(mock_post) == [BASE_URL, FALLBACK_URL, BASE_URL, BASE_URL]
+    assert mock_sleep.call_count == 2
+    assert exc_info.value.other_url_failure == f"{FALLBACK_URL} failed with TooManyRedirects"
+
+
 def test_send_chat_request_tries_fallback_once_per_call_and_keeps_retrying_endpoint(
     confirmed_endpoints,
 ):
