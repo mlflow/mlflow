@@ -17,9 +17,9 @@ MLflow is OpenTelemetry-compatible and propagates trace context using the HTTP `
 
 Create a new root span for each independent request, and extract the incoming context inside each request handler. The context manager restores the previous context when the handler exits its scope.
 
-Treat each turn of a conversation as an independent request. Start a new root span on the client for each turn, and send that turn's headers to downstream services. Don't reuse headers from an earlier turn, because the new spans would get the trace ID of a trace that has already finished. To group the turns, set the same session ID on each turn's trace from the client, for example by calling <APILink fn="mlflow.update_current_trace" /> with `session_id` inside the client's root span. Trace metadata that the service sets inside the restored context, such as a session ID, isn't saved. See [Track Users & Sessions](/genai/tracing/track-users-sessions).
-
 ![Distributed tracing flow](/images/llms/tracing/distributed-tracing-flow.png)
+
+Treat each turn of a conversation as an independent request. Start a new root span on the client for each turn, and send that turn's headers to downstream services. Don't reuse headers from an earlier turn. The new spans would belong to the earlier turn's trace instead of to a new trace for the current turn. To group the turns, set the same session ID on each turn's trace from the client, for example by calling <APILink fn="mlflow.update_current_trace" /> with `session_id` inside the client's root span. Don't call `update_current_trace` for this in a service that runs in a separate process. Inside the restored context, that service holds only a temporary placeholder for the trace, so metadata such as a session ID isn't saved. See [Track Users & Sessions](/genai/tracing/track-users-sessions).
 
 ## Prerequisites
 
