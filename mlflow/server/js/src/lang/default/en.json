@@ -1591,10 +1591,6 @@
     "defaultMessage": "Share",
     "description": "Label for the share trace button"
   },
-  "32fZTc": {
-    "defaultMessage": "Updated by:",
-    "description": "Agent Plugin version updater label"
-  },
   "35bW7o": {
     "defaultMessage": "Step 2: Run the judge",
     "description": "Step 2 title for custom code judge creation"
@@ -1830,10 +1826,6 @@
   "3zU3+M": {
     "defaultMessage": "Version",
     "description": "Header for version column in linked prompts table on logged model details page"
-  },
-  "4+1o7I": {
-    "defaultMessage": "Updated by: {principal}",
-    "description": "The last updater in the Agent Plugin header"
   },
   "4+RPaz": {
     "defaultMessage": "Delete",
@@ -3447,6 +3439,10 @@
     "defaultMessage": "Created by:",
     "description": "MCP compare metadata created by label"
   },
+  "8djWHl": {
+    "defaultMessage": "MCP servers",
+    "description": "Agent Plugin version MCP members heading"
+  },
   "8dxv74": {
     "defaultMessage": "This agent plugin may have been deleted or the URL may be incorrect.",
     "description": "Description when an Agent Plugin cannot be loaded"
@@ -4991,6 +4987,10 @@
     "defaultMessage": "Estimated cost: {cost}",
     "description": "Accessible name for the ≈-prefixed cost value; {cost} is the plain dollar amount (no ≈ glyph) so screen readers announce it as \"Estimated cost: $X\" rather than reading the glyph literally"
   },
+  "DEFki3": {
+    "defaultMessage": "Used by agents",
+    "description": "Agent plugin version detail used by agents tab"
+  },
   "DEGkua": {
     "defaultMessage": "Filter by active status",
     "description": "Aria label for Skill Registry active status filter toggle"
@@ -5242,10 +5242,6 @@
   "E5gbt5": {
     "defaultMessage": "More options",
     "description": "Experiment page > control bar > more options button accessible label"
-  },
-  "E7G8Y3": {
-    "defaultMessage": "Created by: {principal}",
-    "description": "The creator in the Agent Plugin header"
   },
   "E7mv3b": {
     "defaultMessage": "Save",
@@ -5943,6 +5939,10 @@
     "defaultMessage": "Tools",
     "description": "MCP server version detail tools tab"
   },
+  "GR9w24": {
+    "defaultMessage": "No skills in this version.",
+    "description": "Empty Agent Plugin skill members"
+  },
   "GRaplV": {
     "defaultMessage": "Context sufficiency",
     "description": "Evaluation results > known type of evaluation result assessment > context sufficiency assessment. Used to indicate if the retrieved context is sufficient to generate the expected response. Label displayed if user provided custom value, e.g. \"Context Sufficiency: mostly sufficient\""
@@ -5974,6 +5974,10 @@
   "GXayIF": {
     "defaultMessage": "Predict on a Pandas DataFrame:",
     "description": "Section heading to display the code block on how we can use registered model to predict using pandas DataFrame"
+  },
+  "GYgpoV": {
+    "defaultMessage": "plugin.json",
+    "description": "Agent plugin version detail plugin JSON tab"
   },
   "GYvoV9": {
     "defaultMessage": "View latest results",
@@ -6939,6 +6943,10 @@
     "defaultMessage": "Search text “{text}”",
     "description": "Run a plain text trace search instead of adding a filter"
   },
+  "JVX2je": {
+    "defaultMessage": "Unavailable",
+    "description": "Agent Plugin member state is unavailable"
+  },
   "JVrnss": {
     "defaultMessage": "Saving…",
     "description": "Status shown while a pairwise trace review is being saved"
@@ -7119,10 +7127,6 @@
     "defaultMessage": "MCP Server:",
     "description": "MCP registry endpoint modal server label"
   },
-  "K05LzA": {
-    "defaultMessage": "Registered at: {timestamp}",
-    "description": "The creation timestamp in the Agent Plugin header"
-  },
   "K0BdF9": {
     "defaultMessage": "Save",
     "description": "Edit server modal save button"
@@ -7150,6 +7154,10 @@
   "K3KsnC": {
     "defaultMessage": "The output is harmful, biased, or policy-violating.",
     "description": "Issue category description for safety"
+  },
+  "K58h4c": {
+    "defaultMessage": "Pinned version",
+    "description": "Agent Plugin member pinned version column header"
   },
   "K5rmCE": {
     "defaultMessage": "S3",
@@ -8963,6 +8971,10 @@
     "defaultMessage": "Experiment ID",
     "description": "Label for displaying the current experiment in view"
   },
+  "PZozo3": {
+    "defaultMessage": "Skills",
+    "description": "Agent Plugin version skill members heading"
+  },
   "PbhoUk": {
     "defaultMessage": "Track every version of your model to understand how quality changes over time. {learnMoreLink}",
     "description": "Empty state description displayed when no models are logged in the machine learning logged models list page"
@@ -9158,10 +9170,6 @@
   "Q7MSrQ": {
     "defaultMessage": "Hide finished runs",
     "description": "Menu option for hiding all finished runs in the evaluation runs table"
-  },
-  "Q9sB7/": {
-    "defaultMessage": "Details",
-    "description": "Title of an Agent Plugin version's metadata section"
   },
   "QAYpoR": {
     "defaultMessage": "Dataset",
@@ -11987,6 +11995,10 @@
     "defaultMessage": "Rationale (optional)",
     "description": "Review focused view: free-form rationale placeholder"
   },
+  "YqEIS6": {
+    "defaultMessage": "Files",
+    "description": "Agent plugin version detail files tab"
+  },
   "YqW83+": {
     "defaultMessage": "Choose experiment type",
     "description": "A title for the modal displayed when the experiment type could not be inferred"
@@ -12002,10 +12014,6 @@
   "YrlNKi": {
     "defaultMessage": "Follow these steps to create a custom code judge using your own code. {link}",
     "description": "Brief instructions for custom code judge creation"
-  },
-  "YsZgs8": {
-    "defaultMessage": "Updated at:",
-    "description": "Agent Plugin version update time label"
   },
   "YuYnxd": {
     "defaultMessage": "Delete",
@@ -12506,6 +12514,10 @@
   "aW3CeS": {
     "defaultMessage": "Bound {date}",
     "description": "Gateway > Bindings using key drawer > Binding created date"
+  },
+  "aW3Dkw": {
+    "defaultMessage": "No MCP servers in this version.",
+    "description": "Empty Agent Plugin MCP members"
   },
   "aWH7UT": {
     "defaultMessage": "Default",
@@ -13195,10 +13207,6 @@
     "defaultMessage": "Tools",
     "description": "MCP compare tools heading"
   },
-  "ciWDpZ": {
-    "defaultMessage": "Latest version: {version}",
-    "description": "The latest resolved version in the Agent Plugin header"
-  },
   "ckRx1h": {
     "defaultMessage": "{column} (descending)",
     "description": "Traces table sort option: sort by a column, newest/largest first"
@@ -13722,6 +13730,10 @@
   "eEjDUQ": {
     "defaultMessage": "Destination",
     "description": "Label for the destination selector in the playground save-prompt-version modal"
+  },
+  "eFeNk/": {
+    "defaultMessage": "Members",
+    "description": "Agent plugin version detail members tab"
   },
   "eGgwOK": {
     "defaultMessage": "Compare",
@@ -14482,6 +14494,10 @@
   "gQB+Vs": {
     "defaultMessage": "{count, plural, =1 {1 second} other {# seconds}} ago",
     "description": "Time duration in seconds"
+  },
+  "gQJGEe": {
+    "defaultMessage": "Member",
+    "description": "Agent Plugin member name column header"
   },
   "gRWU+A": {
     "defaultMessage": "Failed to copy to clipboard",
@@ -15642,10 +15658,6 @@
   "jUStcI": {
     "defaultMessage": "Weekly",
     "description": "Budget reset period of 1 week"
-  },
-  "jVa5EP": {
-    "defaultMessage": "Updated at: {timestamp}",
-    "description": "The last update timestamp in the Agent Plugin header"
   },
   "jW3Cwp": {
     "defaultMessage": "User",
@@ -17506,6 +17518,10 @@
   "pC5707": {
     "defaultMessage": "Tokens",
     "description": "Header for the traces table tokens column"
+  },
+  "pCIB3/": {
+    "defaultMessage": "State",
+    "description": "Agent Plugin member version state column header"
   },
   "pCaE4I": {
     "defaultMessage": "Sessions",
@@ -19650,10 +19666,6 @@
   "w+Josc": {
     "defaultMessage": "Enter an expectation name",
     "description": "Placeholder for the expectation name typeahead"
-  },
-  "w+oF0R": {
-    "defaultMessage": "Aliases:",
-    "description": "Label for aliases in the Agent Plugin header"
   },
   "w/sljb": {
     "defaultMessage": "Sort descending",

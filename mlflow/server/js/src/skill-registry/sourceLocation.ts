@@ -7,14 +7,11 @@ import {
   type RegisterUploadedSkillRequest,
   type UploadedSkillVersionRequest,
 } from './types';
-import { SCP_GIT_REMOTE_PATTERN, safeDecode } from './utils';
+import { SCP_GIT_REMOTE_PATTERN, parseSkillIdentityInput, safeDecode } from './utils';
 
 export type SkillRegistrationSourceType = 'git' | 'oci' | 'zip';
 
-const SKILL_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const ORGANIZATION_NAME_PATTERN = /^[a-z0-9]+([-.][a-z0-9]+)*$/;
 const MAX_FIELD_LENGTH = 2048;
-const MAX_NAME_LENGTH = 64;
 
 export interface ParsedSkillLocation {
   sourceType: SkillRegistrationSourceType;
@@ -222,31 +219,6 @@ export const parseSkillLocation = (location: string): ParsedSkillLocation | unde
   }
 
   return undefined;
-};
-
-/** Skill names follow the Agent Skills rule: lowercase letters, digits and single hyphens, at most 64 characters. */
-export const isValidSkillName = (name: string) => SKILL_NAME_PATTERN.test(name) && name.length <= MAX_NAME_LENGTH;
-
-export const parseSkillIdentityInput = (
-  identity: string,
-): { name: string; organization: string } | { error: 'name_required' | 'name_invalid' | 'organization_invalid' } => {
-  const trimmed = identity.trim();
-  if (!trimmed) return { error: 'name_required' };
-  let name = trimmed;
-  let organization = '';
-  if (trimmed.startsWith('@')) {
-    const slash = trimmed.indexOf('/');
-    if (slash <= 1 || slash === trimmed.length - 1 || trimmed.slice(slash + 1).includes('/')) {
-      return { error: 'name_invalid' };
-    }
-    organization = trimmed.slice(1, slash);
-    name = trimmed.slice(slash + 1);
-  }
-  if (!isValidSkillName(name)) return { error: 'name_invalid' };
-  if (organization && (!ORGANIZATION_NAME_PATTERN.test(organization) || organization.length > MAX_NAME_LENGTH)) {
-    return { error: 'organization_invalid' };
-  }
-  return { name, organization };
 };
 
 const creatableStatus = (status: SkillStatus): CreateSkillVersionStatus | undefined =>

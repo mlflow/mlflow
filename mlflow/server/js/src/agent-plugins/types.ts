@@ -78,6 +78,11 @@ export type AgentPluginVersion = AgentPluginAuditFields & {
   tags: Record<string, string>;
   skills: string[];
   mcp_servers: Record<string, AgentPluginMCPReference>;
+  /** Dev stub enrichment only. Real responses currently contain references, not member metadata. */
+  dev_member_metadata?: {
+    skill_statuses?: Record<string, AgentPluginStatus>;
+    mcp_versions?: Record<string, { version: string; status: AgentPluginStatus }>;
+  };
   aliases: string[];
   workspace?: string | null;
 };

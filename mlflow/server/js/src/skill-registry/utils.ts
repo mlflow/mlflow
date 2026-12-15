@@ -51,10 +51,40 @@ export const STATUS_TAG_COLOR: Record<SkillStatus, TagProps['color']> = {
 
 export const SKILL_CATALOG_SOURCE_TYPE_OPTIONS: SkillSourceType[] = ['git', 'oci', 'zip', 'mlflow'];
 
+const SKILL_URI_PREFIX = 'skills:/';
+const SKILL_NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const ORGANIZATION_NAME_PATTERN = /^[a-z0-9]+([-.][a-z0-9]+)*$/;
+const MAX_NAME_LENGTH = 64;
+
 export const formatSkillIdentity = (name: string, organization = ''): string =>
   organization ? `@${organization}/${name}` : name;
 
 export const formatSkillOrganization = (organization = ''): string => (organization ? `@${organization}` : '');
+
+/** Skill names follow the Agent Skills rule: lowercase letters, digits and single hyphens, at most 64 characters. */
+export const isValidSkillName = (name: string) => SKILL_NAME_PATTERN.test(name) && name.length <= MAX_NAME_LENGTH;
+
+export const parseSkillIdentityInput = (
+  identity: string,
+): { name: string; organization: string } | { error: 'name_required' | 'name_invalid' | 'organization_invalid' } => {
+  const trimmed = identity.trim();
+  if (!trimmed) return { error: 'name_required' };
+  let name = trimmed;
+  let organization = '';
+  if (trimmed.startsWith('@')) {
+    const slash = trimmed.indexOf('/');
+    if (slash <= 1 || slash === trimmed.length - 1 || trimmed.slice(slash + 1).includes('/')) {
+      return { error: 'name_invalid' };
+    }
+    organization = trimmed.slice(1, slash);
+    name = trimmed.slice(slash + 1);
+  }
+  if (!isValidSkillName(name)) return { error: 'name_invalid' };
+  if (organization && (!ORGANIZATION_NAME_PATTERN.test(organization) || organization.length > MAX_NAME_LENGTH)) {
+    return { error: 'organization_invalid' };
+  }
+  return { name, organization };
+};
 
 export const formatSkillSourceLabel = (sourceType?: SkillSourceType | null): string => {
   switch (sourceType) {
@@ -215,7 +245,7 @@ export const parseSkillRouteParams = (params: { skillKey?: string; organization?
 
 export const formatSkillUri = (name: string, organization = '', version?: number) => {
   const identity = formatSkillIdentity(name, organization);
-  return version == null ? `skills:/${identity}` : `skills:/${identity}/${version}`;
+  return version == null ? `${SKILL_URI_PREFIX}${identity}` : `${SKILL_URI_PREFIX}${identity}/${version}`;
 };
 
 export const formatSkillAliasUri = (name: string, organization = '', alias: string) =>
@@ -275,6 +305,21 @@ export const parseSkillVersionParam = (value: string | null): number | undefined
     return undefined;
   }
   return Number(value);
+};
+
+export const parsePinnedSkillUri = (uri: string) => {
+  if (!uri.startsWith(SKILL_URI_PREFIX)) return undefined;
+  const reference = uri.slice(SKILL_URI_PREFIX.length);
+  const separator = reference.lastIndexOf('/');
+  if (separator < 0) return undefined;
+
+  const version = parseSkillVersionParam(reference.slice(separator + 1));
+  if (version == null || !Number.isSafeInteger(version)) return undefined;
+
+  const identity = parseSkillIdentityInput(reference.slice(0, separator));
+  // Unlike form input, a stored URI must not require trimming or normalization.
+  if ('error' in identity || formatSkillUri(identity.name, identity.organization, version) !== uri) return undefined;
+  return { ...identity, version };
 };
 
 export const isPermissionDeniedError = (error: Error | null | undefined) =>

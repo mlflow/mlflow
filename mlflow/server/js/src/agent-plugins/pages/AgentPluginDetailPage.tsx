@@ -2,15 +2,11 @@ import {
   Spacer,
   Header,
   Breadcrumb,
-  Typography,
   useDesignSystemTheme,
   Alert,
   GenericSkeleton,
   LockIcon,
   TableSkeleton,
-  Button,
-  DropdownMenu,
-  OverflowIcon,
 } from '@databricks/design-system';
 import { withErrorBoundary } from '../../common/utils/withErrorBoundary';
 import { FormattedMessage, useIntl } from 'react-intl';
@@ -21,9 +17,6 @@ import { Link, useParams } from '../../common/utils/RoutingUtils';
 import AgentPluginRegistryRoutes from '../routes';
 import type { AgentPlugin } from '../types';
 import { RegistryStatusBadge } from '../../common/components/RegistryStatusBadge';
-import { flexRowWrapStyles, headerIconStyles } from '../../common/styles/registry-styles';
-import { AliasTag } from '../../common/components/AliasTag';
-import Utils from '../../common/utils/Utils';
 import { AgentPluginIcon } from '../components/AgentPluginIcon';
 import { AgentPluginTags } from '../components/AgentPluginTags';
 import { AgentPluginStatus } from '../types';
@@ -39,7 +32,7 @@ import { isPermissionDeniedError, isNotFoundError } from '../../skill-registry/u
 import { useAgentPluginQuery } from '../hooks/useAgentPluginQuery';
 import { useAgentPluginVersionSelection } from '../hooks/useAgentPluginVersionSelection';
 import { AgentPluginVersionList } from '../components/AgentPluginVersionList';
-import { AgentPluginVersionDetail } from '../components/AgentPluginVersionDetail';
+import { AgentPluginVersionDetail } from '../components/versiondetail/AgentPluginVersionDetail';
 
 const breadcrumbs = (
   <Breadcrumb>
@@ -57,79 +50,19 @@ const breadcrumbs = (
   </Breadcrumb>
 );
 
-const AgentPluginDetailHeader = ({
-  plugin,
-  canUpdate,
-  onCreateVersion,
-  onEdit,
-  onDelete,
-}: {
-  plugin: AgentPlugin;
-  canUpdate: boolean;
-  onCreateVersion: () => void;
-  onEdit: () => void;
-  onDelete?: () => void;
-}) => {
+const AgentPluginDetailHeader = ({ plugin }: { plugin: AgentPlugin }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const isDimmed = isAgentPluginDimmed(plugin);
-  const aliases = plugin.aliases.filter(({ alias }) => alias !== 'latest');
-  const rowStyles = { ...flexRowWrapStyles(theme), marginTop: theme.spacing.xs };
 
   return (
     <>
       <Header
         breadcrumbs={breadcrumbs}
         allowTitleWrap={false}
-        buttons={
-          <>
-            {(canUpdate || onDelete) && (
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild>
-                  <Button
-                    componentId="mlflow.skill_registry.detail.actions"
-                    icon={<OverflowIcon />}
-                    aria-label={intl.formatMessage({
-                      defaultMessage: 'More actions',
-                      description: 'Aria label for skill detail actions menu',
-                    })}
-                  />
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Content>
-                  {canUpdate && (
-                    <DropdownMenu.Item componentId="mlflow.skill_registry.detail.actions.edit" onClick={onEdit}>
-                      <FormattedMessage
-                        defaultMessage="Edit"
-                        description="Skill detail action that edits description and icons"
-                      />
-                    </DropdownMenu.Item>
-                  )}
-                  {onDelete && (
-                    <DropdownMenu.Item componentId="mlflow.skill_registry.detail.actions.delete" onClick={onDelete}>
-                      <FormattedMessage
-                        defaultMessage="Delete"
-                        description="Skill detail action that deletes the skill"
-                      />
-                    </DropdownMenu.Item>
-                  )}
-                </DropdownMenu.Content>
-              </DropdownMenu.Root>
-            )}
-            {canUpdate && (
-              <Button componentId="mlflow.skill_registry.create_version" type="primary" onClick={onCreateVersion}>
-                <FormattedMessage
-                  defaultMessage="Create skill version"
-                  description="Button that adds an external-source version to this skill"
-                />
-              </Button>
-            )}
-          </>
-        }
         title={
           <span css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
-            <span css={headerIconStyles(theme)}>
-              <AgentPluginIcon icons={plugin.icons} name={plugin.name} />
-            </span>
+            <AgentPluginIcon icons={plugin.icons} css={{ width: 24, height: 24 }} />
             <span css={{ overflowWrap: 'anywhere' }}>
               {formatAgentPluginIdentity(plugin.name, plugin.organization)}
             </span>
@@ -158,7 +91,7 @@ const AgentPluginDetailHeader = ({
         />
       )}
       {Object.keys(plugin.tags).length > 0 && (
-        <div css={rowStyles}>
+        <div css={{ paddingBlock: theme.spacing.xs }}>
           <AgentPluginTags tags={plugin.tags} wrap />
         </div>
       )}
@@ -290,13 +223,7 @@ const AgentPluginDetailPage = () => {
   return (
     <ScrollablePageWrapper css={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       <Spacer shrinks={false} />
-      <AgentPluginDetailHeader
-        canUpdate
-        plugin={plugin}
-        onEdit={() => {}}
-        onDelete={() => {}}
-        onCreateVersion={() => {}}
-      />
+      <AgentPluginDetailHeader plugin={plugin} />
       <Spacer shrinks={false} />
       <div css={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
         <div css={{ flex: '0 0 320px', display: 'flex', flexDirection: 'column' }}>

@@ -3,10 +3,10 @@ import { SkillStatus } from './types';
 import {
   buildExternalSkillVersionRequest,
   buildUploadedSkillVersionRequest,
-  parseSkillIdentityInput,
   parseSkillLocation,
   toRegisterSkillRequest,
 } from './sourceLocation';
+import { parseSkillIdentityInput } from './utils';
 import {
   buildRegistrationSnippets,
   formatSkillImportCli,

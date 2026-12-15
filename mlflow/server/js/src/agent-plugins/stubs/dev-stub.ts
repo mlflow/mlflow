@@ -1,3 +1,4 @@
+import { parsePinnedSkillUri } from '../../skill-registry/utils';
 import { agentPluginDevEntries, type AgentPluginDevEntry } from './dev-stub-data';
 import { getAgentPluginFixtureResponse, mcpEndpointFixtures } from '../test-utils';
 
@@ -86,7 +87,7 @@ const matchesEntry = ({ plugin, versions }: AgentPluginDevEntry, clauses: Filter
         return matchesValue(plugin[clause.field], clause);
       case 'member_name':
         return versions.some(({ skills }) =>
-          skills.some((uri) => matchesValue(/^skills:\/(?:@[^/]+\/)?([^/@]+)/.exec(uri)?.[1], clause)),
+          skills.some((uri) => matchesValue(parsePinnedSkillUri(uri)?.name, clause)),
         );
       case 'mcp_member_name':
       case 'mcp_server_name':

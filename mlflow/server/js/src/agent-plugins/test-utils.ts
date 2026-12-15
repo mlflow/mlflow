@@ -74,6 +74,7 @@ export const agentPluginFixtures = {
     ref: 'main',
     subpath: 'plugins/pr-workflow',
     skills: ['skills:/@acme/code-review/1'],
+    dev_member_metadata: { skill_statuses: { 'skills:/@acme/code-review/1': SkillStatus.DEPRECATED } },
   }),
   assembled: createMockAgentPluginVersion({
     version: '2.0.0',
@@ -82,6 +83,10 @@ export const agentPluginFixtures = {
     mcp_servers: {
       search: { endpoint_id: mcpEndpointFixtures.associated.endpoint_id },
       custom: { endpoint_id: mcpEndpointFixtures.unassociated.endpoint_id },
+    },
+    dev_member_metadata: {
+      skill_statuses: { 'skills:/@acme/code-review/2': SkillStatus.ACTIVE },
+      mcp_versions: { search: { version: '1.4.0', status: SkillStatus.ACTIVE } },
     },
   }),
   zeroMember: createMockAgentPluginVersion({ version: '3.0.0', status: SkillStatus.DRAFT }),

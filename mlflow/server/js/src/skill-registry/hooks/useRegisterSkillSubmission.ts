@@ -3,10 +3,15 @@ import { useIntl, type IntlShape } from 'react-intl';
 
 import Utils from '../../common/utils/Utils';
 import { SkillRegistryApi } from '../api';
-import { parseSkillIdentityInput } from '../sourceLocation';
 import type { RegistryIcon, SkillVersion } from '../types';
 import { settleAll } from '../../common/utils/registryWrites';
-import { formatSkillIdentity, isAlreadyExistsError, isNotFoundError, isPermissionDeniedError } from '../utils';
+import {
+  formatSkillIdentity,
+  isAlreadyExistsError,
+  isNotFoundError,
+  isPermissionDeniedError,
+  parseSkillIdentityInput,
+} from '../utils';
 import { useInvalidateSkillQueries } from './useInvalidateSkillQueries';
 import { useRegisterSkillMutation, type RegisterSkillMutationInput } from './useRegisterSkillMutation';
 

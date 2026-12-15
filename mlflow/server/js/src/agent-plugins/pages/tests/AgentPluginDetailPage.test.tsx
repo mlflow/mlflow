@@ -9,7 +9,12 @@ import { QueryClient, QueryClientProvider } from '../../../common/utils/reactQue
 import { testRoute, TestRouter } from '../../../common/utils/RoutingTestUtils';
 import { setupServer } from '../../../common/utils/setup-msw';
 import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
-import { createMockAgentPlugin, createMockAgentPluginVersion, getMockedAgentPluginHandlers } from '../../test-utils';
+import {
+  createMockAgentPlugin,
+  createMockAgentPluginVersion,
+  getMockedAgentPluginHandlers,
+  mcpEndpointFixtures,
+} from '../../test-utils';
 import { AgentPluginStatus } from '../../types';
 import AgentPluginDetailPage from '../AgentPluginDetailPage';
 
@@ -62,6 +67,15 @@ const latestVersion = createMockAgentPluginVersion({
   created_by: 'alice@example.com',
   last_updated_by: 'release-manager@example.com',
   tags: { release: 'stable', owner: 'on-call' },
+  skills: ['skills:/@platform/triage/2'],
+  mcp_servers: {
+    search: { endpoint_id: mcpEndpointFixtures.associated.endpoint_id },
+    custom: { endpoint_id: mcpEndpointFixtures.unassociated.endpoint_id },
+  },
+  dev_member_metadata: {
+    skill_statuses: { 'skills:/@platform/triage/2': AgentPluginStatus.DEPRECATED },
+    mcp_versions: { search: { version: '1.4.0', status: AgentPluginStatus.ACTIVE } },
+  },
   creation_timestamp: Date.UTC(2026, 10, 10, 12),
   last_updated_timestamp: Date.UTC(2026, 10, 12, 12),
 });
@@ -292,6 +306,34 @@ describe('AgentPluginDetailPage', () => {
     expect(screen.getByText('Updated by: registry-admin@example.com')).toBeInTheDocument();
     expect(screen.getByText('Investigate incidents and prepare remediation reports.')).toBeInTheDocument();
     expect(getVersionLabels()).toHaveLength(6);
+  });
+
+  it('shows members for the selected version and links to the pinned skill version', async () => {
+    renderPage();
+    await userEvent.click(await screen.findByRole('tab', { name: 'Members' }));
+
+    const skills = within(screen.getByRole('region', { name: 'Skills' }));
+    expect(skills.getByText('1')).toBeInTheDocument();
+    expect(skills.getByRole('link', { name: '@platform/triage' })).toHaveAttribute(
+      'href',
+      '/skills/@platform/triage?version=2',
+    );
+    expect(skills.getByText('Deprecated')).toBeInTheDocument();
+
+    const mcp = within(screen.getByRole('region', { name: 'MCP servers' }));
+    expect(mcp.getByText('2')).toBeInTheDocument();
+    const search = within(mcp.getByRole('row', { name: /search/ }));
+    expect(search.getByText('1.4.0')).toBeInTheDocument();
+    expect(search.getByText('Active')).toBeInTheDocument();
+    expect(within(mcp.getByRole('row', { name: /custom/ })).getByText('Unavailable')).toBeInTheDocument();
+    expect(mcp.queryByText(mcpEndpointFixtures.associated.endpoint_id)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByText('Version 2.9.0'));
+
+    const members = within(screen.getByRole('tabpanel', { name: 'Members' }));
+    expect(members.getByText('No skills in this version.')).toBeInTheDocument();
+    expect(members.getByText('No MCP servers in this version.')).toBeInTheDocument();
+    expect(members.queryByRole('table')).not.toBeInTheDocument();
   });
 
   it('opens a pinned prerelease with build metadata even when it is not on the first page', async () => {

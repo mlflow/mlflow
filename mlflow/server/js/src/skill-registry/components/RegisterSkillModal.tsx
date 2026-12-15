@@ -32,8 +32,6 @@ import {
 import {
   buildExternalSkillVersionRequest,
   buildUploadedSkillVersionRequest,
-  isValidSkillName,
-  parseSkillIdentityInput,
   parseSkillLocation,
   toRegisterSkillRequest,
   type SkillRegistrationErrorCode,
@@ -42,7 +40,7 @@ import {
 } from '../sourceLocation';
 import { buildRegistrationSnippets, formatSkillImportCli } from '../snippets';
 import { SkillStatus, type RegistryIcon, type SkillVersion } from '../types';
-import { formatSkillIdentity, formatSkillStatusLabel } from '../utils';
+import { formatSkillIdentity, formatSkillStatusLabel, isValidSkillName, parseSkillIdentityInput } from '../utils';
 import { PointerSourceFields } from './PointerSourceFields';
 import { UploadFolderField } from './UploadFolderField';
 
