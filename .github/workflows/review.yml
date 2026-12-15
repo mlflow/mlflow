@@ -512,8 +512,8 @@ jobs:
 
   # Merge-risk smoke test (simple floor-based rubric): a silent Claude
   # Code run per review, using the merge-risk skill like the other agent bots.
-  # Read-only on GitHub; the merge-risk-label job adds the `small-change` label
-  # when the verdict is small. The verdict also lives on an MLflow trace
+  # Read-only on GitHub; the merge-risk-label job syncs the `small-change` label
+  # from its verdict. The verdict also lives on an MLflow trace
   # for weekly calibration. Later the reviewer agent factors this into its
   # assessment. Off until the repo variable MERGE_RISK_MLFLOW_EXPERIMENT_ID
   # is set; classification is best-effort and never fails a review.
@@ -651,9 +651,10 @@ jobs:
           fi
           # The agent follows payload.schema.yml by contract; nothing validates the shape here.
           echo "valid=true" >> "$GITHUB_OUTPUT"
-          # Only a literal `true` labels the PR.
-          if [ "$(jq '.small_change == true' "$v")" = true ]; then
-            echo "small_change=true" >> "$GITHUB_OUTPUT"
+          # A malformed verdict leaves the label alone; a borderline one counts as not small.
+          if small=$(jq -s -r 'if length == 1 and (.[0].small_change | type == "boolean")
+              then .[0] | .small_change and .borderline == false else error end' "$v" 2>/dev/null); then
+            echo "small_change=$small" >> "$GITHUB_OUTPUT"
           fi
           # The rationale echoes untrusted PR data; print it with commands stopped.
           token=$(cat /proc/sys/kernel/random/uuid)
@@ -699,16 +700,22 @@ jobs:
   # Separate job so the write token never shares a runner with the agent.
   merge-risk-label:
     needs: merge-risk
-    if: needs.merge-risk.outputs.small_change == 'true'
+    if: needs.merge-risk.outputs.small_change != ''
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       pull-requests: write
     steps:
-      - name: Add the small-change label
+      - name: Sync the small-change label
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
+          SMALL_CHANGE: ${{ needs.merge-risk.outputs.small_change }}
         run: |
-          gh api -X POST "repos/$REPO/issues/$PR_NUMBER/labels" -f 'labels[]=small-change' --silent
+          labels="repos/$REPO/issues/$PR_NUMBER/labels"
+          if [ "$SMALL_CHANGE" = true ]; then
+            gh api -X POST "$labels" -f 'labels[]=small-change' --silent
+          elif gh api "$labels" --jq 'any(.[]; .name == "small-change")' | grep -qx true; then
+            gh api -X DELETE "$labels/small-change" --silent
+          fi
