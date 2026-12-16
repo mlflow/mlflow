@@ -3,7 +3,7 @@ import time
 from unittest.mock import patch
 
 import pytest
-from google.protobuf.json_format import MessageToDict, ParseDict
+from google.protobuf.json_format import MessageToDict, ParseDict, ParseError
 from google.protobuf.struct_pb2 import Value
 
 from mlflow.entities.assessment import (
@@ -391,8 +391,6 @@ def test_feedback_value_proto_dict_conversion(value, error):
         2**53 + 1,
         {"rating": 4, "ids": [1, 2]},
         [1, 2.5, "a", True, {"n": 3}],
-        (1, 2),
-        {"ids": (1, 2)},
     ],
 )
 def test_feedback_int_keeps_its_value_and_type(value):
@@ -414,7 +412,7 @@ def test_feedback_int_keeps_its_value_and_type(value):
 
 @pytest.mark.parametrize(
     "value",
-    [True, False, 4.5, 4.0, "4", ["a", "b"], ("a", "b"), {"score": 0.5, "pass": True}, None],
+    [True, False, 4.5, 4.0, "4", ["a", "b"], {"score": 0.5, "pass": True}, None],
 )
 def test_feedback_without_an_int_is_not_serialized(value):
     feedback = FeedbackValue(value)
@@ -427,6 +425,28 @@ def test_feedback_without_an_int_is_not_serialized(value):
         FeedbackValue.from_dictionary(feedback.to_dictionary()),
     ):
         assert json.dumps(result.value, sort_keys=True) == json.dumps(value, sort_keys=True)
+
+
+@pytest.mark.parametrize(
+    ("value", "is_serialized"),
+    [((1, 2), True), ({"ids": (1, 2)}, True), (("a", "b"), False)],
+)
+def test_feedback_tuple_is_serialized_when_it_has_an_int(value, is_serialized):
+    try:
+        ParseDict(value, Value())
+    except ParseError:
+        pytest.skip("This protobuf version does not accept a tuple in a `Value`")
+
+    feedback = FeedbackValue(value)
+    proto = feedback.to_proto()
+    assert proto.HasField("serialized_value") == is_serialized
+
+    for result in (
+        FeedbackValue.from_proto(proto),
+        FeedbackValue.from_dictionary(feedback.to_dictionary()),
+    ):
+        # A tuple reads back as a list, and `json.dumps` writes both the same way
+        assert json.dumps(result.value) == json.dumps(value)
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
