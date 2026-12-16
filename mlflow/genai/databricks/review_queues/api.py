@@ -1801,8 +1801,9 @@ def assign_review_queue_items(
     never removes an assignee; named items that are assigned or not ``PENDING`` are skipped.
     If no items are eligible, the call returns an empty list.
 
-    - ``ROUND_ROBIN`` splits the items evenly across the candidates, starting with the
-      candidates who have the fewest pending items (ties go by user ID).
+    - ``ROUND_ROBIN`` splits the items evenly across the candidates: each gets an even share
+      whatever their load, and the extra items in an uneven split go to the candidates with
+      the fewest pending items (ties go by user ID).
     - ``LEAST_ASSIGNED`` assigns each item to the ``assignees_per_item`` candidates who have
       the fewest pending items.
 
