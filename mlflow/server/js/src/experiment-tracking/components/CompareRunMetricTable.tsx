@@ -210,7 +210,8 @@ interface CompareRunMetricTableHeaderCellProps {
   onMouseLeave: () => void;
 }
 
-function CompareRunMetricTableHeaderCell({
+// react-virtualized clones cached cells while scrolling; memo preserves unchanged cells.
+const CompareRunMetricTableHeaderCell = React.memo(function CompareRunMetricTableHeaderCell({
   key,
   style,
   highlightDiff,
@@ -247,7 +248,7 @@ function CompareRunMetricTableHeaderCell({
       </Link>
     </div>
   );
-}
+});
 
 interface CompareRunMetricTableBodyCellProps {
   key: string;
@@ -259,7 +260,8 @@ interface CompareRunMetricTableBodyCellProps {
   onMouseLeave: () => void;
 }
 
-function CompareRunMetricTableBodyCell({
+// react-virtualized clones cached cells while scrolling; memo preserves unchanged cells.
+const CompareRunMetricTableBodyCell = React.memo(function CompareRunMetricTableBodyCell({
   key,
   style,
   formattedMetric,
@@ -299,4 +301,4 @@ function CompareRunMetricTableBodyCell({
       </Tooltip>
     </div>
   );
-}
+});
