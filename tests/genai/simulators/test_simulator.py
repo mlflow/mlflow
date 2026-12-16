@@ -553,11 +553,11 @@ def test_reassignment_from_evaluation_dataset_to_list_clears_source_dataset():
 def test_reassignment_from_list_to_evaluation_dataset_sets_source_dataset(simple_test_case):
     simulator = ConversationSimulator(test_cases=[simple_test_case], max_turns=2)
     dataset = create_mock_evaluation_dataset([{"goal": "Managed goal"}])
-    dataset.name = "managed-dataset"
+    dataset._to_mlflow_entity.return_value.name = "managed-dataset"
 
     simulator.test_cases = dataset
 
-    assert simulator._source_dataset is dataset
+    assert simulator._source_dataset is dataset._to_mlflow_entity.return_value
     assert simulator._get_dataset_name() == "managed-dataset"
 
 
@@ -569,7 +569,8 @@ def test_invalid_reassignment_preserves_source_dataset():
     with pytest.raises(ValueError, match="test_cases cannot be empty"):
         simulator.test_cases = []
 
-    assert simulator._source_dataset is dataset
+    dataset._to_mlflow_entity.assert_called_once()
+    assert simulator._source_dataset is dataset._to_mlflow_entity.return_value
     assert simulator.test_cases == original_test_cases
 
 
@@ -920,7 +921,7 @@ def test_conversation_simulator_get_dataset_name_default():
 def test_conversation_simulator_get_dataset_name_from_evaluation_dataset():
     inputs = [{"goal": "Learn about MLflow"}]
     mock_dataset = create_mock_evaluation_dataset(inputs)
-    mock_dataset.name = "my_custom_dataset"
+    mock_dataset._to_mlflow_entity.return_value.name = "my_custom_dataset"
 
     simulator = ConversationSimulator(test_cases=mock_dataset, max_turns=2)
 

@@ -2565,6 +2565,53 @@ def test_evaluate_with_simulator_preserves_managed_dataset_identity(db_uri):
     assert metric.dataset_digest == dataset.digest
 
 
+def test_evaluate_with_simulator_logs_dataset_digest_at_construction(db_uri):
+    mlflow.set_tracking_uri(db_uri)
+    experiment = mlflow.set_experiment("test-experiment")
+    dataset = create_dataset(
+        name="conversation-test-cases",
+        experiment_id=experiment.experiment_id,
+    )
+    dataset.merge_records([{"inputs": {"goal": "get help"}}])
+    simulated_digest = dataset.digest
+
+    simulator = ConversationSimulator(
+        test_cases=dataset,
+        max_turns=2,
+        user_agent_class=MockUserAgent,
+    )
+    dataset.merge_records([{"inputs": {"goal": "never simulated"}}])
+    assert dataset.digest != simulated_digest
+
+    def mock_predict_fn(input: list[dict[str, Any]], **kwargs):
+        return {"content": "Response"}
+
+    model = mlflow.create_external_model(name="simulator-model")
+
+    with mock.patch(
+        "mlflow.genai.simulators.simulator.invoke_model_without_tracing",
+        return_value='{"rationale": "Goal achieved!", "result": "yes"}',
+    ):
+        result = mlflow.genai.evaluate(
+            data=simulator,
+            predict_fn=mock_predict_fn,
+            scorers=[has_trace],
+            model_id=model.model_id,
+        )
+
+    run = mlflow.get_run(result.run_id)
+    assert len(run.inputs.dataset_inputs) == 1
+    dataset_input = run.inputs.dataset_inputs[0].dataset
+    assert dataset_input.name == dataset.name
+    assert dataset_input.digest == simulated_digest
+    assert json.loads(dataset_input.source)["dataset_id"] == dataset.dataset_id
+
+    metric = next(
+        m for m in mlflow.get_logged_model(model.model_id).metrics if m.key == "has_trace/mean"
+    )
+    assert metric.dataset_digest == simulated_digest
+
+
 def test_evaluate_with_simulator_within_parent_run(tmp_path):
     mlflow.set_tracking_uri(f"sqlite:///{tmp_path}/mlflow.db")
     mlflow.set_experiment("test-experiment")

@@ -496,11 +496,15 @@ class ConversationSimulator:
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "test_cases":
-            # Track the managed dataset that supplied the test cases so evaluation can log it as
-            # the run input. Set only after validation so a rejected value keeps the old source.
+            # Snapshot the identity of the managed dataset that supplied the test cases so
+            # evaluation logs it as the run input. A live reference would pick up records merged
+            # after this point, which were never simulated. Set only after validation so a
+            # rejected value keeps the old source.
             source_dataset = value if isinstance(value, EvaluationDataset) else None
             value = self._normalize_test_cases(value)
             self._validate_test_cases(value)
+            if source_dataset is not None:
+                source_dataset = source_dataset._to_mlflow_entity()
             super().__setattr__("_source_dataset", source_dataset)
         super().__setattr__(name, value)
 
