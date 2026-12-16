@@ -102,4 +102,35 @@ describe('RunsMetricsLinePlot', () => {
       }),
     );
   });
+
+  test('it should keep the group band closed when a bound is not finite', () => {
+    const entry = (value: number, step: number) => ({ value, step, key: 'testMetric', timestamp: 1000 + step });
+    const min = [entry(1.0, 0), entry(NaN, 1), entry(1.02, 2)];
+    const max = [entry(1.05, 0), entry(Infinity, 1), entry(1.07, 2)];
+    const groupRunData = {
+      displayName: 'Group 1',
+      uuid: 'group-1',
+      groupParentInfo: {
+        isRemainingRunsGroup: false,
+        groupingValues: [],
+        groupId: 'group-1',
+        runUuids: ['run-1', 'run-2'],
+        aggregatedMetricData: {},
+        aggregatedParamData: {},
+      },
+      metricsHistory: { testMetric: min },
+      aggregatedMetricsHistory: { testMetric: { min, max, average: min } },
+    } as RunsMetricsLinePlotProps['runsData'][number];
+
+    renderWithIntl(<RunsMetricsLinePlot {...defaultProps} runsData={[groupRunData]} />);
+
+    const [bandTrace] = getLastRenderedPlotProps().data;
+    expect(bandTrace).toEqual(
+      expect.objectContaining({
+        fill: 'toself',
+        x: [2, 0, 0, 2],
+        y: [1.02, 1.0, 1.05, 1.07],
+      }),
+    );
+  });
 });

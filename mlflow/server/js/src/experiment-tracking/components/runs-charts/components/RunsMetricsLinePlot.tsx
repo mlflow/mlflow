@@ -245,8 +245,12 @@ const getBandTraceForRun = ({
 
   // Reversed mins followed by maxes trace a closed polygon around the band. Filling it with
   // 'toself' (rather than 'tozeroy') keeps the Y axis autorange from being anchored at zero.
-  const xValues = [...xMins, ...xMaxes];
-  const bandValues = [...yMins, ...yMaxes];
+  // A NaN or missing point would split the polygon into separately closed pieces, so drop points
+  // with non-finite bounds (normalizeChartValue passes NaN through and maps Infinity to undefined).
+  const minPoints = xMins.map((x, i) => [x, yMins[i]] as const).filter(([, y]) => Number.isFinite(y));
+  const maxPoints = xMaxes.map((x, i) => [x, yMaxes[i]] as const).filter(([, y]) => Number.isFinite(y));
+  const xValues = [...minPoints.map(([x]) => x), ...maxPoints.map(([x]) => x)];
+  const bandValues = [...minPoints.map(([, y]) => y), ...maxPoints.map(([, y]) => y)];
 
   return {
     name: runEntry.runInfo?.runName || '',
