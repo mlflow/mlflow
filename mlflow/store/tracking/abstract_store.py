@@ -45,6 +45,7 @@ from mlflow.store.tracking import (
 )
 from mlflow.store.tracking.gateway import GatewayStoreMixin
 from mlflow.store.tracking.mcp_server_registry import MCPServerRegistryMixin
+from mlflow.store.tracking.secrets import SecretsStoreMixin
 from mlflow.store.tracking.skill_registry import SkillRegistryMixin
 from mlflow.store.workspace.abstract_store import ResolvedTraceArchivalConfig
 from mlflow.utils import mlflow_tags
@@ -61,7 +62,11 @@ _ISSUE_DETECTION_NEEDS_A_SERVER = (
 
 @developer_stable
 class AbstractStore(
-    SkillRegistryMixin, MCPServerRegistryMixin, GatewayStoreMixin, AbstractTraceStore
+    SkillRegistryMixin,
+    MCPServerRegistryMixin,
+    SecretsStoreMixin,
+    GatewayStoreMixin,
+    AbstractTraceStore,
 ):
     """
     Abstract class for Backend Storage.
