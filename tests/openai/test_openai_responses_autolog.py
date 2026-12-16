@@ -1,7 +1,5 @@
 import json
-from unittest import mock
 
-import httpx
 import openai
 import pytest
 from packaging.version import Version
@@ -10,6 +8,7 @@ import mlflow
 from mlflow.entities.span import SpanType
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 
+from tests.openai.conftest import mock_openai_response
 from tests.tracing.helper import get_traces
 
 if Version(openai.__version__) < Version("1.66.00"):
@@ -300,19 +299,7 @@ async def test_responses_autolog_with_cached_tokens(client):
         "user": None,
         "metadata": {},
     }
-    if client._is_async:
-        patch_target = "httpx.AsyncClient.send"
-
-        async def send_patch(self, request, *args, **kwargs):
-            return httpx.Response(status_code=200, request=request, json=mock_response)
-
-    else:
-        patch_target = "httpx.Client.send"
-
-        def send_patch(self, request, *args, **kwargs):
-            return httpx.Response(status_code=200, request=request, json=mock_response)
-
-    with mock.patch(patch_target, send_patch):
+    with mock_openai_response(client, json=mock_response):
         response = client.responses.create(
             input="Hello",
             model="gpt-4o",
@@ -462,27 +449,9 @@ async def test_responses_stream_autolog_non_completed_final_event(client, event_
     events = [{"type": event_type, "sequence_number": 0, "response": response_payload}]
     content = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
 
-    def _make_response(request):
-        return httpx.Response(
-            status_code=200,
-            request=request,
-            headers={"content-type": "text/event-stream"},
-            content=content,
-        )
-
-    if client._is_async:
-        patch_target = "httpx.AsyncClient.send"
-
-        async def send_patch(self, request, *args, **kwargs):
-            return _make_response(request)
-
-    else:
-        patch_target = "httpx.Client.send"
-
-        def send_patch(self, request, *args, **kwargs):
-            return _make_response(request)
-
-    with mock.patch(patch_target, send_patch):
+    with mock_openai_response(
+        client, headers={"content-type": "text/event-stream"}, content=content
+    ):
         stream = client.responses.create(input="Hello", model="gpt-4o", stream=True)
         if client._is_async:
             async for _ in await stream:

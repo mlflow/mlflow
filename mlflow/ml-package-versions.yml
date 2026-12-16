@@ -589,11 +589,8 @@ openai:
     install_dev: |
       uv pip install --system git+https://github.com/openai/openai-python
   models:
-    minimum: "2.7.0"
-    # openai 3.x switched its internal HTTP client from httpx to httpx2, which
-    # breaks the autolog tests' mocking. Hold the max at the last known-good
-    # release until the openai integration is updated for 3.x.
-    maximum: "2.47.0"
+    minimum: "2.13.0"
+    maximum: "3.66.0"
     requirements:
       ">= 0.0.0": [
           "pyspark",
@@ -610,8 +607,8 @@ openai:
     # many test tasks for openai. Reducing the number of testing only for every 10 version.
     test_every_n_versions: 10
   autologging:
-    minimum: "2.7.0"
-    maximum: "2.47.0"
+    minimum: "2.13.0"
+    maximum: "3.66.0"
     requirements:
       ">= 0.0.0": [
           "tiktoken",
@@ -622,9 +619,6 @@ openai:
         ]
       # minimum version supported by openai-agents>=0.2.0
       ">= 1.93.1": ["openai-agents"]
-      # litellm>=1.109 imports `openai.types.responses.response_compaction_item`, which was added
-      # in openai 2.9.0. Without this pin, `import litellm` fails and cost tests use real prices.
-      "< 2.9.0": ["litellm<1.109"]
     run: |
       pytest tests/openai/*_autolog.py
     test_every_n_versions: 10
