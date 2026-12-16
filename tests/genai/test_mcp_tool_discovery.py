@@ -593,12 +593,7 @@ def live_fastmcp_server_url(request):
         """Echo a message (integration fixture)."""
         return message
 
-    try:
-        app = mcp.http_app(path=path, transport=server_transport)
-    except TypeError:
-        if server_transport != "streamable-http":
-            raise
-        app = mcp.http_app(path=path)
+    app = mcp.http_app(path=path, transport=server_transport)
 
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
