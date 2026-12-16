@@ -8785,8 +8785,8 @@ def test_mcp_server_version_deny_refuses_a_search_filtering_on_status(
     with User(denied, denied_pw, monkeypatch):
         for filter_string in status_filters:
             assert search(filter_string, (denied, denied_pw)).status_code == 403, filter_string
-        # An unparsable filter fails closed rather than slipping past the check.
-        assert search("status ==", (denied, denied_pw)).status_code == 403
+        # An unparsable filter is rejected by the parser before any row is read.
+        assert search("status ==", (denied, denied_pw)).status_code == 400
         resp = search(f"name = '{server_name}'", (denied, denied_pw))
         assert resp.status_code == 200
         assert [s["name"] for s in resp.json()["mcp_servers"]] == [server_name]

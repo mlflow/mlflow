@@ -9433,29 +9433,25 @@ def _mcp_path_targets_an_access_endpoint(parts: list[str]) -> bool:
     return len(parts) > 2 and parts[2] == "endpoints"
 
 
-def _mcp_filter_selects_version_status(
-    filter_string: str, parse: Callable[[str], list[dict[str, Any]]]
-) -> bool:
+def _mcp_endpoint_filter_selects_version_status(filter_string: str) -> bool:
     if not filter_string:
         return False
 
     try:
-        parsed = parse(filter_string)
+        parsed = SearchMCPAccessEndpointUtils.parse_search_filter(filter_string)
     except Exception:
         return True
     return any(c.get("type") == "attribute" and c.get("key") == "status" for c in parsed)
 
 
-def _mcp_endpoint_filter_selects_version_status(filter_string: str) -> bool:
-    return _mcp_filter_selects_version_status(
-        filter_string, SearchMCPAccessEndpointUtils.parse_search_filter
-    )
-
-
 def _mcp_server_filter_selects_version_status(filter_string: str) -> bool:
-    return _mcp_filter_selects_version_status(
-        filter_string, SearchMCPServerUtils.parse_search_filter
-    )
+    try:
+        parsed = SearchMCPServerUtils.parse_search_filter(filter_string) if filter_string else []
+    except MlflowException:
+        # Unparsable: the scope step and the store parse it with the same parser and return 400
+        # before any row is read, so there is no status oracle to close here.
+        return False
+    return any(c.get("type") == "attribute" and c.get("key") == "status" for c in parsed)
 
 
 async def _mcp_request_selects_a_version(request: StarletteRequest) -> bool:

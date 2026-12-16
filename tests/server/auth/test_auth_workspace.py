@@ -4068,7 +4068,7 @@ def test_create_mcp_server_vetoes_the_exact_name_from_the_body(
     [
         ("mcp_server_version", "status = 'active'", False),
         ("mcp_server_version", "attributes.status = 'active'", False),
-        ("mcp_server_version", "status ==", False),
+        ("mcp_server_version", "status ==", True),
         ("mcp_server_version", "name = 'com.test/srv'", True),
         ("mcp_server_version", "", True),
         (None, "status = 'active'", True),
