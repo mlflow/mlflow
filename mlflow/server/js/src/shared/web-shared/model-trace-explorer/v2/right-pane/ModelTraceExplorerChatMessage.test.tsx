@@ -28,7 +28,7 @@ const renderWithProviders = (ui: React.ReactElement) => {
   );
 };
 
-describe('ModelTraceExplorerChatMessage audio attachments', () => {
+describe('ModelTraceExplorerChatMessage attachments', () => {
   const blobsByUrl = new Map<string, Blob>();
 
   beforeEach(() => {
@@ -57,6 +57,25 @@ describe('ModelTraceExplorerChatMessage audio attachments', () => {
     expect(link).toHaveAttribute('download');
     expect(blobsByUrl.get(link.getAttribute('href') as string)?.type).toBe('application/octet-stream');
   });
+
+  it.each(['image/svg+xml', 'image/SVG+XML; charset=utf-8'])(
+    'renders a %s image attachment as a download of untyped bytes',
+    async (contentType) => {
+      const { container } = renderWithProviders(
+        <ModelTraceExplorerChatMessage
+          message={{
+            role: 'user',
+            content: `![diagram](mlflow-attachment://att-3?content_type=${encodeURIComponent(contentType)}&trace_id=tr-1)`,
+          }}
+        />,
+      );
+
+      const link = (await screen.findByText(/^Download image/i)).closest('a') as HTMLAnchorElement;
+      expect(link).toHaveAttribute('download');
+      expect(blobsByUrl.get(link.getAttribute('href') as string)?.type).toBe('application/octet-stream');
+      expect(container.querySelector('img')).toBeNull();
+    },
+  );
 
   it('keeps the declared type for an audio attachment rendered inline', async () => {
     const { container } = renderWithProviders(

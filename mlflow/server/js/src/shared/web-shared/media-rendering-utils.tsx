@@ -18,9 +18,11 @@ const MAX_VIDEO_RENDER_BYTES = 50 * 1024 * 1024; // 50 MB
  * inline for a given content type. Files exceeding this should show a
  * download link instead to prevent browser performance issues.
  *
- * Returns 0 for unknown content types (always show download link).
+ * Returns 0 for unknown content types (always show download link). SVG also returns 0 because
+ * an SVG is a document that can run script when its same-origin blob URL is opened in a tab.
  */
 export function getMaxRenderSize(contentType: string): number {
+  if (contentType.split(';')[0].trim().toLowerCase() === 'image/svg+xml') return 0;
   if (contentType.startsWith('image/')) return MAX_IMAGE_RENDER_BYTES;
   if (contentType.startsWith('audio/')) return MAX_AUDIO_RENDER_BYTES;
   if (contentType.startsWith('video/')) return MAX_VIDEO_RENDER_BYTES;
