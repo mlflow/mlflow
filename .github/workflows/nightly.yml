@@ -113,6 +113,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       actions: read
+      checks: read # to identify timeouts in cancelled jobs
       contents: read
       issues: read
     outputs:
