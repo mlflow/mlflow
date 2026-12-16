@@ -340,17 +340,15 @@ class ImportHookFinder:
         # Now call back into the import system again.
 
         try:
-            # Query the other finders directly with the `path` the import system resolved,
-            # instead of `importlib.util.find_spec`, which re-imports the parent package. The
-            # import system calls this method with its global import lock held, so waiting
-            # there on the module lock of a parent that another thread is still initializing
-            # deadlocks once that thread imports anything else.
-            specs = (
-                finder.find_spec(fullname, path, target)
-                for finder in sys.meta_path
-                if finder is not self and hasattr(finder, "find_spec")
-            )
-            spec = next((spec for spec in specs if spec is not None), None)
+            # Query the finders with the `path` the import system resolved, instead of
+            # `importlib.util.find_spec`, which re-imports the parent package. The import
+            # system calls this method with its global import lock held, so waiting there on
+            # the module lock of a parent that another thread is still initializing deadlocks
+            # once that thread imports anything else. `_find_spec` is the parent-free lookup
+            # `importlib.util.find_spec` delegates to, so it keeps the same finder handling
+            # (e.g. `find_module`-only finders on Python 3.11). The `in_progress` guard above
+            # makes this finder return None when called recursively.
+            spec = importlib._bootstrap._find_spec(fullname, path, target)
             # Replace the module spec's loader with a wrapped version that executes import
             # hooks when the module is loaded
             spec.loader = _ImportHookChainedLoader(spec.loader)
