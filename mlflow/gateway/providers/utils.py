@@ -75,6 +75,13 @@ async def _aiohttp_post(
     # followed, as a redirect could otherwise steer the request to an internal address.
     request_headers = {k: v for k, v in headers.items() if k.lower() not in _STRIPPED_HEADERS}
     request_headers["Accept-Encoding"] = SUPPORTED_ACCEPT_ENCODING
+    # Paths can embed user-configured values such as the model name, so a dot segment
+    # could otherwise move the request outside the base URL's path on the same host.
+    if _has_dot_segment(path):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid request path {path!r}: '.' and '..' segments are not allowed.",
+        )
     url = append_to_uri_path(base_url, path)
     connector = None
     if ssrf_protect:
