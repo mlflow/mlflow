@@ -90,12 +90,14 @@ jobs:
         # only conflict with tests running concurrently on the same machine, so giving them their
         # own runners keeps them serial without making them wait for the parallel pass.
         include:
-          - { mode: parallel, splits: 6, group: 1 }
-          - { mode: parallel, splits: 6, group: 2 }
-          - { mode: parallel, splits: 6, group: 3 }
-          - { mode: parallel, splits: 6, group: 4 }
-          - { mode: parallel, splits: 6, group: 5 }
-          - { mode: parallel, splits: 6, group: 6 }
+          - { mode: parallel, splits: 8, group: 1 }
+          - { mode: parallel, splits: 8, group: 2 }
+          - { mode: parallel, splits: 8, group: 3 }
+          - { mode: parallel, splits: 8, group: 4 }
+          - { mode: parallel, splits: 8, group: 5 }
+          - { mode: parallel, splits: 8, group: 6 }
+          - { mode: parallel, splits: 8, group: 7 }
+          - { mode: parallel, splits: 8, group: 8 }
           - { mode: serial, splits: 4, group: 1 }
           - { mode: serial, splits: 4, group: 2 }
           - { mode: serial, splits: 4, group: 3 }
@@ -273,9 +275,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3]
+        group: [1, 2, 3, 4]
         include:
-          - splits: 3
+          - splits: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -417,9 +419,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4]
+        group: [1, 2, 3, 4, 5]
         include:
-          - splits: 4
+          - splits: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
