@@ -1312,11 +1312,6 @@ def _canonical_artifact_proxy_path(artifact_path: str) -> "str | None":
         )
     except MlflowException:
         return None
-    # Auth splits the path on `/` only, but some object stores (and Windows filesystems) treat
-    # `\` as a separator too, so a backslash-spelled path could be judged as naming no workspace
-    # or experiment while the store serves it from one.
-    if "\\" in canonical:
-        return None
     return canonical
 
 
@@ -1343,6 +1338,36 @@ def _parse_artifact_auth_target(artifact_path: str | None) -> _ArtifactAuthTarge
     canonical = _canonical_artifact_proxy_path(artifact_path)
     if canonical is None:
         return _ArtifactAuthTarget(invalid=True)
+    target = _parse_canonical_artifact_auth_target(canonical)
+    if "\\" not in canonical or target.invalid:
+        return target
+    # Auth splits the path on `/` only, but some artifact stores (and Windows filesystems) treat
+    # `\` as a separator too. Judge the path both ways and refuse it unless both readings name the
+    # same workspace, experiment, Skill and child tiers, so the store's reading of `\` cannot
+    # change the decision. A `\` inside a run's or logged model's `artifacts/` subtree, such as
+    # the `inputs\mydir` that `log_artifacts` builds with `os.path.join` on Windows, still passes.
+    separator_canonical = _canonical_artifact_proxy_path(canonical.replace("\\", "/"))
+    if separator_canonical is None:
+        return _ArtifactAuthTarget(invalid=True)
+    separator_target = _parse_canonical_artifact_auth_target(separator_canonical)
+    if separator_target.invalid or _artifact_auth_decision_key(
+        target
+    ) != _artifact_auth_decision_key(separator_target):
+        return _ArtifactAuthTarget(invalid=True)
+    return target
+
+
+def _artifact_auth_decision_key(target: _ArtifactAuthTarget):
+    return (
+        target.workspace,
+        target.experiment_id,
+        target.skill,
+        target.skill_namespace,
+        *(_artifact_proxy_child_for_target(target, action) for action in _ARTIFACT_PROXY_CAN),
+    )
+
+
+def _parse_canonical_artifact_auth_target(canonical: str) -> _ArtifactAuthTarget:
     resolved = _without_dot_segments(canonical)
     segments = resolved.strip("/").split("/")
     workspace = None
@@ -1388,6 +1413,10 @@ def _artifact_proxy_child(artifact_path: "str | None", action: str):
     target = _parse_artifact_auth_target(artifact_path)
     if target.invalid:
         return _ARTIFACT_PROXY_UNPARSABLE
+    return _artifact_proxy_child_for_target(target, action)
+
+
+def _artifact_proxy_child_for_target(target: _ArtifactAuthTarget, action: str):
     if target.experiment_id is None or target.relative_path is None:
         return None
     child_types = _artifact_proxy_child_types(

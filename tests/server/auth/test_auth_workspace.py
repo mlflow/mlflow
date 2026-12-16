@@ -12221,6 +12221,9 @@ def test_admin_mcp_server_delete_requires_stored_name_spelling(
         "1\\abc123\\artifacts\\model.pkl",
         "1/abc123\\artifacts/model.pkl",
         "workspaces%5Cteam-b%5C1%5Cmodels%5Cm-1%5Cartifacts%5Cmodel.pkl",
+        "1\\models\\m-1\\artifacts\\model.pkl",
+        "1/abc123/artifacts/..\\..\\..\\2\\model.pkl",
+        "1/a\\artifacts/model.pkl",
     ],
 )
 def test_parse_artifact_auth_target_rejects_backslash(path):
@@ -12250,6 +12253,24 @@ def test_artifact_proxy_backslash_path_does_not_fall_back_to_workspace_grant(
     assert _run_artifact_proxy(validator, artifact_path) is False
 
 
+def test_artifact_proxy_backslash_inside_artifacts_subtree_is_judged_by_experiment(
+    workspace_permission_setup, monkeypatch
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
+    _set_workspace_permission(store, username, MANAGE.name)
+    validator = "validate_can_read_experiment_artifact_proxy"
+    assert _run_artifact_proxy(validator, "1/abc123/artifacts/inputs/mydir/model.pkl") is True
+    assert _run_artifact_proxy(validator, "1/abc123/artifacts/inputs\\mydir/model.pkl") is True
+    assert _run_artifact_proxy(validator, "1/models/m-1/artifacts/a\\b.txt") is True
+    _set_workspace_permission(store, username, USE.name)
+    _grant(store, username, "team-a", [("experiment", "1", DENY.name)])
+    assert _run_artifact_proxy(validator, "1/abc123/artifacts/inputs/mydir/model.pkl") is False
+    assert _run_artifact_proxy(validator, "1/abc123/artifacts/inputs\\mydir/model.pkl") is False
+    assert _run_artifact_proxy(validator, "1/models/m-1/artifacts/a\\b.txt") is False
+
+
 @pytest.mark.parametrize("method", ["GET", "PUT"])
 @pytest.mark.parametrize(
     ("artifact_path", "status_code"),
@@ -12258,6 +12279,8 @@ def test_artifact_proxy_backslash_path_does_not_fall_back_to_workspace_grant(
         ("1/abc123/artifacts/model.pkl", 200),
         ("1%5Cabc123%5Cartifacts%5Cmodel.pkl", 403),
         ("workspaces%5Cteam-a%5C1%5Cabc123%5Cartifacts%5Cmodel.pkl", 403),
+        ("1/abc123/artifacts/inputs%5Cmydir/model.pkl", 200),
+        ("1/models/m-1/artifacts/a%5Cb.txt", 200),
     ],
 )
 def test_fastapi_artifact_routes_refuse_encoded_backslash_paths(
