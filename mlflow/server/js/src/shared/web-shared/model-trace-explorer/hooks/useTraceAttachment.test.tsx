@@ -40,7 +40,14 @@ describe('useTraceAttachment', () => {
     );
     await waitFor(() => expect(pdfResult.current.objectUrl).not.toBeNull());
 
+    const { result: videoResult } = renderHook(
+      () => useTraceAttachment({ traceId: 'tr-1', attachmentId: 'att-1', contentType: 'video/mp4' }),
+      { wrapper },
+    );
+    await waitFor(() => expect(videoResult.current.objectUrl).not.toBeNull());
+
     expect(blobsByUrl.get(htmlResult.current.objectUrl as string)?.type).toBe('application/octet-stream');
     expect(blobsByUrl.get(pdfResult.current.objectUrl as string)?.type).toBe('application/pdf');
+    expect(blobsByUrl.get(videoResult.current.objectUrl as string)?.type).toBe('application/octet-stream');
   });
 });

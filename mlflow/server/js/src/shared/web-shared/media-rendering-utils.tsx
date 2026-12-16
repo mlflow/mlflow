@@ -41,10 +41,14 @@ export function exceedsRenderSizeLimit(contentType: string, contentLength: numbe
  * Returns the type to give a Blob built from attachment bytes. The declared type is kept only
  * when the content is rendered inline by a media element. Anything else is only offered as a
  * download, so it is typed as opaque bytes to keep the browser from rendering the same-origin
- * blob URL as a document.
+ * blob URL as a document. Videos are excluded because the attachment renderers don't preview them.
  */
 export function getAttachmentBlobType(contentType: string, contentLength: number): string {
-  if (getMaxRenderSize(contentType) === 0 || exceedsRenderSizeLimit(contentType, contentLength)) {
+  if (
+    contentType.startsWith('video/') ||
+    getMaxRenderSize(contentType) === 0 ||
+    exceedsRenderSizeLimit(contentType, contentLength)
+  ) {
     return 'application/octet-stream';
   }
   return contentType;
