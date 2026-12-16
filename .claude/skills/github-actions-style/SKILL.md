@@ -112,11 +112,11 @@ Append `/attempts/<number>` before any query string or fragment.
 
 ## Check Annotations for Job Timeouts
 
-GitHub Actions can report a job that exceeds `timeout-minutes` as `cancelled`,
-so checking only for `timed_out` can miss timeouts. To distinguish a timeout
-from other cancellations, look for `exceeded the maximum execution time` in
-the job's check run annotations. When using `GITHUB_TOKEN`, add
-`checks: read` to the job's `permissions` block.
+When a job exceeds `timeout-minutes`, GitHub Actions can set the job's
+`conclusion` to `cancelled`. Checking only for `timed_out` can miss these cases.
+To distinguish a timeout from other cancellations, look for
+`exceeded the maximum execution time` in the job's check run annotations.
+When using `GITHUB_TOKEN`, add `checks: read` to the job's `permissions` block.
 
 ```bash
 gh api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations" \
