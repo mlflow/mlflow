@@ -528,7 +528,7 @@ transformers:
       python tests/transformers/helper.py
     run: |
       # Run all Transformers tests except autologging
-      pytest tests/transformers --ignore tests/transformers/test_transformers_autolog.py
+      pytest tests/transformers --ignore tests/transformers/test_transformers_autolog.py -o faulthandler_timeout=600
       uv pip uninstall --system accelerate
       pytest tests/transformers/test_transformers_model_export.py -k "test_transformers_pt_model_save_dependencies_without_accelerate"
   autologging:
