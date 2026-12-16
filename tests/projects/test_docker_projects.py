@@ -400,6 +400,57 @@ def test_docker_build_ctx_respects_dockerignore(tmp_path):
     }
 
 
+def test_docker_build_ctx_dockerignore_does_not_follow_symlinks(tmp_path):
+    _create_files(tmp_path, ["MLproject", "secrets.env", "private/key"])
+    tmp_path.joinpath("link.env").symlink_to("secrets.env")
+    tmp_path.joinpath("alias").symlink_to("private", target_is_directory=True)
+    tmp_path.joinpath(".dockerignore").write_text("secrets.env\nprivate\n")
+
+    build_ctx_path = _create_docker_build_ctx(str(tmp_path), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            members = {
+                Path(m.name).relative_to(_PROJECT_TAR_ARCHIVE_NAME).as_posix(): m
+                for m in tar.getmembers()
+                if m.name != _PROJECT_TAR_ARCHIVE_NAME
+            }
+    finally:
+        os.remove(build_ctx_path)
+
+    assert set(members) == {
+        ".dockerignore",
+        _GENERATED_DOCKERFILE_NAME,
+        "MLproject",
+        "link.env",
+        "alias",
+    }
+    assert members["link.env"].issym()
+    assert members["link.env"].linkname == "secrets.env"
+    assert members["alias"].issym()
+    assert members["alias"].linkname == "private"
+
+
+def test_docker_build_ctx_dockerignore_preserves_directory_modes(tmp_path):
+    _create_files(tmp_path, ["MLproject", "outputs/.keep", "data/keep.csv", "data/drop.csv"])
+    for dirname in ["outputs", "data"]:
+        tmp_path.joinpath(dirname).chmod(0o777)
+    tmp_path.joinpath(".dockerignore").write_text("data\n!data/keep.csv\n")
+
+    build_ctx_path = _create_docker_build_ctx(str(tmp_path), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            modes = {
+                Path(m.name).relative_to(_PROJECT_TAR_ARCHIVE_NAME).as_posix(): m.mode
+                for m in tar.getmembers()
+                if m.isdir()
+            }
+    finally:
+        os.remove(build_ctx_path)
+
+    assert modes["outputs"] == 0o777
+    assert modes["data"] == 0o777
+
+
 def test_docker_build_ctx_without_dockerignore_copies_everything(tmp_path):
     files = ["MLproject", "train.py", "data/train.csv", ".git/config"]
     _create_files(tmp_path, files)

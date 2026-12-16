@@ -150,16 +150,23 @@ def _copy_project_dir(work_dir, dst_path):
     for rel_path in sorted(
         exclude_paths(work_dir, patterns, dockerfile=_GENERATED_DOCKERFILE_NAME)
     ):
+        # The generated Dockerfile is written after copying; skip any existing file (or symlink)
+        # with that name so the write can't go through a link into the host filesystem.
+        if rel_path == _GENERATED_DOCKERFILE_NAME:
+            continue
         src = os.path.join(work_dir, rel_path)
         dst = os.path.join(dst_path, rel_path)
-        if os.path.isdir(src):
-            if os.path.islink(src):
-                shutil.copytree(src=src, dst=dst)
-            else:
-                os.makedirs(dst, exist_ok=True)
+        if os.path.isdir(src) and not os.path.islink(src):
+            os.makedirs(dst, exist_ok=True)
         else:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copy2(src, dst)
+            # Like `docker build`, keep symlinks as links so they can't pull ignored files in.
+            shutil.copy2(src, dst, follow_symlinks=False)
+
+    # `os.makedirs` applies the umask, so restore the source directories' modes and timestamps.
+    for dst_dir, _, _ in os.walk(dst_path, topdown=False):
+        src_dir = os.path.join(work_dir, os.path.relpath(dst_dir, dst_path))
+        shutil.copystat(src_dir, dst_dir)
 
 
 def _create_docker_build_ctx(work_dir, dockerfile_contents):
