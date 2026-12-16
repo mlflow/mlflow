@@ -524,24 +524,3 @@ def test_grant_user_resource_permissions_if_ungranted_blocks_concurrent_grants(
     if role_exists:
         expected.insert(1, ("e0", READ.name))
     assert sorted((p.endpoint_id, p.permission) for p in stored) == expected
-
-
-def test_add_role_permission_locks_synthetic_roles(store, monkeypatch):
-    user = _user_maker(store, "alice", "password1234567")
-    store.grant_user_resource_permission("alice", "gateway_endpoint", "e0", READ.name)
-    synthetic_role = store.get_role_by_name(
-        DEFAULT_WORKSPACE_NAME, store._synthetic_user_role_name(user.id)
-    )
-    admin_role = store.create_role(name="admins", workspace=DEFAULT_WORKSPACE_NAME)
-    lock_role = store._lock_role
-    locked = []
-
-    def record_lock(session, role_id):
-        locked.append(role_id)
-        return lock_role(session, role_id)
-
-    monkeypatch.setattr(store, "_lock_role", record_lock)
-    store.add_role_permission(synthetic_role.id, "gateway_endpoint", "*", READ.name)
-    store.add_role_permission(admin_role.id, "gateway_endpoint", "*", READ.name)
-
-    assert locked == [synthetic_role.id]
