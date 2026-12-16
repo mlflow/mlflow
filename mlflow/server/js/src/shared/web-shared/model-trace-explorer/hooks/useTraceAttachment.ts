@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react';
 
 import { fetchOrFail } from '@mlflow/mlflow/src/common/utils/FetchUtils';
-import { exceedsRenderSizeLimit } from '../../media-rendering-utils';
+import { exceedsRenderSizeLimit, getAttachmentBlobType } from '../../media-rendering-utils';
 import { useQuery } from '../../query-client/queryClient';
 import { fetchAndDownload } from '../attachment-utils';
 import { getAjaxUrl } from '../ModelTraceExplorer.request.utils';
@@ -41,7 +41,7 @@ export const useTraceAttachment = ({
       const response = await fetchOrFail(url);
       const blob = await response.blob();
       return {
-        objectUrl: URL.createObjectURL(new Blob([blob], { type: contentType })),
+        objectUrl: URL.createObjectURL(new Blob([blob], { type: getAttachmentBlobType(contentType, blob.size) })),
         contentLength: blob.size,
       };
     },

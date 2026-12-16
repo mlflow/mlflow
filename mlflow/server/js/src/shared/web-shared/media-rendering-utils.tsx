@@ -36,6 +36,19 @@ export function exceedsRenderSizeLimit(contentType: string, contentLength: numbe
 }
 
 /**
+ * Returns the type to give a Blob built from attachment bytes. The declared type is kept only
+ * when the content is rendered inline by a media element. Anything else is only offered as a
+ * download, so it is typed as opaque bytes to keep the browser from rendering the same-origin
+ * blob URL as a document.
+ */
+export function getAttachmentBlobType(contentType: string, contentLength: number): string {
+  if (getMaxRenderSize(contentType) === 0 || exceedsRenderSizeLimit(contentType, contentLength)) {
+    return 'application/octet-stream';
+  }
+  return contentType;
+}
+
+/**
  * Formats a byte count as a human-readable string (e.g., "1.5 MB").
  */
 export function formatFileSize(bytes: number): string {
@@ -77,7 +90,7 @@ export function DownloadLink({
 
   if (url) {
     return (
-      <a href={url} download={filename} onClick={onClick}>
+      <a href={url} download={filename ?? 'attachment'} onClick={onClick}>
         {label}
       </a>
     );

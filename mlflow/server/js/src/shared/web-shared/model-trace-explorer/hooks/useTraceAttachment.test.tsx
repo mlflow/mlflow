@@ -40,7 +40,7 @@ describe('useTraceAttachment', () => {
     );
     await waitFor(() => expect(pdfResult.current.objectUrl).not.toBeNull());
 
-    expect(blobsByUrl.get(htmlResult.current.objectUrl as string)?.type).toBe('text/html');
+    expect(blobsByUrl.get(htmlResult.current.objectUrl as string)?.type).toBe('application/octet-stream');
     expect(blobsByUrl.get(pdfResult.current.objectUrl as string)?.type).toBe('application/pdf');
   });
 });
