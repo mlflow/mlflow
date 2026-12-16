@@ -589,11 +589,11 @@ openai:
     install_dev: |
       uv pip install --system git+https://github.com/openai/openai-python
   models:
-    minimum: "2.13.0"
+    minimum: "2.7.0"
     # openai 3.x switched its internal HTTP client from httpx to httpx2, which
     # breaks the autolog tests' mocking. Hold the max at the last known-good
     # release until the openai integration is updated for 3.x.
-    maximum: "3.66.0"
+    maximum: "2.47.0"
     requirements:
       ">= 0.0.0": [
           "pyspark",
@@ -610,8 +610,8 @@ openai:
     # many test tasks for openai. Reducing the number of testing only for every 10 version.
     test_every_n_versions: 10
   autologging:
-    minimum: "2.13.0"
-    maximum: "3.66.0"
+    minimum: "2.7.0"
+    maximum: "2.47.0"
     requirements:
       ">= 0.0.0": [
           "tiktoken",
@@ -622,6 +622,9 @@ openai:
         ]
       # minimum version supported by openai-agents>=0.2.0
       ">= 1.93.1": ["openai-agents"]
+      # litellm>=1.109 imports `openai.types.responses.response_compaction_item`, which was added
+      # in openai 2.9.0. Without this pin, `import litellm` fails and cost tests use real prices.
+      "< 2.9.0": ["litellm<1.109"]
     run: |
       pytest tests/openai/*_autolog.py
     test_every_n_versions: 10
@@ -660,8 +663,8 @@ langchain:
       uv pip install --system git+https://github.com/langchain-ai/langchain#subdirectory=libs/langchain_v1
   models:
     # Where the large package update was made (langchain-core, community, ...)
-    minimum: "1.2.1"
-    maximum: "1.5.3"
+    minimum: "1.0.4"
+    maximum: "1.4.7"
     requirements:
       ">= 0.0.0": [
           "pyspark",
@@ -700,6 +703,10 @@ langchain:
           # required for testing legacy modules
           "langchain-classic",
         ]
+      # `langgraph-prebuilt >= 1.0.9` imports `ExecutionInfo`/`ServerInfo` from
+      # `langgraph.runtime`, which only exist in `langgraph >= 1.1.5`. `langchain < 1.2`
+      # pins `langgraph < 1.1.0`, so hold `langgraph-prebuilt` back to a compatible version.
+      "< 1.2": ["langgraph-prebuilt<1.0.9"]
     pre_test: |
       # Installing both pyspark and databricks-connect causes a conflict
       pip uninstall -y databricks-connect
@@ -712,8 +719,8 @@ langchain:
       # Run all langchain tests except autologging
       pytest tests/langchain --ignore tests/langchain/test_langchain_autolog.py
   autologging:
-    minimum: "1.2.1"
-    maximum: "1.5.3"
+    minimum: "1.0.4"
+    maximum: "1.4.7"
     requirements:
       ">= 0.0.0": [
           "openai<3",
@@ -732,6 +739,10 @@ langchain:
           "mcp<2",
         ]
       ">= 1.0.0": ["langchain-classic"]
+      # `langgraph-prebuilt >= 1.0.9` imports `ExecutionInfo`/`ServerInfo` from
+      # `langgraph.runtime`, which only exist in `langgraph >= 1.1.5`. `langchain < 1.2`
+      # pins `langgraph < 1.1.0`, so hold `langgraph-prebuilt` back to a compatible version.
+      "< 1.2": ["langgraph-prebuilt<1.0.9"]
     pre_test: |
       # Installing both pyspark and databricks-connect causes a conflict
       pip uninstall -y databricks-connect
@@ -840,8 +851,8 @@ ag2:
   autologging:
     # ag2 1.x removed the top-level `autogen` module the tests import, so hold
     # the max at the last known-good release until the integration supports 1.x.
-    minimum: "0.10.3"
-    maximum: "1.4.1"
+    minimum: "0.10.1"
+    maximum: "0.14.0"
     requirements:
       ">= 0.0.0": [
           # Required to run tests/openai/mock_openai.py

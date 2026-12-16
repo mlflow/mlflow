@@ -16,12 +16,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "openai"
         },
         "models": {
-            "minimum": "2.13.0",
-            "maximum": "3.66.0"
+            "minimum": "2.7.0",
+            "maximum": "2.47.0"
         },
         "autologging": {
-            "minimum": "2.13.0",
-            "maximum": "3.66.0"
+            "minimum": "2.7.0",
+            "maximum": "2.47.0"
         }
     },
     "dspy": {
@@ -42,12 +42,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "langchain"
         },
         "models": {
-            "minimum": "1.2.1",
-            "maximum": "1.5.3"
+            "minimum": "1.0.4",
+            "maximum": "1.4.7"
         },
         "autologging": {
-            "minimum": "1.2.1",
-            "maximum": "1.5.3"
+            "minimum": "1.0.4",
+            "maximum": "1.4.7"
         }
     },
     "langgraph": {
@@ -83,8 +83,8 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "autogen"
         },
         "autologging": {
-            "minimum": "0.10.3",
-            "maximum": "1.4.1"
+            "minimum": "0.10.1",
+            "maximum": "0.14.0"
         }
     },
     "autogen": {
