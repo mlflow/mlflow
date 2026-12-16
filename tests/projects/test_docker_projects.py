@@ -468,6 +468,64 @@ def test_docker_build_ctx_dockerignore_copies_external_symlink_targets(tmp_path)
     assert members["shared/lib.py"].isfile()
 
 
+def test_docker_build_ctx_dockerignore_applies_to_external_symlinked_dirs(tmp_path):
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    _create_files(project, ["MLproject"])
+    _create_files(
+        outside,
+        [
+            "lib.py",
+            "model.pkl",
+            "secrets.env",
+            "data/keep.csv",
+            "data/drop.csv",
+            "nested/cache/blob",
+            "nested/util.py",
+        ],
+    )
+    project.joinpath("shared").symlink_to(outside, target_is_directory=True)
+    project.joinpath(".dockerignore").write_text(
+        "**/*.pkl\nshared/secrets.env\nshared/data\n!shared/data/keep.csv\n**/cache\n"
+    )
+
+    assert _list_build_ctx_files(project) == {
+        ".dockerignore",
+        _GENERATED_DOCKERFILE_NAME,
+        "MLproject",
+        "shared/lib.py",
+        "shared/data/keep.csv",
+        "shared/nested/util.py",
+    }
+
+
+def test_docker_build_ctx_dockerignore_makes_absolute_in_project_links_relative(tmp_path):
+    _create_files(tmp_path, ["MLproject", "model.pkl", "sub/.keep"])
+    tmp_path.joinpath("real").mkdir()
+    tmp_path.joinpath("real", "data.csv").write_text("row1")
+    tmp_path.joinpath("data.csv").symlink_to(tmp_path / "real" / "data.csv")
+    tmp_path.joinpath("sub", "data.csv").symlink_to(tmp_path / "real" / "data.csv")
+    tmp_path.joinpath("alias").symlink_to(tmp_path / "real", target_is_directory=True)
+    tmp_path.joinpath(".dockerignore").write_text("*.pkl\n")
+
+    build_ctx_path = _create_docker_build_ctx(str(tmp_path), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            links = {
+                Path(m.name).relative_to(_PROJECT_TAR_ARCHIVE_NAME).as_posix(): m.linkname
+                for m in tar.getmembers()
+                if m.issym()
+            }
+    finally:
+        os.remove(build_ctx_path)
+
+    assert links == {
+        "data.csv": os.path.join("real", "data.csv"),
+        "sub/data.csv": os.path.join("..", "real", "data.csv"),
+        "alias": "real",
+    }
+
+
 def test_docker_build_ctx_dockerignore_preserves_directory_modes(tmp_path):
     _create_files(tmp_path, ["MLproject", "outputs/.keep", "data/keep.csv", "data/drop.csv"])
     for dirname in ["outputs", "data"]:

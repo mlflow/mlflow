@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 
 import docker
-from docker.utils.build import Pattern, exclude_paths
+from docker.utils.build import Pattern, PatternMatcher, exclude_paths
 
 from mlflow import tracking
 from mlflow.environment_variables import MLFLOW_TRACKING_URI
@@ -155,6 +155,32 @@ def _is_within(path, root):
         return False
 
 
+def _copy_external_dir(target, dst, rel_path, matcher):
+    """
+    Copies the directory `target`, linked from the project at `rel_path`, to `dst`, skipping the
+    paths excluded by `matcher` as if they were under `rel_path` in the project.
+    """
+
+    def ignore(src_dir, names):
+        rel_dir = os.path.normpath(os.path.join(rel_path, os.path.relpath(src_dir, target)))
+        ignored = set()
+        for name in names:
+            rel_name = os.path.join(rel_dir, name)
+            if not matcher.matches(rel_name):
+                continue
+            # Like `exclude_paths`, descend into an excluded directory if a `!` pattern may
+            # re-include something under it. Its other entries are excluded individually.
+            if os.path.isdir(os.path.join(src_dir, name)) and any(
+                p.exclusion and p.cleaned_pattern.startswith(rel_name.replace(os.path.sep, "/"))
+                for p in matcher.patterns
+            ):
+                continue
+            ignored.add(name)
+        return ignored
+
+    shutil.copytree(target, dst, ignore=ignore)
+
+
 def _copy_project_dir(work_dir, dst_path):
     """
     Copies `work_dir` to `dst_path`, skipping the paths excluded by its .dockerignore.
@@ -171,9 +197,11 @@ def _copy_project_dir(work_dir, dst_path):
         skipped.add(".dockerignore")
     # `exclude_paths` is the matcher docker-py uses for `docker build`. It also yields files
     # re-included by `!` patterns inside excluded directories, so parents are created as needed.
-    for rel_path in sorted(
-        exclude_paths(work_dir, patterns, dockerfile=_GENERATED_DOCKERFILE_NAME)
-    ):
+    included = exclude_paths(work_dir, patterns, dockerfile=_GENERATED_DOCKERFILE_NAME)
+    # `exclude_paths` doesn't descend into linked directories, so apply the same patterns when
+    # copying the contents of one that leaves the project.
+    matcher = PatternMatcher(patterns)
+    for rel_path in sorted(included):
         # The generated Dockerfile is written after copying, so skip any existing file with that
         # name.
         if rel_path in skipped:
@@ -189,9 +217,12 @@ def _copy_project_dir(work_dir, dst_path):
             # A link leaving the project would dangle in the image, so copy its target as
             # `shutil.copytree` does when there's no .dockerignore.
             if os.path.isdir(target):
-                shutil.copytree(target, dst)
+                _copy_external_dir(target, dst, rel_path, matcher)
             else:
                 shutil.copy2(target, dst)
+        elif os.path.islink(src) and os.path.isabs(os.readlink(src)) and _is_within(target, root):
+            # An absolute in-project link would dangle in the image, so recreate it as relative.
+            os.symlink(os.path.relpath(target, os.path.realpath(os.path.dirname(src))), dst)
         else:
             # Like `docker build`, keep in-project links as links so they can't pull ignored
             # files in.
