@@ -110,6 +110,18 @@ env:
 When linking to another run, use that run's `html_url` and `run_attempt`.
 Append `/attempts/<number>` before any query string or fragment.
 
+## Check Annotations for Job Timeouts
+
+GitHub Actions can report a job that exceeds `timeout-minutes` as `cancelled`,
+so checking only for `timed_out` can miss timeouts. To distinguish a timeout
+from other cancellations, look for `exceeded the maximum execution time` in
+the job's check run annotations. The token needs `checks: read`.
+
+```bash
+gh api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations" \
+  --jq '.[].message'
+```
+
 ## Budget for Shared `GITHUB_TOKEN` Rate Limits
 
 On GitHub Enterprise Cloud, all workflows in `mlflow/mlflow` share these
