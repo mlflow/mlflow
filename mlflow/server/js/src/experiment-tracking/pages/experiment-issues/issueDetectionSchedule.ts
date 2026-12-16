@@ -250,6 +250,12 @@ const parseScheduleModel = (entry: unknown): IssueDetectionScheduleModel | undef
     return { endpointName };
   }
   if (typeof provider === 'string' && provider.length > 0 && typeof model === 'string' && model.length > 0) {
+    // The server reads the `gateway` provider, in any letter case, as the AI Gateway endpoint
+    // `model`, which carries its own credential. Read it the same way so an edit saves that
+    // endpoint rather than asking for a `gateway` API key.
+    if (provider.trim().toLowerCase() === 'gateway') {
+      return { endpointName: model };
+    }
     return {
       provider,
       model,

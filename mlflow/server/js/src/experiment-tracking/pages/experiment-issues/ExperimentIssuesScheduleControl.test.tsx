@@ -936,6 +936,32 @@ describe('ExperimentIssuesScheduleControl', () => {
     });
   });
 
+  test('saves a stored gateway provider as the endpoint it calls when an edit is saved', async () => {
+    experimentTags = [
+      {
+        key: MLFLOW_ISSUE_DETECTION_SCHEDULE_TAG,
+        value: JSON.stringify({
+          version: ISSUE_DETECTION_SCHEDULE_VERSION,
+          cadence: 'daily',
+          timezone: 'UTC',
+          paused: false,
+          model: { provider: 'Gateway', model: 'prod-gateway', secretId: 'sec-stale' },
+        }),
+      },
+    ];
+    gatewayEndpoints = [{ name: 'prod-gateway' }];
+    gatewaySecrets = [];
+    const user = setup();
+    render();
+    await openModal(user, /scheduled: daily/i);
+    expect(await screen.findByTestId('model-dropdown-trigger')).toHaveTextContent('prod-gateway');
+    await chooseCadence(user, 'Weekly');
+    await save(user);
+
+    await waitFor(() => expect(savedSchedule()['cadence']).toBe('weekly'));
+    expect(savedSchedule()['model']).toEqual({ endpointName: 'prod-gateway' });
+  });
+
   test('keeps the pin when the provider lists no secrets, rather than dropping it', async () => {
     // An empty read says nothing about the pin; dropping it would send the next occurrence to the
     // server's own credential.
