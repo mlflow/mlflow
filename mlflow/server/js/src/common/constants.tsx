@@ -9,7 +9,7 @@ export const ErrorCodes = {
   RESOURCE_CONFLICT: 'RESOURCE_CONFLICT',
 };
 
-export const Version = '3.13.0';
+export const Version = '3.13.1';
 
 const DOCS_VERSION = 'latest';
 
