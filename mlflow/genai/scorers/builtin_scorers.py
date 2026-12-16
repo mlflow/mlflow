@@ -827,6 +827,9 @@ class ToolCallEfficiency(BuiltInScorer):
     It checks for duplicate or near-duplicate tool invocations that could be avoided
     for more efficient task completion.
 
+    When the trace has no tool definitions, the model extracts them from the trace.
+    ``inference_params`` also apply to that request.
+
     You can invoke the scorer directly with a single input for testing, or pass it to
     `mlflow.genai.evaluate` for running full evaluation on a dataset.
 
@@ -834,7 +837,6 @@ class ToolCallEfficiency(BuiltInScorer):
         name: The name of the scorer. Defaults to "tool_call_efficiency".
         model: {{ model }}
         inference_params: {{ inference_params }}
-            These parameters also apply when the model extracts tool definitions from the trace.
 
     Example (direct usage):
 
@@ -925,6 +927,9 @@ class ToolCallCorrectness(BuiltInScorer):
     3. **With expectations (exact match)**: When expectations are provided and
        ``should_exact_match=True``, performs direct comparison of tool names and arguments.
 
+    When the trace has no tool definitions, the model extracts them from the trace.
+    ``inference_params`` also apply to that request. Exact matching does not call the model.
+
     You can invoke the scorer directly with a single input for testing, or pass it to
     `mlflow.genai.evaluate` for running full evaluation on a dataset.
 
@@ -932,8 +937,6 @@ class ToolCallCorrectness(BuiltInScorer):
         name: The name of the scorer. Defaults to "tool_call_correctness".
         model: {{ model }}
         inference_params: {{ inference_params }}
-            These parameters also apply when the model extracts tool definitions from the trace.
-            Exact matching does not call the model.
         should_exact_match: If True, use exact matching for tool names and arguments.
             If False (default), use LLM-based fuzzy matching for semantic comparison.
         should_consider_ordering: If True, consider the order of tool calls when comparing.
