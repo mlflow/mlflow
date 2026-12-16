@@ -610,24 +610,37 @@ describe('editable query keyboard and operator selection', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  test('offers all six feedback operators including <= even when recent searches match', async () => {
+  test('caps feedback operator suggestions at five while progressively offering <=', async () => {
     const user = userEvent.setup();
     renderSearch();
     await user.click(searchBox());
     fireEvent.change(searchBox(), { target: { value: 'feedback.conciseness = 1' } });
     pressKey('Enter');
-    fireEvent.change(searchBox(), { target: { value: 'feedback.conciseness ' } });
 
+    fireEvent.change(searchBox(), { target: { value: 'feedback.conciseness ' } });
+    expect(visibleOptions().length).toBeLessThanOrEqual(5);
+
+    fireEvent.change(searchBox(), { target: { value: 'feedback.conciseness <' } });
+    expect(visibleOptions().length).toBeLessThanOrEqual(5);
     expect(visibleOptions().map((option) => option.getAttribute('aria-label'))).toEqual(
-      expect.arrayContaining([
-        'feedback.conciseness =',
-        'feedback.conciseness !=',
-        'feedback.conciseness >',
-        'feedback.conciseness <',
-        'feedback.conciseness >=',
-        'feedback.conciseness <=',
-      ]),
+      expect.arrayContaining(['feedback.conciseness <', 'feedback.conciseness <=']),
     );
+  });
+
+  test('suggests observed numeric assessment values for range queries without categorical values', async () => {
+    const user = userEvent.setup();
+    renderSearch({
+      traces: [
+        makeTrace('trace-numeric', { assessments: [makeFeedbackAssessment('conciseness', 0.4)] }),
+        makeTrace('trace-categorical', { assessments: [makeFeedbackAssessment('conciseness', '0.8')] }),
+      ],
+    });
+    await user.click(searchBox());
+    fireEvent.change(searchBox(), { target: { value: 'feedback.conciseness >= ' } });
+
+    const labels = visibleOptions().map((option) => option.getAttribute('aria-label'));
+    expect(labels).toContain('feedback.conciseness >= 0.4');
+    expect(labels).not.toContain('feedback.conciseness >= 0.8');
   });
 });
 

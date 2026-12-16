@@ -444,20 +444,24 @@ describe('text-only progressive completions', () => {
         'feedback.conciseness > ',
         'feedback.conciseness < ',
         'feedback.conciseness >= ',
+      ]);
+
+      expect(
+        getTraceSearchQuerySuggestions('feedback.conciseness ', rangeFields, rangeSearchFields, 6)
+          .filter((suggestion) => suggestion.kind === 'operator')
+          .map((suggestion) => suggestion.query),
+      ).toEqual([
+        'feedback.conciseness = ',
+        'feedback.conciseness != ',
+        'feedback.conciseness > ',
+        'feedback.conciseness < ',
+        'feedback.conciseness >= ',
         'feedback.conciseness <= ',
       ]);
 
-      const prefixedKeySearchFields: TraceSearchField[] = [
-        ...rangeSearchFields,
-        {
-          id: 'assessment:quality_score',
-          field: rangeFields[0],
-          key: 'quality_score',
-          label: 'feedback.quality_score',
-          aliases: ['quality_score'],
-          values: [],
-        },
-      ];
+      const prefixedKeySearchFields = buildTraceSearchFields(rangeFields, [
+        makeTrace('trace-quality', { assessments: [makeFeedbackAssessment('quality_score', 0.5)] }),
+      ]);
       expect(
         getTraceSearchQuerySuggestions('feedback.quality ', rangeFields, prefixedKeySearchFields).map(
           (suggestion) => suggestion.query,
@@ -468,7 +472,6 @@ describe('text-only progressive completions', () => {
         'feedback.quality > ',
         'feedback.quality < ',
         'feedback.quality >= ',
-        'feedback.quality <= ',
       ]);
 
       expect(

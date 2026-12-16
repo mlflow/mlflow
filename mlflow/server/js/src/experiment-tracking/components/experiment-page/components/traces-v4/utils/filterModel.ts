@@ -44,7 +44,10 @@ export const isAssessmentRangeOperator = (operator: FilterOp): boolean =>
   operator === FilterOp.GREATER_THAN_OR_EQUALS ||
   operator === FilterOp.LESS_THAN_OR_EQUALS;
 
-export const parseAssessmentNumber = (value: string): number | undefined => {
+export const parseAssessmentNumber = (value: unknown): number | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
   const trimmed = value.trim();
   if (!ASSESSMENT_NUMBER_PATTERN.test(trimmed)) {
     return undefined;
@@ -153,15 +156,15 @@ export const useMlflowTraceFilterFields = (
         ? {
             valueInput: 'combobox' as const,
             getValueOptions: (key: string, operator?: FilterOp) => {
-              const options = traceSuggestions ? getTraceFilterValueOptions(traceSuggestions, field, key) : [];
+              if (!traceSuggestions) return [];
               if (
                 (field === 'assessment' || field === 'expectation') &&
                 operator &&
                 isAssessmentRangeOperator(operator)
               ) {
-                return options.filter((option) => parseAssessmentNumber(option.value) !== undefined);
+                return traceSuggestions.numericValues[field].get(key) ?? [];
               }
-              return options;
+              return getTraceFilterValueOptions(traceSuggestions, field, key);
             },
           }
         : { valueInput: 'text' as const };

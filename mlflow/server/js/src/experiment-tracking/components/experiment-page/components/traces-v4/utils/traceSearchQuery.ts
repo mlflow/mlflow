@@ -496,12 +496,10 @@ const valueOptions = (
   if (field.valueInput === 'select') {
     return field.options ?? [];
   }
-  const keyedOptions = key !== undefined ? field.getValueOptions?.(key, operator) : undefined;
-  const options = keyedOptions && keyedOptions.length > 0 ? keyedOptions : (searchField?.values ?? []);
   if ((field.id === 'assessment' || field.id === 'expectation') && isAssessmentRangeOperator(operator)) {
-    return options.filter((option) => parseAssessmentNumber(option.value) !== undefined);
+    return key === undefined ? [] : (field.getValueOptions?.(key, operator) ?? []);
   }
-  return options;
+  return searchField?.values ?? [];
 };
 
 const formatValueLabel = (field: FilterFieldDef, value: string, label?: string, operator?: FilterOp): string =>
@@ -519,13 +517,15 @@ export const getTraceSearchQuerySuggestions = (
 
   const suggestions: TraceSearchQuerySuggestion[] = [];
   const field = parsed.field;
+  const assessment = field.id === 'assessment' || field.id === 'expectation';
+  const trailingSpace = /\s$/.test(input);
   const displayLabel = displayFieldLabel(field, parsed.key);
   const queryPrefix = makeQueryPrefix(field, parsed.key);
 
   if (
     field.requiresKey &&
     parsed.status !== 'invalid' &&
-    (parsed.stage === 'key' || (parsed.stage === 'operator' && !parsed.prefix && !/\s$/.test(input)))
+    (parsed.stage === 'key' || (parsed.stage === 'operator' && !parsed.prefix && !(assessment && trailingSpace)))
   ) {
     if (
       parsed.bareField &&
@@ -542,38 +542,29 @@ export const getTraceSearchQuerySuggestions = (
     suggestions.push(...keySuggestions(field, parsed.key ?? '', searchFields));
   }
 
+  const completingRangeOperator =
+    assessment &&
+    parsed.stage === 'value' &&
+    parsed.status === 'partial' &&
+    (parsed.operator === FilterOp.LESS_THAN || parsed.operator === FilterOp.GREATER_THAN) &&
+    !parsed.prefix &&
+    !trailingSpace;
   if (
-    parsed.stage === 'operator' &&
-    (parsed.status === 'partial' || parsed.status === 'invalid') &&
-    (!field.requiresKey || parsed.key !== undefined)
+    completingRangeOperator ||
+    (parsed.stage === 'operator' &&
+      (parsed.status === 'partial' || parsed.status === 'invalid') &&
+      (!field.requiresKey || parsed.key !== undefined))
   ) {
     // Once an unsupported/unknown operator is detected, show the field's valid operators as the
     // correction. Never echo the unsupported token back as a suggestion.
-    const operatorPrefix = parsed.status === 'partial' ? (parsed.prefix?.toLocaleLowerCase() ?? '') : '';
+    const operatorPrefix = completingRangeOperator
+      ? parsed.operator
+      : parsed.status === 'partial'
+        ? (parsed.prefix?.toLocaleLowerCase() ?? '')
+        : '';
     suggestions.push(
       ...field.operators
-        .filter((operator) => operator.toLocaleLowerCase().includes(operatorPrefix))
-        .map((operator) => ({
-          id: `query-operator:${field.id}:${parsed.key ?? ''}:${operator}`,
-          kind: 'operator' as const,
-          label: `${displayLabel} ${operator}`,
-          query: `${queryPrefix} ${operator} `,
-        })),
-    );
-  }
-
-  const currentOperator = parsed.operator;
-  if (
-    parsed.stage === 'value' &&
-    parsed.status === 'partial' &&
-    currentOperator &&
-    !parsed.prefix &&
-    !/\s$/.test(input) &&
-    field.operators.some((operator) => operator !== currentOperator && operator.startsWith(currentOperator))
-  ) {
-    suggestions.push(
-      ...field.operators
-        .filter((operator) => operator.startsWith(currentOperator))
+        .filter((operator) => operator.toLocaleLowerCase().includes(operatorPrefix ?? ''))
         .map((operator) => ({
           id: `query-operator:${field.id}:${parsed.key ?? ''}:${operator}`,
           kind: 'operator' as const,
@@ -611,7 +602,5 @@ export const getTraceSearchQuerySuggestions = (
     }
   }
 
-  const effectiveLimit =
-    parsed.stage === 'operator' ? Math.max(maxSuggestions, field.operators.length) : maxSuggestions;
-  return suggestions.slice(0, effectiveLimit);
+  return suggestions.slice(0, maxSuggestions);
 };

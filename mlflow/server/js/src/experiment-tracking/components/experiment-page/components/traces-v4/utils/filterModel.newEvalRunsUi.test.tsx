@@ -287,6 +287,22 @@ describe('filters with the new evaluation runs UI', () => {
           value: '+1',
         }),
       ).toBe(false);
+      expect(
+        isSupportedFilterClause(result.current, {
+          field: 'assessment',
+          key: 'score',
+          operator: FilterOp.GREATER_THAN,
+          value: null as unknown as string,
+        }),
+      ).toBe(false);
+      expect(
+        isSupportedFilterClause(result.current, {
+          field: 'assessment',
+          key: 'score',
+          operator: FilterOp.LESS_THAN,
+          value: 0.5 as unknown as string,
+        }),
+      ).toBe(false);
     });
   });
 });

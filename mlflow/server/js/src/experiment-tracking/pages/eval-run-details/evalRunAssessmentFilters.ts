@@ -17,14 +17,10 @@ import {
   parseAssessmentNumber,
 } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 
+const NUMERIC_VALUE = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+
 const isAssessmentField = (clause: FilterClause): boolean =>
   clause.field === 'assessment' || clause.field === 'expectation';
-
-const isInvalidAssessmentRangeClause = (clause: FilterClause): boolean =>
-  isAssessmentField(clause) &&
-  isClauseComplete(clause) &&
-  isAssessmentRangeOperator(clause.operator) &&
-  parseAssessmentNumber(clause.value) === undefined;
 
 /**
  * Splits the run page's filters into the ones the server can apply and the feedback and expectation
@@ -38,7 +34,7 @@ export const splitEvalRunAssessmentFilters = (
   const assessmentFilters: TraceFilterModel = [];
   for (const clause of filterModel) {
     if (isAssessmentField(clause) && isClauseComplete(clause)) {
-      if (!isInvalidAssessmentRangeClause(clause)) {
+      if (!(isAssessmentRangeOperator(clause.operator) && parseAssessmentNumber(clause.value) === undefined)) {
         assessmentFilters.push(clause);
       }
     } else {
@@ -49,18 +45,11 @@ export const splitEvalRunAssessmentFilters = (
 };
 
 const valueMatches = (value: ReturnType<typeof getAssessmentValue>, filterValue: string): boolean => {
-  const parsedFilter = parseAssessmentNumber(filterValue);
-  const parsedValue =
-    typeof value === 'number'
-      ? Number.isFinite(value)
-        ? value
-        : undefined
-      : typeof value === 'string'
-        ? parseAssessmentNumber(value)
-        : undefined;
-  if (parsedValue !== undefined && parsedFilter !== undefined) {
+  const trimmed = filterValue.trim();
+  const numericValue = typeof value === 'number' ? value : typeof value === 'string' ? value.trim() : undefined;
+  if (numericValue !== undefined && NUMERIC_VALUE.test(String(numericValue)) && NUMERIC_VALUE.test(trimmed)) {
     // Whole numbers come back as `4.0` from the server, so compare numbers as numbers.
-    return parsedValue === parsedFilter;
+    return Number(numericValue) === Number(trimmed);
   }
   return value?.toString() === filterValue;
 };

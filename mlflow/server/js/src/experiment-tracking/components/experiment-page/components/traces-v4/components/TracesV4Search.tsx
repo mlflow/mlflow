@@ -115,7 +115,7 @@ export const TracesV4Search = ({
 }: TracesV4SearchProps) => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
-  const fields = useMlflowTraceFilterFields(NO_ASSESSMENT_NAMES);
+  const fields = useMlflowTraceFilterFields(NO_ASSESSMENT_NAMES, traces);
   const searchFields = useMemo(() => buildTraceSearchFields(fields, traces), [fields, traces]);
   const [open, setOpen] = useState(false);
   const pillRailRef = useRef<HTMLDivElement>(null);
@@ -390,9 +390,7 @@ export const TracesV4Search = ({
     seen.add(key);
     return true;
   });
-  const operatorStageLimit =
-    parsedQuery.stage === 'operator' && !parsedQuery.bareField ? (parsedQuery.field?.operators.length ?? 0) : 0;
-  const suggestionSlots = Math.max(MAX_SUGGESTIONS - recentOptions.length, operatorStageLimit);
+  const suggestionSlots = MAX_SUGGESTIONS - recentOptions.length;
   const bareFieldTextOption =
     parsedQuery.bareField && availableSuggestions.find((option) => option.id === 'text-search');
   const suggestions = bareFieldTextOption
