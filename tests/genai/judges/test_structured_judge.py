@@ -90,6 +90,28 @@ def test_gateway_chat_endpoint_uses_chat_without_system_one_attempt():
     assert _gateway_system_one_cache == set()
 
 
+def test_gateway_explicit_base_url_preserves_chat_error():
+    error = _system_one_chat_rejection()
+    chat_invoker = mock.Mock(side_effect=error)
+    with (
+        mock.patch(_CACHE_URI_TARGET) as resolve_uri,
+        mock.patch("mlflow.genai.judges.structured_judge._invoke_typesafe_judge") as system_one,
+    ):
+        with pytest.raises(MlflowException) as exc_info:
+            _invoke_gateway_judge(
+                "gateway:/chat-endpoint",
+                chat_invoker=chat_invoker,
+                base_url="https://proxy.example.com/v1/chat/completions",
+                **_GATEWAY_JUDGE_KWARGS,
+            )
+
+    assert exc_info.value is error
+    chat_invoker.assert_called_once()
+    resolve_uri.assert_not_called()
+    system_one.assert_not_called()
+    assert _gateway_system_one_cache == set()
+
+
 def test_gateway_system_one_endpoint_falls_back_from_chat_rejection():
     chat_invoker = mock.Mock(side_effect=_system_one_chat_rejection())
     with (

@@ -74,6 +74,10 @@ def _invoke_gateway_judge(model_uri: str, *, chat_invoker, **kwargs) -> Feedback
     regression. A System One endpoint rejects chat with a known 400; the judge then switches to
     the System One route and remembers the endpoint so later rows skip the chat attempt.
     """
+    # System One does not support explicit proxy URLs.
+    if kwargs.get("base_url") is not None:
+        return chat_invoker()
+
     cache_key = _gateway_system_one_cache_key(model_uri)
     if cache_key in _gateway_system_one_cache:
         try:
