@@ -16,12 +16,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "openai"
         },
         "models": {
-            "minimum": "2.7.0",
-            "maximum": "2.47.0"
+            "minimum": "2.13.0",
+            "maximum": "3.66.0"
         },
         "autologging": {
-            "minimum": "2.7.0",
-            "maximum": "2.47.0"
+            "minimum": "2.13.0",
+            "maximum": "3.66.0"
         }
     },
     "dspy": {
