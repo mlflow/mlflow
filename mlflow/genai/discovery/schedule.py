@@ -611,10 +611,12 @@ def parse_detection_schedule_owner(raw_value: str | None) -> DetectionScheduleOw
     if (parsed := _parse_envelope(raw_value)) is None:
         return None
     username = parsed.get("username")
-    endpoint_name = parsed.get("endpointName")
+    # Normalized like the schedule's own endpoint name, so an owner recorded as ``/judge`` before
+    # schedules dropped leading slashes still matches the ``judge`` endpoint its runs call.
+    endpoint_name = _parse_endpoint_name(parsed.get("endpointName"))
     if not (isinstance(username, str) and username):
         return None
-    if not (isinstance(endpoint_name, str) and endpoint_name):
+    if not endpoint_name:
         return None
     return DetectionScheduleOwner(username=username, endpoint_name=endpoint_name)
 

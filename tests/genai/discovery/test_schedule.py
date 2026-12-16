@@ -1184,6 +1184,25 @@ def test_an_unusable_schedule_owner_reads_as_no_owner(raw_value):
     assert parse_detection_schedule_owner(raw_value) is None
 
 
+def test_a_legacy_owner_recorded_with_a_leading_slash_matches_the_endpoint_it_calls():
+    raw_owner = json.dumps({
+        "version": SCHEDULE_VERSION,
+        "username": "alice",
+        "endpointName": "/judge",
+    })
+    assert parse_detection_schedule_owner(raw_owner) == DetectionScheduleOwner("alice", "judge")
+
+    schedule = parse_detection_schedule(
+        json.dumps({
+            "version": SCHEDULE_VERSION,
+            "cadence": "daily",
+            "model": {"endpointName": "/judge"},
+        })
+    )
+    experiment = _experiment({MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER: raw_owner})
+    assert scheduled_run_username(experiment, schedule) == "alice"
+
+
 @pytest.mark.parametrize(
     ("schedule", "owner", "expected_username"),
     [
