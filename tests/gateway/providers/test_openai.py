@@ -2,6 +2,7 @@ from unittest import mock
 
 import pytest
 from aiohttp import ClientTimeout
+from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
@@ -872,6 +873,26 @@ async def test_azuread_openai():
             timeout=ClientTimeout(total=MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS.get()),
             allow_redirects=False,
         )
+
+
+@pytest.mark.parametrize("deployment_name", ["../../other", "dep/%2e%2e/%2e%2e/other"])
+@pytest.mark.parametrize("api_type", ["azure", "azuread"])
+@pytest.mark.asyncio
+async def test_azure_openai_rejects_dot_segments_in_deployment_name(api_type, deployment_name):
+    config = azure_config(api_type=api_type)
+    config["model"]["config"]["openai_deployment_name"] = deployment_name
+    mock_client = mock_http_client(MockAsyncResponse(chat_response()))
+    provider = OpenAIProvider(EndpointConfig(**config))
+    payload = completions.RequestPayload(prompt="This is a test")
+
+    with (
+        mock.patch("aiohttp.ClientSession", return_value=mock_client),
+        pytest.raises(HTTPException, match="segments are not allowed") as exc_info,
+    ):
+        await provider.completions(payload)
+
+    assert exc_info.value.status_code == 400
+    mock_client.post.assert_not_called()
 
 
 @pytest.mark.parametrize(

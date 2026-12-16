@@ -3,7 +3,7 @@ import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any, AsyncGenerator
-from urllib.parse import unquote, urlparse, urlunparse
+from urllib.parse import unquote, urlparse, urlsplit, urlunparse
 
 from mlflow.environment_variables import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
 from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
@@ -75,14 +75,16 @@ async def _aiohttp_post(
     # followed, as a redirect could otherwise steer the request to an internal address.
     request_headers = {k: v for k, v in headers.items() if k.lower() not in _STRIPPED_HEADERS}
     request_headers["Accept-Encoding"] = SUPPORTED_ACCEPT_ENCODING
-    # Paths can embed user-configured values such as the model name, so a dot segment
-    # could otherwise move the request outside the base URL's path on the same host.
-    if _has_dot_segment(path):
+    url = append_to_uri_path(base_url, path)
+    # Both base_url and path can embed user-configured values (e.g. the model name in path,
+    # or the Azure deployment name in base_url), so check the assembled URL's path: a dot
+    # segment could otherwise move the request outside the intended path on the same host.
+    url_path = urlsplit(url).path
+    if _has_dot_segment(url_path):
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid request path {path!r}: '.' and '..' segments are not allowed.",
+            detail=f"Invalid request path {url_path!r}: '.' and '..' segments are not allowed.",
         )
-    url = append_to_uri_path(base_url, path)
     connector = None
     if ssrf_protect:
         try:

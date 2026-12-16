@@ -497,6 +497,36 @@ async def test_send_proxy_request_allows_paths_without_dot_segments(path):
 
 
 @pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://api.example.com/openai/deployments/../../api/2.0",
+        "https://api.example.com/openai/deployments/%2e%2e/%2e%2e/api/2.0?api-version=1",
+        "https://api.example.com/projects/./x",
+    ],
+)
+@pytest.mark.parametrize("send", [send_request, send_stream_request])
+@pytest.mark.asyncio
+async def test_send_request_rejects_dot_segments_in_base_url(send, base_url):
+    mock_client = mock_http_client(MockAsyncResponse({}))
+
+    async def call():
+        result = send({}, base_url, "chat/completions", {})
+        if send is send_stream_request:
+            await result.__anext__()
+        else:
+            await result
+
+    with (
+        mock.patch("aiohttp.ClientSession", return_value=mock_client),
+        pytest.raises(HTTPException, match="segments are not allowed") as exc_info,
+    ):
+        await call()
+
+    assert exc_info.value.status_code == 400
+    mock_client.post.assert_not_called()
+
+
+@pytest.mark.parametrize(
     "path",
     [
         "../../api/2.0/token/create",
