@@ -61,6 +61,9 @@ export const ApiKeysList = ({
     availableProviders,
     getEndpointsForSecret,
     getBindingsForSecret,
+    isUsageUnknown,
+    isEndpointUsageUnknown,
+    isBindingUsageUnknown,
     getEndpointCount,
     getBindingCount,
   } = useApiKeysListData({ searchFilter, filter });
@@ -316,7 +319,11 @@ export const ApiKeysList = ({
               )}
               {visibleColumns.includes(ApiKeysColumn.ENDPOINTS) && (
                 <TableCell css={{ flex: 1 }}>
-                  {endpointCount > 0 ? (
+                  {isEndpointUsageUnknown ? (
+                    <Typography.Text color="secondary">
+                      <FormattedMessage defaultMessage="Unknown" description="API key usage is unavailable" />
+                    </Typography.Text>
+                  ) : endpointCount > 0 ? (
                     <span
                       role="button"
                       tabIndex={0}
@@ -343,7 +350,11 @@ export const ApiKeysList = ({
               )}
               {visibleColumns.includes(ApiKeysColumn.USED_BY) && (
                 <TableCell css={{ flex: 1 }}>
-                  {bindingCount > 0 ? (
+                  {isBindingUsageUnknown ? (
+                    <Typography.Text color="secondary">
+                      <FormattedMessage defaultMessage="Unknown" description="API key usage is unavailable" />
+                    </Typography.Text>
+                  ) : bindingCount > 0 ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -397,6 +408,8 @@ export const ApiKeysList = ({
         open={deleteModalSecrets.length > 0}
         secrets={deleteModalSecrets}
         getEndpointsForSecret={getEndpointsForSecret}
+        isUsageUnknown={isUsageUnknown}
+        isEndpointUsageUnknown={isEndpointUsageUnknown}
         onClose={() => setDeleteModalSecrets([])}
         onSuccess={handleDeleteSuccess}
       />
