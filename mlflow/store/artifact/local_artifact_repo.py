@@ -265,6 +265,8 @@ class LocalArtifactRepository(ArtifactRepository, StreamUploadMixin):
         Returns:
             Absolute path of the local filesystem location containing the desired artifacts.
         """
+        if artifact_path:
+            _validate_no_parent_segments(artifact_path)
         if dst_path:
             return super().download_artifacts(artifact_path, dst_path)
         return self.get_local_path(artifact_path)

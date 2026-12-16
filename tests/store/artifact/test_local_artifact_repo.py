@@ -852,14 +852,15 @@ def test_download_artifacts_directory_with_percent_encoded_names(
     "path",
     [
         "file:?/../secret.txt",
-        "sub/file:?/../../secret.txt",
-        "file:a/b?/../../secret.txt",
+        "file:?/../sub/inner.txt",
+        "file:?/../sub",
     ],
 )
 def test_download_artifacts_rejects_parent_segments_in_literal_path(tmp_path, path):
     root = tmp_path / "root"
     (root / "sub").mkdir(parents=True)
     (root / "secret.txt").write_text("secret")
+    (root / "sub" / "inner.txt").write_text("inner")
     dst = tmp_path / "dst"
     dst.mkdir()
     repo = LocalArtifactRepository(str(root))
