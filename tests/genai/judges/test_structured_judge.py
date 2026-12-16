@@ -97,7 +97,7 @@ def test_gateway_explicit_base_url_preserves_chat_error():
         mock.patch(_CACHE_URI_TARGET) as resolve_uri,
         mock.patch("mlflow.genai.judges.structured_judge._invoke_typesafe_judge") as system_one,
     ):
-        with pytest.raises(MlflowException) as exc_info:
+        with pytest.raises(MlflowException, match="Failed to invoke judge model") as exc_info:
             _invoke_gateway_judge(
                 "gateway:/chat-endpoint",
                 chat_invoker=chat_invoker,
