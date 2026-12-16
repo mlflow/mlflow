@@ -459,16 +459,36 @@ describe('text-only progressive completions', () => {
         'feedback.conciseness <= ',
       ]);
 
+      const prefixedKeySearchFields = buildTraceSearchFields(rangeFields, [
+        makeTrace('trace-quality', { assessments: [makeFeedbackAssessment('quality_score', 0.5)] }),
+      ]);
       expect(
-        getTraceSearchQuerySuggestions('feedback.groundedness ', rangeFields, rangeSearchFields).map(
+        getTraceSearchQuerySuggestions('feedback.quality ', rangeFields, prefixedKeySearchFields).map(
           (suggestion) => suggestion.query,
         ),
       ).toEqual([
-        "feedback.'groundedness score'",
-        'feedback.groundedness = ',
-        'feedback.groundedness != ',
-        'feedback.groundedness > ',
-        'feedback.groundedness < ',
+        'feedback.quality_score',
+        'feedback.quality = ',
+        'feedback.quality != ',
+        'feedback.quality > ',
+        'feedback.quality < ',
+      ]);
+
+      const spacedKeySearchFields = buildTraceSearchFields(rangeFields, [
+        makeTrace('trace-answer', {
+          assessments: [makeFeedbackAssessment('answer quality', 0.5), makeFeedbackAssessment('answer relevance', 0.8)],
+        }),
+      ]);
+      expect(
+        getTraceSearchQuerySuggestions('feedback.answer ', rangeFields, spacedKeySearchFields).map(
+          (suggestion) => suggestion.query,
+        ),
+      ).toEqual([
+        "feedback.'answer quality'",
+        "feedback.'answer relevance'",
+        'feedback.answer = ',
+        'feedback.answer != ',
+        'feedback.answer > ',
       ]);
 
       expect(
