@@ -22,7 +22,9 @@ describe('getAttachmentBlobType', () => {
     'image/svg+xml',
     'image/SVG+XML',
     'image/svg+xml; charset=utf-8',
-  ])('uses application/octet-stream for %s', (contentType) => {
+    'image/png\0',
+    'image/png\u00e9',
+  ])('uses application/octet-stream for %j', (contentType) => {
     expect(getAttachmentBlobType(contentType)).toBe('application/octet-stream');
   });
 });

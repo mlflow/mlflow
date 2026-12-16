@@ -49,6 +49,11 @@ export function exceedsRenderSizeLimit(contentType: string, contentLength: numbe
  * running in the MLflow origin).
  */
 export function getAttachmentBlobType(contentType: string): string {
+  // The Blob constructor replaces a type containing characters outside printable ASCII
+  // with an empty string, which would let the browser sniff the content instead.
+  if (/[^\x20-\x7e]/.test(contentType)) {
+    return 'application/octet-stream';
+  }
   return getMaxRenderSize(contentType) > 0 ? contentType : 'application/octet-stream';
 }
 
