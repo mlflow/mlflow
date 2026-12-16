@@ -1,7 +1,7 @@
 import { Button, Empty, SearchIcon, Spinner } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
 import { TracesViewTableNoTracesQuickstart } from '@mlflow/mlflow/src/experiment-tracking/components/traces/quickstart/TracesViewTableNoTracesQuickstart';
-import type { TracesV4EmptyStateKind } from '../hooks/useTracesV4Controller';
+import type { TracesV4EmptyStateKind } from '../hooks/useTracesV4AllTimeProbe';
 import { getNamedDateFilters } from '../utils/dateUtils';
 import type { TracesV4TimeLabel } from '../utils/timeRange';
 

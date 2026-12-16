@@ -34,6 +34,12 @@ import { TracesV4ActionsButton } from './TracesV4ActionsButton';
 import { type TracesV4TraceActions } from '../hooks/useTracesV4TraceActions';
 import { useMlflowTraceFilterFields } from '../utils/filterModel';
 
+export interface TracesV4ToolbarBulkActions {
+  /** Shared trace-action building blocks powering the "Use for evaluation" group. */
+  actions: TracesV4TraceActions;
+  onDelete: () => void;
+}
+
 export interface TracesV4ToolbarParams {
   filterModel: TraceFilterModel;
   onFilterChange: (next: TraceFilterModel) => void;
@@ -63,12 +69,11 @@ export interface TracesV4ToolbarParams {
   /** Toggle session grouping on/off. */
   onToggleSessionGrouping: (next: boolean) => void;
   selectionCount: number;
-  onBulkDelete: () => void;
+  /** Omit to show no Actions button. */
+  bulkActions?: TracesV4ToolbarBulkActions;
   /** True while any trace-search query is fetching — drives the refresh button's spin state. */
   isRefreshing: boolean;
   experimentId: string;
-  /** Shared trace-action building blocks powering the "Use for evaluation" group. */
-  actions: TracesV4TraceActions;
   /** The full cross-page selection — each carries its `ModelTraceInfoV3`. */
   selectedTraceInfos: ModelTraceInfoV3[];
   /** Opens the AI issue-detection modal (seeded with the current selection). Omit to hide the button. */
@@ -100,6 +105,7 @@ export interface TracesV4ToolbarParams {
   groupedLockedColumns?: readonly TraceColumnId[];
   /** Show a Traces/Sessions switch instead of the group-by-session toggle (default false). */
   showSessionViewSwitch?: boolean;
+  extraColumnGroups?: TracesV4ColumnGroup[];
 }
 
 // Column-selector options: static componentIds (lint requires static ids) + localized labels. Adding
@@ -191,10 +197,9 @@ export const useTracesV4ToolbarSlots = ({
   density,
   onDensityChange,
   selectionCount,
-  onBulkDelete,
+  bulkActions,
   isRefreshing,
   experimentId,
-  actions,
   selectedTraceInfos,
   onDetectIssues,
   inProgressIssueDetection,
@@ -207,6 +212,7 @@ export const useTracesV4ToolbarSlots = ({
   showSessionGrouping = true,
   groupedLockedColumns,
   showSessionViewSwitch = false,
+  extraColumnGroups,
   isGroupedBySession,
   onToggleSessionGrouping,
   columnOrder,
@@ -366,6 +372,9 @@ export const useTracesV4ToolbarSlots = ({
       headerOnly: true,
     });
   }
+  if (extraColumnGroups) {
+    columnGroups.push(...extraColumnGroups);
+  }
 
   // Shown before the search box, after the Views dropdown where there is one.
   const sessionViewSwitch =
@@ -486,12 +495,12 @@ export const useTracesV4ToolbarSlots = ({
           }}
           columnGroups={columnGroups}
         />
-        {hasSelection && (
+        {hasSelection && bulkActions && (
           <TracesV4ActionsButton
             selectionCount={selectionCount}
-            onDelete={onBulkDelete}
+            onDelete={bulkActions.onDelete}
             experimentId={experimentId}
-            actions={actions}
+            actions={bulkActions.actions}
             selectedTraceInfos={selectedTraceInfos}
           />
         )}

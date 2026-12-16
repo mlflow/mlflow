@@ -41,6 +41,7 @@ import type {
   ModelTraceSpanLink,
   ModelTraceExplorerTab,
   ModelTraceComparisonRole,
+  ModelTraceSpanMcpServer,
 } from './ModelTrace.types';
 import { ModelSpanType, ModelIconType, MLFLOW_TRACE_SCHEMA_VERSION_KEY, type SpanCostInfo } from './ModelTrace.types';
 import { ModelTraceExplorerIcon } from './ModelTraceExplorerIcon';
@@ -90,6 +91,9 @@ import {
   MLFLOW_SPAN_OUTPUT_KEY,
   SPAN_ATTRIBUTE_COST_KEY,
   SPAN_ATTRIBUTE_LINKED_GATEWAY_TRACE_ID_KEY,
+  SPAN_ATTRIBUTE_MCP_SERVER_NAME_KEY,
+  SPAN_ATTRIBUTE_MCP_SERVER_VERSION_KEY,
+  SPAN_ATTRIBUTE_MCP_TOOL_NAME_KEY,
   SPAN_ATTRIBUTE_MODEL_KEY,
   SPAN_ATTRIBUTE_TIME_TO_FIRST_TOKEN_MS_KEY,
   TOKEN_USAGE_METADATA_KEY,
@@ -546,6 +550,29 @@ const getCostFromSpan = (costAttributeValue: any): SpanCostInfo | undefined => {
   return undefined;
 };
 
+const getMcpServerFromSpan = (attributes: ModelTraceSpan['attributes']): ModelTraceSpanMcpServer | undefined => {
+  const getStringAttribute = (key: string) => {
+    const rawValue = getSpanAttribute(attributes, key);
+    const value = tryDeserializeAttribute(rawValue);
+    // Spans sent over plain OTLP carry unencoded text, so a version like `1.0` parses as a number.
+    // Keep the recorded text instead of dropping it.
+    if (isString(rawValue) && isNumber(value)) {
+      return rawValue;
+    }
+    return isString(value) && value ? value : undefined;
+  };
+
+  const name = getStringAttribute(SPAN_ATTRIBUTE_MCP_SERVER_NAME_KEY);
+  if (!name) {
+    return undefined;
+  }
+  return {
+    name,
+    version: getStringAttribute(SPAN_ATTRIBUTE_MCP_SERVER_VERSION_KEY),
+    tool: getStringAttribute(SPAN_ATTRIBUTE_MCP_TOOL_NAME_KEY),
+  };
+};
+
 export const normalizeNewSpanData = (
   span: ModelTraceSpan,
   rootStartTime: number,
@@ -580,6 +607,7 @@ export const normalizeNewSpanData = (
 
   // Extract model name, cost info, and linked gateway trace ID
   const modelName = tryDeserializeAttribute(getSpanAttribute(span.attributes, SPAN_ATTRIBUTE_MODEL_KEY) as string);
+  const mcpServer = getMcpServerFromSpan(span.attributes);
   const cost = getCostFromSpan(
     tryDeserializeAttribute(getSpanAttribute(span.attributes, SPAN_ATTRIBUTE_COST_KEY) as string),
   );
@@ -631,6 +659,7 @@ export const normalizeNewSpanData = (
     assessments,
     traceId,
     modelName,
+    mcpServer,
     cost,
     linkedGatewayTraceId,
     tokenUsage: getSpanTokenUsage({ attributes: span.attributes }),

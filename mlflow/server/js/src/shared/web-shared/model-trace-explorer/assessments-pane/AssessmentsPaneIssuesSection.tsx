@@ -72,16 +72,18 @@ const IssueItem = ({ issue }: { issue: IssueReferenceAssessment }) => {
 export const AssessmentsPaneIssuesSection = ({
   issues,
   selectedIssueId,
+  traceExperimentId,
 }: {
   issues: IssueReferenceAssessment[];
   selectedIssueId?: string;
+  traceExperimentId?: string;
 }) => {
   // Deduped and status-filtered here, where the count below is rendered: every detection run leaves
   // its own reference on a trace it flags, so taking them as they come showed a card per run and an
   // "Issues (n)" that climbed with each rerun, counting issues already dismissed as not an issue.
   // Neither pass is memoized: the hook returns a fresh array each render, so a memo keyed on it
   // would never hit, and both run over the handful of issues one trace carries.
-  const sortedIssues = useVisibleIssueReferenceAssessments(issues).toSorted((left, right) =>
+  const sortedIssues = useVisibleIssueReferenceAssessments(issues, traceExperimentId).toSorted((left, right) =>
     left.assessment_name.localeCompare(right.assessment_name),
   );
   // issue_id is stored as the assessment name.

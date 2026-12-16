@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useSearchParamSelector, type Location } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 
 export const SPAN_ID_PARAM = 'spanId';
@@ -18,4 +18,21 @@ export const selectTracesV4PageLocation = ({ pathname, search, hash }: Location)
 export const useTracesV4SearchParams = () => {
   const [query, setParams] = useSearchParamSelector(withoutSpan);
   return [useMemo(() => new URLSearchParams(query), [query]), setParams] as const;
+};
+
+export const useTracesV4SelectSpan = () => {
+  const [, setSearchParams] = useTracesV4SearchParams();
+  return useCallback(
+    (spanId?: string) => {
+      setSearchParams(
+        (params) => {
+          if (spanId) params.set(SPAN_ID_PARAM, spanId);
+          else params.delete(SPAN_ID_PARAM);
+          return params;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
 };

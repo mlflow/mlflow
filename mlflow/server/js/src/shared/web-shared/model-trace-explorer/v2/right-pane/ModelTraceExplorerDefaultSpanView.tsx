@@ -6,6 +6,7 @@ import { FormattedMessage } from '@databricks/i18n';
 
 import {
   CodeSnippetRenderMode,
+  type ModelTrace,
   type ModelTraceChatMessage,
   type ModelTraceExplorerRenderMode,
   type ModelTraceSpanNode,
@@ -154,12 +155,14 @@ export const useSpanComparisonFields = (span: ModelTraceSpanNode | undefined, co
 
 export function ModelTraceExplorerDefaultSpanView({
   activeSpan,
+  modelTraceInfo,
   className,
   searchFilter,
   activeMatch,
   defaultRenderMode,
 }: {
   activeSpan: ModelTraceSpanNode | undefined;
+  modelTraceInfo?: ModelTrace['info'];
   className?: string;
   searchFilter: string;
   activeMatch: SearchMatch | null;
@@ -459,7 +462,13 @@ export function ModelTraceExplorerDefaultSpanView({
       }}
       data-testid="model-trace-explorer-default-span-view"
     >
-      {activeSpan && <ModelTraceExplorerIssueEvidence activeSpan={activeSpan} experimentId={experimentId} />}
+      {activeSpan && (
+        <ModelTraceExplorerIssueEvidence
+          activeSpan={activeSpan}
+          experimentId={experimentId}
+          traceInfo={modelTraceInfo}
+        />
+      )}
       {containsTools && (
         <ModelTraceExplorerCollapsibleSection
           withBorder

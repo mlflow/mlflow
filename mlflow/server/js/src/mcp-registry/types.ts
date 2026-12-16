@@ -25,6 +25,7 @@ export type ConnectOptionsMap = Record<ConnectOptionKey, ConnectOptionSettings>;
 export enum MCPServerDetailViewMode {
   PREVIEW = 'preview',
   COMPARE = 'compare',
+  TRACES = 'traces',
 }
 
 export interface MCPServerDetailViewState {

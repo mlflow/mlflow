@@ -1,14 +1,16 @@
 import { ModelTraceExplorerDefaultSpanView } from './ModelTraceExplorerDefaultSpanView';
-import type { ModelTraceSpanNode, SearchMatch } from '../ModelTrace.types';
+import type { ModelTrace, ModelTraceSpanNode, SearchMatch } from '../ModelTrace.types';
 import { useModelTraceExplorerPreferences } from '../ModelTraceExplorerPreferencesContext';
 
 export function ModelTraceExplorerContentTab({
   activeSpan,
+  modelTraceInfo,
   className,
   searchFilter,
   activeMatch,
 }: {
   activeSpan: ModelTraceSpanNode | undefined;
+  modelTraceInfo?: ModelTrace['info'];
   className?: string;
   searchFilter: string;
   activeMatch: SearchMatch | null;
@@ -26,6 +28,7 @@ export function ModelTraceExplorerContentTab({
       <ModelTraceExplorerDefaultSpanView
         key={renderMode}
         activeSpan={activeSpan}
+        modelTraceInfo={modelTraceInfo}
         className={className}
         searchFilter={searchFilter}
         activeMatch={activeMatch}

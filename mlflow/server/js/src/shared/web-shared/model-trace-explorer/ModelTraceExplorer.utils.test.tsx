@@ -3,6 +3,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 import type {
   Assessment,
   ModelTraceChatMessage,
+  ModelTraceInfoV3,
   ModelTraceSpanNode,
   RawModelTraceChatMessage,
 } from './ModelTrace.types';
@@ -46,6 +47,7 @@ import {
   decodeLinkTraceId,
   getTraceHref,
   isSessionLevelAssessment,
+  resolveTraceExperimentId,
   createTraceV4SerializedLocation,
   parseTraceV4SerializedLocation,
   tryDeserializeAttribute,
@@ -1491,12 +1493,66 @@ describe('decodeLinkTraceId', () => {
   });
 });
 
+const UC_SCHEMA_TRACE_INFO: ModelTraceInfoV3 = {
+  ...MOCK_TRACE_INFO_V3,
+  trace_location: { type: 'UC_SCHEMA', uc_schema: { catalog_name: 'main', schema_name: 'traces' } },
+};
+
 describe('getTraceHref', () => {
   it('uses only the canonical trace ID query parameter', () => {
     const href = getTraceHref('tr-linked', MOCK_TRACE_INFO_V3);
 
     expect(href).toContain('traceId=tr-linked');
     expect(href).not.toContain('selectedEvaluationId');
+  });
+
+  it.each([
+    {
+      name: 'a V3 trace in an experiment',
+      traceInfo: MOCK_TRACE_INFO_V3,
+      expected: '/experiments/3363486573189371/traces?traceId=tr-linked',
+    },
+    {
+      name: 'a V2 trace',
+      traceInfo: { request_id: 'tr-linked', experiment_id: '42' },
+      expected: '/experiments/42/traces?traceId=tr-linked',
+    },
+    { name: 'a V2 trace with no experiment', traceInfo: { request_id: 'tr-linked' }, expected: undefined },
+    { name: 'a trace outside an experiment', traceInfo: UC_SCHEMA_TRACE_INFO, expected: undefined },
+    {
+      name: 'a trace whose experiment location names no experiment',
+      traceInfo: {
+        ...MOCK_TRACE_INFO_V3,
+        trace_location: { type: 'MLFLOW_EXPERIMENT' },
+      } as unknown as ModelTraceInfoV3,
+      expected: undefined,
+    },
+    { name: 'no trace info', traceInfo: undefined, expected: undefined },
+  ])('links $name', ({ traceInfo, expected }) => {
+    expect(getTraceHref('tr-linked', traceInfo)).toBe(expected);
+  });
+});
+
+describe('resolveTraceExperimentId', () => {
+  it.each([
+    {
+      name: "the trace's experiment over the host's and the route's",
+      ids: { traceExperimentId: 'trace', hostExperimentId: 'host', routeExperimentId: 'route' },
+      expected: 'trace',
+    },
+    {
+      name: "the host's experiment for a trace that names none",
+      ids: { hostExperimentId: 'host', routeExperimentId: 'route' },
+      expected: 'host',
+    },
+    {
+      name: "the route's experiment past an empty host experiment",
+      ids: { traceExperimentId: '', hostExperimentId: '', routeExperimentId: 'route' },
+      expected: 'route',
+    },
+    { name: 'nothing when none is known', ids: { hostExperimentId: '' }, expected: undefined },
+  ])('picks $name', ({ ids, expected }) => {
+    expect(resolveTraceExperimentId(ids)).toBe(expected);
   });
 });
 

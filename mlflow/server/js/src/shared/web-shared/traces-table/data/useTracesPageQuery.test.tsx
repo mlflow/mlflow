@@ -59,6 +59,66 @@ describe('useTracesPageQuery', () => {
     expect(result.current.hasNext).toBe(false);
   });
 
+  test.each([
+    { name: 'sends the given locations', identity: IDENTITY, expectedLocations: IDENTITY.locations },
+    {
+      name: 'sends no locations for the active workspace',
+      identity: { locations: null, pageSize: 2 },
+      expectedLocations: undefined,
+    },
+  ])('$name', async ({ identity, expectedLocations }) => {
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      rest.post(SEARCH_URL, async (req, res, ctx) => {
+        bodies.push(await req.json());
+        return res(ctx.json({ traces: makeTraces(1) }));
+      }),
+    );
+
+    const { result } = renderHook(
+      () => {
+        const tokenCache = useTraceTokenCache();
+        return useTracesPageQuery({ identity, pageIndex: 1, tokenCache, enabled: true, onPageIndexChange: () => {} });
+      },
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.traces).toHaveLength(1));
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]['locations']).toEqual(expectedLocations);
+    expect('locations' in bodies[0]).toBe(expectedLocations !== undefined);
+  });
+
+  test('caches the same request apart per cache scope, without sending the scope', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      rest.post(SEARCH_URL, async (req, res, ctx) => {
+        bodies.push(await req.json());
+        return res(ctx.json({ traces: makeTraces(bodies.length) }));
+      }),
+    );
+
+    const { result, rerender } = renderHook(
+      ({ cacheScope }: { cacheScope: string }) => {
+        const tokenCache = useTraceTokenCache();
+        return useTracesPageQuery({
+          identity: { locations: null, pageSize: 2, cacheScope },
+          pageIndex: 1,
+          tokenCache,
+          enabled: true,
+          onPageIndexChange: () => {},
+        });
+      },
+      { wrapper: makeWrapper(), initialProps: { cacheScope: 'default' } },
+    );
+    await waitFor(() => expect(result.current.traces).toHaveLength(1));
+
+    rerender({ cacheScope: 'team-b' });
+
+    await waitFor(() => expect(result.current.traces).toHaveLength(2));
+    expect(bodies).toEqual([{ max_results: 2 }, { max_results: 2 }]);
+  });
+
   test('a full page enables Next; paging forward sends the recorded cursor', async () => {
     const seenTokens: (string | undefined)[] = [];
     server.use(

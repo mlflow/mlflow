@@ -9,10 +9,11 @@ import { AssessmentDisplayValue } from './AssessmentDisplayValue';
 import { FeedbackErrorItem } from './FeedbackErrorItem';
 import { FeedbackHistoryModal } from './FeedbackHistoryModal';
 import { SpanNameDetailViewLink } from './SpanNameDetailViewLink';
+import { useAssessmentExperimentId } from './useAssessmentExperimentId';
 import type { FeedbackAssessment, RetrieverDocument } from '../ModelTrace.types';
 import { getAssessmentDocumentIndex, isChunkRelevanceAssessment } from '../ModelTraceExplorer.utils';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
-import { Link, useParams } from '../RoutingUtils';
+import { Link } from '../RoutingUtils';
 import {
   ASSESSMENT_SESSION_METADATA_KEY,
   MLFLOW_ASSESSMENT_JUDGE_COST,
@@ -28,7 +29,7 @@ export const FeedbackItemContent = ({ feedback }: { feedback: FeedbackAssessment
   const [isHistoryModalVisible, setIsHistoryModalVisible] = useState(false);
   const { theme } = useDesignSystemTheme();
   const { nodeMap, activeView } = useModelTraceExplorerViewState();
-  const { experimentId } = useParams();
+  const experimentId = useAssessmentExperimentId();
 
   const value = feedback.feedback.value;
 
@@ -98,13 +99,17 @@ export const FeedbackItemContent = ({ feedback }: { feedback: FeedbackAssessment
               description="Label for the session to which an assessment belongs"
             />
           </Typography.Text>
-          <ModelTraceHeaderSessionIdTag
-            experimentId={experimentId ?? ''}
-            sessionId={sessionId ?? ''}
-            traceId={feedback.trace_id}
-            handleCopy={() => {}}
-            hideLabel
-          />
+          {experimentId ? (
+            <ModelTraceHeaderSessionIdTag
+              experimentId={experimentId}
+              sessionId={sessionId ?? ''}
+              traceId={feedback.trace_id}
+              handleCopy={() => {}}
+              hideLabel
+            />
+          ) : (
+            <Typography.Text>{sessionId}</Typography.Text>
+          )}
         </div>
       )}
       {documentPreview && (

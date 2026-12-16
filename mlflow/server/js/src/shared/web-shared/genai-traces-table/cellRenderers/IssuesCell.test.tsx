@@ -123,6 +123,44 @@ describe('IssuesCell', () => {
     expect(mockSearchIssueIdsByStatus).not.toHaveBeenCalled();
   });
 
+  it("hides in each row the issues dismissed in that row's own experiment", async () => {
+    const dismissedByExperiment = new Map([
+      ['experiment-4', ['iss-dismissed-in-4']],
+      ['experiment-7', ['iss-dismissed-in-7']],
+    ]);
+    mockSearchIssueIdsByStatus.mockImplementation(
+      async (experimentId) => dismissedByExperiment.get(experimentId) ?? [],
+    );
+    const rowIssues = (experiment: string) => [
+      { id: `iss-dismissed-in-${experiment}`, name: `Dismissed in ${experiment}` },
+      { id: `iss-open-in-${experiment}`, name: `Open in ${experiment}` },
+    ];
+    renderCells(
+      <>
+        {['4', '7', '4', '7'].map((experiment, index) => (
+          <div key={index} data-testid={`row-${index}`}>
+            <IssuesCell
+              issues={rowIssues(experiment)}
+              otherIssues={undefined}
+              isComparing={false}
+              experimentId={`experiment-${experiment}`}
+            />
+          </div>
+        ))}
+      </>,
+    );
+
+    await waitFor(() => expect(screen.queryByText('Dismissed in 4')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText('Dismissed in 7')).not.toBeInTheDocument());
+    expect(screen.getAllByText('Open in 4')).toHaveLength(2);
+    expect(screen.getAllByText('Open in 7')).toHaveLength(2);
+    // One lookup per experiment, not per row, and none for the host's.
+    expect(mockSearchIssueIdsByStatus.mock.calls.map(([experimentId]) => experimentId).sort()).toEqual([
+      'experiment-4',
+      'experiment-7',
+    ]);
+  });
+
   it('looks the experiment up once across both compared columns', async () => {
     givenDismissedIssueIds([]);
     renderCells(

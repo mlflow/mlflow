@@ -1,12 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { type InputRef, useDesignSystemTheme } from '@databricks/design-system';
 import { useIntl } from 'react-intl';
-import { createTraceV4LongIdentifier, type ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
-import {
-  doesTraceSupportV4API,
-  type AssessmentFilter,
-  type AssessmentValueType,
-} from '@databricks/web-shared/genai-traces-table';
+import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
+import { type AssessmentFilter, type AssessmentValueType } from '@databricks/web-shared/genai-traces-table';
 // Not re-exported from the genai-traces-table barrel in OSS — import from its module.
 import { ERROR_KEY } from '@databricks/web-shared/genai-traces-table/utils/AggregationUtils';
 import {
@@ -19,7 +15,6 @@ import {
   type TraceColumnId,
   type TraceHrefGetter,
   type TracesTableViewProps,
-  type TracesTableViewState,
 } from '@databricks/web-shared/traces-table';
 import { AssistantAwareDrawer } from '../../../common/components/AssistantAwareDrawer';
 import { AssistantAwareActionBar } from '../../../common/components/AssistantAwareActionBar';
@@ -42,6 +37,9 @@ import {
   getSessionAssessmentNames,
   isAssessmentColumnId,
 } from '../../components/experiment-page/components/traces-v4/utils/assessmentColumns';
+import { PREVIEW_LINE_CLAMP_BY_DENSITY } from '../../components/experiment-page/components/traces-v4/utils/constants';
+import { getTracesV4ViewState } from '../../components/experiment-page/components/traces-v4/utils/tracesV4ViewState';
+import { getTraceUrlId } from '../../components/experiment-page/components/traces-v4/utils/traceUrlId';
 import { useTracesV4ToolbarSlots } from '../../components/experiment-page/components/traces-v4/components/TracesV4Toolbar';
 import { TracesV4DeleteModal } from '../../components/experiment-page/components/traces-v4/components/TracesV4DeleteModal';
 import { makeTracesV4ErrorDescription } from '../../components/experiment-page/components/traces-v4/components/TracesV4States';
@@ -74,11 +72,6 @@ export interface EvalRunTracesV4TableProps {
 
 const STANDARD_COLUMN_IDS: readonly string[] = TRACE_COLUMN_IDS;
 const isStandardColumnId = (id: string): id is TraceColumnId => STANDARD_COLUMN_IDS.includes(id);
-const PREVIEW_LINE_CLAMP_BY_DENSITY = {
-  small: 1,
-  standard: 2,
-  tall: 6,
-} as const;
 
 /** Moves `activeColumn` to `targetColumn`'s position in `order`. */
 const moveColumn = (order: string[], activeColumn: string, targetColumn: string): string[] => {
@@ -285,15 +278,11 @@ export const EvalRunTracesV4Table = ({
   );
   const columnHeaderActions = useTracesV4CustomColumnHeaderActions(customColumns);
 
-  const handleTraceSelected = useCallback(
-    (trace: ModelTraceInfoV3) =>
-      url.setTraceId(doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id),
-    [url],
-  );
+  const handleTraceSelected = useCallback((trace: ModelTraceInfoV3) => url.setTraceId(getTraceUrlId(trace)), [url]);
   const closeDrawer = useCallback(() => url.setTraceId(undefined), [url]);
   const getTraceHref = useCallback<TraceHrefGetter>(
     (trace) => {
-      const traceId = doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id;
+      const traceId = getTraceUrlId(trace);
       const searchParams = new URLSearchParams(traceLinkLocation.search);
       searchParams.set('selectedEvaluationId', traceId);
       searchParams.delete('traceId');
@@ -397,10 +386,9 @@ export const EvalRunTracesV4Table = ({
     density,
     onDensityChange: setDensity,
     selectionCount: bulk.selected.size,
-    onBulkDelete: openDelete,
+    bulkActions: { actions, onDelete: openDelete },
     isRefreshing: controller.isResultsPending && !page.isLoading,
     experimentId,
-    actions,
     selectedTraceInfos,
     isGroupedBySession: controller.isGroupedBySession,
     onToggleSessionGrouping: url.setIsGroupedBySession,
@@ -408,17 +396,14 @@ export const EvalRunTracesV4Table = ({
   });
 
   const hasRows = page.traces.length > 0;
-  const showErrorAlert = Boolean(page.error) && hasRows;
-  const showFirstLoadError = Boolean(page.error) && !hasRows && !controller.isResultsPending;
-  const viewState: TracesTableViewState = showFirstLoadError
-    ? 'error'
-    : flags.isEmptyPageBeyondFirst
-      ? 'no-more-results'
-      : flags.hasNoTracesAtAll
-        ? 'empty'
-        : flags.hasNoSearchResults
-          ? 'no-results'
-          : 'ready';
+  const { viewState, showErrorAlert } = getTracesV4ViewState({
+    error: page.error,
+    hasRows,
+    isResultsPending: controller.isResultsPending,
+    isEmptyPageBeyondFirst: flags.isEmptyPageBeyondFirst,
+    hasNoTraces: flags.hasNoTracesAtAll,
+    hasNoSearchResults: flags.hasNoSearchResults,
+  });
   const getErrorDescription = useMemo(() => makeTracesV4ErrorDescription(intl), [intl]);
   // The cursor API returns no total, so the footer count shows only when the run fits on one page.
   const isTotalKnown = !page.hasNext && !page.hasPrev;

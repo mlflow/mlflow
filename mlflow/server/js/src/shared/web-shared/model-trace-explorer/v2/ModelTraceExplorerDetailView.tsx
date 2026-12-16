@@ -8,6 +8,7 @@ import { ResizableBox } from 'react-resizable';
 
 import type { ModelTrace, ModelTraceSpanNode } from './ModelTrace.types';
 import type { ModelTraceExplorerTab as SharedModelTraceExplorerTab } from '../ModelTrace.types';
+import { getTraceInfoExperimentId } from '../ModelTraceExplorer.utils';
 import { getIconTypeForSpan, getModelTraceTimelineRange } from './ModelTraceExplorer.utils';
 import { ModelTraceExplorerIcon } from './ModelTraceExplorerIcon';
 import { useModelTraceExplorerContext } from './ModelTraceExplorerContext';
@@ -525,6 +526,7 @@ export const ModelTraceExplorerDetailView = ({
                 setSpanFilterState={setSpanFilterState}
                 showGraph={showGraph && graphAvailable}
                 onToggleGraph={graphAvailable ? handleToggleGraph : undefined}
+                traceExperimentId={getTraceInfoExperimentId(modelTraceInfo)}
               />
             </div>
 

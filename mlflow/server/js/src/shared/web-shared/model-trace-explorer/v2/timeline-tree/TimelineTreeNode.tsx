@@ -101,6 +101,7 @@ export const TimelineTreeNode = ({
   onSelect,
   linesToRender,
   renderChildren = true,
+  traceExperimentId,
 }: {
   node: ModelTraceSpanNode;
   selectedKey: string | number;
@@ -114,6 +115,7 @@ export const TimelineTreeNode = ({
   // TimelineTreeHierarchyBars for more details.
   linesToRender: Array<HierarchyBar>;
   renderChildren?: boolean;
+  traceExperimentId?: string;
 }): React.ReactElement => {
   const expanded = expandedKeys.has(node.key);
   const assessmentCount = getNonIssueAssessmentCount(node.assessments);
@@ -329,7 +331,7 @@ export const TimelineTreeNode = ({
                         {node.title}
                       </Typography.Text>
                     </div>
-                    <ModelTraceExplorerIssueIndicator span={node} />
+                    <ModelTraceExplorerIssueIndicator span={node} traceExperimentId={traceExperimentId} />
                     {gatewayTraceHref && (
                       <Tooltip
                         content="View linked gateway trace"
@@ -443,6 +445,7 @@ export const TimelineTreeNode = ({
               // is below this child
               isActive: idx < activeChildIndex,
             })}
+            traceExperimentId={traceExperimentId}
           />
         ))}
     </>

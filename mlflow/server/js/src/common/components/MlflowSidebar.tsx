@@ -125,8 +125,9 @@ export function MlflowSidebar({
   // Update the ref when we're inside an experiment
   if (experimentId && isInsideExperiment(location)) {
     lastSelectedExperimentIdRef.current = experimentId;
-  } else if (isExperimentsListActive(location)) {
-    // Returning to the experiments list (e.g. via the browser back button) exits the experiment
+  } else if (isExperimentsListActive(location) || isAiRegistryActive(location)) {
+    // Returning to the experiments list or an AI Registry page (e.g. via the browser back button) exits the
+    // experiment, whose menu would otherwise hide the AI Registry nav.
     lastSelectedExperimentIdRef.current = null;
   }
 

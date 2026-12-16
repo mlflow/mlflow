@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from '@databricks/web-shared/query-client';
 import { useServerInfo } from '../../hooks/useServerInfo';
 import {
   createTraceLocationForExperiment,
-  doesTraceSupportV4API,
   SEARCH_MLFLOW_TRACES_QUERY_KEY,
   searchMlflowTracesQueryFn,
   shouldEnableSessionGrouping,
@@ -11,7 +10,6 @@ import {
 // Not re-exported from the genai-traces-table barrel in OSS — import from its module.
 import { filterTracesByAssessmentSourceRunId } from '@databricks/web-shared/genai-traces-table/utils/TraceUtils';
 import {
-  createTraceV4LongIdentifier,
   SESSION_ID_METADATA_KEY,
   type ModelTraceInfoV3,
   type ModelTraceSearchLocation,
@@ -44,6 +42,7 @@ import {
   compileTagFilters,
 } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import { SEARCH_DEBOUNCE_MS } from '../../components/experiment-page/components/traces-v4/utils/constants';
+import { getTraceUrlId } from '../../components/experiment-page/components/traces-v4/utils/traceUrlId';
 import { useNumericAssessmentKeys } from '../../components/experiment-page/components/traces-v4/hooks/useNumericAssessmentKeys';
 import { useEvalRunTracesV4UrlState } from './useEvalRunTracesV4UrlState';
 import { matchesEvalRunAssessmentFilter, splitEvalRunAssessmentFilters } from './evalRunAssessmentFilters';
@@ -91,10 +90,6 @@ export interface UseEvalRunTracesV4ControllerResult {
     isEmptyPageBeyondFirst: boolean;
   };
 }
-
-/** The id the URL uses for a trace: the V4 long id for UC-backed traces, the bare id otherwise. */
-const idOf = (trace: ModelTraceInfoV3): string =>
-  doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id;
 
 export const buildEvalRunTraceFilter = ({
   runUuid,
@@ -226,7 +221,7 @@ export const useEvalRunTracesV4Controller = ({
   const selectedTraceOnPage = useMemo(
     () =>
       selectedTraceId && !page.isPreviousData
-        ? page.traces.find((trace) => selectedTraceId === trace.trace_id || selectedTraceId === idOf(trace))
+        ? page.traces.find((trace) => selectedTraceId === trace.trace_id || selectedTraceId === getTraceUrlId(trace))
         : undefined,
     [page.isPreviousData, page.traces, selectedTraceId],
   );
@@ -254,7 +249,7 @@ export const useEvalRunTracesV4Controller = ({
     retry: false,
   });
   const activeTrace = selectedTraceOnPage ?? selectedTraceValidationQuery.data ?? undefined;
-  const activeTraceId = activeTrace ? idOf(activeTrace) : undefined;
+  const activeTraceId = activeTrace ? getTraceUrlId(activeTrace) : undefined;
 
   const { setTraceId } = url;
   useEffect(() => {

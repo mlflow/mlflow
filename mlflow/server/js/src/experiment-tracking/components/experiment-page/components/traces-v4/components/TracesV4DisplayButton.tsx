@@ -15,25 +15,36 @@ import {
   getSortableTraceColumns,
   ToolbarCollapsibleLabel,
   type ColumnSelectorGroup,
+  type GenericColumnOption,
   type ReorderableTraceColumnOption,
   type SortDirection,
   type TraceColumnId,
 } from '@databricks/web-shared/traces-table';
 import type { TracesV4Density } from '../hooks/useTracesV4Density';
 
+interface TracesV4ColumnGroupBase extends ColumnSelectorGroup {
+  onToggleAll?: (visible: boolean) => void;
+  /** Defaults to the shared toggle-all id. */
+  componentId?: string;
+}
+
 /**
  * A labeled column group (e.g. assessments) whose header doubles as a show/hide-all toggle when
  * `onToggleAll` is supplied — otherwise the header is a plain, non-interactive label.
  */
-export interface TracesV4ColumnGroup extends ColumnSelectorGroup {
-  onToggleAll?: (visible: boolean) => void;
-  /**
-   * Render only the group's toggle-all header, not its per-column checkboxes. Used when the group's
-   * columns already appear elsewhere (e.g. assessments live in the reorderable list) and the group
-   * exists solely to add the bulk show/hide-all affordance, avoiding duplicate checkboxes.
-   */
-  headerOnly?: boolean;
-}
+export type TracesV4ColumnGroup =
+  | (TracesV4ColumnGroupBase & { headerOnly?: false })
+  | (Omit<TracesV4ColumnGroupBase, 'options'> & {
+      /**
+       * Render only the group's toggle-all header, not its per-column checkboxes. Used when the group's
+       * columns already appear elsewhere (e.g. assessments live in the reorderable list) and the group
+       * exists solely to add the bulk show/hide-all affordance, avoiding duplicate checkboxes, or for a
+       * one-column group whose header is its checkbox.
+       */
+      headerOnly: true;
+      /** Read only for the header's checked state, so they need no `componentId`. */
+      options: Omit<GenericColumnOption, 'componentId'>[];
+    });
 
 // Module-local static analytics-id namespace (the `@databricks/no-dynamic-property-value` lint rule
 // requires statically-determinable componentId values, so a runtime-injected prefix isn't possible).
@@ -154,7 +165,7 @@ export const TracesV4DisplayButton = ({
                     // is visible, one click flips them all. Bold + primary weight reads as a section
                     // header rather than a regular item.
                     <DropdownMenu.CheckboxItem
-                      componentId={`${COMPONENT_ID}.columns.group-toggle-all`}
+                      componentId={group.componentId ?? `${COMPONENT_ID}.columns.group-toggle-all`}
                       checked={allVisible}
                       onSelect={(event) => {
                         event.preventDefault();
