@@ -459,19 +459,16 @@ describe('text-only progressive completions', () => {
         'feedback.conciseness <= ',
       ]);
 
-      const prefixedKeySearchFields = buildTraceSearchFields(rangeFields, [
-        makeTrace('trace-quality', { assessments: [makeFeedbackAssessment('quality_score', 0.5)] }),
-      ]);
       expect(
-        getTraceSearchQuerySuggestions('feedback.quality ', rangeFields, prefixedKeySearchFields).map(
+        getTraceSearchQuerySuggestions('feedback.groundedness ', rangeFields, rangeSearchFields).map(
           (suggestion) => suggestion.query,
         ),
       ).toEqual([
-        'feedback.quality = ',
-        'feedback.quality != ',
-        'feedback.quality > ',
-        'feedback.quality < ',
-        'feedback.quality >= ',
+        "feedback.'groundedness score'",
+        'feedback.groundedness = ',
+        'feedback.groundedness != ',
+        'feedback.groundedness > ',
+        'feedback.groundedness < ',
       ]);
 
       expect(

@@ -525,7 +525,7 @@ export const getTraceSearchQuerySuggestions = (
   if (
     field.requiresKey &&
     parsed.status !== 'invalid' &&
-    (parsed.stage === 'key' || (parsed.stage === 'operator' && !parsed.prefix && !(assessment && trailingSpace)))
+    (parsed.stage === 'key' || (parsed.stage === 'operator' && !parsed.prefix))
   ) {
     if (
       parsed.bareField &&
