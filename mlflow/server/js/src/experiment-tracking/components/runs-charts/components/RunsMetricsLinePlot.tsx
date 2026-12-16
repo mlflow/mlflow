@@ -243,10 +243,10 @@ const getBandTraceForRun = ({
     }
   }
 
-  // Place a null value in the middle to create a gap, otherwise Plotly will
-  // connect the lines and the fill will be drawn incorrectly
-  const xValues = [...xMins, null, ...xMaxes];
-  const bandValues = [...yMins, null, ...yMaxes];
+  // Reversed mins followed by maxes trace a closed polygon around the band. Filling it with
+  // 'toself' (rather than 'tozeroy') keeps the Y axis autorange from being anchored at zero.
+  const xValues = [...xMins, ...xMaxes];
+  const bandValues = [...yMins, ...yMaxes];
 
   return {
     name: runEntry.runInfo?.runName || '',
@@ -257,7 +257,7 @@ const getBandTraceForRun = ({
     hoverlabel: undefined,
     hoverinfo: 'skip',
     line: { color: 'transparent', shape: lineShape },
-    fill: 'tozeroy',
+    fill: 'toself',
     type: 'scatter',
   } as LineChartTraceData;
 };
