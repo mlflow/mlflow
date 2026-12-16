@@ -2534,6 +2534,8 @@ def test_evaluate_with_simulator_preserves_managed_dataset_identity(db_uri):
     def mock_predict_fn(input: list[dict[str, Any]], **kwargs):
         return {"content": "Response"}
 
+    model = mlflow.create_external_model(name="simulator-model")
+
     with mock.patch(
         "mlflow.genai.simulators.simulator.invoke_model_without_tracing",
         return_value='{"rationale": "Goal achieved!", "result": "yes"}',
@@ -2542,6 +2544,7 @@ def test_evaluate_with_simulator_preserves_managed_dataset_identity(db_uri):
             data=simulator,
             predict_fn=mock_predict_fn,
             scorers=[has_trace],
+            model_id=model.model_id,
         )
 
     mock_invoke.assert_called()
@@ -2554,6 +2557,12 @@ def test_evaluate_with_simulator_preserves_managed_dataset_identity(db_uri):
     assert dataset_input.digest == dataset.digest
     assert dataset_input.source_type == "mlflow_evaluation_dataset"
     assert json.loads(dataset_input.source)["dataset_id"] == dataset.dataset_id
+
+    metric = next(
+        m for m in mlflow.get_logged_model(model.model_id).metrics if m.key == "has_trace/mean"
+    )
+    assert metric.dataset_name == dataset.name
+    assert metric.dataset_digest == dataset.digest
 
 
 def test_evaluate_with_simulator_within_parent_run(tmp_path):

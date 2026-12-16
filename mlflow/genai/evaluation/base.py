@@ -509,7 +509,11 @@ def _run_harness(
             eval_df=df,
             scorers=scorers,
             run_id=run_id,
-            dataset=mlflow_dataset if is_managed_dataset or dataset_entity is not None else None,
+            dataset=mlflow_dataset
+            if is_managed_dataset
+            or dataset_entity is not None
+            or simulator_source_dataset is not None
+            else None,
             extra_aggregations=get_extra_aggregations(quality_criteria_rules),
             quality_criteria=quality_criteria_rules,
         )
