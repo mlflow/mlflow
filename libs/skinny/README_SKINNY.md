@@ -4,7 +4,7 @@
 Additional dependencies can be installed to leverage the full feature set of MLflow. For example:
 
 - To use the `mlflow.sklearn` component of MLflow Models, install `scikit-learn`, `numpy` and `pandas`.
-- To use SQL-based metadata storage, install `sqlalchemy`, `alembic`, and `sqlparse`.
+- To use SQL-based metadata storage, install `sqlalchemy`, `alembic`, `sqlparse`, and `regex`.
 - To use serving-based features, install `flask` and `pandas`.
 
 **Note:** When using `mlflow-skinny`, set the tracking URI to your remote MLflow server:
