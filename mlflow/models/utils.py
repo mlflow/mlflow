@@ -1158,6 +1158,31 @@ def _enforce_tensor_schema(pf_input: PyFuncInput, input_schema: Schema):
     return new_pf_input
 
 
+def _nesting_depth(value) -> int:
+    depth = 0
+    while isinstance(value, (list, np.ndarray)) and np.ndim(value) > 0:
+        depth += 1
+        if len(value) == 0:
+            break
+        value = value[0]
+    return depth
+
+
+def _is_array_column_values(pf_input: list[Any], array_type: Array) -> bool:
+    """
+    Whether each item of `pf_input` is one value of `array_type` (e.g. `[[1, 2], [3]]` for
+    `Array(long)`), rather than a row holding one such value (e.g. `[[[1, 2]], [[3]]]`).
+    """
+    depth = 0
+    dtype = array_type
+    while isinstance(dtype, Array):
+        depth += 1
+        dtype = dtype.dtype
+    return all(
+        isinstance(row, (list, np.ndarray)) and _nesting_depth(row) <= depth for row in pf_input
+    )
+
+
 def _enforce_schema(pf_input: PyFuncInput, input_schema: Schema, flavor: str | None = None):
     """
     Enforces the provided input matches the model's input schema,
@@ -1246,7 +1271,7 @@ def _enforce_schema(pf_input: PyFuncInput, input_schema: Schema, flavor: str | N
             and len(input_schema.inputs) == 1
             and input_schema.inputs[0].name is None
             and isinstance(input_schema.inputs[0].type, Array)
-            and all(isinstance(row, (list, np.ndarray)) for row in pf_input)
+            and _is_array_column_values(pf_input, input_schema.inputs[0].type)
         ):
             # A single unnamed Array column is inferred from a list of lists (see
             # `mlflow.types.utils._infer_schema`), so each inner list is one row's array value

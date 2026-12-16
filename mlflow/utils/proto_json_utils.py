@@ -600,6 +600,22 @@ def convert_data_type(data, spec):
     )
 
 
+def _is_positional_rows(input_data, schema) -> bool:
+    from mlflow.types.schema import ColSpec
+
+    width = len(schema.inputs)
+    return (
+        width > 0
+        and all(
+            isinstance(spec, ColSpec) and type(spec.name) is int and spec.name == i
+            for i, spec in enumerate(schema.inputs)
+        )
+        and isinstance(input_data, list)
+        and len(input_data) > 0
+        and all(isinstance(row, list) and len(row) == width for row in input_data)
+    )
+
+
 def _cast_schema_type(input_data, schema=None):
     import numpy as np
 
@@ -607,7 +623,14 @@ def _cast_schema_type(input_data, schema=None):
     # spec_name -> spec mapping
     types_dict = schema.input_dict() if schema and schema.has_input_names() else {}
     if schema is not None:
-        if (
+        if _is_positional_rows(input_data, schema):
+            # Rows of a positional schema (columns named 0, 1, ..., as inferred from a list of
+            # lists such as `[[1, 0.5], [2, 0.75]]`) are cast column by column so that each
+            # value gets its own column's type.
+            input_data = {
+                spec.name: [row[i] for row in input_data] for i, spec in enumerate(schema.inputs)
+            }
+        elif (
             len(types_dict) == 1
             and isinstance(input_data, list)
             and not any(isinstance(x, dict) for x in input_data)

@@ -1274,18 +1274,35 @@ def test_enforce_schema_accepts_list_of_lists_it_was_inferred_from(data, expecte
 
 
 @pytest.mark.parametrize(
-    "data",
+    ("data", "expected"),
     [
-        [[1, 2], [3, 4]],
-        [[1, 2], [3]],
-        [np.array([1, 2]), np.array([3])],
+        ([[1, 2], [3, 4]], [[1, 2], [3, 4]]),
+        ([[1, 2], [3]], [[1, 2], [3]]),
+        ([np.array([1, 2]), np.array([3])], [[1, 2], [3]]),
+        # Rows holding one array value each
+        ([[[1, 2]], [[3, 4]]], [[1, 2], [3, 4]]),
+        ([[np.array([1, 2])], [np.array([3])]], [[1, 2], [3]]),
     ],
 )
-def test_enforce_schema_single_unnamed_array_column_on_list_of_lists(data):
+def test_enforce_schema_single_unnamed_array_column_on_list_of_lists(data, expected):
     schema = Schema([ColSpec(Array(DataType.long))])
     result = _enforce_schema(data, schema)
     assert list(result.columns) == [0]
-    assert [list(row) for row in result[0]] == [list(row) for row in data]
+    assert [list(row) for row in result[0]] == expected
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ([[[1], [2]], [[3]]], [[[1], [2]], [[3]]]),
+        ([[[[1], [2]]], [[[3]]]], [[[1], [2]], [[3]]]),
+    ],
+)
+def test_enforce_schema_single_unnamed_nested_array_column_on_list_of_lists(data, expected):
+    schema = Schema([ColSpec(Array(Array(DataType.long)))])
+    result = _enforce_schema(data, schema)
+    assert list(result.columns) == [0]
+    assert [[list(v) for v in row] for row in result[0]] == expected
 
 
 def test_infer_signature_list_of_lists_output_stays_array():
@@ -1322,6 +1339,34 @@ def test_input_example_list_of_lists_infers_signature(tmp_path):
         mlflow.pyfunc.load_model(path).predict(example),
         pd.DataFrame({0: [1, 3, 5], 1: [2, 4, 7]}),
     )
+
+
+@pytest.mark.parametrize(
+    ("example", "expected"),
+    [
+        ([[1, 0.5], [2, 0.75]], {"0": [1, 2], "1": [0.5, 0.75]}),
+        ([[1, "a"], [2, "b"]], {"0": [1, 2], "1": ["a", "b"]}),
+        ([[1], [2]], {"0": [1, 2]}),
+    ],
+)
+def test_serving_input_example_list_of_lists_is_cast_per_column(tmp_path, example, expected):
+    class IdentityModel(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        path=path, python_model=IdentityModel(), input_example=example, pip_requirements=[]
+    )
+    serving_input = mlflow.models.utils.load_serving_example(path)
+    assert json.loads(serving_input) == {"inputs": example}
+
+    response = score_model_in_process(
+        str(path), data=serving_input, content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON
+    )
+    assert response.status_code == 200, response.content
+    predictions = json.loads(response.content)["predictions"]
+    assert pd.DataFrame(predictions).to_dict(orient="list") == expected
 
 
 def test_enforce_schema_warns_with_extra_fields():
