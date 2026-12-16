@@ -92,10 +92,11 @@ the registry.
 Organization defaults to `""`, and role defaults to `activation`; `usage` is also
 accepted. String coordinates cannot contain NUL characters. Invalid or incomplete
 declarations warn and skip the link while the trace and valid links in the same
-batch are retained. Link-storage failures also
-leave ingested traces intact; replaying the batch can retry the link writes.
+batch are retained. If storing the links fails, the spans are still stored, and
+sending the same spans again retries the links.
 
-Replaying a valid observation preserves one link for each trace, span, skill
-workspace, organization, name, and version. If both roles are observed for that
-key, `activation` wins. This example covers ingestion and persistence; linked-skill
-fields in trace read/search responses are delivered separately.
+Sending the same spans again does not duplicate links: a trace keeps one link per
+span and skill version (workspace, organization, name, and version). If a span
+reports the same skill version as both `usage` and `activation`, `activation` wins.
+Reading or searching a trace returns its skill versions in the `mlflow.linkedSkills`
+tag, with their count in `mlflow.linkedSkillsTotal`.

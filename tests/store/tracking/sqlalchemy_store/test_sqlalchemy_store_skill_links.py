@@ -150,7 +150,7 @@ def test_log_spans_without_skill_declarations_does_not_write_links(store, caplog
     experiment_id = store.create_experiment("ordinary-trace")
     span = create_test_span("tr-ordinary", attributes=attributes)
 
-    with mock.patch.object(store, "upsert_span_skill_links") as upsert:
+    with mock.patch.object(store.trace_store, "upsert_span_skill_links") as upsert:
         assert store.log_spans(experiment_id, [span]) == [span]
     upsert.assert_not_called()
 
@@ -179,7 +179,7 @@ def test_log_spans_skill_write_failure_is_isolated_and_retryable(store, caplog):
         create_test_span("tr-failed-link", attributes=_attributes()),
         create_test_span("tr-good-link", attributes=_attributes()),
     ]
-    original_upsert = store.upsert_span_skill_links
+    original_upsert = store.trace_store.upsert_span_skill_links
 
     def upsert(trace_id, links):
         assert store.get_trace_info(trace_id).trace_id == trace_id
@@ -187,7 +187,9 @@ def test_log_spans_skill_write_failure_is_isolated_and_retryable(store, caplog):
             raise RuntimeError("Link storage unavailable")
         return original_upsert(trace_id, links)
 
-    with mock.patch.object(store, "upsert_span_skill_links", side_effect=upsert) as write:
+    with mock.patch.object(
+        store.trace_store, "upsert_span_skill_links", side_effect=upsert
+    ) as write:
         assert store.log_spans(experiment_id, spans) == spans
     assert write.call_count == 2
     assert {key[0] for key in _links(store)} == {"tr-good-link"}
@@ -211,7 +213,7 @@ def test_log_spans_skill_extraction_failure_is_isolated(store, caplog):
         return extract_span_skill_links(span)
 
     with mock.patch(
-        "mlflow.store.tracking.sqlalchemy_store.extract_span_skill_links", side_effect=extract
+        "mlflow.store.tracing.sqlalchemy_store.extract_span_skill_links", side_effect=extract
     ) as get:
         assert store.log_spans(experiment_id, spans) == spans
     assert get.call_args_list == [mock.call(span) for span in spans]
@@ -229,7 +231,7 @@ def test_failed_span_ingestion_never_writes_skill_links(store):
     before = _links(store)
 
     with (
-        mock.patch.object(store, "upsert_span_skill_links") as upsert,
+        mock.patch.object(store.trace_store, "upsert_span_skill_links") as upsert,
         pytest.raises(MlflowException, match="another experiment"),
     ):
         store.log_spans(second, [span])

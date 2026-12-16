@@ -1358,11 +1358,11 @@ def test_otlp_skill_failures_preserve_ingestion(
     proto_spans.extend(span.to_otel_proto(serialize_strings=True) for span in spans)
 
     with mock.patch.object(
-        skill_link_store,
+        skill_link_store.trace_store,
         "upsert_span_skill_links",
         side_effect=RuntimeError("Link storage unavailable")
         if fail_write
-        else skill_link_store.upsert_span_skill_links,
+        else skill_link_store.trace_store.upsert_span_skill_links,
     ) as upsert:
         response = otlp_client.post(
             OTLP_TRACES_PATH,

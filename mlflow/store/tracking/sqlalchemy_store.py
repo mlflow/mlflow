@@ -105,7 +105,10 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.db.db_types import MSSQL, MYSQL, SQLITE
 from mlflow.store.entities.paged_list import PagedList
-from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
+from mlflow.store.tracing.sqlalchemy_store import (
+    SqlAlchemyTraceStore,
+    _supports_window_functions,
+)
 from mlflow.store.tracking import (
     MAX_RESULTS_QUERY_TRACE_METRICS,
     MAX_TRACE_LINKS_PER_REQUEST,
@@ -186,8 +189,6 @@ from mlflow.utils.issue_utils import (
 )
 from mlflow.utils.mlflow_tags import (
     MLFLOW_DATASET_CONTEXT,
-    MLFLOW_LINKED_SKILLS,
-    MLFLOW_LINKED_SKILLS_TOTAL,
     MLFLOW_LOGGED_MODELS,
     MLFLOW_RUN_NAME,
     MLFLOW_USER,

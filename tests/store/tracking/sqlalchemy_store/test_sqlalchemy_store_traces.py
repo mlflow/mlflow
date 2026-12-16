@@ -816,14 +816,14 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
     strict_name_trace = _create_trace(store, "skill-trace-strict", exp_id)
     multi_skill_trace = _create_trace(store, "skill-trace-multi", exp_id)
 
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         matching_trace.trace_id,
         [
             _span_skill_link(skill_workspace=DEFAULT_WORKSPACE_NAME, span_id="span-1"),
             _span_skill_link(skill_workspace=DEFAULT_WORKSPACE_NAME, span_id="span-2"),
         ],
     )
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         second_matching_trace.trace_id,
         [
             _span_skill_link(
@@ -838,7 +838,7 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
             ),
         ],
     )
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         non_matching_trace.trace_id,
         [
             _span_skill_link(
@@ -848,7 +848,7 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
             )
         ],
     )
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         version_ten_trace.trace_id,
         [
             _span_skill_link(
@@ -858,7 +858,7 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
             )
         ],
     )
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         strict_name_trace.trace_id,
         [
             _span_skill_link(
@@ -868,7 +868,7 @@ def test_search_traces_with_skill_filter(store: SqlAlchemyStore):
             )
         ],
     )
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         multi_skill_trace.trace_id,
         [
             _span_skill_link(
@@ -924,15 +924,15 @@ def test_search_traces_with_workspace_qualified_skill_filter(store: SqlAlchemySt
     multi_skill_trace = _create_trace(store, "multi-skill-trace", exp_id)
     split_skill_workspace_trace = _create_trace(store, "split-skill-workspace-trace", exp_id)
 
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         shared_trace.trace_id,
         [_span_skill_link(skill_workspace="shared")],
     )
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         default_trace.trace_id,
         [_span_skill_link(skill_workspace=DEFAULT_WORKSPACE_NAME)],
     )
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         mixed_reference_trace.trace_id,
         [
             _span_skill_link(skill_workspace="shared", skill_name="other-skill"),
@@ -942,7 +942,7 @@ def test_search_traces_with_workspace_qualified_skill_filter(store: SqlAlchemySt
             ),
         ],
     )
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         multi_skill_trace.trace_id,
         [
             _span_skill_link(
@@ -958,7 +958,7 @@ def test_search_traces_with_workspace_qualified_skill_filter(store: SqlAlchemySt
             ),
         ],
     )
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         split_skill_workspace_trace.trace_id,
         [
             _span_skill_link(
@@ -1019,7 +1019,7 @@ def test_search_traces_with_skill_filter_pagination_time_order_and_empty_results
         for index in range(1, 4)
     ]
     for index, trace in enumerate(matching_traces, start=1):
-        store.upsert_span_skill_links(
+        store.trace_store.upsert_span_skill_links(
             trace.trace_id,
             [
                 _span_skill_link(
@@ -4432,7 +4432,7 @@ def test_upsert_span_skill_links_identity_and_trace_unchanged(store_and_trace_in
             skill_organization="o" * 64,
         ),
     ]
-    assert store.upsert_span_skill_links(trace.trace_id, links) is None
+    assert store.trace_store.upsert_span_skill_links(trace.trace_id, links) is None
     rows = _stored_skill_links(store, trace.trace_id)
     assert len(rows) == len(links)
     assert all(row["role"] == "activation" and row["created_at"] > 0 for row in rows)
@@ -4444,7 +4444,7 @@ def test_upsert_span_skill_links_identity_and_trace_unchanged(store_and_trace_in
         assert session.query(SqlSpan).filter_by(trace_id=trace.trace_id).count() == 0
 
     other = _create_trace(store, "other-skill-trace", trace.experiment_id)
-    store.upsert_span_skill_links(other.trace_id, [link])
+    store.trace_store.upsert_span_skill_links(other.trace_id, [link])
     assert len(_stored_skill_links(store, other.trace_id)) == 1
 
 
@@ -4477,10 +4477,10 @@ def test_linked_skills_across_trace_reads(store):
 
     first = _span_skill_link(span_id=activation.span_id)
     second = replace(first, span_id=usage.span_id, role=SkillLinkRole.USAGE)
-    store.upsert_span_skill_links(
+    store.trace_store.upsert_span_skill_links(
         activation.trace_id, [second, first, replace(first, skill_organization="acme")]
     )
-    store.upsert_span_skill_links(activation.trace_id, [second])
+    store.trace_store.upsert_span_skill_links(activation.trace_id, [second])
 
     expected = [
         {"workspace": "shared", "organization": org, "name": "review", "version": 1}
@@ -4535,7 +4535,7 @@ def test_linked_skill_tag_is_a_bounded_prefix_with_exact_total(store_and_trace_i
         replace(_span_skill_link(), skill_name=name, skill_organization=org, skill_version=n)
         for n in range(27, 0, -1)
     ]
-    store.upsert_span_skill_links(trace.trace_id, links)
+    store.trace_store.upsert_span_skill_links(trace.trace_id, links)
     info = store.get_trace_info(trace.trace_id)
     encoded = info.tags[MLFLOW_LINKED_SKILLS]
     visible = json.loads(encoded)
@@ -4555,7 +4555,7 @@ def test_linked_skill_tag_is_a_bounded_prefix_with_exact_total(store_and_trace_i
 def test_upsert_span_skill_links_role_inputs(store_and_trace_info, role):
     store, trace = store_and_trace_info
     link = _span_skill_link(role=role)
-    store.upsert_span_skill_links(trace.trace_id, [link])
+    store.trace_store.upsert_span_skill_links(trace.trace_id, [link])
     (row,) = _stored_skill_links(store, trace.trace_id)
     assert type(row["role"]) is str
     assert row["role"] == role.value
@@ -4576,10 +4576,12 @@ def test_upsert_span_skill_links_role_conflicts(store_and_trace_info, roles, sin
     store, trace = store_and_trace_info
     links = [_span_skill_link(role=role) for role in roles]
     with mock.patch.object(sqlalchemy_store_module, "get_current_time_millis", return_value=1000):
-        store.upsert_span_skill_links(trace.trace_id, links if single_batch else links[:1])
+        store.trace_store.upsert_span_skill_links(
+            trace.trace_id, links if single_batch else links[:1]
+        )
     with mock.patch.object(sqlalchemy_store_module, "get_current_time_millis", return_value=2000):
-        store.upsert_span_skill_links(trace.trace_id, links)
-        store.upsert_span_skill_links(trace.trace_id, links[::-1])
+        store.trace_store.upsert_span_skill_links(trace.trace_id, links)
+        store.trace_store.upsert_span_skill_links(trace.trace_id, links[::-1])
     (row,) = _stored_skill_links(store, trace.trace_id)
     assert row["role"] == ("activation" if SkillLinkRole.ACTIVATION in roles else "usage")
     assert row["created_at"] == 1000
@@ -4624,7 +4626,7 @@ def test_upsert_span_skill_links_role_conflicts(store_and_trace_info, roles, sin
 def test_upsert_span_skill_links_invalid_batch(store_and_trace_info, field, value):
     store, trace = store_and_trace_info
     with pytest.raises(MlflowException, match="must be") as exc:
-        store.upsert_span_skill_links(
+        store.trace_store.upsert_span_skill_links(
             trace.trace_id, [_span_skill_link(), _span_skill_link(**{field: value})]
         )
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
@@ -4635,11 +4637,11 @@ def test_upsert_span_skill_links_invalid_batch(store_and_trace_info, field, valu
 def test_upsert_span_skill_links_invalid_role_preserves_existing_links(store_and_trace_info, role):
     store, trace = store_and_trace_info
     link = _span_skill_link(role=SkillLinkRole.USAGE)
-    store.upsert_span_skill_links(trace.trace_id, [link])
+    store.trace_store.upsert_span_skill_links(trace.trace_id, [link])
     before = _stored_skill_links(store, trace.trace_id)
 
     with pytest.raises(MlflowException, match="role must be") as exc:
-        store.upsert_span_skill_links(
+        store.trace_store.upsert_span_skill_links(
             trace.trace_id,
             [
                 replace(link, role=SkillLinkRole.ACTIVATION),
@@ -4656,7 +4658,7 @@ def test_upsert_span_skill_links_invalid_role_preserves_existing_links(store_and
 )
 def test_upsert_span_skill_links_invalid_trace_id(store, trace_id):
     with pytest.raises(MlflowException, match="trace_id must be") as exc:
-        store.upsert_span_skill_links(trace_id, [])
+        store.trace_store.upsert_span_skill_links(trace_id, [])
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
 
 
@@ -4664,20 +4666,20 @@ def test_upsert_span_skill_links_invalid_trace_id(store, trace_id):
 def test_upsert_span_skill_links_invalid_payload(store_and_trace_info, links):
     store, trace = store_and_trace_info
     with pytest.raises(MlflowException, match="list of SpanSkillLink") as exc:
-        store.upsert_span_skill_links(trace.trace_id, links)
+        store.trace_store.upsert_span_skill_links(trace.trace_id, links)
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
 
 
 @pytest.mark.parametrize("links", [[], [_span_skill_link()]])
 def test_upsert_span_skill_links_missing_trace(store, links):
     with pytest.raises(MlflowException, match="Trace with ID .* not found") as exc:
-        store.upsert_span_skill_links("missing-trace", links)
+        store.trace_store.upsert_span_skill_links("missing-trace", links)
     assert exc.value.error_code == "RESOURCE_DOES_NOT_EXIST"
 
 
 def test_upsert_span_skill_links_empty_batch(store_and_trace_info):
     store, trace = store_and_trace_info
-    assert store.upsert_span_skill_links(trace.trace_id, []) is None
+    assert store.trace_store.upsert_span_skill_links(trace.trace_id, []) is None
     assert _stored_skill_links(store, trace.trace_id) == []
 
 
@@ -4690,7 +4692,7 @@ def test_upsert_span_skill_links_is_workspace_scoped(store, existing, empty_batc
         exp_id = store.create_experiment("skill-trace")
         trace = _create_trace(store, f"tr-{uuid.uuid4().hex}", exp_id)
         if existing:
-            store.upsert_span_skill_links(trace.trace_id, [link])
+            store.trace_store.upsert_span_skill_links(trace.trace_id, [link])
         before_trace = store.get_trace_info(trace.trace_id).to_dict()
         before_links = _stored_skill_links(store, trace.trace_id)
 
@@ -4706,7 +4708,7 @@ def test_upsert_span_skill_links_is_workspace_scoped(store, existing, empty_batc
             ]
         )
         with pytest.raises(MlflowException, match="Trace with ID .* not found") as exc:
-            store.upsert_span_skill_links(trace.trace_id, links)
+            store.trace_store.upsert_span_skill_links(trace.trace_id, links)
         assert exc.value.error_code == "RESOURCE_DOES_NOT_EXIST"
         with pytest.raises(MlflowException, match="not found"):
             store.get_trace_info(trace.trace_id)
@@ -4716,7 +4718,7 @@ def test_upsert_span_skill_links_is_workspace_scoped(store, existing, empty_batc
         assert store.get_trace_info(trace.trace_id).to_dict() == before_trace
         assert _stored_skill_links(store, trace.trace_id) == before_links
         # The owner can still write links referring to another workspace after the denial.
-        store.upsert_span_skill_links(
+        store.trace_store.upsert_span_skill_links(
             trace.trace_id, [replace(link, role=SkillLinkRole.ACTIVATION)]
         )
         (row,) = _stored_skill_links(store, trace.trace_id)
@@ -4732,7 +4734,7 @@ def test_get_query_span_skill_links_uses_trace_workspace(store, workspaces_enabl
             exp_id = store.create_experiment(f"{workspace}-skill-trace")
             trace = _create_trace(store, f"tr-{uuid.uuid4().hex}", exp_id)
             trace_ids[workspace] = trace.trace_id
-            store.upsert_span_skill_links(
+            store.trace_store.upsert_span_skill_links(
                 trace.trace_id,
                 [
                     _span_skill_link(skill_workspace=skill_workspace)
@@ -4754,7 +4756,7 @@ def test_get_query_span_skill_links_uses_trace_workspace(store, workspaces_enabl
 def test_upsert_span_skill_links_rolls_back_write_failure(store_and_trace_info):
     store, trace = store_and_trace_info
     link = _span_skill_link(role=SkillLinkRole.USAGE)
-    store.upsert_span_skill_links(trace.trace_id, [link])
+    store.trace_store.upsert_span_skill_links(trace.trace_id, [link])
     before = _stored_skill_links(store, trace.trace_id)
     inserted = []
 
@@ -4766,7 +4768,7 @@ def test_upsert_span_skill_links_rolls_back_write_failure(store_and_trace_info):
     sqlalchemy.event.listen(SqlSpanSkillLink, "before_insert", fail_second_insert)
     try:
         with pytest.raises(MlflowException, match="injected skill-link write failure"):
-            store.upsert_span_skill_links(
+            store.trace_store.upsert_span_skill_links(
                 trace.trace_id,
                 [
                     replace(link, role=SkillLinkRole.ACTIVATION),
@@ -4788,7 +4790,7 @@ def test_upsert_span_skill_links_concurrent(store_and_trace_info, existing):
         with mock.patch.object(
             sqlalchemy_store_module, "get_current_time_millis", return_value=1000
         ):
-            store.upsert_span_skill_links(trace.trace_id, [link])
+            store.trace_store.upsert_span_skill_links(trace.trace_id, [link])
     barrier = threading.Barrier(4)
 
     def write(index):
@@ -4798,7 +4800,9 @@ def test_upsert_span_skill_links_concurrent(store_and_trace_info, existing):
                 replace(link, role=SkillLinkRole.ACTIVATION if index % 2 else SkillLinkRole.USAGE),
                 replace(link, span_id="other-span"),
             ]
-            store.upsert_span_skill_links(trace.trace_id, links if index % 2 else links[::-1])
+            store.trace_store.upsert_span_skill_links(
+                trace.trace_id, links if index % 2 else links[::-1]
+            )
 
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="skill-link-writer") as executor:
         futures = [executor.submit(write, index) for index in range(4)]
@@ -4817,7 +4821,7 @@ def test_upsert_span_skill_links_survive_registry_deletion(store_and_trace_info)
     store.create_skill("review")
     store.create_skill_version("review")
     link = _span_skill_link(skill_workspace=DEFAULT_WORKSPACE_NAME)
-    store.upsert_span_skill_links(trace.trace_id, [link])
+    store.trace_store.upsert_span_skill_links(trace.trace_id, [link])
     before = _stored_skill_links(store, trace.trace_id)
     store.update_skill("review", description="updated")
     store.delete_skill("review")
@@ -4826,7 +4830,7 @@ def test_upsert_span_skill_links_survive_registry_deletion(store_and_trace_info)
         {"workspace": DEFAULT_WORKSPACE_NAME, "organization": "", "name": "review", "version": 1}
     ]
     assert tags[MLFLOW_LINKED_SKILLS_TOTAL] == "1"
-    store.upsert_span_skill_links(trace.trace_id, [link])
+    store.trace_store.upsert_span_skill_links(trace.trace_id, [link])
     assert _stored_skill_links(store, trace.trace_id) == before
     assert store.delete_traces(trace.experiment_id, trace_ids=[trace.trace_id]) == 1
     assert _stored_skill_links(store, trace.trace_id) == []
@@ -4835,7 +4839,7 @@ def test_upsert_span_skill_links_survive_registry_deletion(store_and_trace_info)
 def test_upsert_span_skill_links_respects_database_identity(store_and_trace_info):
     store, trace = store_and_trace_info
     link = _span_skill_link(role=SkillLinkRole.USAGE)
-    store.upsert_span_skill_links(trace.trace_id, [link])
+    store.trace_store.upsert_span_skill_links(trace.trace_id, [link])
     before = _stored_skill_links(store, trace.trace_id)
     differently_cased = replace(link, span_id=link.span_id.upper(), role=SkillLinkRole.ACTIVATION)
     with store.ManagedSessionMaker() as session:
@@ -4847,7 +4851,7 @@ def test_upsert_span_skill_links_respects_database_identity(store_and_trace_info
             == 1
         )
 
-    store.upsert_span_skill_links(trace.trace_id, [differently_cased])
+    store.trace_store.upsert_span_skill_links(trace.trace_id, [differently_cased])
     rows = _stored_skill_links(store, trace.trace_id)
     # Collated primary keys on MySQL/MSSQL must not bypass conflict handling.
     if same_identity:

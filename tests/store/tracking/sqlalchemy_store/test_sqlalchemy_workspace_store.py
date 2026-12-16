@@ -1779,7 +1779,7 @@ def test_skill_filter_preserves_trace_location_authorization(workspace_tracking_
         exp_a = workspace_tracking_store.create_experiment("exp-skill-search-a")
         trace_id_a = "skill-trace-a"
         _create_trace(workspace_tracking_store, trace_id_a, exp_a)
-        workspace_tracking_store.upsert_span_skill_links(
+        workspace_tracking_store.trace_store.upsert_span_skill_links(
             trace_id_a,
             [
                 SpanSkillLink(
@@ -1814,7 +1814,7 @@ def test_skill_filter_defaults_to_active_workspace(workspace_tracking_store):
         exp_a = workspace_tracking_store.create_experiment("exp-active-workspace")
         trace_id_a = "skill-trace-active-workspace"
         _create_trace(workspace_tracking_store, trace_id_a, exp_a)
-        workspace_tracking_store.upsert_span_skill_links(
+        workspace_tracking_store.trace_store.upsert_span_skill_links(
             trace_id_a,
             [
                 SpanSkillLink(
