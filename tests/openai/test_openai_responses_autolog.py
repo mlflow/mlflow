@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import openai
@@ -464,6 +465,45 @@ async def test_responses_with_streaming_response_closed_without_parse(client):
     assert len(traces) == 1
     assert traces[0].info.status == "OK"
     assert traces[0].data.spans[0].outputs is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["parse", "close"])
+async def test_responses_with_streaming_response_records_cancellation(client, monkeypatch, method):
+    mlflow.openai.autolog()
+
+    if client._is_async:
+
+        async def _raise(*args, **kwargs):
+            raise asyncio.CancelledError("cancelled")
+
+        monkeypatch.setattr(openai.AsyncAPIResponse, method, _raise)
+        with pytest.raises(asyncio.CancelledError, match="cancelled"):  # noqa: PT012
+            async with client.responses.with_streaming_response.create(
+                input="Hello", model="gpt-4o", stream=True
+            ) as response:
+                if method == "parse":
+                    await response.parse()
+    else:
+
+        def _raise(*args, **kwargs):
+            raise asyncio.CancelledError("cancelled")
+
+        monkeypatch.setattr(openai.APIResponse, method, _raise)
+        with pytest.raises(asyncio.CancelledError, match="cancelled"):  # noqa: PT012
+            with client.responses.with_streaming_response.create(
+                input="Hello", model="gpt-4o", stream=True
+            ) as response:
+                if method == "parse":
+                    response.parse()
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+    span = traces[0].data.spans[0]
+    assert span.outputs is None
+    assert span.events[0].name == "exception"
+    assert span.events[0].attributes["exception.type"] == "CancelledError"
 
 
 @pytest.mark.asyncio

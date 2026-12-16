@@ -521,7 +521,7 @@ def _end_span_on_api_response_parse(
         async def _parse(*args, **kwargs):
             try:
                 parsed = await original_parse(*args, **kwargs)
-            except Exception as e:
+            except BaseException as e:
                 _finish(error=e)
                 raise
             _finish(parsed)
@@ -530,9 +530,12 @@ def _end_span_on_api_response_parse(
         @functools.wraps(original_close)
         async def _close():
             try:
-                return await original_close()
-            finally:
-                _finish()
+                close_result = await original_close()
+            except BaseException as e:
+                _finish(error=e)
+                raise
+            _finish()
+            return close_result
 
     else:
 
@@ -540,7 +543,7 @@ def _end_span_on_api_response_parse(
         def _parse(*args, **kwargs):
             try:
                 parsed = original_parse(*args, **kwargs)
-            except Exception as e:
+            except BaseException as e:
                 _finish(error=e)
                 raise
             _finish(parsed)
@@ -549,9 +552,12 @@ def _end_span_on_api_response_parse(
         @functools.wraps(original_close)
         def _close():
             try:
-                return original_close()
-            finally:
-                _finish()
+                close_result = original_close()
+            except BaseException as e:
+                _finish(error=e)
+                raise
+            _finish()
+            return close_result
 
     response.parse = _parse
     response.close = _close
