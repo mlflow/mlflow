@@ -74,7 +74,10 @@ from mlflow.models.evaluation.evaluators.classifier import (
     _infer_model_type_by_labels,
 )
 from mlflow.models.evaluation.evaluators.regressor import _get_regressor_metrics
-from mlflow.models.evaluation.evaluators.shap import _compute_df_mode_or_mean
+from mlflow.models.evaluation.evaluators.shap import (
+    _compute_df_mode_or_mean,
+    _get_shap_summary_plot_kwargs,
+)
 from mlflow.models.evaluation.utils.metric import MetricDefinition
 
 from tests.evaluate.test_evaluation import (
@@ -121,6 +124,18 @@ def assert_dict_equal(d1, d2, rtol):
 def assert_metrics_equal(actual, expected):
     for metric_key in expected:
         assert np.isclose(expected[metric_key], actual[metric_key], rtol=1e-3)
+
+
+@pytest.mark.parametrize(
+    ("shap_version", "expect_rng"),
+    [("0.40.0", False), ("0.46.0", False), ("0.47.0", True), ("0.48.0", True)],
+)
+def test_get_shap_summary_plot_kwargs(shap_version, expect_rng):
+    kwargs = _get_shap_summary_plot_kwargs(shap_version)
+    if expect_rng:
+        assert isinstance(kwargs["rng"], np.random.Generator)
+    else:
+        assert kwargs == {}
 
 
 @pytest.mark.parametrize("use_sample_weights", [False, True])

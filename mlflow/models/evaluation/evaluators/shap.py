@@ -33,6 +33,15 @@ def _shap_predict_fn(x, predict_fn, feature_names):
     return predict_fn(_get_dataframe_with_renamed_columns(x, feature_names))
 
 
+def _get_shap_summary_plot_kwargs(shap_version):
+    # SHAP >= 0.47 accepts an explicit `rng` in `summary_plot`; passing one
+    # avoids the FutureWarning about NumPy's global RNG (SHAP SPEC 7 / NEP 19).
+    # Older supported versions (MLflow allows SHAP >= 0.40) reject `rng`.
+    if Version(shap_version) >= Version("0.47"):
+        return {"rng": np.random.default_rng(0)}
+    return {}
+
+
 class ShapEvaluator(BuiltInEvaluator):
     """
     A built-in evaluator to get SHAP explainability insights for classifier and regressor models.
@@ -248,7 +257,12 @@ class ShapEvaluator(BuiltInEvaluator):
             )
 
         def plot_summary():
-            shap.summary_plot(shap_values, show=False, color_bar=True)
+            shap.summary_plot(
+                shap_values,
+                show=False,
+                color_bar=True,
+                **_get_shap_summary_plot_kwargs(shap.__version__),
+            )
             _adjust_color_bar()
             _adjust_axis_tick()
 
