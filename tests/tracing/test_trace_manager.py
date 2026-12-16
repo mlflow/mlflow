@@ -109,6 +109,7 @@ def test_add_and_pop_span_thread_safety():
 
 def test_traces_buffer_expires_after_ttl(monkeypatch):
     monkeypatch.setenv("MLFLOW_TRACE_BUFFER_TTL_SECONDS", "1")
+    InMemoryTraceManager.reset()
 
     trace_manager = InMemoryTraceManager.get_instance()
     request_id_1 = "tr-1"
@@ -155,6 +156,7 @@ def test_traces_buffer_expires_and_log_when_timeout_is_set(monkeypatch):
 
 def test_traces_buffer_max_size_limit(monkeypatch):
     monkeypatch.setenv("MLFLOW_TRACE_BUFFER_MAX_SIZE", "1")
+    InMemoryTraceManager.reset()
 
     trace_manager = InMemoryTraceManager.get_instance()
     request_id_1 = "tr-1"
