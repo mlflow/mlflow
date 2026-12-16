@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, test } from '@jest/globals';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from '@jest/globals';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import { rest } from 'msw';
@@ -51,10 +51,6 @@ beforeEach(() => {
   state = { trace: makeTaggedTrace('tr-000', { env: 'prod' }) };
 });
 
-afterEach(() => {
-  jest.clearAllMocks();
-});
-
 afterAll(() => {
   delete process.env['MLFLOW_USE_ABSOLUTE_AJAX_URLS'];
 });
@@ -71,9 +67,9 @@ const LocationSpy = () => {
 // which test runs first.
 const findDrawer = () => screen.findByRole('dialog', {}, { timeout: 10000 });
 
-const renderDrawer = ({ traceId, initialUrl = URL }: { traceId?: string; initialUrl?: string }) =>
+const renderDrawer = (spanId?: string) =>
   renderTracesV4Page({
-    initialUrl,
+    initialUrl: `${URL}?traceId=${ON_PAGE_LONG_ID}${spanId ? `&spanId=${spanId}` : ''}`,
     routes: [
       {
         path: PATH,
@@ -81,7 +77,7 @@ const renderDrawer = ({ traceId, initialUrl = URL }: { traceId?: string; initial
           <>
             <LocationSpy />
             <TracesV4TraceDrawer
-              traceId={traceId}
+              traceId={ON_PAGE_LONG_ID}
               onClose={noop}
               experimentId={EXPERIMENT_ID}
               traces={[ON_PAGE_TRACE]}
@@ -148,7 +144,7 @@ describe('TracesV4TraceDrawer', () => {
       },
       events: [],
     }));
-    renderDrawer({ traceId: ON_PAGE_LONG_ID, initialUrl: `${URL}?traceId=${ON_PAGE_LONG_ID}&spanId=child` });
+    renderDrawer('child');
     const drawer = await findDrawer();
     await within(drawer).findByText('child-only-output', { exact: false }, { timeout: 10000 });
     fireEvent.click(within(drawer).getByTestId('timeline-tree-node-root'));
@@ -173,10 +169,7 @@ describe('TracesV4TraceDrawer', () => {
       },
       events: [],
     }));
-    renderDrawer({
-      traceId: ON_PAGE_LONG_ID,
-      initialUrl: `${URL}?traceId=${ON_PAGE_LONG_ID}${spanId ? `&spanId=${spanId}` : ''}`,
-    });
+    renderDrawer(spanId);
 
     const drawer = await findDrawer();
     expect(
