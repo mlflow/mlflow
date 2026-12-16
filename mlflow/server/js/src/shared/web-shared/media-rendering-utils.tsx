@@ -21,6 +21,10 @@ const MAX_VIDEO_RENDER_BYTES = 50 * 1024 * 1024; // 50 MB
  * Returns 0 for unknown content types (always show download link).
  */
 export function getMaxRenderSize(contentType: string): number {
+  // SVG is never rendered inline. `<img>` needs an `image/svg+xml` blob URL to show it, and
+  // opening that URL directly (e.g. "Open image in new tab") runs the SVG's script in the
+  // MLflow origin.
+  if (contentType.toLowerCase().startsWith('image/svg')) return 0;
   if (contentType.startsWith('image/')) return MAX_IMAGE_RENDER_BYTES;
   if (contentType.startsWith('audio/')) return MAX_AUDIO_RENDER_BYTES;
   if (contentType.startsWith('video/')) return MAX_VIDEO_RENDER_BYTES;

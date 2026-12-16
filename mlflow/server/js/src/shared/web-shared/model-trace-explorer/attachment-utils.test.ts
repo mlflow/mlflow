@@ -40,5 +40,6 @@ describe('useAttachmentUrl', () => {
   it('does not create blob URLs with a declared type that is not rendered inline', async () => {
     expect(await blobTypeFor('text/html')).toBe('application/octet-stream');
     expect(await blobTypeFor('application/xhtml+xml')).toBe('application/octet-stream');
+    expect(await blobTypeFor('image/svg+xml')).toBe('application/octet-stream');
   });
 });

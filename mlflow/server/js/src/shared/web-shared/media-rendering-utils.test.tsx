@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 
-import { DownloadLink, getAttachmentBlobType } from './media-rendering-utils';
+import { DownloadLink, exceedsRenderSizeLimit, getAttachmentBlobType, getMaxRenderSize } from './media-rendering-utils';
 
 describe('getAttachmentBlobType', () => {
   it.each([
@@ -22,10 +22,20 @@ describe('getAttachmentBlobType', () => {
     ['application/xhtml+xml', 1024],
     ['text/xml', 1024],
     ['application/json', 1024],
+    ['image/svg+xml', 1024],
+    ['image/SVG+XML', 1024],
+    ['image/svg+xml; charset=utf-8', 1024],
     ['image/svg+xml', 11 * 1024 * 1024],
     ['application/pdf', 21 * 1024 * 1024],
   ])('uses application/octet-stream for %s (%d bytes)', (contentType, contentLength) => {
     expect(getAttachmentBlobType(contentType, contentLength)).toBe('application/octet-stream');
+  });
+});
+
+describe('getMaxRenderSize', () => {
+  it('does not render SVG inline', () => {
+    expect(getMaxRenderSize('image/svg+xml')).toBe(0);
+    expect(exceedsRenderSizeLimit('image/svg+xml', 1024)).toBe(true);
   });
 });
 
