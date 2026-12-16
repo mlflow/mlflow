@@ -729,3 +729,62 @@ def test_parallelized_download_keeps_gcp_transcoded_whole_file(tmp_path):
     assert failed_downloads == {}
     request.assert_called_once()
     assert destination.read_bytes() == payload
+
+
+def test_parallelized_download_retries_short_probe_response(tmp_path, monkeypatch):
+    monkeypatch.setenv("_MLFLOW_MPD_RETRY_INTERVAL_SECONDS", "0")
+    payload = b"01234567"
+    short_response = mock.MagicMock(headers={}, content=payload[:4])
+    valid_response = mock.MagicMock(headers={}, content=payload)
+    destination = tmp_path / "artifact"
+    with (
+        mock.patch(
+            "mlflow.utils.request_utils.cloud_storage_http_request",
+            side_effect=[
+                mock.MagicMock(__enter__=mock.MagicMock(return_value=short_response)),
+                mock.MagicMock(__enter__=mock.MagicMock(return_value=valid_response)),
+            ],
+        ) as request,
+        ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-download") as executor,
+    ):
+        failed_downloads = file_utils.parallelized_download_file_using_http_uri(
+            thread_pool_executor=executor,
+            http_uri="https://storage.example/artifact",
+            download_path=destination,
+            remote_file_path="artifact",
+            file_size=len(payload),
+            uri_type=ArtifactCredentialType.GCP_SIGNED_URL,
+            chunk_size=len(payload),
+            env={},
+            headers={},
+        )
+    assert failed_downloads == {}
+    assert request.call_count == 2
+    assert destination.read_bytes() == payload
+
+
+def test_parallelized_download_raises_after_probe_retries_exhausted(tmp_path, monkeypatch):
+    monkeypatch.setenv("_MLFLOW_MPD_NUM_RETRIES", "2")
+    monkeypatch.setenv("_MLFLOW_MPD_RETRY_INTERVAL_SECONDS", "0")
+    short_response = mock.MagicMock(headers={}, content=b"0123")
+    destination = tmp_path / "artifact"
+    with (
+        mock.patch(
+            "mlflow.utils.request_utils.cloud_storage_http_request",
+            return_value=mock.MagicMock(__enter__=mock.MagicMock(return_value=short_response)),
+        ) as request,
+        ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-download") as executor,
+        pytest.raises(IOError, match="Received 4 bytes"),
+    ):
+        file_utils.parallelized_download_file_using_http_uri(
+            thread_pool_executor=executor,
+            http_uri="https://storage.example/artifact",
+            download_path=destination,
+            remote_file_path="artifact",
+            file_size=8,
+            uri_type=ArtifactCredentialType.GCP_SIGNED_URL,
+            chunk_size=8,
+            env={},
+            headers={},
+        )
+    assert request.call_count == 3
