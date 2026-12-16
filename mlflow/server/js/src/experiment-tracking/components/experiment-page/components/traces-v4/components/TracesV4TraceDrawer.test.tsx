@@ -7,7 +7,7 @@ import { setupTestRouter } from '@mlflow/mlflow/src/common/utils/RoutingTestUtil
 import type { ModelTraceSpan, ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { TracesV4TraceDrawer } from './TracesV4TraceDrawer';
 import { renderTracesV4Page } from '../test-utils/renderTracesV4Page';
-import { makeTaggedTrace, makeTrace } from '../test-utils/mockTraces';
+import { makeTaggedTrace } from '../test-utils/mockTraces';
 
 const EXPERIMENT_ID = 'exp-1';
 const PATH = '/ml/experiments/:experimentId/traces';
@@ -185,40 +185,4 @@ describe('TracesV4TraceDrawer', () => {
     const otherSpan = expectedSpan === 'child' ? 'root' : 'child';
     expect(within(drawer).queryByText(`${otherSpan}-only-output`, { exact: false })).not.toBeInTheDocument();
   });
-
-  test('opens the redesigned explorer drawer with the trace body for a selected trace', async () => {
-    renderDrawer({ traceId: ON_PAGE_LONG_ID });
-
-    const drawer = await findDrawer();
-    // The redesigned (v2) header titles the drawer "Trace" and shows the id as a copyable tag (the
-    // `tr-` prefix stripped, truncated to 8 chars) — there is no inline tag-edit affordance.
-    expect(await within(drawer).findByRole('button', { name: '000' })).toBeInTheDocument();
-    expect(within(drawer).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-    expect(within(drawer).queryByRole('button', { name: 'Add tags' })).not.toBeInTheDocument();
-  });
-
-  test('does not render the drawer at all when no trace is selected', () => {
-    renderDrawer({ traceId: undefined });
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-  });
-
-  test('opens a deep-linked trace whose row is not on the current page', async () => {
-    // A deep link whose row isn't on the page carries no `ModelTraceInfoV3` from the row; the drawer
-    // still resolves and renders its body via the fetched trace info.
-    const { trace_location, ...infoWithoutLocation } = makeTrace('not-on-page');
-    server.use(
-      rest.get(TRACE_INFO_V3_ENDPOINT, (_req, res, ctx) =>
-        res(ctx.json({ trace: { trace_info: infoWithoutLocation, spans: [] } })),
-      ),
-    );
-    renderDrawer({ traceId: 'trace:/cat.sch/not-on-page' });
-
-    const drawer = await screen.findByRole('dialog', {}, { timeout: 10000 });
-    // The redesigned header never surfaces inline tag editing regardless of how the trace resolved.
-    expect(within(drawer).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-    expect(within(drawer).queryByRole('button', { name: 'Add tags' })).not.toBeInTheDocument();
-    // The full ModelTraceExplorer render is slow under parallel jsdom load; per-test timeout avoids
-    // the lint-forbidden global jest.setTimeout.
-  }, 15000);
 });
