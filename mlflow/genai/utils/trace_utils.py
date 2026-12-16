@@ -835,12 +835,11 @@ def extract_retrieval_context_from_trace(trace: Trace | None) -> dict[str, list[
         return {}
 
     all_spans = {span.span_id: span for span in trace.data.spans}
-    spans_with_context = {
+    authoritative_span_ids = spans_with_empty_outputs | {
         span_id
         for span_id, contexts in retrieved.items()
         if any(context.get("content") or context.get("doc_uri") for context in contexts)
     }
-    authoritative_span_ids = spans_with_context | spans_with_empty_outputs
     excluded_span_ids = set()
     for span_id in retrieved:
         span = all_spans[span_id]
@@ -864,7 +863,7 @@ def extract_retrieval_context_from_trace(trace: Trace | None) -> dict[str, list[
                 break
 
             if parent_span.span_type == SpanType.RETRIEVER:
-                if parent_id in authoritative_span_ids or span_id not in spans_with_context:
+                if parent_id in authoritative_span_ids or span_id not in authoritative_span_ids:
                     excluded_span_ids.add(span_id)
                     break
                 parents_without_context.append(parent_id)

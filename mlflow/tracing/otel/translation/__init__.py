@@ -88,6 +88,14 @@ def translate_span_when_storing(span: Span) -> dict[str, Any]:
         span_type = mlflow_type
         attributes[SpanAttributeKey.SPAN_TYPE] = dump_span_attribute_value(mlflow_type)
 
+    # Resolve legacy workflow names before detecting Gemini CLI messages.
+    if (
+        span_type == SpanType.WORKFLOW
+        and GenAiSemconvKey.AGENT_NAME not in attributes
+        and (workflow_name := attributes.get(GenAiSemconvKey.WORKFLOW_NAME))
+    ):
+        attributes[GenAiSemconvKey.AGENT_NAME] = workflow_name
+
     # Translate inputs and outputs (check both attributes and events)
     if SpanAttributeKey.INPUTS not in attributes and (
         input_value := _get_input_value(attributes, events)
@@ -110,14 +118,6 @@ def translate_span_when_storing(span: Span) -> dict[str, Any]:
         message_format := _get_message_format(attributes)
     ):
         attributes[SpanAttributeKey.MESSAGE_FORMAT] = dump_span_attribute_value(message_format)
-
-    # Gemini detection uses the agent name sent by the exporter.
-    if (
-        span_type == SpanType.WORKFLOW
-        and GenAiSemconvKey.AGENT_NAME not in attributes
-        and (workflow_name := attributes.get(GenAiSemconvKey.WORKFLOW_NAME))
-    ):
-        attributes[GenAiSemconvKey.AGENT_NAME] = workflow_name
 
     # Translate tool definitions for chat UI rendering
     if SpanAttributeKey.CHAT_TOOLS not in attributes and (

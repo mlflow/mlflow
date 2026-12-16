@@ -202,7 +202,18 @@ def test_workflow_named_gemini_cli_uses_genai_messages(name_key, type_attributes
 @pytest.mark.parametrize(
     ("type_attributes", "expected_type"),
     [
-        ({"gen_ai.operation.name": "generate_content"}, SpanType.LLM),
+        (
+            {"gen_ai.operation.name": "generate_content", "gen_ai.agent.name": "gemini-cli"},
+            SpanType.LLM,
+        ),
+        (
+            {
+                "gen_ai.operation.name": "invoke_workflow",
+                "gen_ai.agent.name": "gemini-cli",
+                "gen_ai.workflow.name": "another-workflow",
+            },
+            SpanType.WORKFLOW,
+        ),
         (
             {"gen_ai.operation.name": "invoke_workflow", "gen_ai.workflow.name": "gemini-cli"},
             SpanType.WORKFLOW,
@@ -229,7 +240,6 @@ def test_gemini_cli_preserves_message_shapes_for_standard_operation(
     output = {"role": "model" if gemini_output else "assistant", "parts": [output_part]}
     span = create_otlp_ingested_span({
         **type_attributes,
-        "gen_ai.agent.name": "gemini-cli",
         "gen_ai.input.messages": inputs,
         "gen_ai.output.messages": [output],
     })

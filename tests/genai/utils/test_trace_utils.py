@@ -508,6 +508,19 @@ def test_get_retrieval_context_from_nested_stored_retrievers(
     assert extract_retrieval_context_from_trace(trace) == {expected_span_id: expected_context}
 
 
+@pytest.mark.parametrize(
+    "parent_outputs", [None, [{"id": "doc-1", "score": 0.95}]], ids=["missing", "ids-and-scores"]
+)
+def test_get_empty_retrieval_context_from_child(parent_outputs):
+    parent = create_span(1, None, SpanType.RETRIEVER, "query", parent_outputs)
+    child = create_span(2, 1, SpanType.RETRIEVER, "query", [])
+    trace = Trace(
+        info=create_test_trace_info(trace_id="tr-123"), data=TraceData(spans=[parent, child])
+    )
+
+    assert extract_retrieval_context_from_trace(trace) == {child.span_id: []}
+
+
 @pytest.mark.timeout(5)
 def test_get_retrieval_context_from_trace_with_cyclic_ancestry():
     spans = [
