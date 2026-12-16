@@ -25,6 +25,7 @@ from mlflow.protos.databricks_pb2 import (
 from mlflow.store.model_registry.dbmodels.models import SqlRegisteredModel, SqlWebhook
 from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPlugin,
+    SqlAgentPluginUpload,
     SqlAssessmentDailyRollup,
     SqlDataset,
     SqlEntityAssociation,
@@ -250,6 +251,10 @@ class SqlAlchemyStore(AbstractStore):
                 elif mode == WorkspaceDeletionMode.CASCADE:
                     self._delete_workspace_links(session, workspace_name)
                     self._delete_workspace_rollups(session, workspace_name)
+                    # Keep tombstones to reject stale references if the workspace is recreated.
+                    session.query(SqlAgentPluginUpload).filter_by(
+                        workspace=workspace_name, retired=False
+                    ).update({SqlAgentPluginUpload.retired: True}, synchronize_session=False)
                     for model in _WORKSPACE_ROOT_MODELS:
                         instances = (
                             session.query(model).filter(model.workspace == workspace_name).all()

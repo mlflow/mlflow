@@ -43,17 +43,27 @@ AGENT_PLUGIN_UPLOAD_ROOT = "agent-plugins"
 _TOKEN_PATTERN = re.compile(r"[0-9a-f]{32}")
 
 
-def is_skill_upload_namespace(artifact_path: str) -> bool:
-    """Whether a proxy path can resolve into the server-owned Skill upload tree."""
+def artifact_proxy_root(artifact_path: str) -> str | None:
+    """Return the case-insensitive first path component beneath an optional workspace prefix."""
     try:
         decoded = _decode(artifact_path)
     except ValueError:
         # The artifact handler rejects paths that cannot be fully decoded.
-        return False
+        return None
     segments = [segment for segment in decoded.split("/") if segment not in ("", ".")]
-    if len(segments) >= 2 and segments[0].lower() == "workspaces":
+    if len(segments) >= 2 and segments[0].lower() == WORKSPACES_DIR_NAME:
         segments = segments[2:]
-    return bool(segments and segments[0].lower() == SKILL_UPLOAD_ROOT)
+    return segments[0].lower() if segments else None
+
+
+def is_registry_upload_namespace(artifact_path: str) -> bool:
+    """Whether a proxy path targets a Skill or Agent Plugin upload tree."""
+    return artifact_proxy_root(artifact_path) in (SKILL_UPLOAD_ROOT, AGENT_PLUGIN_UPLOAD_ROOT)
+
+
+def is_skill_upload_namespace(artifact_path: str) -> bool:
+    """Whether a proxy path can resolve into the server-owned Skill upload tree."""
+    return artifact_proxy_root(artifact_path) == SKILL_UPLOAD_ROOT
 
 
 def _identity_prefix(root: str, name: str, organization: str) -> str:

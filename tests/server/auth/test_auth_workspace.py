@@ -653,7 +653,7 @@ def test_mixed_case_skill_artifacts_cannot_fall_back_or_be_mutated(path, monkeyp
     )
     assert not permission.can_read
     with pytest.raises(MlflowException, match="immutable") as error:
-        handlers._reject_skill_artifact_mutation(path)
+        handlers._reject_registry_artifact_mutation(path)
     assert error.value.get_http_status_code() == 403
 
 
@@ -1696,6 +1696,34 @@ def _skill_artifact_read_decisions(username: str) -> list[bool]:
         ).can_read
     )
     return decisions
+
+
+def test_agent_plugin_artifacts_cannot_use_workspace_permission(workspace_permission_setup):
+    for path, allowed in (
+        ("agent-plugins", False),
+        ("workspaces/team-a/agent-plugins/demo/token/skills/skill-1/SKILL.md", False),
+        ("./WORKSPACES/team-a//%252e/%2541gent-plugins/demo", False),
+        ("agent-plugins-backup/demo", True),
+        ("uploads/agent-plugins/demo", True),
+    ):
+        assert _run_artifact_proxy("validate_can_read_experiment_artifact_proxy", path) is allowed
+
+
+@pytest.mark.parametrize("is_admin", [False, True])
+@pytest.mark.parametrize("path", [None, "workspaces/team-a/.", "uploads"])
+def test_agent_plugin_artifact_parent_listing(monkeypatch, is_admin, path):
+    monkeypatch.setattr(auth_module, "sender_is_admin", lambda: is_admin)
+    names = ["skills", "agent-plugins", "agent-plugins-backup", "uploads"]
+    payload = {"files": [{"path": name, "is_dir": True} for name in names]}
+    with auth_module.app.test_request_context(
+        "/api/2.0/mlflow-artifacts/artifacts", query_string={"path": path} if path else {}
+    ):
+        response = auth_module._after_request(
+            Response(json.dumps(payload), mimetype="application/json")
+        )
+    if path != "uploads":
+        names.remove("agent-plugins")
+    assert [entry["path"] for entry in response.json["files"]] == names
 
 
 def test_skill_artifact_proxy_requires_skill_read_permission(workspace_permission_setup):

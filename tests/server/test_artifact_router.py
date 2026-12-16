@@ -211,9 +211,14 @@ def test_upload_under_static_prefix_is_served_natively(monkeypatch, static_prefi
 @pytest.mark.parametrize("prefix", ["/api/2.0", "/ajax-api/2.0"])
 @pytest.mark.parametrize(
     "path",
-    ["skills/private/token/SKILL.md", "%2e/skills/private/token/SKILL.md"],
+    [
+        "skills/private/token/SKILL.md",
+        "%2e/skills/private/token/SKILL.md",
+        "agent-plugins/private/token/mcp.json",
+        "workspaces/team-a/agent-plugins/private/token/skills/member/SKILL.md",
+    ],
 )
-def test_skill_content_cannot_be_overwritten_through_artifact_proxy(client, prefix, path):
+def test_registry_content_cannot_be_overwritten_through_artifact_proxy(client, prefix, path):
     with mock.patch("mlflow.server.artifact_router._get_artifact_repo") as get_repo:
         response = client.put(f"{prefix}/mlflow-artifacts/artifacts/{path}", content=b"changed")
     assert response.status_code == 403

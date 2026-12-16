@@ -12,6 +12,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
 from mlflow.store.tracking.dbmodels.models import (
     SqlAgentPlugin,
+    SqlAgentPluginUpload,
     SqlAgentPluginVersion,
     SqlAgentPluginVersionMCPMember,
     SqlAgentPluginVersionMember,
@@ -31,6 +32,10 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlTraceInfo,
     SqlTraceMetricDailyRollup,
     SqlTraceRollupRebuild,
+)
+from mlflow.store.tracking.skill_registry.artifact_paths import (
+    new_agent_plugin_upload_path,
+    to_artifact_uri,
 )
 from mlflow.store.workspace.dbmodels.models import SqlWorkspace
 from mlflow.store.workspace.sqlalchemy_store import _WORKSPACE_ROOT_MODELS, SqlAlchemyStore
@@ -783,6 +788,32 @@ def test_delete_workspace_cascade_removes_skill_and_plugin_graph(workspace_store
             SqlAgentPluginVersionMember,
         ):
             assert session.query(model).count() == 0
+
+
+def test_delete_workspace_cascade_retires_only_its_plugin_uploads(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    path = new_agent_plugin_upload_path("tools")
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        for workspace in ("team-a", DEFAULT_WORKSPACE_NAME):
+            session.add(SqlAgentPluginUpload(workspace=workspace, path=path, retired=False))
+            session.add(SqlAgentPlugin(workspace=workspace, name="tools"))
+            session.add(
+                SqlAgentPluginVersion(
+                    workspace=workspace,
+                    name="tools",
+                    version="1.0.0",
+                    plugin_json={"name": "tools", "version": "1.0.0"},
+                    source_type="mlflow",
+                    source=to_artifact_uri(path),
+                )
+            )
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        assert session.query(SqlAgentPluginVersion).one().workspace == DEFAULT_WORKSPACE_NAME
+        assert session.get(SqlAgentPluginUpload, ("team-a", path)).retired
+        assert not session.get(SqlAgentPluginUpload, (DEFAULT_WORKSPACE_NAME, path)).retired
 
 
 def _seed_mcp_only_plugin(session, workspace):

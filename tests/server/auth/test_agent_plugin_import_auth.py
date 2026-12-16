@@ -5,6 +5,7 @@ from unittest import mock
 import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
+from werkzeug.datastructures import Authorization
 
 from mlflow.server import STATIC_PREFIX_ENV_VAR, agent_plugin_api, auth
 from mlflow.server.agent_plugin_api import (
@@ -111,3 +112,42 @@ def test_agent_plugin_api_is_blocked_until_authorization_is_implemented(
         assert response.headers["www-authenticate"] == 'Basic realm="mlflow"'
     else:
         assert response.text == "Permission denied"
+
+
+@pytest.mark.parametrize("is_admin", [False, True])
+@pytest.mark.parametrize(
+    "route",
+    [
+        "api/2.0/mlflow-artifacts/artifacts/agent-plugins/@acme/demo/token/mcp.json",
+        "ajax-api/2.0/mlflow-artifacts/artifacts/workspaces/team-a/%2561gent-plugins/demo/SKILL.md",
+    ],
+)
+def test_fastapi_agent_plugin_download_denied(client, static_prefix, monkeypatch, is_admin, route):
+    monkeypatch.setenv("MLFLOW_BASIC_AUTH_FAIL_CLOSED", "false")
+    monkeypatch.setattr(auth, "auth_config", auth.auth_config._replace(default_permission="READ"))
+    user = SimpleNamespace(id=1, username="alice", is_admin=is_admin)
+    monkeypatch.setattr(auth, "authenticate_fastapi_request_user", lambda request: user)
+    response = client.get(f"{static_prefix}/{route}", params={"path": "uploads/public"})
+    assert response.status_code == 403
+    assert response.text == "Permission denied"
+
+
+@pytest.mark.parametrize("is_admin", [False, True])
+@pytest.mark.parametrize(
+    "route",
+    [
+        "artifacts?path=agent-plugins",
+        "artifacts/agent-plugins/demo/token/skills/member/SKILL.md?path=uploads/public",
+        "presigned/workspaces/team-a/agent-plugins/@acme/demo/token/mcp.json",
+    ],
+)
+def test_flask_agent_plugin_artifact_read_denied(monkeypatch, is_admin, route):
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", "false")
+    monkeypatch.setenv("MLFLOW_BASIC_AUTH_FAIL_CLOSED", "false")
+    monkeypatch.setattr(auth, "auth_config", auth.auth_config._replace(default_permission="READ"))
+    monkeypatch.setattr(
+        auth, "authenticate_request", lambda: Authorization("basic", {"username": "alice"})
+    )
+    monkeypatch.setattr(auth, "sender_is_admin", lambda: is_admin)
+    with auth.app.test_request_context(f"/ajax-api/2.0/mlflow-artifacts/{route}"):
+        assert auth._before_request().status_code == 403
