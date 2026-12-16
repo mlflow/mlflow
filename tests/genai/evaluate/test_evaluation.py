@@ -2591,13 +2591,15 @@ def test_evaluate_with_simulator_logs_dataset_digest_at_construction(db_uri):
     with mock.patch(
         "mlflow.genai.simulators.simulator.invoke_model_without_tracing",
         return_value='{"rationale": "Goal achieved!", "result": "yes"}',
-    ):
+    ) as mock_invoke:
         result = mlflow.genai.evaluate(
             data=simulator,
             predict_fn=mock_predict_fn,
             scorers=[has_trace],
             model_id=model.model_id,
         )
+
+    mock_invoke.assert_called()
 
     run = mlflow.get_run(result.run_id)
     assert len(run.inputs.dataset_inputs) == 1
