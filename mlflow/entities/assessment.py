@@ -689,9 +689,9 @@ class FeedbackValue(_MlflowObject):
             error=self.error.to_proto() if self.error else None,
         )
         # A protobuf `Value` holds every number as a double, which turns an int into a float and
-        # rounds it beyond 2**53, so a value with an int in it is also sent as a JSON string.
-        # `value` is still set, for a reader that does not know `serialized_value`.
-        if _contains_int(self.value):
+        # rounds it beyond 2**53, so a value that `Value` does not hold exactly is also sent as a
+        # JSON string. `value` is still set, for a reader that does not know `serialized_value`.
+        if _changes_in_proto_value(self.value, proto.value):
             proto.serialized_value.serialization_format = _JSON_SERIALIZATION_FORMAT
             proto.serialized_value.value = json.dumps(self.value)
         return proto
@@ -702,7 +702,6 @@ class FeedbackValue(_MlflowObject):
         if proto.HasField("serialized_value"):
             value = _prefer_serialized_value(
                 value,
-                proto.HasField("value"),
                 proto.serialized_value.serialization_format,
                 proto.serialized_value.value,
             )
@@ -716,13 +715,10 @@ class FeedbackValue(_MlflowObject):
 
     @classmethod
     def from_dictionary(cls, d):
-        has_value = "value" in d
-        serialized = d.get("serialized_value")
-        # Without `serialized_value`, a missing `value` is an error
-        value = d["value"] if has_value or not serialized else None
-        if serialized:
+        value = d["value"]
+        if serialized := d.get("serialized_value"):
             value = _prefer_serialized_value(
-                value, has_value, serialized.get("serialization_format"), serialized.get("value")
+                value, serialized.get("serialization_format"), serialized.get("value")
             )
         return cls(
             value=value,
@@ -730,35 +726,28 @@ class FeedbackValue(_MlflowObject):
         )
 
 
-def _contains_int(value: Any) -> bool:
-    match value:
-        # `bool` is a subclass of `int`, but a protobuf `Value` holds it exactly
-        case bool():
-            return False
-        case int():
-            return True
-        case dict():
-            return any(_contains_int(v) for v in value.values())
-        case list():
-            return any(_contains_int(v) for v in value)
-        case _:
-            return False
+def _changes_in_proto_value(value: Any, proto_value: Value) -> bool:
+    try:
+        read_back = MessageToDict(proto_value)
+    except Exception:
+        # NaN and Infinity cannot be read back from a `Value`
+        return False
+    # `json.dumps` tells `4` from `4.0`, at any depth
+    return json.dumps(read_back, sort_keys=True) != json.dumps(value, sort_keys=True)
 
 
-def _prefer_serialized_value(
-    value: Any, has_value: bool, serialization_format: str | None, serialized: Any
-) -> Any:
+def _prefer_serialized_value(value: Any, serialization_format: str | None, serialized: Any) -> Any:
     """
-    Return the value that ``serialized`` holds. If ``value`` is set and ``serialized`` does not
-    describe the same value, return ``value``. They differ when a client changes ``value`` and
-    sends back the ``serialized_value`` it had read.
+    Return the value that ``serialized`` holds, or ``value`` if ``serialized`` does not describe the
+    same value. They differ when a client changes ``value`` and sends back the ``serialized_value``
+    it had read.
     """
     if serialization_format != _JSON_SERIALIZATION_FORMAT:
         return value
     try:
         exact = json.loads(serialized)
         # Compared as protobuf values, because in Python `1 == True`
-        same = not has_value or ParseDict(exact, Value()) == ParseDict(value, Value())
+        same = ParseDict(exact, Value()) == ParseDict(value, Value())
     except Exception:
         return value
     return exact if same else value
