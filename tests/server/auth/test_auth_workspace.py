@@ -10804,14 +10804,14 @@ def test_attach_model_response_redacts_a_denied_secret(workspace_permission_setu
 
 @pytest.mark.parametrize(
     ("run_grant", "expected"),
-    [(None, True), ("READ", True), ("DENY", False)],
-    ids=["no-run-grant-falls-back-to-experiment", "run-read", "run-deny"],
+    [(None, True), ("EDIT", True), ("READ", False), ("DENY", False)],
+    ids=["no-run-grant-falls-back-to-experiment", "run-edit", "run-read", "run-deny"],
 )
-def test_create_logged_model_requires_read_on_a_named_source_run(
+def test_create_logged_model_requires_update_on_a_named_source_run(
     workspace_permission_setup, monkeypatch, run_grant, expected
 ):
-    """Binding a new logged model to another user's run would launder artifact access through the
-    model, so a named `source_run_id` needs run READ -- the same check the version create performs.
+    """Naming a run as a logged model's `source_run_id` records the model as that run's output, so
+    it needs the same run UPDATE as `LogOutputs`, not just READ.
     """
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
     store = workspace_permission_setup["store"]
