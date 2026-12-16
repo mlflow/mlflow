@@ -51,6 +51,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
     INTERNAL_ERROR,
+    NOT_IMPLEMENTED,
     TEMPORARILY_UNAVAILABLE,
 )
 from mlflow.store.db.base_sql_model import Base
@@ -278,9 +279,12 @@ def _import_regex():
     try:
         import regex
     except ImportError as e:
+        # Not the default INTERNAL_ERROR, whose HTTP status makes clients retry the request
+        # for minutes before they show the message.
         raise MlflowException(
             "RLIKE filters on a SQLite backend store need the `regex` package. Install it with "
-            "`pip install regex`."
+            "`pip install regex`.",
+            error_code=NOT_IMPLEMENTED,
         ) from e
     return regex
 

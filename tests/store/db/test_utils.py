@@ -440,7 +440,7 @@ def test_sqlite_regexp_fails_statement_without_regex():
             managed_session() as session,
         ):
             session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "^a+b$"})
-        assert exc_info.value.error_code == "INTERNAL_ERROR"
+        assert exc_info.value.error_code == "NOT_IMPLEMENTED"
 
         # Statements that do not use REGEXP work without `regex`.
         with managed_session() as session:
