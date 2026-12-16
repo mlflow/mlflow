@@ -456,6 +456,11 @@ def _parse_model(entry: object) -> ScheduleModel | None:
             "run will use this server's default detection model"
         )
         return None
+    # ``to_model_uri`` lower-cases the provider into the URI scheme, so this pair would call the
+    # AI Gateway endpoint ``model``. Read it as that endpoint, so that everything deciding who
+    # may save a schedule on an endpoint and whom its runs call it as sees the one it calls.
+    if provider.lower() == "gateway":
+        return ScheduleModel(endpoint_name=model)
     # A secret id is a stored reference, not a name spliced into a URI, so it is checked for
     # usability but not length-bounded the way an identifier is.
     secret_id = entry.get("secretId")

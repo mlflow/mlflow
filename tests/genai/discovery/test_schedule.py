@@ -882,6 +882,29 @@ def test_an_endpoint_takes_precedence_over_a_provider_in_the_same_envelope():
 @pytest.mark.parametrize(
     "model_value",
     [
+        {"provider": "gateway", "model": "prod-gateway"},
+        {"provider": "GATEWAY", "model": "prod-gateway"},
+        {"provider": "Gateway", "model": "prod-gateway", "secretId": "s-1"},
+    ],
+)
+def test_the_gateway_provider_reads_as_the_endpoint_it_calls(model_value: dict[str, str]):
+    raw_value = _schedule_tag(model_value)
+    assert parse_detection_schedule(raw_value).model == ScheduleModel(endpoint_name="prod-gateway")
+    assert scheduled_detection_endpoint_name(raw_value) == "prod-gateway"
+    assert scheduled_detection_secret_id(raw_value) == ""
+
+
+def test_a_provider_that_only_starts_like_the_gateway_stays_a_provider():
+    raw_value = _schedule_tag({"provider": "gateways", "model": "prod-gateway"})
+    model = parse_detection_schedule(raw_value).model
+    assert model == ScheduleModel(provider="gateways", model="prod-gateway")
+    assert model.to_model_uri() == "gateways:/prod-gateway"
+    assert scheduled_detection_endpoint_name(raw_value) == ""
+
+
+@pytest.mark.parametrize(
+    "model_value",
+    [
         None,
         {},
         "openai:/gpt-5.6-sol",
