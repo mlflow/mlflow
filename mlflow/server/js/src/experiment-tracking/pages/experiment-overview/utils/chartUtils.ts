@@ -176,6 +176,21 @@ export function getTimestampFromDataPoint(dp: MetricDataPoint): number {
 }
 
 /**
+ * Floor a timestamp to the start of the time bucket that contains it, using the same epoch-aligned
+ * bucketing as the backend (`floor(timestamp / interval) * interval`). Chart queries should start
+ * at this boundary so that the oldest bucket covers its full interval instead of a partial one.
+ */
+export function alignToTimeBucketStart(timestampMs: number, timeIntervalSeconds: number): number;
+export function alignToTimeBucketStart(timestampMs: number | undefined, timeIntervalSeconds: number): number | undefined;
+export function alignToTimeBucketStart(timestampMs: number | undefined, timeIntervalSeconds: number) {
+  if (timestampMs === undefined || timeIntervalSeconds <= 0) {
+    return timestampMs;
+  }
+  const intervalMs = timeIntervalSeconds * 1000;
+  return Math.floor(timestampMs / intervalMs) * intervalMs;
+}
+
+/**
  * Generate all time bucket timestamps within a range
  * @param startTimeMs - Start of time range in milliseconds
  * @param endTimeMs - End of time range in milliseconds
@@ -194,10 +209,7 @@ export function generateTimeBuckets(
   const intervalMs = timeIntervalSeconds * 1000;
   const buckets: number[] = [];
 
-  // Align start time to the interval boundary (floor)
-  const alignedStart = Math.floor(startTimeMs / intervalMs) * intervalMs;
-
-  for (let ts = alignedStart; ts <= endTimeMs; ts += intervalMs) {
+  for (let ts = alignToTimeBucketStart(startTimeMs, timeIntervalSeconds); ts <= endTimeMs; ts += intervalMs) {
     buckets.push(ts);
   }
 

@@ -1,6 +1,13 @@
 import { describe, it, expect } from '@jest/globals';
 import { renderHook, act } from '@testing-library/react';
-import { formatTimestampForTraceMetrics, getTimestampFromDataPoint, getLineDotStyle, useChartZoom } from './chartUtils';
+import {
+  alignToTimeBucketStart,
+  formatTimestampForTraceMetrics,
+  generateTimeBuckets,
+  getTimestampFromDataPoint,
+  getLineDotStyle,
+  useChartZoom,
+} from './chartUtils';
 import type { MetricDataPoint } from '@databricks/web-shared/model-trace-explorer';
 
 // Time intervals in seconds
@@ -105,6 +112,38 @@ describe('chartUtils', () => {
 
       const result = getTimestampFromDataPoint(dataPoint);
       expect(result).toBe(new Date('2025-12-22T15:30:00Z').getTime());
+    });
+  });
+
+  describe('alignToTimeBucketStart', () => {
+    it('floors a timestamp to the start of its UTC day bucket', () => {
+      const timestampMs = Date.UTC(2025, 11, 15, 14, 30, 45, 123);
+      expect(alignToTimeBucketStart(timestampMs, 86400)).toBe(Date.UTC(2025, 11, 15));
+    });
+
+    it('floors a timestamp to the start of its hour bucket', () => {
+      const timestampMs = Date.UTC(2025, 11, 15, 14, 30, 45, 123);
+      expect(alignToTimeBucketStart(timestampMs, 3600)).toBe(Date.UTC(2025, 11, 15, 14));
+    });
+
+    it('keeps timestamps that are already on a bucket boundary', () => {
+      expect(alignToTimeBucketStart(Date.UTC(2025, 11, 15), 86400)).toBe(Date.UTC(2025, 11, 15));
+    });
+
+    it('returns undefined for an undefined timestamp', () => {
+      expect(alignToTimeBucketStart(undefined, 86400)).toBeUndefined();
+    });
+  });
+
+  describe('generateTimeBuckets', () => {
+    it('starts the first bucket at the aligned start time', () => {
+      const startTimeMs = Date.UTC(2025, 11, 8, 14, 30);
+      const endTimeMs = Date.UTC(2025, 11, 10, 14, 30);
+      expect(generateTimeBuckets(startTimeMs, endTimeMs, 86400)).toEqual([
+        Date.UTC(2025, 11, 8),
+        Date.UTC(2025, 11, 9),
+        Date.UTC(2025, 11, 10),
+      ]);
     });
   });
 

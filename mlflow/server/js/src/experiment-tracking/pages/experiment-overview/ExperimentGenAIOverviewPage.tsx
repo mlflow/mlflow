@@ -35,7 +35,7 @@ import { TabContentContainer, ChartGrid } from './components/OverviewLayoutCompo
 import { TimeUnitSelector } from './components/TimeUnitSelector';
 import type { TimeUnit } from './utils/timeUtils';
 import { TIME_UNIT_SECONDS, calculateDefaultTimeUnit, isTimeUnitValid } from './utils/timeUtils';
-import { generateTimeBuckets } from './utils/chartUtils';
+import { alignToTimeBucketStart, generateTimeBuckets } from './utils/chartUtils';
 import { OverviewChartProvider } from './OverviewChartContext';
 import { useOverviewTab, OverviewTab } from './hooks/useOverviewTab';
 import { MetricsFilter } from '../../../common/components/MetricsFilter';
@@ -142,10 +142,13 @@ const ExperimentGenAIOverviewPageImpl = () => {
   // Use the effective time unit for time interval
   const timeIntervalSeconds = TIME_UNIT_SECONDS[effectiveTimeUnit];
 
+  // Query from the start of the oldest bucket so it isn't cut off at the current time of day
+  const chartStartTimeMs = alignToTimeBucketStart(startTimeMs, timeIntervalSeconds);
+
   // Generate all time buckets once for all charts
   const timeBuckets = useMemo(
-    () => generateTimeBuckets(startTimeMs, endTimeMs, timeIntervalSeconds),
-    [startTimeMs, endTimeMs, timeIntervalSeconds],
+    () => generateTimeBuckets(chartStartTimeMs, endTimeMs, timeIntervalSeconds),
+    [chartStartTimeMs, endTimeMs, timeIntervalSeconds],
   );
 
   // User-driven filter rows captured by MetricsFilter. The MetricsFilter UI is only rendered on
@@ -306,7 +309,7 @@ const ExperimentGenAIOverviewPageImpl = () => {
 
         <OverviewChartProvider
           experimentIds={[experimentId]}
-          startTimeMs={startTimeMs}
+          startTimeMs={chartStartTimeMs}
           endTimeMs={endTimeMs}
           timeIntervalSeconds={timeIntervalSeconds}
           timeBuckets={timeBuckets}

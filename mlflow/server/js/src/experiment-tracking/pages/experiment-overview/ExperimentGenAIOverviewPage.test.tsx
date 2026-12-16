@@ -76,6 +76,17 @@ describe('ExperimentGenAIOverviewPage', () => {
     overviewTab: 'usage',
   });
 
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
+
+  // Charts query from the start of the bucket containing the range start. `expectedStartMs` is computed
+  // after rendering, so allow 1 minute of drift before it.
+  const expectStartAlignedToBucket = (startTimeMs: number, expectedStartMs: number, bucketMs: number) => {
+    expect(startTimeMs % bucketMs).toBe(0);
+    expect(startTimeMs).toBeGreaterThanOrEqual(Math.floor((expectedStartMs - 60000) / bucketMs) * bucketMs);
+    expect(startTimeMs).toBeLessThanOrEqual(Math.floor(expectedStartMs / bucketMs) * bucketMs);
+  };
+
   const renderComponent = (initialUrl = defaultUrl) => {
     const queryClient = createQueryClient();
     return renderWithIntl(
@@ -239,13 +250,14 @@ describe('ExperimentGenAIOverviewPage', () => {
         expect(mockFetchOrFail).toHaveBeenCalled();
       });
 
-      // Verify that start_time_ms and end_time_ms are within expected range for 7 days
       const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
       const now = Date.now();
-      const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(sevenDaysAgo - 60000); // Allow 1 minute tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(sevenDaysAgo + 60000);
+      // The oldest day bucket is queried from midnight UTC so it is not cut off at the current time of day
+      expect(callBody.time_interval_seconds).toBe(86400);
+      expectStartAlignedToBucket(callBody.start_time_ms, now - 7 * DAY_MS, DAY_MS);
+      expect(callBody.end_time_ms).toBeGreaterThanOrEqual(now - 60000); // Allow 1 minute tolerance
+      expect(callBody.end_time_ms).toBeLessThanOrEqual(now);
     });
 
     it('should handle custom time range from URL parameters', async () => {
@@ -425,8 +437,7 @@ describe('ExperimentGenAIOverviewPage', () => {
 
       // Verify that the API was called with the demo time range
       const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(demoStartTimeMs - 1000); // Allow 1s tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(demoStartTimeMs + 1000);
+      expect(callBody.start_time_ms).toBe(Math.floor(demoStartTimeMs / DAY_MS) * DAY_MS);
       expect(callBody.end_time_ms).toBeGreaterThanOrEqual(demoEndTimeMs - 1000);
       expect(callBody.end_time_ms).toBeLessThanOrEqual(demoEndTimeMs + 1000);
     });
@@ -467,8 +478,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       const oneDayAgo = now - 24 * 60 * 60 * 1000;
 
       // Should use LAST_24_HOURS, not the demo time range
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(oneDayAgo - 60000); // Allow 1 minute tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(oneDayAgo + 60000);
+      expectStartAlignedToBucket(callBody.start_time_ms, oneDayAgo, HOUR_MS);
       // Should NOT match demo start time
       expect(Math.abs(callBody.start_time_ms - demoStartTimeMs)).toBeGreaterThan(60000);
     });
@@ -496,8 +506,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       const now = Date.now();
       const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(sevenDaysAgo - 60000); // Allow 1 minute tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(sevenDaysAgo + 60000);
+      expectStartAlignedToBucket(callBody.start_time_ms, sevenDaysAgo, DAY_MS);
     });
 
     it('should not set time range if demo experiment lacks time tags', async () => {
@@ -526,8 +535,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       const now = Date.now();
       const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(sevenDaysAgo - 60000);
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(sevenDaysAgo + 60000);
+      expectStartAlignedToBucket(callBody.start_time_ms, sevenDaysAgo, DAY_MS);
     });
 
     it('should handle loading state while fetching experiment data', async () => {
