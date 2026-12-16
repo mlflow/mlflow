@@ -162,12 +162,19 @@ def test_list_artifacts_with_run_id(run_with_artifact, extra_args, expected):
     [
         ("-u", "", ["test"]),
         ("--artifact-uri", "test", ["test/file.txt"]),
+        ("-u", "test/", ["file.txt"]),
     ],
 )
 def test_list_artifacts_with_artifact_uri(run_with_artifact, option, path, expected):
     run, _, _ = run_with_artifact
     uri = f"runs:/{run.info.run_id}/{path}"
     assert _run_list_artifacts_command([option, uri]) == expected
+
+
+def test_list_artifacts_with_storage_artifact_uri(run_with_artifact):
+    run, _, _ = run_with_artifact
+    uri = f"{run.info.artifact_uri}/test"
+    assert _run_list_artifacts_command(["-u", uri]) == ["test/file.txt"]
 
 
 @pytest.mark.parametrize(

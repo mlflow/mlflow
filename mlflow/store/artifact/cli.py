@@ -74,10 +74,15 @@ def log_artifacts(local_dir, run_id, artifact_path):
     "-a",
     help="Path relative to the run's root artifact directory. Use with --run-id.",
 )
-@click.option("--artifact-uri", "-u", help="URI of the artifact directory to list.")
+@click.option(
+    "--artifact-uri",
+    "-u",
+    help="URI of the artifact directory to list. Returned paths include the URI's last path "
+    "segment unless the URI ends with '/'.",
+)
 def list_artifacts(run_id, artifact_path, artifact_uri):
     """
-    List the contents of an artifact directory as JSON.
+    List the artifacts directly under an artifact directory as JSON.
 
     Specify either --run-id or --artifact-uri.
     """
