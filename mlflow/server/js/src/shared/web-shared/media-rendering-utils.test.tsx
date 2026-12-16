@@ -7,12 +7,16 @@ import { IntlProvider } from '@databricks/i18n';
 import { DownloadLink, exceedsRenderSizeLimit, getAttachmentBlobType, getMaxRenderSize } from './media-rendering-utils';
 
 describe('getAttachmentBlobType', () => {
-  it.each(['image/png', 'audio/wav', 'video/mp4', 'application/pdf'])(
-    'keeps %s, which the UI can render inline',
-    (contentType) => {
-      expect(getAttachmentBlobType(contentType)).toBe(contentType);
-    },
-  );
+  it.each([
+    ['image/png', 'image/png'],
+    ['audio/wav', 'audio/wav'],
+    ['video/mp4', 'video/mp4'],
+    ['application/pdf', 'application/pdf'],
+    ['image/PNG', 'image/png'],
+    [' image/png; charset=utf-8', 'image/png'],
+  ])('uses the media type of %j', (contentType, expected) => {
+    expect(getAttachmentBlobType(contentType)).toBe(expected);
+  });
 
   it.each([
     'text/html',
@@ -24,15 +28,26 @@ describe('getAttachmentBlobType', () => {
     'image/svg+xml; charset=utf-8',
     'image/png\0',
     'image/png\u00e9',
+    'image/png,text/html',
+    'video/mp4, text/html',
+    'audio/wav,text/html',
+    'application/pdf,text/html',
+    'image/',
+    'image/x y',
   ])('uses application/octet-stream for %j', (contentType) => {
     expect(getAttachmentBlobType(contentType)).toBe('application/octet-stream');
   });
 });
 
 describe('getMaxRenderSize', () => {
-  it('does not render SVG inline', () => {
-    expect(getMaxRenderSize('image/svg+xml')).toBe(0);
-    expect(exceedsRenderSizeLimit('image/svg+xml', 1024)).toBe(true);
+  it.each(['image/svg+xml', 'image/png,text/html', 'text/html'])('does not render %j inline', (contentType) => {
+    expect(getMaxRenderSize(contentType)).toBe(0);
+    expect(exceedsRenderSizeLimit(contentType, 1024)).toBe(true);
+  });
+
+  it('renders well-formed media types inline', () => {
+    expect(getMaxRenderSize('image/png')).toBe(10 * 1024 * 1024);
+    expect(getMaxRenderSize('application/pdf')).toBe(20 * 1024 * 1024);
   });
 });
 
