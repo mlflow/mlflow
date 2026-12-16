@@ -8,6 +8,7 @@ import urllib.parse
 import urllib.request
 
 import docker
+from docker.utils.build import exclude_paths
 
 from mlflow import tracking
 from mlflow.environment_variables import MLFLOW_TRACKING_URI
@@ -121,6 +122,46 @@ def _get_docker_image_uri(repository_uri, work_dir):
     return repository_uri + version_string
 
 
+def _read_dockerignore_patterns(work_dir):
+    """
+    Returns the patterns in `work_dir`'s .dockerignore, parsed like ``docker build`` does, or
+    None if the file doesn't exist.
+    """
+    dockerignore = os.path.join(work_dir, ".dockerignore")
+    if not os.path.exists(dockerignore):
+        return None
+    with open(dockerignore) as f:
+        lines = (line.strip() for line in f.read().splitlines())
+        return [line for line in lines if line and not line.startswith("#")]
+
+
+def _copy_project_dir(work_dir, dst_path):
+    """
+    Copies `work_dir` to `dst_path`, skipping the paths excluded by its .dockerignore.
+    """
+    patterns = _read_dockerignore_patterns(work_dir)
+    if patterns is None:
+        shutil.copytree(src=work_dir, dst=dst_path)
+        return
+
+    os.makedirs(dst_path)
+    # `exclude_paths` is the matcher docker-py uses for `docker build`. It also yields files
+    # re-included by `!` patterns inside excluded directories, so parents are created as needed.
+    for rel_path in sorted(
+        exclude_paths(work_dir, patterns, dockerfile=_GENERATED_DOCKERFILE_NAME)
+    ):
+        src = os.path.join(work_dir, rel_path)
+        dst = os.path.join(dst_path, rel_path)
+        if os.path.isdir(src):
+            if os.path.islink(src):
+                shutil.copytree(src=src, dst=dst)
+            else:
+                os.makedirs(dst, exist_ok=True)
+        else:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+
+
 def _create_docker_build_ctx(work_dir, dockerfile_contents):
     """
     Creates build context tarfile containing Dockerfile and project code, returning path to tarfile
@@ -128,7 +169,7 @@ def _create_docker_build_ctx(work_dir, dockerfile_contents):
     directory = tempfile.mkdtemp()
     try:
         dst_path = os.path.join(directory, "mlflow-project-contents")
-        shutil.copytree(src=work_dir, dst=dst_path)
+        _copy_project_dir(work_dir, dst_path)
         with open(os.path.join(dst_path, _GENERATED_DOCKERFILE_NAME), "w") as handle:
             handle.write(dockerfile_contents)
         _, result_path = tempfile.mkstemp()

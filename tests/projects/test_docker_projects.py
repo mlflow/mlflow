@@ -1,4 +1,6 @@
 import os
+import tarfile
+from pathlib import Path
 from unittest import mock
 
 import docker
@@ -12,7 +14,12 @@ from mlflow.exceptions import MlflowException
 from mlflow.legacy_databricks_cli.configure.provider import DatabricksConfig
 from mlflow.projects import ExecutionException, _project_spec
 from mlflow.projects.backend.local import _get_docker_command
-from mlflow.projects.docker import _get_docker_image_uri
+from mlflow.projects.docker import (
+    _GENERATED_DOCKERFILE_NAME,
+    _PROJECT_TAR_ARCHIVE_NAME,
+    _create_docker_build_ctx,
+    _get_docker_image_uri,
+)
 from mlflow.store.tracking import file_store
 from mlflow.utils.file_utils import path_to_local_sqlite_uri
 from mlflow.utils.mlflow_tags import (
@@ -339,3 +346,62 @@ entry_points:
     submitted_run = mlflow.projects.run(str(tmp_path))
     run = mlflow.get_run(submitted_run.run_id)
     assert run.data.tags[MLFLOW_DOCKER_IMAGE_URI] == "python:3.9"
+
+
+def _list_build_ctx_files(work_dir: Path) -> set[str]:
+    build_ctx_path = _create_docker_build_ctx(str(work_dir), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            return {
+                Path(m.name).relative_to(_PROJECT_TAR_ARCHIVE_NAME).as_posix()
+                for m in tar.getmembers()
+                if m.isfile()
+            }
+    finally:
+        os.remove(build_ctx_path)
+
+
+def _create_files(root: Path, rel_paths: list[str]) -> None:
+    for rel_path in rel_paths:
+        path = root / rel_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+
+def test_docker_build_ctx_respects_dockerignore(tmp_path):
+    _create_files(
+        tmp_path,
+        [
+            "MLproject",
+            "train.py",
+            "secrets.env",
+            "model.pkl",
+            "keep.pkl",
+            "data/train.csv",
+            "data/keep.csv",
+            "build/out.o",
+            "src/util.py",
+            "src/cache/blob",
+            ".git/config",
+        ],
+    )
+    tmp_path.joinpath(".dockerignore").write_text(
+        "# comment\nsecrets.env\n*.pkl\n!keep.pkl\ndata\n!data/keep.csv\nbuild/\n**/cache\n.git\n"
+    )
+
+    assert _list_build_ctx_files(tmp_path) == {
+        ".dockerignore",
+        _GENERATED_DOCKERFILE_NAME,
+        "MLproject",
+        "train.py",
+        "keep.pkl",
+        "data/keep.csv",
+        "src/util.py",
+    }
+
+
+def test_docker_build_ctx_without_dockerignore_copies_everything(tmp_path):
+    files = ["MLproject", "train.py", "data/train.csv", ".git/config"]
+    _create_files(tmp_path, files)
+
+    assert _list_build_ctx_files(tmp_path) == {*files, _GENERATED_DOCKERFILE_NAME}
