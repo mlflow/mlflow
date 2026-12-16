@@ -1,0 +1,201 @@
+---
+sidebar_position: 5
+sidebar_label: Databricks Workspace Failover
+title: Fail Over Between Databricks Workspaces
+description: Query the same serving endpoint in several Databricks workspaces and move to another workspace when one fails or is slow.
+---
+
+import { APILink } from "@site/src/components/APILink";
+
+# Fail Over Between Databricks Workspaces
+
+:::note
+This feature is experimental and may change in a future release.
+:::
+
+A <APILink fn="mlflow.deployments.WorkspaceFailoverGroup" /> is a list of Databricks workspaces that serve the same
+endpoints and can stand in for each other, for example one workspace in each of two regions.
+You query the group the same way you query one workspace. The group asks the first workspace,
+and moves to the next one when a workspace fails or is slow.
+
+The group runs in your process. It creates nothing in a workspace.
+
+## Requirements
+
+- **The same endpoints in every workspace.** An endpoint has the same name in every workspace of the group,
+  and returns the same answer for the same request. Any workspace may answer a call.
+- **Capacity.** Each workspace can take all the calls. After a failover one workspace gets all of them.
+- **Credentials.** One identity with permission to query the endpoints in every workspace.
+  The Databricks SDK reads the credentials from the environment, for example `DATABRICKS_CLIENT_ID` and `DATABRICKS_CLIENT_SECRET`
+  for a service principal. Route-optimized endpoints need OAuth; a personal access token does not work.
+
+## Quickstart
+
+```python
+from mlflow.deployments import (
+    WorkspaceFailoverGroup,
+    WorkspaceCircuitBreaker,
+    TryNextAfter,
+)
+
+group = WorkspaceFailoverGroup(
+    workspaces=[
+        "https://east.cloud.databricks.com",  # first choice
+        "https://west.cloud.databricks.com",
+    ],
+    strategies=[
+        WorkspaceCircuitBreaker(
+            failures=5, seconds=10
+        ),  # 5 failed calls in 10 s: use the next workspace first
+        TryNextAfter(seconds=0.5),  # ask the next workspace when one is slow
+    ],
+)
+
+response = group.predict(
+    endpoint="my-endpoint",
+    inputs={"dataframe_records": [{"id": 1}]},
+)
+```
+
+`predict` takes the same `endpoint` and `inputs` arguments as
+<APILink fn="mlflow.deployments.DatabricksDeploymentClient.predict">`DatabricksDeploymentClient.predict`</APILink>.
+Create one group and reuse it. What the group has learned lives in the object.
+
+`timeout` is the total time in seconds that one `predict` call may take, all workspaces included.
+It defaults to the `MLFLOW_DEPLOYMENT_PREDICT_TIMEOUT` environment variable (120 seconds). Pass a lower value
+if your application can't wait that long, for example `timeout=1.0`.
+
+## How a call runs
+
+1. Every call starts with a plan: one step per workspace, in the order you gave.
+2. The plan goes through the strategies, left to right. Each strategy may move, drop, or delay a step.
+3. The group runs the plan and returns the first successful answer.
+4. The group tells every strategy how each attempt went.
+
+Without strategies the group asks the first workspace, and asks the next one only when the first fails.
+
+| A workspace answers with                                                      | What the group does                                             |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| A successful response                                                         | Returns it                                                      |
+| A connection error, a timeout, `429`, or a `5xx`                              | Asks the next workspace                                         |
+| Another `4xx`, for example a bad request or an endpoint that does not exist   | Raises the error. The request is the problem, not the workspace |
+| Nothing before `timeout` is over, or a failure from every workspace           | Raises <APILink fn="mlflow.deployments.FailoverError" />        |
+
+## Strategies
+
+### Ask the next workspace when one is slow
+
+<APILink fn="mlflow.deployments.TryNextAfter" /> overlaps the calls. When a workspace has not answered after `seconds`,
+the next workspace is asked too, and the first answer wins.
+
+```python
+TryNextAfter(seconds=0.5, max_share=0.1)
+```
+
+- Set `seconds` above the normal latency of your endpoint, so that only slow calls ask the next workspace.
+- At most `max_share` of the calls of the last 10 seconds may ask the next workspace early. This keeps a
+  slowdown in one workspace from overloading the others. The other calls wait for the first workspace.
+- One early call per second is always allowed, so a process with few calls still gets its second try.
+- The slower call is not cancelled. It runs to the end in its workspace, so only use this for endpoints
+  where sending a request twice is safe.
+
+### Remember which workspace is failing
+
+<APILink fn="mlflow.deployments.WorkspaceCircuitBreaker" /> counts the failed attempts for each workspace.
+When `failures` attempts fail in a row, all within `seconds`, the workspace trips and goes to the back of the line.
+
+```python
+WorkspaceCircuitBreaker(
+    failures=5,  # trip after 5 failed attempts in a row
+    seconds=10,  # all within 10 seconds
+    reset_after_seconds=300,  # try the workspace again after 5 minutes
+)
+```
+
+- An attempt counts as failed when the workspace returned a `5xx` or could not be reached, or when it is slow:
+  it has not answered after the `seconds` of `TryNextAfter`. A `429` and other `4xx` responses do not count.
+- An answer in time starts the count again. A workspace with a few failed or slow calls among many good ones
+  does not trip. Those calls still move to the next workspace one by one.
+- A tripped workspace is still asked when every other workspace fails. One answer does not bring it back.
+- A tripped workspace comes back after `reset_after_seconds`, or when you call `group.reset()`.
+  With `reset_after_seconds=None` it does not come back by time.
+- When every workspace is tripped, the first one that answers a call comes back.
+- A process with few calls may not reach `failures` within `seconds`. Its calls still move to the next workspace one by one.
+- When every workspace is tripped, they are asked like healthy ones, in the order of their last answer.
+
+Put the breaker before `TryNextAfter` in the list.
+
+### Let an operator steer the group
+
+<APILink fn="mlflow.deployments.ExternalControl" /> reads a <APILink fn="mlflow.deployments.Control" /> from a function that you write.
+The function can read a configuration store, a file, or a feature flag. The group calls it when it is created,
+and then every `refresh_seconds` in the background, never during a call.
+
+```python
+from mlflow.deployments import Control, ExternalControl
+
+
+def read_control() -> Control:
+    row = my_config_store.get("serving_failover")
+    return Control(disabled=frozenset(row.disabled), fail_back_id=row.fail_back_id)
+
+
+group = WorkspaceFailoverGroup(
+    workspaces=[...],
+    strategies=[
+        ExternalControl(read=read_control, refresh_seconds=10),
+        WorkspaceCircuitBreaker(reset_after_seconds=None),
+        TryNextAfter(seconds=0.5),
+    ],
+)
+```
+
+| The operator                                         | What every process does at its next refresh                                 |
+| ---------------------------------------------------- | --------------------------------------------------------------------------- |
+| Adds a workspace URL to `disabled`                   | Stops calling that workspace                                                |
+| Removes it from `disabled`                           | Calls it again                                                              |
+| Changes `fail_back_id` to any new value              | Forgets the failures it remembers, so the first workspace is first again   |
+
+- A disabled workspace is never called. If every workspace is disabled, `predict` raises.
+- The first read must succeed within `read_timeout_seconds`, or creating the group fails.
+  When a later read fails, the last control stays in force.
+- With `WorkspaceCircuitBreaker(reset_after_seconds=None)`, as in the example, failover is automatic and going back is manual:
+  a workspace that tripped stays at the back until the operator changes `fail_back_id`.
+
+## See what the group does
+
+- The group logs a warning each time the workspace that is first in line changes.
+- Pass `on_change` to get the same information as a <APILink fn="mlflow.deployments.Change" />, for example to raise an alert.
+- `group.active_workspace` returns the workspace that is first in line now.
+
+```python
+def alert(change):
+    print(f"{change.previous} -> {change.current}, caused by {change.strategy}")
+
+
+group = WorkspaceFailoverGroup(workspaces=[...], on_change=alert)
+```
+
+Each process decides for itself, from its own calls. Processes move to another workspace one by one, not all at the same moment.
+
+## Write your own strategy
+
+A strategy is a subclass of <APILink fn="mlflow.deployments.FailoverStrategy" />. Override `plan` to change the steps of a call,
+and `record` to learn from each <APILink fn="mlflow.deployments.Attempt" />. Both run inside the call, so keep them fast.
+
+```python
+from mlflow.deployments import FailoverStrategy
+
+
+class CountAttempts(FailoverStrategy):
+    def __init__(self):
+        self.counts = {}
+
+    def record(self, attempt):
+        key = (attempt.workspace, attempt.result)
+        self.counts[key] = self.counts.get(key, 0) + 1
+```
+
+## Close the group
+
+Call `group.close()` when you no longer need the group. It stops the background threads.
