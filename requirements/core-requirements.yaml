@@ -89,6 +89,7 @@ aiohttp:
 # Evaluates `RLIKE` filters on SQLite with a time limit, which the standard library `re` lacks.
 regex:
   pip_release: regex
-  # 2021.7.1 is the first release that exports `regex.Pattern`, which `mlflow/store/db/utils.py` uses.
-  minimum: "2021.7.1"
+  # 2022.6.2 is the first release whose `regex.compile` takes `cache_pattern`, which
+  # `mlflow/store/db/utils.py` uses.
+  minimum: "2022.6.2"
   max_major_version: 2026

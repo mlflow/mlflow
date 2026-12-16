@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import regex
 from alembic import command
 from sqlalchemy import select, text
 from sqlalchemy.orm import sessionmaker
@@ -393,6 +394,159 @@ def test_sqlite_regexp_budget_stops_once_spent():
     with pytest.raises(TimeoutError, match="regex timed out"):
         budget.search("a", "a")
     assert budget.exhausted
+
+
+@pytest.mark.parametrize(
+    ("pattern", "message"),
+    [
+        ("a{1000000}", "too long"),
+        ("(?R)", "call a group"),
+        # Groups nested this deeply make `regex` raise RecursionError instead of its own error.
+        ("(" * 2000 + "a" + ")" * 2000, "could not compile the RLIKE pattern: RecursionError"),
+    ],
+)
+def test_sqlite_regexp_fails_statement_with_unsupported_pattern(pattern: str, message: str):
+    managed_session = _sqlite_session_maker_with_values(["aab"])
+
+    with (
+        pytest.raises(MlflowException, match=message) as exc_info,
+        managed_session() as session,
+    ):
+        session.execute(_COUNT_REGEXP_MATCHES, {"pattern": pattern})
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+    # The next statement on the same connection is unaffected.
+    with managed_session() as session:
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "^a+b$"}).scalar() == 1
+
+
+def test_sqlite_regexp_budget_does_not_compile_unsupported_pattern():
+    budget = utils._SqliteRegexpBudget(limit_seconds=None)
+
+    with (
+        mock.patch("mlflow.store.db.utils.regex.compile") as mock_compile,
+        pytest.raises(ValueError, match="too long"),
+    ):
+        budget.search("a{1000000}", "a")
+    mock_compile.assert_not_called()
+    assert "too long" in budget.unsupported_pattern_reason
+
+
+def test_sqlite_regexp_budget_reports_unexpected_compile_error():
+    budget = utils._SqliteRegexpBudget(limit_seconds=None)
+
+    # Some releases of `regex` raise this for a nested set that matches every character.
+    with (
+        mock.patch(
+            "mlflow.store.db.utils.regex.compile",
+            side_effect=AttributeError("'AnyAll' object has no attribute 'rebuild'"),
+        ) as mock_compile,
+        pytest.raises(AttributeError, match="AnyAll"),
+    ):
+        budget.search("(?V1i)[^[:alpha:][^[:alpha:]]]", "a")
+    mock_compile.assert_called_once()
+    assert budget.unsupported_pattern_reason.startswith(
+        "A SQLite backend store could not compile the RLIKE pattern: AttributeError("
+    )
+
+
+def test_sqlite_regexp_budget_keeps_patterns_out_of_the_cache_of_regex():
+    budget = utils._SqliteRegexpBudget(limit_seconds=None)
+
+    with mock.patch("mlflow.store.db.utils.regex.compile", wraps=regex.compile) as mock_compile:
+        assert budget.search("^a+b$", "aab")
+        assert budget.search("^a+b$", "aab")
+    mock_compile.assert_called_once_with("^a+b$", cache_pattern=False)
+
+
+_UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+# The members of a character set that takes 90 characters to write.
+_SET_MEMBERS = "a-z" * 30
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "^ab+c$",
+        "a" * 5000,
+        _UUID_PATTERN,
+        f"{_UUID_PATTERN}.*{_UUID_PATTERN}.*{_UUID_PATTERN}",
+        r"^(?:\d{1,3}\.){3}\d{1,3}$",
+        r"^(?!(?:.*/)?src/app\.py$).*",
+        r"issue #\d{3}",
+        "a{0000000003}",
+        # Only the minimum count of a repetition is written out.
+        "a{0,1000000}",
+        '[^"]{1,1000000}',
+        # Braces that are not a counted repetition.
+        r"a\{1000000\}",
+        '{"count": 1000000}',
+        "{{#if user}}",
+        "(?:abc){e<=1000000}",
+        # Groups that are not calls.
+        r"\(?Reason",
+        "(?P<n>a)(?P=n)",
+        "(?-i:a)b",
+    ],
+)
+def test_get_unsupported_sqlite_regexp_reason_accepts(pattern: str):
+    assert utils._get_unsupported_sqlite_regexp_reason(pattern) is None
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "a" * 5001,
+        "a{1000000}",
+        "a{1000000,}",
+        "a{0000000000000000000001000000}",
+        # More digits than `int` converts by default.
+        "a{" + "9" * 4500 + "}",
+        "[ab]{1000000}",
+        "(?:ab|cd){1000000}",
+        "(?:a{1000}){1000}",
+        "(?=a{1000000})b",
+        # The first backslash escapes the second, not the brace.
+        r"a\\{1000000}",
+        # Verbose mode ignores whitespace and comments inside a quantifier.
+        "(?x)a{1 000 000}",
+        "(?x)a{1#}\n000000}",
+        # Outside verbose mode the first brace is a literal, so the second one repeats the `#`
+        # in one pattern and the group in the other.
+        "{1#{1000000}\n}",
+        "(?:x{1#)(?:" + "ab" * 300 + "){50}\n}",
+        # Whitespace, a comment or a flag between a group and its quantifier.
+        "(?x)(?:" + "ab" * 300 + ") {50}",
+        "(?x)(?:" + "ab" * 300 + ") # (((\n{50}",
+        "(?:" + "ab" * 300 + ")(?#x){50}",
+        "(?:" + "ab" * 300 + ")(?i){50}",
+        # A set is written out as often as it is repeated. A `]` that comes first in a set, or
+        # that follows a set operator, does not close it, so `[x]` is still part of the set.
+        "[" + _SET_MEMBERS + "]{100}",
+        "[]" + _SET_MEMBERS + "[x]{100}",
+        "(?V1)[a--]" + _SET_MEMBERS + "[x]]{100}",
+    ],
+)
+def test_get_unsupported_sqlite_regexp_reason_rejects_long_pattern(pattern: str):
+    assert "too long" in utils._get_unsupported_sqlite_regexp_reason(pattern)
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(?R)",
+        "(a)(?1)",
+        "(a)(?-1)",
+        "(?+1)(a)",
+        "(?<n>a)(?&n)",
+        "(?P<n>a)(?P>n)",
+        # Verbose mode ignores whitespace and comments inside these two prefixes.
+        "(?x)(?P<n>a)(?P >n)",
+        "(?x)(a)(?-#c\n1)",
+    ],
+)
+def test_get_unsupported_sqlite_regexp_reason_rejects_group_call(pattern: str):
+    assert "call a group" in utils._get_unsupported_sqlite_regexp_reason(pattern)
 
 
 @pytest.mark.parametrize(
