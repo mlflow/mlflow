@@ -79,6 +79,10 @@ def host_addressed_uri_targets(uri: str) -> frozenset[Target] | None:
     if scheme not in HOST_ADDRESSED_ARTIFACT_SCHEMES:
         return None
     parsed = urllib.parse.urlparse(uri)
+    if not parsed.netloc and parsed.path.startswith("//"):
+        # Some Python builds' `urlunparse` turn a "//"-leading path back into an authority, so a
+        # URI derived from this one (e.g. a run's artifact URI) can name a host this one doesn't.
+        return frozenset({(_MALFORMED, parsed.path, None)})
     if scheme == "mlflow-artifacts" and not parsed.netloc:
         # `mlflow-artifacts:/path` resolves against the tracking server itself.
         return None
