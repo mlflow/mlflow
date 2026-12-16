@@ -25,6 +25,7 @@ describe('fetchAndDownload', () => {
     ['image/svg+xml', 'application/octet-stream'],
     ['text/html', 'application/octet-stream'],
     ['video/mp4', 'application/octet-stream'],
+    ['image/png\0', 'application/octet-stream'],
     ['image/png', 'image/png'],
   ])('downloads a %s attachment as a %s blob', async (contentType, expectedType) => {
     jest

@@ -42,9 +42,12 @@ export function exceedsRenderSizeLimit(contentType: string, contentLength: numbe
  * when the content is rendered inline by a media element. Anything else is only offered as a
  * download, so it is typed as opaque bytes to keep the browser from rendering the same-origin
  * blob URL as a document. Videos are excluded because the attachment renderers don't preview them.
+ * Types with characters outside printable ASCII are also rejected, because the Blob constructor
+ * replaces such a type with an empty string, which would let the browser sniff the content.
  */
 export function getAttachmentBlobType(contentType: string, contentLength: number): string {
   if (
+    /[^\x20-\x7e]/.test(contentType) ||
     contentType.startsWith('video/') ||
     getMaxRenderSize(contentType) === 0 ||
     exceedsRenderSizeLimit(contentType, contentLength)
