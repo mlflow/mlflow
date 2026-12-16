@@ -33,7 +33,11 @@ from mlflow.assistant.providers.base import (
     assistant_sandbox_enabled,
     load_config_or_default,
 )
-from mlflow.assistant.providers.tool_executor import restrict_permissions_for_remote
+from mlflow.assistant.providers.tool_executor import (
+    apply_tool_workspace,
+    restrict_permissions_for_remote,
+    tool_workspace_env,
+)
 from mlflow.assistant.types import (
     ContentBlock,
     Event,
@@ -590,7 +594,9 @@ class ClaudeCodeProvider(AssistantProvider):
                 cmd,
                 input_bytes=user_message.encode("utf-8"),
                 cwd=cwd,
-                env=assistant_subprocess_env(MLFLOW_TRACKING_URI=tracking_uri),
+                env=apply_tool_workspace(
+                    assistant_subprocess_env(MLFLOW_TRACKING_URI=tracking_uri)
+                ),
             )
 
             # Save PID for cancellation support
@@ -749,7 +755,7 @@ class ClaudeCodeProvider(AssistantProvider):
         cmd.extend(["--append-system-prompt-file", sandbox_input_path("system_prompt.txt")])
 
         input_files = {"system_prompt.txt": _build_system_prompt(tracking_uri)}
-        env = {"MLFLOW_TRACKING_URI": to_container_host_uri(tracking_uri)}
+        env = {"MLFLOW_TRACKING_URI": to_container_host_uri(tracking_uri), **tool_workspace_env()}
         # Mirror the Bash sandbox: forward the registry URI too so `mlflow` registry commands in
         # the container reach the same registry, credential-stripped and loopback-rewritten.
         registry_uri = os.environ.get("MLFLOW_REGISTRY_URI")

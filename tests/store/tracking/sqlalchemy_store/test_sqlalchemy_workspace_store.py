@@ -54,6 +54,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer as scorer_decorator
 from mlflow.store.db.trace_rollups import run_sql_trace_rollups
+from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking.dbmodels.models import (
     SqlAssessmentDailyRollup,
     SqlEntityAssociation,
@@ -560,6 +561,52 @@ def test_search_evaluation_datasets_name_in_is_workspace_scoped(workspace_tracki
             )
             assert [dataset.dataset_id for dataset in results] == [datasets[workspace].dataset_id]
             assert results.token is None
+
+
+def test_search_evaluation_datasets_allowed_experiment_ids_is_workspace_scoped(
+    workspace_tracking_store,
+):
+    with WorkspaceContext("team-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-b")
+        workspace_tracking_store.create_dataset(name="other", experiment_ids=[exp_b])
+
+    with WorkspaceContext("team-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-a")
+        private_a = workspace_tracking_store.create_experiment("private-a")
+        workspace_tracking_store.create_dataset(name="shared", experiment_ids=[exp_a])
+        workspace_tracking_store.create_dataset(name="linked", experiment_ids=[exp_a, private_a])
+        # The store does not check that an experiment belongs to the active workspace.
+        foreign = workspace_tracking_store.create_dataset(
+            name="foreign-link", experiment_ids=[exp_a, exp_b]
+        )
+        assert workspace_tracking_store.get_dataset_experiment_ids(foreign.dataset_id) == [exp_a]
+
+        # Like get_dataset_experiment_ids, neither call sees the link to another workspace's
+        # experiment, so it is not reported and does not have to be allowed.
+        assert set(workspace_tracking_store.search_dataset_experiment_ids([exp_a])) == {
+            exp_a,
+            private_a,
+        }
+        search_args = {
+            "experiment_ids": [exp_a],
+            "max_results": 1,
+            "order_by": ["name ASC"],
+            "allowed_experiment_ids": [exp_a],
+        }
+        page1 = workspace_tracking_store.search_datasets(**search_args)
+        assert [dataset.name for dataset in page1] == ["foreign-link"]
+        page2 = workspace_tracking_store.search_datasets(**search_args, page_token=page1.token)
+        assert [dataset.name for dataset in page2] == ["shared"]
+        assert page2.token is None
+
+    with WorkspaceContext("team-b"):
+        assert workspace_tracking_store.search_dataset_experiment_ids([exp_b]) == [exp_b]
+        results = workspace_tracking_store.search_datasets(
+            experiment_ids=[exp_b], allowed_experiment_ids=[exp_b]
+        )
+        assert [dataset.name for dataset in results] == ["other"]
+        # Experiments of another workspace are not a search scope here.
+        assert workspace_tracking_store.search_dataset_experiment_ids([exp_a]) == []
 
 
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
@@ -1269,7 +1316,7 @@ def test_batch_get_traces_is_workspace_scoped_with_chunking(workspace_tracking_s
             exp_b, [create_test_span(trace_id=trace_id_b, span_id=206, trace_num=920006)]
         )
 
-        monkeypatch.setattr(SqlAlchemyStore, "_TRACE_BATCH_QUERY_ID_CHUNK_SIZE", 1)
+        monkeypatch.setattr(SqlAlchemyTraceStore, "_TRACE_BATCH_QUERY_ID_CHUNK_SIZE", 1)
         traces = workspace_tracking_store.batch_get_traces(
             [trace_id_a, trace_id_b], experiment_ids=[exp_a, exp_b]
         )
@@ -1316,9 +1363,9 @@ def test_log_spans_locks_and_recomputes_token_usage_in_workspace(workspace_track
         # The second batch hits the pre-existing trace path: it must lock the trace row and
         # recompute the trace-level usage from stored plus batch spans under the workspace store.
         with mock.patch.object(
-            workspace_tracking_store,
+            workspace_tracking_store.trace_store,
             "_trace_row_lock_query",
-            wraps=workspace_tracking_store._trace_row_lock_query,
+            wraps=workspace_tracking_store.trace_store._trace_row_lock_query,
         ) as mock_lock:
             workspace_tracking_store.log_spans(exp_id, [_span(2, 200)])
             mock_lock.assert_called_once()
@@ -1368,7 +1415,7 @@ def test_start_trace_conflict_update_is_workspace_scoped(
             trace_metadata={"source": "test"},
         )
 
-        original_trace_query = workspace_tracking_store._trace_query
+        original_trace_query = workspace_tracking_store.trace_store._trace_query
         conflict_workspace = None
 
         def trace_query_side_effect(session, for_update_or_delete=False, workspace=None):
@@ -1390,7 +1437,7 @@ def test_start_trace_conflict_update_is_workspace_scoped(
             )
 
         with mock.patch.object(
-            workspace_tracking_store,
+            workspace_tracking_store.trace_store,
             "_trace_query",
             side_effect=trace_query_side_effect,
         ):
@@ -1818,6 +1865,52 @@ def test_search_traces_with_assessment_numeric_filters_is_workspace_scoped(
             workspace_tracking_store.search_traces(
                 locations=[exp_b], filter_string='feedback.score > "high"'
             )
+
+
+def test_search_traces_with_assessment_numeric_equality_filters_is_workspace_scoped(
+    workspace_tracking_store,
+):
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+
+    with WorkspaceContext("team-assessment-equality-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-assessment-equality-a")
+        _create_trace(workspace_tracking_store, "trace-a", exp_a)
+        workspace_tracking_store.create_assessment(
+            Feedback(trace_id="trace-a", name="rating", value=4.0, source=source)
+        )
+
+    with WorkspaceContext("team-assessment-equality-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-assessment-equality-b")
+        for trace_id, rating, count in [
+            ("trace-b1", 4, 42),
+            ("trace-b2", 4.0, 42.0),
+            ("trace-b3", "4", "42"),
+            ("trace-b4", 4.5, 42.5),
+        ]:
+            _create_trace(workspace_tracking_store, trace_id, exp_b)
+            workspace_tracking_store.create_assessment(
+                Feedback(trace_id=trace_id, name="rating", value=rating, source=source)
+            )
+            workspace_tracking_store.create_assessment(
+                Expectation(trace_id=trace_id, name="count", value=count, source=source)
+            )
+
+        def search(filter_string):
+            traces, _ = workspace_tracking_store.search_traces(
+                locations=[exp_b], filter_string=filter_string
+            )
+            return {trace.trace_id for trace in traces}
+
+        assert search("feedback.rating = '4'") == {"trace-b1", "trace-b2", "trace-b3"}
+        assert search("feedback.rating = '4.0'") == {"trace-b1", "trace-b2"}
+        assert search("feedback.rating != '4'") == {"trace-b4"}
+        assert search("expectation.count = '42'") == {"trace-b1", "trace-b2", "trace-b3"}
+        assert search("expectation.count != '42.0'") == {"trace-b3", "trace-b4"}
+
+        traces, _ = workspace_tracking_store.search_traces(
+            locations=[exp_a], filter_string="feedback.rating = '4'"
+        )
+        assert traces == []
 
 
 def test_search_traces_with_assessment_pattern_filters_is_workspace_scoped(
@@ -2430,6 +2523,53 @@ def test_endpoints_are_workspace_scoped(gateway_workspace_store):
         endpoints = gateway_workspace_store.list_gateway_endpoints()
         assert len(endpoints) == 1
         assert endpoints[0].endpoint_id == endpoint_a.endpoint_id
+
+
+def test_endpoint_exclude_content_is_workspace_scoped(gateway_workspace_store):
+    with WorkspaceContext("team-excl-a"):
+        secret_a = gateway_workspace_store.create_gateway_secret(
+            secret_name="excl-secret-a", secret_value={"api_key": "val-a"}
+        )
+        def_a = gateway_workspace_store.create_gateway_model_definition(
+            name="excl-def-a",
+            secret_id=secret_a.secret_id,
+            provider="openai",
+            model_name="gpt-4",
+        )
+        endpoint_a = gateway_workspace_store.create_gateway_endpoint(
+            name="excl-endpoint",
+            model_configs=[
+                GatewayEndpointModelConfig(
+                    model_definition_id=def_a.model_definition_id,
+                    weight=1.0,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                )
+            ],
+            usage_tracking=True,
+            exclude_content=True,
+        )
+        assert endpoint_a.exclude_content is True
+
+        fetched = gateway_workspace_store.get_gateway_endpoint(endpoint_id=endpoint_a.endpoint_id)
+        assert fetched.exclude_content is True
+        assert fetched.workspace == "team-excl-a"
+
+    with WorkspaceContext("team-excl-b"):
+        # The endpoint (and its exclude_content flag) is not visible or
+        # updatable from another workspace
+        with pytest.raises(MlflowException, match="not found"):
+            gateway_workspace_store.get_gateway_endpoint(endpoint_id=endpoint_a.endpoint_id)
+
+        with pytest.raises(MlflowException, match="not found"):
+            gateway_workspace_store.update_gateway_endpoint(
+                endpoint_id=endpoint_a.endpoint_id, exclude_content=False
+            )
+
+    with WorkspaceContext("team-excl-a"):
+        updated = gateway_workspace_store.update_gateway_endpoint(
+            endpoint_id=endpoint_a.endpoint_id, exclude_content=False
+        )
+        assert updated.exclude_content is False
 
 
 def test_budget_policies_are_workspace_scoped(gateway_workspace_store):

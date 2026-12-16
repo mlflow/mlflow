@@ -280,6 +280,37 @@ def test_migrate_assessments_preserves_expectation_values_and_timestamps(
     assert migrated["a-feedback"].last_update_time_ms == 1_700_000_000_789
 
 
+@pytest.mark.parametrize("value", [4, 2**53 + 1, {"ids": [1, 2]}, 4.0, 0.75, True, "text"])
+def test_migrate_assessments_keeps_feedback_value_and_type(
+    tmp_path: Path, db_uri: str, value: object
+) -> None:
+    exp_dir = tmp_path / "1"
+    trace_dir = exp_dir / FileStore.TRACES_FOLDER_NAME / "tr-1"
+    trace_dir.mkdir(parents=True)
+    (trace_dir / FileStore.TRACE_INFO_FILE_NAME).write_text(
+        "trace_id: tr-1\ntimestamp_ms: 1\nstatus: OK\n"
+    )
+    assessments_dir = trace_dir / FileStore.ASSESSMENTS_FOLDER_NAME
+    assessments_dir.mkdir()
+    feedback = Feedback(name="quality", value=value, trace_id="tr-1")
+    feedback.assessment_id = "a-feedback"
+    write_yaml(assessments_dir, "a-feedback.yaml", feedback.to_dictionary())
+
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    store = SqlAlchemyStore(db_uri, artifact_root.as_uri())
+    experiment_id = int(store.create_experiment("fs2db-feedback"))
+    with store.ManagedSessionMaker(read_only=False) as session:
+        _migrate_traces_for_experiment(session, exp_dir, experiment_id, MigrationStats())
+        _migrate_assessments_for_experiment(session, exp_dir, experiment_id, MigrationStats())
+
+    with store.ManagedSessionMaker() as session:
+        migrated = session.get(SqlAssessments, "a-feedback").to_mlflow_entity()
+
+    # `json.dumps` tells `4` from `4.0`
+    assert json.dumps(migrated.value) == json.dumps(value)
+
+
 def test_migrate_assessments_skips_malformed_expectation_and_timestamps(
     tmp_path: Path, db_uri: str
 ) -> None:

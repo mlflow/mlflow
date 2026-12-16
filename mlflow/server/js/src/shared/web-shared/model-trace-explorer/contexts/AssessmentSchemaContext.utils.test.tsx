@@ -79,6 +79,20 @@ describe('parseAssessmentSchemas', () => {
     ]);
   });
 
+  it('should treat a serialized expectation number as a number', () => {
+    const assessments: Assessment[] = [
+      {
+        ...MOCK_EXPECTATION,
+        assessment_name: 'expected_count',
+        expectation: { serialized_value: { value: '42', serialization_format: 'JSON_FORMAT' } },
+      },
+    ];
+
+    expect(parseAssessmentSchemas(assessments)).toEqual([
+      { name: 'expected_count', assessmentType: 'expectation', dataType: 'number' },
+    ]);
+  });
+
   it('should default dataType to first non-null feedback value', () => {
     const assessments: Assessment[] = [
       { ...MOCK_ASSESSMENT, feedback: { value: null } },

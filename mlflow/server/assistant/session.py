@@ -96,6 +96,9 @@ class Session:
     pending_message: Message | None = None
     provider_session_id: str | None = None
     working_dir: Path | None = None  # Working directory for the session (e.g. project path)
+    # The workspace of the latest message (None when workspaces are off). A turn's stream request
+    # cannot carry the workspace header, so the turn's tool calls take the workspace from here.
+    workspace: str | None = None
     # tool_call_id -> "allow" | "deny": a decision awaiting the next stream so a
     # turn paused at a permission prompt can resume. Set by the resume endpoint,
     # consumed (and cleared) by the stream.
@@ -155,6 +158,7 @@ class Session:
             "pending_message": self.pending_message.model_dump() if self.pending_message else None,
             "provider_session_id": self.provider_session_id,
             "working_dir": self.working_dir.as_posix() if self.working_dir else None,
+            "workspace": self.workspace,
             "pending_tool_decisions": self.pending_tool_decisions,
             "pending_client_tool_results": self.pending_client_tool_results,
         }
@@ -180,6 +184,7 @@ class Session:
             pending_message=pending_msg,
             provider_session_id=data.get("provider_session_id"),
             working_dir=Path(data.get("working_dir")) if data.get("working_dir") else None,
+            workspace=data.get("workspace"),
             pending_tool_decisions=data.get("pending_tool_decisions") or {},
             pending_client_tool_results=data.get("pending_client_tool_results") or {},
         )

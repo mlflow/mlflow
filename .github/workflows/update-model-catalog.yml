@@ -5,10 +5,13 @@ on:
     # Off the top of the hour when GitHub delays scheduled runs most.
     # Every 30 minutes, refresh the live catalog (GitHub Release assets).
     - cron: "47 * * * *"
-    - cron: "17 1-23 * * *"
+      timezone: "Asia/Tokyo"
+    - cron: "17 0-8,10-23 * * *"
+      timezone: "Asia/Tokyo"
     # Once a day, also file a catalog PR. Must not overlap the entries above, since
     # `create-pr` keys off `github.event.schedule`.
-    - cron: "17 0 * * *"
+    - cron: "17 9 * * *"
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
   push:
     branches:
@@ -142,7 +145,7 @@ jobs:
   create-pr:
     needs: sync
     if: >-
-      (github.event.schedule == '17 0 * * *' || github.event_name == 'workflow_dispatch')
+      (github.event.schedule == '17 9 * * *' || github.event_name == 'workflow_dispatch')
       && needs.sync.outputs.changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

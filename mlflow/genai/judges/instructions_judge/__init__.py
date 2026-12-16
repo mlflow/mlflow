@@ -729,8 +729,14 @@ class InstructionsJudge(Judge):
                     ) from None
             else:
                 from mlflow.genai.judges.decisions import _invoke_openai_decisions_judge
+                from mlflow.genai.judges.gemini_decisions import _invoke_gemini_decisions_judge
 
-                feedback = _invoke_openai_decisions_judge(
+                invoke_decisions = (
+                    _invoke_gemini_decisions_judge
+                    if self._model.startswith("gemini:/")
+                    else _invoke_openai_decisions_judge
+                )
+                feedback = invoke_decisions(
                     self._model,
                     instructions=self._instructions,
                     input_text=self._build_user_message(
@@ -816,6 +822,10 @@ class InstructionsJudge(Judge):
             from mlflow.genai.judges.decisions import _decision_question
 
             _decision_question(self._instructions, self._feedback_value_type)
+        if self._model.startswith("gemini:/"):
+            from mlflow.genai.judges.gemini_decisions import _gemini_decision_question
+
+            _gemini_decision_question(self._instructions, self._feedback_value_type)
         if self._generate_rationale_first and not (
             _is_typesafe_model(self._model) or _is_gateway_model(self._model)
         ):

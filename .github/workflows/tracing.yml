@@ -14,11 +14,14 @@ on:
       - ".github/workflows/resolve.yml"
       - ".github/workflows/repair.yml"
       - ".github/workflows/nightly.yml"
+      - ".github/workflows/merge.yml"
       - "mlflow/server/js/**"
       - ".github/workflows/js.yml"
       - "libs/typescript/**"
       - ".github/workflows/typescript.yml"
       - ".claude/**"
+      - "bin/**"
+      - ".pre-commit-config.yaml"
   push:
     branches:
       - master
@@ -65,6 +68,8 @@ jobs:
       - name: Install test dependencies
         run: |
           uv pip install --system pytest pytest-asyncio pytest-timeout litellm
+
+      - uses: ./.github/actions/show-versions
 
       - name: Run core tracing tests
         # NB: OTLP exporter includes large dependencies, so we want to test it in a separate job

@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Analyze and print issue drafts without changing issues"
+        description: "Preview issue changes and job reruns without applying them"
         required: false
         type: boolean
         default: true
@@ -144,6 +144,8 @@ jobs:
       - uses: ./.github/actions/setup-node
       - parallel:
           - name: Install Claude Code
+            env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
             run: |
               .claude/scripts/install-claude.sh
               claude --version
@@ -249,7 +251,7 @@ jobs:
           OTEL_LOG_ASSISTANT_RESPONSES: "1"
           OTEL_LOG_TOOL_DETAILS: "1"
           OTEL_LOG_TOOL_CONTENT: "1"
-          OTEL_RESOURCE_ATTRIBUTES: github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OTEL_RESOURCE_ATTRIBUTES: github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           token=$(cat /proc/sys/kernel/random/uuid)
           echo "::stop-commands::$token"
@@ -304,11 +306,12 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: analyze
+    needs: [prepare, analyze]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read # to verify jobs in dry runs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -340,9 +343,11 @@ jobs:
           owner: mlflow
           repositories: mlflow
           permission-issues: write
-      - name: Print or create nightly issues
+          permission-actions: write
+      - name: Publish nightly issues and retry selected jobs
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          RUN_IDS: ${{ needs.prepare.outputs.run_ids }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
@@ -356,5 +361,5 @@ jobs:
             gh label create nightly --repo mlflow/mlflow --color 5319e7 \
               --description 'Failures detected by scheduled CI jobs.' --force
           fi
-          python .claude/skills/nightly/scripts/publish.py \
-            /tmp/nightly-analysis/analysis.json --run-url "$RUN_URL" "${args[@]}"
+          python .claude/skills/nightly/scripts/cli.py publish \
+            /tmp/nightly-analysis/analysis.json --run-url "$RUN_URL" --run-ids "$RUN_IDS" "${args[@]}"

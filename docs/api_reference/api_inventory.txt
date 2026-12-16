@@ -1023,9 +1023,11 @@ mlflow.genai.databricks.review_queues.ReviewQueueMember
 mlflow.genai.databricks.review_queues.ReviewQueueMember.from_dict
 mlflow.genai.databricks.review_queues.ReviewQueueType
 mlflow.genai.databricks.review_queues.ReviewStatus
+mlflow.genai.databricks.review_queues.add_review_queue_item_assignees
 mlflow.genai.databricks.review_queues.add_review_queue_items
 mlflow.genai.databricks.review_queues.add_review_queue_member
 mlflow.genai.databricks.review_queues.add_review_queue_members
+mlflow.genai.databricks.review_queues.assign_review_queue_items
 mlflow.genai.databricks.review_queues.create_review_question
 mlflow.genai.databricks.review_queues.create_review_queue
 mlflow.genai.databricks.review_queues.delete_review_question
@@ -1053,9 +1055,11 @@ mlflow.genai.databricks.review_queues.list_review_queue_items
 mlflow.genai.databricks.review_queues.list_review_queue_members
 mlflow.genai.databricks.review_queues.list_review_queues
 mlflow.genai.databricks.review_queues.migrate_labeling_session
+mlflow.genai.databricks.review_queues.remove_review_queue_item_assignees
 mlflow.genai.databricks.review_queues.remove_review_queue_items
 mlflow.genai.databricks.review_queues.remove_review_queue_member
 mlflow.genai.databricks.review_queues.resolve_effective_review_questions
+mlflow.genai.databricks.review_queues.set_review_queue_item_assignees
 mlflow.genai.databricks.review_queues.set_review_queue_item_status
 mlflow.genai.databricks.review_queues.set_review_queue_members
 mlflow.genai.databricks.review_queues.sync_review_queue_to_dataset
@@ -1989,6 +1993,7 @@ mlflow.server.auth.entities.WorkspacePermission.from_json
 mlflow.server.auth.entities.WorkspacePermission.to_json
 mlflow.server.get_app_client
 mlflow.set_active_model
+mlflow.set_agent
 mlflow.set_experiment
 mlflow.set_experiment_tag
 mlflow.set_experiment_tags

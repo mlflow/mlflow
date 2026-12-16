@@ -152,8 +152,6 @@ def save_model(
             mlflow.keras.save_model(model, "./model")
     """
 
-    import keras
-
     if signature is None:
         _logger.warning("You are saving a Keras model without specifying model signature.")
     else:
@@ -291,6 +289,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Log a Keras model along with metadata to MLflow.
@@ -327,6 +326,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
 
     .. code-block:: python
         :caption: Example
@@ -362,4 +362,5 @@ def log_model(
         model_type=model_type,
         step=step,
         model_id=model_id,
+        inference=inference,
     )
