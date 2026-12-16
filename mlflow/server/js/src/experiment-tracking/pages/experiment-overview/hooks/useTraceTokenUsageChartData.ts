@@ -33,11 +33,17 @@ export interface UseTraceTokenUsageChartDataResult {
 export function useTraceTokenUsageChartData({
   enabled = true,
 }: { enabled?: boolean } = {}): UseTraceTokenUsageChartDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
+  const { experimentIds, startTimeMs, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
     useOverviewChartContext();
 
   const isBatchingEnabled = Boolean(shouldEnableBatchedTokenMetricQueries());
-  const commonParams = { experimentIds, startTimeMs, endTimeMs, viewType: MetricViewType.TRACES, filters };
+  const commonParams = {
+    experimentIds,
+    startTimeMs: timeSeriesStartTimeMs,
+    endTimeMs,
+    viewType: MetricViewType.TRACES,
+    filters,
+  };
   const timeSeriesAggregations = [{ aggregation_type: AggregationType.SUM }];
 
   // Batched path: single query for input + output tokens
@@ -105,6 +111,7 @@ export function useTraceTokenUsageChartData({
     error: totalError,
   } = useTraceMetricsQuery({
     ...commonParams,
+    startTimeMs,
     metricName: TraceMetricKey.TOTAL_TOKENS,
     aggregations: [{ aggregation_type: AggregationType.SUM }, { aggregation_type: AggregationType.AVG }],
     enabled,

@@ -293,6 +293,31 @@ describe('ExperimentGenAIOverviewPage', () => {
       expect(callBody.time_interval_seconds).toBe(3600);
       expect(callBody.start_time_ms).toBe(new Date(customStartTime).getTime());
     });
+
+    it('should keep whole-range queries at the selected start when the bucket is longer than the range', async () => {
+      const user = userEvent.setup();
+      renderComponent(`${defaultUrl}?startTimeLabel=LAST_HOUR`);
+
+      await user.click(await screen.findByTestId('time-unit-select-dropdown'));
+      await user.click(await screen.findByRole('option', { name: 'Day' }));
+
+      const getCallBodies = () => mockFetchOrFail.mock.calls.map((call) => JSON.parse((call[1] as any)?.body || '{}'));
+      await waitFor(() => {
+        const bodies = getCallBodies();
+        expect(bodies.some((body) => body.time_interval_seconds === 86400)).toBe(true);
+        expect(bodies.some((body) => body.time_interval_seconds === undefined)).toBe(true);
+      });
+
+      const now = Date.now();
+      const bodies = getCallBodies();
+      for (const body of bodies.filter((b) => b.time_interval_seconds === 86400)) {
+        expectStartAlignedToBucket(body.start_time_ms, now - HOUR_MS, DAY_MS);
+      }
+      for (const body of bodies.filter((b) => b.time_interval_seconds === undefined)) {
+        expect(body.start_time_ms).toBeGreaterThanOrEqual(now - HOUR_MS - 60000);
+        expect(body.start_time_ms).toBeLessThanOrEqual(now - HOUR_MS);
+      }
+    });
   });
 
   describe('chart integration', () => {

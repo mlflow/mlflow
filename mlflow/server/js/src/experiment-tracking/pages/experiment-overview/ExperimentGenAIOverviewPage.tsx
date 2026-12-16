@@ -142,7 +142,8 @@ const ExperimentGenAIOverviewPageImpl = () => {
   // Use the effective time unit for time interval
   const timeIntervalSeconds = TIME_UNIT_SECONDS[effectiveTimeUnit];
 
-  // Custom ranges have an explicit start, so only align relative ranges to the oldest bucket
+  // Start of the oldest bucket for time-series queries. Custom ranges have an explicit start, so only
+  // relative ranges are aligned. Whole-range totals keep `startTimeMs`.
   const chartStartTimeMs =
     monitoringFilters.startTimeLabel === 'CUSTOM'
       ? startTimeMs
@@ -312,7 +313,8 @@ const ExperimentGenAIOverviewPageImpl = () => {
 
         <OverviewChartProvider
           experimentIds={[experimentId]}
-          startTimeMs={chartStartTimeMs}
+          startTimeMs={startTimeMs}
+          timeSeriesStartTimeMs={chartStartTimeMs}
           endTimeMs={endTimeMs}
           timeIntervalSeconds={timeIntervalSeconds}
           timeBuckets={timeBuckets}

@@ -41,7 +41,7 @@ export function useTraceCostOverTimeChartData(
   dimension: CostDimension = 'model',
   { enabled = true }: { enabled?: boolean } = {},
 ): UseTraceCostOverTimeChartDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
+  const { experimentIds, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
     useOverviewChartContext();
 
   const dimensionKey = dimension === 'model' ? SpanDimensionKey.MODEL_NAME : SpanDimensionKey.MODEL_PROVIDER;
@@ -49,7 +49,7 @@ export function useTraceCostOverTimeChartData(
   // Fetch total cost grouped by dimension and time
   const { data, isLoading, error } = useTraceMetricsQuery({
     experimentIds,
-    startTimeMs,
+    startTimeMs: timeSeriesStartTimeMs,
     endTimeMs,
     viewType: MetricViewType.SPANS,
     metricName: SpanMetricKey.TOTAL_COST,
