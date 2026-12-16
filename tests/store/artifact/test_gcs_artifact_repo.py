@@ -100,6 +100,10 @@ def test_list_artifacts_skips_directory_markers(mock_client):
 
     artifacts = repo.list_artifacts()
 
+    assert mock_client.bucket.return_value.list_blobs.call_args_list == [
+        mock.call(prefix="experiment_id/run_id/", delimiter="/"),
+        mock.call(prefix="experiment_id/run_id/", delimiter="/"),
+    ]
     assert [(a.path, a.is_dir, a.file_size) for a in artifacts] == [
         ("empty", False, 0),
         ("file", False, 1),
