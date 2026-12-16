@@ -8,7 +8,7 @@ from contextlib import suppress
 from typing import Any, AsyncIterable, BinaryIO, Callable
 
 from mlflow.exceptions import MlflowException
-from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST
 from mlflow.store.artifact.artifact_repo import (
     ARTIFACT_STREAM_CHUNK_SIZE,
     ArtifactRepository,
@@ -36,6 +36,13 @@ from mlflow.utils.uri import (
 _TEMP_ARTIFACT_PREFIX = ".artifact.uploading."
 _UMASK_LOCK = threading.Lock()
 _logger = logging.getLogger(__name__)
+
+
+def _validate_no_parent_segments(path: str) -> None:
+    # `validate_path_is_safe` checks the decoded form, which for a `file:` URI drops everything
+    # after `?`. The literal path is what gets opened, so it must not contain `..` either.
+    if ".." in path.replace(os.sep, "/").split("/"):
+        raise MlflowException("Invalid path", error_code=INVALID_PARAMETER_VALUE)
 
 
 def _set_default_file_mode(file_path: str) -> None:
@@ -74,6 +81,7 @@ class LocalArtifactRepository(ArtifactRepository, StreamUploadMixin):
     def get_local_path(self, artifact_path: str) -> str:
         # Validate the decoded form but keep the literal name, which may contain escapes like %20
         validate_path_is_safe(artifact_path, validate_windows_aliases=True)
+        _validate_no_parent_segments(artifact_path)
         local_artifact_path = os.path.join(self.artifact_dir, os.path.normpath(artifact_path))
         validate_path_within_directory(self.artifact_dir, local_artifact_path)
         if not os.path.exists(local_artifact_path):
@@ -290,6 +298,7 @@ class LocalArtifactRepository(ArtifactRepository, StreamUploadMixin):
 
     def _download_file(self, remote_file_path, local_path):
         validate_path_is_safe(remote_file_path, validate_windows_aliases=True)
+        _validate_no_parent_segments(remote_file_path)
         remote_file_path = os.path.join(self.artifact_dir, os.path.normpath(remote_file_path))
         validate_path_within_directory(self.artifact_dir, remote_file_path)
         if not os.path.exists(remote_file_path):

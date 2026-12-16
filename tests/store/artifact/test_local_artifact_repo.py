@@ -846,3 +846,24 @@ def test_download_artifacts_directory_with_percent_encoded_names(
     dst = tmp_path_factory.mktemp("dst")
     result = local_artifact_repo.download_artifacts("eval_set", dst_path=str(dst))
     assert (pathlib.Path(result) / "city=New%20York" / "part-0.parquet").read_text() == "ny"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "file:?/../secret.txt",
+        "sub/file:?/../../secret.txt",
+        "file:a/b?/../../secret.txt",
+    ],
+)
+def test_download_artifacts_rejects_parent_segments_in_literal_path(tmp_path, path):
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (root / "secret.txt").write_text("secret")
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    repo = LocalArtifactRepository(str(root))
+    with pytest.raises(MlflowException, match="Invalid path"):
+        repo.get_local_path(path)
+    with pytest.raises(MlflowException, match="Invalid path"):
+        repo.download_artifacts(path, dst_path=str(dst))
