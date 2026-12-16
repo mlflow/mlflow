@@ -24,7 +24,7 @@ export async function fetchAndDownload(traceId: string, attachmentId: string, co
   );
   const response = await fetchOrFail(url);
   const arrayBuffer = await response.arrayBuffer();
-  const blob = new Blob([arrayBuffer], { type: contentType });
+  const blob = new Blob([arrayBuffer], { type: getAttachmentBlobType(contentType, arrayBuffer.byteLength) });
   const blobUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = blobUrl;
