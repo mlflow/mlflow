@@ -1240,6 +1240,18 @@ def _enforce_schema(pf_input: PyFuncInput, input_schema: Schema, flavor: str | N
                         " input. There was an error casting the input data to a DataFrame:"
                         f" {e}"
                     )
+        elif (
+            isinstance(pf_input, list)
+            and pf_input
+            and len(input_schema.inputs) == 1
+            and input_schema.inputs[0].name is None
+            and isinstance(input_schema.inputs[0].type, Array)
+            and all(isinstance(row, (list, np.ndarray)) for row in pf_input)
+        ):
+            # A single unnamed Array column is inferred from a list of lists (see
+            # `mlflow.types.utils._infer_schema`), so each inner list is one row's array value
+            # rather than a row of scalar columns.
+            pf_input = pd.DataFrame({0: pf_input})
         elif isinstance(pf_input, (list, np.ndarray, pd.Series)):
             pf_input = pd.DataFrame(pf_input)
         elif HAS_PYSPARK and isinstance(pf_input, SparkDataFrame):

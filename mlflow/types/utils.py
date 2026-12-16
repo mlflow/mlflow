@@ -324,6 +324,12 @@ def _infer_schema(data: Any) -> Schema:
     if isinstance(data, list) and data == []:
         return Schema([ColSpec(DataType.string)])
 
+    # A rectangular list of scalar lists, e.g. `[[1, 2], [3, 4]]` as commonly passed to sklearn
+    # models, is inferred like `pd.DataFrame(data)` (one column per position), which is how
+    # schema enforcement converts it.
+    if _is_rectangular_list_of_scalar_lists(data):
+        data = pd.DataFrame(data)
+
     if isinstance(data, list) and all(isinstance(value, dict) for value in data):
         col_data_mapping = defaultdict(list)
         for item in data:
@@ -497,6 +503,18 @@ def _is_none_or_nan(x):
         return np.isnan(x)
     # NB: We can't use pd.isna() because the input can be a series.
     return x is None or x is pd.NA or x is pd.NaT
+
+
+def _is_rectangular_list_of_scalar_lists(data: Any) -> bool:
+    if not isinstance(data, list) or not data or not all(isinstance(row, list) for row in data):
+        return False
+    width = len(data[0])
+    if width == 0 or not all(
+        len(row) == width and all(np.isscalar(v) or v is None for v in row) for row in data
+    ):
+        return False
+    # A position holding only missing values has no type to infer a column from
+    return all(any(not pd.isna(row[i]) for row in data) for i in range(width))
 
 
 def _infer_required(col) -> bool:

@@ -1814,6 +1814,31 @@ def test_schema_inference_on_lists(data, data_type):
     assert inferred_schema == expected_schema
 
 
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (
+            [[1, 2], [3, 4]],
+            Schema([ColSpec(DataType.long, 0), ColSpec(DataType.long, 1)]),
+        ),
+        (
+            [[1.0, None], [2.0, 3.0]],
+            Schema([ColSpec(DataType.double, 0), ColSpec(DataType.double, 1, required=False)]),
+        ),
+        (
+            [["a", True]],
+            Schema([ColSpec(DataType.string, 0), ColSpec(DataType.boolean, 1)]),
+        ),
+        # Ragged or nested lists can't be split into columns, so they stay a single array column
+        ([["a", "b"], ["c"]], Schema([ColSpec(Array(DataType.string))])),
+        ([[[1], [2]], [[3], [4]]], Schema([ColSpec(Array(Array(DataType.long)))])),
+        ([[None, 1], [None, 2]], Schema([ColSpec(Array(DataType.long))])),
+    ],
+)
+def test_schema_inference_on_list_of_lists(data, expected):
+    assert _infer_schema(data) == expected
+
+
 def test_schema_inference_with_empty_lists():
     # If (non-nested) empty list is passed, should be inferred as string for backward compatibility
     # with version 2.7.1: https://github.com/mlflow/mlflow/blob/v2.7.1/mlflow/types/utils.py#L150

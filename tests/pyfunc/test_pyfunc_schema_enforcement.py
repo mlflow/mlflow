@@ -1258,6 +1258,54 @@ def test_schema_enforcement_for_list_inputs():
     assert pd_check == data
 
 
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ([[1, 2], [3, 4], [5, 7]], pd.DataFrame({0: [1, 3, 5], 1: [2, 4, 7]})),
+        ([[1.0, 2.0]], pd.DataFrame({0: [1.0], 1: [2.0]})),
+        ([[1, "a"], [2, "b"]], pd.DataFrame({0: [1, 2], 1: ["a", "b"]})),
+        ([["a", "b"], ["c"]], pd.DataFrame({0: [["a", "b"], ["c"]]})),
+        ([[1, 2], [3]], pd.DataFrame({0: [[1, 2], [3]]})),
+    ],
+)
+def test_enforce_schema_accepts_list_of_lists_it_was_inferred_from(data, expected):
+    schema = infer_signature(data).inputs
+    pd.testing.assert_frame_equal(_enforce_schema(data, schema), expected)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [[1, 2], [3, 4]],
+        [[1, 2], [3]],
+        [np.array([1, 2]), np.array([3])],
+    ],
+)
+def test_enforce_schema_single_unnamed_array_column_on_list_of_lists(data):
+    schema = Schema([ColSpec(Array(DataType.long))])
+    result = _enforce_schema(data, schema)
+    assert list(result.columns) == [0]
+    assert [list(row) for row in result[0]] == [list(row) for row in data]
+
+
+def test_input_example_list_of_lists_infers_signature(tmp_path):
+    class IdentityModel(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    example = [[1, 2], [3, 4], [5, 7]]
+    path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        path=path, python_model=IdentityModel(), input_example=example, pip_requirements=[]
+    )
+    signature = Model.load(path).signature
+    assert signature.inputs == Schema([ColSpec(DataType.long, 0), ColSpec(DataType.long, 1)])
+    pd.testing.assert_frame_equal(
+        mlflow.pyfunc.load_model(path).predict(example),
+        pd.DataFrame({0: [1, 3, 5], 1: [2, 4, 7]}),
+    )
+
+
 def test_enforce_schema_warns_with_extra_fields():
     schema = Schema([ColSpec("string", "a")])
     with mock.patch("mlflow.models.utils._logger.warning") as mock_warning:
