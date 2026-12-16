@@ -430,6 +430,43 @@ def test_docker_build_ctx_dockerignore_does_not_follow_symlinks(tmp_path):
     assert members["alias"].linkname == "private"
 
 
+def test_docker_build_ctx_dockerignore_copies_external_symlink_targets(tmp_path):
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    _create_files(project, ["MLproject", "model.pkl"])
+    outside.joinpath("shared").mkdir(parents=True)
+    outside.joinpath("ext.txt").write_text("external content")
+    outside.joinpath("shared", "lib.py").write_text("x = 1")
+    project.joinpath("ext.txt").symlink_to(outside / "ext.txt")
+    project.joinpath("shared").symlink_to(outside / "shared", target_is_directory=True)
+    project.joinpath(".dockerignore").write_text("*.pkl\n")
+
+    build_ctx_path = _create_docker_build_ctx(str(project), "FROM python:3.10\n")
+    try:
+        with tarfile.open(build_ctx_path) as tar:
+            members = {
+                Path(m.name).relative_to(_PROJECT_TAR_ARCHIVE_NAME).as_posix(): m
+                for m in tar.getmembers()
+                if m.name != _PROJECT_TAR_ARCHIVE_NAME
+            }
+            ext_content = tar.extractfile(members["ext.txt"]).read()
+    finally:
+        os.remove(build_ctx_path)
+
+    assert set(members) == {
+        ".dockerignore",
+        _GENERATED_DOCKERFILE_NAME,
+        "MLproject",
+        "ext.txt",
+        "shared",
+        "shared/lib.py",
+    }
+    assert members["ext.txt"].isfile()
+    assert ext_content == b"external content"
+    assert members["shared"].isdir()
+    assert members["shared/lib.py"].isfile()
+
+
 def test_docker_build_ctx_dockerignore_preserves_directory_modes(tmp_path):
     _create_files(tmp_path, ["MLproject", "outputs/.keep", "data/keep.csv", "data/drop.csv"])
     for dirname in ["outputs", "data"]:

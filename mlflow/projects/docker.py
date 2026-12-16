@@ -135,6 +135,14 @@ def _read_dockerignore_patterns(work_dir):
         return [line for line in lines if line and not line.startswith("#")]
 
 
+def _is_within(path, root):
+    try:
+        return os.path.commonpath([root, path]) == root
+    except ValueError:
+        # Paths on different drives (Windows)
+        return False
+
+
 def _copy_project_dir(work_dir, dst_path):
     """
     Copies `work_dir` to `dst_path`, skipping the paths excluded by its .dockerignore.
@@ -145,6 +153,7 @@ def _copy_project_dir(work_dir, dst_path):
         return
 
     os.makedirs(dst_path)
+    root = os.path.realpath(work_dir)
     # `exclude_paths` is the matcher docker-py uses for `docker build`. It also yields files
     # re-included by `!` patterns inside excluded directories, so parents are created as needed.
     for rel_path in sorted(
@@ -158,9 +167,19 @@ def _copy_project_dir(work_dir, dst_path):
         dst = os.path.join(dst_path, rel_path)
         if os.path.isdir(src) and not os.path.islink(src):
             os.makedirs(dst, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        target = os.path.realpath(src)
+        if os.path.islink(src) and os.path.exists(target) and not _is_within(target, root):
+            # A link leaving the project would dangle in the image, so copy its target as
+            # `shutil.copytree` does when there's no .dockerignore.
+            if os.path.isdir(target):
+                shutil.copytree(target, dst)
+            else:
+                shutil.copy2(target, dst)
         else:
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            # Like `docker build`, keep symlinks as links so they can't pull ignored files in.
+            # Like `docker build`, keep in-project links as links so they can't pull ignored
+            # files in.
             shutil.copy2(src, dst, follow_symlinks=False)
 
     # `os.makedirs` applies the umask, so restore the source directories' modes and timestamps.
