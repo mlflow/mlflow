@@ -209,6 +209,7 @@ _SECRET_DECRYPTION_CALL_SITES = {
     ),
     # The gateway decrypts the secret a model definition binds, not one the caller names.
     ("mlflow/store/tracking/gateway/config_resolver.py", "<module>"): (),
+    ("mlflow/store/tracking/gateway/config_resolver.py", "_get_decrypted_secret"): (),
     ("mlflow/store/tracking/gateway/config_resolver.py", "get_resource_endpoint_configs"): (
         "validate_can_create_gateway_model_definition",
         "validate_can_update_gateway_model_definition",
