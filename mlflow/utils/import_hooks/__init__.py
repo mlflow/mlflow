@@ -257,6 +257,14 @@ class _ImportHookChainedLoader:
     def load_module(self, fullname):
         try:
             module = self.loader.load_module(fullname)
+            # The import system loads a submodule even while another thread is still
+            # initializing its parent package. Wait for that thread to finish the parent,
+            # including the parent's hooks, before firing the submodule's hooks. Otherwise a
+            # submodule hook can hold a lock the parent's hooks need (e.g. the shared
+            # `autologging_conf_lock`) while it waits for the parent. `_lock_unlock_module` is
+            # how `import parent` waits, and it tolerates concurrent circular imports.
+            if parent := fullname.rpartition(".")[0]:
+                importlib._bootstrap._lock_unlock_module(parent)
             notify_module_loaded(module)
         except (ImportError, AttributeError):
             notify_module_import_error(fullname)

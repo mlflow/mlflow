@@ -108,3 +108,67 @@ def test_hooked_submodule_import_does_not_deadlock_concurrent_parent_import(tmp_
     (tmp_path / "hook_dependency.py").touch()
     # Run in a subprocess so that a deadlock doesn't hang the test session.
     subprocess.run([sys.executable, "-c", _SUBMODULE_SCRIPT, str(tmp_path)], check=True, timeout=15)
+
+
+_PARENT_AND_SUBMODULE_HOOKS_SCRIPT = """
+import importlib
+import sys
+from threading import RLock, Thread
+
+from mlflow.utils import import_hooks
+
+sys.path.insert(0, sys.argv[1])
+from hook_state import loading, sub_hook_started
+
+# Mimics `autologging_conf_lock`, which `mlflow.autolog()` hooks for `pyspark` and
+# `pyspark.ml` share.
+lock = RLock()
+hooked = []
+
+
+def parent_hook(module):
+    with lock:
+        hooked.append(module.__name__)
+
+
+def sub_hook(module):
+    with lock:
+        sub_hook_started.set()
+        importlib.import_module("hook_pkg")
+        hooked.append(module.__name__)
+
+
+import_hooks.register_post_import_hook(parent_hook, "hook_pkg")
+import_hooks.register_post_import_hook(sub_hook, "hook_pkg.sub")
+worker = Thread(target=lambda: importlib.import_module("hook_pkg"), daemon=True)
+worker.start()
+assert loading.wait(10)
+importlib.import_module("hook_pkg.sub")
+worker.join(10)
+assert not worker.is_alive()
+assert hooked == ["hook_pkg", "hook_pkg.sub"]
+"""
+
+
+def test_submodule_hook_waits_for_concurrent_parent_import(tmp_path):
+    (tmp_path / "hook_state.py").write_text(
+        "from threading import Event\n"
+        "loading, sub_hook_started, sub_loaded = Event(), Event(), Event()\n"
+    )
+    pkg = tmp_path / "hook_pkg"
+    pkg.mkdir()
+    # Stays initializing until the submodule is loaded on the main thread, and gives the
+    # submodule hook a chance to take the shared lock before the parent hook needs it.
+    (pkg / "__init__.py").write_text(
+        "from hook_state import loading, sub_hook_started, sub_loaded\n"
+        "loading.set()\n"
+        "assert sub_loaded.wait(10)\n"
+        "sub_hook_started.wait(1)\n"
+    )
+    (pkg / "sub.py").write_text("from hook_state import sub_loaded\nsub_loaded.set()\n")
+    # Run in a subprocess so that a deadlock doesn't hang the test session.
+    subprocess.run(
+        [sys.executable, "-c", _PARENT_AND_SUBMODULE_HOOKS_SCRIPT, str(tmp_path)],
+        check=True,
+        timeout=15,
+    )
