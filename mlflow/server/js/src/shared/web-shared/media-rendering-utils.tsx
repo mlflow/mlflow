@@ -29,8 +29,9 @@ function getRenderableMediaType(contentType: string): string | null {
   const essence = contentType.split(';')[0].trim().toLowerCase();
   // SVG is never rendered inline. `<img>` needs an `image/svg+xml` blob URL to show it, and
   // opening that URL directly (e.g. "Open image in new tab") runs the SVG's script in the
-  // MLflow origin.
-  if (essence.startsWith('image/svg')) {
+  // MLflow origin. Other XML-based subtypes (e.g. `image/foo+xml`) are rejected too, because
+  // some browsers may open them as XML documents, which can also run script.
+  if (essence.startsWith('image/svg') || essence.includes('xml')) {
     return null;
   }
   return essence === 'application/pdf' || MEDIA_TYPE_ESSENCE.test(essence) ? essence : null;
