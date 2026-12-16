@@ -181,7 +181,10 @@ export function getTimestampFromDataPoint(dp: MetricDataPoint): number {
  * at this boundary so that the oldest bucket covers its full interval instead of a partial one.
  */
 export function alignToTimeBucketStart(timestampMs: number, timeIntervalSeconds: number): number;
-export function alignToTimeBucketStart(timestampMs: number | undefined, timeIntervalSeconds: number): number | undefined;
+export function alignToTimeBucketStart(
+  timestampMs: number | undefined,
+  timeIntervalSeconds: number,
+): number | undefined;
 export function alignToTimeBucketStart(timestampMs: number | undefined, timeIntervalSeconds: number) {
   if (timestampMs === undefined || timeIntervalSeconds <= 0) {
     return timestampMs;
