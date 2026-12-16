@@ -60,7 +60,8 @@ repos:
         files: |
           (?x)^(
             dev/.*\.py|
-            \.claude/skills/.*\.py
+            \.claude/skills/.*\.py|
+            mlflow/tracing/constant\.py
           )$
         exclude: |
           (?x)^(
