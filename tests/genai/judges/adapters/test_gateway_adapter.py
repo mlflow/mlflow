@@ -1209,6 +1209,7 @@ def test_custom_base_url_overrides_provider():
         ("deepseek", "http://host/v1", "http://host/v1/chat/completions"),
         ("xai", "http://host/v1", "http://host/v1/chat/completions"),
         ("openrouter", "http://host/v1", "http://host/v1/chat/completions"),
+        ("crusoe", "http://host/v1", "http://host/v1/chat/completions"),
         # Gemini's chat path includes the model name
         (
             "gemini",

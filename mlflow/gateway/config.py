@@ -70,6 +70,7 @@ class Provider(str, Enum):
     PORTKEY = "portkey"
     SAP_AI_CORE = "sap-ai-core"
     TYPESAFE = "typesafe"
+    CRUSOE = "crusoe"
 
     @classmethod
     def values(cls):

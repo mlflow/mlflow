@@ -693,6 +693,12 @@ def test_score_model_caches_unsupported_output_config(monkeypatch):
             "or-key",
             "https://openrouter.ai/api/v1/chat/completions",
         ),
+        (
+            "crusoe",
+            "CRUSOE_API_KEY",
+            "crusoe-key",
+            "https://api.inference.crusoecloud.com/v1/chat/completions",
+        ),
     ],
 )
 def test_score_model_openai_compatible_providers(
