@@ -46,7 +46,7 @@ dependencies = [
   "numpy<3",
   "pandas<4",
   "pyarrow<27,>=4.0.0",
-  "regex<2027,>=2019.3.12",
+  "regex<2027,>=2021.7.1",
   "scikit-learn<2",
   "scipy<2",
   "skops<1",

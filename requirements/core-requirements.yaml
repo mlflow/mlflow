@@ -89,6 +89,6 @@ aiohttp:
 # Evaluates `RLIKE` filters on SQLite with a time limit, which the standard library `re` lacks.
 regex:
   pip_release: regex
-  # 2019.3.12 added the `timeout` argument.
-  minimum: "2019.3.12"
+  # 2021.7.1 is the first release that exports `regex.Pattern`, which `mlflow/store/db/utils.py` uses.
+  minimum: "2021.7.1"
   max_major_version: 2026
