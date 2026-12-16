@@ -2603,6 +2603,17 @@
       },
       "last_updated_at": "2026-11-12"
     },
+    "pixverse/pixverse-v7": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
+    },
     "prunaai/flux-fast": {
       "mode": "image_generation",
       "capabilities": {
