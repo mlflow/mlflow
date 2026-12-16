@@ -870,6 +870,19 @@ def test_download_artifacts_rejects_parent_segments_in_literal_path(tmp_path, pa
         repo.download_artifacts(path, dst_path=str(dst))
 
 
+@pytest.mark.parametrize("path", ["file:?/../secret.txt", "file:?/../sub/inner.txt"])
+def test_download_file_rejects_parent_segments_in_literal_path(tmp_path, path):
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (root / "secret.txt").write_text("secret")
+    (root / "sub" / "inner.txt").write_text("inner")
+    repo = LocalArtifactRepository(str(root))
+    dst = tmp_path / "downloaded.txt"
+    with pytest.raises(MlflowException, match="Invalid path"):
+        repo._download_file(path, str(dst))
+    assert not dst.exists()
+
+
 def test_list_artifacts_rejects_parent_segments_in_literal_path(tmp_path):
     root = tmp_path / "root"
     (root / "sub").mkdir(parents=True)
