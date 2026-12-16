@@ -54,3 +54,44 @@ def test_immediate_hook_does_not_deadlock_concurrent_import(tmp_path, register, 
         check=True,
         timeout=15,
     )
+
+
+_SUBMODULE_SCRIPT = """
+import importlib
+import sys
+from threading import Thread
+
+from mlflow.utils import import_hooks
+
+sys.path.insert(0, sys.argv[1])
+from hook_state import loading, submodule_imported
+
+import_hooks.register_post_import_hook(lambda module: None, "hook_pkg.sub")
+worker = Thread(target=lambda: importlib.import_module("hook_pkg"), daemon=True)
+worker.start()
+assert loading.wait(10)
+importlib.import_module("hook_pkg.sub")
+submodule_imported.set()
+worker.join(10)
+assert not worker.is_alive()
+"""
+
+
+def test_hooked_submodule_import_does_not_deadlock_concurrent_parent_import(tmp_path):
+    (tmp_path / "hook_state.py").write_text(
+        "from threading import Event\nloading, submodule_imported = Event(), Event()\n"
+    )
+    pkg = tmp_path / "hook_pkg"
+    pkg.mkdir()
+    # Holds its module lock until the hooked submodule import is in progress on the main
+    # thread, then imports another module, which requires the global import lock.
+    (pkg / "__init__.py").write_text(
+        "from hook_state import loading, submodule_imported\n"
+        "loading.set()\n"
+        "submodule_imported.wait(1)\n"
+        "import hook_dependency\n"
+    )
+    (pkg / "sub.py").touch()
+    (tmp_path / "hook_dependency.py").touch()
+    # Run in a subprocess so that a deadlock doesn't hang the test session.
+    subprocess.run([sys.executable, "-c", _SUBMODULE_SCRIPT, str(tmp_path)], check=True, timeout=15)
