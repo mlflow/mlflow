@@ -63,19 +63,21 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 
 ### Supported Filters and Comparators
 
-| Field Type                                | Fields                                                               | Operators                                                                           | Examples                                    |
-| ----------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------- |
-| **Trace Status**                          | `trace.status`                                                       | `=`, `!=`                                                                           | trace.status = "OK"                         |
-| **Trace Timestamps**                      | `trace.timestamp_ms`, `trace.execution_time_ms`, `trace.end_time_ms` | `=`, `!=`, `>`, `<`, `>=`, `<=`                                                     | trace.end_time_ms > 1762408895531           |
-| **Trace IDs**                             | `trace.run_id`                                                       | `=`                                                                                 | trace.run_id = "run_id"                     |
-| **String Fields**                         | `trace.client_request_id`, `trace.name`                              | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.name LIKE "%Generate%"                |
-| **Linked Prompts**                        | `prompt`                                                             | `=` (format: `"name/version"`)                                                      | prompt = "qa-system-prompt/4"               |
-| **Span Name/Type**                        | `span.name`, `span.type`                                             | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | span.type RLIKE "^LLM"                      |
-| **Tags**                                  | `tag.<key>`                                                          | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL`                       | tag.key = "value"                           |
-| **Metadata**                              | `metadata.<key>`                                                     | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL`                       | metadata.\`mlflow.trace.user\` = "user_123" |
-| **Feedback**                              | `feedback.<name>`                                                    | `=`, `!=`, `>`, `<`, `>=`, `<=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL` | feedback.rating = "excellent"               |
-| **Expectations**                          | `expectation.<name>`                                                 | `=`, `!=`, `>`, `<`, `>=`, `<=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL` | expectation.result = "pass"                 |
-| **Full Text** (OSS SQLAlchemy store only) | `trace.text`                                                         | `LIKE` (with `%` wildcards)                                                         | trace.text LIKE "%tell me a story"          |
+| Field Type                                         | Fields                                                               | Operators                                                                           | Examples                                    |
+| -------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------- |
+| **Trace Status**                                   | `trace.status`                                                       | `=`, `!=`                                                                           | trace.status = "OK"                         |
+| **Trace Timestamps**                               | `trace.timestamp_ms`, `trace.execution_time_ms`, `trace.end_time_ms` | `=`, `!=`, `>`, `<`, `>=`, `<=`                                                     | trace.end_time_ms > 1762408895531           |
+| **Trace IDs**                                      | `trace.run_id`                                                       | `=`                                                                                 | trace.run_id = "run_id"                     |
+| **Experiment ID** (OSS only)                       | `trace.experiment_id`                                                | `=`, `!=`, `IN`, `NOT IN`                                                           | trace.experiment_id IN ("1", "2")           |
+| **String Fields**                                  | `trace.client_request_id`, `trace.name`                              | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.name LIKE "%Generate%"                |
+| **Linked Prompts**                                 | `prompt`                                                             | `=` (format: `"name/version"`)                                                      | prompt = "qa-system-prompt/4"               |
+| **Linked MCP Servers** (OSS SQLAlchemy store only) | `mcp_server`, `mcp_server.version`                                   | `=`, `IN` (`mcp_server.version` only)                                               | mcp_server = "com.example/weather"          |
+| **Span Name/Type**                                 | `span.name`, `span.type`                                             | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | span.type RLIKE "^LLM"                      |
+| **Tags**                                           | `tag.<key>`                                                          | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL`                       | tag.key = "value"                           |
+| **Metadata**                                       | `metadata.<key>`                                                     | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL`                       | metadata.\`mlflow.trace.user\` = "user_123" |
+| **Feedback**                                       | `feedback.<name>`                                                    | `=`, `!=`, `>`, `<`, `>=`, `<=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL` | feedback.rating = "excellent"               |
+| **Expectations**                                   | `expectation.<name>`                                                 | `=`, `!=`, `>`, `<`, `>=`, `<=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL` | expectation.result = "pass"                 |
+| **Full Text** (OSS SQLAlchemy store only)          | `trace.text`                                                         | `LIKE` (with `%` wildcards)                                                         | trace.text LIKE "%tell me a story"          |
 
 **Value Syntax:**
 
@@ -225,6 +227,36 @@ mlflow.search_traces(filter_string='prompt = "qa-agent-system-prompt/4"')
 
 :::note
 The `prompt` filter only supports exact match (`=`) operator with the format `"name/version"`.
+:::
+
+#### Filter by MCP Server
+
+When spans are logged, MLflow records MCP server links from the
+`mlflow.mcp.server.name` and optional `mlflow.mcp.server.version` span attributes.
+Use these links to find traces that used a particular MCP server:
+
+```python
+# Find traces linked to any version of a server, including an unknown version
+mlflow.search_traces(filter_string="mcp_server = 'com.example/weather'")
+
+# Find traces linked to a specific server version
+mlflow.search_traces(
+    filter_string="mcp_server = 'com.example/weather' AND mcp_server.version = '1.0.0'"
+)
+
+# Find traces linked to any of several server versions
+mlflow.search_traces(
+    filter_string=(
+        "mcp_server = 'com.example/weather' AND mcp_server.version IN ('1.0.0', '2.0.0')"
+    )
+)
+```
+
+:::note
+When combined, server name and version filters must match the same link. Links without
+a recorded version match name-only searches but not specific-version or version-list searches.
+A version-only filter matches that version across all server names. MCP server filters
+continue to work after trace archival.
 :::
 
 #### Filter by Span Name and Type
@@ -424,6 +456,25 @@ while True:
     page_token = results.token
 
 print(f"Found {len(all_traces)} total traces")
+```
+
+### Search Every Experiment in a Workspace
+
+`mlflow.search_traces()` without `locations` searches only the active experiment. To search every
+active experiment in the workspace that you can read, leave out `locations` in `MlflowClient().search_traces()`.
+This requires the built-in SQL trace store, for example a [SQL-based backend store](/self-hosting/architecture/backend-store)
+at `sqlite:///mlflow.db`. The tracking server must support workspace-wide search.
+
+```python
+from mlflow import MlflowClient
+
+client = MlflowClient()
+
+# Find traces linked to an MCP server in any experiment
+client.search_traces(filter_string="mcp_server = 'com.example/weather'")
+
+# Search every experiment except experiments 1 and 2
+client.search_traces(filter_string="trace.experiment_id NOT IN ('1', '2')")
 ```
 
 ## Important Notes

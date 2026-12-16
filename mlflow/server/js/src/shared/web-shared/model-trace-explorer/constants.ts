@@ -34,6 +34,10 @@ export const ASSESSMENT_SESSION_METADATA_KEY = 'mlflow.trace.session';
 // Span attribute key for linked gateway trace
 export const SPAN_ATTRIBUTE_LINKED_GATEWAY_TRACE_ID_KEY = 'mlflow.gateway.linkedTraceId';
 
+export const SPAN_ATTRIBUTE_MCP_SERVER_NAME_KEY = 'mlflow.mcp.server.name';
+export const SPAN_ATTRIBUTE_MCP_SERVER_VERSION_KEY = 'mlflow.mcp.server.version';
+export const SPAN_ATTRIBUTE_MCP_TOOL_NAME_KEY = 'mlflow.mcp.tool.name';
+
 // Internal assessment names that should be hidden from the UI
 export const INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE = '_issue_discovery_judge';
 

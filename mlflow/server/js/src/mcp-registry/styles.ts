@@ -17,6 +17,14 @@ export const emptyCenterStyles = {
   },
 };
 
+// The full CLAUDE.md empty-state pattern, for an empty state that replaces a table.
+export const fullHeightEmptyCenterStyles = {
+  ...emptyCenterStyles,
+  flex: 1,
+  height: '100%',
+  '& > div': { ...emptyCenterStyles['& > div'], height: '100%' },
+};
+
 export const cardGridStyles = (theme: ThemeType) => ({
   flex: '0 1 auto',
   overflow: 'auto',

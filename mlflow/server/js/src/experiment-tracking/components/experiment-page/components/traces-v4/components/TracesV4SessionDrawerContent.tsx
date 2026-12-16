@@ -45,6 +45,7 @@ import {
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
 // Not re-exported from the model-trace-explorer barrel in OSS — import from their modules.
+import { getTraceInfoExperimentId } from '@databricks/web-shared/model-trace-explorer/ModelTraceExplorer.utils';
 import { AssessmentPaneToggle } from '@databricks/web-shared/model-trace-explorer/v2/assessments-pane/AssessmentPaneToggle';
 import {
   ModelTraceExplorerViewStateProvider,
@@ -669,6 +670,7 @@ const SessionConversationPane = ({
             <AssessmentsPane
               assessments={sessionAssessments}
               traceId={firstTraceInfo.trace_id}
+              traceExperimentId={getTraceInfoExperimentId(firstTraceInfo)}
               sessionId={sessionId}
               assessmentsTitleOverride={SessionAssessmentsTitle}
               enableRunScorer
@@ -678,6 +680,7 @@ const SessionConversationPane = ({
           <AssessmentsPane
             assessments={sessionAssessments}
             traceId={firstTraceInfo.trace_id}
+            traceExperimentId={getTraceInfoExperimentId(firstTraceInfo)}
             sessionId={sessionId}
             assessmentsTitleOverride={SessionAssessmentsTitle}
           />

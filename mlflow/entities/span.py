@@ -3,6 +3,9 @@ import base64
 import copy
 import json
 import logging
+import threading
+from collections.abc import Iterator
+from contextlib import nullcontext
 from functools import cached_property
 from typing import Any, NoReturn, Union
 
@@ -20,13 +23,21 @@ from opentelemetry.trace import StatusCode as OTelStatusCode
 
 import mlflow
 from mlflow.entities.link import Link
+from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
+from mlflow.entities.mcp_server_ref import MCPServerRef
+from mlflow.entities.mcp_server_version import MCPServerVersion
 from mlflow.entities.span_event import SpanEvent
 from mlflow.entities.span_log_level import SpanLogLevel
 from mlflow.entities.span_status import SpanStatus, SpanStatusCode
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.tracing.attachments import Attachment
-from mlflow.tracing.constant import TRACE_ID_V4_PREFIX, TRACE_REQUEST_ID_PREFIX, SpanAttributeKey
+from mlflow.tracing.constant import (
+    MCP_SPAN_ATTRIBUTE_KEYS,
+    TRACE_ID_V4_PREFIX,
+    TRACE_REQUEST_ID_PREFIX,
+    SpanAttributeKey,
+)
 from mlflow.tracing.utils import (
     build_otel_context,
     construct_trace_id_v4,
@@ -47,6 +58,7 @@ from mlflow.tracing.utils.otlp import (
     _set_otel_proto_anyvalue,
 )
 from mlflow.tracing.utils.processor import apply_span_processors
+from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
 
@@ -139,7 +151,7 @@ def create_mlflow_span(
         return LiveSpan(otel_span, trace_id, span_type)
 
     if isinstance(otel_span, OTelReadableSpan):
-        return Span(otel_span)
+        return Span._from_otel_span(otel_span)
 
     raise MlflowException(
         "The `otel_span` argument must be an instance of one of valid "
@@ -176,6 +188,14 @@ class Span:
         self._links: list["Link"] = [
             _link_from_otel_link(otel_link, request_id) for otel_link in otel_links
         ]
+
+    @classmethod
+    def _from_otel_span(cls, otel_span: OTelReadableSpan) -> "Span":
+        """Wrap an OTel span whose MCP attributes have not yet been JSON-encoded."""
+        attributes = _LiveSpanAttributesRegistry(otel_span).get_serialized()
+        otel_span = copy.copy(otel_span)
+        otel_span._attributes = attributes
+        return cls(otel_span)
 
     @cached_property
     def trace_id(self) -> str:
@@ -415,7 +435,7 @@ class Span:
             # save the dumped attributes so they can be loaded correctly when deserializing.
             # Read raw values directly from the OTel span to skip a full json.loads pass
             # over every attribute that self.attributes would trigger via get_all().
-            "attributes": dict(self._span.attributes),
+            "attributes": self._attributes.get_serialized(),
             "links": [link.to_dict() for link in self.links],
         }
 
@@ -585,8 +605,8 @@ class Span:
         Set ``keep_json_string_attributes=True`` for spans received over OTLP: a string attribute
         that already holds a JSON string, object, or array is kept as-is instead of being
         JSON-encoded again, because MLflow clients JSON-encode attribute values before export.
-        Any other value is JSON-encoded, including a string holding a JSON primitive such as
-        ``"1"`` or ``"true"``, so that it stays a string.
+        MCP attributes are always treated as raw values. Other values, including strings
+        holding JSON primitives such as ``"1"`` or ``"true"``, are JSON-encoded.
         """
         # Validate required fields - empty bytes indicate missing trace_id or span_id
         if not otel_proto_span.trace_id:
@@ -608,11 +628,12 @@ class Span:
         else:
             status_code = OTelStatusCode.UNSET
 
-        dump_attribute_value = (
-            _dump_otlp_attribute_value if keep_json_string_attributes else dump_span_attribute_value
-        )
         serialized_attributes = {
-            attr.key: dump_attribute_value(_decode_otel_proto_anyvalue(attr.value))
+            attr.key: _serialize_span_attribute(
+                attr.key,
+                _decode_otel_proto_anyvalue(attr.value),
+                keep_json_string_attributes=keep_json_string_attributes,
+            )
             for attr in otel_proto_span.attributes
         }
         mlflow_trace_id = (
@@ -679,10 +700,9 @@ class Span:
         This is an internal method used by the REST store for logging spans.
 
         Args:
-            serialize_strings: If True, send string attributes in their serialized form, as the
-                OTel exporter does, so that the receiving server (which strips the extra encoding
-                layer from OTLP spans) does not parse a JSON-looking string into a dict or list.
-                Leave False for a round trip through `Span.from_otel_proto`.
+            serialize_strings: If True, use the receiving server's wire encoding to preserve
+                strings that look like JSON objects or arrays. Leave False for a round trip
+                through `Span.from_otel_proto`.
 
         Returns:
             An OpenTelemetry protobuf Span message.
@@ -702,11 +722,9 @@ class Span:
 
         otel_span.status.CopyFrom(self.status.to_otel_proto_status())
 
-        for key, value in self.attributes.items():
+        for key, value in self._attributes.iter_for_otlp(serialize_strings=serialize_strings):
             attr = otel_span.attributes.add()
             attr.key = key
-            if serialize_strings and isinstance(value, str):
-                value = self._span.attributes[key]
             _set_otel_proto_anyvalue(attr.value, value)
 
         for event in self.events:
@@ -801,7 +819,7 @@ class LiveSpan(Span):
 
         self._span = otel_span
         self._attachments: dict[str, Attachment] = {}
-        self._attributes = _SpanAttributesRegistry(otel_span)
+        self._attributes = _LiveSpanAttributesRegistry(otel_span)
         self._attributes.set(SpanAttributeKey.REQUEST_ID, trace_id)
         self._attributes.set(SpanAttributeKey.SPAN_TYPE, span_type)
         otel_links = getattr(otel_span, "links", ())
@@ -814,6 +832,7 @@ class LiveSpan(Span):
         # and logs. As spans are logged, we incrementally add numeric suffixes (_1, _2, etc.) to
         # make each span uniquely identifiable within its trace
         self._original_name = otel_span.name
+        self._mcp_link_lock = threading.RLock()
 
     def __reduce__(self) -> NoReturn:
         raise TypeError(
@@ -1123,6 +1142,82 @@ class LiveSpan(Span):
         """Set a single attribute to the span."""
         self._attributes.set(key, value)
 
+    def link_mcp_server(
+        self,
+        server: MCPServerRef | MCPServerVersion | MCPAccessEndpoint,
+        *,
+        tool: str | None = None,
+        cache_ttl_seconds: float | None = None,
+    ) -> None:
+        """Link this span to one MCP server in the trace's workspace.
+
+        Args:
+            server: A server reference, concrete server version, or access endpoint. Aliases
+                and endpoints are resolved through the tracking server before setting attributes.
+                A name-only reference leaves the version unknown. Concrete versions are checked
+                against the selected default workspace when the trace workspace was not captured.
+                Raw URLs are not accepted.
+            tool: Optional invoked tool name. Omit for discovery, resource, and prompt operations.
+            cache_ttl_seconds: Alias and endpoint cache lifetime in seconds. Defaults to
+                ``MLFLOW_MCP_SERVER_CACHE_TTL_SECONDS`` (60 seconds). Set to 0 to bypass caching.
+
+        Raises:
+            mlflow.exceptions.MlflowException: If resolution fails, an entity belongs to another
+                workspace, an endpoint's URL or transport changed, or a different server identity
+                is already linked to this span, or this span is no longer recording.
+
+        Example:
+            .. code-block:: python
+
+                from mlflow.entities import MCPServerRef
+
+                with mlflow.start_span("weather", span_type="TOOL") as span:
+                    span.link_mcp_server(
+                        MCPServerRef("com.example/weather", version="1.0.0"), tool="forecast"
+                    )
+        """
+        # These imports depend on LiveSpan and must be deferred to avoid import cycles.
+        from mlflow.tracing.trace_manager import InMemoryTraceManager
+        from mlflow.tracing.utils.mcp import resolve_mcp_server
+
+        if tool is not None and (
+            not isinstance(tool, str)
+            or not tool.strip()
+            or any(0xD800 <= ord(char) <= 0xDFFF for char in tool)
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "MCP tool name must be a non-empty string without surrogates."
+            )
+        with InMemoryTraceManager.get_instance().get_trace(self.trace_id) as trace:
+            workspace = trace.workspace if trace is not None else get_request_workspace()
+            tracking_uri = trace.tracking_uri if trace is not None else None
+        resolved = resolve_mcp_server(
+            server=server,
+            tracking_uri=tracking_uri or mlflow.get_tracking_uri(),
+            workspace=workspace,
+            cache_ttl_seconds=cache_ttl_seconds,
+        )
+        with self._mcp_link_lock:
+            if not self._is_recording():
+                raise MlflowException.invalid_parameter_value(
+                    "Cannot link an MCP server to a span that is no longer recording."
+                )
+            name = self.get_attribute(SpanAttributeKey.MCP_SERVER_NAME)
+            version = self.get_attribute(SpanAttributeKey.MCP_SERVER_VERSION)
+            if (name is not None or version is not None) and (name, version) != (
+                resolved.name,
+                resolved.version,
+            ):
+                raise MlflowException.invalid_parameter_value(
+                    "A span can be linked to only one MCP server identity."
+                )
+            attributes = {SpanAttributeKey.MCP_SERVER_NAME: resolved.name}
+            if resolved.version is not None:
+                attributes[SpanAttributeKey.MCP_SERVER_VERSION] = resolved.version
+            if tool is not None:
+                attributes[SpanAttributeKey.MCP_TOOL_NAME] = tool
+            self.set_attributes(attributes)
+
     def set_status(self, status: SpanStatusCode | str):
         """
         Set the status of the span.
@@ -1338,7 +1433,9 @@ class LiveSpan(Span):
             # Apply span processors
             apply_span_processors(self)
 
-            self._span.end(end_time=end_time_ns)
+            # Serialize the span's recording-state transition with MCP link updates.
+            with self._mcp_link_lock:
+                self._span.end(end_time=end_time_ns)
 
         except Exception as e:
             _logger.warning(
@@ -1356,8 +1453,7 @@ class LiveSpan(Span):
 
         :meta private:
         """
-        # All state of the live span is already persisted in the OpenTelemetry span object.
-        span = Span(self._span)
+        span = Span._from_otel_span(self._span)
         # Shallow copies so the immutable span is independent of further LiveSpan mutations
         span._attachments = dict(self._attachments)
         span._links = [
@@ -1644,6 +1740,15 @@ class NoOpSpan(Span):
     def set_attribute(self, key: str, value: Any):
         pass
 
+    def link_mcp_server(
+        self,
+        server: MCPServerRef | MCPServerVersion | MCPAccessEndpoint,
+        *,
+        tool: str | None = None,
+        cache_ttl_seconds: float | None = None,
+    ) -> None:
+        pass
+
     def set_description(self, description: str):
         pass
 
@@ -1672,6 +1777,18 @@ class NoOpSpan(Span):
         pass
 
 
+def _serialize_span_attribute(
+    key: str, value: Any, *, keep_json_string_attributes: bool = False
+) -> str:
+    if key == SpanAttributeKey.MCP_SERVER_VERSION and isinstance(value, bytes):
+        # Generic JSON encoding stringifies bytes, which would invent a concrete MCP version.
+        _logger.warning("Ignoring malformed MCP server version of type bytes")
+        value = None
+    if keep_json_string_attributes and key not in MCP_SPAN_ATTRIBUTE_KEYS:
+        return _dump_otlp_attribute_value(value)
+    return dump_span_attribute_value(value)
+
+
 class _SpanAttributesRegistry:
     """
     A utility class to manage the span attributes.
@@ -1688,6 +1805,18 @@ class _SpanAttributesRegistry:
 
     def get_all(self) -> dict[str, Any]:
         return {key: self.get(key) for key in self._span.attributes.keys()}
+
+    def get_serialized(self) -> dict[str, Any]:
+        return dict(self._span.attributes)
+
+    def iter_for_otlp(self, *, serialize_strings: bool) -> Iterator[tuple[str, Any]]:
+        raw_attributes = self._span.attributes
+        for key in raw_attributes:
+            value = self.get(key)
+            # The receiver treats MCP attributes as literal values.
+            if serialize_strings and isinstance(value, str) and key not in MCP_SPAN_ATTRIBUTE_KEYS:
+                value = raw_attributes[key]
+            yield key, value
 
     def get(self, key: str):
         if serialized_value := self._span.attributes.get(key):
@@ -1707,6 +1836,42 @@ class _SpanAttributesRegistry:
         #   int, float, bool, and list of them. However, we serialize all into JSON string here
         #   for the simplicity in deserialization process.
         self._span.set_attribute(key, dump_span_attribute_value(value))
+
+
+class _LiveSpanAttributesRegistry(_SpanAttributesRegistry):
+    # Keep MCP attributes raw on OTel spans and JSON-encode them when serializing for storage.
+    # Native OTel setters can overwrite MLflow writes on the same span. If MLflow JSON-encoded
+    # its writes, a raw value like '"1"' would be indistinguishable from an encoded "1" at export.
+    def get(self, key: str):
+        if key in MCP_SPAN_ATTRIBUTE_KEYS:
+            return self._span.attributes.get(key)
+        return super().get(key)
+
+    def set(self, key: str, value: Any):
+        if not isinstance(key, str) or key not in MCP_SPAN_ATTRIBUTE_KEYS:
+            return super().set(key, value)
+        if value is not None and isinstance(value, (str, bool, int, float)):
+            self._span.set_attribute(key, value)
+            return
+        # Use the same lock as SDK setters and end(), which can freeze the attributes.
+        with getattr(self._span, "_lock", nullcontext()):
+            if not self._span.is_recording():
+                return
+            self._span._attributes.pop(key, None)
+        if value is not None:
+            # Older OTel SDKs reject structured values without replacing the old attribute.
+            _logger.warning(
+                "Clearing malformed MCP server %s of type %s",
+                key.rsplit(".", 1)[-1],
+                type(value).__name__,
+            )
+
+    def get_serialized(self) -> dict[str, Any]:
+        attributes = super().get_serialized()
+        for key in MCP_SPAN_ATTRIBUTE_KEYS:
+            if key in attributes:
+                attributes[key] = _serialize_span_attribute(key, attributes[key])
+        return attributes
 
 
 class _CachedSpanAttributesRegistry(_SpanAttributesRegistry):

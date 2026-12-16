@@ -37,6 +37,7 @@ from mlflow.tracing.constant import (
 from mlflow.utils.mlflow_tags import (
     MLFLOW_DATASET_CONTEXT,
 )
+from mlflow.utils.validation import _parse_experiment_id
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ClauseElement, ColumnElement
@@ -1102,7 +1103,7 @@ class SearchUtils:
     def _parse_list_from_sql_token(cls, token):
         try:
             parsed = ast.literal_eval(token.value)
-        except SyntaxError as e:
+        except (SyntaxError, ValueError) as e:
             raise MlflowException(
                 "While parsing a list in the query,"
                 " expected a non-empty list of string values, but got ill-formed list.",
@@ -1773,6 +1774,7 @@ class SearchTraceUtils(SearchUtils):
 
     VALID_SEARCH_ATTRIBUTE_KEYS = {
         "request_id",
+        "experiment_id",
         "timestamp",
         "timestamp_ms",
         "execution_time",
@@ -1842,6 +1844,7 @@ class SearchTraceUtils(SearchUtils):
     _FEEDBACK_IDENTIFIER = "feedback"
     _EXPECTATION_IDENTIFIER = "expectation"
     _ISSUE_IDENTIFIER = "issue"
+    _MCP_SERVER_IDENTIFIER = "mcp_server"
 
     # These are aliases for the base identifiers
     # e.g. trace.status is equivalent to attribute.status
@@ -1859,6 +1862,7 @@ class SearchTraceUtils(SearchUtils):
         _FEEDBACK_IDENTIFIER,
         _EXPECTATION_IDENTIFIER,
         _ISSUE_IDENTIFIER,
+        _MCP_SERVER_IDENTIFIER,
     }
     _VALID_IDENTIFIERS = _IDENTIFIERS | set(_ALTERNATE_IDENTIFIERS.keys())
 
@@ -1871,10 +1875,17 @@ class SearchTraceUtils(SearchUtils):
     _SUPPORTED_ISSUE_ATTRIBUTES = {"id"}
     VALID_ISSUE_COMPARATORS = {"="}
 
+    VALID_MCP_SERVER_NAME_COMPARATORS = {"="}
+    VALID_MCP_SERVER_VERSION_COMPARATORS = {"=", "IN"}
+
+    # An experiment ID is a nominal identifier, so pattern and range comparators do not apply.
+    VALID_EXPERIMENT_ID_COMPARATORS = {"=", "!=", "IN", "NOT IN"}
+
     SUPPORT_IN_COMPARISON_ATTRIBUTE_KEYS = {
         "name",
         "status",
         "request_id",
+        "experiment_id",
         "run_id",
         "client_request_id",
     }
@@ -1944,6 +1955,11 @@ class SearchTraceUtils(SearchUtils):
                 "on in-memory trace data.",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        elif cls.is_mcp_server(key_type=type_, key_name=key, comparator=comparator):
+            raise MlflowException.invalid_parameter_value(
+                "MCP server filtering requires database support and cannot be performed "
+                "on in-memory trace data."
+            )
         elif sed.get("type") == cls._TAG_IDENTIFIER:
             lhs = trace.tags.get(key)
         else:
@@ -1977,8 +1993,8 @@ class SearchTraceUtils(SearchUtils):
         """
         Replace search key to tag or metadata key if it is in the mapping.
         """
-        # Don't replace keys for span filters - they have their own namespace
-        if parsed.get("type") == cls._SPAN_IDENTIFIER:
+        # Span and MCP server filters have their own namespaces.
+        if parsed.get("type") in (cls._SPAN_IDENTIFIER, cls._MCP_SERVER_IDENTIFIER):
             return parsed
 
         key = parsed.get("key").lower()
@@ -2006,6 +2022,62 @@ class SearchTraceUtils(SearchUtils):
                 )
             return True
         return False
+
+    @classmethod
+    def _get_identifier(cls, identifier, valid_attributes):
+        if identifier == cls._MCP_SERVER_IDENTIFIER:
+            return {"type": cls._MCP_SERVER_IDENTIFIER, "key": "name"}
+        return super()._get_identifier(identifier, valid_attributes)
+
+    @classmethod
+    def is_mcp_server(cls, key_type, key_name, comparator):
+        if key_type != cls._MCP_SERVER_IDENTIFIER:
+            return False
+        if key_name not in {"name", "version"}:
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid MCP server search key '{key_name}'. Supported keys are name and version."
+            )
+        supported = (
+            cls.VALID_MCP_SERVER_VERSION_COMPARATORS
+            if key_name == "version"
+            else cls.VALID_MCP_SERVER_NAME_COMPARATORS
+        )
+        if comparator not in supported:
+            raise MlflowException.invalid_parameter_value(
+                f"MCP server comparator '{comparator}' is not supported for {key_name}. "
+                f"Use {' or '.join(repr(c) for c in sorted(supported))}."
+            )
+        return True
+
+    @classmethod
+    def is_experiment_id(cls, key_type, key_name, comparator):
+        if key_type != cls._ATTRIBUTE_IDENTIFIER or key_name != "experiment_id":
+            return False
+        if comparator not in cls.VALID_EXPERIMENT_ID_COMPARATORS:
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid comparator '{comparator}' for experiment_id. Use '=' or '!=' with a "
+                "quoted experiment ID, or 'IN' or 'NOT IN' with a list of quoted experiment IDs."
+            )
+        return True
+
+    @classmethod
+    def _validate_experiment_id_value(cls, comparator, value, token):
+        is_list = isinstance(value, tuple)
+        if is_list != (comparator in ("IN", "NOT IN")):
+            raise MlflowException.invalid_parameter_value(
+                "Expected a quoted string value for '=' or '!=' or a list of quoted string "
+                f"values for 'IN' or 'NOT IN' on experiment_id. Got value {token.value}"
+            )
+        for experiment_id in value if is_list else (value,):
+            parsed = _parse_experiment_id(experiment_id)
+            # The SQL store compares integers and the in-memory matcher compares strings, so only
+            # the canonical form matches in both. SQLite cannot bind an integer above 2**63 - 1.
+            if str(parsed) != experiment_id or not 0 <= parsed <= 2**63 - 1:
+                raise MlflowException.invalid_parameter_value(
+                    f"Invalid experiment ID '{experiment_id}'. Experiment ID must be an integer "
+                    f"between 0 and {2**63 - 1}, written without a sign, leading zeros or "
+                    "whitespace."
+                )
 
     @classmethod
     def is_span(cls, key_type, key_name, comparator):
@@ -2308,15 +2380,7 @@ class SearchTraceUtils(SearchUtils):
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
                 if key in {"name", "type"}:
-                    # Normalize SQL literals before the existing Python-literal list validator.
-                    value = "".join(
-                        repr(cls._parse_span_filter_literal(item.value))
-                        if item.ttype
-                        in (TokenType.Literal.String.Single, TokenType.Literal.String.Symbol)
-                        else item.value
-                        for item in token.flatten()
-                    )
-                    token = Token(token.ttype, value)
+                    return cls._parse_sql_literal_list(token, cls._parse_span_filter_literal)
                 return cls._parse_attribute_lists(token)
             else:
                 raise MlflowException(
@@ -2340,9 +2404,14 @@ class SearchTraceUtils(SearchUtils):
                     f"{token.value}",
                     error_code=INVALID_PARAMETER_VALUE,
                 )
-        elif identifier_type == cls._ISSUE_IDENTIFIER:
+        elif identifier_type in (cls._ISSUE_IDENTIFIER, cls._MCP_SERVER_IDENTIFIER):
+            is_mcp_server_version = (
+                identifier_type == cls._MCP_SERVER_IDENTIFIER and key == "version"
+            )
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
-                return cls._strip_quotes(token.value, expect_quoted_value=True)
+                value = cls._strip_quotes(token.value, expect_quoted_value=True)
+            elif is_mcp_server_version and isinstance(token, Parenthesis):
+                value = cls._parse_sql_literal_list(token, cls._strip_quotes)
             else:
                 raise MlflowException(
                     "Expected a quoted string value for "
@@ -2350,6 +2419,13 @@ class SearchTraceUtils(SearchUtils):
                     f"{token.value}",
                     error_code=INVALID_PARAMETER_VALUE,
                 )
+            if is_mcp_server_version:
+                versions = value if isinstance(value, tuple) else (value,)
+                if any(not version.strip() for version in versions):
+                    raise MlflowException.invalid_parameter_value(
+                        "MCP server version must be non-empty."
+                    )
+            return value
         else:
             # Expected to be either "param" or "metric".
             raise MlflowException(
@@ -2366,6 +2442,21 @@ class SearchTraceUtils(SearchUtils):
     @classmethod
     def _parse_attribute_lists(cls, token):
         return cls._parse_list_from_sql_token(token)
+
+    @classmethod
+    def _parse_sql_literal_list(cls, token, parse_literal):
+        """Parse a parenthesized list so that an item matches ``IN`` exactly when it matches ``=``.
+
+        The list validator evaluates Python literals, which escape differently from SQL literals,
+        so each item is re-quoted as the Python literal of the value ``parse_literal`` reads.
+        """
+        literals = "".join(
+            repr(parse_literal(item.value))
+            if item.ttype in (TokenType.Literal.String.Single, TokenType.Literal.String.Symbol)
+            else item.value
+            for item in token.flatten()
+        )
+        return cls._parse_attribute_lists(Token(token.ttype, literals))
 
     @classmethod
     def _process_statement(cls, statement):
@@ -2447,17 +2538,29 @@ class SearchTraceUtils(SearchUtils):
             )
             comp["comparator"] = comparator
             comp["value"] = None
+            cls.is_mcp_server(comp["type"], comp["key"], comparator)
+            cls.is_experiment_id(comp["type"], comp["key"], comparator)
             return comp
 
         comp = cls._get_identifier(stripped_comparison[0].value, cls.VALID_SEARCH_ATTRIBUTE_KEYS)
         comp["comparator"] = stripped_comparison[1].value
+        comparator = comp["comparator"].upper()
+        is_mcp_server = cls.is_mcp_server(comp["type"], comp["key"], comparator)
+        is_experiment_id = cls.is_experiment_id(comp["type"], comp["key"], comparator)
         cls._validate_assessment_comparison_value(
             comp.get("type"), comp.get("comparator"), stripped_comparison[2]
         )
         comp["value"] = cls._get_value(comp.get("type"), comp.get("key"), stripped_comparison[2])
 
         if comp.get("type") == cls._SPAN_IDENTIFIER:
-            cls.is_span(comp["type"], comp["key"], comp["comparator"].upper())
+            cls.is_span(comp["type"], comp["key"], comparator)
+        elif is_mcp_server and isinstance(comp["value"], tuple) != (comparator == "IN"):
+            raise MlflowException.invalid_parameter_value(
+                "Expected a quoted string value for '=' or a list of quoted string values for "
+                f"'IN' on {comp['type']}.{comp['key']}. Got value {stripped_comparison[2].value}"
+            )
+        elif is_experiment_id:
+            cls._validate_experiment_id_value(comparator, comp["value"], stripped_comparison[2])
 
         return comp
 

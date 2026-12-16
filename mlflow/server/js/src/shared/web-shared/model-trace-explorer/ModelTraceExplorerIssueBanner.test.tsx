@@ -9,9 +9,11 @@ import {
   ModelSpanType,
   type Assessment,
   type IssueReferenceAssessment,
+  type ModelTraceInfoV3,
   type ModelTraceSpanNode,
 } from './ModelTrace.types';
 import { ModelTraceExplorerIssueEvidence, ModelTraceExplorerIssueIndicator } from './ModelTraceExplorerIssueBanner';
+import { MOCK_TRACE_INFO_V3 } from './ModelTraceExplorer.test-utils';
 import { QueryClient, QueryClientProvider } from '../query-client/queryClient';
 import { ModelTraceExplorerContextProvider } from './ModelTraceExplorerContext';
 import { MemoryRouter } from 'react-router-dom';
@@ -84,7 +86,7 @@ const makeSpan = (assessments: Assessment[]): ModelTraceSpanNode => ({
 
 /**
  * The host says which experiment it is showing and which issue the reader selected. The router is
- * here only for the cards' links to the Issues tab; the dismissed-issue lookup does not read it.
+ * here only for the cards' links to the Issues tab; its URL names no experiment to fall back on.
  */
 const renderInProviders = (
   children: React.ReactNode,
@@ -161,6 +163,31 @@ describe('ModelTraceExplorerIssueEvidence', () => {
     const issueCard = within(screen.getByRole('status'));
     expect(issueCard.getByText('High latency')).toBeVisible();
     expect(issueCard.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { name: 'the trace was logged to', traceInfo: MOCK_TRACE_INFO_V3, experimentId: '3363486573189371' },
+    {
+      name: 'the host supplies, for a trace outside an experiment',
+      traceInfo: {
+        ...MOCK_TRACE_INFO_V3,
+        trace_location: { type: 'UC_SCHEMA', uc_schema: { catalog_name: 'main', schema_name: 'traces' } },
+      } as ModelTraceInfoV3,
+      experimentId: 'experiment-1',
+    },
+  ])('links to the experiment $name', ({ traceInfo, experimentId }) => {
+    renderInProviders(
+      <ModelTraceExplorerIssueEvidence
+        activeSpan={makeSpan([issueReference])}
+        experimentId="experiment-1"
+        traceInfo={traceInfo}
+      />,
+    );
+
+    expect(within(screen.getByRole('status')).getByRole('link')).toHaveAttribute(
+      'href',
+      `/experiments/${experimentId}/issues?selectedIssueId=iss-latency`,
+    );
   });
 
   it.each(emptyCases)('shows no issue card for $name assessments', ({ assessments }) => {
@@ -323,6 +350,37 @@ describe('issues dismissed as not an issue', () => {
     await queryClient.invalidateQueries([SEARCH_ISSUES_QUERY_KEY]);
 
     expect(await screen.findByText('Not really a bug')).toBeInTheDocument();
+  });
+
+  describe("on a host listing traces from many experiments, reads the trace's own experiment", () => {
+    // The host's experiment dismissed the issue the trace's experiment kept, and the other way around,
+    // so whichever card survives says which experiment was read.
+    const traceExperimentId = '3363486573189371'; // The experiment MOCK_TRACE_INFO_V3 was logged to.
+    const dismissedByExperiment = new Map([
+      [traceExperimentId, ['iss-dismissed']],
+      ['experiment-1', ['iss-kept']],
+    ]);
+    beforeEach(() => {
+      mockSearchIssueIdsByStatus.mockImplementation(
+        async (experimentId) => dismissedByExperiment.get(experimentId) ?? [],
+      );
+    });
+
+    it('on the cards, when the host has another experiment', async () => {
+      renderInProviders(
+        <ModelTraceExplorerIssueEvidence
+          activeSpan={makeSpan([dismissed, kept])}
+          experimentId="experiment-1"
+          traceInfo={MOCK_TRACE_INFO_V3}
+        />,
+        { experimentId: 'experiment-1' },
+      );
+
+      await waitFor(() => expect(screen.queryByText('Not really a bug')).not.toBeInTheDocument());
+      expect(screen.getByText('Genuinely slow')).toBeInTheDocument();
+      expect(mockSearchIssueIdsByStatus).toHaveBeenCalledTimes(1);
+      expect(mockSearchIssueIdsByStatus).toHaveBeenCalledWith(traceExperimentId, 'rejected', expect.any(AbortSignal));
+    });
   });
 
   it('stops counting a dismissed issue on the span tree', async () => {

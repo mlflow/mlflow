@@ -1250,6 +1250,86 @@ describe('normalizeNewSpanData', () => {
     expect(normalized.modelName).toBeUndefined();
     expect(normalized.cost).toBeUndefined();
   });
+
+  describe('MCP server attributes', () => {
+    const normalizeWithAttributes = (attributes: Record<string, string>) =>
+      normalizeNewSpanData(
+        { ...MOCK_V3_SPANS[0], attributes: { ...MOCK_V3_SPANS[0].attributes, ...attributes } },
+        0,
+        0,
+        [],
+        {},
+        '',
+      );
+
+    const SERVER_NAME = { 'mlflow.mcp.server.name': JSON.stringify('com.example/weather') };
+    const VERSION = { 'mlflow.mcp.server.version': JSON.stringify('1.0.0') };
+    const TOOL = { 'mlflow.mcp.tool.name': JSON.stringify('forecast') };
+
+    it.each([
+      {
+        name: 'the server name, version and tool',
+        attributes: { ...SERVER_NAME, ...VERSION, ...TOOL },
+        expected: { name: 'com.example/weather', version: '1.0.0', tool: 'forecast' },
+      },
+      {
+        name: 'the server name and tool, without a version',
+        attributes: { ...SERVER_NAME, ...TOOL },
+        expected: { name: 'com.example/weather', tool: 'forecast' },
+      },
+      {
+        name: 'the server name and version, without a tool',
+        attributes: { ...SERVER_NAME, ...VERSION },
+        expected: { name: 'com.example/weather', version: '1.0.0' },
+      },
+      {
+        name: 'the server name and tool, without a version stored as a number',
+        attributes: { ...SERVER_NAME, 'mlflow.mcp.server.version': '1.0', ...TOOL },
+        expected: { name: 'com.example/weather', tool: 'forecast' },
+      },
+    ])('reads $name', ({ attributes, expected }) => {
+      const normalized = normalizeWithAttributes(attributes);
+
+      expect(normalized.mcpServer).toEqual(expected);
+      expect(normalized.attributes).not.toHaveProperty(['mlflow.mcp.server.name']);
+    });
+
+    // Stored spans JSON-encode MCP attributes, while `traces/get` returns them as literal OTLP values.
+    const RECORDED_VALUES = ['1.0.0', '1.0', '2', 'true', 'null', '[]', '"quoted"'];
+
+    const parseMcpServer = (attributes: Record<string, string> | { key: string; value: { string_value: string } }[]) =>
+      parseModelTraceToTree({ ...MOCK_V3_TRACE, data: { spans: [{ ...MOCK_V3_SPANS[0], attributes }] } })?.mcpServer;
+
+    it.each(RECORDED_VALUES)('reads a stored version and tool of %j as recorded', (value) => {
+      const mcpServer = parseMcpServer({
+        ...SERVER_NAME,
+        'mlflow.mcp.server.version': JSON.stringify(value),
+        'mlflow.mcp.tool.name': JSON.stringify(value),
+      });
+
+      expect(mcpServer).toEqual({ name: 'com.example/weather', version: value, tool: value });
+    });
+
+    it.each(RECORDED_VALUES)('reads an OTLP version and tool of %j as recorded', (value) => {
+      const mcpServer = parseMcpServer([
+        { key: 'mlflow.mcp.server.name', value: { string_value: 'com.example/weather' } },
+        { key: 'mlflow.mcp.server.version', value: { string_value: value } },
+        { key: 'mlflow.mcp.tool.name', value: { string_value: value } },
+      ]);
+
+      expect(mcpServer).toEqual({ name: 'com.example/weather', version: value, tool: value });
+    });
+
+    it.each([
+      { name: 'without MCP attributes', attributes: {} },
+      {
+        name: 'when the server name is empty',
+        attributes: { 'mlflow.mcp.server.name': JSON.stringify(''), ...VERSION },
+      },
+    ])('is undefined $name', ({ attributes }) => {
+      expect(normalizeWithAttributes(attributes).mcpServer).toBeUndefined();
+    });
+  });
 });
 
 describe('isRawModelTraceChatMessage', () => {

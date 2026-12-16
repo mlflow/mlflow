@@ -12,8 +12,9 @@ import { useIntl } from 'react-intl';
 
 import { type TraceIssueReference } from './IssueAssessmentUtils';
 import { useVisibleIssueReferences } from './hooks/useVisibleIssueReferences';
-import type { ModelTraceSpanNode } from './ModelTrace.types';
-import { Link } from './RoutingUtils';
+import type { ModelTrace, ModelTraceSpanNode } from './ModelTrace.types';
+import { getTraceInfoExperimentId, resolveTraceExperimentId } from './ModelTraceExplorer.utils';
+import { Link, useParams } from './RoutingUtils';
 
 /**
  * The Issues tab reads its selection from this query parameter, so an issue named on a span links
@@ -36,22 +37,32 @@ export const getIssueDetailsHref = (experimentId: string, issue: TraceIssueRefer
 export const ModelTraceExplorerIssueEvidence = ({
   activeSpan,
   experimentId,
+  traceInfo,
 }: {
   activeSpan: ModelTraceSpanNode;
+  /** The host's experiment, used only for a trace that names none. */
   experimentId?: string;
+  traceInfo?: ModelTrace['info'];
 }): JSX.Element | null => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
+  const { experimentId: routeExperimentId } = useParams();
   const viewIssueDetailsLabel = intl.formatMessage({
     defaultMessage: 'Open issue details in a new tab',
     description: 'Tooltip for opening the issue details page in a new browser tab',
   });
-  const issues = useVisibleIssueReferences(activeSpan.assessments);
+  const traceExperimentId = getTraceInfoExperimentId(traceInfo);
+  const issues = useVisibleIssueReferences(activeSpan.assessments, traceExperimentId);
   if (issues.length === 0) {
     return null;
   }
 
   const backgroundColor = theme.isDarkMode ? theme.colors.blue800 : theme.colors.blue100;
+  const issueExperimentId = resolveTraceExperimentId({
+    traceExperimentId,
+    hostExperimentId: experimentId,
+    routeExperimentId,
+  });
 
   return (
     <div
@@ -64,7 +75,7 @@ export const ModelTraceExplorerIssueEvidence = ({
       }}
     >
       {issues.map((issue) => {
-        const issueDetailsHref = experimentId ? getIssueDetailsHref(experimentId, issue) : undefined;
+        const issueDetailsHref = issueExperimentId ? getIssueDetailsHref(issueExperimentId, issue) : undefined;
         return (
           <div
             key={issue.id}
@@ -118,10 +129,16 @@ export const ModelTraceExplorerIssueEvidence = ({
  * How many issues a span is flagged for, on its row in the span tree, so the offending span is
  * findable without opening every span in the trace.
  */
-export const ModelTraceExplorerIssueIndicator = ({ span }: { span: ModelTraceSpanNode }): JSX.Element | null => {
+export const ModelTraceExplorerIssueIndicator = ({
+  span,
+  traceExperimentId,
+}: {
+  span: ModelTraceSpanNode;
+  traceExperimentId?: string;
+}): JSX.Element | null => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
-  const issues = useVisibleIssueReferences(span.assessments);
+  const issues = useVisibleIssueReferences(span.assessments, traceExperimentId);
   if (issues.length === 0) {
     return null;
   }

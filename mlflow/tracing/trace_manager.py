@@ -11,6 +11,7 @@ from mlflow.tracing.constant import TraceTagKey
 from mlflow.tracing.utils.prompt import update_linked_prompts_tag
 from mlflow.tracing.utils.timeout import get_trace_cache_with_timeout
 from mlflow.tracing.utils.truncation import set_request_response_preview
+from mlflow.tracking._tracking_service.utils import get_tracking_uri
 from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
@@ -25,6 +26,7 @@ class _Trace:
     prompts: list[PromptVersion] = field(default_factory=list)
     is_remote_trace: bool = False
     workspace: str | None = None
+    tracking_uri: str | None = None
 
     def to_mlflow_trace(self) -> Trace:
         trace_data = TraceData()
@@ -96,6 +98,7 @@ class InMemoryTraceManager:
                 trace_info,
                 is_remote_trace=is_remote_trace,
                 workspace=get_request_workspace(),
+                tracking_uri=get_tracking_uri(),
             )
             self._otel_id_to_mlflow_trace_id[otel_trace_id] = trace_info.trace_id
 

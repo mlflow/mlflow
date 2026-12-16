@@ -321,8 +321,11 @@ from mlflow.store.model_registry import (
 )
 from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRestStore
 from mlflow.store.model_registry.sqlalchemy_store import SqlAlchemyStore as RegistryStore
+from mlflow.store.tracing.abstract_store import AbstractTraceStore
 from mlflow.store.tracking import MAX_RESULTS_QUERY_TRACE_METRICS, SEARCH_MAX_RESULTS_THRESHOLD
+from mlflow.store.tracking.abstract_store import AbstractStore as AbstractTrackingStore
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
+from mlflow.store.tracking.file_store import FileStore
 from mlflow.telemetry.schemas import Record, Status
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
@@ -359,7 +362,11 @@ from mlflow.utils.validation import (
     MAX_CUSTOM_VIEWS_PER_EXPERIMENT,
     MAX_DATASET_RECORDS_PER_UPSERT,
 )
-from mlflow.utils.workspace_context import WorkspaceContext, get_request_workspace
+from mlflow.utils.workspace_context import (
+    ServerWorkspaceContext,
+    WorkspaceContext,
+    get_request_workspace,
+)
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 
@@ -4849,6 +4856,74 @@ def test_search_traces_v3_empty_page_token(mock_get_request_message, mock_tracki
     call_kwargs = mock_tracking_store.search_traces.call_args.kwargs
     assert call_kwargs.get("page_token") is None
     assert call_kwargs.get("max_results") == 10
+
+
+_EXPERIMENT_LOCATION = {"mlflow_experiment": {"experiment_id": "1"}}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_locations"),
+    [
+        ({"locations": [_EXPERIMENT_LOCATION]}, ["1"]),
+        # An empty list names no experiment, which is not the same as leaving `locations` out.
+        ({"locations": []}, []),
+        ({}, None),
+        ({"locations": None}, None),
+    ],
+)
+def test_search_traces_v3_locations(mock_tracking_store, body, expected_locations):
+    mock_tracking_store.search_traces.return_value = ([], None)
+
+    with app.test_request_context("/api/3.0/mlflow/traces/search", method="POST", json=body):
+        response = _search_traces_v3()
+
+    assert response.status_code == 200
+    mock_tracking_store.search_traces.assert_called_once()
+    assert mock_tracking_store.search_traces.call_args.kwargs["locations"] == expected_locations
+
+
+def test_search_traces_v3_rejects_a_non_object_body(mock_tracking_store):
+    with app.test_request_context("/api/3.0/mlflow/traces/search", method="POST", json=[]):
+        response = _search_traces_v3()
+
+    assert response.status_code == 400
+    assert "request body must be a JSON object" in response.json["message"]
+    mock_tracking_store.search_traces.assert_not_called()
+
+
+def test_search_traces_v3_with_a_store_that_cannot_search_a_workspace(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    store = FileStore(str(tmp_path))
+
+    with (
+        mock.patch(
+            "mlflow.server.handlers._get_tracking_store", return_value=store
+        ) as mock_get_tracking_store,
+        app.test_request_context("/api/3.0/mlflow/traces/search", method="POST", json={}),
+    ):
+        response = _search_traces_v3()
+
+    mock_get_tracking_store.assert_called_once()
+    assert response.status_code == 400
+    error = json.loads(response.get_data())
+    assert error["error_code"] == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    assert "without `locations` is not supported by the file store" in error["message"]
+
+
+@pytest.mark.parametrize(("body", "status_code"), [({}, 400), ({"locations": []}, 200)])
+def test_search_traces_v3_preserves_location_scope_for_external_trace_stores(body, status_code):
+    tracking_store = mock.Mock(spec=AbstractTrackingStore)
+    tracking_store.supports_trace_stores.return_value = True
+    tracking_store.trace_store = mock.Mock(spec=AbstractTraceStore)
+    with (
+        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=tracking_store),
+        app.test_request_context("/api/3.0/mlflow/traces/search", method="POST", json=body),
+    ):
+        response = _search_traces_v3()
+
+    assert response.status_code == status_code
+    tracking_store.search_traces.assert_not_called()
+    tracking_store.trace_store.search_traces.assert_not_called()
 
 
 def test_deprecated_search_traces_v2_empty_page_token(
@@ -10047,7 +10122,7 @@ def test_list_budget_windows_workspace_scoped_filters_workspace_policies():
         app.test_client() as c,
         mock.patch("mlflow.server.handlers.get_budget_tracker", return_value=tracker),
         mock.patch("mlflow.server.handlers.maybe_refresh_budget_policies"),
-        WorkspaceContext("team-a"),
+        ServerWorkspaceContext("team-a"),
     ):
         response = c.get("/ajax-api/3.0/mlflow/gateway/budgets/windows")
 
@@ -10468,7 +10543,7 @@ def test_list_budget_windows_workspace_scoped_filters_endpoint_policies():
         app.test_client() as c,
         mock.patch("mlflow.server.handlers.get_budget_tracker", return_value=tracker),
         mock.patch("mlflow.server.handlers.maybe_refresh_budget_policies"),
-        WorkspaceContext("team-a"),
+        ServerWorkspaceContext("team-a"),
     ):
         response = c.get("/ajax-api/3.0/mlflow/gateway/budgets/windows")
 
@@ -10710,7 +10785,7 @@ def test_list_budget_windows_workspace_scoped_filters_user_policies():
         app.test_client() as c,
         mock.patch("mlflow.server.handlers.get_budget_tracker", return_value=tracker),
         mock.patch("mlflow.server.handlers.maybe_refresh_budget_policies"),
-        WorkspaceContext("team-a"),
+        ServerWorkspaceContext("team-a"),
     ):
         response = c.get("/ajax-api/3.0/mlflow/gateway/budgets/windows")
 

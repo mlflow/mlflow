@@ -69,6 +69,10 @@ class _ToggleableSpanProcessor(SpanProcessor):
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         return self._inner.force_flush(timeout_millis)
 
+    @property
+    def _mlflow_otlp_exporter(self):
+        return self._inner.span_exporter if self._enabled else None
+
     def enable(self):
         self._enabled = True
 

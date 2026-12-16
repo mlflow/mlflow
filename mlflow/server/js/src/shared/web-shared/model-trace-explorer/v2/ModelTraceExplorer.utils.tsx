@@ -41,6 +41,7 @@ import type {
   ModelTraceSpanLink,
   ModelTraceExplorerTab,
   ModelTraceComparisonRole,
+  ModelTraceSpanMcpServer,
 } from './ModelTrace.types';
 import { ModelSpanType, ModelIconType, MLFLOW_TRACE_SCHEMA_VERSION_KEY, type SpanCostInfo } from './ModelTrace.types';
 import { ModelTraceExplorerIcon } from './ModelTraceExplorerIcon';
@@ -90,6 +91,9 @@ import {
   MLFLOW_SPAN_OUTPUT_KEY,
   SPAN_ATTRIBUTE_COST_KEY,
   SPAN_ATTRIBUTE_LINKED_GATEWAY_TRACE_ID_KEY,
+  SPAN_ATTRIBUTE_MCP_SERVER_NAME_KEY,
+  SPAN_ATTRIBUTE_MCP_SERVER_VERSION_KEY,
+  SPAN_ATTRIBUTE_MCP_TOOL_NAME_KEY,
   SPAN_ATTRIBUTE_MODEL_KEY,
   SPAN_ATTRIBUTE_TIME_TO_FIRST_TOKEN_MS_KEY,
   TOKEN_USAGE_METADATA_KEY,
@@ -546,6 +550,28 @@ const getCostFromSpan = (costAttributeValue: any): SpanCostInfo | undefined => {
   return undefined;
 };
 
+// MCP values are literal strings in OTLP spans but JSON-encoded in stored spans.
+const getMcpServerFromSpan = (
+  attributes: ModelTraceSpan['attributes'],
+  hasOtlpAttributes: boolean,
+): ModelTraceSpanMcpServer | undefined => {
+  const getStringAttribute = (key: string) => {
+    const rawValue = getSpanAttribute(attributes, key);
+    const value = hasOtlpAttributes ? rawValue : tryDeserializeAttribute(rawValue);
+    return isString(value) && value ? value : undefined;
+  };
+
+  const name = getStringAttribute(SPAN_ATTRIBUTE_MCP_SERVER_NAME_KEY);
+  if (!name) {
+    return undefined;
+  }
+  return {
+    name,
+    version: getStringAttribute(SPAN_ATTRIBUTE_MCP_SERVER_VERSION_KEY),
+    tool: getStringAttribute(SPAN_ATTRIBUTE_MCP_TOOL_NAME_KEY),
+  };
+};
+
 export const normalizeNewSpanData = (
   span: ModelTraceSpan,
   rootStartTime: number,
@@ -553,6 +579,8 @@ export const normalizeNewSpanData = (
   children: ModelTraceSpanNode[],
   assessmentMap: Record<string, Assessment[]>,
   traceId: string,
+  // Callers that flatten OTLP key-value attributes into a map must pass this on, since the map no longer shows it.
+  hasOtlpAttributes = Array.isArray(span.attributes),
 ): ModelTraceSpanNode => {
   const spanType = tryDeserializeAttribute(getSpanAttribute(span.attributes, 'mlflow.spanType') as string);
   const rawInputs = getSpanAttribute(span.attributes, 'mlflow.spanInputs');
@@ -580,6 +608,7 @@ export const normalizeNewSpanData = (
 
   // Extract model name, cost info, and linked gateway trace ID
   const modelName = tryDeserializeAttribute(getSpanAttribute(span.attributes, SPAN_ATTRIBUTE_MODEL_KEY) as string);
+  const mcpServer = getMcpServerFromSpan(span.attributes, hasOtlpAttributes);
   const cost = getCostFromSpan(
     tryDeserializeAttribute(getSpanAttribute(span.attributes, SPAN_ATTRIBUTE_COST_KEY) as string),
   );
@@ -631,6 +660,7 @@ export const normalizeNewSpanData = (
     assessments,
     traceId,
     modelName,
+    mcpServer,
     cost,
     linkedGatewayTraceId,
     tokenUsage: getSpanTokenUsage({ attributes: span.attributes }),
@@ -758,6 +788,7 @@ export function parseModelTraceToTree(trace: ModelTrace): ModelTraceSpanNode | n
 export function parseModelTraceToTreeWithMultipleRoots(trace: ModelTrace): ModelTraceSpanNode[] {
   const traceId = getModelTraceId(trace);
   const rawSpans = trace.trace_data?.spans ?? trace.data.spans;
+  const otlpSpanIds = new Set(rawSpans.filter((span) => Array.isArray(span.attributes)).map(getModelTraceSpanId));
 
   // Normalize span attributes to the common format (K/V list to map).
   const spans = rawSpans.map(convertOtelAttributesToMap);
@@ -799,7 +830,15 @@ export function parseModelTraceToTreeWithMultipleRoots(trace: ModelTrace): Model
     // the way we distinguish between the two.
     if (isV3ModelTraceSpan(span) || isV4ModelTraceSpan(span) || 'parent_id' in span) {
       // reusing the same function for v2 and v3 as the changes are small
-      return normalizeNewSpanData(span, globalStartTime, globalEndTime, children, assessmentMap, traceId);
+      return normalizeNewSpanData(
+        span,
+        globalStartTime,
+        globalEndTime,
+        children,
+        assessmentMap,
+        traceId,
+        otlpSpanIds.has(span_id),
+      );
     }
 
     // v1 spans

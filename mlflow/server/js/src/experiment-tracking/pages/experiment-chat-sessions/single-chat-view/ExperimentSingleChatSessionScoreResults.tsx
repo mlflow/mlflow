@@ -13,6 +13,8 @@ import { useEffect, useMemo } from 'react';
 import { FormattedMessage } from 'react-intl';
 import { ResizableBox } from 'react-resizable';
 import { isEvaluatingTracesInDetailsViewEnabled } from '@databricks/web-shared/model-trace-explorer';
+// Not re-exported from the model-trace-explorer barrel in OSS — import from its module.
+import { getTraceInfoExperimentId } from '@databricks/web-shared/model-trace-explorer/ModelTraceExplorer.utils';
 import { useRunScorerInTracesViewConfiguration } from '../../experiment-scorers/hooks/useRunScorerInTracesViewConfiguration';
 import { ScorerEvaluationScope } from '../../experiment-scorers/constants';
 
@@ -53,6 +55,7 @@ export const ExperimentSingleChatSessionScoreResults = ({
     <AssessmentsPane
       assessments={sessionAssessments}
       traceId={firstTraceInfoInSession.trace_id}
+      traceExperimentId={getTraceInfoExperimentId(firstTraceInfoInSession)}
       css={{
         paddingLeft: 0,
         border: 0,

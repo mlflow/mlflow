@@ -173,6 +173,8 @@ const HEADER_DRAG_OVERLAY_MODIFIERS: Modifiers = [snapCenterToCursor, positionHe
 
 type SortableTraceTableHeaderProps = React.ComponentPropsWithoutRef<typeof TableHeader> & {
   columnId: string;
+  /** Neither draggable nor a drop target. */
+  disabled?: boolean;
 };
 
 // A `TableHeader` made draggable for column reordering. The activator wraps only the header content
@@ -181,6 +183,7 @@ type SortableTraceTableHeaderProps = React.ComponentPropsWithoutRef<typeof Table
 // activates a drag after 8px of movement).
 const SortableTraceTableHeader = ({
   columnId,
+  disabled = false,
   children,
   style,
   ...props
@@ -189,6 +192,8 @@ const SortableTraceTableHeader = ({
   const [isPressed, setIsPressed] = useState(false);
   const { setNodeRef, setActivatorNodeRef, listeners, transform, transition, isDragging } = useSortable({
     id: columnId,
+    // The boolean form disables only dragging in @dnd-kit/sortable 7; the drop target needs the object form.
+    disabled: { draggable: disabled, droppable: disabled },
   });
 
   useEffect(() => {
@@ -224,6 +229,9 @@ const SortableTraceTableHeader = ({
       <div
         ref={setActivatorNodeRef}
         onPointerDown={(event) => {
+          if (disabled) {
+            return;
+          }
           setIsPressed(true);
           listeners?.['onPointerDown']?.(event);
         }}
@@ -234,7 +242,7 @@ const SortableTraceTableHeader = ({
           alignItems: 'center',
           width: '100%',
           minWidth: 0,
-          cursor: isActive ? 'grabbing' : 'grab',
+          cursor: disabled ? undefined : isActive ? 'grabbing' : 'grab',
           touchAction: 'none',
           userSelect: 'none',
         }}
@@ -319,6 +327,8 @@ export interface TracesTableProps {
   /** Toggle-select every trace in a session header row; omit to disable session-level selection. */
   onToggleBulkRows?: (traces: ModelTraceInfoV3[]) => void;
   onToggleBulkAll: () => void;
+  /** Hides the row, session and select-all checkboxes. */
+  hideBulkSelection?: boolean;
   sort: TraceSortColumnId;
   dir: SortDirection;
   /** In comparison rows, any comparison-sortable id, including assessment columns: the consumer sorts the rows. */
@@ -345,6 +355,11 @@ export interface TracesTableProps {
   columnHeaderActions?: Readonly<Partial<Record<string, TraceColumnHeaderAction>>>;
   /** Groups traces with a session id into collapsible session rows. Standalone traces remain rows. */
   isGroupedBySession?: boolean;
+  /**
+   * For session ids that can repeat across sources, such as experiments. Defaults to the session id, which stays
+   * the group's label either way.
+   */
+  getSessionGroupKey?: (trace: ModelTraceInfoV3, sessionId: string) => string;
   /** Maximum lines shown by input and output previews before truncation. Defaults to one line. */
   previewLineClamp?: number;
   /** Control rendered over the bottom edge of the header row, such as a toggle for rich headers. */
@@ -360,6 +375,8 @@ export interface TracesTableProps {
 
 interface GroupedTraceRows {
   sessionId?: string;
+  /** Set with `sessionId`: what the group is bucketed and expanded by. */
+  groupKey?: string;
   rows: Row<ModelTraceInfoV3>[];
 }
 
@@ -407,6 +424,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
     onToggleBulkRow,
     onToggleBulkRows,
     onToggleBulkAll,
+    hideBulkSelection = false,
     sort,
     dir,
     onSort,
@@ -421,6 +439,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
     onHideColumn,
     columnHeaderActions,
     isGroupedBySession = false,
+    getSessionGroupKey,
     previewLineClamp = 1,
     headerBottomOverlay,
     onReorderColumn,
@@ -525,6 +544,11 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
         ),
       [columns],
     );
+    const nonAggregateSessionCellIds = useMemo(
+      () =>
+        new Set(columns.flatMap((column) => (column.id && column.sessionCellIsAggregate === false ? [column.id] : []))),
+      [columns],
+    );
 
     // Matched trace rows with at least two traces open as a comparison; their trace links do the same.
     const comparisonRowByTraceId = useMemo(() => {
@@ -627,13 +651,13 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
     });
 
     const [expandedSessions, setExpandedSessions] = useState<Set<string>>(() => new Set());
-    const toggleSessionExpanded = useCallback((sessionId: string) => {
+    const toggleSessionExpanded = useCallback((groupKey: string) => {
       setExpandedSessions((current) => {
         const next = new Set(current);
-        if (next.has(sessionId)) {
-          next.delete(sessionId);
+        if (next.has(groupKey)) {
+          next.delete(groupKey);
         } else {
-          next.add(sessionId);
+          next.add(groupKey);
         }
         return next;
       });
@@ -655,11 +679,12 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
           orderedGroups.push({ rows: [row] });
           continue;
         }
-        let sessionRows = sessions.get(sessionId);
+        const groupKey = getSessionGroupKey ? getSessionGroupKey(row.original, sessionId) : sessionId;
+        let sessionRows = sessions.get(groupKey);
         if (!sessionRows) {
           sessionRows = [];
-          sessions.set(sessionId, sessionRows);
-          orderedGroups.push({ sessionId, rows: sessionRows });
+          sessions.set(groupKey, sessionRows);
+          orderedGroups.push({ sessionId, groupKey, rows: sessionRows });
         }
         sessionRows.push(row);
       }
@@ -674,7 +699,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
         });
       });
       return orderedGroups;
-    }, [isGroupedBySession, tableRows]);
+    }, [isGroupedBySession, tableRows, getSessionGroupKey]);
 
     // Persist only on the falling edge of a resize (mouseup): one write per drag, none on mount. The
     // falling-edge ref avoids the redundant mount write that a plain `if (!isResizing) persist(...)`
@@ -766,7 +791,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
     // The leading select cell lives outside the TanStack column set: 16px checkbox content plus 8px
     // padding on each side, including the explicit trailing gap before the first data column.
     // Comparison rows have no select cell: Run participates in the column model instead.
-    const selectCellWidth = isComparison ? 0 : theme.spacing.md + theme.spacing.sm * 2;
+    const selectCellWidth = isComparison || hideBulkSelection ? 0 : theme.spacing.md + theme.spacing.sm * 2;
     // Grouped mode inserts a leading expand/collapse toggle cell (a small button) before the columns;
     // reserve its width so header, session, and trace rows all stay column-aligned.
     const sessionToggleWidth = isGroupedBySession && !isComparison ? theme.general.heightSm + theme.spacing.xs : 0;
@@ -913,19 +938,21 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
             ...dataSelectCellAlign,
           }}
         >
-          <TableRowSelectCell
-            componentId={`${COMPONENT_ID}.row-select`}
-            checked={isBulkChecked}
-            onChange={(event) => onToggleBulkRow(row.original, !isGroupedBySession && isShiftModifiedEvent(event))}
-            checkboxLabel={intl.formatMessage(
-              {
-                defaultMessage: 'Select trace {traceId}',
-                description: 'Aria label for the per-row select checkbox in the traces table',
-              },
-              { traceId: row.original.trace_id },
-            )}
-            {...stopPropagationProps}
-          />
+          {!hideBulkSelection && (
+            <TableRowSelectCell
+              componentId={`${COMPONENT_ID}.row-select`}
+              checked={isBulkChecked}
+              onChange={(event) => onToggleBulkRow(row.original, !isGroupedBySession && isShiftModifiedEvent(event))}
+              checkboxLabel={intl.formatMessage(
+                {
+                  defaultMessage: 'Select trace {traceId}',
+                  description: 'Aria label for the per-row select checkbox in the traces table',
+                },
+                { traceId: row.original.trace_id },
+              )}
+              {...stopPropagationProps}
+            />
+          )}
           {includeSessionToggleSpacer && renderSessionToggleSpacer()}
           {row.getVisibleCells().map((cell) => (
             <TableCell key={cell.id} css={{ verticalAlign: 'middle' }} style={columnStyles.get(cell.column.id)}>
@@ -1710,16 +1737,18 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
               someRowsSelected={isAllOnPageSelected || isSomeOnPageSelected}
             >
               <TableRow isHeader css={headerRowCss} style={headerRowStyle}>
-                <TableRowSelectCell
-                  componentId={`${COMPONENT_ID}.row-select-all`}
-                  checked={isAllOnPageSelected}
-                  indeterminate={isSomeOnPageSelected && !isAllOnPageSelected}
-                  onChange={onToggleBulkAll}
-                  checkboxLabel={intl.formatMessage({
-                    defaultMessage: 'Select all traces on this page',
-                    description: 'Aria label for the select-all checkbox in the traces table header',
-                  })}
-                />
+                {!hideBulkSelection && (
+                  <TableRowSelectCell
+                    componentId={`${COMPONENT_ID}.row-select-all`}
+                    checked={isAllOnPageSelected}
+                    indeterminate={isSomeOnPageSelected && !isAllOnPageSelected}
+                    onChange={onToggleBulkAll}
+                    checkboxLabel={intl.formatMessage({
+                      defaultMessage: 'Select all traces on this page',
+                      description: 'Aria label for the select-all checkbox in the traces table header',
+                    })}
+                  />
+                )}
                 {isGroupedBySession && renderSessionToggleSpacer()}
                 <SortableContext items={reorderableHeaderIds} strategy={horizontalListSortingStrategy}>
                   {leafHeaders.map((header) => {
@@ -1739,6 +1768,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                       <SortableTraceTableHeader
                         key={header.id}
                         columnId={columnId}
+                        disabled={columnDef.enableReordering === false}
                         componentId={`${COMPONENT_ID}.header`}
                         header={header}
                         column={header.column}
@@ -1772,7 +1802,9 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                       css={{ ...rowPaddingCss, ...dataSelectCellAlign }}
                       style={dataRowStyle}
                     >
-                      <TableRowSelectCell componentId={`${COMPONENT_ID}.row-select.skeleton`} noCheckbox />
+                      {!hideBulkSelection && (
+                        <TableRowSelectCell componentId={`${COMPONENT_ID}.row-select.skeleton`} noCheckbox />
+                      )}
                       {isGroupedBySession && renderSessionToggleSpacer()}
                       {leafHeaders.map((header) => (
                         <TableCell
@@ -1786,19 +1818,19 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                     </TableRow>
                   ))
                 : groupedRows
-                  ? groupedRows.map(({ sessionId, rows }) => {
+                  ? groupedRows.map(({ sessionId, groupKey, rows }) => {
                       // A standalone trace (no session id) renders as an ordinary row, indented under the
                       // toggle column so it lines up with the session rows' content.
-                      if (!sessionId) {
+                      if (!sessionId || groupKey === undefined) {
                         return renderTraceRow(rows[0], true);
                       }
-                      const isExpanded = expandedSessions.has(sessionId);
+                      const isExpanded = expandedSessions.has(groupKey);
                       const tracesInSession = rows.map((row) => row.original);
                       const selectedCount = tracesInSession.filter((trace) =>
                         selectedForBulk.has(trace.trace_id),
                       ).length;
                       return (
-                        <Fragment key={sessionId}>
+                        <Fragment key={groupKey}>
                           <TableRow
                             isHeader
                             style={sessionRowStyle}
@@ -1813,21 +1845,23 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                                 : undefined
                             }
                           >
-                            <TableRowSelectCell
-                              componentId={`${COMPONENT_ID}.session-select`}
-                              checked={selectedCount === tracesInSession.length}
-                              indeterminate={selectedCount > 0 && selectedCount < tracesInSession.length}
-                              isDisabled={!onToggleBulkRows}
-                              onChange={() => onToggleBulkRows?.(tracesInSession)}
-                              {...stopPropagationProps}
-                              checkboxLabel={intl.formatMessage(
-                                {
-                                  defaultMessage: 'Select session {sessionId}',
-                                  description: 'Aria label for selecting every trace in a grouped session',
-                                },
-                                { sessionId },
-                              )}
-                            />
+                            {!hideBulkSelection && (
+                              <TableRowSelectCell
+                                componentId={`${COMPONENT_ID}.session-select`}
+                                checked={selectedCount === tracesInSession.length}
+                                indeterminate={selectedCount > 0 && selectedCount < tracesInSession.length}
+                                isDisabled={!onToggleBulkRows}
+                                onChange={() => onToggleBulkRows?.(tracesInSession)}
+                                {...stopPropagationProps}
+                                checkboxLabel={intl.formatMessage(
+                                  {
+                                    defaultMessage: 'Select session {sessionId}',
+                                    description: 'Aria label for selecting every trace in a grouped session',
+                                  },
+                                  { sessionId },
+                                )}
+                              />
+                            )}
                             <div css={{ width: sessionToggleWidth, flexShrink: 0 }}>
                               <Button
                                 componentId={`${COMPONENT_ID}.session-toggle`}
@@ -1852,7 +1886,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                                 }
                                 onClick={(event) => {
                                   event.stopPropagation();
-                                  toggleSessionExpanded(sessionId);
+                                  toggleSessionExpanded(groupKey);
                                 }}
                               />
                             </div>
@@ -1885,7 +1919,8 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                                             : // Suppress product-owned aggregates when the page may not
                                               // contain all traces for this session — a partial total is
                                               // more confusing than a blank. Mirrors onToggleBulkRows.
-                                              sessionsMayBeIncomplete
+                                              sessionsMayBeIncomplete &&
+                                                !nonAggregateSessionCellIds.has(header.column.id)
                                               ? null
                                               : (sessionCellRenderers.get(header.column.id)?.(tracesInSession) ?? null)}
                                 </TableCell>
@@ -1917,16 +1952,18 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
             someRowsSelected={isAllOnPageSelected || isSomeOnPageSelected}
           >
             <TableRow isHeader css={headerRowCss} style={headerRowStyle}>
-              <TableRowSelectCell
-                componentId={`${COMPONENT_ID}.row-select-all`}
-                checked={isAllOnPageSelected}
-                indeterminate={isSomeOnPageSelected && !isAllOnPageSelected}
-                onChange={onToggleBulkAll}
-                checkboxLabel={intl.formatMessage({
-                  defaultMessage: 'Select all traces on this page',
-                  description: 'Aria label for the select-all checkbox in the traces table header',
-                })}
-              />
+              {!hideBulkSelection && (
+                <TableRowSelectCell
+                  componentId={`${COMPONENT_ID}.row-select-all`}
+                  checked={isAllOnPageSelected}
+                  indeterminate={isSomeOnPageSelected && !isAllOnPageSelected}
+                  onChange={onToggleBulkAll}
+                  checkboxLabel={intl.formatMessage({
+                    defaultMessage: 'Select all traces on this page',
+                    description: 'Aria label for the select-all checkbox in the traces table header',
+                  })}
+                />
+              )}
               {isGroupedBySession && renderSessionToggleSpacer()}
               {leafHeaders.map((header) => {
                 const columnId = header.column.id;
@@ -1976,7 +2013,9 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                     css={{ ...rowPaddingCss, ...dataSelectCellAlign }}
                     style={dataRowStyle}
                   >
-                    <TableRowSelectCell componentId={`${COMPONENT_ID}.row-select.skeleton`} noCheckbox />
+                    {!hideBulkSelection && (
+                      <TableRowSelectCell componentId={`${COMPONENT_ID}.row-select.skeleton`} noCheckbox />
+                    )}
                     {isGroupedBySession && renderSessionToggleSpacer()}
                     {leafHeaders.map((header) => (
                       <TableCell
@@ -1990,17 +2029,17 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                   </TableRow>
                 ))
               : groupedRows
-                ? groupedRows.map(({ sessionId, rows }) => {
+                ? groupedRows.map(({ sessionId, groupKey, rows }) => {
                     // A standalone trace (no session id) renders as an ordinary row, indented under the
                     // toggle column so it lines up with the session rows' content.
-                    if (!sessionId) {
+                    if (!sessionId || groupKey === undefined) {
                       return renderTraceRow(rows[0], true);
                     }
-                    const isExpanded = expandedSessions.has(sessionId);
+                    const isExpanded = expandedSessions.has(groupKey);
                     const tracesInSession = rows.map((row) => row.original);
                     const selectedCount = tracesInSession.filter((trace) => selectedForBulk.has(trace.trace_id)).length;
                     return (
-                      <Fragment key={sessionId}>
+                      <Fragment key={groupKey}>
                         <TableRow
                           isHeader
                           style={sessionRowStyle}
@@ -2015,21 +2054,23 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                               : undefined
                           }
                         >
-                          <TableRowSelectCell
-                            componentId={`${COMPONENT_ID}.session-select`}
-                            checked={selectedCount === tracesInSession.length}
-                            indeterminate={selectedCount > 0 && selectedCount < tracesInSession.length}
-                            isDisabled={!onToggleBulkRows}
-                            onChange={() => onToggleBulkRows?.(tracesInSession)}
-                            {...stopPropagationProps}
-                            checkboxLabel={intl.formatMessage(
-                              {
-                                defaultMessage: 'Select session {sessionId}',
-                                description: 'Aria label for selecting every trace in a grouped session',
-                              },
-                              { sessionId },
-                            )}
-                          />
+                          {!hideBulkSelection && (
+                            <TableRowSelectCell
+                              componentId={`${COMPONENT_ID}.session-select`}
+                              checked={selectedCount === tracesInSession.length}
+                              indeterminate={selectedCount > 0 && selectedCount < tracesInSession.length}
+                              isDisabled={!onToggleBulkRows}
+                              onChange={() => onToggleBulkRows?.(tracesInSession)}
+                              {...stopPropagationProps}
+                              checkboxLabel={intl.formatMessage(
+                                {
+                                  defaultMessage: 'Select session {sessionId}',
+                                  description: 'Aria label for selecting every trace in a grouped session',
+                                },
+                                { sessionId },
+                              )}
+                            />
+                          )}
                           <div css={{ width: sessionToggleWidth, flexShrink: 0 }}>
                             <Button
                               componentId={`${COMPONENT_ID}.session-toggle`}
@@ -2054,7 +2095,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                               }
                               onClick={(event) => {
                                 event.stopPropagation();
-                                toggleSessionExpanded(sessionId);
+                                toggleSessionExpanded(groupKey);
                               }}
                             />
                           </div>
@@ -2084,7 +2125,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                                         ? flexRender(firstCell.column.columnDef.cell, firstCell.getContext())
                                         : header.column.id === 'state' && lastCell
                                           ? flexRender(lastCell.column.columnDef.cell, lastCell.getContext())
-                                          : sessionsMayBeIncomplete
+                                          : sessionsMayBeIncomplete && !nonAggregateSessionCellIds.has(header.column.id)
                                             ? null
                                             : (sessionCellRenderers.get(header.column.id)?.(tracesInSession) ?? null)}
                               </TableCell>

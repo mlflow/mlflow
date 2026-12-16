@@ -351,6 +351,13 @@ export interface SpanCostInfo {
   total_cost: number;
 }
 
+/** `version` is absent when unknown, and `tool` is set only on tool-call spans. */
+export interface ModelTraceSpanMcpServer {
+  name: string;
+  version?: string;
+  tool?: string;
+}
+
 /**
  * Represents a single node in the model trace tree.
  */
@@ -366,6 +373,7 @@ export interface ModelTraceSpanNode
   parentId?: string | null;
   traceId: string;
   modelName?: string;
+  mcpServer?: ModelTraceSpanMcpServer;
   cost?: SpanCostInfo;
   linkedGatewayTraceId?: string;
   tokenUsage?: SpanTokenUsage;

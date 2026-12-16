@@ -660,6 +660,10 @@ class RestStore(
                 "Searching traces by model_id is not supported on the current tracking server.",
             )
 
+        if locations is not None and not locations:
+            # Protobuf JSON drops an empty list, so the server would see no locations at all.
+            return [], None
+
         return self._search_traces(
             locations=locations,
             filter_string=filter_string,
@@ -670,7 +674,7 @@ class RestStore(
 
     def _search_traces(
         self,
-        locations: list[str],
+        locations: list[str] | None,
         filter_string: str | None = None,
         max_results: int = SEARCH_TRACES_DEFAULT_MAX_RESULTS,
         order_by: list[str] | None = None,
@@ -678,7 +682,7 @@ class RestStore(
     ) -> tuple[list[TraceInfo], str | None]:
         # Create trace_locations from experiment_ids for the V3 API
         trace_locations = []
-        for exp_id in locations:
+        for exp_id in locations or []:
             try:
                 location = TraceLocation.from_experiment_id(exp_id)
                 proto_location = location.to_proto()
@@ -703,7 +707,27 @@ class RestStore(
         try:
             response_proto = self._call_endpoint(SearchTracesV3, req_body, v3_endpoint)
         except MlflowException as e:
-            if e.error_code == databricks_pb2.ErrorCode.Name(databricks_pb2.ENDPOINT_NOT_FOUND):
+            endpoint_not_found = e.error_code == databricks_pb2.ErrorCode.Name(
+                databricks_pb2.ENDPOINT_NOT_FOUND
+            )
+            # The V2 fallback below needs experiment IDs.
+            if locations is None and endpoint_not_found:
+                raise MlflowException.invalid_parameter_value(
+                    "The tracking server returned 404 for the trace search endpoint. Check that "
+                    "the tracking URI is correct. If it is, the server is too old to search "
+                    "traces without `locations`: upgrade it, or specify the experiments to search."
+                ) from e
+            if (
+                locations is None
+                and e.error_code
+                == databricks_pb2.ErrorCode.Name(databricks_pb2.INVALID_PARAMETER_VALUE)
+                and "Missing value for required parameter 'locations'" in e.message
+            ):
+                raise MlflowException.invalid_parameter_value(
+                    "This tracking server does not support searching traces without `locations`. "
+                    "Upgrade the server, or specify the experiments to search."
+                ) from e
+            if endpoint_not_found:
                 _logger.debug(
                     "Server does not support SearchTracesV3 API yet. Falling back to V2 API."
                 )

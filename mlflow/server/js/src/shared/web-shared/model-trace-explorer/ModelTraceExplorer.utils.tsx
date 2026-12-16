@@ -76,7 +76,12 @@ import { normalizeVercelAIChatInput, normalizeVercelAIChatOutput } from './chat-
 import { isOtelGenAIChatMessage, normalizeOtelGenAIChatMessage } from './chat-utils/otel';
 import { normalizePydanticAIChatInput, normalizePydanticAIChatOutput } from './chat-utils/pydanticai';
 import { getTimelineTreeNodesList, isNodeImportant } from './timeline-tree/TimelineTree.utils';
-import { decodeOtelAnyValue, getSpanAttribute, isOtelAnyValue } from '../genai-traces-table/utils/TraceUtils';
+import {
+  decodeOtelAnyValue,
+  getExperimentIdFromTraceLocation,
+  getSpanAttribute,
+  isOtelAnyValue,
+} from '../genai-traces-table/utils/TraceUtils';
 import Utils from '../../../common/utils/Utils';
 import { normalizeMistralChatInput, normalizeMistralChatOutput } from './chat-utils/mistral';
 import {
@@ -811,21 +816,32 @@ export function isV3ModelTraceInfo(
 }
 
 export const getTraceHref = (traceId: string, traceInfo: ModelTrace['info'] | undefined): string | undefined => {
-  if (!traceInfo) return undefined;
-
-  let experimentId: string | undefined;
-  if (isV3ModelTraceInfo(traceInfo)) {
-    if (traceInfo.trace_location?.type === 'MLFLOW_EXPERIMENT') {
-      experimentId = traceInfo.trace_location.mlflow_experiment?.experiment_id;
-    }
-  } else {
-    experimentId = traceInfo.experiment_id;
-  }
-
+  const experimentId = getTraceInfoExperimentId(traceInfo);
   if (!experimentId) return undefined;
   const params = new URLSearchParams({ traceId });
   return `${getExperimentPageTracesTabRoute(experimentId)}?${params.toString()}`;
 };
+
+export const getTraceInfoExperimentId = (traceInfo: ModelTrace['info'] | undefined): string | undefined => {
+  if (!traceInfo) return undefined;
+  return isV3ModelTraceInfo(traceInfo)
+    ? getExperimentIdFromTraceLocation(traceInfo.trace_location)
+    : traceInfo.experiment_id;
+};
+
+/**
+ * A host can list traces from many experiments, so its experiment stands in only for a trace that names none.
+ * Empty ids count as unknown.
+ */
+export const resolveTraceExperimentId = ({
+  traceExperimentId,
+  hostExperimentId,
+  routeExperimentId,
+}: {
+  traceExperimentId?: string;
+  hostExperimentId?: string;
+  routeExperimentId?: string;
+}): string | undefined => traceExperimentId || hostExperimentId || routeExperimentId || undefined;
 
 export function isV4ModelTraceSpan(span: ModelTraceSpan): span is ModelTraceSpanV4 {
   return 'start_time_unix_nano' in span && Array.isArray(span.attributes);

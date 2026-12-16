@@ -97,6 +97,154 @@ mlflow.genai.delete_mcp_access_endpoint(
 )
 ```
 
+## Link Traces to MCP Servers
+
+Call `span.link_mcp_server()` to record which registered MCP server an operation uses. Pass an
+`MCPServerRef`, an `MCPServerVersion`, or an `MCPAccessEndpoint`:
+
+```python
+import mlflow
+from mlflow.entities import MCPServerRef
+
+with mlflow.start_span("weather.forecast", span_type="TOOL") as span:
+    span.link_mcp_server(MCPServerRef("com.example/weather", version="1.0.0"), tool="forecast")
+    # Invoke the MCP tool here.
+
+# Resolve an alias to a concrete version when the span is annotated.
+with mlflow.start_span("weather.discover") as span:
+    span.link_mcp_server(MCPServerRef("com.example/weather", alias="production"))
+
+# A name-only reference leaves the version unknown; it does not resolve "latest".
+with mlflow.start_span("weather.resources") as span:
+    span.link_mcp_server(MCPServerRef("com.example/weather"))
+```
+
+`version` and `alias` are mutually exclusive. Version strings are preserved exactly, including
+surrounding whitespace.
+For a version object returned by
+`mlflow.genai.get_mcp_server_version()`, pass the object directly; no lookup is needed:
+
+```python
+version = mlflow.genai.get_mcp_server_version("com.example/weather", "1.0.0")
+with mlflow.start_span("weather.forecast", span_type="TOOL") as span:
+    span.link_mcp_server(version, tool="forecast")
+```
+
+You can also pass an access endpoint obtained from the registry:
+
+```python
+endpoint = mlflow.genai.get_mcp_access_endpoint(
+    server_name="com.example/weather", endpoint_id="ae-weather"
+)
+with mlflow.start_span("weather.forecast", span_type="TOOL") as span:
+    span.link_mcp_server(endpoint, tool="forecast")
+```
+
+Pass an `MCPServerRef`, `MCPServerVersion`, or `MCPAccessEndpoint`; raw URLs are not accepted.
+If an endpoint resolves without a version, linking records only the server name. If its URL or
+transport changes, reload the endpoint before linking.
+
+Supply `tool` when tracing a tool invocation; omit it for discovery, resource, and prompt
+operations. A span can link to only one server name/version pair. Attempts to change that
+identity—including adding a version to a name-only link—raise an error.
+
+Linking records the registry's intended server identity; it does not verify which version the
+remote server serves.
+
+Resolution uses the tracking server and workspace captured when the trace started. Version
+and endpoint objects from another workspace are rejected. Alias lookup failures also raise an error, and failed
+calls leave the span attributes unchanged. Stored traces retain the concrete version observed
+when linked, even if an alias is later retargeted.
+
+Manually linking a span does not require an MCP client framework or the `mcp` extra.
+
+### Automatically link LangChain MCP tools
+
+For LangChain 1.4.0+, install `langchain[mcp]` in your application environment. If your MLflow
+tracking server uses `mlflow[mcp]`, run it in a separate environment because the two packages
+require different FastMCP versions.
+
+In the workspace where you record traces, register exactly one access endpoint matching the
+adapter's URL and transport (Streamable HTTP or SSE). Call `mlflow.langchain.autolog()` before
+creating the adapter so MLflow can link each tool span to the server version resolved at discovery.
+
+The example assumes a running tracking server and a Streamable HTTP MCP server with a
+`forecast(city)` tool.
+
+```python
+import asyncio
+
+import mlflow
+from langchain.mcp import MCPAdapter
+
+mlflow.set_tracking_uri("http://localhost:5000")
+mcp_url = "http://localhost:8000/mcp"
+
+mlflow.genai.register_mcp_server(
+    server_json={"name": "io.acme/weather", "version": "1.0.0", "description": "Weather"},
+    status="active",
+    tools=[],
+)
+mlflow.genai.create_mcp_access_endpoint(
+    server_name="io.acme/weather", url=mcp_url, server_version="1.0.0"
+)
+mlflow.set_experiment("MCP tool tracing")
+mlflow.langchain.autolog()
+
+
+async def invoke_forecast():
+    async with MCPAdapter(mcp_url) as adapter:
+        tools = {tool.name: tool for tool in await adapter.list_tools()}
+        await tools["forecast"].ainvoke({"city": "Boston"})
+
+
+asyncio.run(invoke_forecast())
+
+trace = mlflow.get_trace(mlflow.get_last_active_trace_id(), flush=True)
+[span] = trace.data.spans
+assert span.attributes["mlflow.mcp.server.name"] == "io.acme/weather"
+assert span.attributes["mlflow.mcp.server.version"] == "1.0.0"
+assert span.attributes["mlflow.mcp.tool.name"] == "forecast"
+```
+
+#### Troubleshoot missing links
+
+- After an alias changes, call `list_tools()` again. If the URL changes, create an adapter for
+  the new URL. Check that the matching endpoint still exists in the same tracking server and workspace.
+- If you created the adapter before enabling autologging, create a new adapter. If a prebuilt
+  FastMCP client was already connected, close its connection. Then call `list_tools()` on the adapter.
+  Use a direct Streamable HTTP or SSE transport for prebuilt clients. Clients built
+  from an `mcpServers` configuration do not support automatic linking. Configure authentication
+  on the transport or client.
+- A failed or timed-out registry lookup leaves the span unlinked. The workspace lookup runs
+  alongside the tool call and can delay its result. For native MLflow export to a workspace-enabled
+  tracking server, set `MLFLOW_WORKSPACE` before starting the trace to avoid that extra request.
+
+### Link spans exported through OTLP
+
+When exporting OpenTelemetry spans directly to MLflow through OTLP, set the MCP attributes
+on the span as literal strings, without JSON encoding:
+
+```python
+from opentelemetry import trace
+
+tracer = trace.get_tracer(__name__)
+with tracer.start_as_current_span("weather.forecast") as span:
+    span.set_attribute("mlflow.mcp.server.name", "com.example/weather")
+    span.set_attribute("mlflow.mcp.server.version", "1.0.0")
+    span.set_attribute("mlflow.mcp.tool.name", "forecast")
+```
+
+The server name is required to create a link. Omit the version when it is unknown, and omit
+the tool name for discovery, resource, and prompt operations. OTLP ingestion does not resolve
+aliases. The workspace comes from the `X-MLFLOW-WORKSPACE` request header or the server's
+configured default workspace. For automatic LangChain links, export directly to the tracking
+server's `/v1/traces` HTTP endpoint in the workspace where the tools were discovered. With
+dual export, both destinations must match.
+
+If FastMCP follows an HTTP redirect, the client span still links to the configured endpoint.
+To identify the server that handled the request, set the MCP attributes on a span at that server.
+
 ## Connection Instructions
 
 The MLflow UI generates ready-to-use connection instructions for registered MCP servers. Click the **Connect** button on any server card to see instructions for:

@@ -25,6 +25,7 @@ export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: 
   showGraph,
   onToggleGraph,
   className,
+  traceExperimentId,
 }: {
   selectedNode?: NodeType;
   setSelectedNode: (node: ModelTraceSpanNode) => void;
@@ -38,6 +39,7 @@ export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: 
   showGraph?: boolean;
   onToggleGraph?: () => void;
   className?: string;
+  traceExperimentId?: string;
 }): React.ReactElement => {
   const { theme } = useDesignSystemTheme();
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
@@ -152,6 +154,7 @@ export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: 
                     onSelect={onSpanClick}
                     linesToRender={row.linesToRender}
                     renderChildren={false}
+                    traceExperimentId={traceExperimentId}
                   />
                 </div>
               );
@@ -170,6 +173,7 @@ export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: 
                 traceEndTime={traceEndTime}
                 onSelect={onSpanClick}
                 linesToRender={[]}
+                traceExperimentId={traceExperimentId}
               />
             ))}
           </>
@@ -191,6 +195,7 @@ export const TimelineTree = <NodeType extends ModelTraceSpanNode & { children?: 
       virtualized,
       rowVirtualizer,
       expandedRows,
+      traceExperimentId,
     ],
   );
 

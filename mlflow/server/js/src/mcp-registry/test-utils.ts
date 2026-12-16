@@ -47,6 +47,11 @@ export const getMockedSearchMCPServerVersionsResponse = (versions: MCPServerVers
     res(ctx.json({ mcp_server_versions: versions, next_page_token: undefined })),
   );
 
+export const getMockedSearchMCPServerVersionsErrorResponse = (status: number, message: string) =>
+  rest.get(getAjaxUrl(`${BASE_URL}/:name/versions`), (_req, res, ctx) =>
+    res(ctx.status(status), ctx.json({ message })),
+  );
+
 export const getMockedUpdateMCPServerVersionResponse = (version: MCPServerVersion) =>
   rest.patch(getAjaxUrl(`${BASE_URL}/:name/versions/:version`), (_req, res, ctx) => res(ctx.json(version)));
 

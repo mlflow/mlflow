@@ -58,7 +58,7 @@ export const TRACKING_STORE_SPANS_LOCATION = 'TRACKING_STORE';
  */
 export const getExperimentIdFromTraceLocation = (location?: ModelTraceLocation): string | undefined => {
   if (location?.type === 'MLFLOW_EXPERIMENT') {
-    return location.mlflow_experiment.experiment_id;
+    return location.mlflow_experiment?.experiment_id;
   }
   return undefined;
 };

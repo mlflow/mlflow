@@ -5,6 +5,7 @@ import {
   Button,
   ColumnsIcon,
   DropdownMenu,
+  ForkHorizontalIcon,
   GenericSkeleton,
   Header,
   OverflowIcon,
@@ -15,6 +16,7 @@ import {
   Tag,
   Tooltip,
   Typography,
+  WarningIcon,
   ZoomMarqueeSelection,
   useDesignSystemTheme,
 } from '@databricks/design-system';
@@ -41,9 +43,12 @@ import { useEditServerModal } from '../hooks/useEditServerModal';
 import { MCPServerVersionList } from '../components/MCPServerVersionList';
 import { MCPServerVersionDetail } from '../components/MCPServerVersionDetail';
 import { MCPServerVersionCompare } from '../components/MCPServerVersionCompare';
+import { MCPServerTracesView } from '../components/MCPServerTracesView';
 import { MCPServerTagsBox } from '../components/MCPServerTagsBox';
+import { MCPRegistryEmptyState } from '../components/MCPRegistryEmptyState';
 import { MCPServerDetailViewMode, MCPStatus } from '../types';
 import { useMCPServerDetailViewState } from '../hooks/useMCPServerDetailViewState';
+import { useMCPServerTracedVersions } from '../hooks/useMCPServerTracedVersions';
 import { useSelectedMCPServerVersion } from '../hooks/useSelectedMCPServerVersion';
 import { formatStatusLabel, LATEST_ALIAS, resolveDisplayName, STATUS_TAG_COLOR } from '../utils';
 import { lineClampStyles } from '../styles';
@@ -55,6 +60,28 @@ const getAliasesModalTitle = (version: string) => (
     defaultMessage="Add/edit alias for MCP server version {version}"
     description="Title for the edit aliases modal on the MCP server detail page"
     values={{ version }}
+  />
+);
+
+const MCPServerVersionsErrorState = ({ error, onRetry }: { error: Error; onRetry: () => void }) => (
+  <MCPRegistryEmptyState
+    fullHeight
+    image={<WarningIcon />}
+    title={
+      <FormattedMessage
+        defaultMessage="Couldn't load the versions"
+        description="Title of the error state shown in place of the traces in the traces mode of the MCP server details page, when the versions in the URL can't be checked because the versions list failed to load"
+      />
+    }
+    description={error.message}
+    button={
+      <Button componentId="mlflow.mcp_registry.detail.traces.versions_error.retry" onClick={() => onRetry()}>
+        <FormattedMessage
+          defaultMessage="Retry"
+          description="Button of the error state of the traces mode of the MCP server details page that loads the versions list again"
+        />
+      </Button>
+    }
   />
 );
 
@@ -76,6 +103,7 @@ const MCPServerDetailPage = () => {
     data: versions,
     isLoading: versionsLoading,
     error: versionsError,
+    refetch: refetchVersions,
     hasMoreVersions,
   } = useMCPServerVersionsQuery(serverName);
   const { data: latestVersion } = useLatestMCPServerVersionQuery(serverName);
@@ -83,11 +111,11 @@ const MCPServerDetailPage = () => {
 
   const { canUpdate, canDelete, isDimmed } = useServerState(server);
 
-  const { viewState, setPreviewMode, setCompareMode, setComparedVersion, switchSides } = useMCPServerDetailViewState(
-    versions,
-    selectedVersion,
-    setSelectedVersion,
-  );
+  const { viewState, setPreviewMode, setCompareMode, setTracesMode, setComparedVersion, switchSides } =
+    useMCPServerDetailViewState(versions, selectedVersion, setSelectedVersion);
+
+  const { showAllTraces, tracedVersions, tickedVersions, toggleTracedVersion, setShowAllTraces } =
+    useMCPServerTracedVersions(versions);
 
   const currentVersion = versions?.find((v) => v.version === selectedVersion);
 
@@ -340,6 +368,12 @@ const MCPServerDetailPage = () => {
                   <FormattedMessage defaultMessage="Compare" description="MCP server detail compare tab" />
                 </div>
               </SegmentedControlButton>
+              <SegmentedControlButton value={MCPServerDetailViewMode.TRACES} onClick={setTracesMode}>
+                <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}>
+                  <ForkHorizontalIcon />
+                  <FormattedMessage defaultMessage="Traces" description="MCP server detail traces tab" />
+                </div>
+              </SegmentedControlButton>
             </SegmentedControlGroup>
           </div>
           <Spacer shrinks={false} size="sm" />
@@ -358,6 +392,12 @@ const MCPServerDetailPage = () => {
               mode={viewState.mode}
               onSelectVersion={setSelectedVersion}
               onSelectComparedVersion={setComparedVersion}
+              tracesSelection={{
+                tickedVersions,
+                onToggleVersion: toggleTracedVersion,
+                showAllTraces,
+                onShowAllTracesChange: setShowAllTraces,
+              }}
               isLoading={versionsLoading}
               serverDisplayName={displayName}
               aliasesByVersion={aliasesByVersion}
@@ -384,6 +424,17 @@ const MCPServerDetailPage = () => {
               comparedEndpoints={comparedEndpoints}
               onSwitchSides={switchSides}
             />
+          ) : viewState.mode === MCPServerDetailViewMode.TRACES ? (
+            // Versions in the URL count only once the list confirms them, so their traces wait for it.
+            versionsError && !showAllTraces ? (
+              <MCPServerVersionsErrorState error={versionsError} onRetry={refetchVersions} />
+            ) : (
+              <MCPServerTracesView
+                serverName={serverName}
+                versions={tracedVersions}
+                isLoadingVersions={versionsLoading}
+              />
+            )
           ) : (
             <MCPServerVersionDetail
               server={server}

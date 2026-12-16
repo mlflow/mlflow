@@ -11,7 +11,6 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { FormattedMessage } from 'react-intl';
 import {
-  createTraceV4LongIdentifier,
   isV3ModelTraceInfo,
   ModelTraceExplorer,
   ModelTraceExplorerDrawer,
@@ -26,7 +25,6 @@ import { useQueryClient } from '@databricks/web-shared/query-client';
 import {
   convertTraceInfoV3ToRunEvalEntry,
   createTraceLocationForExperiment,
-  doesTraceSupportV4API,
   getTraceV4QueryKey,
   invalidateMlflowSearchTracesCache,
   useSearchMlflowTraces,
@@ -44,6 +42,7 @@ import {
   PAIRWISE_REVIEW_MODE_PARAM,
   TRACE_ID_PARAM,
 } from '../hooks/useTracesV4UrlState';
+import { getTraceUrlId } from '../utils/traceUrlId';
 import { TracesV4PairwiseReviewContent } from './TracesV4PairwiseReviewContent';
 import { TracesV4SessionDrawerBody } from './TracesV4SessionDrawerContent';
 
@@ -82,7 +81,7 @@ export interface TracesV4TraceDrawerProps {
   experimentId: string;
   /** The current page's traces — next/back navigates within this list only. */
   traces: ModelTraceInfoV3[];
-  /** Writes the newly-selected trace's id to the URL (as a long id — see {@link idOf}). */
+  /** Writes the newly-selected trace's id to the URL (as a long id — see {@link getTraceUrlId}). */
   onSelectTrace: (traceId: string) => void;
   /** Optional span-selection navigation owned by the embedding page. */
   onSelectSpan?: (spanId?: string) => void;
@@ -97,10 +96,6 @@ export interface TracesV4TraceDrawerProps {
 }
 
 const SESSION_ID_PREVIEW_LENGTH = 8;
-
-/** The id the URL uses for a trace: the V4 long id for UC-backed traces, the bare id otherwise. */
-const idOf = (trace: ModelTraceInfoV3): string =>
-  doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id;
 
 /**
  * Detail drawer for the v4 Traces tab. Renders the shared `ModelTraceExplorerDrawer` (replacing the
@@ -131,7 +126,7 @@ export const TracesV4TraceDrawer = ({
   // Depends only on props (`traces`, `traceId`), so it's safe to compute before the hooks below and
   // feed the clicked row's timing into `useGetTrace` for time-hint derivation. `undefined` for a
   // deep-link whose row isn't on the current page.
-  const currentIndex = traces.findIndex((trace) => idOf(trace) === traceId);
+  const currentIndex = traces.findIndex((trace) => getTraceUrlId(trace) === traceId);
   const currentInfo = currentIndex >= 0 ? traces[currentIndex] : undefined;
 
   // `useGetTrace` parses the `trace:/…` long id itself, so it also serves deep-links where the row
@@ -157,7 +152,7 @@ export const TracesV4TraceDrawer = ({
       ? candidateTraceId
       : baselineTraceId
     : undefined;
-  const counterpartInfo = traces.find((trace) => idOf(trace) === counterpartTraceId);
+  const counterpartInfo = traces.find((trace) => getTraceUrlId(trace) === counterpartTraceId);
   // Disabled (no request) while `counterpartTraceId` is empty, i.e. outside comparison mode.
   const {
     data: counterpartTraceData,
@@ -208,7 +203,7 @@ export const TracesV4TraceDrawer = ({
           experimentId={experimentId}
           sessionId={session.sessionId}
           selectedTraceId={traceId}
-          onViewTrace={(traceInfo) => session.onViewTrace(idOf(traceInfo))}
+          onViewTrace={(traceInfo) => session.onViewTrace(getTraceUrlId(traceInfo))}
         />
       </ModelTraceExplorerDrawer>
     );
@@ -243,7 +238,7 @@ export const TracesV4TraceDrawer = ({
     if (session && sessionTurnIds) {
       session.onViewTrace(sessionTurnIds[turnIndex - 1]);
     } else {
-      onSelectTrace(idOf(traces[currentIndex - 1]));
+      onSelectTrace(getTraceUrlId(traces[currentIndex - 1]));
     }
   };
   const selectNextEval = () => {
@@ -257,7 +252,7 @@ export const TracesV4TraceDrawer = ({
     if (session && sessionTurnIds) {
       session.onViewTrace(sessionTurnIds[turnIndex + 1]);
     } else {
-      onSelectTrace(idOf(traces[currentIndex + 1]));
+      onSelectTrace(getTraceUrlId(traces[currentIndex + 1]));
     }
   };
 
@@ -539,7 +534,9 @@ const SessionTurnsLoader = ({
   useEffect(() => {
     if (traceInfos) {
       onTurnsLoaded(
-        [...traceInfos].sort((left, right) => Date.parse(left.request_time) - Date.parse(right.request_time)).map(idOf),
+        [...traceInfos]
+          .sort((left, right) => Date.parse(left.request_time) - Date.parse(right.request_time))
+          .map(getTraceUrlId),
       );
     }
   }, [traceInfos, onTurnsLoaded]);

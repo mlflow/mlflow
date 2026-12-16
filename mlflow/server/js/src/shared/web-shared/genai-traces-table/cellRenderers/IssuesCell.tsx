@@ -51,11 +51,22 @@ const IssueTag = ({ issue }: { issue: Issue }) => {
   );
 };
 
-const IssuesList = ({ issues, isComparing }: { issues: Issue[] | undefined; isComparing: boolean }) => {
+const IssuesList = ({
+  issues,
+  isComparing,
+  experimentId,
+}: {
+  issues: Issue[] | undefined;
+  isComparing: boolean;
+  experimentId: string | undefined;
+}) => {
   const { theme } = useDesignSystemTheme();
   // A trace keeps its reference to an issue after someone marks it "Not an issue", so the column
   // listed findings that had already been ruled out.
-  const visibleIssueIds = useVisibleIssueIds((issues ?? []).map(({ id }) => id));
+  const visibleIssueIds = useVisibleIssueIds(
+    (issues ?? []).map(({ id }) => id),
+    experimentId,
+  );
   const visibleIssues = (issues ?? []).filter(({ id }) => visibleIssueIds.has(id));
 
   if (visibleIssues.length === 0) {
@@ -108,15 +119,18 @@ export const IssuesCell = ({
   issues,
   otherIssues,
   isComparing,
+  experimentId,
 }: {
   issues: Issue[] | undefined;
   otherIssues: Issue[] | undefined;
   isComparing: boolean;
+  /** The trace's own experiment. Defaults to the host's, which is wrong when traces span experiments. */
+  experimentId?: string;
 }) => {
   return (
     <StackedComponents
-      first={<IssuesList issues={issues} isComparing={isComparing} />}
-      second={isComparing && <IssuesList issues={otherIssues} isComparing={isComparing} />}
+      first={<IssuesList issues={issues} isComparing={isComparing} experimentId={experimentId} />}
+      second={isComparing && <IssuesList issues={otherIssues} isComparing={isComparing} experimentId={experimentId} />}
     />
   );
 };
