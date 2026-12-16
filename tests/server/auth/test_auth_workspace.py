@@ -14,6 +14,8 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import PlainTextResponse
 from werkzeug.datastructures import Authorization
 
+from mlflow.demo.generators.mcp_servers import DEMO_MCP_SERVERS
+from mlflow.demo.generators.skills import DEMO_SKILLS
 from mlflow.entities.evaluation_dataset import EvaluationDataset
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.exceptions import MlflowException
@@ -1360,6 +1362,78 @@ def test_demo_generate_honors_create_deny(workspace_permission_setup, resource_t
 
     with workspace_context.WorkspaceContext("team-a"):
         assert not auth_module.validate_can_generate_demo()
+
+
+@pytest.mark.parametrize(
+    ("resource_type", "pattern", "permission", "denied_feature", "other_feature"),
+    [
+        ("skill", "claude-code-tracing-setup", DENY.name, "skills", "mcp_servers"),
+        ("skill", "@mlflow-demo/python-style", DENY.name, "skills", "mcp_servers"),
+        (
+            "mcp_server",
+            "org.mlflow.demo/appointment-booking",
+            DENY.name,
+            "mcp_servers",
+            "skills",
+        ),
+        ("mcp_server_version", "*", DENY.name, "mcp_servers", "skills"),
+        ("mcp_server_version", "*", READ.name, "mcp_servers", "skills"),
+    ],
+)
+def test_demo_generate_checks_requested_registries(
+    workspace_permission_setup, resource_type, pattern, permission, denied_feature, other_feature
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _grant(store, username, "team-a", [(resource_type, pattern, permission)])
+
+    for features, allowed in ((None, False), ([denied_feature], False), ([other_feature], True)):
+        with auth_module.app.test_request_context(
+            "/ajax-api/3.0/mlflow/demo/generate", method="POST", json={"features": features}
+        ):
+            assert auth_module.validate_can_generate_demo() is allowed
+
+
+@pytest.mark.parametrize(("permission", "allowed"), [(EDIT.name, False), (MANAGE.name, True)])
+@pytest.mark.parametrize("feature", ["skills", "mcp_servers"])
+def test_demo_generate_requires_permission_to_replace_registry_entries(
+    workspace_permission_setup, monkeypatch, feature, permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    tracking_store = auth_module._get_tracking_store()
+    if feature == "skills":
+        demo = DEMO_SKILLS[0]
+        key = _format_skill_registry_resource_key(demo.organization, demo.name)
+        get_skill = tracking_store.get_skill
+
+        def fetch_skill(name, organization=""):
+            if (organization, name) == (demo.organization, demo.name):
+                return SimpleNamespace(workspace="team-a", description=demo.description)
+            return get_skill(name, organization)
+
+        monkeypatch.setattr(tracking_store, "get_skill", fetch_skill)
+        resource_type = RESOURCE_TYPE_SKILL
+    else:
+        demo = DEMO_MCP_SERVERS[0]
+        key = demo.name
+        get_mcp_server = tracking_store.get_mcp_server
+
+        def fetch_server(name):
+            if name == demo.name:
+                return SimpleNamespace(name=name, workspace="team-a", description=demo.description)
+            return get_mcp_server(name)
+
+        monkeypatch.setattr(tracking_store, "get_mcp_server", fetch_server)
+        resource_type = "mcp_server"
+    _grant(store, username, "team-a", [(resource_type, key, permission)])
+
+    with auth_module.app.test_request_context(
+        "/ajax-api/3.0/mlflow/demo/generate", method="POST", json={"features": [feature]}
+    ):
+        assert auth_module.validate_can_generate_demo() is allowed
 
 
 def _add_existing_demo_experiment(deleted: bool = False) -> None:

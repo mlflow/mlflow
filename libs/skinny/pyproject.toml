@@ -137,6 +137,7 @@ mlflow = [
   "ai_commands/**/*.md",
   "assistant/skills/**/*",
   "agent/setup/templates/**/*.md",
+  "demo/resources/skills/*/SKILL.md",
 ]
 
 [tool.setuptools.packages.find]
