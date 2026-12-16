@@ -1,5 +1,5 @@
 import json
-from typing import Literal
+from typing import Any, Literal
 
 import click
 
@@ -13,6 +13,9 @@ from mlflow.utils.string_utils import _create_table
 
 class DictParamType(click.ParamType):
     name = "dict"
+
+    def __init__(self, *, require_str_values: bool = True) -> None:
+        self.require_str_values = require_str_values
 
     def convert(self, value, param, ctx):
         if isinstance(value, dict):
@@ -28,6 +31,8 @@ class DictParamType(click.ParamType):
             )
         if not isinstance(parsed, dict):
             self.fail("Expected a JSON object (dict), not an array or scalar.", param, ctx)
+        if not self.require_str_values:
+            return parsed
         for k, v in parsed.items():
             if not isinstance(k, str) or not isinstance(v, str):
                 self.fail(
@@ -216,6 +221,14 @@ def list_scorers(
         "Note: This value is not persisted when the judge is registered."
     ),
 )
+@click.option(
+    "--inference-params",
+    type=DictParamType(require_str_values=False),
+    help=(
+        "JSON object of inference parameters for the judge model. "
+        'Example: \'{"temperature": 0, "max_tokens": 256}\'.'
+    ),
+)
 def register_llm_judge(
     name: str,
     instructions: str,
@@ -224,6 +237,7 @@ def register_llm_judge(
     description: str | None,
     base_url: str | None,
     extra_headers: dict[str, str] | None,
+    inference_params: dict[str, Any] | None,
 ) -> None:
     """
     Register an LLM judge scorer in the specified experiment.
@@ -265,6 +279,7 @@ def register_llm_judge(
         feedback_value_type=str,
         base_url=base_url,
         extra_headers=extra_headers,
+        inference_params=inference_params,
     )
     registered_judge = judge.register(experiment_id=experiment_id)
     click.echo(
