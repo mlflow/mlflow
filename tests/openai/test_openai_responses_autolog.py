@@ -416,6 +416,57 @@ async def test_responses_stream_autolog(client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_responses_with_streaming_response_autolog(client, stream):
+    # The OpenAI Agents SDK streams through `with_streaming_response`, which returns an
+    # `APIResponse` whose body is only read once the caller parses it.
+    mlflow.openai.autolog()
+
+    cm = client.responses.with_streaming_response.create(
+        input="Hello", model="gpt-4o", stream=stream
+    )
+    if client._is_async:
+        async with cm as response:
+            parsed = await response.parse()
+            if stream:
+                async for _ in parsed:
+                    pass
+    else:
+        with cm as response:
+            parsed = response.parse()
+            if stream:
+                for _ in parsed:
+                    pass
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert span.span_type == SpanType.CHAT_MODEL
+    assert span.outputs["id"] == "responses-123"
+    assert len(span.events) == (4 if stream else 0)
+    assert traces[0].info.token_usage is not None
+
+
+@pytest.mark.asyncio
+async def test_responses_with_streaming_response_closed_without_parse(client):
+    mlflow.openai.autolog()
+
+    cm = client.responses.with_streaming_response.create(input="Hello", model="gpt-4o", stream=True)
+    if client._is_async:
+        async with cm:
+            pass
+    else:
+        with cm:
+            pass
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    assert traces[0].data.spans[0].outputs is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("event_type", "status"),
     [

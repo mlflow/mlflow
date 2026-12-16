@@ -357,9 +357,13 @@ def _end_span_on_success(
     raw_result: Any,
     is_responses_api: bool,
 ):
-    from openai import AsyncStream, Stream
+    from openai import APIResponse, AsyncAPIResponse, AsyncStream, Stream
 
     result = _try_parse_raw_response(raw_result)
+
+    if isinstance(result, (APIResponse, AsyncAPIResponse)):
+        _end_span_on_api_response_parse(span, inputs, result, is_responses_api)
+        return
 
     if isinstance(result, (Stream, AsyncStream)):
         output = []
@@ -480,6 +484,77 @@ def _end_span_on_success(
             span.end(outputs=result)
         except Exception as e:
             _logger.warning(f"Encountered unexpected error when ending trace: {e}", exc_info=True)
+
+
+def _end_span_on_api_response_parse(
+    span: LiveSpan,
+    inputs: dict[str, Any],
+    response: Any,
+    is_responses_api: bool,
+) -> None:
+    """
+    `with_streaming_response` (used by the OpenAI Agents SDK for streamed calls) returns an
+    `APIResponse` / `AsyncAPIResponse` whose body has not been read yet. Reading it here would
+    consume the stream, so defer ending the span until the caller parses the response, and fall
+    back to ending it without outputs if the caller closes the response without parsing it.
+    """
+    from openai import AsyncAPIResponse
+
+    finished = False
+
+    def _finish(outputs=None, error=None):
+        nonlocal finished
+        if finished:
+            return
+        finished = True
+        if error is not None:
+            _end_span_on_exception(span, error)
+        else:
+            _end_span_on_success(span, inputs, outputs, is_responses_api)
+
+    original_parse = response.parse
+    original_close = response.close
+
+    if isinstance(response, AsyncAPIResponse):
+
+        @functools.wraps(original_parse)
+        async def _parse(*args, **kwargs):
+            try:
+                parsed = await original_parse(*args, **kwargs)
+            except Exception as e:
+                _finish(error=e)
+                raise
+            _finish(parsed)
+            return parsed
+
+        @functools.wraps(original_close)
+        async def _close():
+            try:
+                return await original_close()
+            finally:
+                _finish()
+
+    else:
+
+        @functools.wraps(original_parse)
+        def _parse(*args, **kwargs):
+            try:
+                parsed = original_parse(*args, **kwargs)
+            except Exception as e:
+                _finish(error=e)
+                raise
+            _finish(parsed)
+            return parsed
+
+        @functools.wraps(original_close)
+        def _close():
+            try:
+                return original_close()
+            finally:
+                _finish()
+
+    response.parse = _parse
+    response.close = _close
 
 
 def _process_last_chunk(
