@@ -78,6 +78,35 @@ def test_list_artifacts(mock_client):
     assert artifacts[1].file_size is None
 
 
+def test_list_artifacts_skips_directory_markers(mock_client):
+    artifact_root_path = "/experiment_id/run_id/"
+    repo = GCSArtifactRepository("gs://test_bucket" + artifact_root_path, client=mock_client)
+
+    file_mock = mock.Mock()
+    file_mock.configure_mock(name=artifact_root_path + "file", size=1)
+    empty_file_mock = mock.Mock()
+    empty_file_mock.configure_mock(name=artifact_root_path + "empty", size=0)
+    marker_mock = mock.Mock()
+    marker_mock.configure_mock(name=artifact_root_path + "model/", size=0)
+
+    dir_mock = mock.Mock()
+    dir_mock.configure_mock(prefixes=(artifact_root_path + "model/",))
+
+    mock_results = mock.MagicMock()
+    mock_results.configure_mock(pages=[dir_mock])
+    mock_results.__iter__.return_value = [file_mock, empty_file_mock, marker_mock]
+
+    mock_client.bucket.return_value.list_blobs.return_value = mock_results
+
+    artifacts = repo.list_artifacts()
+
+    assert [(a.path, a.is_dir, a.file_size) for a in artifacts] == [
+        ("empty", False, 0),
+        ("file", False, 1),
+        ("model", True, None),
+    ]
+
+
 @pytest.mark.parametrize("dir_name", ["model", "model/"])
 def test_list_artifacts_with_subdir(mock_client, dir_name):
     artifact_root_path = "/experiment_id/run_id/"
