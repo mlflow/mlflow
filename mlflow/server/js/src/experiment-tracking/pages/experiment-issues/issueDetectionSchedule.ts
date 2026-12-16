@@ -241,20 +241,24 @@ const parseTraceFilter = (entry: unknown): ScheduleTraceFilter | undefined => {
   };
 };
 
+// A run resolves `gateway:/<name>` without the name's leading slashes, as the server's parser does.
+const normalizeEndpointName = (name: string): string => name.trim().replace(/^\/+/, '');
+
 const parseScheduleModel = (entry: unknown): IssueDetectionScheduleModel | undefined => {
   if (!isRecord(entry)) {
     return undefined;
   }
   const { provider, model, endpointName, secretId } = entry;
-  if (typeof endpointName === 'string' && endpointName.length > 0) {
-    return { endpointName };
+  if (typeof endpointName === 'string' && normalizeEndpointName(endpointName).length > 0) {
+    return { endpointName: normalizeEndpointName(endpointName) };
   }
   if (typeof provider === 'string' && provider.length > 0 && typeof model === 'string' && model.length > 0) {
     // The server reads the `gateway` provider, in any letter case, as the AI Gateway endpoint
     // `model`, which carries its own credential. Read it the same way so an edit saves that
     // endpoint rather than asking for a `gateway` API key.
     if (provider.trim().toLowerCase() === 'gateway') {
-      return { endpointName: model };
+      const gatewayEndpointName = normalizeEndpointName(model);
+      return gatewayEndpointName ? { endpointName: gatewayEndpointName } : undefined;
     }
     return {
       provider,

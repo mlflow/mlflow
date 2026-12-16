@@ -227,6 +227,18 @@ describe('readIssueDetectionScheduleFromTags', () => {
     });
   });
 
+  test.each([
+    { provider: 'gateway', model: '/prod-gateway' },
+    { provider: 'gateway', model: '//prod-gateway' },
+    { endpointName: '/prod-gateway' },
+  ])('reads %j as the endpoint a run calls, without leading slashes', (model) => {
+    expect(read({ cadence: 'daily', model }).model).toEqual({ endpointName: 'prod-gateway' });
+  });
+
+  test.each([{ provider: 'gateway', model: '//' }, { endpointName: '/' }])('reads %j as no model', (model) => {
+    expect(read({ cadence: 'daily', model }).model).toBeUndefined();
+  });
+
   test('keeps a provider that only starts with gateway as a provider selection', () => {
     expect(read({ cadence: 'daily', model: { provider: 'gateways', model: 'm' } }).model).toEqual({
       provider: 'gateways',

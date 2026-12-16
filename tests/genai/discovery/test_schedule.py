@@ -885,6 +885,10 @@ def test_an_endpoint_takes_precedence_over_a_provider_in_the_same_envelope():
         {"provider": "gateway", "model": "prod-gateway"},
         {"provider": "GATEWAY", "model": "prod-gateway"},
         {"provider": "Gateway", "model": "prod-gateway", "secretId": "s-1"},
+        # A run resolves ``gateway://prod-gateway`` to ``prod-gateway``.
+        {"provider": "gateway", "model": "/prod-gateway"},
+        {"provider": "gateway", "model": "//prod-gateway"},
+        {"endpointName": "/prod-gateway"},
     ],
 )
 def test_the_gateway_provider_reads_as_the_endpoint_it_calls(model_value: dict[str, str]):
@@ -923,6 +927,8 @@ def test_a_provider_that_only_starts_like_the_gateway_stays_a_provider():
         {"endpointName": ""},
         {"endpointName": "prod gateway"},
         {"endpointName": 7},
+        {"endpointName": "/"},
+        {"provider": "gateway", "model": "//"},
     ],
 )
 def test_an_unusable_model_reads_as_no_model_rather_than_failing_the_schedule(model_value: object):
