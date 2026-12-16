@@ -42,10 +42,6 @@ def _is_gateway_model(model_uri: str) -> bool:
     return bool(separator) and provider == _GATEWAY_PROVIDER
 
 
-def _gateway_system_one_cache_key(model_uri: str) -> tuple[str, str]:
-    return (_resolve_gateway_uri(), model_uri)
-
-
 def _is_gateway_system_one_rejection(exc: BaseException) -> bool:
     """True when a chat invocation failed because the endpoint only serves System One models.
 
@@ -73,7 +69,7 @@ def _invoke_gateway_judge(model_uri: str, *, chat_invoker, **kwargs) -> Feedback
     regression. A System One endpoint rejects chat with a known 400; the judge then switches to
     the System One route and remembers the endpoint so later rows skip the chat attempt.
     """
-    cache_key = _gateway_system_one_cache_key(model_uri)
+    cache_key = (kwargs.get("base_url") or _resolve_gateway_uri(), model_uri)
     if cache_key in _gateway_system_one_cache:
         try:
             return _invoke_typesafe_judge(model_uri, **kwargs)
