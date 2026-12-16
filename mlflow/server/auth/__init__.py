@@ -3066,7 +3066,7 @@ def _can_generate_demo_mcp_servers(username: str) -> bool:
             return False
 
         server = _fetch_or_none(tracking_store.get_mcp_server, demo.name)
-        if server is not None and demo.matches_description(server.description):
+        if server is not None and server.description == demo.description:
             permission = _get_role_permission_or_default(
                 _role_permission_for_known_workspace(
                     username, RESOURCE_TYPE_MCP_SERVER, server.name, server.workspace

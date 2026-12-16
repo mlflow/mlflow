@@ -217,30 +217,6 @@ def test_delete_demo_route_when_no_data(tracking_server):
     assert data["features_deleted"] == []
 
 
-def test_generate_mcp_demo_replaces_preview_appointment_server(tracking_server):
-    client = mlflow.MlflowClient(tracking_server)
-    name = "org.mlflow.demo/appointment-booking"
-    client.create_mcp_server(
-        name, description="Draft MCP server for booking customer support appointments."
-    )
-    client.create_mcp_server_version(
-        server_json={"name": name, "version": "0.1.0"}, status=MCPStatus.DRAFT, tools=[]
-    )
-    experiment_id = client.create_experiment("MLflow Demo")
-    client.set_experiment_tag(experiment_id, "mlflow.demo.version.mcp_servers", "4")
-
-    response = requests.post(
-        f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate", json={"features": ["mcp_servers"]}
-    )
-
-    assert response.status_code == 200
-    assert response.json()["features_generated"] == ["mcp_servers"]
-    server = client.get_mcp_server(name)
-    assert server.status == MCPStatus.ACTIVE
-    (endpoint,) = server.access_endpoints
-    assert endpoint.resolved_version.version == "0.1.0"
-
-
 @pytest.mark.parametrize("features", [None, ["skills", "mcp_servers"]])
 def test_generate_after_delete_regenerates(tracking_server, features):
     url = f"{tracking_server}/ajax-api/3.0/mlflow/demo/generate"

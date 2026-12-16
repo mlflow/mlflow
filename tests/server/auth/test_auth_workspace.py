@@ -1417,15 +1417,13 @@ def test_demo_generate_requires_permission_to_replace_registry_entries(
         monkeypatch.setattr(tracking_store, "get_skill", fetch_skill)
         resource_type = RESOURCE_TYPE_SKILL
     else:
-        demo = next(server for server in DEMO_MCP_SERVERS if server.preview_description is not None)
+        demo = DEMO_MCP_SERVERS[0]
         key = demo.name
         get_mcp_server = tracking_store.get_mcp_server
 
         def fetch_server(name):
             if name == demo.name:
-                return SimpleNamespace(
-                    name=name, workspace="team-a", description=demo.preview_description
-                )
+                return SimpleNamespace(name=name, workspace="team-a", description=demo.description)
             return get_mcp_server(name)
 
         monkeypatch.setattr(tracking_store, "get_mcp_server", fetch_server)

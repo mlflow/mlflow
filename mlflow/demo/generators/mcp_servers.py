@@ -41,13 +41,6 @@ class _DemoServer:
     name: str
     description: str
     versions: tuple[_DemoVersion, ...]
-    preview_description: str | None = None
-
-    def matches_description(self, description: str | None) -> bool:
-        return description is not None and description in (
-            self.description,
-            self.preview_description,
-        )
 
 
 DEMO_MCP_SERVERS = (
@@ -81,7 +74,6 @@ DEMO_MCP_SERVERS = (
     _DemoServer(
         name="org.mlflow.demo/appointment-booking",
         description="Demo MCP server for booking customer support appointments.",
-        preview_description="Draft MCP server for booking customer support appointments.",
         versions=(
             _DemoVersion(
                 "0.1.0",
@@ -163,7 +155,7 @@ class MCPServersDemoGenerator(BaseDemoGenerator):
         demos = {demo.name: demo for demo in DEMO_MCP_SERVERS}
         for server in self._get_servers(client).values():
             demo = demos[server.name]
-            if not demo.matches_description(server.description):
+            if server.description != demo.description:
                 continue
             for version in client.search_mcp_server_versions(server.name):
                 if version.status == MCPStatus.ACTIVE:
