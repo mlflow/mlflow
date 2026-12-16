@@ -105,7 +105,12 @@ def _trusted_targets() -> set[Target]:
     targets = set()
     for env_var in (_SERVER_ARTIFACT_ROOT_ENV_VAR, _SERVER_ARTIFACTS_DESTINATION_ENV_VAR):
         if uri := os.environ.get(env_var):
-            targets |= host_addressed_uri_targets(uri) or set()
+            # A malformed root names no reliable host, so it must not vouch for any other URI.
+            targets |= {
+                target
+                for target in host_addressed_uri_targets(uri) or ()
+                if target[0] != _MALFORMED
+            }
     return targets
 
 

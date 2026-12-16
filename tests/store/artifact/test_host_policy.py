@@ -140,6 +140,23 @@ def test_locations_on_other_hosts_are_rejected(monkeypatch, trusted, uri, scheme
     assert rejected_host_addressed_scheme(uri) == scheme
 
 
+@pytest.mark.parametrize(
+    ("trusted", "uri", "scheme"),
+    [
+        ("hdfs:////namenode/mlflow", "mlflow-artifacts:////namenode/mlflow", "mlflow-artifacts"),
+        ("hdfs:////namenode/mlflow", "hdfs:////namenode/mlflow", "hdfs"),
+        (
+            "http://evil.example\\@trusted.example/root",
+            "ftp://evil.example\\@trusted.example/root",
+            "ftp",
+        ),
+    ],
+)
+def test_malformed_configured_root_is_never_trusted(monkeypatch, trusted, uri, scheme):
+    monkeypatch.setenv(_SERVER_ARTIFACT_ROOT_ENV_VAR, trusted)
+    assert rejected_host_addressed_scheme(uri) == scheme
+
+
 def test_artifacts_destination_host_is_trusted(monkeypatch):
     monkeypatch.setenv(_SERVER_ARTIFACT_ROOT_ENV_VAR, "mlflow-artifacts:/")
     monkeypatch.setenv(_SERVER_ARTIFACTS_DESTINATION_ENV_VAR, "hdfs://namenode:8020/mlflow")
