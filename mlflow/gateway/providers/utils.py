@@ -169,7 +169,14 @@ async def send_request(
         ) as response:
             content_type = response.headers.get("Content-Type")
             if content_type and "application/json" in content_type:
-                js = await response.json()
+                try:
+                    js = await response.json()
+                except ValueError:
+                    if response.status < 400:
+                        raise
+                    # A proxy can label an HTML error page or a truncated body as JSON;
+                    # keep the upstream status rather than surfacing the decode error.
+                    js = {"message": await response.text(errors="replace") or response.reason}
             elif content_type and "text/plain" in content_type:
                 js = {"message": await response.text()}
             elif response.status >= 400:

@@ -8963,6 +8963,28 @@
       },
       "last_updated_at": "2026-12-06"
     },
+    "kling/v4.5-preview/image-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
+    },
+    "kling/v4.5-preview/text-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
+    },
     "kling/v4/flash/image-to-video": {
       "mode": "video_generation",
       "capabilities": {
@@ -11151,6 +11173,28 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-12"
+    },
+    "pixverse/v7/image-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
+    },
+    "pixverse/v7/text-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
     },
     "recraft/remove-background": {
       "mode": "image_generation",

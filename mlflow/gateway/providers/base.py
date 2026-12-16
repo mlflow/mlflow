@@ -2,8 +2,6 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, AsyncIterable
 
-import numpy as np
-
 import mlflow
 from mlflow.entities import SpanType
 from mlflow.entities.gateway_endpoint import FallbackStrategy
@@ -732,6 +730,8 @@ class TrafficRouteProvider(BaseProvider):
         routing_strategy: str,
         enable_tracing: bool = False,
     ):
+        import numpy as np
+
         from mlflow.gateway.providers import get_provider
 
         if len(configs) != len(traffic_splits):
@@ -754,6 +754,8 @@ class TrafficRouteProvider(BaseProvider):
         self._enable_tracing = enable_tracing
 
     def _get_provider(self):
+        import numpy as np
+
         chosen_index = np.random.choice(self._indices, p=self._weights)
         return self._providers[chosen_index]
 

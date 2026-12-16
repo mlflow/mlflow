@@ -300,6 +300,40 @@ async def test_send_request_preserves_upstream_error_status_for_unsupported_cont
     mock_post.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("text_body", "expected_detail"),
+    [
+        (
+            "<html>Service Unavailable</html>",
+            {"message": "<html>Service Unavailable</html>"},
+        ),
+        (
+            '{"error": {"message": "Rate limit exce',
+            {"message": '{"error": {"message": "Rate limit exce'},
+        ),
+        ("", {"message": "Bad Request"}),
+    ],
+)
+@pytest.mark.parametrize("status_code", [429, 503])
+@pytest.mark.asyncio
+async def test_send_request_preserves_upstream_error_status_for_unparsable_json(
+    status_code, text_body, expected_detail
+):
+    response = _FailingResponse(text_body=text_body, status=status_code)
+    with (
+        mock.patch(
+            "mlflow.gateway.providers.utils._aiohttp_post",
+            side_effect=lambda *args, **kwargs: _upstream(response),
+        ) as mock_post,
+        pytest.raises(HTTPException, match=re.escape(str(expected_detail))) as exc_info,
+    ):
+        await send_request({}, "https://api.example.com", "chat", {})
+
+    assert exc_info.value.status_code == status_code
+    assert exc_info.value.detail == expected_detail
+    mock_post.assert_called_once()
+
+
 @pytest.mark.asyncio
 async def test_send_request_rejects_unsupported_content_type_on_success():
     response = MockAsyncResponse({"headers": {"Content-Type": "text/html"}})
