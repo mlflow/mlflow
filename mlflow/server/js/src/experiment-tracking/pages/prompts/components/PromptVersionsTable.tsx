@@ -128,7 +128,7 @@ export const PromptVersionsTable = ({
 
             const getColor = () => {
               if (isSelectedSingle) {
-                return theme.colors.actionDefaultBackgroundPress;
+                return theme.colors.actionDefaultBackgroundHover;
               } else if (isSelectedFirstToCompare) {
                 return theme.colors.actionDefaultBackgroundHover;
               } else if (isSelectedSecondToCompare) {
