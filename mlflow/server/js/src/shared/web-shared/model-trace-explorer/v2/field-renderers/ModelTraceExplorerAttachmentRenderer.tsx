@@ -13,6 +13,7 @@ import { FormattedMessage } from '@databricks/i18n';
 
 import { DownloadLink, exceedsRenderSizeLimit } from '../../../media-rendering-utils';
 import { useTraceAttachment } from '../../hooks/useTraceAttachment';
+import { ModelTraceExplorerPdfAttachmentPreview } from '../../field-renderers/ModelTraceExplorerPdfAttachmentPreview';
 
 export const ModelTraceExplorerAttachmentRenderer = ({
   title,
@@ -106,6 +107,16 @@ export const ModelTraceExplorerAttachmentRenderer = ({
     return <LegacySkeleton />;
   }
 
+  const downloadLink = (
+    <a href={objectUrl} download={`attachment-${attachmentId}`} onClick={(e) => downloadEventContext.onClick(e)}>
+      <FormattedMessage
+        defaultMessage="Download attachment ({contentType})"
+        description="Download link for trace attachment with unknown content type"
+        values={{ contentType }}
+      />
+    </a>
+  );
+
   if (contentType.startsWith('image/')) {
     return (
       <div css={{ padding: theme.spacing.sm }}>
@@ -158,15 +169,11 @@ export const ModelTraceExplorerAttachmentRenderer = ({
     return (
       <div css={{ padding: theme.spacing.sm }}>
         {titleHeader()}
-        <iframe
-          src={objectUrl}
-          title={`PDF Attachment ${attachmentId}`}
-          css={{
-            width: '100%',
-            height: 600,
-            border: `1px solid ${theme.colors.border}`,
-            borderRadius: theme.borders.borderRadiusSm,
-          }}
+        <ModelTraceExplorerPdfAttachmentPreview
+          key={objectUrl}
+          objectUrl={objectUrl}
+          attachmentId={attachmentId}
+          fallback={downloadLink}
         />
       </div>
     );
@@ -175,13 +182,7 @@ export const ModelTraceExplorerAttachmentRenderer = ({
   return (
     <div css={{ padding: theme.spacing.sm }}>
       {titleHeader()}
-      <a href={objectUrl} download={`attachment-${attachmentId}`} onClick={(e) => downloadEventContext.onClick(e)}>
-        <FormattedMessage
-          defaultMessage="Download attachment ({contentType})"
-          description="Download link for trace attachment with unknown content type"
-          values={{ contentType }}
-        />
-      </a>
+      {downloadLink}
     </div>
   );
 };

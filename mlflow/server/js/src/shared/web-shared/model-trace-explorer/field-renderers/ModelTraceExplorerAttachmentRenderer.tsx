@@ -13,6 +13,7 @@ import { FormattedMessage } from '@databricks/i18n';
 
 import { DownloadLink, exceedsRenderSizeLimit } from '../../media-rendering-utils';
 import { useTraceAttachment } from '../hooks/useTraceAttachment';
+import { ModelTraceExplorerPdfAttachmentPreview } from './ModelTraceExplorerPdfAttachmentPreview';
 
 export const ModelTraceExplorerAttachmentRenderer = ({
   title,
@@ -96,6 +97,16 @@ export const ModelTraceExplorerAttachmentRenderer = ({
     return <LegacySkeleton />;
   }
 
+  const downloadLink = (
+    <a href={objectUrl} download={`attachment-${attachmentId}`} onClick={(e) => downloadEventContext.onClick(e)}>
+      <FormattedMessage
+        defaultMessage="Download attachment ({contentType})"
+        description="Download link for trace attachment with unknown content type"
+        values={{ contentType }}
+      />
+    </a>
+  );
+
   if (contentType.startsWith('image/')) {
     return (
       <div css={{ padding: theme.spacing.sm }}>
@@ -160,29 +171,15 @@ export const ModelTraceExplorerAttachmentRenderer = ({
             {title}
           </Typography.Text>
         )}
-        <iframe
-          src={objectUrl}
-          title={`PDF Attachment ${attachmentId}`}
-          css={{
-            width: '100%',
-            height: 600,
-            border: `1px solid ${theme.colors.border}`,
-            borderRadius: theme.borders.borderRadiusSm,
-          }}
+        <ModelTraceExplorerPdfAttachmentPreview
+          key={objectUrl}
+          objectUrl={objectUrl}
+          attachmentId={attachmentId}
+          fallback={downloadLink}
         />
       </div>
     );
   }
 
-  return (
-    <div css={{ padding: theme.spacing.sm }}>
-      <a href={objectUrl} download={`attachment-${attachmentId}`} onClick={(e) => downloadEventContext.onClick(e)}>
-        <FormattedMessage
-          defaultMessage="Download attachment ({contentType})"
-          description="Download link for trace attachment with unknown content type"
-          values={{ contentType }}
-        />
-      </a>
-    </div>
-  );
+  return <div css={{ padding: theme.spacing.sm }}>{downloadLink}</div>;
 };

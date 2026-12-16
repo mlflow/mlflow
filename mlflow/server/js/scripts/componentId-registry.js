@@ -2602,6 +2602,7 @@ module.exports = {
   "shared.model-trace-explorer.attachment-audio-play": "",
   "shared.model-trace-explorer.attachment-download": "",
   "shared.model-trace-explorer.attachment-image-preview": "",
+  "shared.model-trace-explorer.attachment-pdf-pagination": "",
   "shared.model-trace-explorer.attributes.render-mode": "",
   "shared.model-trace-explorer.attributes.render-mode-radio": "",
   "shared.model-trace-explorer.cancel-evaluation": "",
