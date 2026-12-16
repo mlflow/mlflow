@@ -2,12 +2,23 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, cast
 
 REPOSITORY = "mlflow/mlflow"
+
+
+def warn(message: str) -> None:
+    if path := os.environ.get("NIGHTLY_WARNINGS"):
+        # The workflow replays these commands after processing untrusted output.
+        escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        with Path(path).open("a") as warnings:
+            warnings.write(f"::warning::{escaped}\n")
+    else:
+        sys.stderr.write(f"Warning: {message}\n")
 
 
 def api(endpoint: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -47,7 +58,7 @@ def publish(analysis: dict[str, Any], *, run_url: str, run_ids: set[int], dry_ru
                 try:
                     rerun(url, run_ids=run_ids, selected=selected, dry_run=dry_run)
                 except subprocess.CalledProcessError as e:
-                    sys.stderr.write(f"Warning: Skipping {url}, {e}\n")
+                    warn(f"Skipping {url}, {e}")
             continue
         if group["verdict"] != "new":
             sys.stdout.write(f"{group['verdict']}: {group['summary']}\n")
@@ -71,7 +82,7 @@ def rerun(url: str, *, run_ids: set[int], selected: set[int], dry_run: bool) -> 
     run, _, job_id = url.rsplit("/", 3)[1:]
     run_id = int(run)
     if run_id not in run_ids:
-        sys.stderr.write(f"Warning: Skipping {url}, run was not supplied to Nightly.\n")
+        warn(f"Skipping {url}, run was not supplied to Nightly.")
         return
     if run_id in selected:
         sys.stdout.write(f"Skipping {url}, already selected a job for this run.\n")
@@ -82,12 +93,10 @@ def rerun(url: str, *, run_ids: set[int], selected: set[int], dry_run: bool) -> 
         return
     target = api(f"actions/jobs/{int(job_id)}")
     if target["run_id"] != run_id or target["run_attempt"] != 1:
-        sys.stderr.write(
-            f"Warning: Skipping {url}, job does not belong to run {run_id} attempt 1.\n"
-        )
+        warn(f"Skipping {url}, job does not belong to run {run_id} attempt 1.")
         return
     if target["conclusion"] not in {"failure", "timed_out", "cancelled"}:
-        sys.stderr.write(f"Warning: Skipping {url}, job conclusion is {target['conclusion']}.\n")
+        warn(f"Skipping {url}, job conclusion is {target['conclusion']}.")
         return
     selected.add(run_id)
     if dry_run:
