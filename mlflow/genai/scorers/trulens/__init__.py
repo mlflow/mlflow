@@ -50,21 +50,23 @@ def _unparsable_judge_feedback(
     *,
     name: str,
     score: float,
-    threshold: float,
     rationale: str | None,
     source: AssessmentSource,
+    threshold: float | None = None,
 ) -> Feedback:
+    metadata: dict[str, Any] = {
+        FRAMEWORK_METADATA_KEY: "trulens",
+        "score": score,
+    }
+    if threshold is not None:
+        metadata["threshold"] = threshold
     return Feedback(
         name=name,
         value=None,
         error=MlflowException(f"TruLens metric {name} returned an unparsable judge score: {score}"),
         rationale=rationale,
         source=source,
-        metadata={
-            FRAMEWORK_METADATA_KEY: "trulens",
-            "score": score,
-            "threshold": threshold,
-        },
+        metadata=metadata,
     )
 
 
@@ -157,7 +159,12 @@ class TruLensScorer(Scorer):
                 },
             )
         except Exception as e:
-            if type(e).__name__ == "ParseError":
+            # TruLens is optional, so this import stays inside the handler.
+            try:
+                from trulens.feedback.generated import ParseError
+            except ImportError:
+                ParseError = None
+            if ParseError is not None and isinstance(e, ParseError):
                 text = getattr(e, "text", None)
                 return _unparsable_judge_feedback(
                     name=self.name,
