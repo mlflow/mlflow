@@ -454,6 +454,28 @@ def test_store_db_utils_imports_without_regex():
     subprocess.check_call([sys.executable, "-c", code], timeout=60)
 
 
+def test_sqlite_regexp_fails_statement_when_matching_raises():
+    managed_session = _sqlite_session_maker_with_values(["aab"])
+    # `regex` raises MemoryError when a match needs more memory than `regex` lets it have.
+    compiled = mock.Mock(search=mock.Mock(side_effect=MemoryError("out of memory")))
+
+    with (
+        mock.patch("regex.compile", return_value=compiled) as mock_compile,
+        pytest.raises(
+            MlflowException, match="could not evaluate the RLIKE pattern: MemoryError"
+        ) as exc_info,
+        managed_session() as session,
+    ):
+        session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "^a+b$"})
+    mock_compile.assert_called_once_with("^a+b$", cache_pattern=False)
+    compiled.search.assert_called_once()
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+    # The next statement on the same connection is unaffected.
+    with managed_session() as session:
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "^a+b$"}).scalar() == 1
+
+
 def test_sqlite_regexp_budget_does_not_compile_unsupported_pattern():
     budget = utils._SqliteRegexpBudget(limit_seconds=None)
 
@@ -598,8 +620,11 @@ def test_get_unsupported_sqlite_regexp_reason_rejects_long_pattern(pattern: str)
         "(?+1)(a)",
         "(?<n>a)(?&n)",
         "(?P<n>a)(?P>n)",
-        # Verbose mode ignores whitespace and comments inside these two prefixes.
+        "(?P<n>a)(?P&n)",
+        "(?P<a>a?(?P&a))",
+        # Verbose mode ignores whitespace and comments inside these prefixes.
         "(?x)(?P<n>a)(?P >n)",
+        "(?x)(?P<n>a)(?P &n)",
         "(?x)(a)(?-#c\n1)",
     ],
 )

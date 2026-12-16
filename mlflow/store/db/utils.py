@@ -79,9 +79,9 @@ _REPETITION_COUNT = rf"(?:{_VERBOSE_FILLER}[0-9])*+{_VERBOSE_FILLER}"
 # A counted repetition such as `{3}`, `{2,}` or `{2,5}`, the way `regex` reads one in verbose
 # mode. Group 1 holds the minimum count and group 2 is set when there is a comma.
 _COUNTED_REPETITION = re.compile(r"\{(" + _REPETITION_COUNT + ")(," + _REPETITION_COUNT + r")?\}")
-# A call to a group: `(?R)`, `(?1)`, `(?+1)`, `(?-1)`, `(?&name)` or `(?P>name)`.
+# A call to a group: `(?R)`, `(?1)`, `(?+1)`, `(?-1)`, `(?&name)`, `(?P>name)` or `(?P&name)`.
 _GROUP_CALL = re.compile(
-    r"\(\?(?:[R&0-9]|[+-]" + _VERBOSE_FILLER + "[0-9]|P" + _VERBOSE_FILLER + ">)"
+    r"\(\?(?:[R&0-9]|[+-]" + _VERBOSE_FILLER + "[0-9]|P" + _VERBOSE_FILLER + "[>&])"
 )
 # The start of a group that a quantifier after its `)` repeats as a whole: a capture group,
 # named or not, a non-capture group, an atomic group or a lookbehind. `(?i)` and `(?#...)` are
@@ -253,10 +253,20 @@ class _SqliteRegexpBudget:
         start = time.perf_counter()
         try:
             compiled = self._compile(pattern)
-            return compiled is not None and compiled.search(string, timeout=timeout) is not None
-        except TimeoutError:
-            self.exhausted = True
-            raise
+            if compiled is None:
+                return False
+            try:
+                return compiled.search(string, timeout=timeout) is not None
+            except TimeoutError:
+                self.exhausted = True
+                raise
+            # A match can fail without running out of time. `regex` raises MemoryError, for
+            # example, when a match needs more memory than `regex` lets it have.
+            except Exception as e:
+                self.failure = MlflowException.invalid_parameter_value(
+                    f"A SQLite backend store could not evaluate the RLIKE pattern: {e!r}"
+                )
+                raise
         finally:
             self.spent_seconds += time.perf_counter() - start
 
