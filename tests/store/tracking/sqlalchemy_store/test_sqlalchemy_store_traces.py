@@ -44,6 +44,7 @@ from mlflow.entities.workspace import TraceArchivalConfig, Workspace
 from mlflow.environment_variables import (
     MLFLOW_SQL_TRACE_ROLLUPS_ENABLED,
     MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS,
+    MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS,
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
     MLFLOW_TRACE_DELETE_MAX_WORKERS,
 )
@@ -3153,6 +3154,27 @@ def test_search_traces_with_tag_rlike_filters(store: SqlAlchemyStore):
     traces, _ = store.search_traces([exp_id], filter_string='tag.environment RLIKE "^dev"')
     assert len(traces) == 1
     assert traces[0].request_id == trace4_id
+
+
+def test_search_traces_fails_when_rlike_exceeds_time_limit_on_sqlite(
+    store: SqlAlchemyStore, monkeypatch
+):
+    if store.db_type != SQLITE:
+        pytest.skip("Other databases evaluate RLIKE themselves.")
+
+    exp_id = store.create_experiment("test_rlike_time_limit")
+    _create_trace(store, "tr-0", exp_id, tags={"key": "a" * 26 + "b"})
+    monkeypatch.setenv(MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name, "0.2")
+
+    # Backtracking through this pattern takes time exponential in the number of a's.
+    with pytest.raises(
+        MlflowException, match=MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name
+    ) as exc_info:
+        store.search_traces([exp_id], filter_string='tag.key RLIKE "(a|a)*$"')
+    assert exc_info.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+    traces, _ = store.search_traces([exp_id], filter_string='tag.key RLIKE "^a+b$"')
+    assert [t.request_id for t in traces] == ["tr-0"]
 
 
 @pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")

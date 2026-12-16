@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlalchemy.pool.impl import QueuePool
 
+from mlflow.environment_variables import MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS
 from mlflow.exceptions import MlflowException
 from mlflow.store.db import utils
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
@@ -327,3 +328,84 @@ def test_initialize_tables_does_not_warn_for_database_with_unrelated_tables(tmp_
 
     mock_upgrade_db.assert_called_once_with(engine)
     assert not caplog.records
+
+
+_COUNT_REGEXP_MATCHES = text("SELECT COUNT(*) FROM t WHERE v REGEXP :pattern")
+
+
+def _sqlite_session_maker_with_values(values: list[str]):
+    engine = utils.create_sqlalchemy_engine("sqlite:///:memory:")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE t (v TEXT)"))
+        connection.execute(text("INSERT INTO t VALUES (:v)"), [{"v": v} for v in values])
+    return utils._get_managed_session_maker(sessionmaker(bind=engine), SQLITE)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("^a+b$", 1),
+        ("^b", 0),
+        ("^(?!b)", 1),
+        # An invalid pattern matches nothing.
+        ("(", 0),
+    ],
+)
+def test_sqlite_regexp_matches(pattern: str, expected: int):
+    managed_session = _sqlite_session_maker_with_values(["aab"])
+
+    with managed_session() as session:
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": pattern}).scalar() == expected
+
+
+def test_sqlite_regexp_fails_statement_that_exceeds_time_limit(monkeypatch):
+    monkeypatch.setenv(MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name, "0.2")
+    # Backtracking through `(a|a)*$` takes time exponential in the number of a's.
+    managed_session = _sqlite_session_maker_with_values(["a" * 26 + "b"])
+
+    with (
+        pytest.raises(MlflowException, match=MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name) as exc_info,
+        managed_session() as session,
+    ):
+        session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "(a|a)*$"})
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+    # The next statement on the same connection starts with a full budget.
+    with managed_session() as session:
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "^a+b$"}).scalar() == 1
+
+
+def test_sqlite_regexp_time_limit_covers_all_rows_of_a_statement(monkeypatch):
+    monkeypatch.setenv(MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name, "0.3")
+    # Each row takes milliseconds, far below the limit, but together the rows take seconds.
+    managed_session = _sqlite_session_maker_with_values(["a" * 16 + "b"] * 300)
+
+    with (
+        pytest.raises(MlflowException, match=MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name),
+        managed_session() as session,
+    ):
+        session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "(a|a)*$"})
+
+
+def test_sqlite_regexp_budget_stops_once_spent():
+    budget = utils._SqliteRegexpBudget(limit_seconds=1.0, spent_seconds=1.5)
+
+    with pytest.raises(TimeoutError, match="regex timed out"):
+        budget.search("a", "a")
+    assert budget.exhausted
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("1.5", 1.5), ("0", None), ("-1", None), ("inf", None), ("nan", None)],
+)
+def test_get_sqlite_regexp_timeout_seconds(monkeypatch, value: str, expected: float | None):
+    monkeypatch.setenv(MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name, value)
+
+    assert utils._get_sqlite_regexp_timeout_seconds() == expected
+
+
+def test_get_sqlite_regexp_timeout_seconds_default(monkeypatch):
+    monkeypatch.delenv(MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name, raising=False)
+
+    assert utils._get_sqlite_regexp_timeout_seconds() == 5.0

@@ -1,13 +1,15 @@
 import hashlib
 import logging
+import math
 import os
-import re
 import sqlite3
 import tempfile
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
+import regex
 import sqlalchemy
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
@@ -42,6 +44,7 @@ from mlflow.environment_variables import (
     MLFLOW_SQLALCHEMYSTORE_POOL_RECYCLE,
     MLFLOW_SQLALCHEMYSTORE_POOL_SIZE,
     MLFLOW_SQLALCHEMYSTORE_POOLCLASS,
+    MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS,
 )
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
@@ -56,6 +59,63 @@ from mlflow.store.tracking.dbmodels.initial_models import Base as InitialBase
 _logger = logging.getLogger(__name__)
 
 MAX_RETRY_COUNT = 10
+
+_SQLITE_REGEXP_BUDGET_KEY = "mlflow_sqlite_regexp_budget"
+
+
+def _get_sqlite_regexp_timeout_seconds() -> float | None:
+    """
+    Returns the configured SQLite REGEXP time limit, or None when no limit applies. Zero, negative,
+    and non-finite values (``inf``, ``nan``) all mean no limit.
+    """
+    timeout_seconds = MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.get()
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        return None
+    return timeout_seconds
+
+
+@dataclass
+class _SqliteRegexpBudget:
+    """
+    Time that one SQLite statement may spend in the REGEXP function, which backs the RLIKE
+    operator. SQLite calls REGEXP once per row, so the limit covers the statement as a whole:
+    a limit per call would let a pattern that is only slow on each row run for as long as there
+    are rows.
+    """
+
+    limit_seconds: float | None
+    spent_seconds: float = 0.0
+    exhausted: bool = False
+    # Compiled once per statement because looking a pattern up in the cache of `regex` costs
+    # several times more than matching a short string. None marks an invalid pattern.
+    _compiled: dict[str, regex.Pattern | None] = field(default_factory=dict)
+
+    def search(self, pattern: str, string: str) -> bool:
+        timeout = None
+        if self.limit_seconds is not None:
+            timeout = self.limit_seconds - self.spent_seconds
+            # `regex` reads a negative timeout as no timeout, so never pass one on.
+            if timeout <= 0:
+                self.exhausted = True
+                raise TimeoutError("regex timed out")
+
+        start = time.perf_counter()
+        try:
+            compiled = self._compile(pattern)
+            return compiled is not None and compiled.search(string, timeout=timeout) is not None
+        except TimeoutError:
+            self.exhausted = True
+            raise
+        finally:
+            self.spent_seconds += time.perf_counter() - start
+
+    def _compile(self, pattern: str) -> regex.Pattern | None:
+        if pattern not in self._compiled:
+            try:
+                self._compiled[pattern] = regex.compile(pattern)
+            except regex.error:
+                self._compiled[pattern] = None
+        return self._compiled[pattern]
 
 
 def _get_package_dir():
@@ -457,15 +517,20 @@ def create_sqlalchemy_engine(db_uri):
 
         @event.listens_for(engine, "connect")
         def _register_sqlite_functions(dbapi_conn, connection_record):
-            # Register REGEXP function to enable RLIKE operator support
+            connection_info = connection_record.info
+
+            # Register REGEXP function to enable RLIKE operator support. Patterns come from
+            # search filters, and the standard library `re` cannot stop a match that backtracks
+            # heavily and holds the GIL throughout it. `regex` takes a timeout and releases the
+            # GIL while it matches.
             def regexp(pattern, string):
-                """Custom REGEXP function for SQLite that uses Python's re module."""
                 if string is None or pattern is None:
                     return False
-                try:
-                    return re.search(pattern, string) is not None
-                except re.error:
-                    return False
+                budget = connection_info.get(_SQLITE_REGEXP_BUDGET_KEY)
+                if budget is None:
+                    budget = _SqliteRegexpBudget(_get_sqlite_regexp_timeout_seconds())
+                    connection_info[_SQLITE_REGEXP_BUDGET_KEY] = budget
+                return budget.search(pattern, string)
 
             dbapi_conn.create_function("regexp", 2, regexp)
 
@@ -500,6 +565,25 @@ def create_sqlalchemy_engine(db_uri):
                     )
 
             dbapi_conn.create_aggregate("percentile", 2, PercentileAggregate)
+
+        @event.listens_for(engine, "before_cursor_execute")
+        def _reset_sqlite_regexp_budget(conn, cursor, statement, parameters, context, executemany):
+            conn.info.pop(_SQLITE_REGEXP_BUDGET_KEY, None)
+
+        @event.listens_for(engine, "handle_error")
+        def _raise_if_sqlite_regexp_timed_out(context):
+            # No connection means the error happened while connecting.
+            if context.connection is None:
+                return
+            budget = context.connection.info.get(_SQLITE_REGEXP_BUDGET_KEY)
+            # Without this, the error reaches the client as a retryable TEMPORARILY_UNAVAILABLE.
+            if budget is not None and budget.exhausted:
+                raise MlflowException.invalid_parameter_value(
+                    "The query was cancelled because evaluating its RLIKE patterns took longer "
+                    f"than the {budget.limit_seconds} second limit set by "
+                    f"{MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS}. Simplify the patterns or increase "
+                    "the limit."
+                )
 
     # SQLAlchemy's MSSQL dialect calls the base fetch_clause() which generates
     # "FETCH FIRST n ROWS ONLY" but SQL Server requires "FETCH NEXT n ROWS ONLY".

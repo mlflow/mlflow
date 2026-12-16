@@ -422,6 +422,17 @@ MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS = _EnvironmentVariable(
     "MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS", float, None
 )
 
+#: Specifies the maximum time, in seconds, that a single statement on a SQLite backend store may
+#: spend evaluating the regular expressions of ``RLIKE`` filters. SQLite has no regular expression
+#: engine of its own, so MLflow evaluates them in the server process, and a statement that goes
+#: over the limit fails instead of occupying the server until it finishes. Other databases
+#: evaluate ``RLIKE`` themselves and ignore this setting. Zero, negative, and non-finite values
+#: mean no limit.
+#: (default: ``5.0``)
+MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS = _EnvironmentVariable(
+    "MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS", float, 5.0
+)
+
 #: Specifies the ``timeout_seconds`` for MLflow Model dependency inference operations.
 #: (default: ``120``)
 MLFLOW_REQUIREMENTS_INFERENCE_TIMEOUT = _EnvironmentVariable(
