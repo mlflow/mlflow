@@ -250,29 +250,50 @@ def notify_module_import_error(module_name):
 # hooks which are registered will be invoked.
 
 
+# Maps each module that `_ImportHookChainedLoader` is loading, until its post import hooks have
+# fired, to the submodules whose post import hooks must fire after its own.
+_pending_hooks = {}
+_pending_hooks_lock = threading.Lock()
+
+
+def _defer_to_pending_ancestor(name, module):
+    """
+    Hands the post import hooks of `module`, and of the submodules deferred to it, to the
+    closest ancestor package whose hooks haven't fired yet. Returns whether it did.
+    """
+    with _pending_hooks_lock:
+        ancestor = name
+        while ancestor := ancestor.rpartition(".")[0]:
+            if ancestor in _pending_hooks:
+                _pending_hooks[ancestor] += [module, *_pending_hooks.pop(name, [])]
+                return True
+    return False
+
+
 class _ImportHookChainedLoader:
     def __init__(self, loader):
         self.loader = loader
 
     def load_module(self, fullname):
+        with _pending_hooks_lock:
+            _pending_hooks.setdefault(fullname, [])
         try:
             module = self.loader.load_module(fullname)
-            # The import system loads a submodule even while another thread is still
-            # initializing its parent package. Wait for that thread to finish the parent,
-            # including the parent's hooks, before firing the submodule's hooks. Otherwise a
-            # submodule hook can hold a lock the parent's hooks need (e.g. the shared
-            # `autologging_conf_lock`) while it waits for the parent. Like `import parent`,
-            # only wait while the parent's body is running: once it has finished, the
-            # parent's hooks may need a lock this thread already holds. `_lock_unlock_module`
-            # is how `import parent` waits, and it tolerates concurrent circular imports.
-            if parent := fullname.rpartition(".")[0]:
-                parent_spec = getattr(sys.modules.get(parent), "__spec__", None)
-                if getattr(parent_spec, "_initializing", False):
-                    importlib._bootstrap._lock_unlock_module(parent)
-            notify_module_loaded(module)
+            # The import system loads a submodule even while another thread is still loading
+            # its parent package. If the parent's hooks haven't fired yet, the thread loading
+            # the parent fires this module's hooks after them. Waiting for that thread here
+            # instead deadlocks if this thread, or this module's hooks, hold a lock the
+            # parent's hooks need (e.g. the shared `autologging_conf_lock`).
+            if not _defer_to_pending_ancestor(fullname, module):
+                notify_module_loaded(module)
         except (ImportError, AttributeError):
             notify_module_import_error(fullname)
             raise
+        finally:
+            with _pending_hooks_lock:
+                deferred = _pending_hooks.pop(fullname, [])
+            for submodule in deferred:
+                notify_module_loaded(submodule)
 
         return module
 
