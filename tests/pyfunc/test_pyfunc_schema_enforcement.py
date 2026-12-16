@@ -1296,6 +1296,7 @@ def test_enforce_schema_single_unnamed_array_column_on_list_of_lists(data, expec
     [
         ([[[1], [2]], [[3]]], [[[1], [2]], [[3]]]),
         ([[[[1], [2]]], [[[3]]]], [[[1], [2]], [[3]]]),
+        ([[[1, 2], [3]], [[4]]], [[[1, 2], [3]], [[4]]]),
     ],
 )
 def test_enforce_schema_single_unnamed_nested_array_column_on_list_of_lists(data, expected):

@@ -1160,12 +1160,12 @@ def _enforce_tensor_schema(pf_input: PyFuncInput, input_schema: Schema):
 
 def _nesting_depth(value) -> int:
     depth = 0
-    while isinstance(value, (list, np.ndarray)) and np.ndim(value) > 0:
+    while isinstance(value, list):
         depth += 1
-        if len(value) == 0:
-            break
+        if not value:
+            return depth
         value = value[0]
-    return depth
+    return depth + value.ndim if isinstance(value, np.ndarray) else depth
 
 
 def _is_array_column_values(pf_input: list[Any], array_type: Array) -> bool:
