@@ -123,6 +123,7 @@ jobs:
           printf '%s\n' "$CANDIDATE" > "$CONTEXT_PATH"
       - parallel:
           - name: Checkout trusted workflow files
+            id: trusted
             uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             with:
               ref: ${{ env.TRUSTED_REF }}
@@ -302,6 +303,17 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
+      - name: Reset trusted checkout
+        if: always() && steps.trusted.outcome == 'success'
+        working-directory: trusted
+        run: |
+          git reset --hard "$TRUSTED_REF"
+          git clean -fd
+          status=$(git status --porcelain --untracked-files=all)
+          if [ -n "$status" ]; then
+            printf '%s\n' "$status"
+            exit 1
+          fi
       - name: Validate repair plan
         if: steps.budget.outputs.eligible == 'true'
         id: validate

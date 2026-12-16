@@ -141,6 +141,7 @@ jobs:
     steps:
       - parallel:
           - name: Checkout trusted workflow files
+            id: trusted
             uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             with:
               ref: ${{ needs.gate.outputs.trusted_ref }}
@@ -317,6 +318,19 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
+      - name: Reset trusted checkout
+        if: always() && steps.trusted.outcome == 'success'
+        working-directory: trusted
+        env:
+          TRUSTED_REF: ${{ needs.gate.outputs.trusted_ref }}
+        run: |
+          git reset --hard "$TRUSTED_REF"
+          git clean -fd
+          status=$(git status --porcelain --untracked-files=all)
+          if [ -n "$status" ]; then
+            printf '%s\n' "$status"
+            exit 1
+          fi
       # The agent could plant symlinks in its output directory or modules in the trusted checkout.
       # Copy only regular files, with an isolated interpreter. The publish job validates the copies
       # on a fresh runner.
