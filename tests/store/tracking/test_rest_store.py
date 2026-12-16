@@ -3493,7 +3493,11 @@ def test_log_spans_serializes_strings_only_for_servers_that_strip(
     ]
 
 
-def test_log_spans_preserves_raw_mcp_attributes():
+@pytest.mark.parametrize(
+    ("server_version", "immutable"),
+    [("3.4.0", False), ("3.7.0", False), ("3.7.0", True)],
+)
+def test_log_spans_preserves_raw_mcp_attributes(server_version, immutable):
     otel_span = create_mock_otel_span(
         trace_id=123,
         span_id=1,
@@ -3503,25 +3507,28 @@ def test_log_spans_preserves_raw_mcp_attributes():
     )
     otel_span._resource = Resource.get_empty()
     span = LiveSpan(otel_span, trace_id="tr-123")
-    span.set_attribute(SpanAttributeKey.MCP_SERVER_NAME, "com.example/weather")
+    server_name = "com.example/weather"
     raw_version = '"1.0"'
     raw_tool_name = "[]"
+    span.set_attribute(SpanAttributeKey.MCP_SERVER_NAME, server_name)
     span.set_attribute(SpanAttributeKey.MCP_SERVER_VERSION, raw_version)
     span.set_attribute(SpanAttributeKey.MCP_TOOL_NAME, raw_tool_name)
-
-    otlp_requests = []
+    if immutable:
+        span = span.to_immutable_span()
 
     def mock_http_request(*, endpoint, **kwargs):
         if endpoint == "/version":
-            return _create_mock_response(text="3.4.0")
-        otlp_requests.append(kwargs["data"])
+            return _create_mock_response(text=server_version)
         return _create_mock_response()
 
-    store = RestStore(lambda: MlflowHostCreds("https://mcp-version-host"))
-    with mock.patch("mlflow.store.tracking.rest_store.http_request", side_effect=mock_http_request):
+    store = RestStore(lambda: MlflowHostCreds(f"https://mcp-version-{server_version}-{immutable}"))
+    with mock.patch(
+        "mlflow.store.tracking.rest_store.http_request", side_effect=mock_http_request
+    ) as mock_http:
         store.log_spans("exp-123", [span])
 
-    request = ExportTraceServiceRequest.FromString(otlp_requests[0])
+    mock_http.assert_called()
+    request = ExportTraceServiceRequest.FromString(mock_http.call_args.kwargs["data"])
     resource = request.resource_spans[0].resource
     assert not resource.attributes
     proto_span = request.resource_spans[0].scope_spans[0].spans[0]
@@ -3529,6 +3536,7 @@ def test_log_spans_preserves_raw_mcp_attributes():
         proto_span, resource=resource, keep_json_string_attributes=True
     )
 
+    assert decoded_span.get_attribute(SpanAttributeKey.MCP_SERVER_NAME) == server_name
     assert decoded_span.get_attribute(SpanAttributeKey.MCP_SERVER_VERSION) == raw_version
     assert decoded_span.get_attribute(SpanAttributeKey.MCP_TOOL_NAME) == raw_tool_name
 

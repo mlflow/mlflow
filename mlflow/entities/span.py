@@ -4,6 +4,7 @@ import copy
 import json
 import logging
 import threading
+from collections.abc import Iterator
 from contextlib import nullcontext
 from functools import cached_property
 from typing import Any, NoReturn, Union
@@ -699,10 +700,9 @@ class Span:
         This is an internal method used by the REST store for logging spans.
 
         Args:
-            serialize_strings: If True, send string attributes in their serialized form, as the
-                OTel exporter does, so that the receiving server (which strips the extra encoding
-                layer from OTLP spans) does not parse a JSON-looking string into a dict or list.
-                Leave False for a round trip through `Span.from_otel_proto`.
+            serialize_strings: If True, use the receiving server's wire encoding to preserve
+                strings that look like JSON objects or arrays. Leave False for a round trip
+                through `Span.from_otel_proto`.
 
         Returns:
             An OpenTelemetry protobuf Span message.
@@ -722,11 +722,9 @@ class Span:
 
         otel_span.status.CopyFrom(self.status.to_otel_proto_status())
 
-        for key, value in self.attributes.items():
+        for key, value in self._attributes.iter_for_otlp(serialize_strings=serialize_strings):
             attr = otel_span.attributes.add()
             attr.key = key
-            if serialize_strings and isinstance(value, str):
-                value = self._span.attributes[key]
             _set_otel_proto_anyvalue(attr.value, value)
 
         for event in self.events:
@@ -1810,6 +1808,15 @@ class _SpanAttributesRegistry:
 
     def get_serialized(self) -> dict[str, Any]:
         return dict(self._span.attributes)
+
+    def iter_for_otlp(self, *, serialize_strings: bool) -> Iterator[tuple[str, Any]]:
+        raw_attributes = self._span.attributes
+        for key in raw_attributes:
+            value = self.get(key)
+            # The receiver treats MCP attributes as literal values.
+            if serialize_strings and isinstance(value, str) and key not in MCP_SPAN_ATTRIBUTE_KEYS:
+                value = raw_attributes[key]
+            yield key, value
 
     def get(self, key: str):
         if serialized_value := self._span.attributes.get(key):
