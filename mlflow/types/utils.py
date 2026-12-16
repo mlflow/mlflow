@@ -324,12 +324,6 @@ def _infer_schema(data: Any) -> Schema:
     if isinstance(data, list) and data == []:
         return Schema([ColSpec(DataType.string)])
 
-    # A rectangular list of scalar lists, e.g. `[[1, 2], [3, 4]]` as commonly passed to sklearn
-    # models, is inferred like `pd.DataFrame(data)` (one column per position), which is how
-    # schema enforcement converts it.
-    if _is_rectangular_list_of_scalar_lists(data):
-        data = pd.DataFrame(data)
-
     if isinstance(data, list) and all(isinstance(value, dict) for value in data):
         col_data_mapping = defaultdict(list)
         for item in data:
@@ -503,6 +497,18 @@ def _is_none_or_nan(x):
         return np.isnan(x)
     # NB: We can't use pd.isna() because the input can be a series.
     return x is None or x is pd.NA or x is pd.NaT
+
+
+def _infer_input_schema(data: Any) -> Schema:
+    """
+    Infer a model input schema. Unlike `_infer_schema`, a rectangular list of scalar lists, e.g.
+    `[[1, 2], [3, 4]]` as commonly passed to sklearn models, is inferred like `pd.DataFrame(data)`
+    (one column per position), which is how schema enforcement converts it. Model outputs such as
+    embeddings keep the single `Array` column inferred by `_infer_schema`.
+    """
+    if _is_rectangular_list_of_scalar_lists(data):
+        data = pd.DataFrame(data)
+    return _infer_schema(data)
 
 
 def _is_rectangular_list_of_scalar_lists(data: Any) -> bool:

@@ -1288,6 +1288,24 @@ def test_enforce_schema_single_unnamed_array_column_on_list_of_lists(data):
     assert [list(row) for row in result[0]] == [list(row) for row in data]
 
 
+def test_infer_signature_list_of_lists_output_stays_array():
+    signature = infer_signature([[1, 2], [3, 4]], [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]])
+    assert signature.inputs == Schema([ColSpec(DataType.long, 0), ColSpec(DataType.long, 1)])
+    assert signature.outputs == Schema([ColSpec(Array(DataType.double))])
+
+
+def test_input_example_list_of_lists_output_stays_array(tmp_path):
+    class EmbeddingModel(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return [[0.1, 0.2, 0.3] for _ in range(len(model_input))]
+
+    path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        path=path, python_model=EmbeddingModel(), input_example=["a", "b"], pip_requirements=[]
+    )
+    assert Model.load(path).signature.outputs == Schema([ColSpec(Array(DataType.double))])
+
+
 def test_input_example_list_of_lists_infers_signature(tmp_path):
     class IdentityModel(mlflow.pyfunc.PythonModel):
         def predict(self, context, model_input):
