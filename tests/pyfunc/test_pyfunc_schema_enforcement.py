@@ -1369,6 +1369,52 @@ def test_serving_input_example_list_of_lists_is_cast_per_column(tmp_path, exampl
     assert pd.DataFrame(predictions).to_dict(orient="list") == expected
 
 
+def test_enforce_schema_maps_string_column_names_to_integer_names():
+    schema = Schema([ColSpec(DataType.long, 0), ColSpec(DataType.double, 1)])
+    data = pd.DataFrame({"0": [1, 2], "1": [0.5, 0.75], "extra": ["a", "b"]})
+    result = _enforce_schema(data, schema)
+    pd.testing.assert_frame_equal(
+        result[[0, 1]], pd.DataFrame({0: [1, 2], 1: [0.5, 0.75]}), check_dtype=False
+    )
+    assert list(data.columns) == ["0", "1", "extra"]
+
+    with pytest.raises(MlflowException, match=r"Model is missing inputs \[1\]"):
+        _enforce_schema(pd.DataFrame({0: [1], "1": [0.5]}), schema)
+
+    named_schema = Schema([ColSpec(DataType.long, "1"), ColSpec(DataType.double, "0")])
+    with pytest.raises(MlflowException, match=r"Model is missing inputs \['1', '0'\]"):
+        _enforce_schema(pd.DataFrame({0: [1], 1: [0.5]}), named_schema)
+
+
+@pytest.mark.parametrize(
+    ("data", "content_type"),
+    [
+        (
+            json.dumps({"dataframe_records": [{"0": 1, "1": 0.5}, {"0": 2, "1": 0.75}]}),
+            pyfunc_scoring_server.CONTENT_TYPE_JSON,
+        ),
+        ("0,1\n1,0.5\n2,0.75\n", pyfunc_scoring_server.CONTENT_TYPE_CSV),
+    ],
+)
+def test_serving_list_of_lists_signature_accepts_string_column_names(tmp_path, data, content_type):
+    class IdentityModel(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        path=path,
+        python_model=IdentityModel(),
+        input_example=[[1, 0.5], [2, 0.75], [3, 0.1]],
+        pip_requirements=[],
+    )
+
+    response = score_model_in_process(str(path), data=data, content_type=content_type)
+    assert response.status_code == 200, response.content
+    predictions = json.loads(response.content)["predictions"]
+    assert pd.DataFrame(predictions).to_dict(orient="list") == {"0": [1, 2], "1": [0.5, 0.75]}
+
+
 def test_enforce_schema_warns_with_extra_fields():
     schema = Schema([ColSpec("string", "a")])
     with mock.patch("mlflow.models.utils._logger.warning") as mock_warning:
