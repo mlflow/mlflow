@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import json
+import os
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
@@ -12,6 +14,8 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import PlainTextResponse
 from werkzeug.datastructures import Authorization
 
+from mlflow.demo.generators.mcp_servers import DEMO_MCP_SERVERS
+from mlflow.demo.generators.skills import DEMO_SKILLS
 from mlflow.entities.evaluation_dataset import EvaluationDataset
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.exceptions import MlflowException
@@ -1358,6 +1362,78 @@ def test_demo_generate_honors_create_deny(workspace_permission_setup, resource_t
 
     with workspace_context.WorkspaceContext("team-a"):
         assert not auth_module.validate_can_generate_demo()
+
+
+@pytest.mark.parametrize(
+    ("resource_type", "pattern", "permission", "denied_feature", "other_feature"),
+    [
+        ("skill", "claude-code-tracing-setup", DENY.name, "skills", "mcp_servers"),
+        ("skill", "@mlflow-demo/python-style", DENY.name, "skills", "mcp_servers"),
+        (
+            "mcp_server",
+            "org.mlflow.demo/appointment-booking",
+            DENY.name,
+            "mcp_servers",
+            "skills",
+        ),
+        ("mcp_server_version", "*", DENY.name, "mcp_servers", "skills"),
+        ("mcp_server_version", "*", READ.name, "mcp_servers", "skills"),
+    ],
+)
+def test_demo_generate_checks_requested_registries(
+    workspace_permission_setup, resource_type, pattern, permission, denied_feature, other_feature
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _grant(store, username, "team-a", [(resource_type, pattern, permission)])
+
+    for features, allowed in ((None, False), ([denied_feature], False), ([other_feature], True)):
+        with auth_module.app.test_request_context(
+            "/ajax-api/3.0/mlflow/demo/generate", method="POST", json={"features": features}
+        ):
+            assert auth_module.validate_can_generate_demo() is allowed
+
+
+@pytest.mark.parametrize(("permission", "allowed"), [(EDIT.name, False), (MANAGE.name, True)])
+@pytest.mark.parametrize("feature", ["skills", "mcp_servers"])
+def test_demo_generate_requires_permission_to_replace_registry_entries(
+    workspace_permission_setup, monkeypatch, feature, permission, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    tracking_store = auth_module._get_tracking_store()
+    if feature == "skills":
+        demo = DEMO_SKILLS[0]
+        key = _format_skill_registry_resource_key(demo.organization, demo.name)
+        get_skill = tracking_store.get_skill
+
+        def fetch_skill(name, organization=""):
+            if (organization, name) == (demo.organization, demo.name):
+                return SimpleNamespace(workspace="team-a", description=demo.description)
+            return get_skill(name, organization)
+
+        monkeypatch.setattr(tracking_store, "get_skill", fetch_skill)
+        resource_type = RESOURCE_TYPE_SKILL
+    else:
+        demo = DEMO_MCP_SERVERS[0]
+        key = demo.name
+        get_mcp_server = tracking_store.get_mcp_server
+
+        def fetch_server(name):
+            if name == demo.name:
+                return SimpleNamespace(name=name, workspace="team-a", description=demo.description)
+            return get_mcp_server(name)
+
+        monkeypatch.setattr(tracking_store, "get_mcp_server", fetch_server)
+        resource_type = "mcp_server"
+    _grant(store, username, "team-a", [(resource_type, key, permission)])
+
+    with auth_module.app.test_request_context(
+        "/ajax-api/3.0/mlflow/demo/generate", method="POST", json={"features": [feature]}
+    ):
+        assert auth_module.validate_can_generate_demo() is allowed
 
 
 def _add_existing_demo_experiment(deleted: bool = False) -> None:
@@ -3107,23 +3183,33 @@ def test_search_logged_models_redaction_preserves_backend_page_without_queries(
     predicate.assert_not_called()
 
 
-def test_search_model_versions_backfill_preserves_opaque_backend_page_tokens(
+def test_search_model_versions_backfill_follows_opaque_backend_page_tokens(
     workspace_permission_setup, monkeypatch
 ):
     from mlflow.entities.model_registry import ModelVersion
     from mlflow.store.entities import PagedList
 
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
-    monkeypatch.setattr(
-        auth_module,
-        "_role_based_read_predicate",
-        lambda *_args, **_kwargs: lambda resource_id: resource_id != "denied",
+    monkeypatch.setenv(
+        "MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY", base64.b64encode(os.urandom(32)).decode()
     )
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, NO_PERMISSIONS.name)
+    role = store.create_role(name="model-reader", workspace="team-a")
+    store.add_role_permission(role.id, "registered_model", "model", READ.name)
+    store.assign_role_to_user(store.get_user(username).id, role.id)
     search = Mock(
-        return_value=PagedList(
-            [ModelVersion(name="model", version="1", creation_timestamp=1)],
-            "opaque-next-token",
-        )
+        side_effect=[
+            PagedList(
+                [ModelVersion(name="model", version="1", creation_timestamp=1)],
+                "opaque-next-token",
+            ),
+            PagedList(
+                [ModelVersion(name="model", version="2", creation_timestamp=2)],
+                "opaque-last-token",
+            ),
+        ]
     )
     monkeypatch.setattr(
         auth_module,
@@ -3145,12 +3231,18 @@ def test_search_model_versions_backfill_preserves_opaque_backend_page_tokens(
     ):
         auth_module.filter_search_model_versions(flask_resp)
 
-    search.assert_called_once_with(
-        filter_string="", max_results=1, order_by=[], page_token="opaque-start-token"
-    )
+    # The page is full after the first refetch; the second only shows a readable row follows it.
+    assert [call.kwargs for call in search.call_args_list] == [
+        {"filter_string": "", "max_results": 1, "order_by": [], "page_token": token}
+        for token in ("opaque-start-token", "opaque-next-token")
+    ]
     response = json.loads(flask_resp.get_data(as_text=True))
-    assert response["next_page_token"] == "opaque-next-token"
-    assert [version["name"] for version in response["model_versions"]] == ["model"]
+    # The caller's token counts the readable rows they hold; the store's tokens stay sealed in it.
+    token = base64.b64decode(response["next_page_token"])
+    assert json.loads(token)["offset"] == 1
+    assert base64.b64decode(json.loads(token)["resume"])
+    assert b"opaque" not in token
+    assert [version["version"] for version in response["model_versions"]] == ["1"]
 
 
 def test_delete_can_manage_registered_model_permission_rejects_missing_name(
