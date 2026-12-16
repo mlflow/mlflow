@@ -4355,7 +4355,7 @@ requires-dist = [
     { name = "huey", specifier = ">=2.5.4,<4" },
     { name = "kubernetes", marker = "extra == 'extras'" },
     { name = "kubernetes", marker = "extra == 'kubernetes'" },
-    { name = "langchain", marker = "extra == 'langchain'", specifier = ">=1.0.4,<=1.4.7" },
+    { name = "langchain", marker = "extra == 'langchain'", specifier = ">=1.2.1,<=1.5.3" },
     { name = "matplotlib", specifier = "<4" },
     { name = "mlflow-dbstore", marker = "extra == 'sqlserver'" },
     { name = "mlflow-jfrog-plugin", marker = "extra == 'jfrog'" },
