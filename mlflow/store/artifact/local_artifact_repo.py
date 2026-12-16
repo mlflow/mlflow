@@ -273,6 +273,7 @@ class LocalArtifactRepository(ArtifactRepository, StreamUploadMixin):
 
     def list_artifacts(self, path=None):
         if path:
+            _validate_no_parent_segments(path)
             _validate_windows_path_aliases(path)
             path = os.path.normpath(path)
         list_dir = os.path.join(self.artifact_dir, path) if path else self.artifact_dir
