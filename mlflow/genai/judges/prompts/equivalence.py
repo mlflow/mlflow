@@ -26,7 +26,7 @@ EQUIVALENCE_PROMPT_OUTPUT = """
 
 Please indicate whether the actual output is equivalent to the expected output using only the following json format. Do not use any markdown formatting or output additional lines.
 {
-  "rationale": "Reason for the assessment. Explain whether the outputs are semantically equivalent and whether the format matches. Start each rationale with `Let's think step by step`",
+  "rationale": "Reason for the assessment. Explain whether the outputs are semantically equivalent and whether the format matches.",
   "result": "yes|no"
 }\
 """  # noqa: E501

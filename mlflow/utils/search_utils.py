@@ -1820,6 +1820,10 @@ class SearchTraceUtils(SearchUtils):
     VALID_SPAN_CUSTOM_ATTRIBUTE_COMPARATORS = {"LIKE", "ILIKE", "RLIKE"}
     VALID_METADATA_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "RLIKE", "IS NULL", "IS NOT NULL"}
     NUMERIC_ASSESSMENT_COMPARATORS = {">", ">=", "<", "<="}
+    _JSON_NUMBER_PATTERN = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+    # Below this magnitude every integer has its own double. From here on, different integers share
+    # one, so a numeric comparison can no longer tell them apart.
+    _MAX_EXACT_FLOAT_INTEGER = 2**53
     VALID_ASSESSMENT_COMPARATORS = {
         "!=",
         "=",
@@ -2081,6 +2085,17 @@ class SearchTraceUtils(SearchUtils):
                 )
             return True
         return False
+
+    @classmethod
+    def _parse_assessment_number(cls, value: str) -> float | None:
+        """
+        Returns the number that ``value`` spells in JSON, or ``None`` if it isn't a number that
+        assessment values can be compared against numerically.
+        """
+        if not cls._JSON_NUMBER_PATTERN.fullmatch(value):
+            return None
+        number = float(value)
+        return number if abs(number) < cls._MAX_EXACT_FLOAT_INTEGER else None
 
     @staticmethod
     def _get_sql_json_comparison_func(
@@ -2896,6 +2911,10 @@ class SearchLoggedModelsPaginationToken:
         filter_string: str | None,
         order_by: list[dict[str, Any]] | None,
     ) -> None:
+        # `decode` turns an empty filter string or order-by list into None, so normalize the
+        # request the same way; otherwise `""` and `[]` never match their own page token.
+        filter_string = filter_string or None
+        order_by = order_by or None
         if self.experiment_ids != experiment_ids:
             raise MlflowException.invalid_parameter_value(
                 f"Experiment IDs in the page token do not match the requested experiment IDs. "

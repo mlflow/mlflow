@@ -499,6 +499,10 @@
     "defaultMessage": "Could not package the folder.",
     "description": "Error when a skill folder cannot be packaged for upload"
   },
+  "/e9hGQ": {
+    "defaultMessage": "Failed to load endpoints. Please try again.",
+    "description": "Gateway > Endpoints list > Endpoint loading error"
+  },
   "/g45Xz": {
     "defaultMessage": "Share and manage machine learning models.",
     "description": "Default text for model registry onboarding on the model list page"
@@ -1791,6 +1795,10 @@
     "defaultMessage": "Unable to load detection history",
     "description": "Issues detection history read failure"
   },
+  "3x5dXo": {
+    "defaultMessage": "Saved {traceCount, plural, one {# trace} other {# traces}} to {datasets}. Existing records with the same inputs were updated instead of duplicated.",
+    "description": "Success toast after adding traces to evaluation datasets when some already had records with the same inputs; datasets is a list of dataset links"
+  },
   "3yuDKB": {
     "defaultMessage": "Cancel",
     "description": "Alias editor > Cancel editing aliases"
@@ -1966,6 +1974,10 @@
   "4M9wXl": {
     "defaultMessage": "Retry",
     "description": "Experiment Issues read retry action"
+  },
+  "4MSYzT": {
+    "defaultMessage": "Retry",
+    "description": "Gateway > Endpoints list > Retry loading"
   },
   "4NEPlV": {
     "defaultMessage": "Scatter Plot",
@@ -4794,6 +4806,10 @@
   "CpLnGS": {
     "defaultMessage": "Metrics",
     "description": "Table title text for metrics table in the model comparison page"
+  },
+  "CpfNNE": {
+    "defaultMessage": "Skipped {skippedTraceCount, plural, one {# incomplete or unavailable trace} other {# incomplete or unavailable traces}}.",
+    "description": "Appended to the add-to-evaluation-datasets success toast when some selected traces produced no dataset record"
   },
   "CruI7o": {
     "defaultMessage": "Latest version",
@@ -10599,6 +10615,10 @@
     "defaultMessage": "This view is too large to save.",
     "description": "Error toast shown when a saved traces view exceeds the experiment-tag size limit"
   },
+  "VMBDPp": {
+    "defaultMessage": "None of the selected traces could be added because they are incomplete or unavailable.",
+    "description": "Error toast when none of the selected traces can be turned into evaluation dataset records"
+  },
   "VMHghH": {
     "defaultMessage": "Latest version:",
     "description": "Quick connect modal latest version label"
@@ -10774,6 +10794,10 @@
   "VmDLSS": {
     "defaultMessage": "Select a built-in judge or create a custom one.",
     "description": "Hint text for LLM judge selection"
+  },
+  "VmQ8Jc": {
+    "defaultMessage": "Added {traceCount, plural, one {# trace} other {# traces}} to {datasets}.",
+    "description": "Success toast after adding traces to evaluation datasets; datasets is a list of dataset links"
   },
   "VnnPrX": {
     "defaultMessage": "Enable Usage Tracking in the Overview tab to view usage metrics",
@@ -12687,6 +12711,10 @@
     "defaultMessage": "Budgets",
     "description": "Sidebar link for gateway budgets"
   },
+  "bpeqyL": {
+    "defaultMessage": "{name} (updated)",
+    "description": "A dataset in the trace export success toast whose existing records with the same inputs were updated"
+  },
   "bqn2bk": {
     "defaultMessage": "Outputs",
     "description": "Table section name for schema outputs in the model comparison page"
@@ -13098,6 +13126,10 @@
   "d6Yz2I": {
     "defaultMessage": "Location",
     "description": "Label for the skill registration source URL"
+  },
+  "d6ft9/": {
+    "defaultMessage": "Added or updated {traceCount, plural, one {# trace} other {# traces}} in {datasets}.",
+    "description": "Success toast after exporting traces to datasets with some new records and some updates; updated datasets are marked in the list of dataset links"
   },
   "d72zLS": {
     "defaultMessage": "Toggle session grouping",
@@ -16254,6 +16286,10 @@
   "mKV9T/": {
     "defaultMessage": "of",
     "description": "Connector between dict and value type"
+  },
+  "mLJqMj": {
+    "defaultMessage": "Failed to load endpoint usage. Please try again.",
+    "description": "Gateway > Endpoints list > Bindings loading error"
   },
   "mLeTrI": {
     "defaultMessage": "Change password",

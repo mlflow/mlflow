@@ -10,19 +10,19 @@ deny_redundant_default_pull_request_types contains msg if {
 	types := input["true"][event_name].types
 	provided_types := {activity_type | some activity_type in types}
 	provided_types == default_pull_request_types
-	msg := sprintf(
-		"The '%s' trigger lists GitHub's default activity types. Remove 'types' to use the defaults implicitly.",
-		[event_name],
-	)
+	msg := concat("", [
+		$"The '{event_name}' trigger lists GitHub's default activity types. ",
+		"Remove 'types' to use the defaults implicitly.",
+	])
 }
 
 deny_redundant_job_permissions contains msg if {
 	some job_id, job in input.jobs
 	job.permissions == {}
-	msg := sprintf(
-		"Job '%s' sets redundant 'permissions: {}'. Omit it to inherit the workflow's empty default permissions.",
-		[job_id],
-	)
+	msg := concat("", [
+		$"Job '{job_id}' sets redundant 'permissions: \{}'. ",
+		"Omit it to inherit the workflow's empty default permissions.",
+	])
 }
 
 deny_top_level_permissions contains msg if {
@@ -63,10 +63,10 @@ deny_top_level_cache_mode contains msg if {
 deny_redundant_job_cache_mode contains msg if {
 	some job_id, job in input.jobs
 	job["cache-mode"] == "none"
-	msg := sprintf(
-		"Job '%s' sets redundant 'cache-mode: none'. Omit it to inherit the workflow's default-deny cache access.",
-		[job_id],
-	)
+	msg := concat("", [
+		$"Job '{job_id}' sets redundant 'cache-mode: none'. ",
+		"Omit it to inherit the workflow's default-deny cache access.",
+	])
 }
 
 deny_workflow_without_concurrency contains msg if {
@@ -100,14 +100,14 @@ deny_unsafe_checkout contains msg if {
 	# instead of "on".
 	input["true"].pull_request_target
 	not safe_pull_request_target_workflow
-	some entry in step_entries(input)
-	step := entry.step
-	startswith(step.uses, "actions/checkout@")
-	step["with"].ref
 	msg := concat("", [
 		"Explicit checkout in a pull_request_target workflow is unsafe. ",
 		"See https://securitylab.github.com/resources/github-actions-preventing-pwn-requests for more information.",
 	])
+	some entry in step_entries(input)
+	step := entry.step
+	startswith(step.uses, "actions/checkout@")
+	step["with"].ref
 }
 
 # Workflows that are safe to use pull_request_target with explicit checkout
@@ -166,24 +166,24 @@ step_has_app_token_permissions(step) if {
 }
 
 deny_unnecessary_github_token contains msg if {
+	msg := "Unnecessary use of github-token for actions/github-script."
 	some entry in step_entries(input)
 	step := entry.step
 	startswith(step.uses, "actions/github-script@")
 	regex.match(`\$\{\{\s*(secrets\.GITHUB_TOKEN|github\.token)\s*\}\}`, step["with"]["github-token"])
-	msg := "Unnecessary use of github-token for actions/github-script."
 }
 
 deny_github_token_env_var contains msg if {
+	msg := "Use GH_TOKEN instead of GITHUB_TOKEN for environment variable names."
 	some entry in step_entries(input)
 	step := entry.step
 	step.env.GITHUB_TOKEN
-	msg := "Use GH_TOKEN instead of GITHUB_TOKEN for environment variable names."
 }
 
 deny_github_token_env_var contains msg if {
+	msg := "Use GH_TOKEN instead of GITHUB_TOKEN for environment variable names."
 	some job in input.jobs
 	job.env.GITHUB_TOKEN
-	msg := "Use GH_TOKEN instead of GITHUB_TOKEN for environment variable names."
 }
 
 deny_github_token_shorthand contains msg if {
@@ -191,10 +191,7 @@ deny_github_token_shorthand contains msg if {
 	step := entry.step
 	some key, value in step["with"]
 	contains_github_token(value)
-	msg := sprintf(
-		"Use secrets.GITHUB_TOKEN instead of github.token for consistency (found in step with.%s).",
-		[key],
-	)
+	msg := $"Use secrets.GITHUB_TOKEN instead of github.token for consistency (found in step with.{key})."
 }
 
 deny_github_token_shorthand contains msg if {
@@ -202,29 +199,20 @@ deny_github_token_shorthand contains msg if {
 	step := entry.step
 	some key, value in step.env
 	contains_github_token(value)
-	msg := sprintf(
-		"Use secrets.GITHUB_TOKEN instead of github.token for consistency (found in step env.%s).",
-		[key],
-	)
+	msg := $"Use secrets.GITHUB_TOKEN instead of github.token for consistency (found in step env.{key})."
 }
 
 deny_github_token_shorthand contains msg if {
 	some job in input.jobs
 	some key, value in job.env
 	contains_github_token(value)
-	msg := sprintf(
-		"Use secrets.GITHUB_TOKEN instead of github.token for consistency (found in job env.%s).",
-		[key],
-	)
+	msg := $"Use secrets.GITHUB_TOKEN instead of github.token for consistency (found in job env.{key})."
 }
 
 deny_github_token_shorthand contains msg if {
 	some key, value in input.env
 	contains_github_token(value)
-	msg := sprintf(
-		"Use secrets.GITHUB_TOKEN instead of github.token for consistency (found in top-level env.%s).",
-		[key],
-	)
+	msg := $"Use secrets.GITHUB_TOKEN instead of github.token for consistency (found in top-level env.{key})."
 }
 
 deny_jobs_without_timeout contains msg if {
@@ -309,10 +297,7 @@ deny_wrong_shell_defaults contains msg if {
 	input.jobs
 	shell := input.defaults.run.shell
 	shell != "bash"
-	msg := sprintf(
-		"Workflow has 'defaults.run.shell: %s' but it must be 'bash' to enable pipefail by default",
-		[shell],
-	)
+	msg := $"Workflow has 'defaults.run.shell: {shell}' but it must be 'bash' to enable pipefail by default"
 }
 
 deny_github_script_without_retries contains msg if {
@@ -390,10 +375,10 @@ deny_interpolation_in_job_if contains msg if {
 	some job_id, job in input.jobs
 	is_string(job["if"])
 	regex.match(`\$\{\{`, job["if"])
-	msg := sprintf(
-		"Unnecessary ${{ }} in 'if' of job '%s'. Use quotes instead if the expression starts with '!' (e.g., if: \"!expr\").",
-		[job_id],
-	)
+	msg := concat("", [
+		$"Unnecessary $\{\{ }} in 'if' of job '{job_id}'. ",
+		"Use quotes instead if the expression starts with '!' (e.g., if: \"!expr\").",
+	])
 }
 
 deny_interpolation_in_step_if contains msg if {
@@ -499,20 +484,14 @@ job_has_repo_check(job) if {
 deny_secrets_in_top_level_env contains msg if {
 	some key, value in input.env
 	contains_secret(value)
-	msg := sprintf(
-		"Secret in top-level env.%s. Move secrets to step-level env for least-privilege scope.",
-		[key],
-	)
+	msg := $"Secret in top-level env.{key}. Move secrets to step-level env for least-privilege scope."
 }
 
 deny_secrets_in_job_level_env contains msg if {
 	some job_id, job in input.jobs
 	some key, value in job.env
 	contains_secret(value)
-	msg := sprintf(
-		"Secret in job-level env.%s of job '%s'. Move secrets to step-level env for least-privilege scope.",
-		[key, job_id],
-	)
+	msg := $"Secret in job-level env.{key} of job '{job_id}'. Move secrets to step-level env for least-privilege scope."
 }
 
 contains_secret(value) if {
@@ -571,14 +550,25 @@ deny_upload_artifact_without_if_no_files_found contains msg if {
 	)
 }
 
+deny_upload_artifact_without_archive contains msg if {
+	some entry in step_entries(input)
+	step := entry.step
+	startswith(step.uses, "actions/upload-artifact@")
+	step["with"].archive in {false, "false", "False", "FALSE"}
+	msg := sprintf(
+		concat("", [
+			"Remove 'archive: false' from actions/upload-artifact at %s. ",
+			"'gh run download' requires a ZIP archive. See https://github.com/cli/cli/issues/13012",
+		]),
+		[entry.location],
+	)
+}
+
 deny_matrix_without_fail_fast contains msg if {
 	some job_id, job in input.jobs
 	job.strategy.matrix
 	not has_explicit_fail_fast(job.strategy)
-	msg := sprintf(
-		"strategy.matrix in job '%s' must set 'fail-fast' explicitly (either true or false).",
-		[job_id],
-	)
+	msg := $"strategy.matrix in job '{job_id}' must set 'fail-fast' explicitly (either true or false)."
 }
 
 has_explicit_fail_fast(strategy) if {
@@ -653,12 +643,8 @@ deny_redundant_shell_env_self_assignment contains msg if {
 	step := entry.step
 	some env_name, _ in step.env
 	not contains(step.run, "<<")
-	ref := sprintf(`\$(?:\{%s\}|%s)`, [env_name, env_name])
-	pattern := sprintf(`(?:^|[;&|]\s*|\bexport\s+)\s*%s=(?:"%s"|%s)(?:[\s;&|]|$)`, [
-		env_name,
-		ref,
-		ref,
-	])
+	ref := $`\$(?:\{{env_name}\}|{env_name})`
+	pattern := $`(?:^|[;&|]\s*|\bexport\s+)\s*{env_name}=(?:"{ref}"|{ref})(?:[\s;&|]|$)`
 	lines := split(step.run, "\n")
 	some i, line in lines
 	regex.match(pattern, line)
@@ -683,10 +669,10 @@ deny_failure_without_cancelled contains msg if {
 	not contains(job["if"], "always()")
 	some needed in job_needs_list(job)
 	input.jobs[needed]["timeout-minutes"]
-	msg := sprintf(
-		"Job '%s' uses 'failure()' without 'cancelled()' while depending on timed job '%s' (timeout produces 'cancelled').",
-		[job_id, needed],
-	)
+	msg := concat("", [
+		$"Job '{job_id}' uses 'failure()' without 'cancelled()' ",
+		$"while depending on timed job '{needed}' (timeout produces 'cancelled').",
+	])
 }
 
 job_needs_list(job) := job.needs if {

@@ -1,5 +1,7 @@
 # Use a branch in mlflow/mlflow for PRs that update this workflow or files it depends on.
 # gh workflow run repair.yml --ref <branch> -F dry_run=true
+# Share the Actions run URL when reporting a dry run in a PR description or comment.
+# To avoid unnecessary cross-references, don't mention the PRs used for the dry run.
 # Dispatches from a PR branch require dry_run=true (the default).
 name: Repair
 
@@ -136,6 +138,8 @@ jobs:
       - uses: ./trusted/.github/actions/setup-node
       - name: Install Claude Code
         working-directory: trusted
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           .claude/scripts/install-claude.sh
       - id: gateway
@@ -262,7 +266,7 @@ jobs:
           OTEL_LOG_ASSISTANT_RESPONSES: "1"
           OTEL_LOG_TOOL_DETAILS: "1"
           OTEL_LOG_TOOL_CONTENT: "1"
-          OTEL_RESOURCE_ATTRIBUTES: github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OTEL_RESOURCE_ATTRIBUTES: github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           printf -v prompt '/repair "%s" "%s" "%s" "%s"' \
             "$GITHUB_WORKSPACE/trusted" \
@@ -392,7 +396,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           DRY_RUN_FLAG: ${{ env.DRY_RUN == 'true' && '--dry-run' || '--no-dry-run' }}
           PR_CHECKOUT: ${{ github.workspace }}/pr
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           python "$SCRIPT" execute \
             --payload "$OUT_DIR/payload.json" \
@@ -412,7 +416,7 @@ jobs:
         working-directory: trusted
         env:
           GH_TOKEN: ${{ steps.history-token.outputs.token || secrets.GITHUB_TOKEN }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           DRY_RUN_FLAG: ${{ env.DRY_RUN == 'true' && '--dry-run' || '--no-dry-run' }}
         run: |
           python "$SCRIPT" record \
