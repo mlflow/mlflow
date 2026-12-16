@@ -1283,20 +1283,41 @@ describe('normalizeNewSpanData', () => {
         expected: { name: 'com.example/weather', version: '1.0.0' },
       },
       {
-        name: 'a plain OTLP version that looks like a decimal',
+        name: 'the server name and tool, without a version stored as a number',
         attributes: { ...SERVER_NAME, 'mlflow.mcp.server.version': '1.0', ...TOOL },
-        expected: { name: 'com.example/weather', version: '1.0', tool: 'forecast' },
-      },
-      {
-        name: 'a plain OTLP version that looks like an integer',
-        attributes: { ...SERVER_NAME, 'mlflow.mcp.server.version': '2', ...TOOL },
-        expected: { name: 'com.example/weather', version: '2', tool: 'forecast' },
+        expected: { name: 'com.example/weather', tool: 'forecast' },
       },
     ])('reads $name', ({ attributes, expected }) => {
       const normalized = normalizeWithAttributes(attributes);
 
       expect(normalized.mcpServer).toEqual(expected);
       expect(normalized.attributes).not.toHaveProperty(['mlflow.mcp.server.name']);
+    });
+
+    // Stored spans JSON-encode MCP attributes, while `traces/get` returns them as literal OTLP values.
+    const RECORDED_VALUES = ['1.0.0', '1.0', '2', 'true', 'null', '[]', '"quoted"'];
+
+    const parseMcpServer = (attributes: Record<string, string> | { key: string; value: { string_value: string } }[]) =>
+      parseModelTraceToTree({ ...MOCK_V3_TRACE, data: { spans: [{ ...MOCK_V3_SPANS[0], attributes }] } })?.mcpServer;
+
+    it.each(RECORDED_VALUES)('reads a stored version and tool of %j as recorded', (value) => {
+      const mcpServer = parseMcpServer({
+        ...SERVER_NAME,
+        'mlflow.mcp.server.version': JSON.stringify(value),
+        'mlflow.mcp.tool.name': JSON.stringify(value),
+      });
+
+      expect(mcpServer).toEqual({ name: 'com.example/weather', version: value, tool: value });
+    });
+
+    it.each(RECORDED_VALUES)('reads an OTLP version and tool of %j as recorded', (value) => {
+      const mcpServer = parseMcpServer([
+        { key: 'mlflow.mcp.server.name', value: { string_value: 'com.example/weather' } },
+        { key: 'mlflow.mcp.server.version', value: { string_value: value } },
+        { key: 'mlflow.mcp.tool.name', value: { string_value: value } },
+      ]);
+
+      expect(mcpServer).toEqual({ name: 'com.example/weather', version: value, tool: value });
     });
 
     it.each([

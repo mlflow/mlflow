@@ -550,15 +550,14 @@ const getCostFromSpan = (costAttributeValue: any): SpanCostInfo | undefined => {
   return undefined;
 };
 
-const getMcpServerFromSpan = (attributes: ModelTraceSpan['attributes']): ModelTraceSpanMcpServer | undefined => {
+// MCP values are literal strings in OTLP spans but JSON-encoded in stored spans.
+const getMcpServerFromSpan = (
+  attributes: ModelTraceSpan['attributes'],
+  hasOtlpAttributes: boolean,
+): ModelTraceSpanMcpServer | undefined => {
   const getStringAttribute = (key: string) => {
     const rawValue = getSpanAttribute(attributes, key);
-    const value = tryDeserializeAttribute(rawValue);
-    // Spans sent over plain OTLP carry unencoded text, so a version like `1.0` parses as a number.
-    // Keep the recorded text instead of dropping it.
-    if (isString(rawValue) && isNumber(value)) {
-      return rawValue;
-    }
+    const value = hasOtlpAttributes ? rawValue : tryDeserializeAttribute(rawValue);
     return isString(value) && value ? value : undefined;
   };
 
@@ -580,6 +579,8 @@ export const normalizeNewSpanData = (
   children: ModelTraceSpanNode[],
   assessmentMap: Record<string, Assessment[]>,
   traceId: string,
+  // Callers that flatten OTLP key-value attributes into a map must pass this on, since the map no longer shows it.
+  hasOtlpAttributes = Array.isArray(span.attributes),
 ): ModelTraceSpanNode => {
   const spanType = tryDeserializeAttribute(getSpanAttribute(span.attributes, 'mlflow.spanType') as string);
   const rawInputs = getSpanAttribute(span.attributes, 'mlflow.spanInputs');
@@ -607,7 +608,7 @@ export const normalizeNewSpanData = (
 
   // Extract model name, cost info, and linked gateway trace ID
   const modelName = tryDeserializeAttribute(getSpanAttribute(span.attributes, SPAN_ATTRIBUTE_MODEL_KEY) as string);
-  const mcpServer = getMcpServerFromSpan(span.attributes);
+  const mcpServer = getMcpServerFromSpan(span.attributes, hasOtlpAttributes);
   const cost = getCostFromSpan(
     tryDeserializeAttribute(getSpanAttribute(span.attributes, SPAN_ATTRIBUTE_COST_KEY) as string),
   );
@@ -787,6 +788,7 @@ export function parseModelTraceToTree(trace: ModelTrace): ModelTraceSpanNode | n
 export function parseModelTraceToTreeWithMultipleRoots(trace: ModelTrace): ModelTraceSpanNode[] {
   const traceId = getModelTraceId(trace);
   const rawSpans = trace.trace_data?.spans ?? trace.data.spans;
+  const otlpSpanIds = new Set(rawSpans.filter((span) => Array.isArray(span.attributes)).map(getModelTraceSpanId));
 
   // Normalize span attributes to the common format (K/V list to map).
   const spans = rawSpans.map(convertOtelAttributesToMap);
@@ -828,7 +830,15 @@ export function parseModelTraceToTreeWithMultipleRoots(trace: ModelTrace): Model
     // the way we distinguish between the two.
     if (isV3ModelTraceSpan(span) || isV4ModelTraceSpan(span) || 'parent_id' in span) {
       // reusing the same function for v2 and v3 as the changes are small
-      return normalizeNewSpanData(span, globalStartTime, globalEndTime, children, assessmentMap, traceId);
+      return normalizeNewSpanData(
+        span,
+        globalStartTime,
+        globalEndTime,
+        children,
+        assessmentMap,
+        traceId,
+        otlpSpanIds.has(span_id),
+      );
     }
 
     // v1 spans
