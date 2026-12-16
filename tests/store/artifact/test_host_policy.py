@@ -41,6 +41,9 @@ from mlflow.store.artifact.host_policy import (
         ("mlflow-artifacts://host/exp", {("http", "host", 80), ("http", "host", 443)}),
         ("ftp:///pub", {("ftp", "", 21)}),
         ("hdfs:///mlflow", {("hdfs", "", None)}),
+        # Some Python builds' `urlunparse` turn a "//"-leading path back into an authority.
+        ("mlflow-artifacts:////host:5000/x", {("malformed", "//host:5000/x", None)}),
+        ("hdfs:////host/x", {("malformed", "//host/x", None)}),
         (
             "r2://bucket@acct.r2.cloudflarestorage.com/x",
             {("r2", "acct.r2.cloudflarestorage.com", 443)},
@@ -115,6 +118,8 @@ def test_locations_on_trusted_hosts_are_accepted(monkeypatch, trusted, uri):
         ("https://artifacts/root", "http://artifacts/root/x", "http"),
         ("http://artifacts/root", "http://artifacts:8080/root/x", "http"),
         ("mlflow-artifacts:/", "mlflow-artifacts://other:5000/x", "mlflow-artifacts"),
+        ("mlflow-artifacts:/", "mlflow-artifacts:////other:5000/x", "mlflow-artifacts"),
+        ("hdfs:///mlflow", "hdfs:////other/x", "hdfs"),
         ("mlflow-artifacts://artifacts:5000", "mlflow-artifacts://artifacts/x", "mlflow-artifacts"),
         ("mlflow-artifacts://artifacts", "http://artifacts:5000/x", "http"),
         ("http://artifacts/root", "mlflow-artifacts://other/root/x", "mlflow-artifacts"),
