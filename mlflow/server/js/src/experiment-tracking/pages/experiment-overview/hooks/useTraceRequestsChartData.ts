@@ -43,7 +43,7 @@ export interface UseTraceRequestsChartDataResult {
  * @returns Processed chart data, loading state, and error state
  */
 export function useTraceRequestsChartData(): UseTraceRequestsChartDataResult {
-  const { experimentIds, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
+  const { experimentIds, startTimeMs, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
     useOverviewChartContext();
   // Fetch trace count metrics grouped by time bucket and trace status.
   // Adding TRACE_STATUS dimension allows React Query to deduplicate this query
@@ -64,16 +64,44 @@ export function useTraceRequestsChartData(): UseTraceRequestsChartDataResult {
     filters,
   });
 
+  // The series can start before the selected range (aligned to the oldest bucket), so the header
+  // total comes from a whole-range query. Same params as in useTraceErrorsChartData, so React Query
+  // deduplicates it.
+  const hasAlignedSeriesStart = timeSeriesStartTimeMs !== startTimeMs;
+  const {
+    data: wholeRangeTraceCountData,
+    isLoading: isLoadingWholeRange,
+    error: wholeRangeError,
+  } = useTraceMetricsQuery({
+    experimentIds,
+    startTimeMs,
+    endTimeMs,
+    viewType: MetricViewType.TRACES,
+    metricName: TraceMetricKey.TRACE_COUNT,
+    aggregations: [{ aggregation_type: AggregationType.COUNT }],
+    dimensions: [TraceDimensionKey.TRACE_STATUS],
+    filters,
+    enabled: hasAlignedSeriesStart,
+  });
+
   const traceCountDataPoints = useMemo(() => traceCountData?.data_points || [], [traceCountData?.data_points]);
 
-  // Get total requests by summing across all status rows
-  const totalRequests = useMemo(
+  // Sum across all status rows
+  const seriesTotalRequests = useMemo(
     () => traceCountDataPoints.reduce((sum, dp) => sum + (dp.values?.[AggregationType.COUNT] || 0), 0),
     [traceCountDataPoints],
   );
+  const totalRequests = useMemo(() => {
+    if (!hasAlignedSeriesStart) return seriesTotalRequests;
+    const points = wholeRangeTraceCountData?.data_points || [];
+    return points.reduce((sum, dp) => sum + (dp.values?.[AggregationType.COUNT] || 0), 0);
+  }, [hasAlignedSeriesStart, seriesTotalRequests, wholeRangeTraceCountData?.data_points]);
 
   // Calculate average requests per time bucket
-  const avgRequests = useMemo(() => totalRequests / timeBuckets.length, [totalRequests, timeBuckets.length]);
+  const avgRequests = useMemo(
+    () => seriesTotalRequests / timeBuckets.length,
+    [seriesTotalRequests, timeBuckets.length],
+  );
 
   // Sum counts across all statuses per time bucket
   const countByTimestamp = useMemo(() => {
@@ -111,8 +139,8 @@ export function useTraceRequestsChartData(): UseTraceRequestsChartDataResult {
     chartData,
     totalRequests,
     avgRequests: displayAvgRequests,
-    isLoading,
-    error,
+    isLoading: isLoading || isLoadingWholeRange,
+    error: error || wholeRangeError,
     hasData: traceCountDataPoints.length > 0,
     zoom,
   };

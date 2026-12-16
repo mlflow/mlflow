@@ -318,6 +318,50 @@ describe('ExperimentGenAIOverviewPage', () => {
         expect(body.start_time_ms).toBeLessThanOrEqual(now - HOUR_MS);
       }
     });
+
+    it('should compute header totals over the selected range when the series starts at the bucket boundary', async () => {
+      // Series queries start at midnight UTC and return more than the whole-range queries over the last hour
+      mockFetchOrFail.mockImplementation(async (_url, options) => {
+        const body = JSON.parse((options as any)?.body || '{}');
+        const isSeries = body.time_interval_seconds !== undefined;
+        const timeBucket = isSeries ? { time_bucket: new Date(Date.now() - HOUR_MS).toISOString() } : {};
+        const metricNames = body.metric_names ?? [body.metric_name];
+        let dataPoints: any[] = [];
+        if (metricNames.includes('trace_count')) {
+          dataPoints = [
+            {
+              metric_name: 'trace_count',
+              dimensions: { ...timeBucket, trace_status: 'OK' },
+              values: { COUNT: isSeries ? 7 : 3 },
+            },
+          ];
+        } else if (metricNames.includes('total_cost')) {
+          dataPoints = [
+            {
+              metric_name: 'total_cost',
+              dimensions: { ...timeBucket, span_model_name: 'test-model' },
+              values: { SUM: isSeries ? 9.5 : 4.25 },
+            },
+          ];
+        }
+        return { json: () => Promise.resolve({ data_points: dataPoints }) } as Response;
+      });
+
+      const user = userEvent.setup();
+      renderComponent(`${defaultUrl}?startTimeLabel=LAST_HOUR`);
+
+      await user.click(await screen.findByTestId('time-unit-select-dropdown'));
+      await user.click(await screen.findByRole('option', { name: 'Day' }));
+
+      // Cost Breakdown and Cost Over Time headers
+      await waitFor(() => {
+        expect(screen.getAllByText(/\$4\.25/).length).toBeGreaterThanOrEqual(2);
+      });
+      expect(screen.queryByText(/\$9\.50/)).not.toBeInTheDocument();
+      // Traces header
+      expect(screen.getByText('3')).toBeInTheDocument();
+      expect(screen.queryByText('7')).not.toBeInTheDocument();
+    });
   });
 
   describe('chart integration', () => {

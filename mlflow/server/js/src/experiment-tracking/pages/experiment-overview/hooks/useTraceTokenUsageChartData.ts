@@ -117,6 +117,52 @@ export function useTraceTokenUsageChartData({
     enabled,
   });
 
+  // The series can start before the selected range (aligned to the oldest bucket), so the header
+  // totals come from whole-range queries.
+  const hasAlignedSeriesStart = timeSeriesStartTimeMs !== startTimeMs;
+  const wholeRangeParams = {
+    ...commonParams,
+    startTimeMs,
+    aggregations: [{ aggregation_type: AggregationType.SUM }],
+  };
+  const {
+    data: wholeRangeBatchedData,
+    isLoading: isLoadingWholeRangeBatched,
+    error: wholeRangeBatchedError,
+  } = useTraceMetricsQuery({
+    ...wholeRangeParams,
+    metricNames: TOKEN_TIME_SERIES_METRIC_NAMES,
+    enabled: isBatchingEnabled && enabled && hasAlignedSeriesStart,
+  });
+  const {
+    data: wholeRangeInputData,
+    isLoading: isLoadingWholeRangeInput,
+    error: wholeRangeInputError,
+  } = useTraceMetricsQuery({
+    ...wholeRangeParams,
+    metricName: TraceMetricKey.INPUT_TOKENS,
+    enabled: !isBatchingEnabled && enabled && hasAlignedSeriesStart,
+  });
+  const {
+    data: wholeRangeOutputData,
+    isLoading: isLoadingWholeRangeOutput,
+    error: wholeRangeOutputError,
+  } = useTraceMetricsQuery({
+    ...wholeRangeParams,
+    metricName: TraceMetricKey.OUTPUT_TOKENS,
+    enabled: !isBatchingEnabled && enabled && hasAlignedSeriesStart,
+  });
+  const { data: wholeRangeCacheReadData } = useTraceMetricsQuery({
+    ...wholeRangeParams,
+    metricName: TraceMetricKey.CACHE_READ_INPUT_TOKENS,
+    enabled: enabled && hasAlignedSeriesStart,
+  });
+  const { data: wholeRangeCacheCreationData } = useTraceMetricsQuery({
+    ...wholeRangeParams,
+    metricName: TraceMetricKey.CACHE_CREATION_INPUT_TOKENS,
+    enabled: enabled && hasAlignedSeriesStart,
+  });
+
   // Merge all data points (only one path is active) and filter by metric_name
   const allTimeSeriesPoints = useMemo(
     () => [...(batchedData?.data_points ?? []), ...(inputData?.data_points ?? []), ...(outputData?.data_points ?? [])],
@@ -138,26 +184,54 @@ export function useTraceTokenUsageChartData({
     [allTimeSeriesPoints],
   );
 
-  const isLoading = isLoadingTotal || (isBatchingEnabled ? isLoadingBatched : isLoadingInput || isLoadingOutput);
-  const error = totalError || (isBatchingEnabled ? batchedError : inputError || outputError);
+  const isLoading =
+    isLoadingTotal ||
+    (isBatchingEnabled
+      ? isLoadingBatched || isLoadingWholeRangeBatched
+      : isLoadingInput || isLoadingOutput || isLoadingWholeRangeInput || isLoadingWholeRangeOutput);
+  const error =
+    totalError ||
+    (isBatchingEnabled
+      ? batchedError || wholeRangeBatchedError
+      : inputError || outputError || wholeRangeInputError || wholeRangeOutputError);
   const totalTokens = totalData?.data_points?.[0]?.values?.[AggregationType.SUM] || 0;
 
-  const totalInputTokens = useMemo(
-    () => inputDataPoints.reduce((sum, dp) => sum + (dp.values?.[AggregationType.SUM] || 0), 0),
-    [inputDataPoints],
+  const wholeRangeTokenPoints = useMemo(
+    () => [
+      ...(wholeRangeBatchedData?.data_points ?? []),
+      ...(wholeRangeInputData?.data_points ?? []),
+      ...(wholeRangeOutputData?.data_points ?? []),
+    ],
+    [wholeRangeBatchedData?.data_points, wholeRangeInputData?.data_points, wholeRangeOutputData?.data_points],
   );
-  const totalOutputTokens = useMemo(
-    () => outputDataPoints.reduce((sum, dp) => sum + (dp.values?.[AggregationType.SUM] || 0), 0),
-    [outputDataPoints],
-  );
-  const totalCacheReadTokens = useMemo(
-    () => cacheReadDataPoints.reduce((sum, dp) => sum + (dp.values?.[AggregationType.SUM] || 0), 0),
-    [cacheReadDataPoints],
-  );
-  const totalCacheCreationTokens = useMemo(
-    () => cacheCreationDataPoints.reduce((sum, dp) => sum + (dp.values?.[AggregationType.SUM] || 0), 0),
-    [cacheCreationDataPoints],
-  );
+
+  const { totalInputTokens, totalOutputTokens, totalCacheReadTokens, totalCacheCreationTokens } = useMemo(() => {
+    const sumOf = (points: { values?: Record<string, number> }[]) =>
+      points.reduce((sum, dp) => sum + (dp.values?.[AggregationType.SUM] || 0), 0);
+    if (!hasAlignedSeriesStart) {
+      return {
+        totalInputTokens: sumOf(inputDataPoints),
+        totalOutputTokens: sumOf(outputDataPoints),
+        totalCacheReadTokens: sumOf(cacheReadDataPoints),
+        totalCacheCreationTokens: sumOf(cacheCreationDataPoints),
+      };
+    }
+    return {
+      totalInputTokens: sumOf(wholeRangeTokenPoints.filter((dp) => dp.metric_name === TraceMetricKey.INPUT_TOKENS)),
+      totalOutputTokens: sumOf(wholeRangeTokenPoints.filter((dp) => dp.metric_name === TraceMetricKey.OUTPUT_TOKENS)),
+      totalCacheReadTokens: sumOf(wholeRangeCacheReadData?.data_points ?? []),
+      totalCacheCreationTokens: sumOf(wholeRangeCacheCreationData?.data_points ?? []),
+    };
+  }, [
+    hasAlignedSeriesStart,
+    inputDataPoints,
+    outputDataPoints,
+    cacheReadDataPoints,
+    cacheCreationDataPoints,
+    wholeRangeTokenPoints,
+    wholeRangeCacheReadData?.data_points,
+    wholeRangeCacheCreationData?.data_points,
+  ]);
 
   const sumExtractor = useCallback(
     (dp: { values?: Record<string, number> }) => dp.values?.[AggregationType.SUM] || 0,
