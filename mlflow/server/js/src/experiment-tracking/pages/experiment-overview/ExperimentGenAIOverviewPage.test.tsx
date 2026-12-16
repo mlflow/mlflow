@@ -275,6 +275,24 @@ describe('ExperimentGenAIOverviewPage', () => {
         expect(callBody.end_time_ms).toEqual(expect.any(Number));
       });
     });
+
+    it('should not align the start of a custom time range to the bucket boundary', async () => {
+      const customStartTime = '2025-01-01T09:30:00.000Z';
+      const customEndTime = '2025-01-01T17:30:00.000Z';
+      const urlWithParams = `${defaultUrl}?startTimeLabel=CUSTOM&startTime=${encodeURIComponent(
+        customStartTime,
+      )}&endTime=${encodeURIComponent(customEndTime)}`;
+
+      renderComponent(urlWithParams);
+
+      await waitFor(() => {
+        expect(mockFetchOrFail).toHaveBeenCalled();
+      });
+
+      const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
+      expect(callBody.time_interval_seconds).toBe(3600);
+      expect(callBody.start_time_ms).toBe(new Date(customStartTime).getTime());
+    });
   });
 
   describe('chart integration', () => {
@@ -431,13 +449,18 @@ describe('ExperimentGenAIOverviewPage', () => {
 
       renderComponent();
 
+      // The first queries can use the default range before the demo range is applied
+      const findDemoCallBody = () =>
+        mockFetchOrFail.mock.calls
+          .map((call) => JSON.parse((call[1] as any)?.body || '{}'))
+          .find((body) => body.start_time_ms === demoStartTimeMs);
+
       await waitFor(() => {
-        expect(mockFetchOrFail).toHaveBeenCalled();
+        expect(findDemoCallBody()).toBeDefined();
       });
 
       // Verify that the API was called with the demo time range
-      const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
-      expect(callBody.start_time_ms).toBe(Math.floor(demoStartTimeMs / DAY_MS) * DAY_MS);
+      const callBody = findDemoCallBody();
       expect(callBody.end_time_ms).toBeGreaterThanOrEqual(demoEndTimeMs - 1000);
       expect(callBody.end_time_ms).toBeLessThanOrEqual(demoEndTimeMs + 1000);
     });

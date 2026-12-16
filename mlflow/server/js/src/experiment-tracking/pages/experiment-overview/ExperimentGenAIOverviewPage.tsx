@@ -142,7 +142,11 @@ const ExperimentGenAIOverviewPageImpl = () => {
   // Use the effective time unit for time interval
   const timeIntervalSeconds = TIME_UNIT_SECONDS[effectiveTimeUnit];
 
-  const chartStartTimeMs = getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds);
+  // Custom ranges have an explicit start, so only align relative ranges to the oldest bucket
+  const chartStartTimeMs =
+    monitoringFilters.startTimeLabel === 'CUSTOM'
+      ? startTimeMs
+      : getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds);
 
   // Generate all time buckets once for all charts
   const timeBuckets = useMemo(

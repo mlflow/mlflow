@@ -59,7 +59,11 @@ const GatewayChartsPanelImpl = ({
 
   const timeIntervalSeconds = TIME_UNIT_SECONDS[effectiveTimeUnit];
 
-  const chartStartTimeMs = getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds);
+  // Custom ranges have an explicit start, so only align relative ranges to the oldest bucket
+  const chartStartTimeMs =
+    monitoringFilters.startTimeLabel === 'CUSTOM'
+      ? startTimeMs
+      : getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds);
 
   const timeBuckets = useMemo(
     () => generateTimeBuckets(chartStartTimeMs, endTimeMs, timeIntervalSeconds),
