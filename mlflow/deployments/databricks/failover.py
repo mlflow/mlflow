@@ -46,6 +46,8 @@ _TOKEN_REFRESH_SECONDS = 300
 _OVERLAP_WINDOW_SECONDS = 10
 # Log a workspace that can't be asked at most once per this many seconds.
 _NOT_READY_LOG_SECONDS = 30
+# ExternalControl stops starting new reads when this many reads hang.
+_MAX_HANGING_READS = 3
 
 
 @dataclass(frozen=True)
@@ -137,7 +139,8 @@ class _Rejected(MlflowException):
 
 
 def _workspace_name(url: str) -> str:
-    return url.rstrip("/").lower()
+    url = url.strip().rstrip("/").lower()
+    return url if "://" in url else f"https://{url}"
 
 
 class FailoverStrategy:
@@ -239,10 +242,6 @@ class TryNextAfter(FailoverStrategy):
             for s in steps[1:]
         ]
 
-    def reset(self) -> None:
-        with self._lock:
-            self._window.clear()
-
     def after_fork(self) -> None:
         self._lock = threading.Lock()
 
@@ -332,6 +331,10 @@ class WorkspaceCircuitBreaker(FailoverStrategy):
                     # Nothing else is left, and this one answers: it is back.
                     state.tripped_at = None
                     state.failures.clear()
+                    _logger.warning(
+                        f"Failover group: workspace '{attempt.workspace}' answered while every "
+                        "workspace was tripped, so it is back."
+                    )
                 return
             state.failures.append(now)
             if (
@@ -341,6 +344,16 @@ class WorkspaceCircuitBreaker(FailoverStrategy):
             ):
                 state.tripped_at = now
                 state.trips += 1
+                back = (
+                    "until `reset()`"
+                    if self.reset_after_seconds is None
+                    else f"for {self._reset_wait(state):.0f} s"
+                )
+                _logger.warning(
+                    f"Failover group: workspace '{attempt.workspace}' tripped after "
+                    f"{self.failures} failed attempts in a row (trip {state.trips}). It is asked "
+                    f"last {back}."
+                )
 
     def _all_tripped(self) -> bool:
         workspaces = self._planned
@@ -363,6 +376,7 @@ class WorkspaceCircuitBreaker(FailoverStrategy):
             if restore:
                 state.tripped_at = None
                 state.failures.clear()
+                _logger.warning(f"Failover group: workspace '{workspace}' is tried again.")
             return False
         return True
 
@@ -423,25 +437,38 @@ class ExternalControl(FailoverStrategy):
         self.refresh_seconds = refresh_seconds
         self.read_timeout_seconds = read_timeout_seconds
         self._control = Control()
-        self._fail_back_id: Hashable | None = None
+        # A value that was seen before is not a new fail back, for example when a read returns
+        # an older value for a while.
+        self._seen_fail_back_ids: set[Hashable] = set()
         self._warned: set[str] = set()
         self._start()
 
     def _start(self) -> None:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._reader = concurrent.futures.ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="mlflow-failover-control-read"
-        )
-        self._pending: concurrent.futures.Future | None = None
+        self._reads: list[threading.Thread] = []
 
     def _read_control(self) -> Control:
-        # A read that hangs must not block the refresh, so it runs on its own thread.
-        if self._pending is not None and not self._pending.done():
-            raise TimeoutError("The previous read of the failover control is still running.")
-        self._pending = self._reader.submit(self._read)
+        # A read that hangs must not block the refresh or the exit of the process, so every
+        # read runs on its own daemon thread. A read that takes too long is left behind.
+        self._reads = [thread for thread in self._reads if thread.is_alive()]
+        if len(self._reads) >= _MAX_HANGING_READS:
+            raise TimeoutError(
+                f"{len(self._reads)} reads of the failover control are still running."
+            )
+        future: concurrent.futures.Future = concurrent.futures.Future()
+
+        def run() -> None:
+            try:
+                future.set_result(self._read())
+            except BaseException as e:
+                future.set_exception(e)
+
+        thread = threading.Thread(target=run, name="mlflow-failover-control-read", daemon=True)
+        self._reads.append(thread)
+        thread.start()
         try:
-            control = self._pending.result(timeout=self.read_timeout_seconds)
+            control = future.result(timeout=self.read_timeout_seconds)
         except concurrent.futures.TimeoutError:
             raise TimeoutError(
                 f"Reading the failover control took more than {self.read_timeout_seconds} s."
@@ -460,7 +487,7 @@ class ExternalControl(FailoverStrategy):
         super().bind(group)
         control = self._read_control()
         self._control = control
-        self._fail_back_id = control.fail_back_id
+        self._seen_fail_back_ids.add(control.fail_back_id)
         self._start_thread()
 
     def _start_thread(self) -> None:
@@ -473,10 +500,10 @@ class ExternalControl(FailoverStrategy):
         """Read the control now."""
         control = self._read_control()
         self._control = control
-        if control.fail_back_id != self._fail_back_id:
+        if control.fail_back_id not in self._seen_fail_back_ids:
+            self._seen_fail_back_ids.add(control.fail_back_id)
             if control.fail_back_id is not None:
-                self.group.reset()
-            self._fail_back_id = control.fail_back_id
+                self.group._reset(cause=type(self).__name__)
 
     def _refresh_loop(self) -> None:
         stop = self._stop
@@ -492,7 +519,6 @@ class ExternalControl(FailoverStrategy):
 
     def close(self) -> None:
         self._stop.set()
-        self._reader.shutdown(wait=False, cancel_futures=True)
 
     def after_fork(self) -> None:
         # Threads don't survive a fork.
@@ -811,13 +837,22 @@ class WorkspaceFailoverGroup:
         self._on_change = on_change
         self._closed = False
         self._active: str | None = self.workspaces[0]
-        self._active_cause: str | None = None
+        self._orders: list[tuple[str, ...]] | None = None
+        self._reset_cause: str | None = None
         self._not_ready_logged: dict[str, float] = {}
         self._start()
-        for strategy in self._strategies:
-            strategy.bind(self)
-        with self._lock:
-            self._note_active(*self._plan(None))
+        try:
+            for strategy in self._strategies:
+                strategy.bind(self)
+            with self._lock:
+                self._note_active(*self._plan(None))
+        except BaseException:
+            # Let the strategies be used for another group, for example on a second try.
+            self.close()
+            for strategy in self._strategies:
+                if strategy.group is self:
+                    strategy.group = None
+            raise
         os.register_at_fork(after_in_child=lambda ref=weakref.ref(self): _after_fork_in_child(ref))
 
     def _start(self) -> None:
@@ -842,31 +877,38 @@ class WorkspaceFailoverGroup:
         for strategy in self._strategies:
             strategy.after_fork()
 
-    def _plan(self, endpoint: str | None) -> tuple[list[Step], str | None]:
+    def _plan(self, endpoint: str | None) -> tuple[list[Step], list[tuple[str, ...]]]:
+        """Returns the steps, and the order of the workspaces after each strategy."""
         steps = [Step(workspace) for workspace in self.workspaces]
-        cause = None
+        orders = []
         for strategy in self._strategies:
-            first = steps[0].workspace if steps else None
             steps = list(strategy.plan(endpoint, steps))
             if unknown := [s.workspace for s in steps if s.workspace not in self.workspaces]:
                 raise MlflowException(
                     f"{type(strategy).__name__} planned workspaces that are not in the group: "
                     f"{unknown}"
                 )
-            if (steps[0].workspace if steps else None) != first:
-                cause = type(strategy).__name__
-        return steps, cause
+            orders.append(tuple(s.workspace for s in steps))
+        return steps, orders
 
-    def _note_active(self, steps: list[Step], cause: str | None) -> None:
+    def _note_active(self, steps: list[Step], orders: list[tuple[str, ...]]) -> None:
         current = steps[0].workspace if steps else None
+        previous_orders = self._orders
+        self._orders = orders
+        reset_cause = self._reset_cause
+        self._reset_cause = None
         if current == self._active:
-            self._active_cause = cause
             return
-        # When the order is back to the original one, the cause is the strategy that had
-        # changed it before.
-        change = Change(self._active, current, cause or self._active_cause)
+        # The cause is the strategy that asked for a reset, or else the first strategy that
+        # returns another order than before.
+        cause = reset_cause
+        if cause is None and previous_orders is not None:
+            for strategy, before, now in zip(self._strategies, previous_orders, orders):
+                if before != now:
+                    cause = type(strategy).__name__
+                    break
+        change = Change(self._active, current, cause)
         self._active = current
-        self._active_cause = cause
         _logger.warning(
             f"Failover group: first workspace changed from '{change.previous}' to "
             f"'{change.current}' ({change.strategy})."
@@ -972,8 +1014,8 @@ class WorkspaceFailoverGroup:
         if self._closed:
             raise MlflowException("This failover group is closed.")
         with self._lock:
-            steps, cause = self._plan(endpoint)
-            self._note_active(steps, cause)
+            steps, orders = self._plan(endpoint)
+            self._note_active(steps, orders)
         if not steps:
             raise FailoverError(
                 f"Can't query '{endpoint}': every workspace of the group is disabled.", []
@@ -1121,8 +1163,14 @@ class WorkspaceFailoverGroup:
 
     def reset(self) -> None:
         """Every strategy forgets what it remembers. This is a manual fail back."""
+        self._reset(cause=None)
+
+    def _reset(self, cause: str | None) -> None:
         for strategy in self._strategies:
             strategy.reset()
+        with self._lock:
+            self._reset_cause = cause
+            self._note_active(*self._plan(None))
 
     def close(self) -> None:
         """Stop background work. The group can't be used after this."""

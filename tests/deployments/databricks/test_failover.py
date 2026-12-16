@@ -628,7 +628,8 @@ def test_external_control_fail_back_when_the_marker_changes(make_group):
     control = {"value": Control(fail_back_id="incident-1")}
     transport = FakeTransport(east=fails(503), west=answers("west"))
     external = ExternalControl(read=lambda: control["value"], refresh_seconds=3600)
-    group = make_group(transport, [external, breaker(failures=1)])
+    changes = []
+    group = make_group(transport, [external, breaker(failures=1)], on_change=changes.append)
     group.predict(endpoint="test", inputs={})
     assert group.active_workspace == WEST
 
@@ -639,13 +640,97 @@ def test_external_control_fail_back_when_the_marker_changes(make_group):
     control["value"] = Control(fail_back_id="incident-2")
     external.refresh()
     assert group.active_workspace == EAST
+    wait_for(lambda: len(changes) == 2)
+    assert [(c.current, c.strategy) for c in changes] == [
+        (WEST, "WorkspaceCircuitBreaker"),
+        (EAST, "ExternalControl"),
+    ]
 
-    # Any change counts, also back to an old value.
+    # A marker that was seen before is not a new fail back, for example when a read returns
+    # an older value for a while.
     group.predict(endpoint="test", inputs={})
     assert group.active_workspace == WEST
     control["value"] = Control(fail_back_id="incident-1")
     external.refresh()
+    control["value"] = Control(fail_back_id="incident-2")
+    external.refresh()
+    assert group.active_workspace == WEST
+
+
+def test_external_control_read_that_hangs_does_not_stop_later_reads(make_group):
+    control = {"value": Control()}
+    release = threading.Event()
+
+    def read():
+        value = control["value"]
+        if value == "hang":
+            release.wait(5)
+            return Control()
+        return value
+
+    transport = FakeTransport(east=answers("east"), west=answers("west"))
+    external = ExternalControl(read=read, refresh_seconds=3600, read_timeout_seconds=0.05)
+    group = make_group(transport, [external])
+    control["value"] = "hang"
+    with pytest.raises(TimeoutError, match="took more than"):
+        external.refresh()
+    control["value"] = Control(disabled=frozenset({EAST}))
+    external.refresh()
+    assert group.active_workspace == WEST
+    release.set()
+
+
+def test_external_control_disabled_name_without_scheme(make_group):
+    transport = FakeTransport(east=answers("east"), west=answers("west"))
+    external = ExternalControl(
+        read=lambda: Control(disabled=frozenset({"east.cloud.databricks.com/"}))
+    )
+    group = make_group(transport, [external])
+    assert group.active_workspace == WEST
+
+
+def test_on_change_names_the_control_when_it_disables_the_first_workspace(make_group):
+    control = {"value": Control()}
+    transport = FakeTransport(east=answers("east"), west=fails(503))
+    external = ExternalControl(read=lambda: control["value"], refresh_seconds=3600)
+    changes = []
+    circuit_breaker = breaker(failures=1)
+    group = make_group(transport, [external, circuit_breaker], on_change=changes.append)
+    # East trips and West is first. Then the operator disables West.
+    circuit_breaker.record(attempt(EAST, "failed", 503))
+    assert group.active_workspace == WEST
+    control["value"] = Control(disabled=frozenset({WEST}))
+    external.refresh()
     assert group.active_workspace == EAST
+    wait_for(lambda: len(changes) == 2)
+    assert [(c.current, c.strategy) for c in changes] == [
+        (WEST, "WorkspaceCircuitBreaker"),
+        (EAST, "ExternalControl"),
+    ]
+
+
+def test_strategies_can_be_used_again_after_creating_the_group_failed():
+    def read():
+        if not ready:
+            raise ConnectionError("the store is down")
+        return Control()
+
+    ready = []
+    transport = FakeTransport(east=answers("east"), west=answers("west"))
+    strategies = [ExternalControl(read=read), breaker()]
+    with pytest.raises(ConnectionError, match="the store is down"):
+        WorkspaceFailoverGroup([EAST, WEST], strategies=strategies, _transport=transport)
+    ready.append(True)
+    group = WorkspaceFailoverGroup([EAST, WEST], strategies=strategies, _transport=transport)
+    assert group.predict(endpoint="test", inputs={}) == {"outputs": ["east"]}
+    group.close()
+
+
+def test_reset_keeps_the_overlap_window():
+    overlap = TryNextAfter(seconds=0.5, _clock=lambda: 0.0)
+    assert overlap._take()
+    overlap.reset()
+    assert not overlap._take()
 
 
 @pytest.mark.parametrize("value", [None, {"disabled": []}, Control(disabled="https://east")])

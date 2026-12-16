@@ -201,6 +201,9 @@ The operator changes the value that the function reads, and every process follow
 
 A disabled workspace is never called. If every workspace is disabled, `predict` raises an error.
 
+Use a value for `fail_back_id` that you have not used before, for example the time of the fail back.
+A process ignores a value that it has seen before, so a read that returns an older value for a while does not cause another fail back.
+
 The first read must succeed within `read_timeout_seconds`, or creating the group fails. When a later read fails,
 the last control stays in force.
 
