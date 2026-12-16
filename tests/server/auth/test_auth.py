@@ -3594,13 +3594,14 @@ def test_get_metric_history_bulk_interval_auth(client: MlflowClient, monkeypatch
         assert len(data["metrics"]) == 2
 
 
-def test_gateway_secrets_permissions(client, monkeypatch):
+@pytest.mark.parametrize("secrets_path", ["gateway/secrets", "secrets"])
+def test_gateway_secrets_permissions(client, monkeypatch, secrets_path):
     user1, password1 = create_user(client.tracking_uri)
     user2, password2 = create_user(client.tracking_uri)
 
     with User(user1, password1, monkeypatch):
         response = requests.post(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/create",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/create",
             json={
                 "secret_name": "user1_secret",
                 "secret_value": {"api_key": "test-key"},
@@ -3612,7 +3613,7 @@ def test_gateway_secrets_permissions(client, monkeypatch):
         user1_secret_id = response.json()["secret"]["secret_id"]
 
         response = requests.post(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/create",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/create",
             json={
                 "secret_name": "user1_secret_decoy",
                 "secret_value": {"api_key": "decoy-key"},
@@ -3633,7 +3634,7 @@ def test_gateway_secrets_permissions(client, monkeypatch):
 
     with User(user1, password1, monkeypatch):
         response = requests.get(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/get",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/get",
             params={"secret_id": user1_secret_id},
             auth=(user1, password1),
         )
@@ -3641,7 +3642,7 @@ def test_gateway_secrets_permissions(client, monkeypatch):
 
     with User(user1, password1, monkeypatch):
         response = requests.post(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/update",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/update",
             json={
                 "secret_id": user1_secret_id,
                 "secret_value": {"api_key": "updated-key"},
@@ -3653,7 +3654,7 @@ def test_gateway_secrets_permissions(client, monkeypatch):
     # User2 can read secrets by default (READ permission is default)
     with User(user2, password2, monkeypatch):
         response = requests.get(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/get",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/get",
             params={"secret_id": user1_secret_id},
             auth=(user2, password2),
         )
@@ -3662,7 +3663,7 @@ def test_gateway_secrets_permissions(client, monkeypatch):
     # User2 cannot update secrets without explicit permission
     with User(user2, password2, monkeypatch):
         response = requests.post(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/update",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/update",
             json={
                 "secret_id": user1_secret_id,
                 "secret_value": {"api_key": "hacked-key"},
@@ -3672,7 +3673,7 @@ def test_gateway_secrets_permissions(client, monkeypatch):
         assert response.status_code == 403
 
         response = requests.post(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/update",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/update",
             json={
                 "secret_id": user1_decoy_secret_id,
                 "secretId": user1_secret_id,
@@ -3685,14 +3686,14 @@ def test_gateway_secrets_permissions(client, monkeypatch):
     # User2 cannot delete secrets without explicit permission
     with User(user2, password2, monkeypatch):
         response = requests.delete(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/delete",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/delete",
             json={"secret_id": user1_secret_id},
             auth=(user2, password2),
         )
         assert response.status_code == 403
 
         response = requests.delete(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/delete",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/delete",
             json={"secret_id": user1_decoy_secret_id, "secretId": user1_secret_id},
             auth=(user2, password2),
         )
@@ -3700,7 +3701,7 @@ def test_gateway_secrets_permissions(client, monkeypatch):
 
     with User(user1, password1, monkeypatch):
         response = requests.get(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/list",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/list",
             auth=(user1, password1),
         )
         response.raise_for_status()
@@ -3709,7 +3710,7 @@ def test_gateway_secrets_permissions(client, monkeypatch):
     # server-posture signal is redacted for them.
     with User(user1, password1, monkeypatch):
         response = requests.get(
-            url=client.tracking_uri + "/ajax-api/3.0/mlflow/gateway/secrets/config",
+            url=client.tracking_uri + f"/ajax-api/3.0/mlflow/{secrets_path}/config",
             auth=(user1, password1),
         )
         response.raise_for_status()
@@ -3720,7 +3721,7 @@ def test_gateway_secrets_permissions(client, monkeypatch):
     # Admin sees the full config, including using_default_passphrase.
     with User(ADMIN_USERNAME, ADMIN_PASSWORD, monkeypatch):
         response = requests.get(
-            url=client.tracking_uri + "/ajax-api/3.0/mlflow/gateway/secrets/config",
+            url=client.tracking_uri + f"/ajax-api/3.0/mlflow/{secrets_path}/config",
             auth=(ADMIN_USERNAME, ADMIN_PASSWORD),
         )
         response.raise_for_status()
@@ -3728,7 +3729,7 @@ def test_gateway_secrets_permissions(client, monkeypatch):
 
     with User(user1, password1, monkeypatch):
         response = requests.delete(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/delete",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/delete",
             json={"secret_id": user1_decoy_secret_id, "secretId": user1_secret_id},
             auth=(user1, password1),
         )
@@ -3747,14 +3748,14 @@ def test_gateway_secrets_permissions(client, monkeypatch):
         assert response.json()["permission"] == "MANAGE"
 
         response = requests.delete(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/delete",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/delete",
             json={"secret_id": user1_decoy_secret_id},
             auth=(user1, password1),
         )
         response.raise_for_status()
 
         response = requests.delete(
-            url=client.tracking_uri + "/api/3.0/mlflow/gateway/secrets/delete",
+            url=client.tracking_uri + f"/api/3.0/mlflow/{secrets_path}/delete",
             json={"secret_id": user1_secret_id},
             auth=(user1, password1),
         )

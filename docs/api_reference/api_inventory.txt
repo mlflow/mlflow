@@ -460,9 +460,6 @@ mlflow.entities.GatewayModelLinkageType
 mlflow.entities.GatewayModelLinkageType.from_proto
 mlflow.entities.GatewayModelLinkageType.to_proto
 mlflow.entities.GatewayResourceType
-mlflow.entities.GatewaySecretInfo
-mlflow.entities.GatewaySecretInfo.from_proto
-mlflow.entities.GatewaySecretInfo.to_proto
 mlflow.entities.GitSource
 mlflow.entities.GitSource.from_dict
 mlflow.entities.GitSource.to_dict
@@ -629,6 +626,9 @@ mlflow.entities.RunTag.to_proto
 mlflow.entities.ScorerVersion
 mlflow.entities.ScorerVersion.from_proto
 mlflow.entities.ScorerVersion.to_proto
+mlflow.entities.SecretInfo
+mlflow.entities.SecretInfo.from_proto
+mlflow.entities.SecretInfo.to_proto
 mlflow.entities.Session
 mlflow.entities.Skill
 mlflow.entities.Skill.from_dict
@@ -768,7 +768,6 @@ mlflow.entities.gateway_guardrail.GatewayGuardrail
 mlflow.entities.gateway_guardrail.GatewayGuardrailConfig
 mlflow.entities.gateway_guardrail.GuardrailAction
 mlflow.entities.gateway_guardrail.GuardrailStage
-mlflow.entities.gateway_secrets.GatewaySecretInfo
 mlflow.entities.input_tag.InputTag
 mlflow.entities.issue.Issue
 mlflow.entities.issue.IssueCategory
@@ -850,6 +849,7 @@ mlflow.entities.run_outputs.RunOutputs
 mlflow.entities.run_status.RunStatus
 mlflow.entities.run_tag.RunTag
 mlflow.entities.scorer.ScorerVersion
+mlflow.entities.secret_info.SecretInfo
 mlflow.entities.session.Session
 mlflow.entities.skill.Skill
 mlflow.entities.skill.SkillStatus

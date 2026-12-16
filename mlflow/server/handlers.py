@@ -8779,12 +8779,40 @@ def get_endpoints(get_handler=get_handler):
             (_path, _get_server_info, ["GET"])
             for _path in _get_paths("/mlflow/server-info", version=3)
         ]
+        + get_secrets_endpoints(get_handler)
         + get_gateway_endpoints()
         + get_demo_endpoints()
         + get_issues_detection_endpoints()
         + get_genai_evaluate_endpoints()
         + get_job_endpoints()
     )
+
+
+# Secrets RPCs are declared in service.proto under ``/mlflow/gateway/secrets/*``, from when secrets
+# were scoped to the AI Gateway. These register the same RPCs under ``/mlflow/secrets/*``.
+_SECRETS_API_ROUTES = (
+    ("/mlflow/secrets/create", CreateGatewaySecret, "POST"),
+    ("/mlflow/secrets/get", GetGatewaySecretInfo, "GET"),
+    ("/mlflow/secrets/update", UpdateGatewaySecret, "POST"),
+    ("/mlflow/secrets/delete", DeleteGatewaySecret, "DELETE"),
+    ("/mlflow/secrets/list", ListGatewaySecretInfos, "GET"),
+)
+
+
+def get_secrets_endpoints(get_handler=get_handler):
+    """
+    Returns endpoint tuples for the secrets ("LLM connections") APIs at ``/mlflow/secrets/*``.
+
+    RPC handlers use the proto request class selector so that auth validators apply to both paths.
+    The config route requires explicit authorization and redaction in ``mlflow.server.auth``.
+    """
+    return [
+        (http_path, get_handler(request_class), [method])
+        for path, request_class, method in _SECRETS_API_ROUTES
+        for http_path in _get_paths(path, version=3)
+    ] + [
+        (_get_ajax_path("/mlflow/secrets/config", version=3), _get_secrets_config, ["GET"]),
+    ]
 
 
 def get_gateway_endpoints():

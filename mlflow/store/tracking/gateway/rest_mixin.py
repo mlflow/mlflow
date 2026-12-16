@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from mlflow.entities import (
     GatewayEndpoint,
@@ -13,7 +12,6 @@ from mlflow.entities import (
     GatewayEndpointTag,
     GatewayModelDefinition,
     GatewayResourceType,
-    GatewaySecretInfo,
     RoutingStrategy,
 )
 from mlflow.entities.gateway_budget_policy import (
@@ -37,35 +35,30 @@ from mlflow.protos.service_pb2 import (
     CreateGatewayEndpointBinding,
     CreateGatewayGuardrail,
     CreateGatewayModelDefinition,
-    CreateGatewaySecret,
     DeleteGatewayBudgetPolicy,
     DeleteGatewayEndpoint,
     DeleteGatewayEndpointBinding,
     DeleteGatewayEndpointTag,
     DeleteGatewayGuardrail,
     DeleteGatewayModelDefinition,
-    DeleteGatewaySecret,
     DetachModelFromGatewayEndpoint,
     FallbackConfig,
     GetGatewayBudgetPolicy,
     GetGatewayEndpoint,
     GetGatewayGuardrail,
     GetGatewayModelDefinition,
-    GetGatewaySecretInfo,
     ListEndpointGuardrailConfigs,
     ListGatewayBudgetPolicies,
     ListGatewayEndpointBindings,
     ListGatewayEndpoints,
     ListGatewayGuardrails,
     ListGatewayModelDefinitions,
-    ListGatewaySecretInfos,
     RemoveGuardrailFromEndpoint,
     SetGatewayEndpointTag,
     UpdateEndpointGuardrailConfig,
     UpdateGatewayBudgetPolicy,
     UpdateGatewayEndpoint,
     UpdateGatewayModelDefinition,
-    UpdateGatewaySecret,
 )
 from mlflow.protos.service_pb2 import GatewayEndpoint as ProtoGatewayEndpoint
 from mlflow.store.entities.paged_list import PagedList
@@ -93,20 +86,15 @@ class RestGatewayStoreMixin:
     """Mixin class providing Gateway API implementation for REST-based tracking stores.
 
     This mixin adds Gateway functionality to REST tracking stores, enabling
-    management of secrets, model definitions, endpoints, and bindings
-    for the MLflow AI Gateway via REST API calls.
+    management of model definitions, endpoints, and bindings for the MLflow
+    AI Gateway via REST API calls. Secrets are handled by ``RestSecretsStoreMixin``.
 
     The mixin expects the implementing class to provide:
     - _call_endpoint(api, json_body): Method to make REST API calls
     """
 
-    # Set of v3 Gateway APIs (secrets, endpoints, model definitions, bindings)
+    # Set of v3 Gateway APIs (endpoints, model definitions, bindings)
     _V3_GATEWAY_APIS = {
-        CreateGatewaySecret,
-        GetGatewaySecretInfo,
-        UpdateGatewaySecret,
-        DeleteGatewaySecret,
-        ListGatewaySecretInfos,
         CreateGatewayEndpoint,
         GetGatewayEndpoint,
         UpdateGatewayEndpoint,
@@ -138,123 +126,6 @@ class RestGatewayStoreMixin:
         ListEndpointGuardrailConfigs,
         UpdateEndpointGuardrailConfig,
     }
-
-    # ========== Secrets Management APIs ==========
-
-    def create_gateway_secret(
-        self,
-        secret_name: str,
-        secret_value: dict[str, str],
-        provider: str | None = None,
-        auth_config: dict[str, Any] | None = None,
-        created_by: str | None = None,
-    ) -> GatewaySecretInfo:
-        """
-        Create a new secret for secure credential storage.
-
-        Args:
-            secret_name: Name to identify the secret.
-            secret_value: The secret value(s) to encrypt and store as key-value pairs.
-                For simple API keys: {"api_key": "sk-xxx"}
-                For compound credentials: {"aws_access_key_id": "...",
-                  "aws_secret_access_key": "..."}
-            provider: Optional provider name (e.g., "openai", "anthropic").
-            auth_config: Optional dict with authentication configuration. For providers
-                with multiple auth modes, include "auth_mode" key (e.g.,
-                {"auth_mode": "access_keys", "aws_region_name": "us-east-1"}).
-            created_by: Optional identifier of the user creating the secret.
-
-        Returns:
-            The created GatewaySecretInfo object with masked value.
-        """
-        req_body = message_to_json(
-            CreateGatewaySecret(
-                secret_name=secret_name,
-                secret_value=secret_value,
-                provider=provider,
-                auth_config=auth_config or {},
-                created_by=created_by,
-            )
-        )
-        response_proto = self._call_endpoint(CreateGatewaySecret, req_body)
-        return GatewaySecretInfo.from_proto(response_proto.secret)
-
-    def get_secret_info(
-        self, secret_id: str | None = None, secret_name: str | None = None
-    ) -> GatewaySecretInfo:
-        """
-        Retrieve information about a secret (value will be masked).
-
-        Args:
-            secret_id: The unique identifier of the secret.
-            secret_name: The name of the secret.
-
-        Returns:
-            The GatewaySecretInfo object with masked value.
-        """
-        req_body = message_to_json(
-            GetGatewaySecretInfo(secret_id=secret_id, secret_name=secret_name)
-        )
-        response_proto = self._call_endpoint(GetGatewaySecretInfo, req_body)
-        return GatewaySecretInfo.from_proto(response_proto.secret)
-
-    def update_gateway_secret(
-        self,
-        secret_id: str,
-        secret_value: dict[str, str] | None = None,
-        auth_config: dict[str, Any] | None = None,
-        updated_by: str | None = None,
-    ) -> GatewaySecretInfo:
-        """
-        Update an existing secret's configuration.
-
-        Args:
-            secret_id: The unique identifier of the secret to update.
-            secret_value: Optional new secret value(s) for key rotation as key-value pairs,
-                or None to leave unchanged.
-                For simple API keys: {"api_key": "sk-xxx"}
-                For compound credentials: {"aws_access_key_id": "...",
-                  "aws_secret_access_key": "..."}
-            auth_config: Optional dict with authentication configuration.
-            updated_by: Optional identifier of the user updating the secret.
-
-        Returns:
-            The updated GatewaySecretInfo object with masked value.
-        """
-        req_body = message_to_json(
-            UpdateGatewaySecret(
-                secret_id=secret_id,
-                secret_value=secret_value or {},
-                auth_config=auth_config or {},
-                updated_by=updated_by,
-            )
-        )
-        response_proto = self._call_endpoint(UpdateGatewaySecret, req_body)
-        return GatewaySecretInfo.from_proto(response_proto.secret)
-
-    def delete_gateway_secret(self, secret_id: str) -> None:
-        """
-        Delete a secret.
-
-        Args:
-            secret_id: The unique identifier of the secret to delete.
-        """
-        req_body = message_to_json(DeleteGatewaySecret(secret_id=secret_id))
-        self._call_endpoint(DeleteGatewaySecret, req_body)
-
-    def list_secret_infos(self, provider: str | None = None) -> list[GatewaySecretInfo]:
-        """
-        List all secret metadata, optionally filtered by provider.
-
-        Args:
-            provider: Optional provider name to filter secrets.
-
-        Returns:
-            List of GatewaySecretInfo objects with masked values.
-        """
-        req_body = message_to_json(ListGatewaySecretInfos(provider=provider))
-        response_proto = self._call_endpoint(ListGatewaySecretInfos, req_body)
-        return [GatewaySecretInfo.from_proto(s) for s in response_proto.secrets]
 
     # ========== Endpoints Management APIs ==========
 

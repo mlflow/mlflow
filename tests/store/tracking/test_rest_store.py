@@ -3696,6 +3696,70 @@ def test_list_gateway_secret_infos():
         _verify_requests(mock_http, creds, "gateway/secrets/list", "GET", body, use_v3=True)
 
 
+# The generic secrets API targets the proto-declared `/gateway/secrets/*` paths, which every
+# server version with secrets serves, so newer clients keep working against older servers.
+def test_create_secret_uses_gateway_secrets_endpoint():
+    creds = MlflowHostCreds("https://hello")
+    store = RestStore(lambda: creds)
+
+    with mock_http_request() as mock_http:
+        store.create_secret(
+            secret_name="test-key",
+            secret_value={"api_key": "sk-test-12345"},
+            provider="openai",
+            auth_config={"auth_mode": "api_key"},
+            created_by="alice",
+        )
+        body = message_to_json(
+            CreateGatewaySecret(
+                secret_name="test-key",
+                secret_value={"api_key": "sk-test-12345"},
+                provider="openai",
+                auth_config={"auth_mode": "api_key"},
+                created_by="alice",
+            )
+        )
+        _verify_requests(
+            mock_http,
+            creds,
+            "gateway/secrets/create",
+            "POST",
+            body,
+            use_v3=True,
+            retries_unprocessed_only=True,
+        )
+
+
+def test_update_secret_uses_gateway_secrets_endpoint():
+    creds = MlflowHostCreds("https://hello")
+    store = RestStore(lambda: creds)
+
+    with mock_http_request() as mock_http:
+        store.update_secret(secret_id="secret-123", secret_value={"api_key": "sk-new-value"})
+        body = message_to_json(
+            UpdateGatewaySecret(secret_id="secret-123", secret_value={"api_key": "sk-new-value"})
+        )
+        _verify_requests(
+            mock_http,
+            creds,
+            "gateway/secrets/update",
+            "POST",
+            body,
+            use_v3=True,
+            retries_unprocessed_only=True,
+        )
+
+
+def test_delete_secret_uses_gateway_secrets_endpoint():
+    creds = MlflowHostCreds("https://hello")
+    store = RestStore(lambda: creds)
+
+    with mock_http_request() as mock_http:
+        store.delete_secret(secret_id="secret-123")
+        body = message_to_json(DeleteGatewaySecret(secret_id="secret-123"))
+        _verify_requests(mock_http, creds, "gateway/secrets/delete", "DELETE", body, use_v3=True)
+
+
 def test_create_gateway_endpoint():
     creds = MlflowHostCreds("https://hello")
     store = RestStore(lambda: creds)
