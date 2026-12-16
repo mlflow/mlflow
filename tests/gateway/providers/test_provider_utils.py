@@ -1,6 +1,7 @@
 import contextlib
 import re
 from unittest import mock
+from urllib.parse import urlsplit
 
 import aiohttp
 import pytest
@@ -455,6 +456,9 @@ async def test_send_proxy_request_preserves_upstream_error_message():
         ".\t./x",
         "..\r\n/x",
         ".\n.#x",
+        "v1/.%09./x",
+        "v1/..%0A/x",
+        "v1/%0D../x",
         "v1/..%2F..%2Fother",
         "v1/%2e%2e%2fother",
     ],
@@ -523,6 +527,7 @@ async def test_send_request_rejects_dot_segments_in_base_url(send, base_url):
         await call()
 
     assert exc_info.value.status_code == 400
+    assert urlsplit(base_url).path not in exc_info.value.detail
     mock_client.post.assert_not_called()
 
 
@@ -533,6 +538,7 @@ async def test_send_request_rejects_dot_segments_in_base_url(send, base_url):
         "models/%2e%2e/%2e%2e/api/2.0/token/create?x=:generateContent",
         "models/.%2E/x:streamGenerateContent",
         "models/.\t./x",
+        "models/.%09./x",
     ],
 )
 @pytest.mark.parametrize("send", [send_request, send_stream_request])

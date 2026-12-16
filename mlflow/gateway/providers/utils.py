@@ -83,7 +83,7 @@ async def _aiohttp_post(
     if _has_dot_segment(url_path):
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid request path {url_path!r}: '.' and '..' segments are not allowed.",
+            detail="Invalid request path: '.' and '..' segments are not allowed.",
         )
     connector = None
     if ssrf_protect:
@@ -282,8 +282,10 @@ def _has_dot_segment(path: str) -> bool:
     # yarl also drops tab, CR and LF characters before parsing, as urllib.parse.urlsplit does.
     path = re.sub(r"[\t\r\n]", "", path)
     path_only = re.split(r"[?#]", path, maxsplit=1)[0]
-    # Decode before splitting so encoded slashes (e.g. "..%2F..%2Fx") are treated as separators.
-    return any(segment in (".", "..") for segment in unquote(path_only).split("/"))
+    # Decode before splitting so encoded slashes (e.g. "..%2F..%2Fx") are treated as separators,
+    # and strip control characters again so encoded ones (e.g. ".%09.") are handled the same way.
+    decoded_path = re.sub(r"[\t\r\n]", "", unquote(path_only))
+    return any(segment in (".", "..") for segment in decoded_path.split("/"))
 
 
 def validate_proxy_path(path: str) -> None:
