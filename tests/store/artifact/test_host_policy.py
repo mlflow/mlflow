@@ -14,6 +14,7 @@ from mlflow.store.artifact.host_policy import (
     enforce_server_artifact_uri_host_policy,
     host_addressed_uri_targets,
     rejected_host_addressed_scheme,
+    validate_server_artifact_root,
 )
 
 
@@ -155,6 +156,42 @@ def test_locations_on_other_hosts_are_rejected(monkeypatch, trusted, uri, scheme
 def test_malformed_configured_root_is_never_trusted(monkeypatch, trusted, uri, scheme):
     monkeypatch.setenv(_SERVER_ARTIFACT_ROOT_ENV_VAR, trusted)
     assert rejected_host_addressed_scheme(uri) == scheme
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "hdfs:////mlflow",
+        "mlflow-artifacts:////host:5000/x",
+        "http://evil.example\\@trusted.example/root",
+        "ftp://host:bad/x",
+    ],
+)
+def test_validate_server_artifact_root_rejects_malformed_uris(uri):
+    with pytest.raises(
+        MlflowException, match="--artifacts-destination .* does not name a reliable"
+    ):
+        validate_server_artifact_root(uri, "--artifacts-destination")
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "hdfs:///mlflow",
+        "hdfs://namenode:8020/mlflow",
+        "mlflow-artifacts:/",
+        "mlflow-artifacts:///x",
+        "s3://bucket/x",
+        "./mlruns",
+    ],
+)
+def test_validate_server_artifact_root_accepts_well_formed_uris(uri):
+    validate_server_artifact_root(uri, "--artifacts-destination")
+
+
+def test_validate_server_artifact_root_honors_allowed_schemes(monkeypatch):
+    monkeypatch.setenv(MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES.name, "hdfs")
+    validate_server_artifact_root("hdfs:////mlflow", "--artifacts-destination")
 
 
 def test_artifacts_destination_host_is_trusted(monkeypatch):

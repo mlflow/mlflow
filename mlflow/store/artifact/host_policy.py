@@ -125,11 +125,37 @@ def rejected_host_addressed_scheme(uri: str) -> str | None:
     if targets is None:
         return None
     scheme = get_uri_scheme(uri)
-    if scheme in {s.lower() for s in MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES.get()}:
+    if _is_allowed_scheme(scheme):
         return None
     if targets & _trusted_targets():
         return None
     return scheme
+
+
+def _is_allowed_scheme(scheme: str) -> bool:
+    return scheme in {s.lower() for s in MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES.get()}
+
+
+def validate_server_artifact_root(uri: str, option_name: str) -> None:
+    """
+    Raise when ``uri``, given to ``mlflow server`` as ``option_name``, would be refused by the
+    server's own artifact host policy because its authority is malformed. Checking at startup
+    replaces a per-request failure that would blame a host other than the configured storage.
+    """
+    targets = host_addressed_uri_targets(uri) or ()
+    if not any(target[0] == _MALFORMED for target in targets):
+        return
+    scheme = get_uri_scheme(uri)
+    if _is_allowed_scheme(scheme):
+        return
+    raise MlflowException(
+        f"{option_name} '{uri}' does not name a reliable host, so the tracking server would "
+        f"refuse to connect to it. Use an explicit authority, such as '{scheme}://host/path', "
+        f"or an empty one, such as '{scheme}:///path'. Alternatively, set the "
+        f"{MLFLOW_ALLOWED_HOST_ADDRESSED_ARTIFACT_SCHEMES.name} environment variable to allow "
+        f"the '{scheme}' scheme.",
+        error_code=INVALID_PARAMETER_VALUE,
+    )
 
 
 def host_addressed_rejection_message(
