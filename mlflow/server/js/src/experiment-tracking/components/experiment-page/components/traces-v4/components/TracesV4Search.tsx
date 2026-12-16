@@ -82,7 +82,7 @@ const QueryLabel = ({ field, operator, value, suffix }: QueryLabelProps) => {
 interface FilterQueryLabelProps {
   field: Pick<FilterFieldDef, 'id' | 'valueInput'> | string;
   fieldKey?: string;
-  operator?: string;
+  operator?: FilterOp;
   value?: string;
   displayValue?: string;
   suffix?: string;
@@ -92,7 +92,7 @@ const FilterQueryLabel = ({ field, fieldKey, operator, value, displayValue, suff
   <QueryLabel
     field={formatTraceSearchFieldName(typeof field === 'string' ? field : field.id, fieldKey)}
     operator={operator}
-    value={value ? formatTraceSearchValue(field, value, displayValue) : undefined}
+    value={value ? formatTraceSearchValue(field, value, displayValue, operator) : undefined}
     suffix={suffix}
   />
 );
@@ -166,6 +166,8 @@ export const TracesV4Search = ({
     `${formatTraceSearchFieldName(clause.field, clause.key)} ${clause.operator} ${formatTraceSearchValue(
       fieldDefinition(clause),
       clause.value,
+      undefined,
+      clause.operator,
     )}`;
   const clauseLabel = (clause: FilterClause) => (
     <FilterQueryLabel
@@ -344,10 +346,16 @@ export const TracesV4Search = ({
               field.field,
               candidate.value,
               field.field.id === 'duration' ? candidate.label : undefined,
+              FilterOp.EQUALS,
             )}`,
             select: () =>
               selectQuery(
-                `${formatTraceSearchFieldName(field.field.id, field.key)} = ${formatTraceSearchValue(field.field, candidate.value)}`,
+                `${formatTraceSearchFieldName(field.field.id, field.key)} = ${formatTraceSearchValue(
+                  field.field,
+                  candidate.value,
+                  undefined,
+                  FilterOp.EQUALS,
+                )}`,
               ),
           });
         }
@@ -382,7 +390,9 @@ export const TracesV4Search = ({
     seen.add(key);
     return true;
   });
-  const suggestionSlots = MAX_SUGGESTIONS - recentOptions.length;
+  const operatorStageLimit =
+    parsedQuery.stage === 'operator' && !parsedQuery.bareField ? (parsedQuery.field?.operators.length ?? 0) : 0;
+  const suggestionSlots = Math.max(MAX_SUGGESTIONS - recentOptions.length, operatorStageLimit);
   const bareFieldTextOption =
     parsedQuery.bareField && availableSuggestions.find((option) => option.id === 'text-search');
   const suggestions = bareFieldTextOption

@@ -22,7 +22,11 @@ import {
   type TraceFilterModel,
 } from '@databricks/web-shared/traces-table';
 import { isAssessmentColumnEligible } from '../../components/experiment-page/components/traces-v4/utils/assessmentColumns';
-import { isSupportedFilterClause } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
+import {
+  isAssessmentRangeOperator,
+  isSupportedFilterClause,
+  matchesNumericAssessmentComparison,
+} from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import { getComparisonRunTraces } from './evalRunSessionComparisonRows';
 
 export const COMPARISON_FILTER_FIELDS = new Set([
@@ -127,6 +131,9 @@ const matchesAssessment = (assessments: Assessment[], clause: FilterClause): boo
     assessment && (assessment.error ?? ('feedback' in assessment ? assessment.feedback?.error : undefined)),
   );
   const value = assessment && !hasError ? getAssessmentValue(assessment) : undefined;
+  if (isAssessmentRangeOperator(clause.operator)) {
+    return matchesNumericAssessmentComparison(value, clause.operator, clause.value);
+  }
   switch (clause.operator) {
     case FilterOp.EQUALS:
       return clause.value === ERROR_KEY ? hasError : assessmentValueEquals(value, clause.value);

@@ -36,6 +36,55 @@ import {
  * expectation values compare as numbers.
  */
 
+const ASSESSMENT_NUMBER_PATTERN = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+
+export const isAssessmentRangeOperator = (operator: FilterOp): boolean =>
+  operator === FilterOp.GREATER_THAN ||
+  operator === FilterOp.LESS_THAN ||
+  operator === FilterOp.GREATER_THAN_OR_EQUALS ||
+  operator === FilterOp.LESS_THAN_OR_EQUALS;
+
+export const parseAssessmentNumber = (value: string): number | undefined => {
+  const trimmed = value.trim();
+  if (!ASSESSMENT_NUMBER_PATTERN.test(trimmed)) {
+    return undefined;
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    return undefined;
+  }
+  return parsed === 0 ? 0 : parsed;
+};
+
+const formatAssessmentNumericLiteral = (num: number): string =>
+  (Number.isInteger(num) && !Number.isSafeInteger(num) ? num.toExponential() : String(num)).replace('e+', 'e');
+
+export const matchesNumericAssessmentComparison = (
+  value: unknown,
+  operator: FilterOp,
+  rawThreshold: string,
+): boolean => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return false;
+  }
+  const threshold = parseAssessmentNumber(rawThreshold);
+  if (threshold === undefined) {
+    return false;
+  }
+  switch (operator) {
+    case FilterOp.GREATER_THAN:
+      return value > threshold;
+    case FilterOp.LESS_THAN:
+      return value < threshold;
+    case FilterOp.GREATER_THAN_OR_EQUALS:
+      return value >= threshold;
+    case FilterOp.LESS_THAN_OR_EQUALS:
+      return value <= threshold;
+    default:
+      return false;
+  }
+};
+
 const NUMERIC_OPERATORS: FilterOp[] = [
   FilterOp.EQUALS,
   FilterOp.NOT_EQUALS,
@@ -103,8 +152,17 @@ export const useMlflowTraceFilterFields = (
       enhanced
         ? {
             valueInput: 'combobox' as const,
-            getValueOptions: (key: string) =>
-              traceSuggestions ? getTraceFilterValueOptions(traceSuggestions, field, key) : [],
+            getValueOptions: (key: string, operator?: FilterOp) => {
+              const options = traceSuggestions ? getTraceFilterValueOptions(traceSuggestions, field, key) : [];
+              if (
+                (field === 'assessment' || field === 'expectation') &&
+                operator &&
+                isAssessmentRangeOperator(operator)
+              ) {
+                return options.filter((option) => parseAssessmentNumber(option.value) !== undefined);
+              }
+              return options;
+            },
           }
         : { valueInput: 'text' as const };
     const keyedFieldInput = (field: 'tag' | 'metadata') =>
@@ -256,8 +314,8 @@ export const useMlflowTraceFilterFields = (
         }),
       },
       // "Feedback" and "Expectation" fields: their keys are names (combobox suggesting the
-      // candidate names, freeform-typing allowed), free-text values, and equality-only because the
-      // managed V4 backend does not support null filters and their values are opaque.
+      // candidate names, freeform-typing allowed), with equality and numeric range operators
+      // (=, !=, >, <, >=, <=). Null filters remain out of scope on the managed V4 backend.
       {
         id: 'assessment', // Stable for persisted filter models and v3 view compatibility.
         group: assessmentsGroup,
@@ -265,7 +323,7 @@ export const useMlflowTraceFilterFields = (
           defaultMessage: 'Feedback',
           description: 'Trace filter field: feedback assessment',
         }),
-        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS],
+        operators: NUMERIC_OPERATORS,
         ...keyedValueInput('assessment'),
         requiresKey: true,
         keyInput: 'combobox',
@@ -282,7 +340,7 @@ export const useMlflowTraceFilterFields = (
           defaultMessage: 'Expectation',
           description: 'Trace filter field: expectation name',
         }),
-        operators: [FilterOp.EQUALS, FilterOp.NOT_EQUALS],
+        operators: NUMERIC_OPERATORS,
         ...keyedValueInput('expectation'),
         requiresKey: true,
         keyInput: 'combobox',
@@ -311,7 +369,12 @@ export const isSupportedFilterClause = (fields: FilterFieldDef[], clause: Filter
     (field) =>
       field.id === clause.field &&
       field.operators.includes(clause.operator) &&
-      (!field.requiresKey || (typeof clause.key === 'string' && clause.key.trim() !== '')),
+      (!field.requiresKey || (typeof clause.key === 'string' && clause.key.trim() !== '')) &&
+      (!(
+        (clause.field === 'assessment' || clause.field === 'expectation') &&
+        isAssessmentRangeOperator(clause.operator)
+      ) ||
+        parseAssessmentNumber(clause.value) !== undefined),
   );
 
 /**
@@ -376,7 +439,16 @@ const NUMERIC_LITERAL = /^-?\d+(\.\d+)?$/;
  * `'2.0'`). Anything else, including an assessment whose type isn't known yet, keeps the literal
  * comparison, so a text value such as `'5'` still matches exactly.
  */
-const compileAssessmentClause = (fieldRef: string, operator: FilterOp, value: string, isNumeric: boolean): string => {
+const compileAssessmentClause = (
+  fieldRef: string,
+  operator: FilterOp,
+  value: string,
+  isNumeric: boolean,
+): string | undefined => {
+  if (isAssessmentRangeOperator(operator)) {
+    const parsed = parseAssessmentNumber(value);
+    return parsed === undefined ? undefined : `${fieldRef} ${operator} ${formatAssessmentNumericLiteral(parsed)}`;
+  }
   const trimmed = value.trim();
   if (
     isNumeric &&
@@ -461,25 +533,21 @@ const compileClause = (
       // The key is the assessment name; `isClauseComplete` guarantees it's non-blank (requiresKey).
       // Compiles to a `feedback.\`<name>\`` clause (matching the shared `createMlflowSearchFilter`);
       // the name is backtick-escaped so dots/spaces survive.
-      return enhanced
-        ? compileAssessmentClause(
-            `feedback.\`${key ?? ''}\``,
-            operator,
-            value,
-            numericAssessmentKeys.has(assessmentValueKindKey('feedback', key ?? '')),
-          )
-        : `feedback.\`${key ?? ''}\` ${operator} '${v}'`;
+      return compileAssessmentClause(
+        `feedback.\`${key ?? ''}\``,
+        operator,
+        value,
+        enhanced && numericAssessmentKeys.has(assessmentValueKindKey('feedback', key ?? '')),
+      );
     case 'expectation':
       // The key is the expectation name; `isClauseComplete` guarantees it's non-blank (requiresKey).
       // Compiles to an `expectation.\`<name>\`` clause, matching the trace-search DSL.
-      return enhanced
-        ? compileAssessmentClause(
-            `expectation.\`${key ?? ''}\``,
-            operator,
-            value,
-            numericAssessmentKeys.has(assessmentValueKindKey('expectation', key ?? '')),
-          )
-        : `expectation.\`${key ?? ''}\` ${operator} '${v}'`;
+      return compileAssessmentClause(
+        `expectation.\`${key ?? ''}\``,
+        operator,
+        value,
+        enhanced && numericAssessmentKeys.has(assessmentValueKindKey('expectation', key ?? '')),
+      );
     default:
       return undefined;
   }

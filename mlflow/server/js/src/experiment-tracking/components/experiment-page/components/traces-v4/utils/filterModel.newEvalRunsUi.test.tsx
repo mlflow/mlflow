@@ -131,15 +131,60 @@ describe('filters with the new evaluation runs UI', () => {
         ),
       ).toEqual(["expectation.`relevance` = '4'"]);
     });
+
+    test.each([
+      [' 0.30 ', '0.3'],
+      ['-0', '0'],
+      ['.5', '0.5'],
+      ['1.', '1'],
+      ['1e-7', '1e-7'],
+      ['1e+21', '1e21'],
+      ['100000000000000000000', '1e20'],
+    ])('normalizes range literal %s to %s even for unknown assessment keys', (raw, expectedLiteral) => {
+      expect(
+        compileFilterModel([
+          { field: 'assessment', key: 'unknown_metric', operator: FilterOp.GREATER_THAN, value: raw },
+          { field: 'expectation', key: 'unknown_target', operator: FilterOp.LESS_THAN_OR_EQUALS, value: raw },
+        ]),
+      ).toEqual([
+        `feedback.\`unknown_metric\` > ${expectedLiteral}`,
+        `expectation.\`unknown_target\` <= ${expectedLiteral}`,
+      ]);
+    });
+
+    test.each(['+1', 'Infinity', '1e309', 'abc', '0x10'])(
+      'drops invalid numeric range operand %s on feedback and expectation',
+      (invalidValue) => {
+        expect(
+          compileFilterModel(
+            [
+              { field: 'assessment', key: 'relevance', operator: FilterOp.GREATER_THAN, value: invalidValue },
+              { field: 'expectation', key: 'expected_score', operator: FilterOp.LESS_THAN, value: invalidValue },
+            ],
+            NUMERIC_KEYS,
+          ),
+        ).toEqual([]);
+      },
+    );
   });
 
   describe('useMlflowTraceFilterFields', () => {
-    test('offers != for state, user and session', () => {
+    test('offers != for state, user and session and all six comparison operators for assessments', () => {
       const { result } = renderHook(() => useMlflowTraceFilterFields(), { wrapper });
       const operatorsOf = (id: string) => result.current.find((field) => field.id === id)?.operators;
+      const expectedAssessmentOperators = [
+        FilterOp.EQUALS,
+        FilterOp.NOT_EQUALS,
+        FilterOp.GREATER_THAN,
+        FilterOp.LESS_THAN,
+        FilterOp.GREATER_THAN_OR_EQUALS,
+        FilterOp.LESS_THAN_OR_EQUALS,
+      ];
       expect(operatorsOf('state')).toEqual([FilterOp.EQUALS, FilterOp.NOT_EQUALS]);
       expect(operatorsOf('user')).toEqual([FilterOp.EQUALS, FilterOp.NOT_EQUALS]);
       expect(operatorsOf('session')).toEqual([FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS]);
+      expect(operatorsOf('assessment')).toEqual(expectedAssessmentOperators);
+      expect(operatorsOf('expectation')).toEqual(expectedAssessmentOperators);
     });
 
     test('suggests values from the loaded rows', () => {
@@ -182,11 +227,66 @@ describe('filters with the new evaluation runs UI', () => {
       expect(result.current.find((field) => field.id === 'assessment')?.getValueOptions?.('relevance')).toEqual([]);
     });
 
-    test('accepts saved != clauses for state', () => {
+    test('filters non-numeric value suggestions when an assessment uses a range operator', () => {
+      const mixedTraces = [
+        makeTrace('m1', { assessments: [makeFeedbackAssessment('mixed', 4)] }),
+        makeTrace('m2', { assessments: [makeFeedbackAssessment('mixed', 'n/a')] }),
+        makeTrace('m3', { assessments: [makeFeedbackAssessment('mixed', 0.5)] }),
+      ];
+      const { result } = renderHook(() => useMlflowTraceFilterFields(['mixed'], mixedTraces), { wrapper });
+      const assessment = result.current.find((candidate) => candidate.id === 'assessment');
+      expect(assessment?.getValueOptions?.('mixed', FilterOp.EQUALS).map(({ value }) => value)).toEqual([
+        '0.5',
+        '4',
+        'n/a',
+      ]);
+      expect(assessment?.getValueOptions?.('mixed', FilterOp.GREATER_THAN).map(({ value }) => value)).toEqual([
+        '0.5',
+        '4',
+      ]);
+      expect(assessment?.getValueOptions?.('mixed', FilterOp.LESS_THAN_OR_EQUALS).map(({ value }) => value)).toEqual([
+        '0.5',
+        '4',
+      ]);
+    });
+
+    test('accepts saved != clauses for state and validates numeric assessment range clauses', () => {
       const { result } = renderHook(() => useMlflowTraceFilterFields(), { wrapper });
       expect(
         isSupportedFilterClause(result.current, { field: 'state', operator: FilterOp.NOT_EQUALS, value: 'OK' }),
       ).toBe(true);
+      expect(
+        isSupportedFilterClause(result.current, {
+          field: 'assessment',
+          key: 'score',
+          operator: FilterOp.GREATER_THAN_OR_EQUALS,
+          value: '0.5',
+        }),
+      ).toBe(true);
+      expect(
+        isSupportedFilterClause(result.current, {
+          field: 'expectation',
+          key: 'target',
+          operator: FilterOp.LESS_THAN,
+          value: '10',
+        }),
+      ).toBe(true);
+      expect(
+        isSupportedFilterClause(result.current, {
+          field: 'assessment',
+          key: 'score',
+          operator: FilterOp.GREATER_THAN,
+          value: 'abc',
+        }),
+      ).toBe(false);
+      expect(
+        isSupportedFilterClause(result.current, {
+          field: 'expectation',
+          key: 'target',
+          operator: FilterOp.LESS_THAN_OR_EQUALS,
+          value: '+1',
+        }),
+      ).toBe(false);
     });
   });
 });

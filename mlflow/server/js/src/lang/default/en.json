@@ -9627,6 +9627,10 @@
     "defaultMessage": "Model",
     "description": "Experiment issues tab > Run history > Column header for the model a run ran against"
   },
+  "SBDDBi": {
+    "defaultMessage": "Enter a valid number for numeric comparison operators.",
+    "description": "Validation error when a non-numeric value is used with a numeric assessment filter operator"
+  },
   "SBRP1X": {
     "defaultMessage": "Review real traces to surface failure modes and quality issues worth fixing.",
     "description": "Analyze step description"

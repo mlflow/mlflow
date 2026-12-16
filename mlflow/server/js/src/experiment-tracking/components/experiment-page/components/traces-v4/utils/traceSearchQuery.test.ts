@@ -323,4 +323,165 @@ describe('text-only progressive completions', () => {
     const parsed = parseTraceSearchQuery(`${namespace}.score != 'pass'`, enabledFields, enabledSearchFields);
     expect(compileFilterModel([parsed.clause!])).toEqual([`${namespace}.\`score\` != 'pass'`]);
   });
+
+  describe('numeric range queries for feedback and expectation', () => {
+    const rangeOperators = [
+      FilterOp.EQUALS,
+      FilterOp.NOT_EQUALS,
+      FilterOp.GREATER_THAN,
+      FilterOp.LESS_THAN,
+      FilterOp.GREATER_THAN_OR_EQUALS,
+      FilterOp.LESS_THAN_OR_EQUALS,
+    ];
+    const rangeFields: FilterFieldDef[] = fields.map((field) =>
+      field.id === 'assessment' || field.id === 'expectation'
+        ? {
+            ...field,
+            operators: rangeOperators,
+            getValueOptions: (_key: string, operator?: FilterOp) =>
+              operator &&
+              (operator === FilterOp.GREATER_THAN ||
+                operator === FilterOp.LESS_THAN ||
+                operator === FilterOp.GREATER_THAN_OR_EQUALS ||
+                operator === FilterOp.LESS_THAN_OR_EQUALS)
+                ? [{ value: '0.5', label: '0.5' }]
+                : [
+                    { value: '0.5', label: '0.5' },
+                    { value: 'yes', label: 'yes' },
+                  ],
+          }
+        : field,
+    );
+    const rangeSearchFields = buildTraceSearchFields(rangeFields, traces);
+
+    test.each([
+      [
+        'feedback.conciseness < 0.4',
+        'assessment',
+        'conciseness',
+        FilterOp.LESS_THAN,
+        '0.4',
+        'feedback.`conciseness` < 0.4',
+      ],
+      [
+        'feedback.conciseness >= 0.75',
+        'assessment',
+        'conciseness',
+        FilterOp.GREATER_THAN_OR_EQUALS,
+        '0.75',
+        'feedback.`conciseness` >= 0.75',
+      ],
+      ['expectation.target > 1', 'expectation', 'target', FilterOp.GREATER_THAN, '1', 'expectation.`target` > 1'],
+      [
+        'expectation.target <= -2.5',
+        'expectation',
+        'target',
+        FilterOp.LESS_THAN_OR_EQUALS,
+        '-2.5',
+        'expectation.`target` <= -2.5',
+      ],
+    ])('parses %s into a filter clause and compiles unquoted', (query, field, key, operator, value, compiled) => {
+      const parsed = parseTraceSearchQuery(query, rangeFields, rangeSearchFields);
+      expect(parsed).toMatchObject({
+        status: 'complete',
+        stage: 'complete',
+        clause: { field, key, operator, value },
+      });
+      expect(compileFilterModel([parsed.clause!])).toEqual([compiled]);
+    });
+
+    test.each([
+      'feedback.conciseness < abc',
+      'feedback.conciseness > +1',
+      'expectation.target <= Infinity',
+      'expectation.target >= 1e309',
+    ])('rejects invalid numeric range query %s and offers no apply suggestion', (query) => {
+      expect(parseTraceSearchQuery(query, rangeFields, rangeSearchFields)).toMatchObject({
+        status: 'invalid',
+        stage: 'value',
+        structured: true,
+      });
+      const suggestions = getTraceSearchQuerySuggestions(query, rangeFields, rangeSearchFields);
+      expect(suggestions.some((suggestion) => suggestion.kind === 'apply')).toBe(false);
+    });
+
+    test('formats range values unquoted, keeps equality values quoted, and filters categorical options', () => {
+      const rangeSuggestions = getTraceSearchQuerySuggestions(
+        'feedback.conciseness < 0.4',
+        rangeFields,
+        rangeSearchFields,
+      );
+      expect(rangeSuggestions[0]).toMatchObject({
+        kind: 'apply',
+        label: 'feedback.conciseness < 0.4',
+      });
+
+      const equalitySuggestions = getTraceSearchQuerySuggestions(
+        'feedback.conciseness = 0.4',
+        rangeFields,
+        rangeSearchFields,
+      );
+      expect(equalitySuggestions[0]).toMatchObject({
+        kind: 'apply',
+        label: "feedback.conciseness = '0.4'",
+      });
+
+      const rangeValueSuggestions = getTraceSearchQuerySuggestions(
+        'feedback.yes-key < ',
+        rangeFields,
+        rangeSearchFields,
+      );
+      expect(rangeValueSuggestions.map((suggestion) => suggestion.label)).toEqual(['feedback.yes-key < 0.5']);
+      expect(rangeValueSuggestions.map((suggestion) => suggestion.query)).toEqual(['feedback.yes-key < 0.5']);
+
+      expect(
+        getTraceSearchQuerySuggestions('feedback.conciseness ', rangeFields, rangeSearchFields)
+          .filter((suggestion) => suggestion.kind === 'operator')
+          .map((suggestion) => suggestion.query),
+      ).toEqual([
+        'feedback.conciseness = ',
+        'feedback.conciseness != ',
+        'feedback.conciseness > ',
+        'feedback.conciseness < ',
+        'feedback.conciseness >= ',
+        'feedback.conciseness <= ',
+      ]);
+
+      const prefixedKeySearchFields: TraceSearchField[] = [
+        ...rangeSearchFields,
+        {
+          id: 'assessment:quality_score',
+          field: rangeFields[0],
+          key: 'quality_score',
+          label: 'feedback.quality_score',
+          aliases: ['quality_score'],
+          values: [],
+        },
+      ];
+      expect(
+        getTraceSearchQuerySuggestions('feedback.quality ', rangeFields, prefixedKeySearchFields).map(
+          (suggestion) => suggestion.query,
+        ),
+      ).toEqual([
+        'feedback.quality = ',
+        'feedback.quality != ',
+        'feedback.quality > ',
+        'feedback.quality < ',
+        'feedback.quality >= ',
+        'feedback.quality <= ',
+      ]);
+
+      expect(
+        getTraceSearchQuerySuggestions('feedback.conciseness <', rangeFields, rangeSearchFields)
+          .filter((suggestion) => suggestion.kind === 'operator')
+          .map((suggestion) => suggestion.query),
+      ).toEqual(['feedback.conciseness < ', 'feedback.conciseness <= ']);
+
+      expect(
+        getTraceSearchQuerySuggestions('feedback.conciseness >', rangeFields, rangeSearchFields)
+          .filter((suggestion) => suggestion.kind === 'operator')
+          .map((suggestion) => suggestion.query),
+      ).toEqual(['feedback.conciseness > ', 'feedback.conciseness >= ']);
+    });
+  });
 });
