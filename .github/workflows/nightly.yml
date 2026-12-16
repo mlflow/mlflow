@@ -347,7 +347,6 @@ jobs:
           permission-actions: write
       - name: Publish nightly issues and retry selected jobs
         env:
-          NIGHTLY_WARNINGS: ${{ runner.temp }}/nightly-warnings
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           RUN_IDS: ${{ needs.prepare.outputs.run_ids }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
@@ -365,9 +364,3 @@ jobs:
           fi
           python .claude/skills/nightly/scripts/cli.py publish \
             /tmp/nightly-analysis/analysis.json --run-url "$RUN_URL" --run-ids "$RUN_IDS" "${args[@]}"
-      - name: Annotate retry warnings
-        if: always()
-        run: |
-          if [ -f "$RUNNER_TEMP/nightly-warnings" ]; then
-            cat "$RUNNER_TEMP/nightly-warnings"
-          fi
