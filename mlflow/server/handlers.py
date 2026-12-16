@@ -8754,6 +8754,9 @@ def _start_online_trace_scoring_dry_run(
     from mlflow.server.jobs import submit_job
     from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
+    # The job compares it with each trace's experiment ID, and the conflict check below with
+    # the stored job params, both as strings.
+    experiment_id = str(experiment_id)
     name = registered_scorer.scorer_name
     if len(trace_ids) > MAX_DRY_RUN_TRACES:
         raise MlflowException.invalid_parameter_value(
