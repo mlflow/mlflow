@@ -1008,6 +1008,15 @@ def test_deferred_root_span_export_when_child_ends_during_deferral(
         assert not exporter._deferred_root_spans
 
 
+def test_shutdown_without_deferred_root_spans_does_not_create_trace_manager():
+    exporter = MlflowV3SpanExporter()
+    InMemoryTraceManager.reset()
+
+    exporter.shutdown()
+
+    assert InMemoryTraceManager._instance is None
+
+
 def test_async_export_preserves_workspace_context(monkeypatch):
     """
     Regression test for #24093: async trace export must carry the workspace

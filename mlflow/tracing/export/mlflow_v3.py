@@ -471,6 +471,8 @@ class MlflowV3SpanExporter(SpanExporter):
         with self._deferred_lock:
             pending = list(self._deferred_root_spans.items())
             self._deferred_root_spans.clear()
+        if not pending:
+            return
         manager = InMemoryTraceManager.get_instance()
         for _, span in pending:
             self._do_export_trace(manager, span)
