@@ -4,6 +4,7 @@ import {
   alignToTimeBucketStart,
   formatTimestampForTraceMetrics,
   generateTimeBuckets,
+  getChartQueryStartTimeMs,
   getTimestampFromDataPoint,
   getLineDotStyle,
   useChartZoom,
@@ -132,6 +133,25 @@ describe('chartUtils', () => {
 
     it('returns undefined for an undefined timestamp', () => {
       expect(alignToTimeBucketStart(undefined, 86400)).toBeUndefined();
+    });
+  });
+
+  describe('getChartQueryStartTimeMs', () => {
+    const startTimeMs = Date.UTC(2025, 11, 15, 14, 30, 45, 123);
+
+    it.each([
+      [3600, Date.UTC(2025, 11, 15, 14)],
+      [86400, Date.UTC(2025, 11, 15)],
+    ])('aligns to the bucket start for a %i-second interval', (timeIntervalSeconds, expected) => {
+      expect(getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds)).toBe(expected);
+    });
+
+    it.each([2592000, 31536000])('keeps the start unaligned for a %i-second interval', (timeIntervalSeconds) => {
+      expect(getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds)).toBe(startTimeMs);
+    });
+
+    it('returns undefined for an undefined start time', () => {
+      expect(getChartQueryStartTimeMs(undefined, 86400)).toBeUndefined();
     });
   });
 

@@ -2,6 +2,7 @@ import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { TIME_BUCKET_DIMENSION_KEY, type MetricDataPoint } from '@databricks/web-shared/model-trace-explorer';
 import { useDesignSystemTheme, type DesignSystemThemeInterface } from '@databricks/design-system';
 import { isNil } from 'lodash';
+import { TIME_UNIT_SECONDS, TimeUnit } from './timeUtils';
 
 /**
  * Props for the active shape renderer in pie charts.
@@ -191,6 +192,22 @@ export function alignToTimeBucketStart(timestampMs: number | undefined, timeInte
   }
   const intervalMs = timeIntervalSeconds * 1000;
   return Math.floor(timestampMs / intervalMs) * intervalMs;
+}
+
+/**
+ * Start time for chart queries. Aligns to the oldest bucket for units of a day or smaller so that
+ * bucket isn't partially dropped. Coarser units use fixed 30- and 365-day epoch buckets, so aligning
+ * them could move whole-range totals (cost, latency, token stats) back by up to a year.
+ */
+export function getChartQueryStartTimeMs(startTimeMs: number, timeIntervalSeconds: number): number;
+export function getChartQueryStartTimeMs(
+  startTimeMs: number | undefined,
+  timeIntervalSeconds: number,
+): number | undefined;
+export function getChartQueryStartTimeMs(startTimeMs: number | undefined, timeIntervalSeconds: number) {
+  return timeIntervalSeconds <= TIME_UNIT_SECONDS[TimeUnit.Day]
+    ? alignToTimeBucketStart(startTimeMs, timeIntervalSeconds)
+    : startTimeMs;
 }
 
 /**

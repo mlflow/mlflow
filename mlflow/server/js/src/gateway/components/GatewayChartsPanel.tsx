@@ -20,8 +20,8 @@ import {
   calculateDefaultTimeUnit,
 } from '../../experiment-tracking/pages/experiment-overview/utils/timeUtils';
 import {
-  alignToTimeBucketStart,
   generateTimeBuckets,
+  getChartQueryStartTimeMs,
 } from '../../experiment-tracking/pages/experiment-overview/utils/chartUtils';
 import { GatewayFeatureUsageSummary } from './GatewayFeatureUsageSummary';
 
@@ -59,8 +59,7 @@ const GatewayChartsPanelImpl = ({
 
   const timeIntervalSeconds = TIME_UNIT_SECONDS[effectiveTimeUnit];
 
-  // Query from the start of the oldest bucket so it isn't cut off at the current time of day
-  const chartStartTimeMs = alignToTimeBucketStart(startTimeMs, timeIntervalSeconds);
+  const chartStartTimeMs = getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds);
 
   const timeBuckets = useMemo(
     () => generateTimeBuckets(chartStartTimeMs, endTimeMs, timeIntervalSeconds),

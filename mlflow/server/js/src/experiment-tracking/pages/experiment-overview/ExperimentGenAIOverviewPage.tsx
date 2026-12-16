@@ -35,7 +35,7 @@ import { TabContentContainer, ChartGrid } from './components/OverviewLayoutCompo
 import { TimeUnitSelector } from './components/TimeUnitSelector';
 import type { TimeUnit } from './utils/timeUtils';
 import { TIME_UNIT_SECONDS, calculateDefaultTimeUnit, isTimeUnitValid } from './utils/timeUtils';
-import { alignToTimeBucketStart, generateTimeBuckets } from './utils/chartUtils';
+import { generateTimeBuckets, getChartQueryStartTimeMs } from './utils/chartUtils';
 import { OverviewChartProvider } from './OverviewChartContext';
 import { useOverviewTab, OverviewTab } from './hooks/useOverviewTab';
 import { MetricsFilter } from '../../../common/components/MetricsFilter';
@@ -142,8 +142,7 @@ const ExperimentGenAIOverviewPageImpl = () => {
   // Use the effective time unit for time interval
   const timeIntervalSeconds = TIME_UNIT_SECONDS[effectiveTimeUnit];
 
-  // Query from the start of the oldest bucket so it isn't cut off at the current time of day
-  const chartStartTimeMs = alignToTimeBucketStart(startTimeMs, timeIntervalSeconds);
+  const chartStartTimeMs = getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds);
 
   // Generate all time buckets once for all charts
   const timeBuckets = useMemo(
