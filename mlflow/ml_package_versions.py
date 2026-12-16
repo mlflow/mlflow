@@ -42,12 +42,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "langchain"
         },
         "models": {
-            "minimum": "1.0.4",
-            "maximum": "1.4.7"
+            "minimum": "1.2.1",
+            "maximum": "1.5.3"
         },
         "autologging": {
-            "minimum": "1.0.4",
-            "maximum": "1.4.7"
+            "minimum": "1.2.1",
+            "maximum": "1.5.3"
         }
     },
     "langgraph": {
