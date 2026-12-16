@@ -43,13 +43,13 @@ export function exceedsRenderSizeLimit(contentType: string, contentLength: numbe
  * Returns the MIME type for a same-origin `blob:` URL that holds attachment bytes.
  *
  * The declared content type comes from whoever wrote the trace, so it is kept only
- * when the UI renders the content inline as media. Everything else is typed as
- * `application/octet-stream`, so opening the blob URL downloads the bytes instead of
- * rendering them (e.g. as an HTML document running in the MLflow origin).
+ * for media types the UI can render inline (opening those blob URLs directly does not
+ * run script). Everything else is typed as `application/octet-stream`, so opening the
+ * blob URL downloads the bytes instead of rendering them (e.g. as an HTML document
+ * running in the MLflow origin).
  */
-export function getAttachmentBlobType(contentType: string, contentLength: number): string {
-  const maxRenderSize = getMaxRenderSize(contentType);
-  return maxRenderSize > 0 && contentLength <= maxRenderSize ? contentType : 'application/octet-stream';
+export function getAttachmentBlobType(contentType: string): string {
+  return getMaxRenderSize(contentType) > 0 ? contentType : 'application/octet-stream';
 }
 
 /**

@@ -7,28 +7,23 @@ import { IntlProvider } from '@databricks/i18n';
 import { DownloadLink, exceedsRenderSizeLimit, getAttachmentBlobType, getMaxRenderSize } from './media-rendering-utils';
 
 describe('getAttachmentBlobType', () => {
-  it.each([
-    ['image/png', 1024],
-    ['audio/wav', 1024],
-    ['video/mp4', 1024],
-    ['application/pdf', 1024],
-  ])('keeps %s when it is rendered inline', (contentType, contentLength) => {
-    expect(getAttachmentBlobType(contentType, contentLength)).toBe(contentType);
-  });
+  it.each(['image/png', 'audio/wav', 'video/mp4', 'application/pdf'])(
+    'keeps %s, which the UI can render inline',
+    (contentType) => {
+      expect(getAttachmentBlobType(contentType)).toBe(contentType);
+    },
+  );
 
   it.each([
-    ['text/html', 0],
-    ['text/html', 1024],
-    ['application/xhtml+xml', 1024],
-    ['text/xml', 1024],
-    ['application/json', 1024],
-    ['image/svg+xml', 1024],
-    ['image/SVG+XML', 1024],
-    ['image/svg+xml; charset=utf-8', 1024],
-    ['image/svg+xml', 11 * 1024 * 1024],
-    ['application/pdf', 21 * 1024 * 1024],
-  ])('uses application/octet-stream for %s (%d bytes)', (contentType, contentLength) => {
-    expect(getAttachmentBlobType(contentType, contentLength)).toBe('application/octet-stream');
+    'text/html',
+    'application/xhtml+xml',
+    'text/xml',
+    'application/json',
+    'image/svg+xml',
+    'image/SVG+XML',
+    'image/svg+xml; charset=utf-8',
+  ])('uses application/octet-stream for %s', (contentType) => {
+    expect(getAttachmentBlobType(contentType)).toBe('application/octet-stream');
   });
 });
 

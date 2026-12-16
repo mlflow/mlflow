@@ -18,13 +18,13 @@ async function getTraceAttachment(requestId: string, attachmentId: string): Prom
 /**
  * Programmatically fetches a blob and triggers a browser download.
  */
-export async function fetchAndDownload(traceId: string, attachmentId: string) {
+export async function fetchAndDownload(traceId: string, attachmentId: string, contentType: string) {
   const url = getAjaxUrl(
     `ajax-api/2.0/mlflow/get-trace-artifact?request_id=${encodeURIComponent(traceId)}&path=${encodeURIComponent(attachmentId)}`,
   );
   const response = await fetchOrFail(url);
   const arrayBuffer = await response.arrayBuffer();
-  const blob = new Blob([arrayBuffer], { type: 'application/octet-stream' });
+  const blob = new Blob([arrayBuffer], { type: getAttachmentBlobType(contentType) });
   const blobUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = blobUrl;
@@ -105,7 +105,7 @@ export function useAttachmentUrl(uri: string | null): {
           return;
         }
         if (data) {
-          const blob = new Blob([data], { type: getAttachmentBlobType(parsed.contentType, data.byteLength) });
+          const blob = new Blob([data], { type: getAttachmentBlobType(parsed.contentType) });
           const blobUrl = URL.createObjectURL(blob);
           localUrl = blobUrl;
           setUrl(blobUrl);
@@ -134,7 +134,7 @@ export function useAttachmentUrl(uri: string | null): {
 
   const triggerDownload = useCallback(() => {
     if (parsed) {
-      return fetchAndDownload(parsed.traceId, parsed.attachmentId);
+      return fetchAndDownload(parsed.traceId, parsed.attachmentId, parsed.contentType);
     }
     return Promise.resolve();
     // eslint-disable-next-line react-hooks/exhaustive-deps

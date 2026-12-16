@@ -41,7 +41,7 @@ export const useTraceAttachment = ({
       const response = await fetchOrFail(url);
       const blob = await response.blob();
       return {
-        objectUrl: URL.createObjectURL(new Blob([blob], { type: getAttachmentBlobType(contentType, blob.size) })),
+        objectUrl: URL.createObjectURL(new Blob([blob], { type: getAttachmentBlobType(contentType) })),
         contentLength: blob.size,
       };
     },
@@ -57,7 +57,10 @@ export const useTraceAttachment = ({
     };
   }, [data?.objectUrl]);
 
-  const triggerDownload = useCallback(() => fetchAndDownload(traceId, attachmentId), [traceId, attachmentId]);
+  const triggerDownload = useCallback(
+    () => fetchAndDownload(traceId, attachmentId, contentType),
+    [traceId, attachmentId, contentType],
+  );
 
   return {
     objectUrl: data?.objectUrl ?? null,
