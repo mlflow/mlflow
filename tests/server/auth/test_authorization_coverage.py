@@ -197,8 +197,8 @@ _SECRET_DECRYPTION_FUNCTIONS = frozenset({
 # Every function in ``mlflow/`` allowed to reference one, with the validators that check the
 # caller's permission on the secret. Empty for a pass-through layer, whose callers are listed too.
 _SECRET_DECRYPTION_CALL_SITES = {
-    ("mlflow/store/tracking/sqlalchemy_store.py", "<module>"): (),
-    ("mlflow/store/tracking/sqlalchemy_store.py", "_get_decrypted_secret"): (),
+    ("mlflow/store/tracking/secrets/sqlalchemy_mixin.py", "<module>"): (),
+    ("mlflow/store/tracking/secrets/sqlalchemy_mixin.py", "_get_decrypted_secret"): (),
     ("mlflow/genai/discovery/job.py", "_fetch_provider_credentials"): (),
     # ``secret_id`` from a DetectIssues request. A request never uses the schedule tag's.
     ("mlflow/server/handlers.py", "_stored_provider_credentials"): ("validate_can_detect_issues",),
