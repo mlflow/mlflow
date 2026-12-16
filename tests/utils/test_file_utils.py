@@ -7,6 +7,7 @@ import os
 import shutil
 import stat
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -16,6 +17,7 @@ from sqlalchemy.engine import make_url
 
 import mlflow
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_artifacts_pb2 import ArtifactCredentialType
 from mlflow.pyfunc.dbconnect_artifact_cache import extract_archive_to_dir
 from mlflow.utils import file_utils
 from mlflow.utils.file_utils import (
@@ -700,3 +702,30 @@ def test_download_file_using_http_uri_tls_verification(tmp_path, verify):
         verify=True if verify is None else verify,
     )
     assert destination.read_bytes() == b"content"
+
+
+def test_parallelized_download_keeps_gcp_transcoded_whole_file(tmp_path):
+    payload = b"0123456789abcdef"
+    response = mock.MagicMock(headers={}, content=payload)
+    destination = tmp_path / "artifact"
+    with (
+        mock.patch(
+            "mlflow.utils.request_utils.cloud_storage_http_request",
+            return_value=mock.MagicMock(__enter__=mock.MagicMock(return_value=response)),
+        ) as request,
+        ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-download") as executor,
+    ):
+        failed_downloads = file_utils.parallelized_download_file_using_http_uri(
+            thread_pool_executor=executor,
+            http_uri="https://storage.example/artifact",
+            download_path=destination,
+            remote_file_path="artifact",
+            file_size=len(payload),
+            uri_type=ArtifactCredentialType.GCP_SIGNED_URL,
+            chunk_size=8,
+            env={},
+            headers={},
+        )
+    assert failed_downloads == {}
+    request.assert_called_once()
+    assert destination.read_bytes() == payload
