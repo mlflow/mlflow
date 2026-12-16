@@ -314,6 +314,91 @@ def test_score_model_bedrock(monkeypatch):
     )
 
 
+_BEDROCK_CONVERSE_RESPONSE = {
+    "output": {"message": {"role": "assistant", "content": [{"text": "This is a test!"}]}},
+    "stopReason": "end_turn",
+    "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+}
+
+
+@pytest.mark.parametrize(
+    "model_name",
+    [
+        "us.amazon.nova-pro-v1:0",
+        "us.meta.llama3-3-70b-instruct-v1:0",
+        "mistral.mistral-large-2402-v1:0",
+        "openai.gpt-oss-120b-1:0",
+    ],
+)
+def test_score_model_bedrock_converse(monkeypatch, model_name):
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+
+    mock_bedrock = mock.MagicMock()
+    mock_bedrock.converse.return_value = _BEDROCK_CONVERSE_RESPONSE
+    with mock.patch("boto3.Session.client", return_value=mock_bedrock):
+        response = score_model_on_payload(
+            model_uri=f"bedrock:/{model_name}",
+            payload="input prompt",
+            eval_parameters={"temperature": 0, "max_tokens": 1000},
+        )
+
+    assert response == "This is a test!"
+    mock_bedrock.invoke_model.assert_not_called()
+    mock_bedrock.converse.assert_called_once_with(
+        modelId=model_name,
+        messages=[{"role": "user", "content": [{"text": "input prompt"}]}],
+        inferenceConfig={"temperature": 0, "maxTokens": 1000},
+    )
+
+
+def test_call_llm_provider_api_bedrock_converse_with_messages(monkeypatch):
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+
+    mock_bedrock = mock.MagicMock()
+    mock_bedrock.converse.return_value = _BEDROCK_CONVERSE_RESPONSE
+    with mock.patch("boto3.Session.client", return_value=mock_bedrock):
+        response = model_utils._call_llm_provider_api(
+            "bedrock",
+            "us.amazon.nova-pro-v1:0",
+            messages=[
+                {"role": "system", "content": "You are a judge."},
+                {"role": "user", "content": "input prompt"},
+            ],
+            eval_parameters={"temperature": 0},
+        )
+
+    assert response == "This is a test!"
+    mock_bedrock.converse.assert_called_once_with(
+        modelId="us.amazon.nova-pro-v1:0",
+        messages=[{"role": "user", "content": [{"text": "input prompt"}]}],
+        system=[{"text": "You are a judge."}],
+        inferenceConfig={"temperature": 0},
+    )
+
+
+def test_score_model_bedrock_converse_with_bearer_token(monkeypatch):
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "test-token")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+
+    with mock.patch(
+        "mlflow.metrics.genai.model_utils._send_request",
+        return_value=_BEDROCK_CONVERSE_RESPONSE,
+    ) as mock_request:
+        response = score_model_on_payload(
+            model_uri="bedrock:/us.amazon.nova-pro-v1:0",
+            payload="input prompt",
+        )
+
+    assert response == "This is a test!"
+    mock_request.assert_called_once_with(
+        endpoint="https://bedrock-runtime.us-east-1.amazonaws.com/model/us.amazon.nova-pro-v1:0/converse",
+        headers={"Authorization": "Bearer test-token"},
+        payload={"messages": [{"role": "user", "content": [{"text": "input prompt"}]}]},
+    )
+
+
 def test_score_model_mistral(monkeypatch):
     monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
 

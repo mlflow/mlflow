@@ -252,18 +252,95 @@ def _call_llm_provider_api(
             if (v is not None) and (k in filtered_keys)
         }
 
+    is_bedrock = normalize_provider_name(provider_name) == Provider.BEDROCK
+    if is_bedrock and (proxy_url or extra_headers):
+        _logger.warning(
+            "Proxy URL and extra headers are not supported for Bedrock LLMs. "
+            "Ignoring the provided proxy URL and extra headers.",
+        )
+
+    if is_bedrock and not _use_bedrock_invoke_api(provider):
+        chat_response = _call_bedrock_converse_api(provider, payload | eval_parameters)
+    else:
+        chat_response = _call_provider_chat_api(
+            provider,
+            provider_name,
+            model,
+            payload,
+            eval_parameters=eval_parameters if messages is None else None,
+            extra_headers=extra_headers,
+            proxy_url=proxy_url,
+            is_bedrock=is_bedrock,
+        )
+
+    if len(chat_response.choices) == 0:
+        raise MlflowException(
+            "Failed to score the provided input as the judge LLM did not return "
+            "any chat completion results in the response."
+        )
+    content = chat_response.choices[0].message.content
+
+    # NB: Evaluation only handles text content for now.
+    return content[0].text if isinstance(content, list) else content
+
+
+def _use_bedrock_invoke_api(provider: "BaseProvider") -> bool:
+    """
+    Whether to call a Bedrock model through the InvokeModel API rather than the Converse API.
+
+    Only Anthropic models keep using InvokeModel, so that their structured output support
+    (``response_format`` -> ``output_config``) is preserved. Every other Bedrock model family
+    (Amazon Nova, Meta Llama, Mistral, OpenAI gpt-oss, DeepSeek, ...) has no InvokeModel chat
+    adapter and is called through the Converse API, which takes one message format for all
+    Bedrock models that support chat.
+    """
+    from mlflow.gateway.providers.bedrock import AmazonBedrockModelProvider
+
+    return provider._underlying_provider == AmazonBedrockModelProvider.ANTHROPIC
+
+
+def _call_bedrock_converse_api(provider: "BaseProvider", payload: dict[str, Any]):
+    """Call a Bedrock model through the Converse API with an OpenAI-style chat payload."""
+    from urllib.parse import quote
+
+    payload = dict(payload)
+    messages = payload.pop("messages")
+    kwargs = provider._build_converse_kwargs(messages, payload)
+
+    if provider._is_token_auth:
+        model_id = kwargs.pop("modelId")
+        # Inference profile ARNs contain "/", which has to be escaped in the path.
+        response = _send_request(
+            endpoint=(
+                f"{provider._get_token_auth_base_url()}/model/{quote(model_id, safe=':')}/converse"
+            ),
+            headers=provider._get_token_auth_headers(),
+            payload=kwargs,
+        )
+    else:
+        response = provider.get_bedrock_client().converse(**kwargs)
+
+    return provider._converse_to_chat_response(response)
+
+
+def _call_provider_chat_api(
+    provider: "BaseProvider",
+    provider_name: str,
+    model: str,
+    payload: dict[str, Any],
+    eval_parameters: dict[str, Any] | None,
+    extra_headers: dict[str, str],
+    proxy_url: str | None,
+    is_bedrock: bool,
+):
+    """Call the provider's chat API using its gateway adapter to translate the payload."""
     chat_payload = provider.adapter_class.chat_to_model(payload, provider.config)
-    if messages is None:
+    if eval_parameters:
         # eval_parameters were filtered out by the RequestPayload serialization;
-        # re-apply them. When messages is not None, they're already in the payload.
+        # re-apply them. When messages were given, they're already in the payload.
         chat_payload.update(eval_parameters)
 
-    if normalize_provider_name(provider_name) == Provider.BEDROCK:
-        if proxy_url or extra_headers:
-            _logger.warning(
-                "Proxy URL and extra headers are not supported for Bedrock LLMs. "
-                "Ignoring the provided proxy URL and extra headers.",
-            )
+    if is_bedrock:
         response = provider._request(chat_payload)
     else:
         if (provider_name, model) in _MODELS_WITHOUT_OUTPUT_CONFIG:
@@ -288,16 +365,7 @@ def _call_llm_provider_api(
                 headers=provider.headers | extra_headers,
                 payload=chat_payload,
             )
-    chat_response = provider.adapter_class.model_to_chat(response, provider.config)
-    if len(chat_response.choices) == 0:
-        raise MlflowException(
-            "Failed to score the provided input as the judge LLM did not return "
-            "any chat completion results in the response."
-        )
-    content = chat_response.choices[0].message.content
-
-    # NB: Evaluation only handles text content for now.
-    return content[0].text if isinstance(content, list) else content
+    return provider.adapter_class.model_to_chat(response, provider.config)
 
 
 class _MlflowGatewayProvider(OpenAIProvider):
