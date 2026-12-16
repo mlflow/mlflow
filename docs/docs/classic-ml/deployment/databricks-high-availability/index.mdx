@@ -1,16 +1,18 @@
 ---
 sidebar_position: 5
-sidebar_label: Databricks Workspace Failover
+sidebar_label: Databricks High Availability
 ---
 
 import { APILink } from "@site/src/components/APILink";
 
-# Fail Over Between Databricks Workspaces
+# High Availability for Databricks Serving Endpoints
 
 :::note
 This feature is experimental and may change in a future release.
 :::
 
+To keep your application available when a Databricks workspace or a whole region has an outage, you can serve the same endpoints
+from several workspaces and fail over between them in the client.
 A <APILink fn="mlflow.deployments.WorkspaceFailoverGroup">`WorkspaceFailoverGroup`</APILink> is a list of Databricks workspaces
 that serve the same endpoints and can stand in for each other, for example one workspace in each of two regions.
 You query the group the same way you query one workspace. The group asks the first workspace, and moves to the next one

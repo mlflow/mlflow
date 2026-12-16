@@ -447,7 +447,7 @@ const sidebarsClassicML: SidebarsConfig = {
             },
             {
               type: 'doc',
-              id: 'deployment/databricks-workspace-failover/index',
+              id: 'deployment/databricks-high-availability/index',
             },
           ],
           link: {
