@@ -106,7 +106,9 @@ const ScorerFormEditContainer: React.FC<ScorerFormEditContainerProps> = ({ exper
           isSubmitDisabled={isSubmitDisabled}
           experimentId={experimentId}
           savedScorer={savedScorer}
-          hasUnsavedChanges={isDirty}
+          // A custom-code scorer can't be saved here, and its editable fields only schedule
+          // automatic evaluation, which a dry run ignores.
+          hasUnsavedChanges={isDirty && scorerType !== 'custom-code'}
         />
       </FormProvider>
     </div>
