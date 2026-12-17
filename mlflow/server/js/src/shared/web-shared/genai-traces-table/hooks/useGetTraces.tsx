@@ -1,5 +1,5 @@
 import { compact, isNil } from 'lodash';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isV3ModelTraceInfo } from '../../model-trace-explorer/ModelTraceExplorer.utils';
 import type { ModelTrace } from '../../model-trace-explorer/ModelTrace.types';
@@ -44,11 +44,12 @@ export function useGetTraces(
 ) {
   const queryClient = useQueryClient();
   const maxConcurrentFetches = options?.maxConcurrentFetches;
-  const traceIds = (traceInfos ?? []).map(getModelTraceId);
+  const traceIds = useArrayMemo((traceInfos ?? []).map(getModelTraceId));
   const fetchWindow =
     maxConcurrentFetches === undefined ? undefined : getFetchWindow(queryClient, traceIds, maxConcurrentFetches);
   const [, setInvalidationCount] = useState(0);
   const isWindowed = maxConcurrentFetches !== undefined;
+  const initializedTraceIds = useRef(new Set<string>());
   useEffect(() => {
     if (!isWindowed) {
       return undefined;
@@ -59,6 +60,21 @@ export function useGetTraces(
       }
     });
   }, [isWindowed, queryClient]);
+  useEffect(() => {
+    if (!isWindowed) {
+      return;
+    }
+    traceIds.forEach((traceId) => {
+      if (initializedTraceIds.current.has(traceId)) {
+        return;
+      }
+      initializedTraceIds.current.add(traceId);
+      const state = queryClient.getQueryState([QUERY_KEY, traceId]);
+      if (state && state.status !== 'loading') {
+        queryClient.invalidateQueries({ queryKey: [QUERY_KEY, traceId], exact: true, refetchType: 'none' });
+      }
+    });
+  }, [isWindowed, queryClient, traceIds]);
 
   const queries = useQueries({
     queries: (traceInfos ?? []).map((traceInfo, index) => {

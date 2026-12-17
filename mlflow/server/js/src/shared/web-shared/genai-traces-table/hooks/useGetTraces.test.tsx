@@ -17,6 +17,20 @@ const makeTraceInfo = (traceId: string): ModelTraceInfoV3 => ({
 });
 
 describe('useGetTraces', () => {
+  test('refetches cached traces within the fetch window on mount', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const traceInfo = makeTraceInfo('trace-a');
+    queryClient.setQueryData(['getTrace', 'trace-a'], { info: traceInfo, data: { spans: [] } });
+    const getTrace = jest.fn<GetTraceFunction>().mockResolvedValue({ info: traceInfo, data: { spans: [] } });
+
+    renderHook(() => useGetTraces(getTrace, [traceInfo], { maxConcurrentFetches: 1 }), { wrapper });
+
+    await waitFor(() => expect(getTrace).toHaveBeenCalledWith('trace-a', traceInfo));
+  });
+
   test('starts the next trace only after a fetch slot becomes available', async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: React.ReactNode }) => (
