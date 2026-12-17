@@ -228,11 +228,17 @@ def test_candidate_requires_an_approval_of_head(
     approvals = {
         k: review(k, c, "Approved") for k, c in zip(sorted(cli.REVIEWERS), commits, strict=True)
     }
-    monkeypatch.setattr(cli, "gh", Mock(return_value=b"{}"))
-    monkeypatch.setattr(cli, "approved_reviews", lambda number: approvals)
+    gh = Mock(return_value=b"{}")
+    get_approvals = Mock(return_value=approvals)
+    monkeypatch.setattr(cli, "gh", gh)
+    monkeypatch.setattr(cli, "approved_reviews", get_approvals)
 
     assert (cli.candidate(TRIAGE_PR) is not None) == eligible
+    issue = call("issue", "view", "456", "--repo", cli.REPO, "--json", "number,title,body")
+    assert gh.call_args_list == ([issue] if eligible else [])
     assert cli.candidate(TRIAGE_PR, requested=True) is not None
+    assert get_approvals.call_args_list == [call(123), call(123)]
+    assert gh.call_args_list == [issue] * (2 if eligible else 1)
     if not eligible:
         assert "awaits an approval of this commit" in (tmp_path / "summary").read_text()
 
