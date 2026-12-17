@@ -127,7 +127,8 @@ describe('useEvaluateTracesAsync', () => {
                 assessments: [],
                 failures: [],
                 status: 'NOT_SCORED',
-                reason: 'Automatic evaluation does not score traces from evaluation runs.',
+                reason:
+                  'This trace would be skipped by a scheduled scorer because it was logged during an MLflow run, for example by mlflow.genai.evaluate().',
               },
             },
           }),
@@ -166,7 +167,8 @@ describe('useEvaluateTracesAsync', () => {
         feedback: {
           error: {
             error_code: 'NOT_SCORED',
-            error_message: 'Automatic evaluation does not score traces from evaluation runs.',
+            error_message:
+              'This trace would be skipped by a scheduled scorer because it was logged during an MLflow run, for example by mlflow.genai.evaluate().',
           },
         },
       },
