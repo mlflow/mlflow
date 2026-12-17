@@ -8743,12 +8743,12 @@ def _start_online_trace_scoring_dry_run(
 
     The scorer must pass the checks that starting it for automatic evaluation makes, and be its
     latest version, which is the one automatic evaluation runs. One dry run per experiment runs
-    at a time, because the job holds a lock per experiment, and the job runner stops one that
-    takes longer than DRY_RUN_TIMEOUT_SECONDS.
+    at a time, because dry runs of an experiment share a lock, separate from its scheduled runs'
+    lock, and the job runner stops one that takes longer than DRY_RUN_TIMEOUT_SECONDS.
     """
     from mlflow.genai.scorers.job import (
-        ONLINE_TRACE_SCORER_DRY_RUN_JOB_NAME,
-        run_online_trace_scorer_dry_run_job,
+        ONLINE_TRACE_SCORER_JOB_NAME,
+        run_online_trace_scorer_job,
     )
     from mlflow.genai.scorers.online.constants import DRY_RUN_TIMEOUT_SECONDS, MAX_DRY_RUN_TRACES
     from mlflow.genai.scorers.online.entities import OnlineScorer, OnlineScoringConfig
@@ -8779,9 +8779,10 @@ def _start_online_trace_scoring_dry_run(
     if running := next(
         iter(
             _get_job_store().list_jobs(
-                job_name=ONLINE_TRACE_SCORER_DRY_RUN_JOB_NAME,
+                job_name=ONLINE_TRACE_SCORER_JOB_NAME,
                 statuses=unfinished,
-                params={"experiment_id": experiment_id},
+                # Only dry runs: the experiment's scheduled runs don't pass `dry_run`.
+                params={"experiment_id": experiment_id, "dry_run": True},
             )
         ),
         None,
@@ -8804,10 +8805,11 @@ def _start_online_trace_scoring_dry_run(
         scorer_version=registered_scorer.scorer_version,
     )
     job = submit_job(
-        function=run_online_trace_scorer_dry_run_job,
+        function=run_online_trace_scorer_job,
         params={
             "experiment_id": experiment_id,
             "online_scorers": [asdict(online_scorer)],
+            "dry_run": True,
             "trace_ids": trace_ids,
         },
         timeout=DRY_RUN_TIMEOUT_SECONDS,

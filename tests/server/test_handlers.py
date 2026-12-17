@@ -83,7 +83,7 @@ from mlflow.genai.review_queues.review_queues import (
 )
 from mlflow.genai.scorers import Completeness, ConversationCompleteness
 from mlflow.genai.scorers.base import _UnexecutedDecoratorScorer
-from mlflow.genai.scorers.job import run_online_trace_scorer_dry_run_job
+from mlflow.genai.scorers.job import run_online_trace_scorer_job
 from mlflow.genai.scorers.online.entities import OnlineScoringConfig
 from mlflow.protos.databricks_pb2 import (
     INTERNAL_ERROR,
@@ -14383,10 +14383,11 @@ def test_invoke_scorer_dry_run_submits_the_stored_scorer_at_sample_rate_one(mock
 
     assert response.status_code == 200, response.get_json()
     assert response.get_json() == {"jobs": [{"job_id": "job-1", "trace_ids": ["tr-1", "tr-2"]}]}
-    assert submit_job.call_args.kwargs["function"] is run_online_trace_scorer_dry_run_job
+    assert submit_job.call_args.kwargs["function"] is run_online_trace_scorer_job
     assert submit_job.call_args.kwargs["timeout"] == 300
     params = submit_job.call_args.kwargs["params"]
     assert params["experiment_id"] == "exp-123"
+    assert params["dry_run"] is True
     assert params["trace_ids"] == ["tr-1", "tr-2"]
     [online_scorer] = params["online_scorers"]
     assert online_scorer["serialized_scorer"] == _GATEWAY_JUDGE
@@ -14462,7 +14463,9 @@ def test_invoke_scorer_dry_run_conflicts_with_a_running_dry_run_of_the_experimen
     assert response.status_code == 409
     assert response.get_json()["error_code"] == "RESOURCE_CONFLICT"
     assert "still running (job ID: job-0)" in response.get_json()["message"]
+    # Only the experiment's dry runs count, not its scheduled runs.
     assert job_store.return_value.list_jobs.call_args.kwargs["params"] == {
-        "experiment_id": "exp-123"
+        "experiment_id": "exp-123",
+        "dry_run": True,
     }
     submit_job.assert_not_called()
