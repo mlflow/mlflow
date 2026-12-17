@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from sqlalchemy.dialects.mysql import mysqldb, pymysql
 
 from mlflow.entities import (
     AssessmentSource,
@@ -58,6 +59,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlAssessmentDailyRollup,
     SqlEntityAssociation,
     SqlExperiment,
+    SqlExperimentTag,
     SqlSkill,
     SqlSkillAlias,
     SqlSkillTag,
@@ -924,6 +926,35 @@ def test_compare_and_set_experiment_tag_is_workspace_scoped(workspace_tracking_s
         assert store.get_experiment(experiment_id).tags["state"] == "old"
         assert store._compare_and_set_experiment_tag(experiment_id, replacement, "old")
         assert store.get_experiment(experiment_id).tags["state"] == "new"
+
+
+@pytest.mark.parametrize(
+    "dialect_cls", [pymysql.dialect, mysqldb.dialect], ids=["pymysql", "mysqldb"]
+)
+def test_compare_and_set_experiment_tag_mysql_binds_expected_value_as_text(dialect_cls):
+    expected_value = "Café "
+    store = mock.Mock(spec=SqlAlchemyStore, db_type="mysql")
+    store.ManagedSessionMaker = mock.MagicMock()
+    session = store.ManagedSessionMaker.return_value.__enter__.return_value
+    query = session.query.return_value
+    query.filter.return_value.update.return_value = 1
+
+    assert SqlAlchemyStore._compare_and_set_experiment_tag(
+        store, "1", ExperimentTag("state", "new"), expected_value
+    )
+
+    query.filter.assert_called_once()
+    query.filter.return_value.update.assert_called_once_with(
+        {SqlExperimentTag.value: "new"}, synchronize_session=False
+    )
+    value_matches = query.filter.call_args.args[-1]
+    # Both MySQL drivers expose bytes as DBAPI.Binary; SQLAlchemy 1.4 applies it to binary binds.
+    dbapi = mock.Mock(Binary=bytes, paramstyle="format")
+    compiled = value_matches.compile(dialect=dialect_cls(dbapi=dbapi))
+    assert str(compiled).count(" AS BINARY)") == 2
+    (parameter,) = compiled.params
+    process = compiled._bind_processors.get(parameter, lambda value: value)
+    assert process(compiled.params[parameter]) == expected_value
 
 
 def test_run_data_logging_enforces_workspaces(workspace_tracking_store):

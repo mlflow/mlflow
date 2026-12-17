@@ -2209,7 +2209,7 @@ class SqlAlchemyStore(
         # Default MySQL and SQL Server collations can treat distinct tag values as equal.
         if self.db_type == MYSQL:
             value_matches = sqlalchemy.cast(SqlExperimentTag.value, mysql.BINARY) == (
-                sqlalchemy.cast(expected_value, mysql.BINARY)
+                sqlalchemy.cast(sqlalchemy.literal(expected_value), mysql.BINARY)
             )
         elif self.db_type == MSSQL:
             expected_text = sqlalchemy.cast(
