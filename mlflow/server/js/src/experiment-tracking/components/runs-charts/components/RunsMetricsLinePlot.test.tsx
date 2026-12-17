@@ -134,4 +134,42 @@ describe('RunsMetricsLinePlot', () => {
       }),
     );
   });
+
+  test('it should keep the relative-time origin of the group band when a leading bound is not finite', () => {
+    const entry = (value: number, step: number) => ({ value, step, key: 'testMetric', timestamp: 1000 * (step + 1) });
+    const min = [entry(1.0, 0), entry(1.01, 1), entry(1.02, 2)];
+    const max = [entry(NaN, 0), entry(1.06, 1), entry(1.07, 2)];
+    const groupRunData = {
+      displayName: 'Group 1',
+      uuid: 'group-1',
+      groupParentInfo: {
+        isRemainingRunsGroup: false,
+        groupingValues: [],
+        groupId: 'group-1',
+        runUuids: ['run-1', 'run-2'],
+        aggregatedMetricData: {},
+        aggregatedParamData: {},
+      },
+      metricsHistory: { testMetric: min },
+      aggregatedMetricsHistory: { testMetric: { min, max, average: min } },
+    } as RunsMetricsLinePlotProps['runsData'][number];
+
+    renderWithIntl(
+      <RunsMetricsLinePlot
+        {...defaultProps}
+        xAxisKey={RunsChartsLineChartXAxisType.TIME_RELATIVE}
+        runsData={[groupRunData]}
+      />,
+    );
+
+    const [bandTrace, dataTrace] = getLastRenderedPlotProps().data;
+    expect(dataTrace).toEqual(expect.objectContaining({ x: [0, 1, 2] }));
+    expect(bandTrace).toEqual(
+      expect.objectContaining({
+        fill: 'toself',
+        x: [2, 1, 1, 2],
+        y: [1.02, 1.01, 1.06, 1.07],
+      }),
+    );
+  });
 });

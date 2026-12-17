@@ -210,8 +210,9 @@ const getBandTraceForRun = ({
       .filter(({ value }) => !Number.isFinite(normalizeChartValue(value)))
       .map(({ step }) => step),
   );
-  const min = minHistory.filter(({ step }) => !stepsWithNonFiniteBound.has(step));
-  const max = maxHistory.filter(({ step }) => !stepsWithNonFiniteBound.has(step));
+  const hasCompleteBounds = ({ step }: MetricEntity) => !stepsWithNonFiniteBound.has(step);
+  const min = minHistory.filter(hasCompleteBounds);
+  const max = maxHistory.filter(hasCompleteBounds);
 
   let xMins, xMaxes, yMins, yMaxes;
   if (xAxisKey === RunsChartsLineChartXAxisType.METRIC) {
@@ -234,12 +235,21 @@ const getBandTraceForRun = ({
     xMins = xValues.slice().reverse();
     xMaxes = xValues;
   } else {
+    // Compute X values from the unfiltered histories so relative-time axes keep the same origin
+    // as the data line, even when the earliest step is dropped from the band.
+    const toCompletePoints = (history: MetricEntity[]) => {
+      const xValues = prepareMetricHistoryByAxisType(history, xAxisKey);
+      return history
+        .map((entry, index) => ({ entry, x: xValues[index] }))
+        .filter(({ entry }) => hasCompleteBounds(entry));
+    };
     // Reverse one of the arrays so that the band is drawn correctly
-    const minReversed = min.slice().reverse();
-    xMins = prepareMetricHistoryByAxisType(minReversed, xAxisKey);
-    xMaxes = prepareMetricHistoryByAxisType(max, xAxisKey);
-    yMins = minReversed.map(({ value }) => normalizeChartValue(value));
-    yMaxes = max.map(({ value }) => normalizeChartValue(value));
+    const minPointsReversed = toCompletePoints(minHistory).reverse();
+    const maxPoints = toCompletePoints(maxHistory);
+    xMins = minPointsReversed.map(({ x }) => x);
+    xMaxes = maxPoints.map(({ x }) => x);
+    yMins = minPointsReversed.map(({ entry }) => normalizeChartValue(entry.value));
+    yMaxes = maxPoints.map(({ entry }) => normalizeChartValue(entry.value));
 
     if (xAxisScaleType === 'log') {
       // If the log scale is used, we want to remove all <=0 values from X axis (and their corresponding Y values).
