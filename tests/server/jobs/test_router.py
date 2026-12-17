@@ -92,10 +92,7 @@ def test_custom_scorer_job_unsupported_by_custom_backend_is_refused(job_name, pa
 
 
 @pytest.mark.usefixtures("docker_custom_scorer_backend")
-@pytest.mark.parametrize(
-    "job_name",
-    ["run_online_trace_scorer", "run_online_session_scorer", "run_online_trace_scorer_dry_run"],
-)
+@pytest.mark.parametrize("job_name", ["run_online_trace_scorer", "run_online_session_scorer"])
 def test_online_scoring_job_with_custom_scorers_runs_on_default_backend(job_name):
     # It runs its custom scorers in job containers of its own.
     params = {

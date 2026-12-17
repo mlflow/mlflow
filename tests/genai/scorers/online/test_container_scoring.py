@@ -10,7 +10,7 @@ import mlflow
 from mlflow.entities._job_status import JobStatus
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer
-from mlflow.genai.scorers.job import run_online_trace_scorer_dry_run_job
+from mlflow.genai.scorers.job import run_online_trace_scorer_job
 from mlflow.genai.scorers.online import container_scoring
 from mlflow.genai.scorers.online.container_scoring import OnlineContainerScorer
 from mlflow.genai.scorers.online.entities import OnlineScorer, OnlineScoringConfig
@@ -131,9 +131,10 @@ def test_dry_run_job_returns_what_online_scoring_would_log_and_writes_nothing(
     monkeypatch.setattr(container_scoring, "run_plan_in_container", run)
     trace_ids = [trace.info.trace_id for trace in trace_list]
 
-    result = run_online_trace_scorer_dry_run_job(
+    result = run_online_trace_scorer_job(
         experiment_id=experiment_id,
         online_scorers=[asdict(_custom_online_scorer(experiment_id))],
+        dry_run=True,
         trace_ids=[*trace_ids, "tr-missing"],
     )
 
@@ -165,9 +166,10 @@ def test_dry_run_job_fails_with_the_reason_online_scoring_skips_its_scorer(monke
         match="Automatic evaluation skips scorer 'output_length': online scoring runs custom "
         "scorers only in job containers",
     ):
-        run_online_trace_scorer_dry_run_job(
+        run_online_trace_scorer_job(
             experiment_id="1",
             online_scorers=[asdict(_custom_online_scorer("1"))],
+            dry_run=True,
             trace_ids=["tr-1"],
         )
 

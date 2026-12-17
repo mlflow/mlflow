@@ -16,6 +16,7 @@ from mlflow.genai import scorer
 from mlflow.genai.evaluation.entities import EvalItem, EvalResult
 from mlflow.genai.scorers.base import SCORER_BACKEND_TRACKING, _in_job_executor
 from mlflow.genai.scorers.job import (
+    ONLINE_TRACE_SCORER_JOB_NAME,
     _fetch_traces_batch,
     _online_scorers_this_job_can_run,
     _plan_invoke_scorer_job_for_docker,
@@ -30,7 +31,7 @@ from mlflow.genai.scorers.online.entities import OnlineScorer, OnlineScoringConf
 from mlflow.genai.scorers.online.session_processor import OnlineSessionScoringProcessor
 from mlflow.genai.scorers.online.trace_processor import OnlineTraceScoringProcessor
 from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
-from mlflow.server.jobs.utils import _load_function
+from mlflow.server.jobs.utils import _compute_job_lock_key, _load_function
 from mlflow.tracing.constant import (
     AssessmentMetadataKey,
     SpansLocation,
@@ -637,3 +638,18 @@ def test_scorer_jobs_pass_the_trace_inputs_and_outputs_to_scorers(sqlite_trackin
             "inputs": {"question": i},
             "outputs": {"answer": "x" * (i + 1)},
         }
+
+
+def test_dry_runs_take_a_lock_of_their_own_and_scheduled_runs_keep_theirs():
+    exclusive = run_online_trace_scorer_job._job_fn_metadata.exclusive
+    scheduled = {"experiment_id": "1", "online_scorers": []}
+    dry_run = {**scheduled, "dry_run": True, "trace_ids": ["tr-1"]}
+
+    def key(params, exclusive=exclusive):
+        return _compute_job_lock_key(ONLINE_TRACE_SCORER_JOB_NAME, params, exclusive, None)
+
+    assert key(dry_run) != key(scheduled)
+    # Dry runs of an experiment still exclude each other, since their containers share a label.
+    assert key(dry_run) == key({**dry_run, "trace_ids": ["tr-2"]})
+    # A scheduled run keeps the key it had before dry runs existed.
+    assert key(scheduled) == key(scheduled, exclusive=["experiment_id"])
