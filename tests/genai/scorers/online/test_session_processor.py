@@ -31,7 +31,15 @@ from mlflow.genai.scorers.online.session_processor import (
     SessionScoringTask,
 )
 from mlflow.genai.scorers.online.trace_loader import OnlineTraceLoader
-from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
+from mlflow.tracing.constant import (
+    AssessmentMetadataKey,
+    SpanAttributeKey,
+    SpansLocation,
+    TraceMetadataKey,
+    TraceTagKey,
+)
+
+from tests.tracing.helper import create_otlp_ingested_span
 
 
 def make_online_scorer(scorer, sample_rate: float = 1.0, filter_string: str | None = None):
@@ -843,6 +851,131 @@ def _custom_session_scorer():
         return len(session)
 
     return turns
+
+
+@pytest.mark.parametrize("trace_count", [1, 100, 500, 501, 1205])
+def test_score_session_loads_every_page(
+    trace_count, mock_checkpoint_manager, mock_tracking_store, mock_evaluate
+):
+    traces = [make_trace(f"tr-{i:04}", 1000 + i // 2) for i in range(trace_count)]
+
+    # Use the real loader to catch sessions inheriting its default trace limit.
+    def search_traces(*, max_results, page_token, **kwargs):
+        offset = int(page_token or 0)
+        end = offset + max_results
+        return [t.info for t in traces[offset:end]], str(end) if end < trace_count else None
+
+    mock_tracking_store.search_traces.side_effect = search_traces
+    mock_tracking_store.batch_get_traces.return_value = list(reversed(traces))
+    processor = make_processor(
+        OnlineTraceLoader(mock_tracking_store),
+        mock_checkpoint_manager,
+        OnlineScorerSampler([]),
+        mock_tracking_store,
+    )
+    task = SessionScoringTask(
+        session=make_completed_session("s1", 1000, 1000 + trace_count),
+        scorers=[_custom_session_scorer()],
+    )
+    mock_evaluate.return_value = EvalResult(
+        eval_item=EvalItem.from_trace(traces[0]), assessments=[], scorer_stats={}
+    )
+
+    processor._score_session(task)
+
+    scored_traces = [item.trace for item in mock_evaluate.call_args.kwargs["session_items"]]
+    assert [t.info.trace_id for t in scored_traces] == [t.info.trace_id for t in traces]
+
+
+def test_score_session_does_not_score_when_a_later_page_fails(
+    mock_checkpoint_manager, mock_tracking_store, mock_evaluate
+):
+    mock_tracking_store.search_traces.side_effect = [
+        ([make_trace_info("tr-1")], "next-page"),
+        RuntimeError("page unavailable"),
+    ]
+    processor = make_processor(
+        OnlineTraceLoader(mock_tracking_store),
+        mock_checkpoint_manager,
+        OnlineScorerSampler([]),
+        mock_tracking_store,
+    )
+    task = SessionScoringTask(
+        session=make_completed_session("s1", 1000, 2000),
+        scorers=[_custom_session_scorer()],
+    )
+
+    with pytest.raises(RuntimeError, match="page unavailable"):
+        processor._score_session(task)
+
+    mock_evaluate.assert_not_called()
+    mock_tracking_store.batch_get_traces.assert_not_called()
+
+
+@pytest.mark.parametrize("loaded_count", [0, 1])
+def test_score_session_skips_incomplete_trace_payloads(
+    loaded_count, mock_checkpoint_manager, mock_tracking_store, mock_evaluate, caplog
+):
+    traces = [make_trace("tr-1"), make_trace("tr-2")]
+    for trace in traces:
+        trace.info.tags[TraceTagKey.SPANS_LOCATION] = SpansLocation.TRACKING_STORE.value
+    mock_tracking_store.search_traces.return_value = ([t.info for t in traces], None)
+    mock_tracking_store.batch_get_traces.return_value = traces[:loaded_count]
+    mock_tracking_store.batch_get_trace_infos.return_value = [t.info for t in traces[loaded_count:]]
+    processor = make_processor(
+        OnlineTraceLoader(mock_tracking_store),
+        mock_checkpoint_manager,
+        OnlineScorerSampler([]),
+        mock_tracking_store,
+    )
+    task = SessionScoringTask(
+        session=make_completed_session("s1", 1000, 2000),
+        scorers=[_custom_session_scorer()],
+    )
+
+    processor._score_session(task)
+
+    mock_evaluate.assert_not_called()
+    assert f"Skipping scoring for session s1: loaded {loaded_count} of 2 traces" in caplog.text
+
+
+@pytest.mark.parametrize("archive_available", [True, False])
+def test_score_session_requires_archived_payloads(
+    archive_available, mock_checkpoint_manager, mock_tracking_store, mock_evaluate, caplog
+):
+    archived = make_trace("tr-archived")
+    live = make_trace("tr-live")
+    archived.info.tags[TraceTagKey.SPANS_LOCATION] = SpansLocation.ARCHIVE_REPO.value
+    for trace in [archived, live] if archive_available else [live]:
+        trace.data.spans = [
+            create_otlp_ingested_span({SpanAttributeKey.REQUEST_ID: trace.info.trace_id})
+        ]
+    traces = [archived, live]
+    mock_tracking_store.search_traces.return_value = ([t.info for t in traces], None)
+    mock_tracking_store.batch_get_traces.return_value = traces
+    processor = make_processor(
+        OnlineTraceLoader(mock_tracking_store),
+        mock_checkpoint_manager,
+        OnlineScorerSampler([]),
+        mock_tracking_store,
+    )
+    mock_evaluate.return_value = EvalResult(
+        eval_item=EvalItem.from_trace(archived), assessments=[], scorer_stats={}
+    )
+
+    processor._score_session(
+        SessionScoringTask(
+            session=make_completed_session("s1", 1000, 2000),
+            scorers=[_custom_session_scorer()],
+        )
+    )
+
+    if archive_available:
+        assert [item.trace for item in mock_evaluate.call_args.kwargs["session_items"]] == traces
+    else:
+        mock_evaluate.assert_not_called()
+        mock_tracking_store.delete_assessment.assert_not_called()
+        assert "Skipping scoring for session s1: loaded 1 of 2 traces" in caplog.text
 
 
 def test_create_loads_custom_scorers_without_their_code_when_given_a_container_scorer(

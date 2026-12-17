@@ -104,7 +104,7 @@ class OnlineTraceLoader:
         start_time_ms: int,
         end_time_ms: int,
         filter_string: str | None = None,
-        max_traces: int = 500,
+        max_traces: int | None = 500,
         page_size: int = 100,
     ) -> list[TraceInfo]:
         """
@@ -115,7 +115,7 @@ class OnlineTraceLoader:
             start_time_ms: Start of time window (inclusive).
             end_time_ms: End of time window (inclusive).
             filter_string: Optional additional filter criteria.
-            max_traces: Maximum number of traces to return.
+            max_traces: Maximum number of traces to return, or None to fetch all pages.
             page_size: Number of traces to fetch per API call.
 
         Returns:
@@ -130,8 +130,12 @@ class OnlineTraceLoader:
         all_trace_infos = []
         page_token = None
 
-        while len(all_trace_infos) < max_traces:
-            batch_size = min(page_size, max_traces - len(all_trace_infos))
+        while max_traces is None or len(all_trace_infos) < max_traces:
+            batch_size = (
+                page_size
+                if max_traces is None
+                else min(page_size, max_traces - len(all_trace_infos))
+            )
 
             trace_batch, token = self._tracking_store.search_traces(
                 experiment_ids=[experiment_id],
@@ -150,7 +154,7 @@ class OnlineTraceLoader:
             if not trace_batch:
                 break
 
-            remaining = max_traces - len(all_trace_infos)
+            remaining = None if max_traces is None else max_traces - len(all_trace_infos)
             all_trace_infos.extend(trace_batch[:remaining])
             _logger.debug(
                 f"Fetched batch of {len(trace_batch)} traces, total: {len(all_trace_infos)}"
