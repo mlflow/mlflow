@@ -39,13 +39,13 @@ dependencies = [
   "cachetools<9,>=5.0.0",
   "click<9,>=7.0",
   "cloudpickle<4",
-  "cryptography<51,>=43.0.0",
+  "cryptography<52,>=43.0.0",
   "databricks-sdk<1,>=0.20.0",
   "docker<8,>=4.0.0",
   "fastapi<1",
   "gitpython<4,>=3.1.9",
   "graphene<4",
-  "gunicorn<27; platform_system != 'Windows'",
+  "gunicorn<28; platform_system != 'Windows'",
   "huey<4,>=2.5.4",
   "matplotlib<4",
   "numpy<3",
@@ -115,13 +115,13 @@ genai = [
   "uvicorn[standard]<1",
   "watchfiles<2",
 ]
-mcp = ["fastmcp<4,>=2.7.0", "click!=8.3.0"]
+mcp = ["fastmcp<4,>=2.11.3", "click!=8.3.0"]
 azure = ["azure-storage-blob>=12", "azure-identity>=1.6.1"]
 sqlserver = ["mlflow-dbstore"]
 aliyun-oss = ["aliyunstoreplugin"]
 jfrog = ["mlflow-jfrog-plugin"]
 kubernetes = ["kubernetes"]
-langchain = ["langchain>=1.0.4,<=1.4.7"]
+langchain = ["langchain>=1.2.1,<=1.5.3"]
 auth = ["Flask-WTF<2"]
 
 [project.urls]
@@ -157,6 +157,7 @@ mlflow = [
   "ai_commands/**/*.md",
   "assistant/skills/**/*",
   "agent/setup/templates/**/*.md",
+  "demo/resources/skills/*/SKILL.md",
   "models/container/**/*",
   "server/js/build/**/*",
   "utils/model_catalog/*.json",
@@ -275,6 +276,10 @@ constraint-dependencies = [
   "pyspark<4.1.0",
   # setuptools 82.0.0 removed pkg_resources, breaking packages that depend on it (e.g., sphinx)
   "setuptools<82",
+  # torch 2.16.0 is on the PyTorch CPU index but not on PyPI yet, so the `torch==2.16.0` pin
+  # that models log can't be installed.
+  # TODO: Remove once torch 2.16.0 is available on PyPI.
+  "torch<2.16",
 ]
 # Prevent third-party libraries from installing uv to avoid conflicts with uv installed
 # by the standalone installer
@@ -331,88 +336,94 @@ docstring-code-format = true
 preview = true
 dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 select = [
-  "B006",    # multiple-argument-default
-  "B012",    # jump-statement-in-finally
-  "B015",    # useless-comparison
-  "D209",    # new-line-after-last-paragraph
-  "D411",    # no-blank-line-before-section
-  "DTZ003",  # call-datetime-utcnow
-  "E",       # error
-  "F",       # Pyflakes
-  "FURB110", # if-exp-instead-of-or-operator
-  "FURB129", # readlines-in-for
-  "FURB142", # for-loop-set-mutations
-  "FURB148", # unnecessary-enumerate
-  "FURB167", # regex-flag-alias
-  "FURB188", # slice-to-remove-prefix-or-suffix
-  "FURB192", # sorted-min-max
-  "G010",    # logging-warn
-  "C4",      # flake8-comprehensions
-  "I",       # isort
-  "ISC001",  # single-line-implicit-string-concatenation
-  "N804",    # invalid-first-argument-name-for-class-method
-  "PERF401", # manual-list-comprehension
-  "PIE790",  # unnecessary-placeholder
-  "PLR0402", # manual-from-import
-  "PLR1714", # repeated-equality-comparison
-  "PLE1205", # logging-too-many-args
-  "PLW0602", # global-variable-not-assigned
-  "PLW1508", # invalid-envvar-default
-  "PT001",   # pytest-fixture-incorrect-parentheses-style
-  "PT002",   # pytest-fixture-positional-args
-  "PT003",   # pytest-extraneous-scope-function
-  "PT006",   # pytest-parameterize-names-wrong-type
-  "PT007",   # pytest-parameterize-values-wrong-type
-  "PT009",   # pytest-unittest-assertion
-  "PT010",   # pytest-raises-without-exception
-  "PT011",   # pytest-raises-too-broad
-  "PT012",   # pytest-raises-with-multiple-statements
-  "PT013",   # pytest-incorrect-pytest-import
-  "PT014",   # pytest-duplicate-parametrize-test-cases
-  "PT017",   # pytest-assert-in-except
-  "PT018",   # pytest-composite-assertion
-  "PT022",   # pytest-useless-yield-fixture
-  "PT023",   # pytest-incorrect-mark-parentheses-style
-  "PT026",   # pytest-use-fixtures-without-parameters
-  "PT027",   # pytest-unittest-raises-assertion
-  "PT030",   # pytest-warns-too-broad
-  "PT031",   # pytest-warns-with-multiple-statements
-  "PYI024",  # collections-named-tuple
-  "RET504",  # unnecessary-assign
-  "RUF002",  # ambiguous-unicode-character-docstring
-  "RUF003",  # ambiguous-unicode-character-comment
-  "RUF010",  # explicit-f-string-type-conversion
-  "RUF013",  # implicit-optional
-  "RUF039",  # unraw-re-pattern
-  "RUF051",  # if-key-in-dict-del
-  "RUF068",  # duplicate-entry-in-dunder-all
-  "RUF100",  # unused-noqa
-  "S102",    # exec-builtin
-  "S307",    # suspicious-eval-usage
-  "S324",    # hashlib-insecure-hash-function
-  "S506",    # unsafe-yaml-load
-  "SIM101",  # duplicate-isinstance-call
-  "SIM108",  # if-else-block-instead-of-if-exp
-  "SIM114",  # if-with-same-arms
-  "SIM115",  # open-file-with-context-handler
-  "SIM210",  # if-expr-with-true-false
-  "SIM910",  # dict-get-with-none-default
-  "T20",     # flake8-print
-  "TID251",  # banned-api
-  "TID252",  # relative-import
-  "TRY203",  # useless-try-except
-  "UP004",   # useless-object-inheritance
-  "UP006",   # non-pep585-annotation
-  "UP007",   # non-pep604-annotation-union
-  "UP008",   # super-call-with-parameters
-  "UP011",   # lru-cache-without-parameters
-  "UP012",   # unnecessary-encode-utf8
-  "UP015",   # redundant-open-modes
-  "UP030",   # format-literals
-  "UP031",   # printf-string-format
-  "UP034",   # extraneous-parenthesis
-  "UP045",   # non-pep604-annotation-optional
-  "W",       # warning
+  "ASYNC110", # async-busy-wait
+  "ASYNC210", # blocking-http-call-in-async-function
+  "ASYNC220", # create-subprocess-in-async-function
+  "ASYNC221", # run-process-in-async-function
+  "ASYNC222", # wait-for-process-in-async-function
+  "ASYNC251", # blocking-sleep-in-async-function
+  "B006",     # multiple-argument-default
+  "B012",     # jump-statement-in-finally
+  "B015",     # useless-comparison
+  "D209",     # new-line-after-last-paragraph
+  "D411",     # no-blank-line-before-section
+  "DTZ003",   # call-datetime-utcnow
+  "E",        # error
+  "F",        # Pyflakes
+  "FURB110",  # if-exp-instead-of-or-operator
+  "FURB129",  # readlines-in-for
+  "FURB142",  # for-loop-set-mutations
+  "FURB148",  # unnecessary-enumerate
+  "FURB167",  # regex-flag-alias
+  "FURB188",  # slice-to-remove-prefix-or-suffix
+  "FURB192",  # sorted-min-max
+  "G010",     # logging-warn
+  "C4",       # flake8-comprehensions
+  "I",        # isort
+  "ISC001",   # single-line-implicit-string-concatenation
+  "N804",     # invalid-first-argument-name-for-class-method
+  "PERF401",  # manual-list-comprehension
+  "PIE790",   # unnecessary-placeholder
+  "PLR0402",  # manual-from-import
+  "PLR1714",  # repeated-equality-comparison
+  "PLE1205",  # logging-too-many-args
+  "PLW0602",  # global-variable-not-assigned
+  "PLW1508",  # invalid-envvar-default
+  "PT001",    # pytest-fixture-incorrect-parentheses-style
+  "PT002",    # pytest-fixture-positional-args
+  "PT003",    # pytest-extraneous-scope-function
+  "PT006",    # pytest-parameterize-names-wrong-type
+  "PT007",    # pytest-parameterize-values-wrong-type
+  "PT009",    # pytest-unittest-assertion
+  "PT010",    # pytest-raises-without-exception
+  "PT011",    # pytest-raises-too-broad
+  "PT012",    # pytest-raises-with-multiple-statements
+  "PT013",    # pytest-incorrect-pytest-import
+  "PT014",    # pytest-duplicate-parametrize-test-cases
+  "PT017",    # pytest-assert-in-except
+  "PT018",    # pytest-composite-assertion
+  "PT022",    # pytest-useless-yield-fixture
+  "PT023",    # pytest-incorrect-mark-parentheses-style
+  "PT026",    # pytest-use-fixtures-without-parameters
+  "PT027",    # pytest-unittest-raises-assertion
+  "PT030",    # pytest-warns-too-broad
+  "PT031",    # pytest-warns-with-multiple-statements
+  "PYI024",   # collections-named-tuple
+  "RET504",   # unnecessary-assign
+  "RUF002",   # ambiguous-unicode-character-docstring
+  "RUF003",   # ambiguous-unicode-character-comment
+  "RUF010",   # explicit-f-string-type-conversion
+  "RUF013",   # implicit-optional
+  "RUF039",   # unraw-re-pattern
+  "RUF051",   # if-key-in-dict-del
+  "RUF068",   # duplicate-entry-in-dunder-all
+  "RUF100",   # unused-noqa
+  "S102",     # exec-builtin
+  "S307",     # suspicious-eval-usage
+  "S324",     # hashlib-insecure-hash-function
+  "S506",     # unsafe-yaml-load
+  "SIM101",   # duplicate-isinstance-call
+  "SIM108",   # if-else-block-instead-of-if-exp
+  "SIM114",   # if-with-same-arms
+  "SIM115",   # open-file-with-context-handler
+  "SIM210",   # if-expr-with-true-false
+  "SIM910",   # dict-get-with-none-default
+  "T20",      # flake8-print
+  "TID251",   # banned-api
+  "TID252",   # relative-import
+  "TRY203",   # useless-try-except
+  "UP004",    # useless-object-inheritance
+  "UP006",    # non-pep585-annotation
+  "UP007",    # non-pep604-annotation-union
+  "UP008",    # super-call-with-parameters
+  "UP011",    # lru-cache-without-parameters
+  "UP012",    # unnecessary-encode-utf8
+  "UP015",    # redundant-open-modes
+  "UP030",    # format-literals
+  "UP031",    # printf-string-format
+  "UP034",    # extraneous-parenthesis
+  "UP045",    # non-pep604-annotation-optional
+  "W",        # warning
 ]
 ignore = [
   "E265", # no-space-after-block-comment
@@ -483,10 +494,201 @@ example-rules = [
 [tool.clint.per-file-ignores]
 # These rules guard against crashes on Databricks Serverless, which only runs `mlflow/`
 # production code (never tests), so they're scoped to `mlflow/`.
-"^(?!mlflow/).*$" = ["forbidden-set-active-model-usage", "unsafe-version-parse"]
+"^(?!mlflow/).*$" = [
+  "forbidden-set-active-model-usage",
+  "redundant-lazy-import",
+  "unsafe-version-parse",
+]
 "^(?!mlflow/|tests/).*$" = ["unnamed-thread", "unnamed-thread-pool"]
 # Multi-assign has better readability in this example.
 "docs/docs/classic-ml/getting-started/deep-learning.mdx" = ["multi-assign"]
+# `forbidden-root-import` grandfather list: files that still import the `mlflow`
+# root package at the top level. New entries are not allowed; remove a file's
+# entry when it imports the submodule it needs directly.
+"mlflow/agno/autolog_v1\\.py" = ["forbidden-root-import"]
+"mlflow/autogen/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/bedrock/_autolog\\.py" = ["forbidden-root-import"]
+"mlflow/catboost/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/claude_code/tracing\\.py" = ["forbidden-root-import"]
+"mlflow/cli/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/cli/datasets\\.py" = ["forbidden-root-import"]
+"mlflow/cli/eval\\.py" = ["forbidden-root-import"]
+"mlflow/cli/skills\\.py" = ["forbidden-root-import"]
+"mlflow/crewai/autolog\\.py" = ["forbidden-root-import"]
+"mlflow/data/evaluation_dataset\\.py" = ["forbidden-root-import"]
+"mlflow/demo/generators/evaluation\\.py" = ["forbidden-root-import"]
+"mlflow/demo/generators/issues\\.py" = ["forbidden-root-import"]
+"mlflow/demo/generators/review_queues\\.py" = ["forbidden-root-import"]
+"mlflow/demo/generators/traces\\.py" = ["forbidden-root-import"]
+"mlflow/deployments/mlflow/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/diffusers/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/dspy/autolog\\.py" = ["forbidden-root-import"]
+"mlflow/dspy/callback\\.py" = ["forbidden-root-import"]
+"mlflow/dspy/save\\.py" = ["forbidden-root-import"]
+"mlflow/dspy/util\\.py" = ["forbidden-root-import"]
+"mlflow/entities/span\\.py" = ["forbidden-root-import"]
+"mlflow/experiments\\.py" = ["forbidden-root-import"]
+"mlflow/gateway/budget\\.py" = ["forbidden-root-import"]
+"mlflow/gateway/guardrails\\.py" = ["forbidden-root-import"]
+"mlflow/gateway/provider_registry\\.py" = ["forbidden-root-import"]
+"mlflow/gateway/providers/base\\.py" = ["forbidden-root-import"]
+"mlflow/gateway/tracing_utils\\.py" = ["forbidden-root-import"]
+"mlflow/gemini/autolog\\.py" = ["forbidden-root-import"]
+"mlflow/genai/agent_server/server\\.py" = ["forbidden-root-import"]
+"mlflow/genai/agent_tester\\.py" = ["forbidden-root-import"]
+"mlflow/genai/discovery/job\\.py" = ["forbidden-root-import"]
+"mlflow/genai/discovery/pipeline\\.py" = ["forbidden-root-import"]
+"mlflow/genai/discovery/sampling\\.py" = ["forbidden-root-import"]
+"mlflow/genai/discovery/utils\\.py" = ["forbidden-root-import"]
+"mlflow/genai/evaluation/base\\.py" = ["forbidden-root-import"]
+"mlflow/genai/evaluation/comparison/utils\\.py" = ["forbidden-root-import"]
+"mlflow/genai/evaluation/context\\.py" = ["forbidden-root-import"]
+"mlflow/genai/evaluation/harness\\.py" = ["forbidden-root-import"]
+"mlflow/genai/evaluation/job\\.py" = ["forbidden-root-import"]
+"mlflow/genai/evaluation/telemetry\\.py" = ["forbidden-root-import"]
+"mlflow/genai/git_versioning/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/genai/judges/instructions_judge/__init__\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/genai/judges/optimizers/dspy_utils\\.py" = ["forbidden-root-import"]
+"mlflow/genai/judges/optimizers/memalign/optimizer\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/genai/judges/tools/registry\\.py" = ["forbidden-root-import"]
+"mlflow/genai/judges/tools/search_traces\\.py" = ["forbidden-root-import"]
+"mlflow/genai/judges/utils/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/genai/optimize/optimize\\.py" = ["forbidden-root-import"]
+"mlflow/genai/optimize/optimizers/gepa_optimizer\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/genai/optimize/optimizers/metaprompt_optimizer\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/genai/scorers/base\\.py" = ["forbidden-root-import"]
+"mlflow/genai/scorers/builtin_scorers\\.py" = ["forbidden-root-import"]
+"mlflow/genai/simulators/simulator\\.py" = ["forbidden-root-import"]
+"mlflow/genai/simulators/utils\\.py" = ["forbidden-root-import"]
+"mlflow/genai/utils/llm_utils\\.py" = ["forbidden-root-import"]
+"mlflow/genai/utils/trace_utils\\.py" = ["forbidden-root-import"]
+"mlflow/groq/_groq_autolog\\.py" = ["forbidden-root-import"]
+"mlflow/h2o/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/johnsnowlabs/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/keras/autologging\\.py" = ["forbidden-root-import"]
+"mlflow/keras/callback\\.py" = ["forbidden-root-import"]
+"mlflow/keras/save\\.py" = ["forbidden-root-import"]
+"mlflow/langchain/api_request_parallel_processor\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/langchain/langchain_tracer\\.py" = ["forbidden-root-import"]
+"mlflow/langchain/model\\.py" = ["forbidden-root-import"]
+"mlflow/langchain/utils/logging\\.py" = ["forbidden-root-import"]
+"mlflow/lightgbm/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/llama_index/model\\.py" = ["forbidden-root-import"]
+"mlflow/llama_index/tracer\\.py" = ["forbidden-root-import"]
+"mlflow/metrics/genai/genai_metric\\.py" = ["forbidden-root-import"]
+"mlflow/mistral/autolog\\.py" = ["forbidden-root-import"]
+"mlflow/models/container/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/models/evaluation/base\\.py" = ["forbidden-root-import"]
+"mlflow/models/evaluation/default_evaluator\\.py" = ["forbidden-root-import"]
+"mlflow/models/evaluation/evaluators/classifier\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/models/evaluation/evaluators/default\\.py" = ["forbidden-root-import"]
+"mlflow/models/evaluation/evaluators/regressor\\.py" = ["forbidden-root-import"]
+"mlflow/models/evaluation/evaluators/shap\\.py" = ["forbidden-root-import"]
+"mlflow/models/model\\.py" = ["forbidden-root-import"]
+"mlflow/models/notebook_resources/eval_with_dataset_example\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/models/utils\\.py" = ["forbidden-root-import"]
+"mlflow/models/wheeled_model\\.py" = ["forbidden-root-import"]
+"mlflow/onnx/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/openai/api_request_parallel_processor\\.py" = ["forbidden-root-import"]
+"mlflow/openai/autolog\\.py" = ["forbidden-root-import"]
+"mlflow/openai/model\\.py" = ["forbidden-root-import"]
+"mlflow/optuna/storage\\.py" = ["forbidden-root-import"]
+"mlflow/otel/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/paddle/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/paddle/_paddle_autolog\\.py" = ["forbidden-root-import"]
+"mlflow/pmdarima/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/projects/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/projects/backend/local\\.py" = ["forbidden-root-import"]
+"mlflow/projects/databricks\\.py" = ["forbidden-root-import"]
+"mlflow/projects/docker\\.py" = ["forbidden-root-import"]
+"mlflow/projects/utils\\.py" = ["forbidden-root-import"]
+"mlflow/prompt/registry_utils\\.py" = ["forbidden-root-import"]
+"mlflow/prophet/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/pydantic_ai/autolog\\.py" = ["forbidden-root-import"]
+"mlflow/pydantic_ai/autolog_v2\\.py" = ["forbidden-root-import"]
+"mlflow/pyfunc/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/pyfunc/backend\\.py" = ["forbidden-root-import"]
+"mlflow/pyspark/ml/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/pyspark/optuna/study\\.py" = ["forbidden-root-import"]
+"mlflow/pytest/session\\.py" = ["forbidden-root-import"]
+"mlflow/pytorch/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/pytorch/_pytorch_autolog\\.py" = ["forbidden-root-import"]
+"mlflow/runs\\.py" = ["forbidden-root-import"]
+"mlflow/sagemaker/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/semantic_kernel/tracing_utils\\.py" = ["forbidden-root-import"]
+"mlflow/sentence_transformers/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/server/auth/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/server/auth/permissions\\.py" = ["forbidden-root-import"]
+"mlflow/server/graphql/autogenerated_graphql_schema\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/server/graphql/graphql_schema_extensions\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/server/jobs/job_container\\.py" = ["forbidden-root-import"]
+"mlflow/shap/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/sklearn/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/sklearn/utils\\.py" = ["forbidden-root-import"]
+"mlflow/smolagents/autolog\\.py" = ["forbidden-root-import"]
+"mlflow/spacy/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/spark/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/spark/autologging\\.py" = ["forbidden-root-import"]
+"mlflow/statsmodels/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/store/_unity_catalog/registry/rest_store\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/store/_unity_catalog/registry/uc_oss_rest_store\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/store/artifact/models_artifact_repo\\.py" = ["forbidden-root-import"]
+"mlflow/store/artifact/runs_artifact_repo\\.py" = ["forbidden-root-import"]
+"mlflow/store/model_registry/databricks_workspace_model_registry_rest_store\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/tensorflow/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/tensorflow/callback\\.py" = ["forbidden-root-import"]
+"mlflow/tracing/assessment\\.py" = ["forbidden-root-import"]
+"mlflow/tracing/client\\.py" = ["forbidden-root-import"]
+"mlflow/tracing/destination\\.py" = ["forbidden-root-import"]
+"mlflow/tracing/display/display_handler\\.py" = ["forbidden-root-import"]
+"mlflow/tracing/distributed/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/tracing/enablement\\.py" = ["forbidden-root-import"]
+"mlflow/tracing/provider\\.py" = ["forbidden-root-import"]
+"mlflow/tracking/_model_registry/fluent\\.py" = ["forbidden-root-import"]
+"mlflow/tracking/client\\.py" = ["forbidden-root-import"]
+"mlflow/tracking/fluent\\.py" = ["forbidden-root-import"]
+"mlflow/tracking/request_header/default_request_header_provider\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/transformers/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/typesafe/autolog\\.py" = ["forbidden-root-import"]
+"mlflow/utils/_capture_modules\\.py" = ["forbidden-root-import"]
+"mlflow/utils/_capture_transformers_modules\\.py" = ["forbidden-root-import"]
+"mlflow/utils/autologging_utils/__init__\\.py" = ["forbidden-root-import"]
+"mlflow/utils/autologging_utils/logging_and_warnings\\.py" = [
+  "forbidden-root-import",
+]
+"mlflow/utils/autologging_utils/safety\\.py" = ["forbidden-root-import"]
+"mlflow/utils/checkpoint_utils\\.py" = ["forbidden-root-import"]
+"mlflow/utils/doctor\\.py" = ["forbidden-root-import"]
+"mlflow/utils/openai_utils\\.py" = ["forbidden-root-import"]
+"mlflow/utils/requirements_utils\\.py" = ["forbidden-root-import"]
+"mlflow/utils/virtualenv\\.py" = ["forbidden-root-import"]
+"mlflow/xgboost/__init__\\.py" = ["forbidden-root-import"]
 
 [tool.clint.forbidden-top-level-imports]
 "mlflow/gateway/providers/*" = ["fastapi", "starlette", "aiohttp"]

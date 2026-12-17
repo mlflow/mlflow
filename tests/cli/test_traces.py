@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import io
 import json
 import logging
@@ -118,6 +119,70 @@ def test_search_command_with_fields(runner):
         assert result.exit_code == 0
         assert "tr-123" in result.output
         assert "OK" in result.output
+
+
+def test_search_command_default_table_shows_execution_duration(runner):
+    trace_location = TraceLocation(
+        type=TraceLocationType.MLFLOW_EXPERIMENT,
+        mlflow_experiment=MlflowExperimentLocation(experiment_id="1"),
+    )
+    trace = Trace(
+        info=TraceInfo(
+            trace_id="tr-123",
+            state=TraceState.OK,
+            request_time=1700000000000,
+            execution_duration=1234,
+            request_preview="test request",
+            response_preview="test response",
+            trace_location=trace_location,
+        ),
+        data=TraceData(spans=[]),
+    )
+
+    with mock.patch("mlflow.cli.traces.TracingClient") as mock_client:
+        mock_client.return_value.search_traces.return_value = PagedList([trace], None)
+        result = runner.invoke(commands, ["search", "--experiment-id", "1"])
+        mock_client.return_value.search_traces.assert_called_once()
+
+    assert result.exit_code == 0
+    assert "info.execution_duration_ms" in result.output
+    assert "1.2s" in result.output
+    assert "N/A" not in result.output
+
+
+def test_search_command_accepts_documented_multiple_fields_example(runner):
+    trace_location = TraceLocation(
+        type=TraceLocationType.MLFLOW_EXPERIMENT,
+        mlflow_experiment=MlflowExperimentLocation(experiment_id="1"),
+    )
+    trace = Trace(
+        info=TraceInfo(
+            trace_id="tr-123",
+            state=TraceState.OK,
+            request_time=1700000000000,
+            execution_duration=1234,
+            trace_location=trace_location,
+        ),
+        data=TraceData(spans=[]),
+    )
+
+    with mock.patch("mlflow.cli.traces.TracingClient") as mock_client:
+        mock_client.return_value.search_traces.return_value = PagedList([trace], None)
+        result = runner.invoke(
+            commands,
+            [
+                "search",
+                "--experiment-id",
+                "1",
+                "--extract-fields",
+                "info.trace_id,info.state,info.execution_duration_ms",
+            ],
+        )
+        mock_client.return_value.search_traces.assert_called_once()
+
+    assert result.exit_code == 0
+    assert "info.trace_id,info.state,info.execution_duration_ms" in commands.help
+    assert "1.2s" in result.output
 
 
 def test_search_command_strips_spaces_in_order_by(runner):
@@ -325,14 +390,24 @@ def test_search_jsonl_all_pages(search_trace, extract_fields):
             }
 
 
-def test_search_jsonl_single_page(runner, search_trace):
+@pytest.mark.parametrize("token", ["next", b"next"])
+def test_search_jsonl_single_page(runner, search_trace, token):
     with mock.patch("mlflow.cli.traces.TracingClient") as client:
-        client.return_value.search_traces.return_value = PagedList([search_trace], "next")
+        client.return_value.search_traces.return_value = PagedList([search_trace], token)
         result = runner.invoke(commands, ["search", "--experiment-id", "1", "--output", "jsonl"])
     assert result.exit_code == 0
     assert json.loads(result.stdout) == search_trace.to_dict()
     assert result.stderr == "Next page token: next\n"
     client.return_value.search_traces.assert_called_once()
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        client.return_value.search_traces.return_value = PagedList([], None)
+        next_token = result.stderr.removeprefix("Next page token: ").strip()
+        result = runner.invoke(
+            commands,
+            ["search", "--experiment-id", "1", "--output", "jsonl", "--page-token", next_token],
+        )
+    assert result.exit_code == 0
+    assert client.return_value.search_traces.call_args.kwargs["page_token"] == "next"
 
 
 @pytest.mark.parametrize("output", ["table", "json"])
@@ -374,7 +449,7 @@ def test_search_jsonl_validates_fields(runner, search_trace, empty_first_page):
             ],
         )
     assert result.exit_code == 2
-    assert result.stdout == ""
+    assert result.stdout == "{}\n"
     assert "Invalid field path" in result.stderr
 
 
@@ -417,3 +492,40 @@ def test_search_all_pages_requires_positive_page_size(runner, max_results):
     assert result.exit_code == 2
     assert "--max-results must be positive" in result.stderr
     client.assert_not_called()
+
+
+@pytest.mark.parametrize("separate_pages", [False, True])
+@pytest.mark.parametrize("empty_first_page", [False, True])
+def test_search_jsonl_optional_fields(runner, search_trace, separate_pages, empty_first_page):
+    missing = copy.deepcopy(search_trace)
+    missing.info.tags.clear()
+    present = copy.deepcopy(missing)
+    present.info.tags["special"] = "value"
+    traces = [missing, present]
+    pages = (
+        [PagedList([traces[0]], "next"), PagedList([traces[1]], None)]
+        if separate_pages
+        else [PagedList(traces, None)]
+    )
+    if empty_first_page:
+        pages.insert(0, PagedList([], "first"))
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        client.return_value.search_traces.side_effect = pages
+        result = runner.invoke(
+            commands,
+            [
+                "search",
+                "--experiment-id",
+                "1",
+                "--output",
+                "jsonl",
+                "--all-pages",
+                "--extract-fields",
+                "info.tags.special",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert [json.loads(line) for line in result.stdout.splitlines()] == [
+        {},
+        {"info": {"tags": {"special": "value"}}},
+    ]

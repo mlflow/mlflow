@@ -1565,6 +1565,67 @@ def test_create_model_version_accepts_missing_registered_model_lineage(
     assert _create_model_version().status_code == 200
 
 
+@pytest.mark.parametrize(
+    ("request_lineage", "model_source_run_id", "status_code"),
+    [
+        ({"run_id": "source-run"}, "source-run", 200),
+        ({}, "source-run", 200),
+        ({"run_id": ""}, "source-run", 200),
+        ({}, None, 200),
+        ({"run_id": "other-run"}, "source-run", 400),
+        ({"run_id": "other-run"}, None, 400),
+    ],
+)
+def test_create_model_version_binds_run_id_to_logged_model_source_run(
+    mock_get_request_message,
+    mock_model_registry_store,
+    mock_tracking_store,
+    request_lineage,
+    model_source_run_id,
+    status_code,
+):
+    model_id = f"m-{uuid.uuid4().hex}"
+    mock_get_request_message.return_value = CreateModelVersion(
+        name="model", source=f"models:/{model_id}", model_id=model_id, **request_lineage
+    )
+    mock_tracking_store.get_logged_model.return_value.source_run_id = model_source_run_id
+    mock_model_registry_store.create_model_version.return_value = ModelVersion(
+        name="model", version="1", creation_timestamp=123
+    )
+
+    response = _create_model_version()
+
+    assert response.status_code == status_code
+    if status_code == 400:
+        assert "run_id request parameter must identify" in response.get_json()["message"]
+        mock_tracking_store.get_logged_model.assert_called_once_with(model_id)
+        mock_model_registry_store.create_model_version.assert_not_called()
+    else:
+        mock_model_registry_store.create_model_version.assert_called_once()
+
+
+def test_create_model_version_binds_run_id_for_proxied_logged_model_source(
+    mock_get_request_message, mock_model_registry_store, mock_tracking_store
+):
+    model_id = f"m-{uuid.uuid4().hex}"
+    root = f"mlflow-artifacts:/1/models/{model_id}/artifacts"
+    mock_get_request_message.return_value = CreateModelVersion(
+        name="model", source=f"{root}/model", model_id=model_id, run_id="other-run"
+    )
+    mock_tracking_store.get_logged_model.return_value.artifact_location = root
+    mock_tracking_store.get_logged_model.return_value.source_run_id = "source-run"
+    mock_model_registry_store.create_model_version.return_value = ModelVersion(
+        name="model", version="1", creation_timestamp=123
+    )
+
+    response = _create_model_version()
+
+    assert response.status_code == 400
+    assert "run_id request parameter must identify" in response.get_json()["message"]
+    mock_tracking_store.get_logged_model.assert_called_with(model_id)
+    mock_model_registry_store.create_model_version.assert_not_called()
+
+
 @pytest.mark.parametrize("source", ["models:/source-prompt/7", "models:/source-prompt@champion"])
 def test_create_model_version_rejects_prompt_source(
     mock_get_request_message, mock_model_registry_store, source
@@ -13869,6 +13930,7 @@ def test_update_gateway_secret_accepts_public_api_base(
 ):
     auth_config = {"auth_mode": "api_key", "api_base": "https://my-resource.openai.azure.com"}
     mock_get_request_message.return_value = _update_gateway_secret_request(auth_config)
+    mock_tracking_store.get_secret_info.return_value = _gateway_secret_info(auth_config)
     mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(auth_config)
 
     with mock.patch(
@@ -13880,6 +13942,95 @@ def test_update_gateway_secret_accepts_public_api_base(
     assert response.status_code == 200
     _, kwargs = mock_tracking_store.update_gateway_secret.call_args
     assert kwargs["auth_config"] == auth_config
+
+
+@pytest.mark.parametrize(
+    ("stored_auth_config", "new_auth_config"),
+    [
+        (None, {"api_base": "https://api.example.com/v1"}),
+        ({"api_base": "https://api.example.com/v1"}, {"api_base": "https://other.example.com/v1"}),
+        ({"api_base": "https://api.example.com/v1"}, {"api_base": "https://api.example.com/v1/x"}),
+        (
+            {"auth_url": "https://auth.example.com/oauth/token"},
+            {"auth_url": "https://other.example.com/oauth/token"},
+        ),
+    ],
+)
+def test_update_gateway_secret_requires_secret_value_to_change_destination(
+    mock_get_request_message, mock_tracking_store, stored_auth_config, new_auth_config
+):
+    mock_get_request_message.return_value = _update_gateway_secret_request(new_auth_config)
+    mock_tracking_store.get_secret_info.return_value = _gateway_secret_info(stored_auth_config)
+
+    with mock.patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("8.8.8.8", 0))],
+    ) as mock_getaddrinfo:
+        response = _update_gateway_secret()
+
+    assert response.status_code == 400
+    body = json.loads(response.get_data())
+    assert body["error_code"] == "INVALID_PARAMETER_VALUE"
+    assert "requires secret_value" in body["message"]
+    mock_getaddrinfo.assert_called()
+    mock_tracking_store.get_secret_info.assert_called_once_with(secret_id="s-123")
+    mock_tracking_store.update_gateway_secret.assert_not_called()
+
+
+def test_update_gateway_secret_accepts_destination_change_with_secret_value(
+    mock_get_request_message, mock_tracking_store
+):
+    auth_config = {"api_base": "https://other.example.com/v1"}
+    mock_get_request_message.return_value = UpdateGatewaySecret(
+        secret_id="s-123", auth_config=auth_config, secret_value={"api_key": "sk-new"}
+    )
+    mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(auth_config)
+
+    with mock.patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("8.8.8.8", 0))],
+    ) as mock_getaddrinfo:
+        response = _update_gateway_secret()
+
+    assert response.status_code == 200
+    mock_getaddrinfo.assert_called()
+    mock_tracking_store.get_secret_info.assert_not_called()
+    _, kwargs = mock_tracking_store.update_gateway_secret.call_args
+    assert kwargs["auth_config"] == auth_config
+    assert kwargs["secret_value"] == {"api_key": "sk-new"}
+
+
+@pytest.mark.parametrize(
+    ("new_auth_config", "reads_stored_secret"),
+    [
+        # Resending the stored destination, as the UI does on every save
+        ({"api_base": "https://api.example.com/v1", "api_version": "2024-06-01"}, True),
+        # Clearing it falls back to the provider's default host
+        ({"auth_mode": "api_key"}, False),
+    ],
+)
+def test_update_gateway_secret_accepts_unchanged_or_cleared_destination(
+    mock_get_request_message, mock_tracking_store, new_auth_config, reads_stored_secret
+):
+    mock_get_request_message.return_value = _update_gateway_secret_request(new_auth_config)
+    mock_tracking_store.get_secret_info.return_value = _gateway_secret_info({
+        "api_base": "https://api.example.com/v1",
+        "api_version": "2024-02-01",
+    })
+    mock_tracking_store.update_gateway_secret.return_value = _gateway_secret_info(new_auth_config)
+
+    with mock.patch(
+        "mlflow.utils.validation.socket.getaddrinfo",
+        return_value=[(None, None, None, None, ("8.8.8.8", 0))],
+    ) as mock_getaddrinfo:
+        response = _update_gateway_secret()
+
+    assert response.status_code == 200
+    assert mock_getaddrinfo.called is reads_stored_secret
+    assert mock_tracking_store.get_secret_info.called is reads_stored_secret
+    _, kwargs = mock_tracking_store.update_gateway_secret.call_args
+    assert kwargs["auth_config"] == new_auth_config
+    assert kwargs["secret_value"] is None
 
 
 def test_gateway_secret_handlers_skip_api_base_validation_when_unset(

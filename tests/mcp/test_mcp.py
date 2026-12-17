@@ -93,7 +93,6 @@ async def test_list_tools(client: Client):
         "set_trace_tag",
         "update_deployment",
         "update_deployment_endpoint",
-        "update_experiment",
         "update_model_pip_requirements",
         "update_trace_assessment",
     ]
@@ -123,10 +122,11 @@ async def test_call_tool(client: Client):
         "delete_traces",
         {
             "experiment_id": experiment.experiment_id,
-            "trace_ids": span.trace_id,
+            "trace_ids": [span.trace_id],
         },
         timeout=5,
     )
+    assert result.structured_content == {"traces_deleted": 1}
     result = await client.call_tool(
         "get_trace",
         {"trace_id": span.trace_id},
@@ -243,40 +243,10 @@ def test_fn_wrapper_converts_boolean_params(value, expected):
     assert captured["flag"] is expected
 
 
-@pytest.mark.parametrize("all_pages", [True, "true"])
-def test_search_traces_all_pages_is_cli_only(all_pages):
-    with patch("mlflow.cli.traces.TracingClient") as client:
-        with pytest.raises(click.UsageError, match="only supported by the CLI"):
-            fn_wrapper(server.traces_cli.commands["search"])(
-                experiment_id="1",
-                output="json",
-                all_pages=all_pages,
-            )
-    client.assert_not_called()
-
-
-def test_search_traces_tool_omits_cli_only_pagination():
-    command = server.traces_cli.commands["search"]
-    tool = server.cmd_to_function_tool(command)
-
-    assert "all_pages" not in tool.parameters["properties"]
-    assert "page_token" in tool.parameters["properties"]
-    assert tool.parameters["properties"]["output"]["enum"] == ["table", "json"]
-    assert "jsonl" not in tool.parameters["properties"]["output"]["description"]
-    assert "--all-pages" not in tool.parameters["properties"]["max_results"]["description"]
-    assert "available only in the CLI" in tool.description
-    assert "all_pages" in {param.name for param in command.params}
-
-
-@pytest.mark.parametrize("all_pages", [False, None, "false"])
-def test_search_traces_jsonl_is_cli_only(all_pages):
-    with patch("mlflow.cli.traces.TracingClient") as client:
-        with pytest.raises(
-            click.UsageError, match="JSON Lines export is only supported by the CLI"
-        ):
-            fn_wrapper(server.traces_cli.commands["search"])(
-                experiment_id="1",
-                output="jsonl",
-                all_pages=all_pages,
-            )
-    client.assert_not_called()
+@pytest.mark.asyncio
+async def test_search_traces_tool_omits_cli_only_pagination(client: Client):
+    tools = await client.list_tools()
+    tool = next(tool for tool in tools if tool.name == "search_traces")
+    assert "page_token" in tool.inputSchema["properties"]
+    assert "output" not in tool.inputSchema["properties"]
+    assert "all_pages" not in tool.inputSchema["properties"]

@@ -111,7 +111,7 @@ def commands():
     info.trace_id                           # Unique trace identifier
     info.experiment_id                      # MLflow experiment ID
     info.request_time                       # Request timestamp (milliseconds)
-    info.execution_duration                 # Total execution time (milliseconds)
+    info.execution_duration_ms              # Total execution time (milliseconds)
     info.state                              # Trace status: OK, ERROR, etc.
     info.client_request_id                  # Optional client-provided request ID
     info.request_preview                    # Truncated request preview
@@ -161,7 +161,7 @@ def commands():
       data.spans.*.name                       # Span operation names
       data.spans.*.attributes.mlflow.spanType # Span types
       data.spans.*.events.*.name              # Event names
-      info.trace_id,info.state,info.execution_duration  # Multiple fields
+      info.trace_id,info.state,info.execution_duration_ms  # Multiple fields
     """
 
 
@@ -297,6 +297,10 @@ def search_traces(
     mlflow traces search --experiment-id 1 --output jsonl --all-pages > traces.jsonl
 
     \b
+    JSON Lines field paths are validated across exported traces. Invalid paths may be
+    reported after partial output has been written.
+
+    \b
     # Search without span data (faster for metadata-only queries)
     mlflow traces search --experiment-id 1 --no-include-spans
     """
@@ -333,7 +337,7 @@ def search_traces(
     if extract_fields:
         field_list = [f.strip() for f in extract_fields.split(",")]
         # Validate fields against actual trace data
-        if traces:
+        if traces and output != "jsonl":
             try:
                 validate_field_paths(field_list, traces[0].to_dict(), verbose=verbose)
             except ValueError as e:
@@ -347,28 +351,37 @@ def search_traces(
             "info.trace_id",
             "info.request_time",
             "info.state",
-            "info.execution_duration",
+            "info.execution_duration_ms",
             "info.request_preview",
             "info.response_preview",
         ]
 
     if output == "jsonl":
-        fields_validated = bool(traces)
+        unmatched_fields = [field for field in (field_list or []) if "*" not in field]
+        sample_data = None
         while True:
-            if field_list and traces and not fields_validated:
-                try:
-                    validate_field_paths(field_list, traces[0].to_dict(), verbose=verbose)
-                except ValueError as e:
-                    raise click.UsageError(str(e))
-                fields_validated = True
             for trace in traces:
                 trace_dict = trace.to_dict()
+                sample_data = trace_dict
+                unmatched_fields = [
+                    field
+                    for field in unmatched_fields
+                    if not jsonpath_extract_values(trace_dict, field)
+                ]
                 if field_list:
                     trace_dict = filter_json_by_fields(trace_dict, field_list)
                 click.echo(json.dumps(trace_dict))
             if not all_pages or not traces.token:
+                if unmatched_fields and sample_data is not None:
+                    try:
+                        validate_field_paths(unmatched_fields, sample_data, verbose=verbose)
+                    except ValueError as e:
+                        raise click.UsageError(str(e))
                 if traces.token:
-                    click.echo(f"Next page token: {traces.token}", err=True)
+                    token = (
+                        traces.token.decode() if isinstance(traces.token, bytes) else traces.token
+                    )
+                    click.echo(f"Next page token: {token}", err=True)
                 return
             traces = client.search_traces(
                 locations=[experiment_id],

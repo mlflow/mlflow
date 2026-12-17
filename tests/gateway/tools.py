@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import json
 import os
 import signal
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 from unittest import mock
@@ -14,10 +16,14 @@ import aiohttp
 import requests
 import uvicorn
 import yaml
+import yarl
+from fastapi import HTTPException
 from sentence_transformers import SentenceTransformer
 
 import mlflow
+from mlflow.exceptions import MlflowException
 from mlflow.gateway import app
+from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.utils import kill_child_processes
 
 from tests.helper_functions import _get_mlflow_home, _start_scoring_proc, get_safe_port
@@ -160,6 +166,58 @@ class MockHttpClient(mock.Mock):
 
 def mock_http_client(mock_response: MockAsyncResponse | MockAsyncStreamingResponse):
     return MockHttpClient(mock_response=mock_response)
+
+
+# Characters and percent-encodings that building a request URL decodes, drops or splits on.
+_PROXY_PATH_ATOMS = (
+    ".",
+    "/",
+    "a",
+    "%2e",
+    "%2f",
+    "\\",
+    "%2",
+    "E",
+    "\t",
+    "%09",
+    "\n",
+    "#",
+    "?",
+)
+
+
+def proxy_path_candidates() -> Iterator[str]:
+    # Four atoms spell past bypasses such as ".%2\tE" and "..#a".
+    for n in range(1, 5):
+        for atoms in itertools.product(_PROXY_PATH_ATOMS, repeat=n):
+            yield "".join(atoms)
+
+
+async def requested_proxy_paths(
+    send: Callable[[str], Awaitable[Any]],
+) -> list[tuple[str, str]]:
+    """
+    Sends every candidate proxy path through ``send`` with aiohttp mocked, and returns
+    ``(path, requested URL path)`` for each path that reached aiohttp. Paths ``send`` rejects
+    before a request is made are left out.
+    """
+    client = mock_http_client(MockAsyncResponse({"id": "proxied"}))
+    requested = []
+    with mock.patch("aiohttp.ClientSession", return_value=client):
+        for path in proxy_path_candidates():
+            client.post.reset_mock()
+            try:
+                await send(path)
+            except (AIGatewayException, HTTPException, MlflowException):
+                pass
+            # Check every request that was made, even if ``send`` raised afterwards.
+            if client.post.called:
+                requested.append((path, yarl.URL(client.post.call_args.args[0]).path))
+    return requested
+
+
+def is_under(url_path: str, root_path: str) -> bool:
+    return (url_path + "/").startswith(root_path.rstrip("/") + "/")
 
 
 class UvicornGateway:

@@ -248,8 +248,8 @@ def _evaluate_custom_artifacts(custom_artifact_tuple, eval_df, builtin_metrics):
         A dictionary of artifacts.
     """
     exception_header = (
-        f"Custom artifact function '{custom_artifact_tuple.name}' "
-        " at index {custom_artifact_tuple.index}"
+        f"Custom artifact function '{custom_artifact_tuple.name}'"
+        f" at index {custom_artifact_tuple.index}"
         " in the `custom_artifacts` parameter"
     )
     artifacts = custom_artifact_tuple.function(

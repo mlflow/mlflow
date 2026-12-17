@@ -227,6 +227,13 @@
             "output_per_million_tokens": 4.375,
             "cache_read_per_million_tokens": 0.13125
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -236,7 +243,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "amazon.nova-2-multimodal-embeddings-v1:0": {
       "mode": "embedding",
@@ -1512,6 +1519,13 @@
             "input_per_million_tokens": 0.63,
             "output_per_million_tokens": 5.2675
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -1521,7 +1535,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-northeast-1/1-month-commitment/anthropic.claude-instant-v1": {
       "mode": "chat",
@@ -1635,6 +1649,13 @@
             "output_per_million_tokens": 5.79425,
             "cache_read_per_million_tokens": 0.17325
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -1644,7 +1665,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-northeast-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -1914,6 +1935,13 @@
             "input_per_million_tokens": 0.63,
             "output_per_million_tokens": 5.2675
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -1923,7 +1951,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-northeast-1/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -3128,6 +3156,13 @@
             "input_per_million_tokens": 0.63,
             "output_per_million_tokens": 5.18
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -3137,7 +3172,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-south-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -3350,6 +3385,13 @@
             "input_per_million_tokens": 0.6125,
             "output_per_million_tokens": 5.1625
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -3359,7 +3401,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-south-1/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -4659,6 +4701,13 @@
             "input_per_million_tokens": 0.7175,
             "output_per_million_tokens": 5.9325
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -4668,7 +4717,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -4793,6 +4842,13 @@
             "input_per_million_tokens": 0.56,
             "output_per_million_tokens": 4.6025
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -4802,7 +4858,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-2/minimax.minimax-m2.1": {
       "mode": "chat",
@@ -5328,6 +5384,13 @@
             "input_per_million_tokens": 0.56,
             "output_per_million_tokens": 4.62
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -5337,7 +5400,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-3/minimax.minimax-m2.1": {
       "mode": "chat",
@@ -5887,6 +5950,13 @@
             "input_per_million_tokens": 0.5775,
             "output_per_million_tokens": 4.7425
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -5896,7 +5966,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-5/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -5938,6 +6008,13 @@
             "input_per_million_tokens": 0.7175,
             "output_per_million_tokens": 5.9325
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -5947,7 +6024,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-6/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -5968,6 +6045,13 @@
             "input_per_million_tokens": 0.56,
             "output_per_million_tokens": 4.6025
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -5977,7 +6061,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-7/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -6019,6 +6103,13 @@
             "input_per_million_tokens": 0.7175,
             "output_per_million_tokens": 5.9325
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -6028,7 +6119,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "apac.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -6052,6 +6143,13 @@
             "output_per_million_tokens": 5.79425,
             "cache_read_per_million_tokens": 0.17325
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -6061,7 +6159,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "apac.amazon.nova-2-pro-preview-20251202-v1:0": {
       "mode": "chat",
@@ -6972,6 +7070,13 @@
             "output_per_million_tokens": 5.1975,
             "cache_read_per_million_tokens": 0.154
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -6981,7 +7086,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ca-central-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -7023,6 +7128,13 @@
             "input_per_million_tokens": 0.56,
             "output_per_million_tokens": 4.6725
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -7032,7 +7144,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ca-central-1/meta.llama3-70b-instruct-v1:0": {
       "mode": "chat",
@@ -7155,6 +7267,13 @@
             "output_per_million_tokens": 5.40925,
             "cache_read_per_million_tokens": 0.163625
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -7164,7 +7283,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ca-west-1/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -7185,6 +7304,13 @@
             "input_per_million_tokens": 0.595,
             "output_per_million_tokens": 4.9175
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -7194,7 +7320,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "ca.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -8195,6 +8321,13 @@
             "output_per_million_tokens": 6.29475,
             "cache_read_per_million_tokens": 0.187688
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -8204,7 +8337,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-central-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -8386,6 +8519,13 @@
             "input_per_million_tokens": 0.6825,
             "output_per_million_tokens": 5.7225
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -8395,7 +8535,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-central-1/minimax.minimax-m2.1": {
       "mode": "chat",
@@ -8839,6 +8979,13 @@
             "output_per_million_tokens": 5.236,
             "cache_read_per_million_tokens": 0.158813
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -8848,7 +8995,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-north-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -8980,6 +9127,13 @@
             "output_per_million_tokens": 5.236,
             "cache_read_per_million_tokens": 0.158813
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -8989,7 +9143,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-north-1/eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -9085,6 +9239,13 @@
             "input_per_million_tokens": 0.5775,
             "output_per_million_tokens": 4.76
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -9094,7 +9255,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-north-1/minimax.minimax-m2.1": {
       "mode": "chat",
@@ -9426,6 +9587,13 @@
             "output_per_million_tokens": 7.71925,
             "cache_read_per_million_tokens": 0.231
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -9435,7 +9603,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-south-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -9563,6 +9731,13 @@
             "output_per_million_tokens": 7.71925,
             "cache_read_per_million_tokens": 0.231
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -9572,7 +9747,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-south-1/eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -9668,6 +9843,13 @@
             "input_per_million_tokens": 0.84175,
             "output_per_million_tokens": 7.175
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -9677,7 +9859,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-south-1/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -10588,6 +10770,13 @@
             "output_per_million_tokens": 5.60875,
             "cache_read_per_million_tokens": 0.158813
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -10597,7 +10786,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-south-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -10696,6 +10885,13 @@
             "output_per_million_tokens": 5.60875,
             "cache_read_per_million_tokens": 0.158813
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -10705,7 +10901,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-south-2/eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -10801,6 +10997,13 @@
             "input_per_million_tokens": 0.5775,
             "output_per_million_tokens": 4.8125
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -10810,7 +11013,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-1/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -10834,6 +11037,13 @@
             "output_per_million_tokens": 5.52475,
             "cache_read_per_million_tokens": 0.163625
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -10843,7 +11053,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -10971,6 +11181,13 @@
             "output_per_million_tokens": 5.52475,
             "cache_read_per_million_tokens": 0.163625
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -10980,7 +11197,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-1/eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -11076,6 +11293,13 @@
             "input_per_million_tokens": 0.595,
             "output_per_million_tokens": 5.0225
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -11085,7 +11309,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-1/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -12229,6 +12453,13 @@
             "input_per_million_tokens": 0.735,
             "output_per_million_tokens": 6.16
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -12238,7 +12469,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-2/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -13331,6 +13562,13 @@
             "output_per_million_tokens": 7.10325,
             "cache_read_per_million_tokens": 0.21175
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -13340,7 +13578,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-3/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -13439,6 +13677,13 @@
             "output_per_million_tokens": 7.10325,
             "cache_read_per_million_tokens": 0.21175
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -13448,7 +13693,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-3/eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -13544,6 +13789,13 @@
             "input_per_million_tokens": 0.77,
             "output_per_million_tokens": 6.4575
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -13553,7 +13805,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-3/mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -13636,6 +13888,13 @@
             "output_per_million_tokens": 6.29475,
             "cache_read_per_million_tokens": 0.187688
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -13645,7 +13904,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "eu.amazon.nova-2-pro-preview-20251202-v1:0": {
       "mode": "chat",
@@ -14719,6 +14978,13 @@
             "output_per_million_tokens": 4.375,
             "cache_read_per_million_tokens": 0.13125
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -14728,7 +14994,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "global.anthropic.claude-fable-5": {
       "mode": "chat",
@@ -15774,6 +16040,36 @@
       },
       "last_updated_at": "2026-11-17"
     },
+    "global.openai.gpt-6.3-astra": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 920000,
+        "max_output": 130000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.0,
+        "output_per_million_tokens": 40.0,
+        "cache_read_per_million_tokens": 0.4,
+        "cache_write_per_million_tokens": 10.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.8,
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 60.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
+    },
     "global.openai.gpt-daybreak-blue-5.6-sol": {
       "mode": "chat",
       "context_window": {
@@ -15974,7 +16270,7 @@
     "global.zai.glm-5.3": {
       "mode": "chat",
       "context_window": {
-        "max_input": 1000000,
+        "max_input": 872000,
         "max_output": 128000
       },
       "pricing": {
@@ -16010,7 +16306,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2026-12-17"
     },
     "global.zai.glm-5.4": {
       "mode": "chat",
@@ -16303,6 +16599,13 @@
             "input_per_million_tokens": 0.665,
             "output_per_million_tokens": 5.4775
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -16312,7 +16615,45 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
+    },
+    "in.anthropic.claude-haiku-5-5": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.11,
+        "output_per_million_tokens": 0.55,
+        "cache_read_per_million_tokens": 0.011,
+        "cache_write_per_million_tokens": 0.1375,
+        "cache_write_1hr_per_million_tokens": 0.22,
+        "long_context": [
+          {
+            "threshold_tokens": 100000,
+            "cache_write_per_million_tokens": 0.6875,
+            "cache_read_per_million_tokens": 0.055,
+            "input_per_million_tokens": 0.55,
+            "output_per_million_tokens": 2.75
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-16"
     },
     "in.anthropic.claude-opus-5": {
       "mode": "chat",
@@ -16536,6 +16877,13 @@
             "output_per_million_tokens": 5.79425,
             "cache_read_per_million_tokens": 0.17325
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -16545,7 +16893,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-03"
+      "last_updated_at": "2026-12-17"
     },
     "jp.anthropic.claude-haiku-4-5-20251001-v1:0": {
       "mode": "chat",
@@ -20033,7 +20381,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-05-09",
+      "last_updated_at": "2026-12-12"
     },
     "stability.sd3-large-v1:0": {
       "mode": "image_generation",
@@ -20075,7 +20424,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-05-09",
+      "last_updated_at": "2026-12-12"
     },
     "stability.stable-image-ultra-v1:0": {
       "mode": "image_generation",
@@ -20103,7 +20453,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-05-09",
+      "last_updated_at": "2026-12-12"
     },
     "twelvelabs.marengo-embed-2-7-v1:0": {
       "mode": "embedding",
@@ -20311,6 +20662,13 @@
             "output_per_million_tokens": 4.8125,
             "cache_read_per_million_tokens": 0.144375
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -20320,7 +20678,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "us-east-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -20806,6 +21164,13 @@
             "output_per_million_tokens": 4.8125,
             "cache_read_per_million_tokens": 0.144375
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -20815,7 +21180,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "us-east-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -21470,7 +21835,13 @@
         "output_per_million_tokens": 18.0,
         "cache_read_per_million_tokens": 0.36,
         "cache_write_per_million_tokens": 4.5,
-        "cache_write_1hr_per_million_tokens": 7.2
+        "cache_write_1hr_per_million_tokens": 7.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.8,
+            "output_per_million_tokens": 9.0
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -21480,7 +21851,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-04-27",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-13"
     },
     "us-gov-east-1/anthropic.claude-sonnet-5": {
       "mode": "chat",
@@ -22312,7 +22683,13 @@
         "output_per_million_tokens": 18.0,
         "cache_read_per_million_tokens": 0.36,
         "cache_write_per_million_tokens": 4.5,
-        "cache_write_1hr_per_million_tokens": 7.2
+        "cache_write_1hr_per_million_tokens": 7.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.8,
+            "output_per_million_tokens": 9.0
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -22322,7 +22699,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-04-27",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-13"
     },
     "us-gov-west-1/anthropic.claude-sonnet-5": {
       "mode": "chat",
@@ -22874,6 +23251,12 @@
         "cache_read_per_million_tokens": 0.36,
         "cache_write_per_million_tokens": 4.5,
         "cache_write_1hr_per_million_tokens": 7.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.8,
+            "output_per_million_tokens": 9.0
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -22892,7 +23275,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-04-27",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-13"
     },
     "us-gov.anthropic.claude-sonnet-5": {
       "mode": "chat",
@@ -23305,6 +23688,13 @@
             "output_per_million_tokens": 5.86425,
             "cache_read_per_million_tokens": 0.187688
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -23314,7 +23704,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "us-west-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -23385,6 +23775,13 @@
             "input_per_million_tokens": 0.6825,
             "output_per_million_tokens": 5.6175
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -23394,7 +23791,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "us-west-1/meta.llama3-70b-instruct-v1:0": {
       "mode": "chat",
@@ -23458,6 +23855,13 @@
             "output_per_million_tokens": 5.86425,
             "cache_read_per_million_tokens": 0.187688
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -23467,7 +23871,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "us-west-1/us.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -23631,6 +24035,13 @@
             "output_per_million_tokens": 4.8125,
             "cache_read_per_million_tokens": 0.144375
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -23640,7 +24051,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-06"
+      "last_updated_at": "2026-12-17"
     },
     "us-west-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -24107,6 +24518,13 @@
             "output_per_million_tokens": 4.8125,
             "cache_read_per_million_tokens": 0.144375
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -24116,7 +24534,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-03"
+      "last_updated_at": "2026-12-17"
     },
     "us.amazon.nova-2-pro-preview-20251202-v1:0": {
       "mode": "chat",
@@ -25888,6 +26306,36 @@
       },
       "last_updated_at": "2026-11-17"
     },
+    "us.openai.gpt-6.3-astra": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 920000,
+        "max_output": 130000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.8,
+        "output_per_million_tokens": 44.0,
+        "cache_read_per_million_tokens": 0.44,
+        "cache_write_per_million_tokens": 11.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 22.0,
+            "cache_read_per_million_tokens": 0.88,
+            "input_per_million_tokens": 17.6,
+            "output_per_million_tokens": 66.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
+    },
     "us.openai.gpt-daybreak-blue-5.6-sol": {
       "mode": "chat",
       "context_window": {
@@ -26179,7 +26627,7 @@
     "us.zai.glm-5.3": {
       "mode": "chat",
       "context_window": {
-        "max_input": 1000000,
+        "max_input": 872000,
         "max_output": 128000
       },
       "pricing": {
@@ -26215,7 +26663,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2026-12-17"
     },
     "us.zai.glm-5.4": {
       "mode": "chat",

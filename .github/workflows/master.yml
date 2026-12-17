@@ -14,11 +14,14 @@ on:
       - ".github/workflows/resolve.yml"
       - ".github/workflows/repair.yml"
       - ".github/workflows/nightly.yml"
+      - ".github/workflows/merge.yml"
       - "mlflow/server/js/**"
       - ".github/workflows/js.yml"
       - "libs/typescript/**"
       - ".github/workflows/typescript.yml"
       - ".claude/**"
+      - "bin/**"
+      - ".pre-commit-config.yaml"
   push:
     branches:
       - master
@@ -181,7 +184,14 @@ jobs:
             ./tests/db/compose.sh pull -q "$DB"
           fi
           docker images --digests
-          ./tests/db/compose.sh build "mlflow-$DB" "migration-$DB"
+          for attempt in 1 2 3; do
+            ./tests/db/compose.sh build "mlflow-$DB" "migration-$DB" && break
+            if [[ "$attempt" == 3 ]]; then
+              exit 1
+            fi
+            echo "Build attempt $attempt failed. Retrying in 5 seconds..."
+            sleep 5
+          done
       - name: Run tests
         run: |
           # Set `--no-TTY` to show container logs on GitHub Actions:
