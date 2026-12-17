@@ -222,10 +222,7 @@ describe('RunDetailsSidebar layout', () => {
     await renderSidebar({ runUuid: 'run-123', artifacts });
 
     const fileLink = screen.getByRole('link', { name: 'result.json' });
-    expect(fileLink).toHaveAttribute(
-      'href',
-      expect.stringContaining('/runs/run-123/artifacts?selectedArtifact=run-123%3Aresult.json'),
-    );
+    expect(fileLink).toHaveAttribute('href', expect.stringContaining('/runs/run-123/artifacts/result.json'));
     expect(fileLink).toHaveAttribute('target', '_blank');
     expect(screen.getByRole('link', { name: 'outputs' })).toHaveAttribute('target', '_blank');
     expect(screen.queryByRole('link', { name: 'extra-8.txt' })).not.toBeInTheDocument();

@@ -330,10 +330,7 @@ const ArtifactsSidebarSection = ({
         <Link
           key={artifact.path}
           componentId="mlflow.eval_run_details.overview.artifact_link"
-          to={{
-            pathname: artifactsTabRoute,
-            search: new URLSearchParams({ selectedArtifact: `${runUuid}:${artifact.path}` }).toString(),
-          }}
+          to={Routes.getRunPageRoute(experimentId, runUuid, artifact.path)}
           target="_blank"
           css={artifactLinkCss}
         >
