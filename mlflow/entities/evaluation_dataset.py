@@ -43,6 +43,8 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
     only metadata is loaded. Records are fetched when to_df() or merge_records() is called.
     """
 
+    _tracking_uri: str | None = None
+
     def __init__(
         self,
         dataset_id: str,
@@ -69,7 +71,6 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
         self.version = version
         self._experiment_ids = None
         self._records = None
-        self._tracking_uri: str | None = None
 
         source = EvaluationDatasetSource(dataset_id=self.dataset_id)
         Dataset.__init__(self, source=source, name=name, digest=digest)

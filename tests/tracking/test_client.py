@@ -4452,3 +4452,36 @@ def test_deserialized_dataset_handles_use_global_tracking_uri(tmp_path, db_uri, 
 
         dataset.merge_records([{"inputs": {"question": "bound"}}])
         assert {record.inputs["question"] for record in dataset.records} == {"original", "bound"}
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_pickled_dataset_handles_keep_tracking_uri_compatibility(db_uri, tmp_path, bound):
+    shutil.copy2(Path(db_uri.removeprefix("sqlite:///")), tmp_path / "default.db")
+    default_uri = f"sqlite:///{tmp_path / 'default.db'}"
+    origin = MlflowClient(tracking_uri=db_uri)
+    default = MlflowClient(tracking_uri=default_uri)
+    client = origin if bound else default
+    experiment_id = client.create_experiment("pickle")
+    dataset = client.create_dataset("pickle", experiment_id=experiment_id)
+    client._tracking_client.store.upsert_dataset_records(
+        dataset.dataset_id, [{"inputs": {"question": "original"}}]
+    )
+    dataset = EvaluationDataset.from_dict(dataset.to_dict())
+    dataset._records = None
+    dataset._experiment_ids = None
+    if bound:
+        dataset._tracking_uri = db_uri
+    else:
+        # Pickles written before URI binding have no instance attribute.
+        dataset.__dict__.pop("_tracking_uri", None)
+    restored = pickle.loads(pickle.dumps(dataset))
+    assert ("_tracking_uri" in restored.__dict__) is bound
+
+    with _use_tracking_uri(default_uri):
+        assert restored.experiment_ids == [experiment_id]
+        assert [record.inputs for record in restored.records] == [{"question": "original"}]
+        restored.merge_records([{"inputs": {"question": "added"}}])
+        assert len(restored.to_df()) == 2
+        assert len(client.get_dataset(dataset.dataset_id).records) == 2
+        other = default if bound else origin
+        assert other.search_datasets() == []
