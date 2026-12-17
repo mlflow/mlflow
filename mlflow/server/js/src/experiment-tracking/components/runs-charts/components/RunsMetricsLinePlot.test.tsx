@@ -135,6 +135,41 @@ describe('RunsMetricsLinePlot', () => {
     );
   });
 
+  test.each([0, 1])(
+    'it should keep both bounds of the group band on a log X axis when steps start at %s',
+    (firstStep) => {
+      const entry = (value: number, step: number) => ({ value, step, key: 'testMetric', timestamp: 1000 + step });
+      const steps = [0, 1, 2, 3].filter((step) => step >= firstStep);
+      const min = steps.map((step) => entry(1.0 + step / 100, step));
+      const max = steps.map((step) => entry(1.05 + step / 100, step));
+      const groupRunData = {
+        displayName: 'Group 1',
+        uuid: 'group-1',
+        groupParentInfo: {
+          isRemainingRunsGroup: false,
+          groupingValues: [],
+          groupId: 'group-1',
+          runUuids: ['run-1', 'run-2'],
+          aggregatedMetricData: {},
+          aggregatedParamData: {},
+        },
+        metricsHistory: { testMetric: min },
+        aggregatedMetricsHistory: { testMetric: { min, max, average: min } },
+      } as RunsMetricsLinePlotProps['runsData'][number];
+
+      renderWithIntl(<RunsMetricsLinePlot {...defaultProps} xAxisScaleType="log" runsData={[groupRunData]} />);
+
+      const [bandTrace] = getLastRenderedPlotProps().data;
+      expect(bandTrace).toEqual(
+        expect.objectContaining({
+          fill: 'toself',
+          x: [3, 2, 1, 1, 2, 3],
+          y: [1.03, 1.02, 1.01, 1.06, 1.07, 1.08],
+        }),
+      );
+    },
+  );
+
   test('it should keep the relative-time origin of the group band when a leading bound is not finite', () => {
     const entry = (value: number, step: number) => ({ value, step, key: 'testMetric', timestamp: 1000 * (step + 1) });
     const min = [entry(1.0, 0), entry(1.01, 1), entry(1.02, 2)];

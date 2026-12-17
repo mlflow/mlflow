@@ -243,25 +243,16 @@ const getBandTraceForRun = ({
         .map((entry, index) => ({ entry, x: xValues[index] }))
         .filter(({ entry }) => hasCompleteBounds(entry));
     };
+    // If the log scale is used, remove all <=0 X values (and their Y values) from each half of the band,
+    // so both halves cover the same X values and the 'toself' polygon stays closed.
+    const isPlottableX = ({ x }: { x: unknown }) => xAxisScaleType !== 'log' || !isNumber(x) || x > 0;
     // Reverse one of the arrays so that the band is drawn correctly
-    const minPointsReversed = toCompletePoints(minHistory).reverse();
-    const maxPoints = toCompletePoints(maxHistory);
+    const minPointsReversed = toCompletePoints(minHistory).filter(isPlottableX).reverse();
+    const maxPoints = toCompletePoints(maxHistory).filter(isPlottableX);
     xMins = minPointsReversed.map(({ x }) => x);
     xMaxes = maxPoints.map(({ x }) => x);
     yMins = minPointsReversed.map(({ entry }) => normalizeChartValue(entry.value));
     yMaxes = maxPoints.map(({ entry }) => normalizeChartValue(entry.value));
-
-    if (xAxisScaleType === 'log') {
-      // If the log scale is used, we want to remove all <=0 values from X axis (and their corresponding Y values).
-      const firstNonZeroXIndex = xMaxes.findIndex((x) => isNumber(x) && x > 0);
-      const lastNonZeroXIndex = xMins.length - xMins.findIndex((x) => isNumber(x) && x > 0);
-      if (firstNonZeroXIndex !== -1 && lastNonZeroXIndex !== -1) {
-        xMaxes = xMaxes.slice(firstNonZeroXIndex);
-        yMaxes = yMaxes.slice(firstNonZeroXIndex);
-        xMins = xMins.slice(0, lastNonZeroXIndex - 1);
-        yMins = yMins.slice(0, lastNonZeroXIndex - 1);
-      }
-    }
   }
 
   // Reversed mins followed by maxes trace a closed polygon around the band. Filling it with
