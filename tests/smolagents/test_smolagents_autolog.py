@@ -24,6 +24,9 @@ def _assert_agent_trace(status):
     traces = get_traces()
     assert len(traces) == 1
     assert traces[0].info.status == status
+    # TODO: Trace _step_stream and generate. Agent runs bypass the step and __call__
+    # patches, so the trace currently lacks child spans and token usage.
+    assert len(traces[0].data.spans) == 1
     root = traces[0].data.spans[0]
     assert root.name == "CodeAgent.run"
     assert root.span_type == SpanType.AGENT
@@ -53,10 +56,11 @@ def test_run_autolog():
     with patch(
         "smolagents.InferenceClientModel.generate",
         return_value=_DUMMY_OUTPUT,
-    ):
+    ) as mock_generate:
         mlflow.smolagents.autolog()
         agent.run(_DUMMY_INPUT)
 
+    mock_generate.assert_called()
     _assert_agent_trace(status="OK")
 
     clear_autolog_state()
@@ -73,15 +77,17 @@ def test_run_failure():
     with patch(
         "smolagents.InferenceClientModel.generate",
         side_effect=Exception("error"),
-    ):
+    ) as mock_generate:
         with pytest.raises(Exception, match="error"):
             agent.run(_DUMMY_INPUT)
+
+    mock_generate.assert_called()
     _assert_agent_trace(status="ERROR")
 
     clear_autolog_state()
 
 
-def test_tool_autolog():
+def test_run_autolog_with_configured_tool():
     _DUMMY_OUTPUT = ChatMessage(
         role="user",
         content='[{"type": "text", "text": "Explain quantum mechanics in simple terms."}]',
@@ -104,10 +110,11 @@ def test_tool_autolog():
     with patch(
         "smolagents.InferenceClientModel.generate",
         return_value=_DUMMY_OUTPUT,
-    ):
+    ) as mock_generate:
         mlflow.smolagents.autolog()
         agent.run(_DUMMY_INPUT)
 
+    mock_generate.assert_called()
     _assert_agent_trace(status="OK")
 
     clear_autolog_state()
@@ -138,10 +145,11 @@ def test_model_credentials_not_logged():
     with patch(
         "smolagents.InferenceClientModel.generate",
         return_value=_DUMMY_OUTPUT,
-    ):
+    ) as mock_generate:
         mlflow.smolagents.autolog()
         model()
 
+    mock_generate.assert_called_once()
     traces = get_traces()
     assert len(traces) >= 1
 
