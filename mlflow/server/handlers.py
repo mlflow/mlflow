@@ -1936,8 +1936,10 @@ def _delete_workspace_handler(workspace_name: str):
     if supports_trace_stores:
         tracking_store.before_workspace_deleted(workspace_name, mode)
     reclaims_artifacts = mode == WorkspaceDeletionMode.CASCADE and _is_serving_proxied_artifacts()
-    deleted_experiment_ids = (
-        _list_workspace_experiment_ids(tracking_store, workspace_name) if reclaims_artifacts else []
+    deleted_experiments = (
+        _list_workspace_experiment_artifact_locations(tracking_store, workspace_name)
+        if reclaims_artifacts
+        else []
     )
     try:
         store.delete_workspace(workspace_name, mode=mode)
@@ -1951,12 +1953,14 @@ def _delete_workspace_handler(workspace_name: str):
                 "Trace store hook failed after cascading workspace deletion %s.", workspace_name
             )
     if reclaims_artifacts:
-        _delete_workspace_proxied_artifacts(workspace_name, deleted_experiment_ids)
+        _delete_workspace_proxied_artifacts(workspace_name, deleted_experiments)
     return Response(status=204)
 
 
-def _list_workspace_experiment_ids(tracking_store, workspace_name: str) -> list[str]:
-    experiment_ids = []
+def _list_workspace_experiment_artifact_locations(
+    tracking_store, workspace_name: str
+) -> list[tuple[str, str]]:
+    experiments = []
     page_token = None
     with workspace_context.ServerWorkspaceContext(workspace_name):
         while True:
@@ -1965,13 +1969,37 @@ def _list_workspace_experiment_ids(tracking_store, workspace_name: str) -> list[
                 max_results=SEARCH_MAX_RESULTS_DEFAULT,
                 page_token=page_token,
             )
-            experiment_ids.extend(experiment.experiment_id for experiment in page)
+            experiments.extend(
+                (experiment.experiment_id, experiment.artifact_location) for experiment in page
+            )
             page_token = page.token
             if not page_token:
-                return experiment_ids
+                return experiments
 
 
-def _delete_workspace_proxied_artifacts(workspace_name: str, experiment_ids: list[str]) -> None:
+def _get_owned_proxied_experiment_artifact_path(
+    experiment_id: str, artifact_location: str | None
+) -> str | None:
+    """
+    Resolve an experiment's artifact location to the proxied storage path it owns, or ``None``.
+
+    The location is read instead of rebuilt from the workspace name because experiments moved
+    between workspaces with ``--artifact-policy preserve`` keep their source workspace's prefix.
+    Only trees named after the experiment's own ID are returned, so a location shared with other
+    data (e.g. a custom location set before workspaces were enabled) is never removed wholesale.
+    """
+    if not artifact_location or not _is_servable_proxied_run_artifact_root(artifact_location):
+        return None
+    path = _get_proxied_run_artifact_destination_path(artifact_location).rstrip("/")
+    segments = path.split("/")
+    if segments[-1] != experiment_id or any(s in ("", ".", "..") for s in segments):
+        return None
+    return path
+
+
+def _delete_workspace_proxied_artifacts(
+    workspace_name: str, experiments: list[tuple[str, str]]
+) -> None:
     """
     Best-effort removal of the proxied artifacts owned by a workspace deleted in CASCADE mode.
 
@@ -1980,9 +2008,22 @@ def _delete_workspace_proxied_artifacts(workspace_name: str, experiment_ids: lis
     the deleted experiments and the skill upload tree are removed: experiments moved to the
     default workspace by an earlier SET_DEFAULT deletion keep their artifacts under this prefix.
     """
-    base = posixpath.join("workspaces", workspace_name)
-    paths = [posixpath.join(base, SKILL_UPLOAD_ROOT)]
-    paths.extend(posixpath.join(base, experiment_id) for experiment_id in experiment_ids)
+    paths = [posixpath.join("workspaces", workspace_name, SKILL_UPLOAD_ROOT)]
+    for experiment_id, artifact_location in experiments:
+        try:
+            path = _get_owned_proxied_experiment_artifact_path(experiment_id, artifact_location)
+        except Exception as e:
+            _logger.warning(
+                "Failed to resolve the artifact location '%s' of experiment %s after deleting "
+                "workspace '%s'; remove its artifacts manually: %s",
+                artifact_location,
+                experiment_id,
+                workspace_name,
+                e,
+            )
+            continue
+        if path is not None:
+            paths.append(path)
     repo = _get_artifact_repo_mlflow_artifacts()
     for path in paths:
         try:

@@ -566,10 +566,14 @@ def _write_artifact(root, path):
     file.write_text("content")
 
 
+def _experiment(experiment_id, artifact_location):
+    return mock.Mock(experiment_id=experiment_id, artifact_location=artifact_location)
+
+
 @pytest.mark.parametrize(
     ("mode", "removed"),
     [
-        (WorkspaceDeletionMode.CASCADE, {"skills", "1", "3"}),
+        (WorkspaceDeletionMode.CASCADE, {"skills", "1", "moved-in"}),
         (WorkspaceDeletionMode.SET_DEFAULT, set()),
         (WorkspaceDeletionMode.RESTRICT, set()),
     ],
@@ -584,14 +588,27 @@ def test_cascade_delete_removes_proxied_workspace_artifacts(
         workspaces_seen.append(workspace_context.get_request_workspace())
         assert view_type == ViewType.ALL
         if page_token is None:
-            return PagedList([mock.Mock(experiment_id="1")], "next")
-        return PagedList([mock.Mock(experiment_id="3")], None)
+            return PagedList(
+                [_experiment("1", "mlflow-artifacts:/workspaces/team-e/1")],
+                "next",
+            )
+        return PagedList(
+            [
+                # Moved in from team-k with `--artifact-policy preserve`.
+                _experiment("3", "mlflow-artifacts:/workspaces/team-k/3"),
+                _experiment("4", "s3://bucket/4"),
+                # A location that isn't named after the experiment isn't owned by it.
+                _experiment("5", "mlflow-artifacts:/shared"),
+            ],
+            None,
+        )
 
     mock_tracking_store.search_experiments.side_effect = search_experiments
     paths = {
         "skills": "workspaces/team-e/skills/@acme/tool/0123/SKILL.md",
         "1": "workspaces/team-e/1/run/artifacts/model.pkl",
-        "3": "workspaces/team-e/3/run/artifacts/model.pkl",
+        "moved-in": "workspaces/team-k/3/run/artifacts/model.pkl",
+        "shared": "shared/run/artifacts/model.pkl",
         "moved": "workspaces/team-e/2/run/artifacts/model.pkl",
         "other": "workspaces/team-f/skills/@acme/tool/0123/SKILL.md",
         "other-experiment": "workspaces/team-f/1/run/artifacts/model.pkl",
@@ -652,7 +669,7 @@ def test_cascade_delete_artifact_cleanup_failure_is_logged(
 ):
     mock_tracking_store.supports_trace_stores.return_value = False
     mock_tracking_store.search_experiments.return_value = PagedList(
-        [mock.Mock(experiment_id="1")], None
+        [_experiment("1", "mlflow-artifacts:/workspaces/team-e/1")], None
     )
     repo = mock.Mock()
     repo.delete_artifacts.side_effect = OSError("storage unavailable")
