@@ -414,6 +414,7 @@ from mlflow.store.tracking.scorer_list_scope import (
     ScorerListScope,
     reject_unsupported_scorer_scope,
 )
+from mlflow.store.tracking.skill_registry.artifact_paths import SKILL_UPLOAD_ROOT
 from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
 from mlflow.telemetry import get_telemetry_client
 from mlflow.telemetry.installation_id import get_or_create_installation_id
@@ -1934,6 +1935,10 @@ def _delete_workspace_handler(workspace_name: str):
     supports_trace_stores = tracking_store.supports_trace_stores()
     if supports_trace_stores:
         tracking_store.before_workspace_deleted(workspace_name, mode)
+    reclaims_artifacts = mode == WorkspaceDeletionMode.CASCADE and _is_serving_proxied_artifacts()
+    deleted_experiment_ids = (
+        _list_workspace_experiment_ids(tracking_store, workspace_name) if reclaims_artifacts else []
+    )
     try:
         store.delete_workspace(workspace_name, mode=mode)
     except NotImplementedError:
@@ -1945,7 +1950,51 @@ def _delete_workspace_handler(workspace_name: str):
             _logger.exception(
                 "Trace store hook failed after cascading workspace deletion %s.", workspace_name
             )
+    if reclaims_artifacts:
+        _delete_workspace_proxied_artifacts(workspace_name, deleted_experiment_ids)
     return Response(status=204)
+
+
+def _list_workspace_experiment_ids(tracking_store, workspace_name: str) -> list[str]:
+    experiment_ids = []
+    page_token = None
+    with workspace_context.ServerWorkspaceContext(workspace_name):
+        while True:
+            page = tracking_store.search_experiments(
+                view_type=ViewType.ALL,
+                max_results=SEARCH_MAX_RESULTS_DEFAULT,
+                page_token=page_token,
+            )
+            experiment_ids.extend(experiment.experiment_id for experiment in page)
+            page_token = page.token
+            if not page_token:
+                return experiment_ids
+
+
+def _delete_workspace_proxied_artifacts(workspace_name: str, experiment_ids: list[str]) -> None:
+    """
+    Best-effort removal of the proxied artifacts owned by a workspace deleted in CASCADE mode.
+
+    The artifact proxy scopes a workspace's content by its name, so a workspace later created
+    with the same name would otherwise serve this content to its own members. Only the trees of
+    the deleted experiments and the skill upload tree are removed: experiments moved to the
+    default workspace by an earlier SET_DEFAULT deletion keep their artifacts under this prefix.
+    """
+    base = posixpath.join("workspaces", workspace_name)
+    paths = [posixpath.join(base, SKILL_UPLOAD_ROOT)]
+    paths.extend(posixpath.join(base, experiment_id) for experiment_id in experiment_ids)
+    repo = _get_artifact_repo_mlflow_artifacts()
+    for path in paths:
+        try:
+            repo.delete_artifacts(path)
+        except Exception as e:
+            _logger.warning(
+                "Failed to delete artifacts at '%s' after deleting workspace '%s'; remove them "
+                "manually: %s",
+                path,
+                workspace_name,
+                e,
+            )
 
 
 @catch_mlflow_exception

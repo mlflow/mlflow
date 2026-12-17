@@ -6,12 +6,16 @@ from unittest import mock
 import pytest
 from flask import Flask
 
+from mlflow.entities import ViewType
 from mlflow.entities.workspace import Workspace, WorkspaceDeletionMode
 from mlflow.exceptions import MlflowException
 from mlflow.server import handlers
 from mlflow.server.handlers import get_endpoints
+from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
+from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracing.registry import TraceStoreRegistry
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+from mlflow.utils import workspace_context
 
 from tests.store.tracking.sqlalchemy_store.test_trace_store_associations import MemoryTraceStore
 
@@ -554,6 +558,117 @@ def test_backend_workspace_cleanup_failure_is_logged_after_provider_success(
         assert "cleanup failed" in caplog.text
     finally:
         store._dispose_engine()
+
+
+def _write_artifact(root, path):
+    file = root / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("content")
+
+
+@pytest.mark.parametrize(
+    ("mode", "removed"),
+    [
+        (WorkspaceDeletionMode.CASCADE, {"skills", "1", "3"}),
+        (WorkspaceDeletionMode.SET_DEFAULT, set()),
+        (WorkspaceDeletionMode.RESTRICT, set()),
+    ],
+)
+def test_cascade_delete_removes_proxied_workspace_artifacts(
+    app, mock_workspace_store, mock_tracking_store, tmp_path, mode, removed
+):
+    mock_tracking_store.supports_trace_stores.return_value = False
+    workspaces_seen = []
+
+    def search_experiments(view_type, max_results, page_token):
+        workspaces_seen.append(workspace_context.get_request_workspace())
+        assert view_type == ViewType.ALL
+        if page_token is None:
+            return PagedList([mock.Mock(experiment_id="1")], "next")
+        return PagedList([mock.Mock(experiment_id="3")], None)
+
+    mock_tracking_store.search_experiments.side_effect = search_experiments
+    paths = {
+        "skills": "workspaces/team-e/skills/@acme/tool/0123/SKILL.md",
+        "1": "workspaces/team-e/1/run/artifacts/model.pkl",
+        "3": "workspaces/team-e/3/run/artifacts/model.pkl",
+        "moved": "workspaces/team-e/2/run/artifacts/model.pkl",
+        "other": "workspaces/team-f/skills/@acme/tool/0123/SKILL.md",
+        "other-experiment": "workspaces/team-f/1/run/artifacts/model.pkl",
+    }
+    for path in paths.values():
+        _write_artifact(tmp_path, path)
+
+    with (
+        mock.patch.object(handlers, "_is_serving_proxied_artifacts", return_value=True),
+        mock.patch.object(
+            handlers,
+            "_get_artifact_repo_mlflow_artifacts",
+            return_value=LocalArtifactRepository(tmp_path.as_uri()),
+        ),
+        app.test_client() as client,
+    ):
+        response = client.delete(f"/api/3.0/mlflow/workspaces/team-e?mode={mode.value}")
+
+    assert response.status_code == 204
+    mock_workspace_store.delete_workspace.assert_called_once_with("team-e", mode=mode)
+    assert {key for key, path in paths.items() if not (tmp_path / path).exists()} == removed
+    assert workspaces_seen == (["team-e", "team-e"] if removed else [])
+
+
+def test_cascade_delete_skips_artifacts_when_not_serving_artifacts(
+    app, mock_workspace_store, mock_tracking_store
+):
+    mock_tracking_store.supports_trace_stores.return_value = False
+    with (
+        mock.patch.object(handlers, "_is_serving_proxied_artifacts", return_value=False),
+        mock.patch.object(handlers, "_get_artifact_repo_mlflow_artifacts") as get_repo,
+        app.test_client() as client,
+    ):
+        response = client.delete("/api/3.0/mlflow/workspaces/team-e?mode=CASCADE")
+
+    assert response.status_code == 204
+    mock_tracking_store.search_experiments.assert_not_called()
+    get_repo.assert_not_called()
+
+
+def test_cascade_delete_failure_leaves_artifacts(app, mock_workspace_store, mock_tracking_store):
+    mock_tracking_store.supports_trace_stores.return_value = False
+    mock_tracking_store.search_experiments.return_value = PagedList([], None)
+    mock_workspace_store.delete_workspace.side_effect = MlflowException("integrity")
+    with (
+        mock.patch.object(handlers, "_is_serving_proxied_artifacts", return_value=True),
+        mock.patch.object(handlers, "_get_artifact_repo_mlflow_artifacts") as get_repo,
+        app.test_client() as client,
+    ):
+        response = client.delete("/api/3.0/mlflow/workspaces/team-e?mode=CASCADE")
+
+    assert response.status_code != 204
+    get_repo.assert_not_called()
+
+
+def test_cascade_delete_artifact_cleanup_failure_is_logged(
+    app, mock_workspace_store, mock_tracking_store, caplog
+):
+    mock_tracking_store.supports_trace_stores.return_value = False
+    mock_tracking_store.search_experiments.return_value = PagedList(
+        [mock.Mock(experiment_id="1")], None
+    )
+    repo = mock.Mock()
+    repo.delete_artifacts.side_effect = OSError("storage unavailable")
+    with (
+        mock.patch.object(handlers, "_is_serving_proxied_artifacts", return_value=True),
+        mock.patch.object(handlers, "_get_artifact_repo_mlflow_artifacts", return_value=repo),
+        app.test_client() as client,
+    ):
+        response = client.delete("/api/3.0/mlflow/workspaces/team-e?mode=CASCADE")
+
+    assert response.status_code == 204
+    assert repo.delete_artifacts.call_args_list == [
+        mock.call("workspaces/team-e/skills"),
+        mock.call("workspaces/team-e/1"),
+    ]
+    assert "storage unavailable" in caplog.text
 
 
 def test_delete_default_workspace_rejected_by_validation(app, mock_workspace_store):
