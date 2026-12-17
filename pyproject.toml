@@ -505,7 +505,6 @@ example-rules = [
 # `forbidden-root-import` grandfather list: files that still import the `mlflow`
 # root package at the top level. New entries are not allowed; remove a file's
 # entry when it imports the submodule it needs directly.
-"mlflow/agno/autolog_v1\\.py" = ["forbidden-root-import"]
 "mlflow/autogen/__init__\\.py" = ["forbidden-root-import"]
 "mlflow/bedrock/_autolog\\.py" = ["forbidden-root-import"]
 "mlflow/catboost/__init__\\.py" = ["forbidden-root-import"]
