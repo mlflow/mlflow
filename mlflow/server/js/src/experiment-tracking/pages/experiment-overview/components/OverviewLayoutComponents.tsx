@@ -72,7 +72,7 @@ export const TabContentContainer: React.FC<{ children?: React.ReactNode }> = ({ 
         display: 'flex',
         flexDirection: 'column',
         gap: 'var(--db-space-6)',
-        padding: 'var(--db-space-4) 0',
+        padding: 'var(--db-space-4) var(--db-space-4) var(--db-space-4) 0',
       }}
     >
       {children}
