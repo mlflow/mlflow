@@ -49,16 +49,13 @@ const findValue = <V,>(
 export const useEvalRunSidebarData = ({ experimentId, runUuid }: UseEvalRunSidebarDataArgs): EvalRunSidebarData => {
   const intl = useIntl();
   const { data: run, loading: runLoading, apolloError, apiError } = useGetRunQuery({ runUuid });
-  const runTagsForArtifacts = run?.data?.tags;
   const { data: artifacts } = useQuery({
-    queryKey: ['eval-run-sidebar-root-artifacts', runUuid, experimentId],
+    queryKey: ['eval-run-sidebar-root-artifacts', runUuid],
     queryFn: async (): Promise<ArtifactFileInfo[]> => {
-      const entityTags = (runTagsForArtifacts ?? []).map((tag) => ({ key: tag.key ?? '', value: tag.value ?? '' }));
-      const response: unknown = await listArtifactsApi(runUuid, undefined, undefined, experimentId, entityTags).payload;
+      const response: unknown = await listArtifactsApi(runUuid).payload;
       const files = response && typeof response === 'object' && 'files' in response ? response.files : undefined;
       return Array.isArray(files) ? files : [];
     },
-    enabled: Boolean(run),
     refetchOnWindowFocus: false,
   });
   const traceLimit = getEvalTabTotalTracesLimit();
