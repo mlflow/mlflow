@@ -103,7 +103,13 @@ def make_group():
 
 
 def breaker(**kwargs):
-    kwargs = {"failures": 3, "seconds": 60, "reset_after_seconds": None, **kwargs}
+    kwargs = {
+        "failures": 3,
+        "seconds": 60,
+        "reset_after_seconds": None,
+        "_random": lambda: 1.0,
+        **kwargs,
+    }
     return WorkspaceCircuitBreaker(**kwargs)
 
 
@@ -474,6 +480,40 @@ def test_circuit_breaker_comes_back_after_reset_time_and_doubles_the_wait():
     now[0] = 300 + 599
     assert circuit_breaker.tripped == [EAST]
     now[0] = 300 + 600
+    assert circuit_breaker.tripped == []
+
+
+def test_circuit_breaker_forgets_old_trips_after_staying_up():
+    now = [0.0]
+    circuit_breaker = breaker(failures=1, reset_after_seconds=300, _clock=lambda: now[0])
+    steps = [Step(EAST), Step(WEST)]
+    circuit_breaker.record(attempt(EAST, "failed", 503))
+    now[0] = 300
+    circuit_breaker.plan("test", steps)  # East is back
+    now[0] = 310
+    circuit_breaker.record(attempt(EAST, "failed", 503))  # trips again soon: 600 s
+    now[0] = 910
+    circuit_breaker.plan("test", steps)  # East is back
+    assert circuit_breaker.tripped == []
+
+    # East stays up for longer than it was away. The next trip starts at 300 s again.
+    now[0] = 910 + 600
+    circuit_breaker.record(attempt(EAST, "failed", 503))
+    now[0] += 299
+    assert circuit_breaker.tripped == [EAST]
+    now[0] += 1
+    assert circuit_breaker.tripped == []
+
+
+def test_circuit_breaker_waits_a_random_part_of_the_reset_time():
+    now = [0.0]
+    circuit_breaker = breaker(
+        failures=1, reset_after_seconds=300, _clock=lambda: now[0], _random=lambda: 0.0
+    )
+    circuit_breaker.record(attempt(EAST, "failed", 503))
+    now[0] = 149
+    assert circuit_breaker.tripped == [EAST]
+    now[0] = 150
     assert circuit_breaker.tripped == []
 
 

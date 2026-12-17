@@ -10,6 +10,7 @@ import concurrent.futures
 import logging
 import math
 import os
+import random
 import threading
 import time
 import weakref
@@ -247,6 +248,9 @@ class _BreakerState:
     failures: deque
     tripped_at: float | None = None
     trips: int = 0
+    # How long this trip lasts, and when the workspace came back from the last one.
+    wait: float = 0.0
+    restored_at: float | None = None
     last_success: float | None = None
 
 
@@ -259,9 +263,12 @@ class WorkspaceCircuitBreaker(FailoverStrategy):
     answered after the wait of :py:class:`TryNextAfter`. An answer in time starts the count
     again, so a workspace with a few slow or failed calls does not trip.
 
-    A tripped workspace comes back after ``reset_after_seconds`` (doubled after every new trip)
-    or on ``reset()``. With ``reset_after_seconds=None`` it does not come back by time. When
-    every workspace is tripped, the first one that answers a call comes back.
+    A tripped workspace comes back after ``reset_after_seconds`` or on ``reset()``. Each process
+    waits a random time between half of and the whole ``reset_after_seconds``, so that the
+    processes don't all come back at the same moment. The wait doubles when the workspace trips
+    again soon after it came back, up to one hour. With ``reset_after_seconds=None`` it does not
+    come back by time. When every workspace is tripped, the first one that answers a call comes
+    back.
     """
 
     def __init__(
@@ -271,6 +278,7 @@ class WorkspaceCircuitBreaker(FailoverStrategy):
         reset_after_seconds: float | None = 300,
         *,
         _clock: Callable[[], float] = time.monotonic,
+        _random: Callable[[], float] = random.random,
     ):
         if not isinstance(failures, int) or failures < 1:
             raise MlflowException.invalid_parameter_value("`failures` must be 1 or more.")
@@ -286,6 +294,7 @@ class WorkspaceCircuitBreaker(FailoverStrategy):
         self.seconds = seconds
         self.reset_after_seconds = reset_after_seconds
         self._clock = _clock
+        self._random = _random
         self._lock = threading.Lock()
         self._states: dict[str, _BreakerState] = {}
         # The workspaces of the last plan. A disabled workspace is not among them.
@@ -325,6 +334,7 @@ class WorkspaceCircuitBreaker(FailoverStrategy):
                 ):
                     # Nothing else is left, and this one answers: it is back.
                     state.tripped_at = None
+                    state.restored_at = now
                     state.failures.clear()
                     _logger.warning(
                         f"Failover group: workspace '{attempt.workspace}' answered while every "
@@ -337,13 +347,17 @@ class WorkspaceCircuitBreaker(FailoverStrategy):
                 and len(state.failures) == self.failures
                 and now - state.failures[0] <= self.seconds
             ):
+                if state.restored_at is not None and now - state.restored_at >= state.wait:
+                    # It stayed up for as long as it was away, so this is a new problem.
+                    state.trips = 0
                 state.tripped_at = now
                 state.trips += 1
-                back = (
-                    "until `reset()`"
-                    if self.reset_after_seconds is None
-                    else f"for {self._reset_wait(state):.0f} s"
-                )
+                if self.reset_after_seconds is None:
+                    back = "until `reset()`"
+                else:
+                    # Not every process at the same moment: between half and the whole wait.
+                    state.wait = self._reset_wait(state) * (0.5 + 0.5 * self._random())
+                    back = f"for {state.wait:.0f} s"
                 _logger.warning(
                     f"Failover group: workspace '{attempt.workspace}' tripped after "
                     f"{self.failures} failed attempts in a row (trip {state.trips}). It is asked "
@@ -364,12 +378,10 @@ class WorkspaceCircuitBreaker(FailoverStrategy):
         state = self._states.get(workspace)
         if state is None or state.tripped_at is None:
             return False
-        if (
-            self.reset_after_seconds is not None
-            and self._clock() - state.tripped_at >= self._reset_wait(state)
-        ):
+        if self.reset_after_seconds is not None and self._clock() - state.tripped_at >= state.wait:
             if restore:
                 state.tripped_at = None
+                state.restored_at = self._clock()
                 state.failures.clear()
                 _logger.warning(f"Failover group: workspace '{workspace}' is tried again.")
             return False

@@ -150,7 +150,7 @@ for each workspace. When `failures` attempts fail in a row, all within `seconds`
 WorkspaceCircuitBreaker(
     failures=5,  # trip after 5 failed attempts in a row
     seconds=10,  # all within 10 seconds
-    reset_after_seconds=300,  # try the workspace again after 5 minutes
+    reset_after_seconds=300,  # try the workspace again after 2.5 to 5 minutes
 )
 ```
 
@@ -161,6 +161,10 @@ The same holds for a process with few calls, which may not reach `failures` with
 
 A tripped workspace is still asked when the other workspaces fail or are slow, but one answer does not bring it back.
 It comes back after `reset_after_seconds`, or when you call `group.reset()`. With `reset_after_seconds=None` it does not come back by time.
+
+Each process waits a random time between half of and the whole `reset_after_seconds`, so that the processes return to the workspace
+gradually and not all at the same moment. When the workspace trips again soon after it came back, the wait doubles, up to one hour.
+Once the workspace has stayed up for as long as it was away, the wait starts at `reset_after_seconds` again.
 
 When every workspace is tripped, they are asked like healthy ones, in the order of their last answer,
 and the first one that answers a call comes back.
