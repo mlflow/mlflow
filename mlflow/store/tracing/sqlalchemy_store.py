@@ -4935,7 +4935,10 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                     value_filter = SearchTraceUtils._get_sql_json_comparison_func(
                         comparator, dialect
                     )(SqlAssessments.value, value)
-                value_filter = _scope_assessment_value_filter(scoped_trace_query, value_filter)
+                # On SQLite, `RLIKE` runs Python's `re` through the `REGEXP` function. Elsewhere the
+                # predicates are native, and the guard would make large searches much slower.
+                if dialect == SQLITE:
+                    value_filter = _scope_assessment_value_filter(scoped_trace_query, value_filter)
                 assessment_filters_with_value = [*assessment_filters, value_filter]
                 direct_matches = (
                     session
