@@ -205,6 +205,20 @@ def test_evaluation_dataset_name_in_filter():
     ]
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "comparator", "value"),
+    [
+        ("name in ('dataset-a', 'dataset-b')", "IN", ("dataset-a", "dataset-b")),
+        ("name like 'dataset-%'", "LIKE", "dataset-%"),
+        ("name ilike 'DATASET-%'", "ILIKE", "DATASET-%"),
+    ],
+)
+def test_evaluation_dataset_filter_normalizes_comparator_case(filter_string, comparator, value):
+    assert SearchEvaluationDatasetsUtils.parse_search_filter(filter_string) == [
+        {"type": "attribute", "key": "name", "comparator": comparator, "value": value}
+    ]
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_evaluation_dataset_name_list_requires_in(comparator, names):
@@ -995,6 +1009,10 @@ def test_invalid_order_by_search_registered_models(order_by, error_message):
         (None, 2, [0, 1], {"offset": 2}),
         (None, 3, [0, 1, 2], None),
         (None, 5, [0, 1, 2], None),
+        (None, 0, [], {"offset": 0}),
+        ({"offset": 0}, 1, [0], {"offset": 1}),
+        ({"offset": 0}, 3, [0, 1, 2], None),
+        ({"offset": 0}, 0, [], {"offset": 0}),
         ({"offset": 1}, 1, [1], {"offset": 2}),
         ({"offset": 1}, 2, [1, 2], None),
         ({"offset": 1}, 3, [1, 2], None),
@@ -1068,6 +1086,11 @@ def test_pagination(page_token, max_results, matching_runs, expected_next_page_t
         (base64.b64encode(json.dumps({}).encode("utf-8")), "Invalid page token"),
         (base64.b64encode(json.dumps({"offset": "a"}).encode("utf-8")), "Invalid page token"),
         (base64.b64encode(json.dumps({"offsoot": 7}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": None}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": ""}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": []}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(b'{"offset": 1e999}'), "Invalid page token"),
+        (base64.b64encode(b'{"offset": Infinity}'), "Invalid page token"),
         (base64.b64encode(b"not json"), "Invalid page token"),
         ("not base64", "Invalid page token"),
     ],
@@ -1255,6 +1278,35 @@ def test_sql_expression_comparison_func_delegates_on_other_dialects(dialect, com
     expression_func = SearchUtils.get_sql_expression_comparison_func(comparator, dialect)
     column_func = SearchUtils.get_sql_comparison_func(comparator, dialect)
     assert expression_func(column, "act%").compare(column_func(column, "act%"))
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("4", 4.0),
+        ("4.0", 4.0),
+        ("-0.5", -0.5),
+        ("1e3", 1000.0),
+        ("9007199254740991", 9007199254740991.0),
+        # Not the JSON spelling of a number
+        ("", None),
+        ("good", None),
+        ("true", None),
+        (" 4", None),
+        ("+4", None),
+        ("4.", None),
+        (".5", None),
+        ("1_000", None),
+        ("NaN", None),
+        ("Infinity", None),
+        # Too large to be told apart from its neighbors as a double
+        ("9007199254740992", None),
+        ("-9007199254740993", None),
+        ("1e999", None),
+    ],
+)
+def test_parse_assessment_number(value: str, expected: float | None):
+    assert SearchTraceUtils._parse_assessment_number(value) == expected
 
 
 @pytest.mark.parametrize("comparator", ["LIKE", "ILIKE"])

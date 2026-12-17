@@ -435,4 +435,25 @@ describe('feedback and expectation suggestions', () => {
       { key: 'score', values: [] },
     ]);
   });
+
+  test('treats a serialized expectation number as numeric and skips other serialized values', () => {
+    const fields = buildTraceSearchFields(
+      [keyedField('expectation')],
+      [
+        makeTrace('expectations', {
+          assessments: [
+            {
+              ...makeExpectation('count', 'skip'),
+              expectation: { serialized_value: { value: '42', serialization_format: 'JSON_FORMAT' } },
+            },
+            {
+              ...makeExpectation('facts', 'skip'),
+              expectation: { serialized_value: { value: '["fact 1"]', serialization_format: 'JSON_FORMAT' } },
+            },
+          ],
+        }),
+      ],
+    );
+    expect(fields.map(({ key, values }) => ({ key, values }))).toEqual([{ key: 'count', values: [] }]);
+  });
 });

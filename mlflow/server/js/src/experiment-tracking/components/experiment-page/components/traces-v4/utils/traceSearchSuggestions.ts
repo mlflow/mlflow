@@ -3,6 +3,7 @@ import {
   MLFLOW_TRACE_USER_KEY,
   SESSION_ID_METADATA_KEY,
   SOURCE_NAME_METADATA_KEY,
+  getSerializedExpectationValue,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
 import { FilterOp, type FilterClause, type FilterFieldDef } from '@databricks/web-shared/traces-table';
@@ -289,13 +290,16 @@ const collectKeyedValues = (field: FilterFieldDef, traces: ModelTraceInfoV3[]): 
           add(assessment.assessment_name, assessment.feedback.value);
         } else if (field.id === 'rationale' && assessment.rationale) {
           add(assessment.assessment_name, assessment.rationale);
-        } else if (
-          field.id === 'expectation' &&
-          'expectation' in assessment &&
-          assessment.expectation &&
-          'value' in assessment.expectation
-        ) {
-          add(assessment.assessment_name, assessment.expectation.value);
+        } else if (field.id === 'expectation' && 'expectation' in assessment && assessment.expectation) {
+          if ('value' in assessment.expectation) {
+            add(assessment.assessment_name, assessment.expectation.value);
+          } else {
+            // Other serialized values (lists, objects) are JSON text, which isn't a searchable value.
+            const value = getSerializedExpectationValue(assessment.expectation.serialized_value.value);
+            if (typeof value === 'number') {
+              add(assessment.assessment_name, value);
+            }
+          }
         }
       }
       continue;

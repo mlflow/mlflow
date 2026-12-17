@@ -2039,6 +2039,25 @@
       },
       "last_updated_at": "2026-11-06"
     },
+    "tencent/hy4-flash": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.07,
+        "output_per_million_tokens": 0.281,
+        "cache_read_per_million_tokens": 0.003
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
+    },
     "tencent/hy4-preview": {
       "mode": "chat",
       "context_window": {

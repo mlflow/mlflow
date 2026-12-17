@@ -280,7 +280,7 @@ def _get_span_type(instance) -> str:
             if isinstance(instance, crewai.Knowledge):
                 return SpanType.RETRIEVER
     except AttributeError as e:
-        _logger.warn("An exception happens when resolving the span type. Exception: %s", e)
+        _logger.warning("An exception happens when resolving the span type. Exception: %s", e)
 
     return SpanType.UNKNOWN
 
@@ -388,7 +388,7 @@ def _set_span_attributes(span: LiveSpan, instance):
                         _set_sanitized_attribute(span, key, value)
 
     except AttributeError as e:
-        _logger.warn("An exception happens when saving span attributes. Exception: %s", e)
+        _logger.warning("An exception happens when saving span attributes. Exception: %s", e)
 
 
 def _set_sanitized_attribute(span: LiveSpan, key: str, value: Any):

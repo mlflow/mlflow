@@ -18,6 +18,7 @@ import mlflow
 from mlflow.entities import SpanLogLevel
 from mlflow.entities.span import SpanType
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
+from mlflow.tracing.utils import calculate_span_cost
 from mlflow.version import IS_TRACING_SDK_ONLY
 
 from tests.tracing.helper import get_traces
@@ -1412,3 +1413,31 @@ def test_tracing_headers_identify_each_request(is_async, is_stream, api):
         _assert_traceparent_identifies(traceparent, request_spans[traceparent.split("-")[2]])
     # A traceparent written into the caller's config would be resent on its next call
     assert "traceparent" not in _request_headers(config)
+
+
+@pytest.mark.parametrize("location", ["global", "eu", "europe-west4"])
+@pytest.mark.parametrize("use_chat", [False, True])
+@pytest.mark.parametrize("model", ["gemini-3.5-flash", "gemini-flash-latest"])
+def test_vertex_endpoint_region(location, use_chat, model, is_async, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    mlflow.gemini.autolog()
+    client = genai.Client(vertexai=True, project="test-project", location=location)
+    models = client.aio.models if is_async else client.models
+    with patch.object(type(models), "_generate_content", _dummy_generate_content(is_async)):
+        if use_chat:
+            chats = client.aio.chats if is_async else client.chats
+            chat = chats.create(model=model)
+            result = chat.send_message("test")
+        else:
+            result = models.generate_content(model=model, contents="test")
+        if is_async:
+            asyncio.run(result)
+    traces = get_traces()
+    assert len(traces) == 1
+    for trace in traces:
+        for span in trace.data.spans:
+            assert span.get_attribute(SpanAttributeKey.MODEL_PROVIDER) == "vertex_ai"
+            assert span.get_attribute(SpanAttributeKey.MODEL_REGION) == location
+            # The minimal tracing wheel has no bundled catalog or LiteLLM dependency.
+            if not IS_TRACING_SDK_ONLY:
+                assert calculate_span_cost(span) is not None

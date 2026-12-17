@@ -2047,6 +2047,28 @@ def test_prepare_job_subprocess_clears_inherited_workspace(monkeypatch, tmp_path
     assert MLFLOW_WORKSPACE.name not in prepared_subprocess.env
 
 
+def test_prepare_job_subprocess_removes_extra_envs_set_to_none(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("INHERITED_API_KEY", "server-key")
+    monkeypatch.setenv("KEPT_VAR", "kept")
+
+    prepared_subprocess = _prepare_job_subprocess(
+        function_fullname="tests.server.jobs.test_jobs.basic_job_fun",
+        params={"x": 1, "y": 2},
+        python_env=None,
+        transient_error_classes=None,
+        tmpdir=str(tmp_path),
+        job_id="job-1",
+        job_name="basic_job_fun",
+        workspace=None,
+        extra_envs={"INHERITED_API_KEY": None, "ABSENT_VAR": None, "NEW_VAR": "new"},
+    )
+
+    assert "INHERITED_API_KEY" not in prepared_subprocess.env
+    assert "ABSENT_VAR" not in prepared_subprocess.env
+    assert prepared_subprocess.env["NEW_VAR"] == "new"
+    assert prepared_subprocess.env["KEPT_VAR"] == "kept"
+
+
 def test_subproc_entry_telemetry(tmp_path, monkeypatch):
     result_path = str(tmp_path / "result.json")
     transient_error_path = tmp_path / "transient_errors.txt"

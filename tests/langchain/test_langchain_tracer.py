@@ -536,6 +536,28 @@ def test_tool_success():
     _validate_trace_json_serialization(trace)
 
 
+@pytest.mark.parametrize(
+    ("serialized", "expected_name"),
+    [
+        (None, "chain"),
+        ({}, "chain"),
+        ({"name": None}, "chain"),
+        ({"name": None, "id": ["langgraph", "RunnableCallable"]}, "RunnableCallable"),
+        ({"id": ["langchain", "RunnableLambda"]}, "RunnableLambda"),
+        ({"name": "my_chain", "id": ["langchain", "RunnableLambda"]}, "my_chain"),
+    ],
+)
+def test_chain_span_name_falls_back_when_serialized_has_no_name(serialized, expected_name):
+    callback = MlflowLangchainTracer()
+    run_id = str(uuid.uuid4())
+    callback.on_chain_start(serialized, {"input": "test"}, run_id=run_id, name=None)
+    callback.on_chain_end({"output": "test"}, run_id=run_id)
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    assert [span.name for span in trace.data.spans] == [expected_name]
+    trace.data.spans[0].to_otel_proto()
+
+
 def test_tracer_thread_safe():
     tracer = MlflowLangchainTracer()
 

@@ -135,7 +135,7 @@ CREATE TABLE scheduler_leases (
 	lease_key VARCHAR(255) NOT NULL,
 	acquired_at BIGINT NOT NULL,
 	ttl_seconds INTEGER NOT NULL,
-	CONSTRAINT scheduler_leases_pk PRIMARY KEY (lease_key)
+	PRIMARY KEY (lease_key)
 )
 
 
@@ -281,6 +281,7 @@ CREATE TABLE endpoints (
 	experiment_id INTEGER,
 	usage_tracking TINYINT DEFAULT '0' NOT NULL,
 	workspace VARCHAR(63) DEFAULT 'default' NOT NULL,
+	exclude_content TINYINT DEFAULT '0' NOT NULL,
 	PRIMARY KEY (endpoint_id),
 	CONSTRAINT fk_endpoints_experiment_id FOREIGN KEY(experiment_id) REFERENCES experiments (experiment_id) ON DELETE SET NULL,
 	CONSTRAINT uq_endpoints_workspace_name UNIQUE (workspace, name)
@@ -547,7 +548,7 @@ CREATE TABLE skill_tags (
 	workspace VARCHAR(63) DEFAULT 'default' NOT NULL,
 	organization VARCHAR(64) DEFAULT '' NOT NULL,
 	name VARCHAR(128) NOT NULL,
-	key VARCHAR(250) COLLATE "utf8mb4_bin" NOT NULL,
+	key VARCHAR(250) COLLATE utf8mb4_bin NOT NULL,
 	value MEDIUMTEXT,
 	PRIMARY KEY (workspace, organization, name, key),
 	CONSTRAINT skill_tags_skill_fkey FOREIGN KEY(workspace, organization, name) REFERENCES skills (workspace, organization, name) ON DELETE CASCADE ON UPDATE CASCADE
@@ -850,7 +851,7 @@ CREATE TABLE skill_version_tags (
 	organization VARCHAR(64) DEFAULT '' NOT NULL,
 	name VARCHAR(128) NOT NULL,
 	version INTEGER NOT NULL,
-	key VARCHAR(250) COLLATE "utf8mb4_bin" NOT NULL,
+	key VARCHAR(250) COLLATE utf8mb4_bin NOT NULL,
 	value MEDIUMTEXT,
 	PRIMARY KEY (workspace, organization, name, version, key),
 	CONSTRAINT skill_version_tags_version_fkey FOREIGN KEY(workspace, organization, name, version) REFERENCES skill_versions (workspace, organization, name, version) ON DELETE CASCADE ON UPDATE CASCADE

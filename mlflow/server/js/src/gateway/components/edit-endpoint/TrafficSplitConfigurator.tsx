@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { Button, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
+import { v4 as uuidv4 } from 'uuid';
 import type { TrafficSplitModel } from '../../hooks/useEditEndpointForm';
 import { TrafficSplitModelItem } from './TrafficSplitModelItem';
 
@@ -21,6 +22,7 @@ export const TrafficSplitConfigurator = ({
     onChange([
       ...value,
       {
+        clientId: uuidv4(),
         modelDefinitionName: '',
         provider: '',
         modelName: '',
@@ -69,7 +71,7 @@ export const TrafficSplitConfigurator = ({
     <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
       {value.map((model, index) => (
         <TrafficSplitModelItem
-          key={index}
+          key={model.clientId}
           model={model}
           index={index}
           onModelChange={handleModelChange}

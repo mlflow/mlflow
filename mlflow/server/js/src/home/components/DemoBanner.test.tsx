@@ -1,6 +1,7 @@
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
 import { renderWithDesignSystem, screen, waitFor } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
+import { PermissionError } from '@databricks/web-shared/errors';
 import { DemoBanner } from './DemoBanner';
 
 const mockNavigate = jest.fn();
@@ -19,7 +20,7 @@ jest.mock('../../common/utils/FetchUtils', () => ({
 describe('DemoBanner', () => {
   beforeEach(() => {
     mockNavigate.mockClear();
-    mockFetchAPI.mockClear();
+    mockFetchAPI.mockReset();
     localStorage.clear();
     jest.restoreAllMocks();
   });
@@ -60,6 +61,64 @@ describe('DemoBanner', () => {
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith('/experiments/123/traces');
     });
+  });
+
+  it('opens the existing demo with a read when generation is refused', async () => {
+    mockFetchAPI.mockRejectedValueOnce(new PermissionError({}));
+    mockFetchAPI.mockResolvedValueOnce({
+      experiment: {
+        experiment_id: '7',
+        lifecycle_stage: 'active',
+        tags: [{ key: 'mlflow.demo.version.traces', value: '1' }],
+      },
+    });
+
+    renderWithDesignSystem(<DemoBanner />);
+
+    await userEvent.click(screen.getByText('Launch Demo'));
+
+    await waitFor(() => {
+      expect(mockNavigate).toHaveBeenCalledWith('/experiments/7');
+    });
+    expect(mockFetchAPI).toHaveBeenLastCalledWith(
+      '/ajax-api/2.0/mlflow/experiments/get-by-name?experiment_name=MLflow+Demo',
+    );
+  });
+
+  it('does not fall back to the existing demo when generation fails for another reason', async () => {
+    mockFetchAPI.mockRejectedValueOnce(new Error('Internal server error'));
+    mockFetchAPI.mockResolvedValueOnce({
+      experiment: {
+        experiment_id: '7',
+        lifecycle_stage: 'active',
+        tags: [{ key: 'mlflow.demo.version.traces', value: '1' }],
+      },
+    });
+
+    renderWithDesignSystem(<DemoBanner />);
+
+    await userEvent.click(screen.getByText('Launch Demo'));
+
+    await waitFor(() => {
+      expect(mockFetchAPI).toHaveBeenCalledTimes(1);
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('does not open a same-name experiment the demo did not create', async () => {
+    mockFetchAPI.mockRejectedValueOnce(new PermissionError({}));
+    mockFetchAPI.mockResolvedValueOnce({
+      experiment: { experiment_id: '7', lifecycle_stage: 'active', tags: [] },
+    });
+
+    renderWithDesignSystem(<DemoBanner />);
+
+    await userEvent.click(screen.getByText('Launch Demo'));
+
+    await waitFor(() => {
+      expect(mockFetchAPI).toHaveBeenCalledTimes(2);
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('does not navigate on failed demo generation', async () => {
