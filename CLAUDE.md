@@ -185,7 +185,7 @@ Use [gh-stack](https://github.com/github/gh-stack) to manage stacked pull reques
 
 ### Addressing Review Comments
 
-Resolve each PR review thread on GitHub once you've addressed all comments in that thread.
+Resolve a PR review thread on GitHub when no further action or discussion is needed.
 
 ### Checking CI Status
 
