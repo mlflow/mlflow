@@ -103,10 +103,11 @@ describe('RunsMetricsLinePlot', () => {
     );
   });
 
-  test('it should keep the group band closed when a bound is not finite', () => {
+  test('it should drop steps where either bound is not finite from the group band', () => {
     const entry = (value: number, step: number) => ({ value, step, key: 'testMetric', timestamp: 1000 + step });
-    const min = [entry(1.0, 0), entry(NaN, 1), entry(1.02, 2)];
-    const max = [entry(1.05, 0), entry(Infinity, 1), entry(1.07, 2)];
+    // Step 1 has a NaN in both bounds; step 2 has only a non-finite max (one run logged Infinity)
+    const min = [entry(1.0, 0), entry(NaN, 1), entry(1.02, 2), entry(1.03, 3)];
+    const max = [entry(1.05, 0), entry(NaN, 1), entry(Infinity, 2), entry(1.08, 3)];
     const groupRunData = {
       displayName: 'Group 1',
       uuid: 'group-1',
@@ -128,8 +129,8 @@ describe('RunsMetricsLinePlot', () => {
     expect(bandTrace).toEqual(
       expect.objectContaining({
         fill: 'toself',
-        x: [2, 0, 0, 2],
-        y: [1.02, 1.0, 1.05, 1.07],
+        x: [3, 0, 0, 3],
+        y: [1.03, 1.0, 1.05, 1.08],
       }),
     );
   });

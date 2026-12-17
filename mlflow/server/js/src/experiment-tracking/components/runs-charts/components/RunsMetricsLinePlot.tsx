@@ -200,7 +200,18 @@ const getBandTraceForRun = ({
   }
 
   // Get upper and lower boundaries to draw a band
-  const { max, min } = runEntry.aggregatedMetricsHistory[metricKey];
+  const { max: maxHistory, min: minHistory } = runEntry.aggregatedMetricsHistory[metricKey];
+
+  // A NaN or missing point would split the 'toself' polygon into separately closed pieces, so drop every
+  // step where either bound is not finite (normalizeChartValue passes NaN through and maps Infinity to
+  // undefined). Dropping both bounds together keeps the band from spanning a step without a complete pair.
+  const stepsWithNonFiniteBound = new Set(
+    [...minHistory, ...maxHistory]
+      .filter(({ value }) => !Number.isFinite(normalizeChartValue(value)))
+      .map(({ step }) => step),
+  );
+  const min = minHistory.filter(({ step }) => !stepsWithNonFiniteBound.has(step));
+  const max = maxHistory.filter(({ step }) => !stepsWithNonFiniteBound.has(step));
 
   let xMins, xMaxes, yMins, yMaxes;
   if (xAxisKey === RunsChartsLineChartXAxisType.METRIC) {
@@ -245,12 +256,8 @@ const getBandTraceForRun = ({
 
   // Reversed mins followed by maxes trace a closed polygon around the band. Filling it with
   // 'toself' (rather than 'tozeroy') keeps the Y axis autorange from being anchored at zero.
-  // A NaN or missing point would split the polygon into separately closed pieces, so drop points
-  // with non-finite bounds (normalizeChartValue passes NaN through and maps Infinity to undefined).
-  const minPoints = xMins.map((x, i) => [x, yMins[i]] as const).filter(([, y]) => Number.isFinite(y));
-  const maxPoints = xMaxes.map((x, i) => [x, yMaxes[i]] as const).filter(([, y]) => Number.isFinite(y));
-  const xValues = [...minPoints.map(([x]) => x), ...maxPoints.map(([x]) => x)];
-  const bandValues = [...minPoints.map(([, y]) => y), ...maxPoints.map(([, y]) => y)];
+  const xValues = [...xMins, ...xMaxes];
+  const bandValues = [...yMins, ...yMaxes];
 
   return {
     name: runEntry.runInfo?.runName || '',
