@@ -33,6 +33,7 @@ constraints = [
     { name = "pyspark", specifier = "<4.1.0" },
     { name = "scikit-learn", specifier = "<1.8" },
     { name = "setuptools", specifier = "<82" },
+    { name = "torch", specifier = "<2.16", index = "https://download.pytorch.org/whl/cpu" },
     { name = "xgboost", specifier = "<3.1.0" },
 ]
 excludes = ["uv"]
