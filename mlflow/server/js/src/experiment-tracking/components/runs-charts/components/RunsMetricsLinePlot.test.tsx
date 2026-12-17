@@ -135,12 +135,16 @@ describe('RunsMetricsLinePlot', () => {
     );
   });
 
-  test.each([0, 1])(
-    'it should keep both bounds of the group band on a log X axis when steps start at %s',
-    (firstStep) => {
+  test.each([
+    { description: 'steps start at 0', firstStep: 0, nanAtStepZero: false },
+    { description: 'steps start at 1', firstStep: 1, nanAtStepZero: false },
+    { description: 'step 0 has a NaN bound', firstStep: 0, nanAtStepZero: true },
+  ])(
+    'it should keep both bounds of the group band on a log X axis when $description',
+    ({ firstStep, nanAtStepZero }) => {
       const entry = (value: number, step: number) => ({ value, step, key: 'testMetric', timestamp: 1000 + step });
       const steps = [0, 1, 2, 3].filter((step) => step >= firstStep);
-      const min = steps.map((step) => entry(1.0 + step / 100, step));
+      const min = steps.map((step) => entry(nanAtStepZero && step === 0 ? NaN : 1.0 + step / 100, step));
       const max = steps.map((step) => entry(1.05 + step / 100, step));
       const groupRunData = {
         displayName: 'Group 1',
