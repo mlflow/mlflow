@@ -173,7 +173,8 @@ def approved_reviews(number: int) -> dict[str, Review]:
         gh("api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
     )
     # GitHub returns reviews in chronological order, including superseded and dismissed reviews.
-    # A reviewer's latest review counts even if it covers a commit older than the head.
+    # A reviewer's latest review counts even if it covers a commit older than the head,
+    # as long as another reviewer approves the head.
     approvals: dict[str, Review] = {}
     for page in pages:
         for review in page:
@@ -215,13 +216,16 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, l
         if not re.fullmatch(ISSUE_BRANCH, pr["headRefName"]) or "mlflow/internal" in pr["body"]:
             return None
     approvals = approved_reviews(number)
-    if not requested and (missing := sorted(REVIEWERS - approvals.keys())):
-        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-            print(
-                f"- {revision_link(number, head)} awaits approval from {', '.join(missing)}.",
-                file=summary,
-            )
-        return None
+    if not requested:
+        reason = None
+        if missing := sorted(REVIEWERS - approvals.keys()):
+            reason = f"awaits approval from {', '.join(missing)}"
+        elif all(r["commit"] != head for r in approvals.values()):
+            reason = "awaits an approval of this commit"
+        if reason:
+            with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+                print(f"- {revision_link(number, head)} {reason}.", file=summary)
+            return None
     reviews = [approvals[k] for k in sorted(approvals)]
     issue = None
     if triage and (match := re.fullmatch(ISSUE_BRANCH, pr["headRefName"])):

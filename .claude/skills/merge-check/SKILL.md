@@ -28,8 +28,8 @@ Use `title` and `body` to identify the intended outcome. Compare it with the
 `diff` and the reviewers' observations. `reviews` holds the latest approval
 from each bot reviewer, and can be empty. Each entry records the `author`,
 the `commit` examined, when it was `submitted_at`, and the review `body`.
-A `commit` can be older than `head`. In that case, rely on the `body` only
-for behavior the later commits leave unchanged.
+At most one `commit` can be older than `head`. Rely on that review's `body`
+only for behavior the later commits leave unchanged.
 
 Set `merge` to `true` once the code path or a reviewer's reported result
 establishes the intended behavior and no concrete blocker remains. Either

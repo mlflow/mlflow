@@ -169,6 +169,20 @@ def test_candidate_changes_with_run_settings(
     assert cli.candidate(REQUESTED_PR, requested=True) != candidate
 
 
+TRIAGE_PR = {
+    "number": 123,
+    "state": "OPEN",
+    "isDraft": False,
+    "author": {"login": "app/mlflow-app"},
+    "isCrossRepository": False,
+    "headRefName": "triage/issue-456",
+    "headRefOid": "head",
+    "baseRefName": "master",
+    "title": "Title",
+    "body": "Closes #456",
+}
+
+
 @pytest.mark.parametrize(
     ("branch", "body", "eligible"),
     [
@@ -187,18 +201,7 @@ def test_candidate_excludes_internal_issue_fixes(
     approvals = Mock(return_value={k: review(k, "head", "Approved") for k in cli.REVIEWERS})
     monkeypatch.setattr(cli, "gh", gh)
     monkeypatch.setattr(cli, "approved_reviews", approvals)
-    pr = {
-        "number": 123,
-        "state": "OPEN",
-        "isDraft": False,
-        "author": {"login": "app/mlflow-app"},
-        "isCrossRepository": False,
-        "headRefName": branch,
-        "headRefOid": "head",
-        "baseRefName": "master",
-        "title": "Title",
-        "body": body,
-    }
+    pr = TRIAGE_PR | {"headRefName": branch, "body": body}
 
     assert (cli.candidate(pr) is not None) == eligible
     if eligible:
@@ -207,6 +210,31 @@ def test_candidate_excludes_internal_issue_fixes(
     else:
         approvals.assert_not_called()
         gh.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("commits", "eligible"),
+    [(["head", "old"], True), (["old", "head"], True), (["old", "older"], False)],
+)
+def test_candidate_requires_an_approval_of_head(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    commits: list[str],
+    eligible: bool,
+) -> None:
+    monkeypatch.setenv("BASE_BRANCH", "master")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    approvals = {
+        k: review(k, c, "Approved") for k, c in zip(sorted(cli.REVIEWERS), commits, strict=True)
+    }
+    monkeypatch.setattr(cli, "gh", Mock(return_value=b"{}"))
+    monkeypatch.setattr(cli, "approved_reviews", lambda number: approvals)
+
+    assert (cli.candidate(TRIAGE_PR) is not None) == eligible
+    assert cli.candidate(TRIAGE_PR, requested=True) is not None
+    if not eligible:
+        assert "awaits an approval of this commit" in (tmp_path / "summary").read_text()
 
 
 RUN = {"id": 7, "head_branch": "master", "head_repository_id": 1, "repository_id": 1}
@@ -449,7 +477,7 @@ def test_auto_merge_summarizes_all_verdicts_and_only_submits_positives(
         ({"mergeStateStatus": "BLOCKED"}, ["mlflow-review[bot]"], "ineligible"),
         ({"mergeStateStatus": "DIRTY"}, [], "Waiting"),
         ({"mergeStateStatus": "UNKNOWN"}, [], "Waiting"),
-        ({"headRefOid": "new"}, [], "stale"),
+        ({"headRefOid": "new"}, [], "ineligible"),
         ({"title": "changed"}, [], "stale"),
         ({"isCrossRepository": True}, [], "ineligible"),
         ({"isDraft": True}, [], "ineligible"),
@@ -494,7 +522,10 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     replies = {"issue": b"{}", "api": json.dumps(queue).encode(), "pr": b""}
     gh = Mock(side_effect=lambda cmd, *args, **kwargs: replies[cmd])
     monkeypatch.setattr(cli, "gh", gh)
-    approved = {k: review(k, "old", "Approved") for k in cli.REVIEWERS}
+    approved = {
+        cli.COPILOT: review(cli.COPILOT, "old", "Approved"),
+        cli.MLFLOW_REVIEW: review(cli.MLFLOW_REVIEW, head, "Approved"),
+    }
     monkeypatch.setattr(cli, "approved_reviews", lambda number: approved)
     entry, _ = cli.candidate(pr, requested=True)
     monkeypatch.setenv("CANDIDATES", json.dumps([entry]))
