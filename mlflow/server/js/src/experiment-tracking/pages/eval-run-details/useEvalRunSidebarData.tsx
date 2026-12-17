@@ -12,6 +12,8 @@ import {
 // Not re-exported from the genai-traces-table barrel in OSS — import from its module.
 import { filterTracesByAssessmentSourceRunId } from '@databricks/web-shared/genai-traces-table/utils/TraceUtils';
 import { useGetRunQuery } from '../../components/run-page/hooks/useGetRunQuery';
+import { listArtifactsApi } from '../../actions';
+import type { ArtifactFileInfo } from '../../types';
 import { aggregateEvalRunSidebarTraceStats } from './evalRunConfigurationData';
 import { buildEvalRunTraceFilter } from './useEvalRunTracesV4Controller';
 import { getConsistentScorerDigest, getConsistentScorerReference } from './scorerLineage';
@@ -47,6 +49,18 @@ const findValue = <V,>(
 export const useEvalRunSidebarData = ({ experimentId, runUuid }: UseEvalRunSidebarDataArgs): EvalRunSidebarData => {
   const intl = useIntl();
   const { data: run, loading: runLoading, apolloError, apiError } = useGetRunQuery({ runUuid });
+  const runTagsForArtifacts = run?.data?.tags;
+  const { data: artifacts } = useQuery({
+    queryKey: ['eval-run-sidebar-root-artifacts', runUuid, experimentId],
+    queryFn: async (): Promise<ArtifactFileInfo[]> => {
+      const entityTags = (runTagsForArtifacts ?? []).map((tag) => ({ key: tag.key ?? '', value: tag.value ?? '' }));
+      const response: unknown = await listArtifactsApi(runUuid, undefined, undefined, experimentId, entityTags).payload;
+      const files = response && typeof response === 'object' && 'files' in response ? response.files : undefined;
+      return Array.isArray(files) ? files : [];
+    },
+    enabled: Boolean(run),
+    refetchOnWindowFocus: false,
+  });
   const traceLimit = getEvalTabTotalTracesLimit();
   const tracesQuery = useQuery({
     queryKey: [SEARCH_MLFLOW_TRACES_QUERY_KEY, 'eval-run-sidebar', experimentId, runUuid, traceLimit],
@@ -128,10 +142,12 @@ export const useEvalRunSidebarData = ({ experimentId, runUuid }: UseEvalRunSideb
   const sidebarProps = useMemo<RunDetailsSidebarProps>(
     () => ({
       ...runDetails,
+      runUuid,
+      artifacts,
       stats: sidebarStats,
       scorers,
     }),
-    [runDetails, sidebarStats, scorers],
+    [runDetails, runUuid, artifacts, sidebarStats, scorers],
   );
 
   return {
