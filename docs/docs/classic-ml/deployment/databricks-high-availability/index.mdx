@@ -159,7 +159,7 @@ after the `seconds` of `TryNextAfter`. A `429` and other `4xx` responses do not 
 so a workspace with a few failed or slow calls among many good ones does not trip. Those calls still move to the next workspace one by one.
 The same holds for a process with few calls, which may not reach `failures` within `seconds`.
 
-A tripped workspace is still asked when every other workspace fails, but one answer does not bring it back.
+A tripped workspace is still asked when the other workspaces fail or are slow, but one answer does not bring it back.
 It comes back after `reset_after_seconds`, or when you call `group.reset()`. With `reset_after_seconds=None` it does not come back by time.
 
 When every workspace is tripped, they are asked like healthy ones, in the order of their last answer,

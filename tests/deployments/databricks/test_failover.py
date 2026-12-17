@@ -350,11 +350,11 @@ def test_circuit_breaker_does_not_count(result, status_code):
 
 
 def test_circuit_breaker_counts_a_slow_workspace(make_group):
-    transport = FakeTransport(east=answers("east", delay=0.3), west=answers("west", delay=0.01))
+    transport = FakeTransport(east=answers("east", delay=0.5), west=answers("west"))
     circuit_breaker = breaker(failures=2)
     recorder = Recorder()
     group = make_group(
-        transport, [circuit_breaker, TryNextAfter(seconds=0.02, max_share=None), recorder]
+        transport, [circuit_breaker, TryNextAfter(seconds=0.1, max_share=None), recorder]
     )
     group.predict(endpoint="test", inputs={})
     group.predict(endpoint="test", inputs={})
@@ -396,16 +396,13 @@ def test_attempt_that_was_not_sent_yet_is_not_slow_and_not_overtaken(make_group)
     assert circuit_breaker.tripped == []
 
 
-def test_every_workspace_tripped_overlaps_and_ignores_an_answer_from_before_the_trip():
+def test_every_workspace_tripped_ignores_an_answer_from_before_the_trip():
     now = [100.0]
     circuit_breaker = breaker(failures=1, _clock=lambda: now[0])
     steps = [Step(EAST), Step(WEST)]
     circuit_breaker.plan("test", steps)
     circuit_breaker.record(attempt(EAST, "failed", 503))
     circuit_breaker.record(attempt(WEST, "failed", 503))
-    # Nothing is left to protect, so no step is a last resort and the calls may overlap.
-    assert [s.last_resort for s in circuit_breaker.plan("test", steps)] == [False, False]
-
     # East answers a request that was sent before it tripped: that says nothing new.
     now[0] = 101.0
     circuit_breaker.record(Attempt(EAST, "test", "succeeded", 200, None, 5.0))
@@ -569,19 +566,26 @@ def test_every_workspace_tripped_puts_the_most_recent_success_first(make_group):
     assert transport.calls == [WEST, EAST]
 
 
-def test_no_overlap_onto_a_tripped_workspace(make_group):
+def test_tripped_workspace_is_asked_when_the_others_are_slow(make_group):
+    east = {"behavior": fails(503)}
     west = {"behavior": answers("west")}
-    transport = FakeTransport(east=fails(503), west=lambda *args: west["behavior"](*args))
-    circuit_breaker = breaker(failures=1)
-    group = make_group(transport, [circuit_breaker, TryNextAfter(seconds=0.01)])
+    transport = FakeTransport(
+        east=lambda *args: east["behavior"](*args), west=lambda *args: west["behavior"](*args)
+    )
+    circuit_breaker = breaker(failures=2)
+    group = make_group(transport, [circuit_breaker, TryNextAfter(seconds=0.02)], timeout=5.0)
+    group.predict(endpoint="test", inputs={})
     group.predict(endpoint="test", inputs={})
     assert circuit_breaker.tripped == [EAST]
 
-    # West takes longer than the wait, and East is still not asked.
-    west["behavior"] = answers("west", delay=0.1)
-    transport.calls.clear()
-    assert group.predict(endpoint="test", inputs={}) == {"outputs": ["west"]}
-    assert transport.calls == [WEST]
+    # East is healthy again but still tripped, and West hangs. The call does not wait for
+    # West: East is asked after the wait, and its answer does not bring it back.
+    east["behavior"] = answers("east")
+    west["behavior"] = answers("west", delay=3.0)
+    started = time.monotonic()
+    assert group.predict(endpoint="test", inputs={}) == {"outputs": ["east"]}
+    assert time.monotonic() - started < 1
+    assert circuit_breaker.tripped == [EAST]
 
 
 def test_external_control_disables_a_workspace(make_group):

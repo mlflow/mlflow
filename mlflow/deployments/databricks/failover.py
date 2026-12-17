@@ -61,8 +61,6 @@ class Step:
     # Asked when the wait is over. If it returns False, the step waits for the earlier steps to
     # fail instead.
     allow_start: Callable[[], bool] | None = None
-    # A step that is only there so the group never refuses to send. It is not started early.
-    last_resort: bool = False
     # The workspace is reported as slow when it hasn't answered after this many seconds.
     slow_after_seconds: float | None = None
 
@@ -236,10 +234,7 @@ class TryNextAfter(FailoverStrategy):
                     self._current()[1] += 1
         steps = [replace(s, slow_after_seconds=self.seconds) for s in steps]
         return steps[:1] + [
-            s
-            if s.last_resort
-            else replace(s, start_after_seconds=self.seconds, allow_start=allow_start)
-            for s in steps[1:]
+            replace(s, start_after_seconds=self.seconds, allow_start=allow_start) for s in steps[1:]
         ]
 
     def after_fork(self) -> None:
@@ -393,10 +388,7 @@ class WorkspaceCircuitBreaker(FailoverStrategy):
                 key=lambda s: self._states[s.workspace].last_success or float("-inf"),
                 reverse=True,
             )
-        if not healthy:
-            # Every workspace is tripped: ask them like healthy ones, to find one that answers.
-            return tripped
-        return healthy + [replace(s, last_resort=True) for s in tripped]
+        return healthy + tripped
 
     @property
     def tripped(self) -> list[str]:
