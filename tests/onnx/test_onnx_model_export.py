@@ -11,7 +11,6 @@ import pytest
 import torch
 import torch.onnx
 import yaml
-from packaging.version import Version
 from sklearn import datasets
 from torch import nn
 from torch.utils.data import DataLoader
@@ -233,14 +232,11 @@ def onnx_custom_env(tmp_path):
 
 
 def test_model_save_load(onnx_model, model_path):
-    # New ONNX versions can optionally convert to external data
-    if Version(onnx.__version__) >= Version("1.9.0"):
-        onnx.convert_model_to_external_data = mock.Mock()
+    onnx.convert_model_to_external_data = mock.Mock()
 
     mlflow.onnx.save_model(onnx_model, model_path)
 
-    if Version(onnx.__version__) >= Version("1.9.0"):
-        assert onnx.convert_model_to_external_data.called
+    assert onnx.convert_model_to_external_data.called
 
     # Loading ONNX model
     onnx.checker.check_model = mock.Mock()
@@ -248,10 +244,6 @@ def test_model_save_load(onnx_model, model_path):
     assert onnx.checker.check_model.called
 
 
-@pytest.mark.skipif(
-    Version(onnx.__version__) < Version("1.9.0"),
-    reason="The save_as_external_data param is only available in onnx version >= 1.9.0",
-)
 @pytest.mark.parametrize("save_as_external_data", [True, False])
 def test_model_log_load(onnx_model, save_as_external_data):
     onnx.convert_model_to_external_data = mock.Mock()
@@ -272,10 +264,6 @@ def test_model_log_load(onnx_model, save_as_external_data):
     onnx.checker.check_model.assert_called_once()
 
 
-@pytest.mark.skipif(
-    Version(onnx.__version__) < Version("1.9.0"),
-    reason="The save_as_external_data param is only available in onnx version >= 1.9.0",
-)
 def test_model_save_load_nonexternal_data(onnx_model, model_path):
     onnx.convert_model_to_external_data = mock.Mock()
 
