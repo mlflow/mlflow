@@ -1360,8 +1360,7 @@ def autolog(
             new model version of the registered model with this name. The registered model is
             created if it does not already exist.
         extra_tags: A dictionary of extra tags to set on each managed run created by autologging.
-        checkpoint: Enable automatic model checkpointing, this feature only supports
-            pytorch-lightning >= 1.6.0.
+        checkpoint: Enable automatic model checkpointing.
         checkpoint_monitor: In automatic model checkpointing, the metric name to monitor if
             you set `model_checkpoint_save_best_only` to True.
         checkpoint_mode: one of {"min", "max"}. In automatic model checkpointing,
