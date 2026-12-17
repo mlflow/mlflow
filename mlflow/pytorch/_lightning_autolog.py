@@ -22,7 +22,6 @@ from mlflow.utils.autologging_utils import (
 )
 from mlflow.utils.checkpoint_utils import MlflowModelCheckpointCallbackBase
 
-logging.basicConfig(level=logging.ERROR)
 MIN_REQ_VERSION = Version(_ML_PACKAGE_VERSIONS["pytorch-lightning"]["autologging"]["minimum"])
 MAX_REQ_VERSION = Version(_ML_PACKAGE_VERSIONS["pytorch-lightning"]["autologging"]["maximum"])
 
