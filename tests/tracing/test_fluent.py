@@ -2377,6 +2377,19 @@ def test_add_trace_does_not_propagate_mlflow_system_tags():
     assert TraceTagKey.EVAL_REQUEST_ID not in parent_tags
 
 
+def test_add_trace_propagates_linked_prompts_tag():
+    remote_trace = Trace.from_dict(_SAMPLE_REMOTE_TRACE)
+    linked_prompts = json.dumps([{"name": "p1", "version": "1"}])
+    remote_trace.info.tags[TraceTagKey.LINKED_PROMPTS] = linked_prompts
+
+    with mlflow.start_span(name="parent") as span:
+        mlflow.add_trace(remote_trace)
+        with InMemoryTraceManager.get_instance().get_trace(span.trace_id) as parent_trace:
+            parent_tags = parent_trace.info.tags
+
+    assert parent_tags[TraceTagKey.LINKED_PROMPTS] == linked_prompts
+
+
 def test_add_trace_raise_for_invalid_trace():
     with pytest.raises(MlflowException, match="Invalid trace object"):
         mlflow.add_trace(None)
