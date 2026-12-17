@@ -28,7 +28,6 @@ export interface GenAIOverviewStageCardProps {
 }
 
 const MiniActivityChart = ({ values }: { values: number[] }) => {
-  const { theme } = useDesignSystemTheme();
   if (!values.some((value) => value > 0)) return <div css={{ height: 52 }} aria-hidden />;
   const maximum = Math.max(...values, 1);
   return (
@@ -42,8 +41,8 @@ const MiniActivityChart = ({ values }: { values: number[] }) => {
               flex: 1,
               minWidth: 3,
               height: `${height}%`,
-              borderRadius: `${theme.borders.borderRadiusSm}px ${theme.borders.borderRadiusSm}px 0 0`,
-              backgroundColor: theme.colors.actionPrimaryBackgroundDefault,
+              borderRadius: 'var(--db-shape-control) var(--db-shape-control) 0 0',
+              backgroundColor: 'var(--db-accent-surface)',
               opacity: 0.55,
             }}
           />
@@ -75,7 +74,7 @@ export const GenAIOverviewStageCard = ({
   const { theme } = useDesignSystemTheme();
   const navigate = useNavigate();
   const isReady = status.status === 'ready';
-  const verticalPaddingSize = verticalPadding === 'spacious' ? theme.spacing.md : theme.spacing.sm;
+  const verticalPaddingSize = verticalPadding === 'spacious' ? 'var(--db-space-4)' : 'var(--db-space-2)';
   const activity = isReady ? status.activity.map(({ count }) => count) : [];
   const artifactAction = isReady && artifactHref && artifactLabel && (
     <Button
@@ -102,26 +101,26 @@ export const GenAIOverviewStageCard = ({
               : 'minmax(200px, 240px) minmax(0, 1fr)'
             : 'minmax(0, 1fr) auto',
         alignItems: 'center',
-        gap: theme.spacing.md,
+        gap: 'var(--db-space-4)',
         position: expanded ? 'relative' : undefined,
         minHeight: expanded
           ? theme.spacing.xl * 3
           : isReady
             ? theme.spacing.xl * 3
             : theme.spacing.xl * 2 + theme.spacing.mid,
-        padding: expanded ? theme.spacing.md : `${verticalPaddingSize}px ${theme.spacing.lg}px`,
-        backgroundColor: theme.colors.backgroundPrimary,
-        '&:hover': hasHoverTreatment ? { backgroundColor: theme.colors.actionDefaultBackgroundHover } : undefined,
+        padding: expanded ? 'var(--db-space-4)' : `${verticalPaddingSize} var(--db-space-6)`,
+        backgroundColor: 'var(--db-surface-base)',
+        '&:hover': hasHoverTreatment ? { backgroundColor: 'var(--db-accent-surface-subtle)' } : undefined,
         [`&:hover .${OVERVIEW_STAGE_ICON_CLASS_NAME}`]: hasHoverTreatment
           ? {
-              color: theme.colors.blue500,
-              backgroundColor: theme.colors.backgroundPrimary,
+              color: 'var(--db-accent-text)',
+              backgroundColor: 'var(--db-surface-base)',
             }
           : undefined,
         [OVERVIEW_STAGE_NARROW_MEDIA_QUERY]: {
           gridTemplateColumns: 'minmax(0, 1fr)',
-          gap: theme.spacing.md,
-          padding: theme.spacing.md,
+          gap: 'var(--db-space-4)',
+          padding: 'var(--db-space-4)',
         },
       }}
     >
@@ -130,7 +129,7 @@ export const GenAIOverviewStageCard = ({
           display: 'flex',
           flexDirection: expanded ? 'column' : 'row',
           alignItems: expanded ? 'stretch' : 'center',
-          gap: theme.spacing.md,
+          gap: 'var(--db-space-4)',
           minWidth: 0,
         }}
       >
@@ -138,7 +137,7 @@ export const GenAIOverviewStageCard = ({
           css={{
             display: 'flex',
             alignItems: expanded ? 'flex-start' : 'center',
-            gap: expanded ? theme.spacing.sm : theme.spacing.md,
+            gap: expanded ? 'var(--db-space-2)' : 'var(--db-space-4)',
             minWidth: 0,
             paddingRight: expanded && renderedAction ? theme.spacing.xl * 5 + theme.spacing.md : undefined,
           }}
@@ -148,15 +147,15 @@ export const GenAIOverviewStageCard = ({
             aria-hidden="true"
             css={{
               display: 'flex',
-              flex: `0 0 ${expanded ? theme.spacing.lg : theme.spacing.xl}px`,
-              width: expanded ? theme.spacing.lg : theme.spacing.xl,
-              height: expanded ? theme.spacing.lg : theme.spacing.xl,
+              flex: expanded ? '0 0 var(--db-size-6)' : '0 0 var(--db-size-8)',
+              width: expanded ? 'var(--db-size-6)' : 'var(--db-size-8)',
+              height: expanded ? 'var(--db-size-6)' : 'var(--db-size-8)',
               alignItems: 'center',
               justifyContent: 'center',
-              borderRadius: theme.borders.borderRadiusMd,
-              color: theme.colors.textSecondary,
-              backgroundColor: theme.colors.backgroundSecondary,
-              fontSize: expanded ? theme.typography.fontSizeMd : theme.typography.fontSizeLg,
+              borderRadius: 'var(--db-shape-container-small)',
+              color: 'var(--db-text-subtle)',
+              backgroundColor: 'var(--db-surface-subtle)',
+              fontSize: expanded ? 'var(--db-font-size-base)' : 'var(--db-font-size-lg)',
               transition: 'color 120ms ease, background-color 120ms ease',
             }}
           >
@@ -167,11 +166,11 @@ export const GenAIOverviewStageCard = ({
               display: 'flex',
               flex: 1,
               flexDirection: 'column',
-              gap: theme.spacing.xs,
+              gap: 'var(--db-space-1)',
               minWidth: 0,
             }}
           >
-            <div css={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+            <div css={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--db-space-2)' }}>
               <Typography.Text
                 color={expanded ? 'primary' : 'secondary'}
                 size="sm"
@@ -196,11 +195,11 @@ export const GenAIOverviewStageCard = ({
                   css={{
                     display: 'flex',
                     alignItems: 'baseline',
-                    gap: theme.spacing.sm,
-                    fontSize: theme.typography.fontSizeXl,
+                    gap: 'var(--db-space-2)',
+                    fontSize: 'var(--db-font-size-xl)',
                     lineHeight: 1.1,
-                    fontWeight: theme.typography.typographyBoldFontWeight,
-                    color: theme.colors.textPrimary,
+                    fontWeight: 'var(--db-font-weight-semibold)',
+                    color: 'var(--db-text-base)',
                   }}
                 >
                   {headline ?? status.totalCount.toLocaleString()}
@@ -267,31 +266,29 @@ export const GenAIOverviewCompactStageCard = ({
   label: ReactNode;
   description: ReactNode;
 }) => {
-  const { theme } = useDesignSystemTheme();
-
   return (
     <article
       css={{
         display: 'flex',
         flexDirection: 'column',
-        gap: theme.spacing.xs,
+        gap: 'var(--db-space-1)',
         minWidth: 0,
       }}
     >
-      <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm, minWidth: 0 }}>
+      <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)', minWidth: 0 }}>
         <div
           aria-hidden="true"
           css={{
             display: 'flex',
-            flex: `0 0 ${theme.spacing.lg}px`,
-            width: theme.spacing.lg,
-            height: theme.spacing.lg,
+            flex: '0 0 var(--db-size-6)',
+            width: 'var(--db-size-6)',
+            height: 'var(--db-size-6)',
             alignItems: 'center',
             justifyContent: 'center',
-            borderRadius: theme.borders.borderRadiusMd,
-            color: theme.colors.textSecondary,
-            backgroundColor: theme.colors.backgroundSecondary,
-            fontSize: theme.typography.fontSizeMd,
+            borderRadius: 'var(--db-shape-container-small)',
+            color: 'var(--db-text-subtle)',
+            backgroundColor: 'var(--db-surface-subtle)',
+            fontSize: 'var(--db-font-size-base)',
           }}
         >
           {icon}

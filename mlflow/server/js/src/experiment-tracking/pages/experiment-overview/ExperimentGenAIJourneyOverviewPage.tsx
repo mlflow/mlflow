@@ -10,7 +10,6 @@ import {
   SparkleIcon,
   Spinner,
   Typography,
-  useDesignSystemTheme,
 } from '@databricks/design-system';
 import { shouldEnableExperimentIssuesTab, shouldEnableIssueDetection } from '../../../common/utils/FeatureUtils';
 import { generatePath, useLocation, useNavigate, useParams } from '../../../common/utils/RoutingUtils';
@@ -119,7 +118,6 @@ const getEvalRegressionCount = (state: GenAIOverviewEvalState) => {
 };
 
 export const ExperimentGenAIJourneyOverviewPage = () => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { experimentId = '' } = useParams<{ experimentId: string }>();
   const { search } = useLocation();
@@ -407,7 +405,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
       <Button
         componentId="mlflow.genai-overview.issue-detection-docs"
         size="small"
-        icon={<InfoBookIcon css={{ color: theme.colors.textSecondary, transform: 'scale(0.75)' }} />}
+        icon={<InfoBookIcon css={{ color: 'var(--db-text-subtle)', transform: 'scale(0.75)' }} />}
         href={ISSUE_DETECTION_DOCS_URL}
         target="_blank"
         rel="noopener noreferrer"
@@ -442,7 +440,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
           alignItems: 'center',
           justifyContent: 'center',
           overflowY: 'auto',
-          padding: `${theme.spacing.sm}px ${theme.spacing.lg}px ${theme.spacing.lg}px`,
+          padding: 'var(--db-space-2) var(--db-space-6) var(--db-space-6)',
         }}
       >
         <Spinner
@@ -458,9 +456,9 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
         display: 'flex',
         flexDirection: 'column',
         flex: 1,
-        gap: theme.spacing.lg,
+        gap: 'var(--db-space-6)',
         overflowY: 'auto',
-        padding: `${theme.spacing.sm}px ${theme.spacing.lg}px ${theme.spacing.lg}px`,
+        padding: 'var(--db-space-2) var(--db-space-6) var(--db-space-6)',
       }}
     >
       <div
@@ -470,14 +468,14 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
           alignSelf: 'center',
           display: 'flex',
           flexDirection: 'column',
-          gap: theme.spacing.xl,
+          gap: 'var(--db-space-8)',
           flex: 1,
           justifyContent: 'center',
         }}
       >
-        <section css={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: theme.spacing.md }}>
+        <section css={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--db-space-4)' }}>
           <div css={{ display: 'flex', lineHeight: 0 }}>
-            <SparkleIcon aria-hidden="true" color="ai" css={{ fontSize: theme.spacing.md }} />
+            <SparkleIcon aria-hidden="true" color="ai" css={{ fontSize: 'var(--db-size-4)' }} />
           </div>
           <Typography.Title level={2} withoutMargins>
             {showTracingOnboarding ? (
@@ -501,12 +499,12 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
           )}
         </section>
 
-        <section css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+        <section css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)' }}>
           {!showTracingOnboarding && (
             <div
-              css={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: theme.spacing.lg }}
+              css={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--db-space-6)' }}
             >
-              <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+              <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
                 <Typography.Title level={3} withoutMargins>
                   <FormattedMessage
                     defaultMessage="Build a continuous quality loop in 4 steps"
@@ -531,14 +529,14 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
             </div>
           )}
           {showTracingOnboarding ? (
-            <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+            <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
               <div
                 css={{
                   overflow: 'hidden',
-                  border: `1px solid ${theme.colors.border}`,
-                  borderRadius: theme.borders.borderRadiusLg,
-                  backgroundColor: theme.colors.backgroundPrimary,
-                  boxShadow: theme.shadows.sm,
+                  border: '1px solid var(--db-border-base)',
+                  borderRadius: 'var(--db-shape-container-medium)',
+                  backgroundColor: 'var(--db-surface-base)',
+                  boxShadow: 'var(--db-elevation-low)',
                 }}
               >
                 <GenAIOverviewStageCard
@@ -559,10 +557,10 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                 css={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: theme.spacing.md,
-                  marginTop: theme.spacing.sm,
-                  paddingTop: theme.spacing.md,
-                  borderTop: `1px solid ${theme.colors.border}`,
+                  gap: 'var(--db-space-4)',
+                  marginTop: 'var(--db-space-2)',
+                  paddingTop: 'var(--db-space-4)',
+                  borderTop: '1px solid var(--db-border-base)',
                 }}
               >
                 <Typography.Text color="secondary" size="sm">
@@ -575,7 +573,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                   css={{
                     display: 'grid',
                     gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                    gap: theme.spacing.lg,
+                    gap: 'var(--db-space-6)',
                     '@media (max-width: 800px)': {
                       gridTemplateColumns: 'minmax(0, 1fr)',
                     },
@@ -620,19 +618,19 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                 display: 'flex',
                 flexDirection: 'column',
                 overflow: 'visible',
-                border: `1px solid ${theme.colors.border}`,
-                borderRadius: theme.borders.borderRadiusLg,
-                backgroundColor: theme.colors.backgroundPrimary,
+                border: '1px solid var(--db-border-base)',
+                borderRadius: 'var(--db-shape-container-medium)',
+                backgroundColor: 'var(--db-surface-base)',
                 '& > :not(:last-child)': {
-                  borderBottom: `1px solid ${theme.colors.border}`,
+                  borderBottom: '1px solid var(--db-border-base)',
                 },
                 '& > article:first-of-type': {
-                  borderTopLeftRadius: theme.borders.borderRadiusLg,
-                  borderTopRightRadius: theme.borders.borderRadiusLg,
+                  borderTopLeftRadius: 'var(--db-shape-container-medium)',
+                  borderTopRightRadius: 'var(--db-shape-container-medium)',
                 },
                 '& > article:last-of-type': {
-                  borderBottomLeftRadius: theme.borders.borderRadiusLg,
-                  borderBottomRightRadius: theme.borders.borderRadiusLg,
+                  borderBottomLeftRadius: 'var(--db-shape-container-medium)',
+                  borderBottomRightRadius: 'var(--db-shape-container-medium)',
                 },
               }}
             >
@@ -726,7 +724,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                   onDetectNewIssues={startIssueDetection}
                 />
                 {cancelIssueDetectionError && (
-                  <div css={{ padding: `0 ${theme.spacing.lg}px ${theme.spacing.md}px` }}>
+                  <div css={{ padding: '0 var(--db-space-6) var(--db-space-4)' }}>
                     <Alert
                       componentId="mlflow.genai-overview.cancel-issue-detection-error"
                       type="error"
@@ -742,7 +740,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                   </div>
                 )}
                 {isIssueDetectionModalOpen && issueDetectionTraces.error && (
-                  <div css={{ padding: `0 ${theme.spacing.lg}px ${theme.spacing.md}px` }}>
+                  <div css={{ padding: '0 var(--db-space-6) var(--db-space-4)' }}>
                     <Alert
                       componentId="mlflow.genai-overview.issue-detection-traces-error"
                       type="error"
@@ -852,7 +850,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'flex-start',
-                        gap: theme.spacing.xs,
+                        gap: 'var(--db-space-1)',
                       }}
                     >
                       <GenAIOverviewMonitorScorerSelector
