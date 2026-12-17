@@ -13,7 +13,9 @@ from mlflow.gateway.schemas import chat, embeddings
 from tests.gateway.tools import (
     MockAsyncResponse,
     MockAsyncStreamingResponse,
+    is_under,
     mock_http_client,
+    requested_proxy_paths,
 )
 
 
@@ -506,3 +508,20 @@ async def test_proxy_rejects_dot_segments(model_name, path):
         await provider.proxy(path, {})
 
     mock_client.post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("model_name", "root_path"),
+    [
+        ("databricks-dbrx-instruct", "/serving-endpoints"),
+        ("main.default.my_model", "/ai-gateway/mlflow"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_proxy_keeps_every_request_under_api_root(model_name, root_path):
+    provider = _make_provider(model_name=model_name)
+
+    requested = await requested_proxy_paths(lambda path: provider.proxy(path, {}))
+
+    assert ("a/a", f"{root_path}/a/a") in requested
+    assert [(path, url) for path, url in requested if not is_under(url, root_path)] == []
