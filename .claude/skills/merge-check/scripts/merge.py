@@ -223,6 +223,13 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, l
         # a review of the head is pending. Copilot reviews again only on request.
         elif approvals[MLFLOW_REVIEW]["commit"] != head:
             reason = f"awaits approval of this commit from {MLFLOW_REVIEW}"
+        elif approvals[COPILOT]["commit"] != head and any(
+            reviewer["login"] == COPILOT
+            for reviewer in json.loads(
+                gh("api", f"repos/{REPO}/pulls/{number}/requested_reviewers")
+            )["users"]
+        ):
+            reason = f"awaits approval of this commit from {COPILOT}"
         if reason:
             with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
                 print(f"- {revision_link(number, head)} {reason}.", file=summary)
