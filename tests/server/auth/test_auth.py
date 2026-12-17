@@ -3799,6 +3799,68 @@ def test_model_version_prompt_marker_cannot_escape_the_prompt_version_tier(clien
         assert resp.status_code == 403
 
 
+@pytest.mark.parametrize(
+    ("version_tier", "tags", "source"),
+    [
+        ("registered_model_version", [], "s3://bucket/model"),
+        ("prompt_version", [{"key": "mlflow.prompt.is_prompt", "value": "true"}], "dummy-source"),
+    ],
+)
+def test_version_tier_deny_withholds_registered_model_aliases(
+    client, monkeypatch, version_tier, tags, source
+):
+    base = client.tracking_uri
+    owner, pw = create_user(base)
+    name = f"m_{uuid.uuid4().hex[:8]}"
+    with User(owner, pw, monkeypatch):
+        requests.post(
+            url=base + "/api/2.0/mlflow/registered-models/create",
+            json={"name": name, "tags": tags},
+            auth=(owner, pw),
+        ).raise_for_status()
+        requests.post(
+            url=base + "/api/2.0/mlflow/model-versions/create",
+            json={"name": name, "source": source, "tags": tags},
+            auth=(owner, pw),
+        ).raise_for_status()
+        requests.post(
+            url=base + "/api/2.0/mlflow/registered-models/alias",
+            json={"name": name, "alias": "champ", "version": "1"},
+            auth=(owner, pw),
+        ).raise_for_status()
+
+    def fetch():
+        got = requests.get(
+            url=base + "/api/2.0/mlflow/registered-models/get",
+            params={"name": name},
+            auth=(owner, pw),
+        )
+        got.raise_for_status()
+        searched = requests.get(
+            url=base + "/api/2.0/mlflow/registered-models/search",
+            # Search leaves prompts out unless the filter selects them by tag.
+            params={
+                "filter": f"name = '{name}'"
+                + "".join(f" AND tags.`{t['key']}` = '{t['value']}'" for t in tags)
+            },
+            auth=(owner, pw),
+        )
+        searched.raise_for_status()
+        (model,) = searched.json()["registered_models"]
+        return [got.json()["registered_model"], model]
+
+    with User(owner, pw, monkeypatch):
+        for model in fetch():
+            assert model["aliases"] == [{"alias": "champ", "version": "1"}]
+            assert len(model["latest_versions"]) == 1
+
+    grant_role_permission(base, owner, version_tier, "*", "DENY")
+    with User(owner, pw, monkeypatch):
+        for model in fetch():
+            assert model.get("aliases", []) == []
+            assert model.get("latest_versions", []) == []
+
+
 def test_duplicate_prompt_tags_do_not_escape_a_model_deny(client, monkeypatch):
     """The store keeps the LAST duplicate tag value, so `[true, false]` creates a registered model.
 
@@ -8618,6 +8680,123 @@ def test_mcp_server_version_deny_applies_after_creation(fastapi_client, monkeypa
 
 
 @pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_version_deny_withholds_version_derived_server_fields(
+    fastapi_client, monkeypatch, prefix
+):
+    uri = fastapi_client.tracking_uri
+    owner, owner_pw = create_user(uri)
+    denied, denied_pw = create_user(uri)
+    version_icon = {"src": "https://example.com/dark.png", "theme": "dark"}
+    server_icon = {"src": "https://example.com/light.png", "theme": "light"}
+    servers = {
+        "com.test/nodesc": {"name": "com.test/nodesc"},
+        "com.test/owndesc": {
+            "name": "com.test/owndesc",
+            "description": "server-desc",
+            "icons": [server_icon],
+        },
+    }
+    with User(owner, owner_pw, monkeypatch):
+        for name, body in servers.items():
+            requests.post(url=uri + prefix, json=body, auth=(owner, owner_pw)).raise_for_status()
+            requests.post(
+                url=f"{uri}{prefix}/{name}/versions",
+                json={
+                    "server_json": {
+                        "name": name,
+                        "version": "1.0.0",
+                        "description": "version-desc",
+                        "icons": [version_icon],
+                    },
+                    "source": "https://example.com/server.py",
+                    "status": "active",
+                },
+                auth=(owner, owner_pw),
+            ).raise_for_status()
+            requests.post(
+                url=f"{uri}{prefix}/{name}/aliases",
+                json={"alias": "prod", "version": "1.0.0"},
+                auth=(owner, owner_pw),
+            ).raise_for_status()
+    grant_role_permission(uri, denied, "mcp_server", "*", "READ")
+    grant_role_permission(uri, denied, "mcp_server_version", "*", "DENY")
+
+    def fetch(auth):
+        by_name = {
+            name: requests.get(url=f"{uri}{prefix}/{name}", auth=auth).json() for name in servers
+        }
+        resp = requests.get(url=uri + prefix, auth=auth)
+        assert resp.status_code == 200
+        searched = {s["name"]: s for s in resp.json()["mcp_servers"] if s["name"] in servers}
+        return by_name, searched
+
+    with User(owner, owner_pw, monkeypatch):
+        by_name, searched = fetch((owner, owner_pw))
+    for server in (by_name["com.test/nodesc"], searched["com.test/nodesc"]):
+        assert server["description"] == "version-desc"
+        assert [i["source"] for i in server["icons"]] == ["version"]
+        assert server["status"] == "active"
+        assert server["latest_version"] == "1.0.0"
+        assert server["aliases"] == [{"alias": "prod", "version": "1.0.0"}]
+
+    with User(denied, denied_pw, monkeypatch):
+        by_name, searched = fetch((denied, denied_pw))
+    for server in (by_name["com.test/nodesc"], searched["com.test/nodesc"]):
+        assert server["description"] is None
+        assert server["icons"] is None
+        assert server["status"] is None
+        assert server["latest_version"] is None
+        assert server["aliases"] == []
+    # The server's own description and icons are not version data, so they survive.
+    for server in (by_name["com.test/owndesc"], searched["com.test/owndesc"]):
+        assert server["description"] == "server-desc"
+        assert [(i["src"], i["source"]) for i in server["icons"]] == [
+            (server_icon["src"], "server")
+        ]
+        assert server["status"] is None
+        assert server["latest_version"] is None
+        assert server["aliases"] == []
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_version_deny_refuses_a_search_filtering_on_status(
+    fastapi_client, monkeypatch, prefix
+):
+    uri = fastapi_client.tracking_uri
+    owner, owner_pw = create_user(uri)
+    denied, denied_pw = create_user(uri)
+    server_name = "com.test/status-filter"
+    with User(owner, owner_pw, monkeypatch):
+        requests.post(
+            url=uri + prefix, json={"name": server_name}, auth=(owner, owner_pw)
+        ).raise_for_status()
+    grant_role_permission(uri, denied, "mcp_server", "*", "READ")
+    grant_role_permission(uri, denied, "mcp_server_version", "*", "DENY")
+
+    def search(filter_string, auth):
+        return requests.get(url=uri + prefix, params={"filter_string": filter_string}, auth=auth)
+
+    status_filters = [
+        "status = 'active'",
+        "attributes.status = 'active'",
+        "`status` = 'active'",
+        "status='active' AND name LIKE '%'",
+    ]
+    with User(denied, denied_pw, monkeypatch):
+        for filter_string in status_filters:
+            assert search(filter_string, (denied, denied_pw)).status_code == 403, filter_string
+        # An unparsable filter is rejected by the parser before any row is read.
+        assert search("status ==", (denied, denied_pw)).status_code == 400
+        resp = search(f"name = '{server_name}'", (denied, denied_pw))
+        assert resp.status_code == 200
+        assert [s["name"] for s in resp.json()["mcp_servers"]] == [server_name]
+
+    with User(owner, owner_pw, monkeypatch):
+        for filter_string in status_filters:
+            assert search(filter_string, (owner, owner_pw)).status_code == 200, filter_string
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
 def test_mcp_version_grant_widens_as_well_as_narrows(fastapi_client, monkeypatch, prefix):
     """A version grant must be able to raise the action on a version, not only lower it.
 
@@ -8755,6 +8934,57 @@ def test_mcp_access_endpoint_withholds_a_denied_version(fastapi_client, monkeypa
             assert endpoint_id in resp.text or method == "PATCH", f"{method} {route} lost the row"
             leaked = _mcp_version_content_in(resp.text)
             assert not leaked, f"{method} {route} disclosed {leaked}"
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_description_redaction_follows_provenance(fastapi_client, monkeypatch, prefix):
+    # Comparing the response description with the version's would answer a denied caller's
+    # guesses: a PATCH matching the version's description came back null, any other was echoed.
+    admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    owner, owner_pw = create_user(fastapi_client.tracking_uri)
+    base = fastapi_client.tracking_uri
+    server_name = f"com.test/description-provenance{prefix.count('ajax')}"
+    version_description = "secret version description"
+    with User(owner, owner_pw, monkeypatch):
+        requests.post(
+            url=base + prefix, json={"name": server_name}, auth=(owner, owner_pw)
+        ).raise_for_status()
+        body = _version_create_body(server_name)
+        body["server_json"]["description"] = version_description
+        requests.post(
+            url=f"{base}{prefix}/{server_name}/versions", json=body, auth=(owner, owner_pw)
+        ).raise_for_status()
+        resp = requests.get(url=f"{base}{prefix}/{server_name}", auth=(owner, owner_pw))
+        assert resp.json()["description"] == version_description
+
+    requests.post(
+        url=f"{base}/api/3.0/mlflow/users/permissions/grant",
+        json={
+            "username": owner,
+            "resource_type": "mcp_server_version",
+            "resource_id": "*",
+            "permission": "DENY",
+        },
+        auth=admin_auth,
+    ).raise_for_status()
+
+    def descriptions():
+        get = requests.get(url=f"{base}{prefix}/{server_name}", auth=(owner, owner_pw))
+        search = requests.get(url=base + prefix, auth=(owner, owner_pw))
+        (listed,) = [s for s in search.json()["mcp_servers"] if s["name"] == server_name]
+        return get.json()["description"], listed["description"]
+
+    with User(owner, owner_pw, monkeypatch):
+        assert descriptions() == (None, None)
+        for guess in ("wrong guess", version_description):
+            resp = requests.patch(
+                url=f"{base}{prefix}/{server_name}",
+                json={"description": guess},
+                auth=(owner, owner_pw),
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["description"] == guess
+            assert descriptions() == (guess, guess)
 
 
 @pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])

@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from unittest import mock
 
 import numpy as np
@@ -829,3 +831,16 @@ def test_autologging_disabled_for_forecasting_model_predict():
 
     # assert `deepar.predict` does not trigger autologging (i.e. no new run is created)
     assert mlflow.last_active_run().info.run_id == last_run_id
+
+
+def test_importing_mlflow_pytorch_does_not_configure_root_logger():
+    code = """
+import logging
+
+import mlflow.pytorch
+
+root = logging.getLogger()
+print(logging.getLevelName(root.level), len(root.handlers))
+"""
+    stdout = subprocess.check_output([sys.executable, "-c", code], text=True)
+    assert stdout.split() == ["WARNING", "0"]

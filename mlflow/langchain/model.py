@@ -56,6 +56,7 @@ from mlflow.models.resources import DatabricksFunction, Resource, _ResourceBuild
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import (
     _convert_llm_input_data,
+    _get_saved_file_basename,
     _load_model_code_path,
     _save_example,
 )
@@ -881,7 +882,7 @@ def _load_model_from_local_fs(local_model_path, model_config_overrides=None):
         if isinstance(model_config, str):
             config_path = os.path.join(
                 local_model_path,
-                os.path.basename(model_config),
+                _get_saved_file_basename(model_config),
             )
             model_config = _validate_and_get_model_config_from_file(config_path)
 
@@ -890,7 +891,7 @@ def _load_model_from_local_fs(local_model_path, model_config_overrides=None):
         )
         model_code_path = os.path.join(
             local_model_path,
-            os.path.basename(flavor_code_path),
+            _get_saved_file_basename(flavor_code_path),
         )
         try:
             model = _load_model_code_path(

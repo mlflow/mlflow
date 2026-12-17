@@ -187,6 +187,26 @@
       },
       "last_updated_at": "2026-12-16"
     },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214-Fast": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 262144
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.6,
+        "output_per_million_tokens": 2.4,
+        "cache_read_per_million_tokens": 0.014
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-17"
+    },
     "deepseek-ai/DeepSeek-V4.1-Flash-Fast": {
       "mode": "chat",
       "context_window": {
