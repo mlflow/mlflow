@@ -213,20 +213,22 @@ def test_candidate_excludes_internal_issue_fixes(
 
 
 @pytest.mark.parametrize(
-    ("commits", "eligible"),
-    [(["head", "old"], True), (["old", "head"], True), (["old", "older"], False)],
+    ("copilot", "mlflow_review", "eligible"),
+    [("old", "head", True), ("head", "head", True), ("head", "old", False)],
 )
-def test_candidate_requires_an_approval_of_head(
+def test_candidate_requires_mlflow_review_approval_of_head(
     cli: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    commits: list[str],
+    copilot: str,
+    mlflow_review: str,
     eligible: bool,
 ) -> None:
     monkeypatch.setenv("BASE_BRANCH", "master")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     approvals = {
-        k: review(k, c, "Approved") for k, c in zip(sorted(cli.REVIEWERS), commits, strict=True)
+        cli.COPILOT: review(cli.COPILOT, copilot, "Approved"),
+        cli.MLFLOW_REVIEW: review(cli.MLFLOW_REVIEW, mlflow_review, "Approved"),
     }
     gh = Mock(return_value=b"{}")
     get_approvals = Mock(return_value=approvals)
@@ -240,7 +242,8 @@ def test_candidate_requires_an_approval_of_head(
     assert get_approvals.call_args_list == [call(123), call(123)]
     assert gh.call_args_list == [issue] * (2 if eligible else 1)
     if not eligible:
-        assert "awaits an approval of this commit" in (tmp_path / "summary").read_text()
+        summary = (tmp_path / "summary").read_text()
+        assert "awaits approval of this commit from mlflow-review[bot]" in summary
 
 
 RUN = {"id": 7, "head_branch": "master", "head_repository_id": 1, "repository_id": 1}

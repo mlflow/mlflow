@@ -173,8 +173,7 @@ def approved_reviews(number: int) -> dict[str, Review]:
         gh("api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
     )
     # GitHub returns reviews in chronological order, including superseded and dismissed reviews.
-    # A reviewer's latest review counts even if it covers a commit older than the head,
-    # as long as another reviewer approves the head.
+    # A reviewer's latest review counts even if it covers a commit older than the head.
     approvals: dict[str, Review] = {}
     for page in pages:
         for review in page:
@@ -220,8 +219,10 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, l
         reason = None
         if missing := sorted(REVIEWERS - approvals.keys()):
             reason = f"awaits approval from {', '.join(missing)}"
-        elif all(r["commit"] != head for r in approvals.values()):
-            reason = "awaits an approval of this commit"
+        # `/review` runs after every pushed fix, so its approval of an older commit means
+        # a review of the head is pending. Copilot reviews again only on request.
+        elif approvals[MLFLOW_REVIEW]["commit"] != head:
+            reason = f"awaits approval of this commit from {MLFLOW_REVIEW}"
         if reason:
             with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
                 print(f"- {revision_link(number, head)} {reason}.", file=summary)
