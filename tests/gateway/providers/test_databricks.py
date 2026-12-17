@@ -1,3 +1,4 @@
+import contextlib
 import json
 from unittest import mock
 
@@ -517,11 +518,20 @@ async def test_proxy_rejects_dot_segments(model_name, path):
         ("main.default.my_model", "/ai-gateway/mlflow"),
     ],
 )
+@pytest.mark.parametrize("shared_guard", [True, False])
 @pytest.mark.asyncio
-async def test_proxy_keeps_every_request_under_api_root(model_name, root_path):
+async def test_proxy_keeps_every_request_under_api_root(model_name, root_path, shared_guard):
     provider = _make_provider(model_name=model_name)
 
-    requested = await requested_proxy_paths(lambda path: provider.proxy(path, {}))
+    with contextlib.ExitStack() as stack:
+        if not shared_guard:
+            # Disable the guard in send_proxy_request so only the Databricks guard is exercised.
+            mock_check = stack.enter_context(
+                mock.patch("mlflow.gateway.providers.utils._has_dot_segment", return_value=False)
+            )
+        requested = await requested_proxy_paths(lambda path: provider.proxy(path, {}))
+    if not shared_guard:
+        mock_check.assert_called()
 
     assert ("a/a", f"{root_path}/a/a") in requested
     assert [(path, url) for path, url in requested if not is_under(url, root_path)] == []
