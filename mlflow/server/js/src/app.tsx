@@ -64,7 +64,7 @@ const DesignTokenCompatibilityStyles = () => {
           '--db-surface-subtle': theme.colors.backgroundSecondary,
           '--db-accent-surface': theme.colors.actionPrimaryBackgroundDefault,
           '--db-accent-surface-subtle': theme.colors.actionDefaultBackgroundHover,
-          '--db-accent-border': theme.colors.blue500,
+          '--db-accent-border': theme.colors.actionTertiaryTextDefault,
           '--db-accent-text': theme.colors.actionTertiaryTextDefault,
           '--db-caution-text': theme.colors.textValidationWarning,
           '--db-positive-text': theme.colors.textValidationSuccess,
