@@ -8,7 +8,6 @@ from mlflow.entities import SpanType
 from mlflow.entities.span import LiveSpan
 from mlflow.entities.span_event import SpanEvent
 from mlflow.entities.span_status import SpanStatusCode
-from mlflow.exceptions import MlflowException
 from mlflow.openai.constant import FLAVOR_NAME
 from mlflow.openai.utils.chat_schema import _parse_chat_completion_usage, set_span_chat_attributes
 from mlflow.telemetry.events import AutologgingEvent
@@ -23,7 +22,6 @@ from mlflow.tracing.distributed import _get_tracing_headers_from_span
 from mlflow.tracing.fluent import start_span_no_context
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils import TraceJSONEncoder
-from mlflow.utils import get_installed_version
 from mlflow.utils.autologging_utils import autologging_integration
 from mlflow.utils.autologging_utils.config import AutoLoggingConfig
 from mlflow.utils.autologging_utils.safety import safe_patch
@@ -41,8 +39,6 @@ def autolog(
 ):
     """
     Enables (or disables) and configures autologging from OpenAI to MLflow.
-    Raises :py:class:`MlflowException <mlflow.exceptions.MlflowException>`
-    if the OpenAI version < 1.0.
 
     Args:
         disable: If ``True``, disables the OpenAI autologging integration. If ``False``,
@@ -61,9 +57,6 @@ def autolog(
         disable_openai_agent_tracer: If ``True``, disable the OpenAI Agent SDK tracer. If ``False``,
             enable the OpenAI Agent SDK tracer. Default to ``True``.
     """
-    if (version := get_installed_version("openai")) is not None and version.major < 1:
-        raise MlflowException("OpenAI autologging is only supported for openai >= 1.0.0")
-
     # This needs to be called before doing any safe-patching (otherwise safe-patch will be no-op).
     # TODO: since this implementation is inconsistent, explore a universal way to solve the issue.
     _autolog(
