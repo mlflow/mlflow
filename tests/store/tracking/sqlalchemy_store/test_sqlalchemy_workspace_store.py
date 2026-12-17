@@ -94,7 +94,9 @@ from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 from tests.store.tracking.sqlalchemy_store.conftest import (
     IS_MSSQL,
+    IS_SQLITE,
     _create_trace,
+    _record_sqlite_regexp_inputs,
     create_test_span,
 )
 from tests.store.tracking.sqlalchemy_store.test_sqlalchemy_store_scorers import (
@@ -1955,6 +1957,44 @@ def test_search_traces_with_assessment_pattern_filters_is_workspace_scoped(
             locations=[exp_a], filter_string="feedback.rating LIKE 'go%'"
         )
         assert traces == []
+
+
+@pytest.mark.skipif(not IS_SQLITE, reason="Records the inputs of the SQLite REGEXP function.")
+def test_search_traces_assessment_value_filters_only_evaluate_active_workspace(
+    workspace_tracking_store,
+):
+    source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
+    session_metadata = {TraceMetadataKey.TRACE_SESSION: "shared-session"}
+
+    with WorkspaceContext("team-assessment-regexp-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp-assessment-regexp-a")
+        _create_trace(workspace_tracking_store, "trace-a", exp_a, trace_metadata=session_metadata)
+        workspace_tracking_store.create_assessment(
+            Expectation(trace_id="trace-a", name="label", value="team-a", source=source)
+        )
+
+    with WorkspaceContext("team-assessment-regexp-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp-assessment-regexp-b")
+        _create_trace(workspace_tracking_store, "trace-b", exp_b, trace_metadata=session_metadata)
+        workspace_tracking_store.create_assessment(
+            Expectation(
+                trace_id="trace-b",
+                name="label",
+                value="team-b",
+                source=source,
+                metadata=session_metadata,
+            )
+        )
+
+    regexp_inputs = _record_sqlite_regexp_inputs(workspace_tracking_store)
+
+    with WorkspaceContext("team-assessment-regexp-a"):
+        traces, _ = workspace_tracking_store.search_traces(
+            locations=[exp_a], filter_string="expectation.label RLIKE '^team'"
+        )
+
+    assert [trace.trace_id for trace in traces] == ["trace-a"]
+    assert set(regexp_inputs) == {"team-a"}
 
 
 @pytest.mark.parametrize(
