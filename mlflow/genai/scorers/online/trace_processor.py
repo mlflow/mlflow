@@ -218,7 +218,10 @@ class OnlineTraceScoringProcessor:
                 reason = f"The trace is not in experiment {self._experiment_id}."
             elif TraceMetadataKey.SOURCE_RUN in trace.info.trace_metadata:
                 # process_traces leaves these out with EXCLUDE_EVAL_RUN_TRACES_FILTER.
-                reason = "Automatic evaluation does not score traces from evaluation runs."
+                reason = (
+                    "This trace would be skipped by a scheduled scorer because it was logged "
+                    "during an MLflow run, for example by mlflow.genai.evaluate()."
+                )
             else:
                 reason = None
                 tasks[trace_id] = TraceScoringTask(

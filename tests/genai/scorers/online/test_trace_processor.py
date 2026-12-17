@@ -973,7 +973,8 @@ def test_dry_run_scores_each_given_trace_once_and_writes_nothing(
         (make_trace("tr-1", experiment_id="exp2"), "The trace is not in experiment exp1."),
         (
             make_trace("tr-1", trace_metadata={TraceMetadataKey.SOURCE_RUN: "run-1"}),
-            "Automatic evaluation does not score traces from evaluation runs.",
+            "This trace would be skipped by a scheduled scorer because it was logged during an "
+            "MLflow run, for example by mlflow.genai.evaluate().",
         ),
     ],
     ids=["missing", "other_experiment", "evaluation_run"],
