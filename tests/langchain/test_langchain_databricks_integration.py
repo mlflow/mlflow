@@ -2,12 +2,8 @@
 from typing import Generator
 from unittest import mock
 
-import langchain
 import pytest
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.prompts import PromptTemplate
 from openai.types.chat.chat_completion import ChatCompletion
-from packaging.version import Version
 
 import mlflow
 
@@ -51,27 +47,25 @@ def mock_client(monkeypatch) -> Generator:
         yield
 
 
-@pytest.fixture
-def model_path(tmp_path):
-    return tmp_path / "model"
+def test_save_and_load_chat_databricks(tmp_path):
+    model_path = tmp_path / "model"
+    code_path = tmp_path / "chain.py"
+    code_path.write_text(
+        """from databricks_langchain import ChatDatabricks
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import PromptTemplate
 
+import mlflow
 
-# TODO: Remove this once databricks-langchain supports v1
-@pytest.mark.skipif(
-    Version(langchain.__version__).major >= 1,
-    reason="databricks-langchain does not support v1 yet",
-)
-def test_save_and_load_chat_databricks(model_path):
-    from databricks_langchain import ChatDatabricks
-
-    llm = ChatDatabricks(endpoint="databricks-meta-llama-3-70b-instruct")
-    prompt = PromptTemplate.from_template("What is {product}?")
-    chain = prompt | llm | StrOutputParser()
-
-    mlflow.langchain.save_model(chain, path=model_path)
+llm = ChatDatabricks(endpoint="databricks-meta-llama-3-70b-instruct")
+prompt = PromptTemplate.from_template("What is {product}?")
+mlflow.models.set_model(prompt | llm | StrOutputParser())
+"""
+    )
+    mlflow.langchain.save_model(str(code_path), path=model_path)
 
     loaded_model = mlflow.langchain.load_model(model_path)
-    assert loaded_model == chain
+    assert loaded_model.invoke({"product": "MLflow"}) == "What is MLflow?"
 
     loaded_pyfunc_model = mlflow.pyfunc.load_model(model_path)
     prediction = loaded_pyfunc_model.predict([{"product": "MLflow"}])
