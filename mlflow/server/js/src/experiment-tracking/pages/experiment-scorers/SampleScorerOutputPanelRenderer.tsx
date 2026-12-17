@@ -82,6 +82,8 @@ interface SampleScorerOutputPanelRendererProps {
   onSelectedItemIdsChange: (selectedItemIds: string[]) => void;
   // Shown under the header, in every state
   runModeSelector?: React.ReactNode;
+  // Shown under the spinner while the scorer runs
+  loadingNote?: React.ReactNode;
 }
 
 const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererProps> = ({
@@ -100,6 +102,7 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
   selectedItemIds,
   onSelectedItemIdsChange,
   runModeSelector,
+  loadingNote,
 }) => {
   const { theme } = useDesignSystemTheme();
 
@@ -315,6 +318,8 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
           >
             {isLoading ? (
               <>
+                {/* Spinner, title, note, then the action, in the order of the design system's Empty state */}
+                <Spinner size="default" css={{ marginBottom: theme.spacing.md }} />
                 <Typography.Text size="lg" color="secondary" bold css={{ margin: 0, marginBottom: theme.spacing.xs }}>
                   <FormattedMessage
                     defaultMessage="Evaluating {isTraces, select, true {traces} other {sessions}}..."
@@ -322,14 +327,20 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
                     values={{ isTraces: evaluationScope === ScorerEvaluationScope.TRACES }}
                   />
                 </Typography.Text>
-                <Spinner size="default" css={{ marginBottom: theme.spacing.md }} />
-                <Button
-                  componentId="codegen_mlflow_web_js_src_experiment_tracking_pages_experiment_scorers_samplescoreroutputpanelrenderer_cancel"
-                  icon={<StopCircleFillIcon />}
-                  onClick={handleCancel}
-                >
-                  <FormattedMessage defaultMessage="Cancel" description="Button text for canceling evaluation" />
-                </Button>
+                {loadingNote && (
+                  <Typography.Text color="secondary" css={{ margin: 0 }}>
+                    {loadingNote}
+                  </Typography.Text>
+                )}
+                <div css={{ marginTop: theme.spacing.md }}>
+                  <Button
+                    componentId="codegen_mlflow_web_js_src_experiment_tracking_pages_experiment_scorers_samplescoreroutputpanelrenderer_cancel"
+                    icon={<StopCircleFillIcon />}
+                    onClick={handleCancel}
+                  >
+                    <FormattedMessage defaultMessage="Cancel" description="Button text for canceling evaluation" />
+                  </Button>
+                </div>
               </>
             ) : (
               <>

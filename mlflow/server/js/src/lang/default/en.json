@@ -16979,6 +16979,10 @@
     "defaultMessage": "Evaluation runs",
     "description": "Evaluation run count in a selected overview chart range"
   },
+  "oEI6A4": {
+    "defaultMessage": "This may take a few minutes before results populate here.",
+    "description": "Shown while a scorer dry run runs, which takes longer than a quick test"
+  },
   "oH2nPk": {
     "defaultMessage": "Please ensure you have a webhook configured to receive budget alert events. You can create one in the 'Budget alert webhooks' section on this page.",
     "description": "Info message when alert action is selected for budget policy"

@@ -3,7 +3,7 @@ import { useSqlWarehouseContextSafe } from '../experiment-page-tabs/SqlWarehouse
 import { createTraceLocationForExperiment } from '@databricks/web-shared/genai-traces-table';
 import type { Control } from 'react-hook-form';
 import { useWatch, useFormState } from 'react-hook-form';
-import { useIntl } from '@databricks/i18n';
+import { FormattedMessage, useIntl } from '@databricks/i18n';
 import { type ScorerFormData } from './utils/scorerTransformUtils';
 import { useEvaluateTraces } from './useEvaluateTraces';
 import SampleScorerOutputPanelRenderer from './SampleScorerOutputPanelRenderer';
@@ -428,6 +428,14 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
           dryRunUnavailableReason={dryRunUnavailableReason}
           warning={unsavedChangesWarning}
         />
+      }
+      loadingNote={
+        isDryRun && (
+          <FormattedMessage
+            defaultMessage="This may take a few minutes before results populate here."
+            description="Shown while a scorer dry run runs, which takes longer than a quick test"
+          />
+        )
       }
     />
   );

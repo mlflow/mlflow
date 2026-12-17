@@ -175,6 +175,32 @@ describe('useEvaluateTracesAsync', () => {
     ]);
   });
 
+  it('says a dry run was stopped when it runs past its time limit', async () => {
+    server.use(
+      rest.post('ajax-api/3.0/mlflow/scorer/invoke', (_req, res, ctx) =>
+        res(ctx.json({ jobs: [{ job_id: 'job-1' }] })),
+      ),
+      rest.get('ajax-api/3.0/jobs/job-1', (_req, res, ctx) => res(ctx.json({ status: 'TIMEOUT', result: null }))),
+    );
+    setupTraceFetchHandlers(server, new Map([['trace-1', createMockTrace('trace-1')]]));
+    const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+
+    act(() => {
+      result.current[0]({
+        itemIds: ['trace-1'],
+        locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' }],
+        experimentId: 'exp-123',
+        judgeInstructions: '',
+        serializedScorer: JSON.stringify({ name: 'quality' }),
+        dryRunScorer: { name: 'quality', version: 2 },
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current[1].error?.message).toBe('The dry run took longer than 5 minutes and was stopped.'),
+    );
+  });
+
   describe('Happy Path - Job Initiation and Job Succeeds', () => {
     it('should successfully start evaluation job and return results when job succeeds', async () => {
       const traceId = 'trace-1';

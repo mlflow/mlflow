@@ -170,7 +170,7 @@ Navigate to your experiment in the MLflow UI to see results.
 
 To check a judge before you rely on its automatic evaluation, dry run it from the judge's edit dialog in the MLflow UI. In the preview, under **Choose a test mode**, choose **Dry run**, pick up to 20 traces, and run the test. The server scores each trace the way automatic evaluation would, with the same checks and, for a code-based scorer, in [job containers](/self-hosting/job-containers), and the preview shows each trace's result. Every chosen trace is scored, whatever the judge's sample rate and filter, and nothing is saved to the traces.
 
-If automatic evaluation would skip the judge, the dry run fails with the reason. A trace that automatic evaluation doesn't score, such as a trace from an evaluation run, shows why. A dry run runs the latest saved version, so save your edits first. Session-level judges can't be dry run yet, and one dry run per experiment runs at a time.
+If automatic evaluation would skip the judge, the dry run fails with the reason. A trace that automatic evaluation doesn't score, such as a trace from an evaluation run, shows why. A dry run runs the latest saved version, so save your edits first. Session-level judges can't be dry run yet, one dry run per experiment runs at a time, and a dry run stops if it takes longer than 5 minutes.
 
 ## Configuration Options
 

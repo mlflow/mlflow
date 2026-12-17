@@ -522,9 +522,13 @@ describe('SampleScorerOutputPanelContainer', () => {
 
     it('runs the saved scorer by name and version, without the form edits', async () => {
       renderComponent({ savedScorer, selectedItemIds: ['trace-1'] });
+      expect(latestProps().loadingNote).toBeFalsy();
 
       chooseDryRun();
       expect(runModeSelectorProps().mode).toBe('dryRun');
+      expect((latestProps().loadingNote as ReactElement).props.defaultMessage).toBe(
+        'This may take a few minutes before results populate here.',
+      );
       await act(() => latestProps().handleRunScorer());
 
       expect(mockEvaluateTraces).toHaveBeenCalledWith(
