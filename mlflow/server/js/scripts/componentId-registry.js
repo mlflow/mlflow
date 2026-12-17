@@ -549,7 +549,6 @@ module.exports = {
   "mlflow.agent_plugin.beta_tag": "",
 
   // -- mlflow.agent_plugin_registry --
-  "mlflow.agent_plugin_registry.create": "",
   "mlflow.agent_plugin_registry.empty_state.create": "",
   "mlflow.agent_plugin_registry.error": "",
   "mlflow.agent_plugin_registry.error.retry": "",

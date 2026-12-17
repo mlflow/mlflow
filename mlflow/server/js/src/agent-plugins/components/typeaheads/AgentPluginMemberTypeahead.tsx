@@ -10,24 +10,20 @@ import {
 import { FormattedMessage, useIntl } from 'react-intl';
 import { TYPEAHEAD_FILTER_WIDTH } from '../const';
 import { useAgentPluginMembers } from '../../hooks/useAgentPluginMembers';
-import { formatSkillIdentity } from '../../../skill-registry/utils';
 
 export enum MemberKind {
   SKILL = 'skill',
   MCP = 'mcp',
 }
 
-export type MemberOption =
-  | { kind: MemberKind.SKILL; name: string; organization: string }
-  | { kind: MemberKind.MCP; name: string };
-
-const getLabel = (item: MemberOption | null | undefined): string => {
-  if (!item) return '';
-
-  return item.kind === MemberKind.SKILL ? formatSkillIdentity(item.name, item.organization) : item.name;
+export type MemberOption = {
+  kind: MemberKind;
+  name: string;
 };
 
-const getMemberKey = (item: MemberOption | null | undefined): string => (item ? `${item.kind}:${getLabel(item)}` : '');
+const getLabel = (item: MemberOption | null | undefined): string => item?.name ?? '';
+
+const getMemberKey = (item: MemberOption | null | undefined): string => (item ? `${item.kind}:${item.name}` : '');
 
 type MemberTypeaheadProps = {
   value: MemberOption | null;
@@ -39,22 +35,15 @@ export const AgentPluginMemberTypeahead = ({ value, onChange }: MemberTypeaheadP
   const [query, setQuery] = useState('');
   const [isOpen, setIsOpen] = useState(false);
 
-  const { skills, mcpServerNames, isFetching, error } = useAgentPluginMembers(isOpen);
+  const { skillNames, mcpServerNames, isFetching, error } = useAgentPluginMembers(isOpen);
 
   const items = useMemo(() => {
-    const text = query.trim();
-    const needle = text.toLowerCase();
-
-    const skillOptions: MemberOption[] = skills.map(({ name, organization }) => ({
-      kind: MemberKind.SKILL,
-      name,
-      organization,
-    }));
+    const needle = query.trim().toLowerCase();
+    const skillOptions: MemberOption[] = skillNames.map((name) => ({ kind: MemberKind.SKILL, name }));
     const mcpOptions: MemberOption[] = mcpServerNames.map((name) => ({ kind: MemberKind.MCP, name }));
 
-    const uniqueOptions = new Map([...skillOptions, ...mcpOptions].map((item) => [getMemberKey(item), item]));
-    return [...uniqueOptions.values()].filter((item) => getLabel(item).toLowerCase().includes(needle));
-  }, [query, skills, mcpServerNames]);
+    return [...skillOptions, ...mcpOptions].filter(({ name }) => name.toLowerCase().includes(needle));
+  }, [query, skillNames, mcpServerNames]);
 
   const applyValue = useCallback(
     (next: MemberOption | null | undefined) => {

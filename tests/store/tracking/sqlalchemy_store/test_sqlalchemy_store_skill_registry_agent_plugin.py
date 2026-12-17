@@ -1007,6 +1007,61 @@ def test_get_agent_plugin_version_returns_immutable_snapshot(store):
     assert version.mcp_servers == {}
 
 
+@pytest.mark.parametrize("operation", ["get", "search"])
+def test_agent_plugin_version_reads_load_collections_separately(store, operation):
+    name = "developer-tools"
+    store.create_agent_plugin(name, organization="acme")
+    _seed_skill_version(store)
+    for major in range(1, 4):
+        version = f"{major}.0.0"
+        _create_plugin_version(
+            store,
+            version,
+            skills=["skills:/@acme/linting/1"],
+            mcp_servers={"search": MCPAccessEndpoint(url="https://example.com/mcp")},
+        )
+        store.set_agent_plugin_version_tag(name, version, "release", version, organization="acme")
+        store.set_agent_plugin_alias(name, f"release-{major}", version, organization="acme")
+
+    statements = []
+
+    def capture_statement(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement.lower())
+
+    sqlalchemy.event.listen(store.engine, "before_cursor_execute", capture_statement)
+    try:
+        if operation == "get":
+            versions = [store.get_agent_plugin_version(name, "3.0.0", organization="acme")]
+        else:
+            versions = store.search_agent_plugin_versions(
+                name, organization="acme", order_by=["version DESC"], max_results=2
+            )
+    finally:
+        sqlalchemy.event.remove(store.engine, "before_cursor_execute", capture_statement)
+
+    assert [v.version for v in versions] == (
+        ["3.0.0"] if operation == "get" else ["3.0.0", "2.0.0"]
+    )
+    for v in versions:
+        assert v.skills == ["skills:/@acme/linting/1"]
+        assert list(v.mcp_servers) == ["search"]
+        assert v.tags == {"release": v.version}
+        assert v.aliases == [f"release-{v.version[0]}"]
+
+    # Check withdrawal once, then load each collection without a cross product or N+1.
+    assert sum("skill_versions" in sql for sql in statements) == 1
+    assert len(statements) <= 6
+    collections = (
+        SqlAgentPluginVersionMember,
+        SqlAgentPluginVersionMCPMember,
+        SqlAgentPluginVersionTag,
+        SqlAgentPluginAlias,
+    )
+    for sql in statements:
+        assert sum(model.__tablename__ in sql for model in collections) <= 1
+
+
 def test_search_agent_plugin_versions_excludes_deleted_and_paginates(store):
     _seed_plugin_version(store, version="1.0.0", status=SkillStatus.ACTIVE.value)
     _seed_plugin_version(store, version="2.0.0", status=SkillStatus.DEPRECATED.value)

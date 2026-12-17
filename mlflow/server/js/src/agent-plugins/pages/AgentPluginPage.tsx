@@ -1,15 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  Alert,
-  Button,
-  Empty,
-  Header,
-  LockIcon,
-  PlugIcon,
-  PlusIcon,
-  Spacer,
-  useDesignSystemTheme,
-} from '@databricks/design-system';
+import { Alert, Empty, Header, LockIcon, PlugIcon, Spacer, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 import { PermissionError } from '@databricks/web-shared/errors';
 import { useDebounce } from 'use-debounce';
@@ -33,7 +23,6 @@ const isPermissionDeniedError = (error: Error | undefined) =>
 const AgentPluginPage = () => {
   const { theme } = useDesignSystemTheme();
   const navigate = useNavigate();
-  const [registerOpen, setRegisterOpen] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
   const [isActive, setIsActive] = useState<boolean>(true);
   const [member, setMember] = useState<MemberOption | null>(null);
@@ -82,14 +71,6 @@ const AgentPluginPage = () => {
     isPageEmpty &&
     !isCheckingCatalog &&
     (!hasActiveFilters || (onlyActiveFilter && !unfilteredError && !unfilteredAgentPlugins?.length));
-  const showHeaderCreate =
-    Boolean(error) ||
-    (hasActiveFilters && !onlyActiveFilter) ||
-    hasPreviousPage ||
-    Boolean(plugins?.length) ||
-    Boolean(unfilteredAgentPlugins?.length) ||
-    Boolean(unfilteredError);
-  const openRegister = () => setRegisterOpen(true);
 
   useEffect(() => {
     let added = false;
@@ -116,21 +97,6 @@ const AgentPluginPage = () => {
             <FormattedMessage defaultMessage="Agent Plugins" description="Agent Plugin Registry page title" />
             <AgentPluginBetaTag />
           </span>
-        }
-        buttons={
-          showHeaderCreate ? (
-            <Button
-              componentId="mlflow.agent_plugin_registry.create"
-              type="primary"
-              icon={<PlusIcon />}
-              onClick={openRegister}
-            >
-              <FormattedMessage
-                defaultMessage="Create agent plugin"
-                description="Button that opens agent plugin registration"
-              />
-            </Button>
-          ) : undefined
         }
       />
       <Spacer shrinks={false} />
@@ -208,7 +174,6 @@ const AgentPluginPage = () => {
                 hasPreviousPage={hasPreviousPage}
                 isLoading={isLoading || isCheckingCatalog}
                 isFiltered={hasActiveFilters && !isCatalogEmpty}
-                onCreateAgentPlugin={isCatalogEmpty ? openRegister : undefined}
                 onNextPage={onNextPage}
                 onPreviousPage={onPreviousPage}
                 pageSizeSelect={pageSizeSelect}

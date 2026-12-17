@@ -141,6 +141,32 @@ def test_import_creates_complete_snapshot(store, status, reason, organization):
     assert all(n == 1 for n in _counts(store).values())
 
 
+def test_imported_skill_keeps_draft_reason_when_status_omitted(store):
+    _import(store, status="draft", status_reason="Needs review")
+
+    assert store.update_skill_version("review", 1).status_reason == "Needs review"
+    assert store.get_skill_version("review", 1).status_reason == "Needs review"
+
+
+@pytest.mark.parametrize(
+    ("method", "status"), [("update", "active"), ("update", "deleted"), ("delete", "deleted")]
+)
+def test_imported_skill_clears_draft_reason_on_status_change(store, method, status):
+    _import(store, status="draft", status_reason="Needs review")
+
+    if method == "delete":
+        store.delete_skill_version("review", 1)
+    else:
+        updated = store.update_skill_version("review", 1, status=status)
+        assert updated.status == status
+        assert updated.status_reason is None
+
+    with store.ManagedSessionMaker() as session:
+        row = store._get_query(session, SqlSkillVersion).one()
+        assert row.status == status
+        assert row.status_reason is None
+
+
 @pytest.mark.parametrize("members", [None, []])
 @pytest.mark.parametrize("mcp", [False, True])
 def test_import_accepts_empty_and_mcp_only_packages(store, members, mcp):

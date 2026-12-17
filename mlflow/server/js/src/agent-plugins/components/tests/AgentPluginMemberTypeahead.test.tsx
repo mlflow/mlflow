@@ -34,38 +34,32 @@ const renderTypeahead = (initialValue: MemberOption | null = null) => {
 describe('AgentPluginMemberTypeahead', () => {
   beforeEach(() => {
     jest.mocked(useAgentPluginMembers).mockReturnValue({
-      skills: [
-        { name: 'code-review', organization: 'acme' },
-        { name: 'code-review', organization: 'acme' },
-        { name: 'code-review', organization: 'research' },
-        { name: 'shared', organization: '' },
-      ],
-      mcpServerNames: ['shared', 'shared', 'com.acme/search'],
+      skillNames: ['code-review', 'shared'],
+      mcpServerNames: ['shared', 'com.acme/search'],
       isFetching: false,
       error: null,
     });
   });
 
-  it('groups registered members and deduplicates identities without merging organizations or kinds', async () => {
+  it('groups registered members without merging same-named Skills and MCP servers', async () => {
     const { input } = renderTypeahead();
     await userEvent.click(input);
 
     expect(screen.getByText('Skills')).toBeInTheDocument();
     expect(screen.getByText('MCP Servers')).toBeInTheDocument();
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
-      '@acme/code-review',
-      '@research/code-review',
+      'code-review',
       'shared',
       'shared',
       'com.acme/search',
     ]);
   });
 
-  it('filters names and organizations', async () => {
+  it('filters member names case-insensitively', async () => {
     const { input, onChange } = renderTypeahead();
-    await userEvent.type(input, '@ReSeArCh/Code');
+    await userEvent.type(input, 'CoDe');
 
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['@research/code-review']);
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['code-review']);
 
     await userEvent.clear(input);
     await userEvent.type(input, 'unregistered', { skipClick: true });
@@ -86,26 +80,16 @@ describe('AgentPluginMemberTypeahead', () => {
     expect(input).toHaveValue('com.acme/searchx');
   });
 
-  it('selects distinct organizations and same-named member kinds, then clears selection', async () => {
-    const { input, onChange } = renderTypeahead({ kind: MemberKind.SKILL, name: 'code-review', organization: 'acme' });
-    expect(input).toHaveValue('@acme/code-review');
-
-    await userEvent.click(input);
-    await userEvent.click(screen.getByRole('option', { name: '@research/code-review' }));
-    expect(onChange).toHaveBeenLastCalledWith({
-      kind: MemberKind.SKILL,
-      name: 'code-review',
-      organization: 'research',
-    });
-    expect(input).toHaveValue('@research/code-review');
+  it('selects same-named member kinds, then clears selection', async () => {
+    const { input, onChange } = renderTypeahead({ kind: MemberKind.SKILL, name: 'code-review' });
+    expect(input).toHaveValue('code-review');
 
     await userEvent.clear(input);
     await userEvent.type(input, 'shared');
     await userEvent.click(screen.getAllByRole('option', { name: 'shared' })[0]);
-    expect(onChange).toHaveBeenLastCalledWith({ kind: MemberKind.SKILL, name: 'shared', organization: '' });
+    expect(onChange).toHaveBeenLastCalledWith({ kind: MemberKind.SKILL, name: 'shared' });
 
-    await userEvent.clear(input);
-    await userEvent.type(input, 'shared');
+    await userEvent.click(input);
     await userEvent.click(screen.getAllByRole('option', { name: 'shared' })[1]);
     expect(onChange).toHaveBeenLastCalledWith({ kind: MemberKind.MCP, name: 'shared' });
 

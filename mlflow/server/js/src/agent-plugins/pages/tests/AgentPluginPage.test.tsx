@@ -9,7 +9,7 @@ import { getAjaxUrl } from '../../../common/utils/FetchUtils';
 import { testRoute, TestRouter } from '../../../common/utils/RoutingTestUtils';
 import { setupServer } from '../../../common/utils/setup-msw';
 import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
-import { createMockSkill, getMockedSearchSkillsResponse } from '../../../skill-registry/test-utils';
+import { createMockSkill } from '../../../skill-registry/test-utils';
 import { createMockMCPServer, getMockedSearchMCPServersResponse } from '../../../mcp-registry/test-utils';
 import { createMockAgentPlugin } from '../../test-utils';
 import { AgentPluginStatus } from '../../types';
@@ -55,10 +55,21 @@ describe('AgentPluginPage', () => {
 
     const link = await screen.findByRole('link', { name: 'pr-workflow' });
     expect(screen.getByText('Agent Plugins')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create agent plugin/i })).not.toBeInTheDocument();
     expect(link).toHaveAttribute('href', '/agent-plugins/@acme/pr-workflow');
 
     await userEvent.click(link);
     expect(await screen.findByText('Agent plugin detail')).toBeInTheDocument();
+  });
+
+  it('shows the empty registry without offering to create a plugin', async () => {
+    server.use(
+      rest.get(getAjaxUrl(BASE_URL), (_req, res, ctx) => res(ctx.json({ agent_plugins: [], next_page_token: null }))),
+    );
+    renderPage();
+
+    expect(await screen.findByText('No agent plugins yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create agent plugin/i })).not.toBeInTheDocument();
   });
 
   it('does not mistake an empty search result for an empty registry', async () => {
@@ -78,18 +89,23 @@ describe('AgentPluginPage', () => {
 
     expect(await screen.findByText(/no agent plugins found/i)).toBeInTheDocument();
     expect(capturedFilters).toContain("search_text ILIKE '%missing%' AND status = 'active'");
-    expect(screen.getByRole('button', { name: /create agent plugin/i })).toBeInTheDocument();
-    expect(screen.queryByText(/register and catalog agent plugins/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /create agent plugin/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('No agent plugins yet')).not.toBeInTheDocument();
   });
 
   it('combines catalog filters and replaces the selected member kind', async () => {
     const capturedFilters: (string | null)[] = [];
     server.use(
-      getMockedSearchSkillsResponse([
-        createMockSkill({ name: 'code-review', organization: 'acme' }),
-        createMockSkill({ name: 'code-review', organization: 'research' }),
-        createMockSkill({ name: 'local-review', organization: '' }),
-      ]),
+      rest.get(getAjaxUrl('ajax-api/3.0/mlflow/skills'), (req, res, ctx) => {
+        const secondPage = req.url.searchParams.get('page_token') === 'page-2';
+        const skills = secondPage
+          ? [
+              createMockSkill({ name: 'code-review', organization: 'research' }),
+              createMockSkill({ name: 'local-review', organization: '' }),
+            ]
+          : [createMockSkill({ name: 'code-review', organization: 'engineering' })];
+        return res(ctx.json({ skills, next_page_token: secondPage ? null : 'page-2' }));
+      }),
       getMockedSearchMCPServersResponse([createMockMCPServer({ name: 'com.acme/search' })]),
       rest.get(getAjaxUrl(BASE_URL), (req, res, ctx) => {
         capturedFilters.push(req.url.searchParams.get('filter_string'));
@@ -115,16 +131,16 @@ describe('AgentPluginPage', () => {
     const memberInput = screen.getByRole('textbox', { name: 'Any member' });
 
     await userEvent.click(memberInput);
-    expect(await screen.findByRole('option', { name: '@acme/code-review' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '@research/code-review' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'local-review' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'com.acme/search' })).toBeInTheDocument();
+    await screen.findByRole('option', { name: 'local-review' });
+    await screen.findByRole('option', { name: 'com.acme/search' });
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'code-review',
+      'local-review',
+      'com.acme/search',
+    ]);
 
-    await userEvent.clear(memberInput);
-    await userEvent.type(memberInput, '@acme/code', { skipClick: true });
-    expect(screen.queryByRole('option', { name: '@research/code-review' })).not.toBeInTheDocument();
-    await userEvent.click(await screen.findByRole('option', { name: '@acme/code-review' }));
-    expect(memberInput).toHaveValue('@acme/code-review');
+    await userEvent.click(screen.getByRole('option', { name: 'code-review' }));
+    expect(memberInput).toHaveValue('code-review');
 
     const baseFilter = "search_text ILIKE '%review%' AND status = 'active' AND organization = 'acme'";
     const sourceFilter = `${baseFilter} AND source_type = 'assembled'`;
@@ -132,11 +148,6 @@ describe('AgentPluginPage', () => {
     await waitFor(() => {
       expect(capturedFilters[capturedFilters.length - 1]).toBe(`${sourceFilter} AND member_name = 'code-review'`);
     });
-
-    await userEvent.clear(memberInput);
-    await userEvent.type(memberInput, '@research/code');
-    await userEvent.click(await screen.findByRole('option', { name: '@research/code-review' }));
-    expect(memberInput).toHaveValue('@research/code-review');
 
     await userEvent.clear(memberInput);
     await userEvent.type(memberInput, 'com.acme/search');

@@ -8,7 +8,7 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import joinedload, subqueryload
+from sqlalchemy.orm import joinedload, load_only, subqueryload
 
 from mlflow.entities.agent_plugin import AgentPlugin
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
@@ -82,6 +82,7 @@ from mlflow.telemetry.events import (
     SkillRegistryCreateSkillVersionEvent,
 )
 from mlflow.telemetry.track import record_usage_event
+from mlflow.utils import chunk_list
 from mlflow.utils.search_utils import (
     SearchAgentPluginUtils,
     SearchAgentPluginVersionUtils,
@@ -178,14 +179,9 @@ class SqlAlchemySkillRegistryMixin:
         self, session, *, include_deleted=False, include_withdrawn=False
     ):
         query = self._get_query(session, SqlAgentPluginVersion).options(
-            # Load all relationships needed by to_mlflow_entity() in the same
-            # statement as the eligibility check. A subqueryload would re-evaluate
-            # that check and could return a selected version with inconsistent
-            # relationships after a concurrent Skill withdrawal.
-            joinedload(SqlAgentPluginVersion.plugin).joinedload(SqlAgentPlugin.plugin_aliases),
-            joinedload(SqlAgentPluginVersion.version_tags),
-            joinedload(SqlAgentPluginVersion.members),
-            joinedload(SqlAgentPluginVersion.mcp_members),
+            # All versions share one parent. Load its aliases once by identity
+            # when converting to entities, without multiplying the version rows.
+            joinedload(SqlAgentPluginVersion.plugin).load_only(SqlAgentPlugin.name),
         )
         if not include_deleted:
             query = query.filter(SqlAgentPluginVersion.status != SkillStatus.DELETED.value)
@@ -915,15 +911,34 @@ class SqlAlchemySkillRegistryMixin:
                     ),
                 )
             rows = query.order_by(*order_clauses).offset(offset).limit(max_results + 1).all()
-            versions = [version.to_mlflow_entity() for version in rows]
-            return paginate_results(
-                versions,
+            page = paginate_results(
+                rows,
                 max_results=max_results,
                 offset=offset,
                 filter_string=filter_string,
                 order_by=order_by,
                 query_scope=token_scope,
             )
+            # Populate the selected objects in this session without rechecking eligibility
+            # after a concurrent Skill withdrawal. A scalar IN also works on SQL Server.
+            for batch in chunk_list(page, self._ID_CHUNK_SIZE):
+                (
+                    self
+                    ._get_query(session, SqlAgentPluginVersion)
+                    .filter(
+                        SqlAgentPluginVersion.name == name,
+                        SqlAgentPluginVersion.organization == organization,
+                        SqlAgentPluginVersion.version.in_([row.version for row in batch]),
+                    )
+                    .options(
+                        load_only(SqlAgentPluginVersion.version),
+                        subqueryload(SqlAgentPluginVersion.version_tags),
+                        subqueryload(SqlAgentPluginVersion.members),
+                        subqueryload(SqlAgentPluginVersion.mcp_members),
+                    )
+                    .all()
+                )
+            return PagedList([row.to_mlflow_entity() for row in page], page.token)
 
     @staticmethod
     def _validate_agent_plugin_status_reason(status_reason) -> None:
@@ -2347,6 +2362,7 @@ class SqlAlchemySkillRegistryMixin:
                 .update(
                     {
                         SqlSkillVersion.status: new_status.value,
+                        SqlSkillVersion.status_reason: None,
                         SqlSkillVersion.last_updated_by: last_updated_by,
                         SqlSkillVersion.last_updated_at: now,
                     },
@@ -2361,7 +2377,7 @@ class SqlAlchemySkillRegistryMixin:
 
             session.expire(
                 skill_version,
-                attribute_names=["status", "last_updated_by", "last_updated_at"],
+                attribute_names=["status", "status_reason", "last_updated_by", "last_updated_at"],
             )
             if new_status is SkillStatus.DELETED:
                 self._delete_skill_aliases_for_version(session, skill_version)
@@ -2407,6 +2423,7 @@ class SqlAlchemySkillRegistryMixin:
                 .update(
                     {
                         SqlSkillVersion.status: SkillStatus.DELETED.value,
+                        SqlSkillVersion.status_reason: None,
                         SqlSkillVersion.last_updated_by: last_updated_by,
                         SqlSkillVersion.last_updated_at: now,
                     },
