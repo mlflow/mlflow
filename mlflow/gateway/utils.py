@@ -277,7 +277,7 @@ def is_valid_ai21labs_model(model_name: str) -> bool:
 
 def strip_sse_prefix(s: str) -> str:
     # https://html.spec.whatwg.org/multipage/server-sent-events.html
-    return re.sub(r"^data:\s+", "", s)
+    return re.sub(r"^data:\s*", "", s)
 
 
 def parse_sse_lines(chunk: bytes | str) -> Iterator[dict[str, Any]]:

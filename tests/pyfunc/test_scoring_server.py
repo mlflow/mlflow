@@ -1,8 +1,12 @@
 import json
+import logging
 import math
 import os
 import random
 import signal
+import subprocess
+import sys
+import threading
 from io import BytesIO, StringIO
 from typing import Any, NamedTuple
 from unittest import mock
@@ -13,6 +17,8 @@ import pandas as pd
 import pydantic
 import pytest
 import sklearn.linear_model as logreg_module
+from fastapi.testclient import TestClient
+from opentelemetry.sdk._logs import LoggerProvider
 from packaging.version import Version
 from sklearn import datasets
 
@@ -21,11 +27,13 @@ import mlflow.sklearn
 from mlflow.environment_variables import MLFLOW_SCORING_SERVER_REQUEST_TIMEOUT
 from mlflow.exceptions import MlflowException
 from mlflow.models import ModelSignature, infer_signature
+from mlflow.models.utils import _enforce_schema
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, ErrorCode
 from mlflow.pyfunc import PythonModel
 from mlflow.pyfunc.scoring_server import _get_jsonable_obj, get_cmd
-from mlflow.types import ColSpec, DataType, ParamSchema, ParamSpec, Schema
-from mlflow.types.schema import Array, Object, Property
+from mlflow.pyfunc.scoring_server.client import ScoringServerClient
+from mlflow.types import ColSpec, DataType, ParamSchema, ParamSpec, Schema, TensorSpec
+from mlflow.types.schema import AnyType, Array, Object, Property
 from mlflow.utils import env_manager as _EnvManager
 from mlflow.utils.file_utils import TempDir
 from mlflow.utils.proto_json_utils import MlflowInvalidInputException, NumpyEncoder
@@ -206,6 +214,27 @@ def model_path(tmp_path):
     return os.path.join(tmp_path, "model")
 
 
+def test_scoring_server_ping_with_keyword_only_otel_get_logger(
+    sklearn_model, model_path, monkeypatch
+):
+    # Mimics the keyword-only signature introduced in opentelemetry-api 1.46.0
+    def get_logger(name, *, version=None, logger_provider=None, schema_url=None, attributes=None):
+        pass
+
+    # `init` sets this env var; setenv makes monkeypatch restore its original state after the test
+    monkeypatch.setenv("_MLFLOW_IS_IN_SERVING_ENVIRONMENT", "false")
+    mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
+    model = mlflow.pyfunc.load_model(model_path)
+    with (
+        mock.patch("opentelemetry._logs.get_logger_provider", return_value=LoggerProvider()),
+        mock.patch("opentelemetry._logs.get_logger", autospec=get_logger) as mock_get_logger,
+    ):
+        app = pyfunc_scoring_server.init(model)
+        response = TestClient(app).get("/ping")
+    assert response.status_code == 200
+    mock_get_logger.assert_not_called()
+
+
 def test_scoring_server_responds_to_malformed_json_input_with_error_code_and_message(
     sklearn_model, model_path
 ):
@@ -257,7 +286,7 @@ def test_scoring_server_responds_to_invalid_json_format_with_error_code_and_mess
         assert "The input must be a JSON dictionary with exactly one of the input fields" in message
 
 
-def test_scoring_server_responds_to_invalid_pandas_input_format_with_stacktrace_and_error_code(
+def test_scoring_server_responds_to_invalid_pandas_input_format_with_error_code(
     sklearn_model, model_path
 ):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
@@ -287,9 +316,7 @@ def test_scoring_server_responds_to_invalid_pandas_input_format_with_stacktrace_
     assert "Dataframe records format must be a list of records. Got dictionary." in message
 
 
-def test_scoring_server_responds_to_invalid_dataframe_with_stacktrace_and_error_code(
-    sklearn_model, model_path
-):
+def test_scoring_server_responds_to_invalid_dataframe_with_error_code(sklearn_model, model_path):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
 
     invalid_dataframe_content = json.dumps({
@@ -307,7 +334,7 @@ def test_scoring_server_responds_to_invalid_dataframe_with_stacktrace_and_error_
     assert "Provided dataframe_split field is not a valid dataframe representation" in message
 
 
-def test_scoring_server_responds_to_incompatible_inference_dataframe_with_stacktrace_and_error_code(
+def test_scoring_server_responds_to_incompatible_inference_dataframe_with_error_code(
     sklearn_model, model_path
 ):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
@@ -322,12 +349,10 @@ def test_scoring_server_responds_to_incompatible_inference_dataframe_with_stackt
     assert "error_code" in response_json
     assert response_json["error_code"] == ErrorCode.Name(BAD_REQUEST)
     assert "message" in response_json
-    assert "stack_trace" in response_json
+    assert "stack_trace" not in response_json
 
 
-def test_scoring_server_responds_to_invalid_csv_input_with_stacktrace_and_error_code(
-    sklearn_model, model_path
-):
+def test_scoring_server_responds_to_invalid_csv_input_with_error_code(sklearn_model, model_path):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
 
     # Any empty string is not valid pandas CSV
@@ -341,10 +366,10 @@ def test_scoring_server_responds_to_invalid_csv_input_with_stacktrace_and_error_
     assert "error_code" in response_json
     assert response_json["error_code"] == ErrorCode.Name(BAD_REQUEST)
     assert "message" in response_json
-    assert "stack_trace" in response_json
+    assert "stack_trace" not in response_json
 
 
-def test_scoring_server_responds_to_invalid_parquet_input_with_stacktrace_and_error_code(
+def test_scoring_server_responds_to_invalid_parquet_input_with_error_code(
     sklearn_model, model_path
 ):
     mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
@@ -360,7 +385,108 @@ def test_scoring_server_responds_to_invalid_parquet_input_with_stacktrace_and_er
     assert "error_code" in response_json
     assert response_json["error_code"] == ErrorCode.Name(BAD_REQUEST)
     assert "message" in response_json
-    assert "stack_trace" in response_json
+    assert "stack_trace" not in response_json
+
+
+@pytest.mark.parametrize(
+    ("data", "content_type"),
+    [
+        ("", pyfunc_scoring_server.CONTENT_TYPE_CSV),
+        ("not parquet", pyfunc_scoring_server.CONTENT_TYPE_PARQUET),
+    ],
+)
+def test_scoring_server_logs_parse_error_as_warning(
+    sklearn_model, model_path, data, content_type, caplog
+):
+    mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
+
+    with caplog.at_level("INFO", logger=pyfunc_scoring_server.__name__):
+        response = score_model_in_process(
+            model_uri=os.path.abspath(model_path), data=data, content_type=content_type
+        )
+
+    assert response.status_code == 400
+    assert "Traceback" not in response.text
+    assert "stack_trace" not in response.json()
+    records = [r for r in caplog.records if r.name == pyfunc_scoring_server.__name__]
+    assert any(
+        r.levelname == "WARNING" and "Failed to parse input" in r.getMessage() for r in records
+    )
+    assert not any(r.levelno >= logging.ERROR or r.exc_info for r in records)
+
+
+def test_scoring_server_logs_predict_error_traceback_instead_of_returning_it(
+    sklearn_model, model_path, caplog
+):
+    mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
+
+    with caplog.at_level("ERROR", logger=pyfunc_scoring_server.__name__):
+        response = score_model_in_process(
+            model_uri=os.path.abspath(model_path),
+            data=pd.DataFrame(np.array(range(10))),
+            content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
+        )
+
+    assert response.status_code == 400
+    assert "Traceback" not in response.text
+    response_json = response.json()
+    assert "stack_trace" not in response_json
+    assert "Encountered an unexpected error (ValueError)" in response_json["message"]
+    assert any(
+        record.name == pyfunc_scoring_server.__name__
+        and record.levelname == "ERROR"
+        and record.exc_info
+        for record in caplog.records
+    )
+
+
+def test_drain_server_output_consumes_all_lines(caplog):
+    server_stdout = BytesIO(b"line 1\n" + b"x" * 100_000 + b"\nline 3\n")
+
+    with caplog.at_level("INFO", logger=mlflow.pyfunc.__name__):
+        mlflow.pyfunc._drain_server_output(server_stdout)
+
+    assert server_stdout.read() == b""
+    messages = [r.getMessage() for r in caplog.records if r.name == mlflow.pyfunc.__name__]
+    assert messages[0] == "[model server] line 1"
+    assert messages[-1] == "[model server] line 3"
+
+
+@pytest.mark.parametrize("is_port_connectable", [True, False])
+def test_load_model_or_server_drains_output_only_for_http_server(
+    sklearn_model, model_path, monkeypatch, is_port_connectable
+):
+    mlflow.sklearn.save_model(sk_model=sklearn_model.model, path=model_path)
+    server_proc = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read(); print('server output')"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    backend = mock.Mock()
+    backend.serve.return_value = server_proc
+    backend.serve_stdin.return_value = server_proc
+    monkeypatch.setattr(mlflow.pyfunc, "check_port_connectivity", lambda: is_port_connectable)
+    monkeypatch.setattr(mlflow.pyfunc, "get_flavor_backend", lambda *args, **kwargs: backend)
+    monkeypatch.setattr(ScoringServerClient, "wait_server_ready", lambda *args, **kwargs: None)
+    drain_server_output = mock.Mock(wraps=mlflow.pyfunc._drain_server_output)
+    monkeypatch.setattr(mlflow.pyfunc, "_drain_server_output", drain_server_output)
+
+    try:
+        mlflow.pyfunc._load_model_or_server(model_path, _EnvManager.VIRTUALENV)
+        server_proc.stdin.close()
+        server_proc.wait(timeout=10)
+        for thread in threading.enumerate():
+            if thread.name.startswith("mlflow_pyfunc_model_server_log_drainer_"):
+                thread.join(timeout=10)
+    finally:
+        server_proc.kill()
+        server_proc.wait()
+
+    if is_port_connectable:
+        drain_server_output.assert_called_once_with(server_proc.stdout)
+    else:
+        drain_server_output.assert_not_called()
 
 
 def test_scoring_server_successfully_evaluates_correct_dataframes_with_pandas_records_orientation(
@@ -602,6 +728,262 @@ def test_parse_csv_with_datetime_schema_rejects_invalid_values():
     with pytest.raises(MlflowException, match="Failed to parse input as a Pandas DataFrame") as e:
         pyfunc_scoring_server.parse_csv_input(StringIO("ts\nnot-a-date\n"), schema=schema)
     assert e.value.error_code == ErrorCode.Name(BAD_REQUEST)
+
+
+def test_parse_csv_with_boolean_schema_accepts_text_and_numeric_values():
+    schema = Schema([ColSpec("boolean", "flag")])
+    csv_str = "flag\nTrue\nfalse\nTRUE\nTrUe\nFaLsE\n1\n0.0\n"
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    assert df["flag"].dtype == bool
+    assert df["flag"].tolist() == [True, False, True, True, False, True, False]
+
+
+def test_parse_csv_with_optional_boolean_schema_keeps_blanks_missing():
+    schema = Schema([ColSpec("double", "x"), ColSpec("boolean", "flag", required=False)])
+    df = pyfunc_scoring_server.parse_csv_input(
+        StringIO("x,flag\n1.0,True\n2.0,\n3.0,0\n"), schema=schema
+    )
+    assert df["flag"].dtype == object
+    assert df["flag"].tolist()[0] is True
+    assert pd.isna(df["flag"].tolist()[1])
+    assert df["flag"].tolist()[2] is False
+
+
+def test_parse_csv_with_unnamed_boolean_schema():
+    schema = Schema([ColSpec("double"), ColSpec("boolean")])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO("0,1\n1.5,True\n2.5,0\n"), schema=schema)
+    assert df["1"].dtype == bool
+    assert df["1"].tolist() == [True, False]
+
+
+@pytest.mark.parametrize("value", ["2", "yes", "t"])
+def test_parse_csv_with_boolean_schema_rejects_invalid_values(value):
+    schema = Schema([ColSpec("boolean", "flag")])
+    with pytest.raises(MlflowException, match="Invalid boolean value") as e:
+        pyfunc_scoring_server.parse_csv_input(StringIO(f"flag\n{value}\n"), schema=schema)
+    assert e.value.error_code == ErrorCode.Name(BAD_REQUEST)
+
+
+def test_predict_csv_with_optional_boolean_blank(tmp_path):
+    class FlagModel(PythonModel):
+        def predict(self, context, model_input, params=None):
+            return [str(v) for v in model_input["flag"]]
+
+    schema = Schema([ColSpec("double", "x"), ColSpec("boolean", "flag", required=False)])
+    model_path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        model_path, python_model=FlagModel(), signature=ModelSignature(inputs=schema)
+    )
+    csv_str = "x,flag\n1.0,True\n2.0,\n"
+    input_path = tmp_path / "input.csv"
+    input_path.write_text(csv_str)
+    output_path = tmp_path / "output.json"
+
+    pyfunc_scoring_server._predict(str(model_path), str(input_path), str(output_path), "csv")
+
+    assert json.loads(output_path.read_text()) == {"predictions": ["True", "nan"]}
+
+    response = score_model_in_process(
+        str(model_path), csv_str, pyfunc_scoring_server.CONTENT_TYPE_CSV
+    )
+    assert response.status_code == 200
+    assert response.json() == {"predictions": ["True", "nan"]}
+
+
+@pytest.mark.parametrize(
+    ("schema", "csv_str", "match"),
+    [
+        (Schema([ColSpec("integer", "a")]), "a\n1\n2147483648\n", "out of range"),
+        (Schema([ColSpec("long", "a")]), "a\n9223372036854775808\n", "out of range"),
+        (Schema([ColSpec("long", "a")]), "a\n1e999999999\n", "out of range"),
+        (Schema([ColSpec("integer", "a")]), "a\n1.0\n1.5\n", "Invalid integer value"),
+        (Schema([ColSpec("integer", "a")]), "a\ninf\n", "Invalid integer value"),
+        (Schema([ColSpec("double", "a")]), "a\n9007199254740993\n", "represented exactly"),
+        (Schema([ColSpec("double", "a")]), "a\n9007199254740993\n0.5\n", "represented exactly"),
+        (Schema([ColSpec("double", "a")]), "a\n9007199254740993.0\n", "represented exactly"),
+        (Schema([ColSpec("double", "a")]), "a\n9.007199254740993e15\n", "represented exactly"),
+        (Schema([ColSpec("float", "a")]), "a\n123456789.0\n", "represented exactly"),
+        (Schema([ColSpec("float", "a")]), "a\n100000000000000000000\n", "represented exactly"),
+        (Schema([ColSpec("float", "a")]), "a\n-16777217\n", "represented exactly"),
+        (Schema([ColSpec("float", "a")]), "a\n1e39\n", "out of range"),
+        (Schema([ColSpec("double", "a")]), "a\n1e400\n", "Failed to parse input"),
+        (Schema([TensorSpec(np.dtype("uint8"), (-1, 2))]), "0,1\n1,2\n256,-1\n", "out of range"),
+        (
+            Schema([TensorSpec(np.dtype("float64"), (-1, 2))]),
+            "0,1\n9007199254740993,0.5\n",
+            "represented exactly",
+        ),
+    ],
+    ids=[
+        "integer",
+        "long",
+        "long_large_exponent",
+        "integer_fraction",
+        "integer_infinity",
+        "double",
+        "double_with_decimal_row",
+        "double_decimal_notation",
+        "double_scientific_notation",
+        "float_decimal_notation",
+        "float_integer_token",
+        "float",
+        "float_overflow",
+        "double_overflow",
+        "uint8_tensor",
+        "float64_tensor_with_decimal",
+    ],
+)
+def test_parse_csv_rejects_numbers_the_schema_dtype_cannot_hold(schema, csv_str, match):
+    with pytest.raises(MlflowException, match=match) as e:
+        pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    assert e.value.error_code == ErrorCode.Name(BAD_REQUEST)
+
+
+def test_parse_csv_casts_numbers_the_schema_dtype_can_hold():
+    schema = Schema([ColSpec("integer", "i"), ColSpec("long", "l"), ColSpec("double", "d")])
+    csv_str = (
+        "i,l,d\n"
+        "2147483647,9007199254740993,9007199254740992\n"
+        "-2147483648,1.0,-9007199254740994\n"
+        "1e3,2,0.5\n"
+    )
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    assert df["i"].dtype == np.int32
+    assert df["i"].tolist() == [2147483647, -2147483648, 1000]
+    assert df["l"].dtype == np.int64
+    assert df["l"].tolist() == [9007199254740993, 1, 2]
+    assert df["d"].dtype == np.float64
+    assert df["d"].tolist() == [2.0**53, -(2.0**53 + 2), 0.5]
+
+
+def test_parse_csv_accepts_large_floats_written_by_to_csv():
+    values = [8.011182072309089e17, -1.2345678901234567e20, 2.0**60, 6.02e23, 1e30]
+    csv_str = pd.DataFrame({"a": values}).to_csv(index=False)
+    schema = Schema([ColSpec("double", "a")])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    assert df["a"].tolist() == values
+
+
+def test_parse_csv_accepts_large_float32_values_written_by_to_csv():
+    values = np.array([1e20, 123456792.0, -3.4e38], dtype=np.float32)
+    csv_str = pd.DataFrame({"a": values}).to_csv(index=False)
+    schema = Schema([ColSpec("float", "a")])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    assert df["a"].dtype == np.float32
+    assert df["a"].tolist() == values.tolist()
+
+
+@pytest.mark.skipif(
+    np.dtype(np.longdouble).itemsize <= 8, reason="longdouble is float64 on this platform"
+)
+def test_parse_csv_leaves_wide_float_tensors_to_read_csv():
+    schema = Schema([TensorSpec(np.dtype(np.longdouble), (-1, 2))])
+    csv_str = "0,1\n1.0000000000000000001,1e400\n"
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    pd.testing.assert_frame_equal(df, pd.read_csv(StringIO(csv_str)))
+
+
+@pytest.mark.parametrize(
+    ("schema", "csv_str"),
+    [
+        (Schema([ColSpec("double", "a")]), "a\n-0\n-0.0\n"),
+        (Schema([ColSpec("float", "a")]), "a\n-0\n-0.0\n"),
+        # A large value makes the column parse from its text
+        (Schema([ColSpec("double", "a")]), "a\n-0\n-0.0\n9007199254740994\n"),
+    ],
+    ids=["double", "float", "double_parsed_from_text"],
+)
+def test_parse_csv_preserves_negative_zero(schema, csv_str):
+    df = pyfunc_scoring_server.parse_csv_input(StringIO(csv_str), schema=schema)
+    assert np.signbit(df["a"].to_numpy()[:2]).all()
+
+
+class _UnseekableStringIO(StringIO):
+    def seekable(self):
+        return False
+
+
+def test_parse_csv_rereads_unseekable_stream_for_exact_parsing():
+    schema = Schema([ColSpec("long", "a"), ColSpec("double", "b")])
+    csv_input = _UnseekableStringIO("a,b\n9007199254740993,9007199254740994\n1.0,0.5\n")
+    df = pyfunc_scoring_server.parse_csv_input(csv_input, schema=schema)
+    assert df["a"].tolist() == [9007199254740993, 1]
+    assert df["b"].tolist() == [9007199254740994.0, 0.5]
+
+
+def test_parse_csv_with_blank_in_integer_column_returns_floats():
+    schema = Schema([ColSpec("integer", "a"), ColSpec("string", "b")])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO("a,b\n1,x\n,y\n"), schema=schema)
+    assert df["a"].dtype == np.float64
+    assert df["a"].tolist()[0] == 1.0
+    assert pd.isna(df["a"].tolist()[1])
+
+
+@pytest.mark.parametrize("shape", [(-1,), (-1, 1)])
+def test_parse_csv_leaves_single_column_tensor_casting_to_schema_enforcement(shape):
+    schema = Schema([TensorSpec(np.dtype("bool"), shape)])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO("a\n2\n0\n"), schema=schema)
+    assert df["a"].tolist() == [2, 0]
+    assert _enforce_schema(df, schema).reshape(-1).tolist() == [True, False]
+
+
+def test_parse_csv_with_tensor_schema_applies_dtype():
+    schema = Schema([TensorSpec(np.dtype("float64"), (-1, 2))])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO("0,1\n1,0\n"), schema=schema)
+    pd.testing.assert_frame_equal(df, pd.DataFrame({"0": [1.0], "1": [0.0]}))
+
+
+def test_parse_csv_with_non_primitive_column_types():
+    schema = Schema([
+        ColSpec("double", "x"),
+        ColSpec(AnyType(), "any"),
+        ColSpec(Array("string"), "arr", required=False),
+    ])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO("x,any\n1,a\n2,3\n"), schema=schema)
+    pd.testing.assert_frame_equal(df, pd.DataFrame({"x": [1.0, 2.0], "any": ["a", "3"]}))
+
+
+def test_parse_csv_with_named_tensor_schema_ignores_schema():
+    schema = Schema([TensorSpec(np.dtype("float64"), (-1,), "a")])
+    df = pyfunc_scoring_server.parse_csv_input(StringIO("a\n1\n"), schema=schema)
+    pd.testing.assert_frame_equal(df, pd.DataFrame({"a": [1]}))
+
+
+@pytest.mark.parametrize(
+    ("x", "csv_str"),
+    [
+        (
+            pd.DataFrame({"x1": [0.5, 1.5, 2.5, 3.5], "x2": [1.0, 0.0, 1.0, 0.0]}),
+            "x1,x2\n1,0\n3,1\n",
+        ),
+        (
+            np.array([[0.5, 1.0], [1.5, 0.0], [2.5, 1.0], [3.5, 0.0]]),
+            "0,1\n1.0,0.0\n3.0,1.0\n",
+        ),
+        (
+            np.array([[0.5, 1.0], [1.5, 0.0], [2.5, 1.0], [3.5, 0.0]]),
+            "0,1\n1,0\n3,1\n",
+        ),
+    ],
+    ids=["column_schema", "tensor_schema", "tensor_schema_whole_numbers"],
+)
+def test_predict_csv_applies_model_schema(tmp_path, x, csv_str):
+    model = logreg_module.LogisticRegression().fit(x, [0, 0, 1, 1])
+    model_path = tmp_path / "model"
+    mlflow.sklearn.save_model(model, model_path, signature=infer_signature(x, model.predict(x)))
+    input_path = tmp_path / "input.csv"
+    input_path.write_text(csv_str)
+    output_path = tmp_path / "output.json"
+
+    pyfunc_scoring_server._predict(str(model_path), str(input_path), str(output_path), "csv")
+
+    assert json.loads(output_path.read_text()) == {"predictions": [0, 1]}
+
+    response = score_model_in_process(
+        str(model_path), csv_str, pyfunc_scoring_server.CONTENT_TYPE_CSV
+    )
+    assert response.status_code == 200
+    assert response.json() == {"predictions": [0, 1]}
 
 
 def test_parse_parquet_schema(pandas_df_with_all_types):

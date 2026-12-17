@@ -4,6 +4,7 @@ This module provides budget-related functions for recording costs, refreshing po
 firing exceeded-budget webhooks, and creating on_complete callbacks for budget recording.
 """
 
+import dataclasses
 import logging
 
 from fastapi import HTTPException
@@ -18,6 +19,7 @@ from mlflow.gateway.tracing_utils import (
     _gateway_span_attributes,
     _gateway_span_name,
     _get_model_span_info,
+    build_gateway_trace_metadata,
 )
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
@@ -107,9 +109,11 @@ def maybe_refresh_budget_policies(store: SqlAlchemyStore) -> None:
     if tracker.needs_refresh():
         try:
             policies = store.list_budget_policies_across_workspaces()
-            windows = tracker.refresh_policies(policies)
+            # Copies, so they keep the bounds the spend is calculated for even if a request
+            # rolls a tracked window in place in the meantime.
+            windows = [dataclasses.replace(w) for w in tracker.refresh_policies(policies)]
             existing_spend = calculate_existing_cost_for_windows(store, windows)
-            if newly_exceeded := tracker.backfill_spend(existing_spend):
+            if newly_exceeded := tracker.backfill_spend(existing_spend, windows):
                 # The flag is committed by the time we get here, so delivery is
                 # best-effort: if it fails the window stays muted. This is the tradeoff
                 # ``record_cost`` already makes, where the flag flips atomically and
@@ -145,7 +149,11 @@ def _compute_cost_from_child_spans(trace_id: str) -> float:
             if not usage:
                 continue
             model_provider = info.attributes.get(SpanAttributeKey.MODEL_PROVIDER)
-            if cost := calculate_cost_by_model_and_token_usage(model_name, usage, model_provider):
+            region = info.attributes.get(SpanAttributeKey.MODEL_REGION)
+            region_kwargs = {"model_region": region} if region else {}
+            if cost := calculate_cost_by_model_and_token_usage(
+                model_name, usage, model_provider, **region_kwargs
+            ):
                 total += cost.get(CostKey.TOTAL_COST, 0.0)
     return total
 
@@ -181,6 +189,7 @@ def fire_budget_exceeded_webhooks(
 def _create_budget_error_trace(
     endpoint_config: GatewayEndpointConfig,
     exception: HTTPException,
+    metadata: dict[str, str] | None = None,
 ) -> None:
     """Create an error trace for a budget limit rejection.
 
@@ -196,6 +205,8 @@ def _create_budget_error_trace(
             trace_destination=MlflowExperimentLocation(endpoint_config.experiment_id),
             attributes=_gateway_span_attributes(endpoint_config),
         ) as span:
+            if metadata:
+                mlflow.update_current_trace(metadata=metadata)
             span.record_exception(exception)
     except Exception:
         _logger.debug("Failed to create budget error trace", exc_info=True)
@@ -206,10 +217,21 @@ def check_budget_limit(
     endpoint_config: GatewayEndpointConfig,
     workspace: str | None = None,
     username: str | None = None,
+    request_headers: dict[str, str] | None = None,
+    metadata: dict[str, str] | None = None,
 ) -> None:
     """Check if any REJECT-capable budget policy is exceeded.
 
     Raises HTTPException(429) with an error trace if the budget limit is exceeded.
+
+    Args:
+        store: The tracking store holding the budget policies.
+        endpoint_config: The endpoint the request is routed to.
+        workspace: The workspace the request was made from.
+        username: The authenticated username the request was made by.
+        request_headers: HTTP request headers, which identify the request's caller.
+        metadata: Trace metadata for the request (e.g. auth user info), recorded on the
+            error trace of a rejected request.
     """
     maybe_refresh_budget_policies(store)
     tracker = get_budget_tracker()
@@ -230,7 +252,8 @@ def check_budget_limit(
             "Request rejected."
         )
         exc = HTTPException(status_code=429, detail=detail)
-        _create_budget_error_trace(endpoint_config, exc)
+        trace_metadata = build_gateway_trace_metadata(endpoint_config, metadata, request_headers)
+        _create_budget_error_trace(endpoint_config, exc, trace_metadata)
         raise exc
 
 

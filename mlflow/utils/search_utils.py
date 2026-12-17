@@ -44,17 +44,28 @@ if TYPE_CHECKING:
 # MSSQL collation for case-sensitive string comparisons
 _MSSQL_CASE_SENSITIVE_COLLATION = "Japanese_Bushu_Kakusu_100_CS_AS_KS_WS"
 
+# Escapes that `json.dumps` can write but PostgreSQL's jsonb rejects: `\u0000`, and surrogate
+# escapes that aren't part of a high-low pair. `json.dumps` writes lowercase hex.
+_POSTGRES_UNDECODABLE_JSON_ESCAPES = (
+    r"\\u0000"
+    r"|\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f][0-9a-f]{2})"
+    r"|(?<!\\ud[89ab][0-9a-f]{2})\\ud[c-f][0-9a-f]{2}"
+)
+
 
 def _convert_like_pattern_to_regex(pattern: str, flags: int = 0):
     regex = re.escape(pattern)
     regex = regex.replace("%", ".*").replace("_", ".")
 
+    # SQL LIKE wildcards match any character, including newlines, and a pattern must match the
+    # whole string. `re.DOTALL` lets `.` match newlines, and `\Z` (unlike `$`) does not match
+    # before a trailing newline.
     if not pattern.startswith("%"):
-        regex = "^" + regex
+        regex = r"\A" + regex
     if not pattern.endswith("%"):
-        regex = regex + "$"
+        regex = regex + r"\Z"
 
-    return re.compile(regex, flags)
+    return re.compile(regex, flags | re.DOTALL)
 
 
 def _like(string, pattern):
@@ -360,6 +371,10 @@ class SearchUtils:
                     return expression.in_([sa.func.binary(v) for v in value])
                 elif comparator == "NOT IN":
                     return ~expression.in_([sa.func.binary(v) for v in value])
+                elif comparator == "RLIKE":
+                    # Cast to binary to avoid errors like `Character set 'utf8mb4_0900_ai_ci'
+                    # cannot be used in conjunction with 'binary' in call to regexp_like`.
+                    return sa.cast(expression, sa.LargeBinary).op("REGEXP")(sa.func.binary(value))
                 value = sa.func.binary(value)
             return SearchUtils.get_comparison_func(comparator)(expression, value)
 
@@ -1025,7 +1040,7 @@ class SearchUtils:
             )
 
         offset_str = parsed_token.get("offset")
-        if not offset_str:
+        if offset_str is None:
             raise MlflowException(
                 f"Invalid page token, parsed value={parsed_token}",
                 error_code=INVALID_PARAMETER_VALUE,
@@ -1033,7 +1048,7 @@ class SearchUtils:
 
         try:
             offset = int(offset_str)
-        except ValueError:
+        except (ValueError, TypeError, OverflowError):
             raise MlflowException(
                 f"Invalid page token, not stringable {offset_str}",
                 error_code=INVALID_PARAMETER_VALUE,
@@ -1803,8 +1818,15 @@ class SearchTraceUtils(SearchUtils):
     VALID_TAG_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "RLIKE", "IS NULL", "IS NOT NULL"}
     VALID_STRING_ATTRIBUTE_COMPARATORS = {"!=", "=", "IN", "NOT IN", "LIKE", "ILIKE", "RLIKE"}
     VALID_SPAN_ATTRIBUTE_COMPARATORS = {"!=", "=", "IN", "NOT IN", "LIKE", "ILIKE", "RLIKE"}
+    # The SQL store matches `span.attributes.<key>` against the serialized span content,
+    # so only pattern-matching comparators are supported.
+    VALID_SPAN_CUSTOM_ATTRIBUTE_COMPARATORS = {"LIKE", "ILIKE", "RLIKE"}
     VALID_METADATA_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "RLIKE", "IS NULL", "IS NOT NULL"}
     NUMERIC_ASSESSMENT_COMPARATORS = {">", ">=", "<", "<="}
+    _JSON_NUMBER_PATTERN = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+    # Below this magnitude every integer has its own double. From here on, different integers share
+    # one, so a numeric comparison can no longer tell them apart.
+    _MAX_EXACT_FLOAT_INTEGER = 2**53
     VALID_ASSESSMENT_COMPARATORS = {
         "!=",
         "=",
@@ -2000,10 +2022,11 @@ class SearchTraceUtils(SearchUtils):
                         "Span attribute name cannot be empty after 'attributes.'",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
-                if comparator not in cls.VALID_SPAN_ATTRIBUTE_COMPARATORS:
+                if comparator not in cls.VALID_SPAN_CUSTOM_ATTRIBUTE_COMPARATORS:
+                    allowed = ", ".join(sorted(cls.VALID_SPAN_CUSTOM_ATTRIBUTE_COMPARATORS))
                     raise MlflowException(
-                        f"span.{key_name} comparator '{comparator}' not one of "
-                        f"'{cls.VALID_SPAN_ATTRIBUTE_COMPARATORS}'",
+                        f"span.{key_name} comparator '{comparator}' is not supported. "
+                        f"Supported comparators for span.attributes.<key>: {allowed}.",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
             elif key_name in cls._SUPPORTED_SPAN_ATTRIBUTES:
@@ -2066,6 +2089,17 @@ class SearchTraceUtils(SearchUtils):
             return True
         return False
 
+    @classmethod
+    def _parse_assessment_number(cls, value: str) -> float | None:
+        """
+        Returns the number that ``value`` spells in JSON, or ``None`` if it isn't a number that
+        assessment values can be compared against numerically.
+        """
+        if not cls._JSON_NUMBER_PATTERN.fullmatch(value):
+            return None
+        number = float(value)
+        return number if abs(number) < cls._MAX_EXACT_FLOAT_INTEGER else None
+
     @staticmethod
     def _get_sql_json_comparison_func(
         comparator: str, dialect: str
@@ -2080,8 +2114,11 @@ class SearchTraceUtils(SearchUtils):
 
         For equality comparisons, we match either the raw JSON primitive value
         (for booleans and numeric values) or the JSON-serialized value (for strings).
+        Pattern comparisons (LIKE, ILIKE, RLIKE) match the decoded string for JSON strings
+        and the raw JSON text for other values.
         """
         import sqlalchemy as sa
+        from sqlalchemy.dialects.postgresql import JSONB
 
         def mysql_json_equality_inequality_comparison(
             column: "ColumnElement", value: str
@@ -2137,10 +2174,47 @@ class SearchTraceUtils(SearchUtils):
             )
             return SearchUtils.get_comparison_func(comparator)(numeric_column, float(value))
 
+        def json_pattern_comparison(column: "ColumnElement", value: str) -> "ClauseElement":
+            # Match pattern comparators against the decoded string for JSON strings, and
+            # against the raw text for other values (e.g. `4` or `true`). The CASE keeps
+            # non-string values, such as `NaN` (invalid JSON), from being parsed. Strings the
+            # database can't decode are also matched against their raw text, so that a single
+            # such value doesn't make every search on the assessment name fail.
+            decodable = sa.func.substring(column, 1, 1) == '"'
+            if dialect == SQLITE:
+                decoded = sa.func.json_extract(column, "$", type_=sa.Text)
+            elif dialect == POSTGRES:
+                decoded = sa.cast(column, JSONB).op("#>>", return_type=sa.Text)(
+                    sa.literal_column("'{}'")
+                )
+                decodable = sa.and_(
+                    decodable,
+                    sa.not_(column.bool_op("~")(_POSTGRES_UNDECODABLE_JSON_ESCAPES)),
+                )
+            elif dialect == MYSQL:
+                decoded = sa.func.json_unquote(column, type_=sa.Text)
+                # `JSON_UNQUOTE` raises on unpaired surrogate escapes, `JSON_VALID` doesn't
+                decodable = sa.and_(decodable, sa.func.json_valid(column) == 1)
+            else:
+                # `JSON_VALUE` returns at most 4000 characters (NULL in lax mode beyond that),
+                # so decode with `OPENJSON`, whose default `value` column is nvarchar(max).
+                # Wrapping in an array avoids depending on whether the server version accepts
+                # a scalar as the JSON document root.
+                elements = sa.func.openjson("[" + column + "]").table_valued(
+                    sa.column("value", sa.Text)
+                )
+                decoded = sa.select(elements.c.value).scalar_subquery()
+            expression = sa.case((decodable, decoded), else_=column)
+            # Explicit string type so the MySQL BINARY and MSSQL collation handling applies
+            expression = sa.type_coerce(expression, sa.Text)
+            return SearchTraceUtils.get_sql_expression_comparison_func(comparator, dialect)(
+                expression, value
+            )
+
         if comparator in SearchTraceUtils.NUMERIC_ASSESSMENT_COMPARATORS:
             return json_numeric_comparison
         elif comparator not in ("=", "!="):
-            return SearchTraceUtils.get_sql_comparison_func(comparator, dialect)
+            return json_pattern_comparison
         elif dialect == MYSQL:
             return mysql_json_equality_inequality_comparison
         else:
@@ -2386,7 +2460,7 @@ class SearchTraceUtils(SearchUtils):
         comp["value"] = cls._get_value(comp.get("type"), comp.get("key"), stripped_comparison[2])
 
         if comp.get("type") == cls._SPAN_IDENTIFIER:
-            cls.is_span(comp["type"], comp["key"], comp["comparator"])
+            cls.is_span(comp["type"], comp["key"], comp["comparator"].upper())
 
         return comp
 
@@ -2528,6 +2602,7 @@ class SearchEvaluationDatasetsUtils(SearchUtils):
     @classmethod
     def _get_comparison(cls, comparison):
         comp = super()._get_comparison(comparison)
+        comp["comparator"] = comp["comparator"].upper()
         if isinstance(comp["value"], tuple) and comp["comparator"] != "IN":
             raise MlflowException.invalid_parameter_value(
                 "List values for 'name' are only supported with the IN comparator."
@@ -2839,6 +2914,10 @@ class SearchLoggedModelsPaginationToken:
         filter_string: str | None,
         order_by: list[dict[str, Any]] | None,
     ) -> None:
+        # `decode` turns an empty filter string or order-by list into None, so normalize the
+        # request the same way; otherwise `""` and `[]` never match their own page token.
+        filter_string = filter_string or None
+        order_by = order_by or None
         if self.experiment_ids != experiment_ids:
             raise MlflowException.invalid_parameter_value(
                 f"Experiment IDs in the page token do not match the requested experiment IDs. "

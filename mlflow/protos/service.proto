@@ -1470,6 +1470,60 @@ service MlflowService {
     };
   }
 
+  // Start an issue detection run over an experiment's traces.
+  rpc detectIssues(mlflow.issues.DetectIssues) returns (mlflow.issues.DetectIssues.Response) {
+    option (rpc) = {
+      endpoints: [
+        {
+          method: "POST"
+          path: "/mlflow/issues/detect"
+          since: {
+            major: 3
+            minor: 0
+          }
+        }
+      ]
+      visibility: PUBLIC_UNDOCUMENTED
+      rpc_doc_title: "Detect issues"
+    };
+  }
+
+  // Get an issue detection run.
+  rpc getIssueDetectionRun(mlflow.issues.GetIssueDetectionRun) returns (mlflow.issues.GetIssueDetectionRun.Response) {
+    option (rpc) = {
+      endpoints: [
+        {
+          method: "GET"
+          path: "/mlflow/issues/detection-runs/{run_id}"
+          since: {
+            major: 3
+            minor: 0
+          }
+        }
+      ]
+      visibility: PUBLIC_UNDOCUMENTED
+      rpc_doc_title: "Get an issue detection run"
+    };
+  }
+
+  // Cancel an issue detection run.
+  rpc cancelIssueDetectionRun(mlflow.issues.CancelIssueDetectionRun) returns (mlflow.issues.CancelIssueDetectionRun.Response) {
+    option (rpc) = {
+      endpoints: [
+        {
+          method: "POST"
+          path: "/mlflow/issues/detection-runs/{run_id}/cancel"
+          since: {
+            major: 3
+            minor: 0
+          }
+        }
+      ]
+      visibility: PUBLIC_UNDOCUMENTED
+      rpc_doc_title: "Cancel an issue detection run"
+    };
+  }
+
   // =============================================================================
   // Label Schema RPCs
   // =============================================================================
@@ -5385,6 +5439,12 @@ message GatewayEndpoint {
   // When true, an experiment will be auto-created if not provided,
   // and traces will be logged for endpoint invocations.
   optional bool usage_tracking = 12;
+  // Whether to exclude request/response content from traces.
+  // When true, prompts, messages, and model responses are redacted from
+  // traces while usage metadata (token counts, latency, status) is kept.
+  // Calls that guardrails make to other gateway endpoints (gateway:/ judge models,
+  // sanitization action endpoints) are traced under those endpoints' own settings.
+  optional bool exclude_content = 13;
 }
 
 // Tag associated with an endpoint
@@ -5680,6 +5740,11 @@ message CreateGatewayEndpoint {
   // Whether to enable usage tracking for this endpoint. Defaults to false.
   // When true, traces will be logged for endpoint invocations.
   optional bool usage_tracking = 7;
+  // Whether to exclude request/response content from traces. Defaults to false.
+  // When true, prompts, messages, and model responses are redacted from
+  // traces while usage metadata (token counts, latency, status) is kept.
+  // Can only be true when usage_tracking is true.
+  optional bool exclude_content = 8;
 
   message Response {
     // The created endpoint with all model mappings
@@ -5717,6 +5782,11 @@ message UpdateGatewayEndpoint {
   // When set to true, traces will be logged for endpoint invocations.
   // When set to false, usage tracking is disabled and experiment_id is cleared.
   optional bool usage_tracking = 8;
+  // Whether to exclude request/response content from traces.
+  // When set to true, prompts, messages, and model responses are redacted from
+  // traces while usage metadata (token counts, latency, status) is kept.
+  // Can only be true when usage tracking is enabled; disabling usage tracking clears it.
+  optional bool exclude_content = 9;
 
   message Response {
     // The updated endpoint

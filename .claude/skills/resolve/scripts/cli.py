@@ -12,8 +12,9 @@ from typing import Any, TypedDict
 APP = "mlflow-app[bot]"
 APP_ID = 191841109
 COPILOT = "copilot-pull-request-reviewer[bot]"
-NAILAOPUS = "nailaopus[bot]"
+MLFLOW_REVIEW = "mlflow-review[bot]"
 MAX_ROUNDS = 5
+COMMIT_PLACEHOLDER = re.compile(r"\{\{[ \t]*commit[ \t]*\}\}")
 PATCH_PATHS = Path(__file__).resolve().parents[2] / "patch-paths.txt"
 PR_CONTEXT = Path(__file__).resolve().parents[3] / "scripts" / "pr_context.py"
 CLOSE_THREAD = """
@@ -100,7 +101,7 @@ def collect(repo: str, number: str, review_id: str, context_path: Path) -> None:
         if role not in {"write", "maintain", "admin"}:
             summary("The reviewer lacks write access.")
             return
-    elif reviewer not in {COPILOT, NAILAOPUS}:
+    elif reviewer not in {COPILOT, MLFLOW_REVIEW}:
         summary("This bot reviewer is outside the resolver's scope.")
         return
 
@@ -195,10 +196,11 @@ def validate(context_path: Path, out_dir: Path) -> None:
     optional = {"review"} if current_review(context)["body"].strip() else set()
     if not thread_ids <= responses.keys() <= thread_ids | optional:
         raise ValueError("Responses must cover every thread and only a nonempty review body")
-    has_resolved = any(item["status"] == "resolved" for item in responses.values())
+    if not patch.is_file() and any(
+        COMMIT_PLACEHOLDER.search(response["body"]) for response in responses.values()
+    ):
+        raise ValueError("{{commit}} in a reply requires fix.patch")
     pr_update = result.get("pr_update")
-    if has_resolved != (patch.exists() or pr_update is not None):
-        raise ValueError("Resolved feedback must accompany a patch or a PR update")
     if pr_update and any(value == context["pr"][field] for field, value in pr_update.items()):
         raise ValueError("A PR update must change each proposed field")
     command(
@@ -355,7 +357,7 @@ def publish(repo: str, number: str, review_id: str, context_path: Path, out_dir:
         or (review["user"] or {}).get("login") != current_review(context)["author"]
     ):
         raise ValueError("PR or review changed before publication")
-    head = pr["head"]["sha"]
+    previous_head = head = pr["head"]["sha"]
     pending = pending_pr_update(pr, context["pr"], pr_update) if pr_update else {}
     if tree:
         head = update_branch(repo, review_id, context, head, tree)
@@ -364,7 +366,12 @@ def publish(repo: str, number: str, review_id: str, context_path: Path, out_dir:
 
     if pr_update and tree:
         pr = api(endpoint)
-        if not eligible(pr, repo) or pr["head"]["sha"] != head:
+        # GitHub may briefly return the previous PR head after a successful push.
+        if (
+            not eligible(pr, repo)
+            or pr["head"]["ref"] != context["head_ref"]
+            or pr["head"]["sha"] not in {previous_head, head}
+        ):
             raise ValueError("PR changed before publishing its title or description")
         pending = pending_pr_update(pr, context["pr"], pr_update)
     if pending:
@@ -387,16 +394,16 @@ def publish(repo: str, number: str, review_id: str, context_path: Path, out_dir:
     roots = {thread["id"]: thread["comments"][0]["id"] for thread in all_threads(context)}
     blocked = False
     for key, response in responses.items():
+        body = response["body"]
+        if tree:
+            body = COMMIT_PLACEHOLDER.sub(head, body)
         # Blocked replies tell the reviewer what input is needed; their threads stay open.
         if response["status"] == "blocked":
             blocked = True
-            summary(f"<p>Blocked {html.escape(key)}: {html.escape(response['body'])}</p>")
+            summary(f"<p>Blocked {html.escape(key)}: {html.escape(body)}</p>")
         note = marker(current["author"], review_id, key)
         resolved = response["status"] == "resolved"
         if note not in posted:
-            body = response["body"]
-            if resolved and tree and not pr_update:
-                body += f"\n\n[Fix commit]({os.environ['GITHUB_SERVER_URL']}/{repo}/commit/{head})."
             if key == "review":
                 url = current["url"]
                 body = f"In response to [this review]({url})\n\n{body}\n\n{note}"
@@ -412,22 +419,29 @@ def publish(repo: str, number: str, review_id: str, context_path: Path, out_dir:
     if blocked:
         return
     pr = api(endpoint)
-    if not eligible(pr, repo) or pr["head"]["sha"] != head:
+    if not eligible(pr, repo) or pr["head"]["ref"] != context["head_ref"]:
+        raise ValueError("PR head changed before the review request")
+    review_head = pr["head"]["sha"]
+    if review_head == previous_head and previous_head != head:
+        # Read the branch directly when the PR API still reports the pre-push SHA.
+        ref = api(f"repos/{repo}/git/ref/heads/{context['head_ref']}")
+        review_head = ref["object"]["sha"]
+    if review_head != head:
         raise ValueError("PR head changed before the review request")
     reviewer = current["author"]
-    # NaiLaOpus reviews every pushed fix, whoever asked for it. After a NaiLaOpus round
-    # that only answered its threads, it re-checks them so it can approve. It can't be
+    # `/review` reviews every pushed fix, whoever asked for it. After a `/review` round
+    # that only answered its threads, it re-checks them so it can approve. Its app can't be
     # requested as a reviewer, so a `/review` comment starts it.
-    if tree or (reviewer == NAILAOPUS and review["state"] != "APPROVED"):
+    if tree or (reviewer == MLFLOW_REVIEW and review["state"] != "APPROVED"):
         note = marker(reviewer, review_id, "review-request")
         if not any(
             app_comment(comment) and note in comment["body"]
             for comment in list_items(issue_comments)
         ):
             api(issue_comments, data={"body": f"/review\n\n{note}"})
-            summary("Requested a NaiLaOpus review.")
-    # Approvers need no re-request, and NaiLaOpus uses the comment above.
-    if review["state"] == "APPROVED" or reviewer == NAILAOPUS:
+            summary("Requested a `/review` run.")
+    # Approvers need no re-request, and `/review` uses the comment above.
+    if review["state"] == "APPROVED" or reviewer == MLFLOW_REVIEW:
         return
     requested = api(f"{endpoint}/requested_reviewers")["users"]
     reviews = list_items(f"{endpoint}/reviews")

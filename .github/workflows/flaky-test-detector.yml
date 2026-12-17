@@ -14,9 +14,10 @@ name: Flaky test detector
 # the bot never merges, and tests classified `investigate`/`fix` are left for a human.
 on:
   schedule:
-    # Runs Fridays at 01:00 UTC. The detector scans a trailing window (14 days by
+    # Runs Fridays at 10:00 JST. The detector scans a trailing window (14 days by
     # default), so a single weekly run comfortably covers the period since the last one.
-    - cron: "0 1 * * 5"
+    - cron: "0 10 * * 5"
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
     inputs:
       since:
@@ -47,7 +48,7 @@ jobs:
       actions: read
       issues: write
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
           client-id: ${{ secrets.APP_CLIENT_ID }}
@@ -98,7 +99,7 @@ jobs:
           ANTHROPIC_AUTH_TOKEN: ${{ steps.gateway.outputs.token }}
           ANTHROPIC_BASE_URL: ${{ steps.gateway.outputs.base-url }}/anthropic
           ANTHROPIC_CUSTOM_HEADERS: ${{ steps.gateway.outputs.custom-headers }}
-          FLAKY_CLASSIFIER_MODEL: databricks-claude-sonnet-5-5
+          FLAKY_CLASSIFIER_MODEL: system.ai.claude-sonnet-5-5
           FLAKY_CLASSIFIER_TEMPERATURE: ""
           FLAKY_CLASSIFIER_MAX_TOKENS: "4096"
         run: |

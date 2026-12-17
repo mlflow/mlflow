@@ -50,7 +50,12 @@ from mlflow.environment_variables import (
     MLFLOW_GENAI_EVAL_PREDICT_RATE_LIMIT,
     MLFLOW_GENAI_EVAL_SCORER_RATE_LIMIT,
 )
+from mlflow.exceptions import MlflowException
 from mlflow.genai.evaluation import context
+from mlflow.genai.evaluation.constant import (
+    ASSESSMENT_LOGGING_ERROR_COUNT_METRIC,
+    PREDICT_ERROR_COUNT_METRIC,
+)
 from mlflow.genai.evaluation.entities import (
     EvalItem,
     EvalResult,
@@ -92,6 +97,7 @@ from mlflow.genai.utils.trace_utils import (
 from mlflow.pyfunc.context import Context, set_prediction_context
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceTagKey
+from mlflow.tracing.fluent import _EVAL_REQUEST_ID_TO_TRACE_ID
 from mlflow.tracing.utils.copy import copy_trace_to_experiment
 from mlflow.tracking.client import MlflowClient
 from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
@@ -479,6 +485,7 @@ class _ScoreSubmitter:
                 assessments=eval_result.assessments,
             )
         except Exception as e:
+            _record_assessment_logging_failure(eval_result)
             trace = eval_result.eval_item.trace
             trace_id = trace.info.trace_id if trace else "<unknown>"
             _logger.warning(f"Failed to log multi-turn assessments for trace {trace_id}: {e}")
@@ -750,6 +757,7 @@ def run(
         trace_id = result.eval_item.trace.info.trace_id
         for mt_result in multi_turn_eval_results.get(trace_id, []):
             result.assessments.extend(mt_result.assessments)
+            result.scorer_names_by_feedback.update(mt_result.scorer_names_by_feedback)
 
     # Link traces to the run if the backend support it
     batch_link_traces_to_run(run_id=run_id, eval_results=eval_results)
@@ -783,6 +791,19 @@ def run(
         extra_aggregations=extra_aggregations,
         scorer_stats=scorer_stats,
     )
+    if predict_error_count := sum(
+        result is not None and result.eval_item.predict_failed for result in eval_results
+    ):
+        aggregated_metrics[PREDICT_ERROR_COUNT_METRIC] = predict_error_count
+    if assessment_logging_error_count := sum(
+        result is not None and result.eval_item.assessment_logging_failed for result in eval_results
+    ):
+        aggregated_metrics[ASSESSMENT_LOGGING_ERROR_COUNT_METRIC] = assessment_logging_error_count
+        _logger.warning(
+            f"Assessments were not logged to MLflow for {assessment_logging_error_count} of "
+            f"{len(eval_items)} rows. The run metrics still include their scores, but "
+            "result.passed does not check them. See the warnings above for each row's error."
+        )
     mlflow.log_metrics(aggregated_metrics, dataset=dataset)
 
     try:
@@ -796,6 +817,7 @@ def run(
             num_session_groups,
             aggregated_metrics,
             session_count_by_scorer=session_count_by_scorer,
+            scored_trace_count=len(eval_items) - predict_error_count,
         )
     except Exception as e:
         _logger.debug(f"Failed to emit metric usage event: {e}", exc_info=True)
@@ -840,12 +862,33 @@ def run(
         if getattr(scorer, "pass_if", None) is not None
     }
 
+    # result_df also carries dataset expectations and feedback logged on the traces outside
+    # this run, so tell EvaluationResult.passed which columns of each row are this run's scorer
+    # verdicts. eval_results already includes the session-level feedback attached above.
+    # A scorer can name its feedback differently from itself (e.g. Feedback(name=...)), and
+    # result_df columns use the feedback name, so also record which scorer produced each
+    # feedback on each row to look up the right pass_if.
+    scorer_feedback_names_by_trace: dict[str, set[str]] = {}
+    scorer_names_by_feedback_by_trace: dict[str, dict[str, str]] = {}
+    for result in eval_results:
+        if result is None or result.eval_item.trace is None:
+            continue
+        trace_id = result.eval_item.trace.info.trace_id
+        scorer_feedback_names_by_trace.setdefault(trace_id, set()).update(
+            assessment.name for assessment in result.assessments if isinstance(assessment, Feedback)
+        )
+        scorer_names_by_feedback_by_trace.setdefault(trace_id, {}).update(
+            result.scorer_names_by_feedback
+        )
+
     return EvaluationResult(
         run_id=run_id,
         result_df=construct_eval_result_df(run_id, traces, eval_results),
         metrics=aggregated_metrics,
         pass_criteria=pass_criteria,
         quality_criteria=quality_criteria or [],
+        scorer_feedback_names_by_trace=scorer_feedback_names_by_trace,
+        scorer_names_by_feedback_by_trace=scorer_names_by_feedback_by_trace,
     )
 
 
@@ -876,12 +919,29 @@ def _run_predict(
                     max_retries,
                 )
             except Exception as e:
+                eval_item.predict_failed = True
                 eval_item.error_message = (
                     f"Failed to invoke the predict_fn with {eval_item.inputs}: {e}"
                 )
 
-        eval_item.trace = mlflow.get_trace(eval_request_id, silent=True)
-        if eval_item.trace is None and eval_item.error_message is None:
+        # A trace from the dataset row must not stand in for predict_fn's missing trace.
+        eval_item.trace = None
+        # The exporter records this mapping only for traces tagged with the eval request ID, so
+        # a mapped trace that cannot be read back is a store failure, not a missing tag.
+        if trace_id := _EVAL_REQUEST_ID_TO_TRACE_ID.get(eval_request_id):
+            try:
+                eval_item.trace = TracingClient().get_trace(trace_id)
+            except MlflowException as e:
+                read_error = (
+                    f"Failed to read the trace from the tracking store (trace_id={trace_id}): {e}"
+                )
+                if eval_item.error_message is None:
+                    eval_item.error_message = read_error
+                else:
+                    # predict_fn's error takes precedence for the row, so log the read error
+                    # separately to keep the store failure visible.
+                    _logger.warning(read_error)
+        elif eval_item.error_message is None:
             _logger.warning(
                 "Failed to log trace and assessments to MLflow: no trace tagged with "
                 "%s was found for this item (inputs=%s). A common cause is predict_fn "
@@ -929,10 +989,13 @@ def _run_score(
         ctx = context.get_context()
         ctx.set_mlflow_run_id(run_id)
 
+    # A row whose predict_fn raised has no output to judge, so its scorers are skipped. The row
+    # still logs its expectations and tags, and is counted in the predict_error_count metric.
+    scorers_to_run = [] if eval_item.predict_failed else scorers
     with eval_retry_context():
         eval_result = _compute_eval_scores(
             eval_item=eval_item,
-            scorers=scorers,
+            scorers=scorers_to_run,
             rate_limiter=scorer_rate_limiter,
             max_retries=max_retries,
         )
@@ -944,6 +1007,7 @@ def _run_score(
     if eval_item.trace is None:
         # No trace to attach tags/assessments to (e.g. predict_fn raised before producing one).
         # Surface the underlying error instead of failing on the missing trace.
+        _record_assessment_logging_failure(eval_result)
         _logger.warning(
             "Skipping logging tags and assessments to MLflow because no trace is available"
             + (f": {eval_item.error_message}" if eval_item.error_message else ".")
@@ -963,9 +1027,17 @@ def _run_score(
             assessments=eval_result.assessments,
         )
     except Exception as e:
+        _record_assessment_logging_failure(eval_result)
         _logger.warning(f"Failed to log trace and assessments to MLflow: {e}")
 
     return eval_result
+
+
+def _record_assessment_logging_failure(eval_result: EvalResult) -> None:
+    # Only scores count. Expectations alone don't affect the run metrics, and rows where
+    # predict_fn raised log only expectations and are already counted in predict_error_count.
+    if any(isinstance(assessment, Feedback) for assessment in eval_result.assessments):
+        eval_result.eval_item.assessment_logging_failed = True
 
 
 def _invoke_scorer(scorer_func: Callable[..., Any], eval_item: EvalItem):
@@ -1060,6 +1132,7 @@ def _compute_eval_scores(
             raise
 
     # Track scorer stats and collect assessments
+    scorer_names_by_feedback: dict[str, str] = {}
     scorer_stats: dict[str, ScorerStat] = {}
     assessments = []
     for scorer, feedbacks in results:
@@ -1068,8 +1141,15 @@ def _compute_eval_scores(
             scorer_stats[scorer_name] = ScorerStat()
         failed = len(feedbacks) == 1 and feedbacks[0].error is not None
         scorer_stats[scorer_name].record_invocation(failed=failed)
+        for feedback in feedbacks:
+            scorer_names_by_feedback[feedback.name] = scorer_name
         assessments.extend(feedbacks)
-    return EvalResult(eval_item=eval_item, assessments=assessments, scorer_stats=scorer_stats)
+    return EvalResult(
+        eval_item=eval_item,
+        assessments=assessments,
+        scorer_stats=scorer_stats,
+        scorer_names_by_feedback=scorer_names_by_feedback,
+    )
 
 
 def _get_new_expectations(eval_item: EvalItem) -> list[Expectation]:

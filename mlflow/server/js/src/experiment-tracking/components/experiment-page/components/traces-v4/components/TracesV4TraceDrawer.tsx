@@ -36,7 +36,7 @@ import { getChatSessionsFilter } from '@mlflow/mlflow/src/experiment-tracking/pa
 // Not re-exported from the genai-traces-table barrel in OSS — import from its module.
 import { EvaluationsReviewDetailsHeader } from '@databricks/web-shared/genai-traces-table/components/EvaluationsReviewDetails';
 import { useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
-import { useGetTrace } from '../hooks/useGetTrace';
+import { pruneTraceCache, subscribeToTraceCachePruning, useGetTrace } from '../hooks/useGetTrace';
 import type { TracesV4TraceActions } from '../hooks/useTracesV4TraceActions';
 import {
   BASELINE_TRACE_ID_PARAM,
@@ -84,6 +84,8 @@ export interface TracesV4TraceDrawerProps {
   traces: ModelTraceInfoV3[];
   /** Writes the newly-selected trace's id to the URL (as a long id — see {@link idOf}). */
   onSelectTrace: (traceId: string) => void;
+  /** Optional span-selection navigation owned by the embedding page. */
+  onSelectSpan?: (spanId?: string) => void;
   /** Optional in-explorer run-judges config (enables "Run judge" from within a span's assessments). */
   runJudgeConfiguration?: NonNullable<TracesV4TraceActions['runJudges']>['runJudgeConfiguration'];
   /** Opens the drawer on a session instead of a single trace. Omit for trace-only drawers. */
@@ -116,6 +118,7 @@ export const TracesV4TraceDrawer = ({
   experimentId,
   traces,
   onSelectTrace,
+  onSelectSpan,
   runJudgeConfiguration,
   session,
   comparisonRunOptions,
@@ -162,9 +165,13 @@ export const TracesV4TraceDrawer = ({
     error: counterpartError,
   } = useGetTrace(counterpartTraceId ?? '', undefined, counterpartInfo);
 
+  const queryClient = useQueryClient();
+  useEffect(() => subscribeToTraceCachePruning(queryClient), [queryClient]);
+  // Both useGetTrace observers have switched keys before this effect runs, so navigation targets stay active.
+  useEffect(() => pruneTraceCache(queryClient), [queryClient, traceId, counterpartTraceId]);
+
   // "Edit" (key/value tags) reuses the shared unified tag modal. On save, refresh both the list rows
   // and the open drawer body so the new tags show without a manual reload.
-  const queryClient = useQueryClient();
   const { showTagAssignmentModal, TagAssignmentModal } = useUnifiedTraceTagsModal({
     componentIdPrefix: 'mlflow.traces-v4',
     onSuccess: () => {
@@ -364,6 +371,7 @@ export const TracesV4TraceDrawer = ({
               <ModelTraceExplorer
                 modelTrace={traceData}
                 selectedSpanId={searchParams.get('spanId') ?? undefined}
+                onSelectSpan={onSelectSpan}
                 {...(session ? { collapseAssessmentPane: 'force-open' as const } : {})}
                 comparisonModelTrace={isComparisonMode ? counterpartTraceData : undefined}
                 comparisonRole={isComparisonMode ? comparisonRole : undefined}
@@ -440,6 +448,7 @@ export const TracesV4TraceDrawer = ({
       <ModelTraceExplorerDrawer
         handleClose={onClose}
         navigationLabel={navigationLabel}
+        deferHeaderActions={!isComparisonMode}
         selectPreviousEval={selectPreviousEval}
         selectNextEval={selectNextEval}
         isPreviousAvailable={isPreviousAvailable}

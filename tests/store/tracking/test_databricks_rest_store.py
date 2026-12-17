@@ -17,6 +17,7 @@ from mlflow.entities.assessment import (
     FeedbackValue,
 )
 from mlflow.entities.issue import IssueCategory, IssueSeverity, IssueStatus
+from mlflow.entities.issue_detection_run import IssueDetectionRun, IssueDetectionRunStatus
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_data import TraceData
 from mlflow.entities.trace_info import TraceInfo
@@ -1258,12 +1259,9 @@ def test_log_spans_to_uc_table_empty_spans():
     assert result == []
 
 
+@pytest.mark.parametrize("tracking_uri", ["databricks", None])
 @pytest.mark.parametrize("diff_trace_id", [True, False])
-def test_log_spans_to_uc_table_success(diff_trace_id):
-    # Mock configuration
-    mock_config = mock.MagicMock()
-    mock_config.authenticate.return_value = {"Authorization": "Bearer token"}
-
+def test_log_spans_to_uc_table_success(diff_trace_id, tracking_uri):
     spans = create_mock_spans(diff_trace_id)
 
     # Mock HTTP response
@@ -1278,16 +1276,13 @@ def test_log_spans_to_uc_table_success(diff_trace_id):
         mock.patch(
             "mlflow.store.tracking.databricks_rest_store.http_request", return_value=mock_response
         ) as mock_http_request,
-        mock.patch(
-            "mlflow.store.tracking.databricks_rest_store.get_databricks_workspace_client_config",
-            return_value=mock_config,
-        ) as mock_get_config,
+        mock.patch("databricks.sdk.WorkspaceClient") as mock_workspace_client,
     ):
-        # Execute
-        store.log_spans("catalog.schema.spans", spans, tracking_uri="databricks")
+        store.log_spans("catalog.schema.spans", spans, tracking_uri=tracking_uri)
 
-    # Verify calls
-    mock_get_config.assert_called_once_with("databricks")
+    # `http_request` authenticates from `host_creds`, so `log_spans` must not build its own
+    # client (and fetch a fresh token) per upload.
+    mock_workspace_client.assert_not_called()
     mock_http_request.assert_called_once()
     mock_verify.assert_called_once_with(mock_response, "/api/2.0/otel/v1/traces")
 
@@ -1299,20 +1294,7 @@ def test_log_spans_to_uc_table_success(diff_trace_id):
     assert call_kwargs[1]["extra_headers"]["Content-Type"] == "application/x-protobuf"
     assert "X-Databricks-UC-Table-Name" in call_kwargs[1]["extra_headers"]
     assert call_kwargs[1]["extra_headers"]["X-Databricks-UC-Table-Name"] == "catalog.schema.spans"
-
-
-def test_log_spans_to_uc_table_config_error():
-    mock_span = mock.MagicMock(spec=Span, trace_id="trace123")
-    spans = [mock_span]
-
-    store = DatabricksTracingRestStore(lambda: MlflowHostCreds("http://localhost"))
-
-    with mock.patch(
-        "mlflow.store.tracking.databricks_rest_store.get_databricks_workspace_client_config",
-        side_effect=Exception("Config failed"),
-    ):
-        with pytest.raises(MlflowException, match="Failed to log spans to UC table"):
-            store.log_spans("catalog.schema.spans", spans, tracking_uri="databricks")
+    assert "Authorization" not in call_kwargs[1]["extra_headers"]
 
 
 def test_create_assessment(sql_warehouse_id):
@@ -2765,10 +2747,6 @@ def test_log_spans_does_not_auto_start_warehouse(sql_warehouse_id, mock_ensure_r
     spans = create_mock_spans()
     with (
         mock.patch(
-            "mlflow.store.tracking.databricks_rest_store.get_databricks_workspace_client_config",
-            return_value=mock.MagicMock(authenticate=lambda: {}),
-        ),
-        mock.patch(
             "mlflow.store.tracking.databricks_rest_store.http_request", return_value=response
         ),
         mock.patch(
@@ -2789,3 +2767,172 @@ def test_unset_experiment_trace_location_does_not_auto_start_warehouse(
     with mock.patch.object(store, "_call_endpoint"):
         store.unset_experiment_trace_location(experiment_id="123", location=uc_schema)
     mock_ensure_running.assert_not_called()
+
+
+_WIRE_DETECTION_RUN = {
+    "name": "experiments/123/issue-detection-runs/987654321",
+    "job_run_id": "987654321",
+    "state": "ISSUE_DETECTION_RUN_STATE_RUNNING",
+}
+
+
+@pytest.fixture
+def detection_http(monkeypatch):
+    monkeypatch.delenv("MLFLOW_TRACING_SQL_WAREHOUSE_ID", raising=False)
+    store = DatabricksTracingRestStore(lambda: MlflowHostCreds("https://hello"))
+    response = mock.Mock(
+        status_code=200, text=json.dumps({"issue_detection_run": _WIRE_DETECTION_RUN})
+    )
+    with mock.patch("mlflow.utils.rest_utils.http_request", return_value=response) as http:
+        yield store, http
+
+
+def test_detect_issues_databricks_contract(detection_http, monkeypatch):
+    store, http = detection_http
+    monkeypatch.setenv("MLFLOW_TRACING_SQL_WAREHOUSE_ID", "0a1b2c3d4e5f6789")
+
+    run = store.detect_issues("123", filter_string="trace.status = 'ERROR'")
+
+    request = http.call_args.kwargs
+    assert request["method"] == "POST"
+    assert request["endpoint"] == "/api/2.0/mlflow/experiments/123/issues:detect"
+    assert request["json"] == {
+        "filter_string": "trace.status = 'ERROR'",
+        "sql_warehouse_id": "0a1b2c3d4e5f6789",
+    }
+    assert run == IssueDetectionRun(
+        run_id="987654321", experiment_id="123", status=IssueDetectionRunStatus.RUNNING
+    )
+
+
+def test_detect_issues_sends_an_empty_body_without_a_filter_or_warehouse(detection_http):
+    store, http = detection_http
+
+    store.detect_issues("123")
+
+    assert http.call_args.kwargs["json"] == {}
+
+
+def test_detect_issues_sends_bare_deduplicated_trace_ids(detection_http):
+    store, http = detection_http
+    first = "5b8aedc3e2a4f1b09c7d6e5f4a3b2c1d"
+    second = "0123456789abcdef0123456789abcdef"
+
+    store.detect_issues(
+        "123",
+        trace_ids=[f"trace:/catalog.schema/{first}", second, first, f"trace:/c.s/{second}"],
+        idempotency_token="retry-1",
+    )
+
+    assert http.call_args.kwargs["json"] == {
+        "trace_ids": [first, second],
+        "idempotency_token": "retry-1",
+    }
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"model": "openai:/gpt-5-mini"}, "`model` is not supported"),
+        (
+            {"trace_ids": ["5b8aedc3e2a4f1b09c7d6e5f4a3b2c1d"], "filter_string": "tags.a = 'b'"},
+            "cannot be combined",
+        ),
+        ({"trace_ids": ["trace:/catalog.schema"]}, "Invalid trace ID format"),
+    ],
+    ids=["model", "trace_ids_and_filter", "malformed_trace_id"],
+)
+def test_detect_issues_rejects_unsupported_arguments_on_databricks(detection_http, kwargs, match):
+    store, http = detection_http
+
+    with pytest.raises(MlflowException, match=match):
+        store.detect_issues("123", **kwargs)
+    http.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda store: store.detect_issues(None),
+        lambda store: store.get_issue_detection_run("987654321"),
+        lambda store: store.cancel_issue_detection_run("987654321"),
+    ],
+    ids=["detect", "get", "cancel"],
+)
+def test_issue_detection_requires_experiment_on_databricks(detection_http, call):
+    store, http = detection_http
+    with pytest.raises(MlflowException, match="experiment_id"):
+        call(store)
+    http.assert_not_called()
+
+
+@pytest.mark.parametrize("run_id", ["", "jobs:"])
+@pytest.mark.parametrize("method", ["get_issue_detection_run", "cancel_issue_detection_run"])
+def test_issue_detection_rejects_an_empty_run_id_on_databricks(detection_http, method, run_id):
+    store, http = detection_http
+    with pytest.raises(MlflowException, match="run_id must be a nonempty string"):
+        getattr(store, method)(run_id, experiment_id="123")
+    http.assert_not_called()
+
+
+@pytest.mark.parametrize("run_id", ["987654321", "jobs:987654321"])
+def test_get_issue_detection_run_normalizes_databricks_response(detection_http, run_id):
+    store, http = detection_http
+    http.return_value.text = json.dumps({
+        **_WIRE_DETECTION_RUN,
+        "state": "ISSUE_DETECTION_RUN_STATE_FAILED",
+        "start_time": "1970-01-01T00:00:00.123Z",
+        "end_time": "1970-01-01T00:00:00.456Z",
+        "error_message": "The agent could not read the traces.",
+    })
+
+    run = store.get_issue_detection_run(run_id, experiment_id="123")
+
+    request = http.call_args.kwargs
+    assert request["method"] == "GET"
+    assert request["endpoint"] == "/api/2.0/mlflow/experiments/123/issue-detection-runs/987654321"
+    assert run == IssueDetectionRun(
+        run_id="987654321",
+        experiment_id="123",
+        status=IssueDetectionRunStatus.FAILED,
+        start_time=123,
+        end_time=456,
+        error_message="The agent could not read the traces.",
+    )
+
+
+def test_cancel_issue_detection_run_databricks_contract(detection_http):
+    store, http = detection_http
+    http.return_value.text = json.dumps({
+        "issue_detection_run": {
+            **_WIRE_DETECTION_RUN,
+            "state": "ISSUE_DETECTION_RUN_STATE_CANCELED",
+        }
+    })
+
+    run = store.cancel_issue_detection_run("987654321", experiment_id="123")
+
+    request = http.call_args.kwargs
+    assert request["method"] == "POST"
+    assert (
+        request["endpoint"]
+        == "/api/2.0/mlflow/experiments/123/issue-detection-runs/987654321/cancel"
+    )
+    assert run.status is IssueDetectionRunStatus.CANCELED
+
+
+@pytest.mark.parametrize(
+    "state",
+    ["ISSUE_DETECTION_RUN_STATE_UNSPECIFIED", "ISSUE_DETECTION_RUN_STATE_SOMETHING_NEW", None],
+)
+def test_issue_detection_run_reads_an_unrecognized_state_as_unknown(detection_http, state):
+    store, http = detection_http
+    wire_run = {**_WIRE_DETECTION_RUN, "state": state}
+    if state is None:
+        del wire_run["state"]
+    http.return_value.text = json.dumps(wire_run)
+
+    run = store.get_issue_detection_run("987654321", experiment_id="123")
+
+    assert run.status is IssueDetectionRunStatus.UNKNOWN
+    assert not run.status.is_terminal

@@ -13,6 +13,9 @@ defaults:
   run:
     shell: bash
 
+env:
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+
 permissions: {}
 cache-mode: none
 
@@ -186,7 +189,11 @@ jobs:
       # ************************************************************************
       # API Reference
       # ************************************************************************
-      - if: steps.diff.outputs.api == 'true'
+      - name: Build API reference
+        if: steps.diff.outputs.api == 'true'
+        env:
+          # DeepEval 2.9.3 initializes Sentry with an option removed in sentry-sdk 3.x.
+          DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
         run: |
           uv sync --group docs --extra gateway
           uv pip install -r requirements/torch.txt
@@ -222,7 +229,7 @@ jobs:
     outputs:
       head_sha: ${{ steps.push.outputs.head_sha }}
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
           client-id: ${{ secrets.APP_CLIENT_ID }}
@@ -289,11 +296,10 @@ jobs:
         id: push
         env:
           RUN_ID: ${{ github.run_id }}
-          REPOSITORY: ${{ github.repository }}
         run: |
           git apply /tmp/${RUN_ID}.diff
           git add .
-          git commit -sm "Autoformat: https://github.com/${REPOSITORY}/actions/runs/${RUN_ID}"
+          git commit -sm "Autoformat: $RUN_URL"
           echo "head_sha=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
           git push
 

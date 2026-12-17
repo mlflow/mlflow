@@ -323,6 +323,7 @@ def evaluate_session_level_scorers(
             raise
 
     # Track scorer stats
+    scorer_names_by_feedback: dict[str, str] = {}
     scorer_stats: dict[str, ScorerStat] = {}
     all_feedbacks = []
     for scorer, feedbacks in results:
@@ -331,12 +332,15 @@ def evaluate_session_level_scorers(
             scorer_stats[scorer_name] = ScorerStat()
         failed = len(feedbacks) == 1 and feedbacks[0].error is not None
         scorer_stats[scorer_name].record_invocation(failed=failed)
+        for feedback in feedbacks:
+            scorer_names_by_feedback[feedback.name] = scorer_name
         all_feedbacks.extend(feedbacks)
 
     return EvalResult(
         eval_item=first_item,
         assessments=all_feedbacks,
         scorer_stats=scorer_stats,
+        scorer_names_by_feedback=scorer_names_by_feedback,
     )
 
 

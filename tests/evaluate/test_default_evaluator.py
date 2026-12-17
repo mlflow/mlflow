@@ -1524,6 +1524,27 @@ def test_evaluate_custom_artifacts_success():
     assert res_artifacts["example_dictionary_artifact"] == {"a": 1, "b": 2}
 
 
+@pytest.mark.parametrize(
+    ("return_value", "message_suffix"),
+    [
+        (None, "returned None."),
+        ("not a dict", "did not return artifacts as a dictionary"),
+    ],
+)
+def test_evaluate_custom_artifacts_invalid_return_value_warning(return_value, message_suffix):
+    with mock.patch("mlflow.models.evaluation.default_evaluator._logger.warning") as mock_warning:
+        res = _evaluate_custom_artifacts(
+            _CustomArtifact(lambda *_: return_value, "my_artifact", 3, ""), None, {}
+        )
+
+    assert res is None
+    mock_warning.assert_called_once()
+    assert mock_warning.call_args[0][0].startswith(
+        "Custom artifact function 'my_artifact' at index 3 in the `custom_artifacts` parameter "
+        f"{message_suffix}"
+    )
+
+
 def _get_results_for_custom_metrics_tests(
     model_uri, dataset, *, extra_metrics=None, custom_artifacts=None
 ):
