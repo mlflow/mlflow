@@ -183,11 +183,8 @@ def _patched_compile(original, self, *args, **kwargs):
     # so that users can see the demonstrations and instructions.
     save_dspy_module_state(program, "best_model.json")
 
-    params = self.get_params()
     # Construct the dict of arguments passed to the compile call
     inputs = construct_full_inputs(original, self, *args, **kwargs)
-    # Update params with the arguments passed to the compile call
-    params.update(inputs)
     mlflow.log_params({k: v for k, v in inputs.items() if isinstance(v, (int, float, str, bool))})
 
     # Log the current DSPy LM state
