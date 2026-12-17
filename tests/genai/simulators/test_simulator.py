@@ -508,6 +508,39 @@ def test_conversation_simulator_evaluation_dataset_valid(inputs):
     assert simulator.test_cases == inputs
 
 
+@pytest.mark.parametrize("expectations", [{"expected_topic": "MLflow"}, {}, None, float("nan")])
+@pytest.mark.parametrize("input_expectations", [None, {"expected_topic": "nested"}])
+def test_conversation_simulator_evaluation_dataset_expectations(expectations, input_expectations):
+    inputs = [{"goal": "Learn about MLflow"}, {"goal": "Debug an issue"}]
+    if input_expectations is not None:
+        inputs[0]["expectations"] = input_expectations
+    mock_dataset = create_mock_evaluation_dataset(inputs)
+    df = pd.DataFrame({
+        "inputs": inputs,
+        "expectations": [expectations, {"expected_response": "Debugging steps"}],
+        "tags": [{"topic": "learning"}, {}],
+    })
+    mock_dataset.to_df.return_value = df
+    mock_dataset.name = "conversation_dataset"
+
+    simulator = ConversationSimulator(test_cases=mock_dataset)
+
+    expected_first = {"goal": "Learn about MLflow"}
+    if isinstance(expectations, dict):
+        expected_first["expectations"] = expectations
+    elif input_expectations is not None:
+        expected_first["expectations"] = input_expectations
+    assert simulator.test_cases == [
+        expected_first,
+        {"goal": "Debug an issue", "expectations": {"expected_response": "Debugging steps"}},
+    ]
+    assert inputs[0].get("expectations") == input_expectations
+    assert "expectations" not in inputs[1]
+    assert simulator._source_dataset is mock_dataset
+    assert simulator._get_dataset_name() == "conversation_dataset"
+    mock_dataset.to_df.assert_called_once()
+
+
 @pytest.mark.parametrize(
     "inputs",
     [
@@ -745,8 +778,17 @@ def test_conversation_simulator_uses_default_persona(mock_predict_fn):
         assert TraceMetadataKey.TRACE_SESSION in metadata
 
 
-def test_conversation_simulator_logs_expectations_to_first_trace(mock_predict_fn):
+@pytest.mark.parametrize("use_evaluation_dataset", [False, True])
+def test_conversation_simulator_logs_expectations_to_first_trace(
+    mock_predict_fn, use_evaluation_dataset
+):
     expectations = {"expected_topic": "MLflow", "expected_sentiment": "positive"}
+    if use_evaluation_dataset:
+        test_cases = create_mock_evaluation_dataset([{"goal": "Test goal"}])
+        test_cases.to_df.return_value["expectations"] = [expectations]
+        test_cases.name = "conversation_dataset"
+    else:
+        test_cases = [{"goal": "Test goal", "expectations": expectations}]
 
     with patch("mlflow.genai.simulators.simulator.invoke_model_without_tracing") as mock_invoke:
         mock_invoke.side_effect = [
@@ -757,7 +799,7 @@ def test_conversation_simulator_logs_expectations_to_first_trace(mock_predict_fn
         ]
 
         simulator = ConversationSimulator(
-            test_cases=[{"goal": "Test goal", "expectations": expectations}],
+            test_cases=test_cases,
             max_turns=2,
         )
 
