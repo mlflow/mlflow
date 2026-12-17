@@ -509,7 +509,7 @@ from mlflow.utils.validation import (
     invalid_value,
     missing_value,
 )
-from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
+from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME, WORKSPACES_DIR_NAME
 from mlflow.webhooks.delivery import deliver_webhook, test_webhook
 from mlflow.webhooks.types import (
     ModelVersionAliasCreatedPayload,
@@ -1978,7 +1978,7 @@ def _list_workspace_experiment_artifact_locations(
 
 
 def _get_owned_proxied_experiment_artifact_path(
-    experiment_id: str, artifact_location: str | None
+    workspace_name: str, experiment_id: str, artifact_location: str | None
 ) -> str | None:
     """
     Resolve an experiment's artifact location to the proxied storage path it owns, or ``None``.
@@ -1994,7 +1994,12 @@ def _get_owned_proxied_experiment_artifact_path(
     segments = path.split("/")
     if segments[-1] != experiment_id or any(s in ("", ".", "..") for s in segments):
         return None
-    return path
+    if segments[0].lower() == WORKSPACES_DIR_NAME:
+        return path
+    # A workspace with its own `default_artifact_root` (e.g. `mlflow-artifacts:/custom`) stores
+    # locations without the workspace prefix; the proxy adds it when serving them, as in
+    # `_get_workspace_scoped_repo_path_if_enabled`.
+    return posixpath.join(WORKSPACES_DIR_NAME, workspace_name, path)
 
 
 def _delete_workspace_proxied_artifacts(
@@ -2011,7 +2016,9 @@ def _delete_workspace_proxied_artifacts(
     paths = [posixpath.join("workspaces", workspace_name, SKILL_UPLOAD_ROOT)]
     for experiment_id, artifact_location in experiments:
         try:
-            path = _get_owned_proxied_experiment_artifact_path(experiment_id, artifact_location)
+            path = _get_owned_proxied_experiment_artifact_path(
+                workspace_name, experiment_id, artifact_location
+            )
         except Exception as e:
             _logger.warning(
                 "Failed to resolve the artifact location '%s' of experiment %s after deleting "
@@ -2024,7 +2031,16 @@ def _delete_workspace_proxied_artifacts(
             continue
         if path is not None:
             paths.append(path)
-    repo = _get_artifact_repo_mlflow_artifacts()
+    try:
+        repo = _get_artifact_repo_mlflow_artifacts()
+    except Exception as e:
+        _logger.warning(
+            "Failed to initialize artifact storage after deleting workspace '%s'; remove its "
+            "artifacts manually: %s",
+            workspace_name,
+            e,
+        )
+        return
     for path in paths:
         try:
             repo.delete_artifacts(path)

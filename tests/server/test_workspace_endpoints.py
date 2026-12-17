@@ -573,7 +573,7 @@ def _experiment(experiment_id, artifact_location):
 @pytest.mark.parametrize(
     ("mode", "removed"),
     [
-        (WorkspaceDeletionMode.CASCADE, {"skills", "1", "moved-in"}),
+        (WorkspaceDeletionMode.CASCADE, {"skills", "1", "moved-in", "custom-root"}),
         (WorkspaceDeletionMode.SET_DEFAULT, set()),
         (WorkspaceDeletionMode.RESTRICT, set()),
     ],
@@ -597,6 +597,8 @@ def test_cascade_delete_removes_proxied_workspace_artifacts(
                 # Moved in from team-k with `--artifact-policy preserve`.
                 _experiment("3", "mlflow-artifacts:/workspaces/team-k/3"),
                 _experiment("4", "s3://bucket/4"),
+                # Created under the workspace's own `mlflow-artifacts:/custom` root.
+                _experiment("6", "mlflow-artifacts:/custom/6"),
                 # A location that isn't named after the experiment isn't owned by it.
                 _experiment("5", "mlflow-artifacts:/shared"),
             ],
@@ -609,6 +611,8 @@ def test_cascade_delete_removes_proxied_workspace_artifacts(
         "1": "workspaces/team-e/1/run/artifacts/model.pkl",
         "moved-in": "workspaces/team-k/3/run/artifacts/model.pkl",
         "shared": "shared/run/artifacts/model.pkl",
+        "custom-root": "workspaces/team-e/custom/6/run/artifacts/model.pkl",
+        "unscoped-custom-root": "custom/6/run/artifacts/model.pkl",
         "moved": "workspaces/team-e/2/run/artifacts/model.pkl",
         "other": "workspaces/team-f/skills/@acme/tool/0123/SKILL.md",
         "other-experiment": "workspaces/team-f/1/run/artifacts/model.pkl",
@@ -686,6 +690,29 @@ def test_cascade_delete_artifact_cleanup_failure_is_logged(
         mock.call("workspaces/team-e/1"),
     ]
     assert "storage unavailable" in caplog.text
+
+
+def test_cascade_delete_artifact_repo_initialization_failure_is_logged(
+    app, mock_workspace_store, mock_tracking_store, caplog
+):
+    mock_tracking_store.supports_trace_stores.return_value = False
+    mock_tracking_store.search_experiments.return_value = PagedList([], None)
+    with (
+        mock.patch.object(handlers, "_is_serving_proxied_artifacts", return_value=True),
+        mock.patch.object(
+            handlers,
+            "_get_artifact_repo_mlflow_artifacts",
+            side_effect=ImportError("missing backend dependency"),
+        ),
+        app.test_client() as client,
+    ):
+        response = client.delete("/api/3.0/mlflow/workspaces/team-e?mode=CASCADE")
+
+    assert response.status_code == 204
+    mock_workspace_store.delete_workspace.assert_called_once_with(
+        "team-e", mode=WorkspaceDeletionMode.CASCADE
+    )
+    assert "missing backend dependency" in caplog.text
 
 
 def test_delete_default_workspace_rejected_by_validation(app, mock_workspace_store):
