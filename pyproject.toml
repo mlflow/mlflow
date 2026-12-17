@@ -276,6 +276,10 @@ constraint-dependencies = [
   "pyspark<4.1.0",
   # setuptools 82.0.0 removed pkg_resources, breaking packages that depend on it (e.g., sphinx)
   "setuptools<82",
+  # torch 2.16.0 is on the PyTorch CPU index but not on PyPI yet, so the `torch==2.16.0` pin
+  # that models log can't be installed.
+  # TODO: Remove once torch 2.16.0 is available on PyPI.
+  "torch<2.16",
 ]
 # Prevent third-party libraries from installing uv to avoid conflicts with uv installed
 # by the standalone installer
