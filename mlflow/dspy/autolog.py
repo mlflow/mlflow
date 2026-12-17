@@ -1,11 +1,14 @@
 import logging
 
+from packaging.version import Version
+
 import mlflow
 from mlflow.dspy.constant import FLAVOR_NAME
 from mlflow.telemetry.events import AutologgingEvent
 from mlflow.telemetry.track import _record_event
 from mlflow.tracing.provider import trace_disabled
 from mlflow.tracing.utils import construct_full_inputs
+from mlflow.utils import get_installed_version
 from mlflow.utils.autologging_utils import (
     autologging_integration,
     get_autologging_config,
@@ -72,7 +75,11 @@ def autolog(
     if not disable:
         if not any(isinstance(c, MlflowCallback) for c in dspy.settings.callbacks):
             dspy.settings.configure(callbacks=[*dspy.settings.callbacks, MlflowCallback()])
-        dspy.settings.configure(track_usage=True)
+        # DSPy token tracking has an issue before 3.0.4: https://github.com/stanfordnlp/dspy/pull/8831
+        if (dspy_version := get_installed_version("dspy")) is not None and dspy_version >= Version(
+            "3.0.4"
+        ):
+            dspy.settings.configure(track_usage=True)
 
     else:
         dspy.settings.configure(
