@@ -37,6 +37,7 @@ from mlflow.utils.search_utils import (
     SearchModelVersionUtils,
     SearchTraceUtils,
     SearchUtils,
+    _quote_sql_string_literal,
 )
 
 
@@ -1356,3 +1357,25 @@ def test_json_pattern_comparison_decodes_strings_with_openjson_on_mssql(comparat
     assert "COLLATE" in sql
     # The OPENJSON subquery is correlated with the outer assessments table
     assert sql.count("FROM assessments") == 1
+
+
+@pytest.mark.parametrize("field", ["metadata.`mlflow.trace.session`", "span.name"])
+@pytest.mark.parametrize(
+    "value", ["plain", "user's", "user''s", 'user\'s "session"', r"team\user's"]
+)
+def test_trace_search_sql_string_literal_round_trip(field, value):
+    parsed = SearchTraceUtils.parse_search_filter(f"{field} = {_quote_sql_string_literal(value)}")
+    assert len(parsed) == 1
+    assert parsed[0]["value"] == value
+
+
+@pytest.mark.parametrize(
+    ("field", "literal", "expected"),
+    [
+        ("metadata.`mlflow.trace.session`", '"user\'s"', "user's"),
+        ("metadata.`mlflow.trace.session`", "\"user''s\"", "user''s"),
+        ("metadata.custom", "'user''s'", "user''s"),
+    ],
+)
+def test_session_literal_decoding_preserves_other_metadata(field, literal, expected):
+    assert SearchTraceUtils.parse_search_filter(f"{field} = {literal}")[0]["value"] == expected

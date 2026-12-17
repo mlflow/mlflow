@@ -1769,6 +1769,11 @@ class SearchModelVersionUtils(SearchUtils):
         return cls._process_statement(parsed[0])
 
 
+def _quote_sql_string_literal(value: str) -> str:
+    """Quote a SQL string literal, doubling embedded apostrophes."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 class SearchTraceUtils(SearchUtils):
     """
     Utility class for searching traces.
@@ -2296,6 +2301,8 @@ class SearchTraceUtils(SearchUtils):
                 )
         elif identifier_type == cls._REQUEST_METADATA_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                if key == TraceMetadataKey.TRACE_SESSION:
+                    return cls._parse_sql_string_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             else:
                 raise MlflowException(
@@ -2307,13 +2314,13 @@ class SearchTraceUtils(SearchUtils):
         elif identifier_type == cls._SPAN_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
                 if key in {"name", "type"}:
-                    return cls._parse_span_filter_literal(token.value)
+                    return cls._parse_sql_string_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
                 if key in {"name", "type"}:
                     # Normalize SQL literals before the existing Python-literal list validator.
                     value = "".join(
-                        repr(cls._parse_span_filter_literal(item.value))
+                        repr(cls._parse_sql_string_literal(item.value))
                         if item.ttype
                         in (TokenType.Literal.String.Single, TokenType.Literal.String.Symbol)
                         else item.value
@@ -2362,7 +2369,7 @@ class SearchTraceUtils(SearchUtils):
             )
 
     @classmethod
-    def _parse_span_filter_literal(cls, literal):
+    def _parse_sql_string_literal(cls, literal):
         value = cls._strip_quotes(literal, expect_quoted_value=True)
         return value.replace("''", "'") if literal.startswith("'") else value
 

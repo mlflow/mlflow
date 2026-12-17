@@ -2342,6 +2342,23 @@ describe('createMlflowSearchFilter', () => {
     expect(filterString).toBe('tags.`my.tag` IS NULL');
   });
 
+  test.each([SESSION_COLUMN_ID, 'custom_metadata:mlflow.trace.session'])(
+    'escapes apostrophes in session filters for %s',
+    (column) => {
+      for (const value of ["user's-session", "user''s-session"]) {
+        for (const operator of [FilterOperator.EQUALS, FilterOperator.CONTAINS]) {
+          const filter = createMlflowSearchFilter(undefined, undefined, [{ column, operator, value }]);
+          const escaped = value.replace(/'/g, "''");
+          expect(filter).toBe(
+            operator === FilterOperator.CONTAINS
+              ? `request_metadata.mlflow.trace.session ILIKE '%${escaped}%'`
+              : `request_metadata.mlflow.trace.session = '${escaped}'`,
+          );
+        }
+      }
+    },
+  );
+
   test('creates correct filter string for session ID equals', () => {
     const networkFilters = [
       {

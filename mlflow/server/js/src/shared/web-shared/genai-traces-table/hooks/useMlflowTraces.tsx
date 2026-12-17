@@ -1,5 +1,6 @@
 import { isNil } from 'lodash';
 import { useMemo } from 'react';
+import { SESSION_ID_METADATA_KEY } from '../../model-trace-explorer/constants';
 
 import { useIntl } from '@databricks/i18n';
 import type { NetworkRequestError } from '../../errors/PredefinedErrors';
@@ -981,6 +982,14 @@ export const createMlflowSearchFilter = (
   }
   if (networkFilters) {
     networkFilters.forEach((networkFilter) => {
+      const isSessionFilter =
+        networkFilter.column === SESSION_COLUMN_ID ||
+        (networkFilter.column.startsWith(CUSTOM_METADATA_COLUMN_ID) &&
+          getCustomMetadataKeyFromColumnId(networkFilter.column) === SESSION_ID_METADATA_KEY);
+      const filterValue =
+        isSessionFilter && typeof networkFilter.value === 'string'
+          ? networkFilter.value.replace(/'/g, "''")
+          : networkFilter.value;
       switch (networkFilter.column) {
         case TracesTableColumnGroup.TAG:
           if (networkFilter.key) {
@@ -1013,9 +1022,9 @@ export const createMlflowSearchFilter = (
           break;
         case SESSION_COLUMN_ID:
           if (networkFilter.operator === 'CONTAINS') {
-            filter.push(`request_metadata.mlflow.trace.session ILIKE '%${networkFilter.value}%'`);
+            filter.push(`request_metadata.mlflow.trace.session ILIKE '%${filterValue}%'`);
           } else {
-            filter.push(`request_metadata.mlflow.trace.session = '${networkFilter.value}'`);
+            filter.push(`request_metadata.mlflow.trace.session = '${filterValue}'`);
           }
           break;
         case RUN_NAME_COLUMN_ID:
@@ -1105,9 +1114,9 @@ export const createMlflowSearchFilter = (
             if (networkFilter.operator === HiddenFilterOperator.IS_NOT_NULL) {
               filter.push(`${columnKey} IS NOT NULL`);
             } else if (networkFilter.operator === FilterOperator.CONTAINS) {
-              filter.push(`${columnKey} ILIKE '%${networkFilter.value}%'`);
+              filter.push(`${columnKey} ILIKE '%${filterValue}%'`);
             } else {
-              filter.push(`${columnKey} ${networkFilter.operator} '${networkFilter.value}'`);
+              filter.push(`${columnKey} ${networkFilter.operator} '${filterValue}'`);
             }
           }
           break;

@@ -1349,7 +1349,9 @@ def search_sessions(
 
     # Step 2: Fetch complete traces for each session in parallel
     def fetch_session_traces(session_id: str) -> list[Trace]:
-        session_filter = f"metadata.`{session_id_key}` = '{session_id}'"
+        from mlflow.utils.search_utils import _quote_sql_string_literal
+
+        session_filter = f"metadata.`{session_id_key}` = {_quote_sql_string_literal(session_id)}"
 
         return search_traces(
             filter_string=session_filter,
