@@ -2333,8 +2333,8 @@ def test_search_traces_assessment_equality_filters_compare_numbers_numerically(
 def test_search_traces_assessment_pattern_filters_match_decoded_strings(
     store: SqlAlchemyStore, filter_string: str, expected_trace_ids: set[str]
 ):
-    if IS_MSSQL and "RLIKE" in filter_string:
-        pytest.skip("RLIKE is not supported for MSSQL database dialect.")
+    if store.db_type in (SQLITE, MSSQL) and "RLIKE" in filter_string:
+        pytest.skip("RLIKE is not supported on SQLite or MSSQL.")
 
     exp_id = store.create_experiment("test_assessment_pattern_filters")
     source = AssessmentSource(source_type="HUMAN", source_id="user@example.com")
@@ -3082,7 +3082,38 @@ def test_search_traces_with_span_name_like_filters(store: SqlAlchemyStore):
     assert traces[0].request_id == trace3_id
 
 
-@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.parametrize(
+    "filter_string",
+    [
+        "trace.name RLIKE '^predict'",
+        "tag.version rlike '^v1'",
+        "metadata.source RLIKE 'app$'",
+        "span.name RLIKE '^llm'",
+        "span.attributes.model RLIKE '^gpt'",
+        "feedback.rating RLIKE '^good$'",
+        "expectation.label RLIKE '^success$'",
+    ],
+)
+def test_search_traces_rejects_unsupported_rlike(store: SqlAlchemyStore, filter_string: str):
+    if store.db_type not in (SQLITE, MSSQL):
+        pytest.skip("This backend supports RLIKE.")
+
+    exp_id = store.create_experiment("unsupported_rlike")
+    dialect = "SQLite" if store.db_type == SQLITE else "MSSQL"
+    with pytest.raises(
+        MlflowException, match=f"RLIKE operator is not supported for {dialect}.*LIKE or ILIKE"
+    ) as exc:
+        store.search_traces([exp_id], filter_string=filter_string)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.fixture
+def require_rlike(store: SqlAlchemyStore):
+    if store.db_type in (SQLITE, MSSQL):
+        pytest.skip("RLIKE is not supported on SQLite or MSSQL.")
+
+
+@pytest.mark.usefixtures("require_rlike")
 def test_search_traces_with_name_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_name_rlike")
 
@@ -3123,7 +3154,7 @@ def test_search_traces_with_name_rlike_filters(store: SqlAlchemyStore):
     assert traces[0].request_id == trace4_id
 
 
-@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("require_rlike")
 def test_search_traces_with_tag_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_tag_rlike")
 
@@ -3156,7 +3187,7 @@ def test_search_traces_with_tag_rlike_filters(store: SqlAlchemyStore):
     assert traces[0].request_id == trace4_id
 
 
-@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("require_rlike")
 def test_search_traces_with_span_name_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_span_name_rlike")
 
@@ -3226,7 +3257,7 @@ def test_search_traces_with_span_name_rlike_filters(store: SqlAlchemyStore):
     assert traces[0].request_id == trace3_id
 
 
-@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("require_rlike")
 def test_search_traces_with_feedback_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_feedback_rlike")
 
@@ -3391,7 +3422,7 @@ def test_search_traces_with_tag_is_not_null_filter(store: SqlAlchemyStore):
     assert trace_ids == {trace1_id}
 
 
-@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("require_rlike")
 def test_search_traces_with_metadata_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_metadata_rlike")
 
@@ -3404,7 +3435,7 @@ def test_search_traces_with_metadata_rlike_filters(store: SqlAlchemyStore):
     _create_trace(store, trace2_id, exp_id, trace_metadata={"version": "v2.0.0-beta"})
     _create_trace(store, trace3_id, exp_id, trace_metadata={"version": "v2.1.5"})
 
-    # Test: RLIKE with semantic version pattern (no anchors for SQLite compatibility)
+    # Test: RLIKE with semantic version pattern
     traces, _ = store.search_traces(
         [exp_id], filter_string='metadata.version RLIKE "v[0-9]+\\.[0-9]+\\.[0-9]"'
     )
@@ -3422,7 +3453,7 @@ def test_search_traces_with_metadata_rlike_filters(store: SqlAlchemyStore):
     assert traces[0].request_id == trace2_id
 
 
-@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("require_rlike")
 def test_search_traces_with_client_request_id_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_client_request_id_rlike")
 
@@ -3466,7 +3497,7 @@ def test_search_traces_with_client_request_id_rlike_filters(store: SqlAlchemySto
     assert trace_ids == {trace3_id, trace4_id}
 
 
-@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("require_rlike")
 def test_search_traces_with_span_type_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_span_type_rlike")
 
@@ -3520,7 +3551,7 @@ def test_search_traces_with_span_type_rlike_filters(store: SqlAlchemyStore):
     assert trace_ids == {trace2_id, trace4_id}
 
 
-@pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")
+@pytest.mark.usefixtures("require_rlike")
 def test_search_traces_with_span_attributes_rlike_filters(store: SqlAlchemyStore):
     exp_id = store.create_experiment("test_span_attributes_rlike")
 

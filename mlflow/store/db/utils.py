@@ -1,7 +1,6 @@
 import hashlib
 import logging
 import os
-import re
 import sqlite3
 import tempfile
 import time
@@ -457,18 +456,6 @@ def create_sqlalchemy_engine(db_uri):
 
         @event.listens_for(engine, "connect")
         def _register_sqlite_functions(dbapi_conn, connection_record):
-            # Register REGEXP function to enable RLIKE operator support
-            def regexp(pattern, string):
-                """Custom REGEXP function for SQLite that uses Python's re module."""
-                if string is None or pattern is None:
-                    return False
-                try:
-                    return re.search(pattern, string) is not None
-                except re.error:
-                    return False
-
-            dbapi_conn.create_function("regexp", 2, regexp)
-
             # Register PERCENTILE aggregate function (PERCENTILE_CONT with linear interpolation)
             class PercentileAggregate:
                 def __init__(self):

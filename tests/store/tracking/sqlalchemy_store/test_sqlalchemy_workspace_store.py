@@ -53,6 +53,7 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer as scorer_decorator
+from mlflow.store.db.db_types import MSSQL, SQLITE
 from mlflow.store.db.trace_rollups import run_sql_trace_rollups
 from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking.dbmodels.models import (
@@ -93,7 +94,6 @@ from mlflow.utils.workspace_context import WorkspaceContext
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 from tests.store.tracking.sqlalchemy_store.conftest import (
-    IS_MSSQL,
     _create_trace,
     create_test_span,
 )
@@ -1947,7 +1947,10 @@ def test_search_traces_with_assessment_pattern_filters_is_workspace_scoped(
         assert search("feedback.rating LIKE '%café%'") == {"trace-b2"}
         assert search("feedback.rating LIKE '4'") == {"trace-b3"}
         assert search("expectation.label LIKE 'succ%'") == {"trace-b1"}
-        if not IS_MSSQL:
+        if workspace_tracking_store.db_type in (SQLITE, MSSQL):
+            with pytest.raises(MlflowException, match="RLIKE operator is not supported"):
+                search("feedback.rating RLIKE '^good$'")
+        else:
             assert search("feedback.rating RLIKE '^good$'") == {"trace-b1"}
             assert search("expectation.label RLIKE '^success$'") == {"trace-b1"}
 

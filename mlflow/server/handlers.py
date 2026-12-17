@@ -399,7 +399,7 @@ from mlflow.store.artifact.host_policy import (
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri, get_model_name_and_version
-from mlflow.store.db.db_types import DATABASE_ENGINES, MSSQL
+from mlflow.store.db.db_types import DATABASE_ENGINES, RLIKE_SUPPORTED_DB_TYPES
 from mlflow.store.jobs.abstract_store import AbstractJobStore
 from mlflow.store.model_registry.abstract_store import AbstractStore as AbstractModelRegistryStore
 from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRestStore
@@ -8495,7 +8495,7 @@ def build_server_info_payload(*, tracking_mcp_enabled: bool = False) -> dict[str
             store_type = "FileStore"
         elif isinstance(store, SqlAlchemyStore):
             store_type = "SqlStore"
-            trace_search_regex_supported = store.db_type != MSSQL
+            trace_search_regex_supported = store.db_type in RLIKE_SUPPORTED_DB_TYPES
         else:
             store_type = None
 

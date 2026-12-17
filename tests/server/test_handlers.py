@@ -314,6 +314,7 @@ from mlflow.store.artifact.artifact_repo import (
 from mlflow.store.artifact.azure_blob_artifact_repo import AzureBlobArtifactRepository
 from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
 from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
+from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.model_registry import (
     SEARCH_MODEL_VERSION_MAX_RESULTS_THRESHOLD,
@@ -352,6 +353,7 @@ from mlflow.utils.server_info import (
     SERVER_INFO_SKILL_CONTENT_MAX_SIZE,
     SERVER_INFO_STORE_TYPE,
     SERVER_INFO_TRACE_ARCHIVAL_ENABLED,
+    SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED,
     SERVER_INFO_WORKSPACES_ENABLED,
 )
 from mlflow.utils.validation import (
@@ -533,6 +535,16 @@ def test_server_info():
         assert data[SERVER_INFO_PRESIGNED_UPLOAD_RUN_ID_SUPPORTED] is True
         assert data[SERVER_INFO_PRESIGNED_UPLOAD_MODEL_ID_SUPPORTED] is True
         assert data[SERVER_INFO_MODEL_ARTIFACT_PRESIGNED_DOWNLOADS_SUPPORTED] is True
+
+
+@pytest.mark.parametrize(
+    ("db_type", "supported"), [(SQLITE, False), (MSSQL, False), (MYSQL, True), (POSTGRES, True)]
+)
+def test_server_info_trace_search_regex_supported(monkeypatch, db_type, supported):
+    monkeypatch.setattr(mlflow.server.handlers._get_tracking_store(), "db_type", db_type)
+    with app.test_client() as client:
+        response = client.get("/api/3.0/mlflow/server-info")
+        assert response.get_json()[SERVER_INFO_TRACE_SEARCH_REGEX_SUPPORTED] is supported
 
 
 def test_server_info_advertises_configured_tracking_auth(monkeypatch):

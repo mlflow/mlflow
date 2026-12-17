@@ -26,7 +26,7 @@ from mlflow.entities.model_registry.model_version_stages import STAGE_DELETED_IN
 from mlflow.entities.model_registry.prompt_version import IS_PROMPT_TAG_KEY
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
-from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
+from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, RLIKE_SUPPORTED_DB_TYPES, SQLITE
 from mlflow.tracing.constant import (
     AssessmentMetricSearchKey,
     SpanMetricSearchKey,
@@ -270,6 +270,13 @@ class SearchUtils:
     def get_sql_comparison_func(comparator, dialect, *, ilike_escape=None):
         import sqlalchemy as sa
 
+        if comparator == "RLIKE" and dialect not in RLIKE_SUPPORTED_DB_TYPES:
+            name = "SQLite" if dialect == SQLITE else dialect.upper()
+            raise MlflowException.invalid_parameter_value(
+                f"RLIKE operator is not supported for {name} database dialect. "
+                "Consider using LIKE or ILIKE operators instead."
+            )
+
         def comparison_func(column, value):
             if comparator == "LIKE":
                 return column.like(value)
@@ -282,12 +289,6 @@ class SearchUtils:
             return SearchUtils.get_comparison_func(comparator)(column, value)
 
         def mssql_comparison_func(column, value):
-            if comparator == "RLIKE":
-                raise MlflowException(
-                    "RLIKE operator is not supported for MSSQL database dialect. "
-                    "Consider using LIKE or ILIKE operators instead.",
-                    error_code=INVALID_PARAMETER_VALUE,
-                )
             if not isinstance(column.type, sa.types.String):
                 return comparison_func(column, value)
 
@@ -324,13 +325,6 @@ class SearchUtils:
 
             return comparison_func(column, value)
 
-        def sqlite_comparison_func(column, value):
-            if comparator == "RLIKE":
-                # SQLite requires a custom regexp function to be registered
-                # Use the built-in function if available
-                return column.op("REGEXP")(value)
-            return comparison_func(column, value)
-
         def postgres_comparison_func(column, value):
             if comparator == "RLIKE":
                 return column.op("~")(value)
@@ -338,7 +332,7 @@ class SearchUtils:
 
         return {
             POSTGRES: postgres_comparison_func,
-            SQLITE: sqlite_comparison_func,
+            SQLITE: comparison_func,
             MSSQL: mssql_comparison_func,
             MYSQL: mysql_comparison_func,
         }[dialect]

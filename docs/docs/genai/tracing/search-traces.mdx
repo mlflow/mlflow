@@ -90,7 +90,13 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 
 - `LIKE`: Case-sensitive pattern matching (use `%` for wildcards)
 - `ILIKE`: Case-insensitive pattern matching (use `%` for wildcards)
-- `RLIKE`: Regular expression matching
+- `RLIKE`: Regular expression matching (PostgreSQL and MySQL only)
+
+On SQLite (the default backend) and MSSQL, use `LIKE` or `ILIKE` for wildcard matching.
+For example, replace `trace.name RLIKE '^predict'` with `trace.name LIKE 'predict%'`.
+These operators don't support arbitrary regular expressions. On SQLite, the **Source** filter in
+the trace table now compares the full stored name for equality and inequality. If the source is
+`src/app.py`, enter `src/app.py` rather than `app.py` for an exact match.
 
 ### Example Queries
 
@@ -118,7 +124,7 @@ mlflow.search_traces(filter_string="trace.name LIKE '%inference%'")
 # Case-insensitive pattern matching with ILIKE
 mlflow.search_traces(filter_string="trace.name ILIKE '%PREDICT%'")
 
-# Regular expression matching with RLIKE
+# Regular expression matching with RLIKE (PostgreSQL and MySQL only)
 mlflow.search_traces(filter_string="trace.name RLIKE '^(predict|inference)_[0-9]+'")
 ```
 
@@ -180,7 +186,7 @@ mlflow.search_traces(filter_string="tag.model_name LIKE 'gpt-%'")
 # Case-insensitive pattern matching with ILIKE
 mlflow.search_traces(filter_string="tag.environment ILIKE '%prod%'")
 
-# Regular expression matching with RLIKE
+# Regular expression matching with RLIKE (PostgreSQL and MySQL only)
 mlflow.search_traces(filter_string="tag.version RLIKE '^v[0-9]+\\.[0-9]+'")
 
 # Find traces where a tag key exists
