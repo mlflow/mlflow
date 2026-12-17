@@ -22,7 +22,7 @@ import SkillRegistryRoutes from '../routes';
 import { SkillsEmptyState } from './SkillRegistryEmptyState';
 import { SkillIcon } from './SkillIcon';
 import { UseSkillButton } from './UseSkillButton';
-import { flexRowStyles, noShrinkStyles, textEllipsisStyles } from '../styles';
+import { flexRowStyles, noShrinkStyles, textEllipsisStyles } from '../../common/styles/registry-styles';
 import {
   formatSkillIdentity,
   formatSkillOrganization,

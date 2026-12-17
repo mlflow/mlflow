@@ -26,6 +26,8 @@ from mlflow.protos.databricks_pb2 import (
     ErrorCode,
 )
 from mlflow.store.tracking.dbmodels.models import (
+    SqlAgentPluginTag,
+    SqlAgentPluginVersionTag,
     SqlSkill,
     SqlSkillAlias,
     SqlSkillTag,
@@ -666,7 +668,7 @@ def test_skill_tag_value_uses_registry_limits_without_truncation(store):
 
 @pytest.mark.parametrize(
     "tag_model",
-    [SqlSkillTag, SqlSkillVersionTag],
+    [SqlSkillTag, SqlSkillVersionTag, SqlAgentPluginTag, SqlAgentPluginVersionTag],
 )
 @pytest.mark.parametrize(
     ("dialect", "expected_collation"),
@@ -689,7 +691,7 @@ def test_skill_registry_tag_key_columns_are_case_sensitive(tag_model, dialect, e
 )
 @pytest.mark.parametrize(
     "tag_model",
-    [SqlSkillTag, SqlSkillVersionTag],
+    [SqlSkillTag, SqlSkillVersionTag, SqlAgentPluginTag, SqlAgentPluginVersionTag],
 )
 def test_skill_registry_tag_value_columns_use_backend_text_type(tag_model, dialect, expected):
     tag_value_type = tag_model.__table__.c.value.type
@@ -1418,6 +1420,11 @@ def test_create_skill_version_rejects_non_registration_status(store, status):
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
+        ({"source_type": "mlflow", "source": "models:/model/1"}, "direct mlflow-artifacts:/ URI"),
+        (
+            {"source_type": "mlflow", "source": "runs:/0123456789abcdef0123456789abcdef/skill"},
+            "direct mlflow-artifacts:/ URI",
+        ),
         (
             {"source_type": "git", "source": "x" * 2049},
             "source must be",

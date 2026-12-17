@@ -19,6 +19,14 @@ from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
 )
 from mlflow.store.tracking.dbmodels.models import (
+    SqlAgentPlugin,
+    SqlAgentPluginAlias,
+    SqlAgentPluginTag,
+    SqlAgentPluginUpload,
+    SqlAgentPluginVersion,
+    SqlAgentPluginVersionMCPMember,
+    SqlAgentPluginVersionMember,
+    SqlAgentPluginVersionTag,
     SqlAssessmentDailyRollup,
     SqlEvaluationDataset,
     SqlExperiment,
@@ -192,8 +200,18 @@ class WorkspaceAwareSqlAlchemyStore(WorkspaceAwareMixin, SqlAlchemyStore):
             SqlSkillTag,
             SqlSkillVersionTag,
             SqlSkillAlias,
+            SqlAgentPlugin,
+            SqlAgentPluginVersion,
+            SqlAgentPluginTag,
+            SqlAgentPluginUpload,
+            SqlAgentPluginVersionTag,
+            SqlAgentPluginAlias,
         ):
             return query.filter(model.workspace == workspace)
+
+        if model in (SqlAgentPluginVersionMember, SqlAgentPluginVersionMCPMember):
+            # These tables carry their workspace as ``plugin_workspace``, not ``workspace``
+            return query.filter(model.plugin_workspace == workspace)
 
         return query
 

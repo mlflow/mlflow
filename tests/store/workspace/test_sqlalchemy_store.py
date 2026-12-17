@@ -11,6 +11,11 @@ from mlflow.entities.workspace import Workspace, WorkspaceDeletionMode
 from mlflow.exceptions import MlflowException
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
 from mlflow.store.tracking.dbmodels.models import (
+    SqlAgentPlugin,
+    SqlAgentPluginUpload,
+    SqlAgentPluginVersion,
+    SqlAgentPluginVersionMCPMember,
+    SqlAgentPluginVersionMember,
     SqlAssessmentDailyRollup,
     SqlDataset,
     SqlEntityAssociation,
@@ -19,6 +24,8 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlInput,
     SqlInputTag,
     SqlLoggedModel,
+    SqlMCPAccessEndpoint,
+    SqlMCPServer,
     SqlSkill,
     SqlSkillVersion,
     SqlSpanCostDailyRollup,
@@ -26,8 +33,12 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlTraceMetricDailyRollup,
     SqlTraceRollupRebuild,
 )
+from mlflow.store.tracking.skill_registry.artifact_paths import (
+    new_agent_plugin_upload_path,
+    to_artifact_uri,
+)
 from mlflow.store.workspace.dbmodels.models import SqlWorkspace
-from mlflow.store.workspace.sqlalchemy_store import SqlAlchemyStore
+from mlflow.store.workspace.sqlalchemy_store import _WORKSPACE_ROOT_MODELS, SqlAlchemyStore
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 
@@ -663,6 +674,14 @@ def test_delete_workspace_set_default_merges_unnamed_endpoints(workspace_store):
     }
 
 
+def test_workspace_root_models_order_agent_plugin_before_skill():
+    # CASCADE workspace-delete relies on this ordering: a plugin version's member
+    # rows (agent_plugin_version_members -> skill_versions, NO ACTION) must be deleted
+    # before the skill versions they reference. There is no ORM relationship for
+    # SQLAlchemy to derive the dependency, so only this list order enforces it.
+    assert _WORKSPACE_ROOT_MODELS.index(SqlAgentPlugin) < _WORKSPACE_ROOT_MODELS.index(SqlSkill)
+
+
 def _seed_skill_with_version(session, workspace, source_type="git"):
     session.add(SqlSkill(workspace=workspace, organization="acme", name="code-review"))
     session.add(
@@ -675,6 +694,37 @@ def _seed_skill_with_version(session, workspace, source_type="git"):
             source="mlflow-artifacts:/skills/@acme/code-review/content"
             if source_type == "mlflow"
             else "s.git",
+        )
+    )
+
+
+def _seed_plugin_with_member(session, workspace):
+    """A plugin version whose single member points at a skill version in the same workspace."""
+    _seed_skill_with_version(session, workspace)
+    session.add(SqlAgentPlugin(workspace=workspace, organization="acme", name="pr"))
+    session.add(
+        SqlAgentPluginVersion(
+            workspace=workspace,
+            organization="acme",
+            name="pr",
+            version="1.0.0",
+            plugin_json={"name": "pr", "version": "1.0.0"},
+            source_type="assembled",
+            source="assembled",
+        )
+    )
+    # Flush the parents first: the member has no ORM relationship to
+    # skill_versions (only a DB FK), so its insert must follow that row.
+    session.flush()
+    session.add(
+        SqlAgentPluginVersionMember(
+            plugin_workspace=workspace,
+            plugin_organization="acme",
+            plugin_name="pr",
+            plugin_version="1.0.0",
+            member_organization="acme",
+            member_name="code-review",
+            member_version=1,
         )
     )
 
@@ -703,10 +753,29 @@ def test_delete_workspace_set_default_allows_external_skill_sources(workspace_st
         assert session.query(SqlSkillVersion.workspace).one()[0] == DEFAULT_WORKSPACE_NAME
 
 
-def test_delete_workspace_cascade_removes_skill_graph(workspace_store):
+def test_delete_workspace_set_default_refuses_to_move_agent_plugins(workspace_store):
+    # Moving agent plugins between workspaces is not implemented yet, so SET_DEFAULT must
+    # refuse
     workspace_store.create_workspace(Workspace(name="team-a", description=None))
     with workspace_store.ManagedSessionMaker(read_only=False) as session:
-        _seed_skill_with_version(session, "team-a")
+        session.add(SqlAgentPlugin(workspace="team-a", organization="acme", name="pr"))
+
+    with pytest.raises(MlflowException, match="agent plugin") as exc:
+        workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.SET_DEFAULT)
+    assert exc.value.error_code == "INVALID_STATE"
+
+    # Refused before anything moved: the workspace and its rows are untouched.
+    assert workspace_store.get_workspace("team-a").name == "team-a"
+    with workspace_store.ManagedSessionMaker() as session:
+        assert session.query(SqlAgentPlugin).one().workspace == "team-a"
+
+
+def test_delete_workspace_cascade_removes_skill_and_plugin_graph(workspace_store):
+    # End-to-end guard for the ordering above: a plugin whose member references a
+    # skill version, all in one workspace, must CASCADE-delete cleanly.
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        _seed_plugin_with_member(session, "team-a")
 
     workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
 
@@ -714,8 +783,148 @@ def test_delete_workspace_cascade_removes_skill_graph(workspace_store):
         for model in (
             SqlSkill,
             SqlSkillVersion,
+            SqlAgentPlugin,
+            SqlAgentPluginVersion,
+            SqlAgentPluginVersionMember,
         ):
             assert session.query(model).count() == 0
+
+
+def test_delete_workspace_cascade_retires_only_its_plugin_uploads(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    path = new_agent_plugin_upload_path("tools")
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        for workspace in ("team-a", DEFAULT_WORKSPACE_NAME):
+            session.add(SqlAgentPluginUpload(workspace=workspace, path=path, retired=False))
+            session.add(SqlAgentPlugin(workspace=workspace, name="tools"))
+            session.add(
+                SqlAgentPluginVersion(
+                    workspace=workspace,
+                    name="tools",
+                    version="1.0.0",
+                    plugin_json={"name": "tools", "version": "1.0.0"},
+                    source_type="mlflow",
+                    source=to_artifact_uri(path),
+                )
+            )
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        assert session.query(SqlAgentPluginVersion).one().workspace == DEFAULT_WORKSPACE_NAME
+        assert session.get(SqlAgentPluginUpload, ("team-a", path)).retired
+        assert not session.get(SqlAgentPluginUpload, (DEFAULT_WORKSPACE_NAME, path)).retired
+
+
+def _seed_mcp_only_plugin(session, workspace):
+    """An MCP-only plugin version whose two members use endpoints in the same workspace.
+
+    ``server-backed`` is associated with a registered MCP server; ``standalone`` names no
+    server, so only its own workspace column ties it to the workspace.
+    """
+    session.add(SqlMCPServer(workspace=workspace, name="io.github.acme/search"))
+    session.flush()
+    session.add_all([
+        SqlMCPAccessEndpoint(
+            id="ae-server-backed",
+            workspace=workspace,
+            server_name="io.github.acme/search",
+            url="https://search.example.com/mcp",
+            transport_type="streamable-http",
+        ),
+        SqlMCPAccessEndpoint(
+            id="ae-standalone",
+            workspace=workspace,
+            client_config={"command": "./bin/fs-server"},
+        ),
+        SqlAgentPlugin(workspace=workspace, organization="acme", name="search-tools"),
+    ])
+    session.flush()
+    session.add(
+        SqlAgentPluginVersion(
+            workspace=workspace,
+            organization="acme",
+            name="search-tools",
+            version="1.0.0",
+            plugin_json={"name": "search-tools", "version": "1.0.0"},
+            source_type="assembled",
+            source="assembled",
+        )
+    )
+    session.flush()
+    for member_name, endpoint_id in (("search", "ae-server-backed"), ("fs", "ae-standalone")):
+        session.add(
+            SqlAgentPluginVersionMCPMember(
+                plugin_workspace=workspace,
+                plugin_organization="acme",
+                plugin_name="search-tools",
+                plugin_version="1.0.0",
+                member_name=member_name,
+                access_endpoint_id=endpoint_id,
+            )
+        )
+
+
+def test_delete_workspace_cascade_removes_mcp_only_plugin_and_its_endpoints(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        _seed_mcp_only_plugin(session, "team-a")
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.CASCADE)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        for model in (
+            SqlAgentPlugin,
+            SqlAgentPluginVersion,
+            SqlAgentPluginVersionMCPMember,
+            SqlMCPServer,
+            SqlMCPAccessEndpoint,
+        ):
+            assert session.query(model).count() == 0, model.__tablename__
+
+
+def test_delete_workspace_restrict_counts_endpoints_without_a_server(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        session.add(
+            SqlMCPAccessEndpoint(
+                id="ae-standalone", workspace="team-a", client_config={"command": "./bin/fs"}
+            )
+        )
+
+    with pytest.raises(MlflowException, match="mcp_access_endpoints") as exc:
+        workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.RESTRICT)
+    assert exc.value.error_code == "INVALID_STATE"
+    assert workspace_store.get_workspace("team-a").name == "team-a"
+
+
+def test_delete_workspace_set_default_moves_endpoints_without_a_server(workspace_store):
+    workspace_store.create_workspace(Workspace(name="team-a", description=None))
+    with workspace_store.ManagedSessionMaker(read_only=False) as session:
+        session.add(SqlMCPServer(workspace="team-a", name="io.github.acme/search"))
+        session.flush()
+        session.add_all([
+            SqlMCPAccessEndpoint(
+                id="ae-server-backed",
+                workspace="team-a",
+                server_name="io.github.acme/search",
+                url="https://search.example.com/mcp",
+                transport_type="streamable-http",
+            ),
+            SqlMCPAccessEndpoint(
+                id="ae-standalone", workspace="team-a", client_config={"command": "./bin/fs"}
+            ),
+        ])
+
+    workspace_store.delete_workspace("team-a", mode=WorkspaceDeletionMode.SET_DEFAULT)
+
+    with workspace_store.ManagedSessionMaker() as session:
+        assert {
+            (endpoint.id, endpoint.workspace) for endpoint in session.query(SqlMCPAccessEndpoint)
+        } == {
+            ("ae-server-backed", DEFAULT_WORKSPACE_NAME),
+            ("ae-standalone", DEFAULT_WORKSPACE_NAME),
+        }
 
 
 def test_delete_workspace_cascade_removes_resources(workspace_store):

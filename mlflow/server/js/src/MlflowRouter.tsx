@@ -8,7 +8,6 @@ import {
   createHashRouter,
   RouterProvider,
   Outlet,
-  createLazyRouteElement,
   useLocation,
   useNavigate,
   useParams,
@@ -49,6 +48,7 @@ import {
   WORKSPACE_QUERY_PARAM,
 } from './workspaces/utils/WorkspaceUtils';
 import { useWorkspaces } from './workspaces/hooks/useWorkspaces';
+import { getAgentPluginRegistryRouteDefs } from './agent-plugins/route-defs';
 
 // Lazy-load so the switcher (which stores plaintext passwords in
 // localStorage and manipulates auth cookies) doesn't get pulled into the
@@ -246,6 +246,7 @@ export const MlflowRouter = () => {
       ...(gatewayEnabled ? getGatewayRouteDefs() : []),
       ...getMCPRegistryRouteDefs(),
       ...getSkillRegistryRouteDefs(),
+      ...getAgentPluginRegistryRouteDefs(),
       ...getAccountRouteDefs(),
       ...getAdminRouteDefs(),
       ...getCommonRouteDefs(),

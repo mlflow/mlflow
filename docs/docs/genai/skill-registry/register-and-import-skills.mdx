@@ -11,6 +11,8 @@ import TabItem from "@theme/TabItem";
 
 This guide covers registering skills from a local directory, an external source, or the UI, and importing several skills from a Git repository. Configure `MLFLOW_TRACKING_URI` to point to your MLflow server before running these examples.
 
+To register a packaged Agent Plugin and its Skill and MCP members atomically, see [Import Agent Plugins through REST](./import-agent-plugins.mdx).
+
 For CLI registration, use `mlflow skills register --source <directory>` for a local directory. For an external source, use the `git`, `oci`, or `zip` subcommand.
 
 Run `mlflow skills register --help` for local registration options. For external sources, use the subcommand's help, such as `mlflow skills register git --help`.

@@ -5,6 +5,7 @@ from unittest import mock
 import pytest
 from alembic import command
 from sqlalchemy import select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlalchemy.pool.impl import QueuePool
@@ -15,6 +16,36 @@ from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.tracking.dbmodels.initial_models import Base as InitialBase
 from mlflow.utils.file_utils import path_to_local_sqlite_uri
 from mlflow.utils.time import get_current_time_millis
+
+
+@pytest.mark.parametrize("routing", [False, True])
+@pytest.mark.parametrize("read_only", [False, True])
+@pytest.mark.parametrize("log_sql_errors", [False, True])
+def test_managed_session_sql_error_logging(db_uri, routing, read_only, log_sql_errors):
+    engine = utils.create_sqlalchemy_engine(db_uri)
+    maker = sessionmaker(bind=engine)
+    managed = (
+        utils._get_routing_session_maker(maker, maker, engine.dialect.name)
+        if routing
+        else utils._get_managed_session_maker(maker, engine.dialect.name)
+    )
+    error = OperationalError("INSERT ...", {}, RuntimeError("deadlock detected"))
+    try:
+        with mock.patch.object(utils._logger, "exception") as log:
+            with pytest.raises(MlflowException, match="deadlock detected") as exc:
+                with managed(read_only=read_only, log_sql_errors=log_sql_errors):
+                    raise error
+            if log_sql_errors:
+                log.assert_called_once_with(
+                    "SQLAlchemy database error. The following exception is caught.\n%s", error
+                )
+            else:
+                log.assert_not_called()
+        assert exc.value.__cause__ is error
+        assert "deadlock detected" in str(exc.value)
+        assert exc.value.error_code == "TEMPORARILY_UNAVAILABLE"
+    finally:
+        engine.dispose()
 
 
 def test_create_sqlalchemy_engine_inject_pool_options(monkeypatch):

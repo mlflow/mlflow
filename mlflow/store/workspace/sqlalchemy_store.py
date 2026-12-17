@@ -24,6 +24,8 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.model_registry.dbmodels.models import SqlRegisteredModel, SqlWebhook
 from mlflow.store.tracking.dbmodels.models import (
+    SqlAgentPlugin,
+    SqlAgentPluginUpload,
     SqlAssessmentDailyRollup,
     SqlDataset,
     SqlEntityAssociation,
@@ -38,6 +40,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlInputTag,
     SqlJob,
     SqlLoggedModel,
+    SqlMCPAccessEndpoint,
     SqlMCPServer,
     SqlRun,
     SqlSkill,
@@ -80,6 +83,14 @@ _WORKSPACE_ROOT_MODELS = [
     SqlGatewayGuardrail,
     SqlJob,
     SqlMCPServer,
+    # Endpoints with no server have no parent to carry them. Keep after SqlMCPServer:
+    # changing an endpoint's workspace before its server's breaks their foreign key.
+    SqlMCPAccessEndpoint,
+    # AgentPlugin is listed before Skill so that, on a cascade workspace delete,
+    # a plugin version's member rows are removed before the skill versions they
+    # reference, keeping the agent_plugin_version_members -> skill_versions
+    # RESTRICT foreign key from blocking the delete.
+    SqlAgentPlugin,
     SqlSkill,
 ]
 
@@ -240,6 +251,10 @@ class SqlAlchemyStore(AbstractStore):
                 elif mode == WorkspaceDeletionMode.CASCADE:
                     self._delete_workspace_links(session, workspace_name)
                     self._delete_workspace_rollups(session, workspace_name)
+                    # Keep tombstones to reject stale references if the workspace is recreated.
+                    session.query(SqlAgentPluginUpload).filter_by(
+                        workspace=workspace_name, retired=False
+                    ).update({SqlAgentPluginUpload.retired: True}, synchronize_session=False)
                     for model in _WORKSPACE_ROOT_MODELS:
                         instances = (
                             session.query(model).filter(model.workspace == workspace_name).all()
@@ -265,6 +280,22 @@ class SqlAlchemyStore(AbstractStore):
                             INVALID_STATE,
                         )
                     self._check_set_default_conflicts(session, workspace_name)
+                    # Moving agent plugins between workspaces is not implemented yet, so
+                    # refuse rather than move part of one.
+                    blocking_plugins = (
+                        session
+                        .query(SqlAgentPlugin)
+                        .filter(SqlAgentPlugin.workspace == workspace_name)
+                        .count()
+                    )
+                    if blocking_plugins:
+                        raise MlflowException(
+                            f"Cannot reassign workspace '{workspace_name}' to "
+                            f"'{DEFAULT_WORKSPACE_NAME}': it contains {blocking_plugins} agent "
+                            "plugin(s), whose reassignment is not yet supported. Delete them "
+                            "first, then retry.",
+                            INVALID_STATE,
+                        )
                     for model in _WORKSPACE_ROOT_MODELS:
                         session.query(model).filter(model.workspace == workspace_name).update(
                             {model.workspace: DEFAULT_WORKSPACE_NAME},
@@ -475,7 +506,7 @@ class SqlAlchemyStore(AbstractStore):
             if not hasattr(model, "name"):
                 continue
             if hasattr(model, "organization"):
-                # Skills are identified by (organization, name).
+                # Skills and agent plugins are identified by (organization, name).
                 # EXISTS compares the columns one at a time, which works on every engine;
                 # SQL Server cannot compare two columns at once with IN.
                 in_default = aliased(model)

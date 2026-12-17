@@ -31,6 +31,7 @@ from sqlalchemy.ext.mutable import MutableDict, MutableList
 from sqlalchemy.inspection import inspect
 from sqlalchemy.orm import (
     backref,
+    foreign,
     query_expression,
     relationship,
     validates,
@@ -38,6 +39,8 @@ from sqlalchemy.orm import (
 )
 
 from mlflow.entities import (
+    AgentPlugin,
+    AgentPluginVersion,
     Assessment,
     AssessmentError,
     AssessmentSource,
@@ -128,6 +131,8 @@ from mlflow.tracing.constant import (
 )
 from mlflow.tracing.utils import generate_assessment_id
 from mlflow.utils.mlflow_tags import MLFLOW_USER, _get_run_name_from_tags
+from mlflow.utils.semver_utils import encode_prerelease_sort_key, parse_semver
+from mlflow.utils.skill_uris import _SKILL_SCHEME, _format_uri
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
@@ -4683,29 +4688,31 @@ class SqlMCPAccessEndpoint(Base):
         default=DEFAULT_WORKSPACE_NAME,
         server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
     )
-    server_name = Column(String(256), nullable=False)
+    # Null when the endpoint is not associated with a registered server.
+    server_name = Column(String(256), nullable=True)
     server_version = Column(MCP_SERVER_VERSION_STRING, nullable=True)
     server_alias = Column(String(256), nullable=True)
-    url = Column(String(2048), nullable=False)
-    transport_type = Column(
-        String(32),
-        nullable=False,
-        default=MCPRemoteTransportType.STREAMABLE_HTTP.value,
-        server_default=sa.text(f"'{MCPRemoteTransportType.STREAMABLE_HTTP.value}'"),
-    )
+    url = Column(String(2048), nullable=True)
+    transport_type = Column(String(32), nullable=True)
     created_by = Column(String(256), nullable=True)
     last_updated_by = Column(String(256), nullable=True)
     created_at = Column(BigInteger, default=get_current_time_millis, nullable=False)
     last_updated_at = Column(BigInteger, default=get_current_time_millis, nullable=False)
+    client_config = Column(JSON, nullable=True)
 
+    # Writes only server_name, so clearing the server keeps the endpoint and its workspace.
+    # Deleting the server still deletes its endpoints.
     server = relationship(
         "SqlMCPServer",
+        primaryjoin=lambda: sa.and_(
+            SqlMCPServer.workspace == SqlMCPAccessEndpoint.workspace,
+            SqlMCPServer.name == foreign(SqlMCPAccessEndpoint.server_name),
+        ),
         backref=backref(
             "access_endpoints",
-            cascade="all, delete-orphan",
+            cascade="all",
             order_by="SqlMCPAccessEndpoint.id",
         ),
-        foreign_keys=[workspace, server_name],
     )
 
     # Populated via contains_eager in _endpoint_query_with_version, which
@@ -4749,7 +4756,11 @@ class SqlMCPAccessEndpoint(Base):
             id=self.id,
             server_name=self.server_name,
             url=self.url,
-            transport_type=MCPRemoteTransportType(self.transport_type),
+            transport_type=(
+                MCPRemoteTransportType(self.transport_type)
+                if self.transport_type is not None
+                else None
+            ),
             server_version=self.server_version,
             server_alias=self.server_alias,
             resolved_version=resolved,
@@ -4758,8 +4769,24 @@ class SqlMCPAccessEndpoint(Base):
             last_updated_by=self.last_updated_by,
             creation_timestamp=self.created_at,
             last_updated_timestamp=self.last_updated_at,
+            client_config=self.client_config,
         )
 
+
+# Agent plugin version columns must be case-sensitive: SemVer treats `1.0.0-A` and
+# `1.0.0-a` as different versions. MySQL and SQL Server default to case-insensitive
+# collations, which merge them -- registering both violates the primary key, and an exact
+# lookup for one returns the other. SQLite and PostgreSQL already compare case-sensitively,
+# so only the MySQL and MSSQL goldens carry a COLLATE clause.
+#
+# Every column holding a plugin version string must use this type: MySQL rejects a foreign
+# key whose columns disagree on collation (error 3780). MCP server versions follow the
+# same rule with ``MCP_SERVER_VERSION_STRING``.
+AGENT_PLUGIN_VERSION_STRING = (
+    String(128)
+    .with_variant(MYSQL_VARCHAR(128, collation="utf8mb4_bin"), "mysql")
+    .with_variant(MSSQL_VARCHAR(128, collation="SQL_Latin1_General_CP1_CS_AS"), "mssql")
+)
 
 # Skill registry tag keys must be case-sensitive because filter strings address
 # tags by exact key, e.g. ``tags.team``. MySQL and SQL Server default collations
@@ -4950,6 +4977,7 @@ class SqlSkillVersion(Base):
         default=SkillStatus.ACTIVE.value,
         server_default=sa.text(f"'{SkillStatus.ACTIVE.value}'"),
     )
+    status_reason = Column(Text, nullable=True)
     created_by = Column(String(256), nullable=True)
     last_updated_by = Column(String(256), nullable=True)
     created_at = Column(BigInteger, default=get_current_time_millis, nullable=False)
@@ -5005,6 +5033,7 @@ class SqlSkillVersion(Base):
             source_type=source_type,
             digest=self.digest,
             status=SkillStatus(self.status),
+            status_reason=self.status_reason,
             tags=tags,
             aliases=alias_names,
             workspace=self.workspace,
@@ -5130,3 +5159,659 @@ class SqlSkillAlias(Base):
 
     def __repr__(self):
         return f"<SqlSkillAlias ({self.name}, {self.alias} -> {self.version})>"
+
+
+def _agent_plugin_version_has_deleted_member():
+    """Whether this agent plugin version bundles a ``deleted`` skill version.
+
+    ``deleted`` only: a ``deprecated`` member must not withdraw the version.
+    """
+    return (
+        sa
+        .select(sa.literal(1))
+        .select_from(SqlAgentPluginVersionMember)
+        .join(
+            SqlSkillVersion,
+            sa.and_(
+                SqlSkillVersion.workspace == SqlAgentPluginVersionMember.plugin_workspace,
+                SqlSkillVersion.organization == SqlAgentPluginVersionMember.member_organization,
+                SqlSkillVersion.name == SqlAgentPluginVersionMember.member_name,
+                SqlSkillVersion.version == SqlAgentPluginVersionMember.member_version,
+            ),
+        )
+        .where(
+            SqlAgentPluginVersionMember.plugin_workspace == SqlAgentPluginVersion.workspace,
+            SqlAgentPluginVersionMember.plugin_organization == SqlAgentPluginVersion.organization,
+            SqlAgentPluginVersionMember.plugin_name == SqlAgentPluginVersion.name,
+            SqlAgentPluginVersionMember.plugin_version == SqlAgentPluginVersion.version,
+            SqlSkillVersion.status == SkillStatus.DELETED.value,
+        )
+        .exists()
+    )
+
+
+class SqlAgentPluginUpload(Base):
+    """A package tree written by the registry. Its lifetime can exceed the plugin's."""
+
+    __tablename__ = "agent_plugin_uploads"
+
+    workspace = Column(String(63), nullable=False)
+    path = Column(String(256), nullable=False)
+    retired = Column(Boolean, nullable=False)
+    __table_args__ = (PrimaryKeyConstraint("workspace", "path", name="agent_plugin_uploads_pk"),)
+
+
+class SqlAgentPlugin(Base):
+    __tablename__ = "agent_plugins"
+
+    workspace = Column(
+        String(63),
+        nullable=False,
+        default=DEFAULT_WORKSPACE_NAME,
+        server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
+    )
+    organization = Column(String(64), nullable=False, default="", server_default=sa.text("''"))
+    name = Column(String(128), nullable=False)
+    description = Column(Text, nullable=True)
+    icons = Column(JSON, nullable=True)
+    created_by = Column(String(256), nullable=True)
+    last_updated_by = Column(String(256), nullable=True)
+    created_at = Column(BigInteger, default=get_current_time_millis, nullable=False)
+    last_updated_at = Column(BigInteger, default=get_current_time_millis, nullable=False)
+
+    resolved_latest_version = query_expression()
+    resolved_source_type = query_expression()
+    resolved_status = query_expression()
+    resolved_skill_count = query_expression()
+    resolved_mcp_server_count = query_expression()
+
+    __table_args__ = (
+        PrimaryKeyConstraint("workspace", "organization", "name", name="agent_plugins_pk"),
+    )
+
+    def __repr__(self):
+        return f"<SqlAgentPlugin ({self.workspace}, {self.organization}, {self.name})>"
+
+    @staticmethod
+    def _version_order_by():
+        # Descending SemVer precedence via the materialized sort columns, then
+        # creation time (breaks build-metadata-only ties), then the raw version
+        # string as a final deterministic fallback. Mirrors SqlMCPServer.
+        return (
+            SqlAgentPluginVersion.version_major.desc(),
+            SqlAgentPluginVersion.version_minor.desc(),
+            SqlAgentPluginVersion.version_patch.desc(),
+            SqlAgentPluginVersion.version_prerelease_sort_key.desc(),
+            SqlAgentPluginVersion.created_at.desc(),
+            SqlAgentPluginVersion.version.desc(),
+        )
+
+    @classmethod
+    def _resolved_latest_candidates_query(cls):
+        status_priority = sa.case(
+            (SqlAgentPluginVersion.status == SkillStatus.ACTIVE.value, 0),
+            else_=1,
+        )
+        return sa.select(
+            SqlAgentPluginVersion.workspace.label("workspace"),
+            SqlAgentPluginVersion.organization.label("organization"),
+            SqlAgentPluginVersion.name.label("name"),
+            SqlAgentPluginVersion.version.label("version"),
+            SqlAgentPluginVersion.status.label("status"),
+            SqlAgentPluginVersion.source_type.label("source_type"),
+            SqlAgentPluginVersion.search_text.label("search_text"),
+            sa.func
+            .row_number()
+            .over(
+                partition_by=(
+                    SqlAgentPluginVersion.workspace,
+                    SqlAgentPluginVersion.organization,
+                    SqlAgentPluginVersion.name,
+                ),
+                order_by=(status_priority.asc(), *cls._version_order_by()),
+            )
+            .label("row_num"),
+        ).where(
+            SqlAgentPluginVersion.status != SkillStatus.DELETED.value,
+            ~_agent_plugin_version_has_deleted_member(),
+        )
+
+    @classmethod
+    def resolved_status_expression(cls):
+        """Build a SQL expression for the resolved status, usable in ``.filter()``."""
+        latest_candidates = cls._resolved_latest_candidates_query().subquery(
+            "resolved_agent_plugin_status_candidates"
+        )
+        return (
+            sa
+            .select(latest_candidates.c.status)
+            .where(
+                sa.and_(
+                    latest_candidates.c.workspace == cls.workspace,
+                    latest_candidates.c.organization == cls.organization,
+                    latest_candidates.c.name == cls.name,
+                    latest_candidates.c.row_num == 1,
+                )
+            )
+            .correlate(cls)
+            .scalar_subquery()
+        )
+
+    @staticmethod
+    def _latest_member_count(member_model, latest_candidates):
+        return (
+            sa
+            .select(sa.func.count())
+            .select_from(member_model)
+            .where(
+                member_model.plugin_workspace == latest_candidates.c.workspace,
+                member_model.plugin_organization == latest_candidates.c.organization,
+                member_model.plugin_name == latest_candidates.c.name,
+                member_model.plugin_version == latest_candidates.c.version,
+            )
+            .correlate(latest_candidates)
+            .scalar_subquery()
+        )
+
+    @classmethod
+    def with_resolved_latest_columns(cls, query):
+        latest_candidates = cls._resolved_latest_candidates_query().subquery(
+            "agent_plugin_latest_candidates"
+        )
+        query = query.outerjoin(
+            latest_candidates,
+            sa.and_(
+                latest_candidates.c.workspace == cls.workspace,
+                latest_candidates.c.organization == cls.organization,
+                latest_candidates.c.name == cls.name,
+                latest_candidates.c.row_num == 1,
+            ),
+        ).options(
+            with_expression(cls.resolved_latest_version, latest_candidates.c.version),
+            with_expression(cls.resolved_source_type, latest_candidates.c.source_type),
+            with_expression(cls.resolved_status, latest_candidates.c.status),
+            with_expression(
+                cls.resolved_skill_count,
+                cls._latest_member_count(SqlAgentPluginVersionMember, latest_candidates),
+            ),
+            with_expression(
+                cls.resolved_mcp_server_count,
+                cls._latest_member_count(SqlAgentPluginVersionMCPMember, latest_candidates),
+            ),
+        )
+        return query, {
+            "latest_version": latest_candidates.c.version,
+            "status": latest_candidates.c.status,
+            "source_type": latest_candidates.c.source_type,
+            "search_text": latest_candidates.c.search_text,
+        }
+
+    @classmethod
+    def with_resolved_latest(cls, query):
+        query, _ = cls.with_resolved_latest_columns(query)
+        return query
+
+    def to_mlflow_entity(
+        self,
+        *,
+        resolved_latest_version: str | None = None,
+        resolved_source_type: str | None = None,
+        resolved_status: str | None = None,
+    ):
+        tags = {t.key: t.value for t in self.tags}
+        aliases = {a.alias: a.version for a in self.plugin_aliases}
+        resolved_latest_version = (
+            self.resolved_latest_version
+            if resolved_latest_version is None
+            else resolved_latest_version
+        )
+        resolved_source_type = (
+            self.resolved_source_type if resolved_source_type is None else resolved_source_type
+        )
+        resolved_status = self.resolved_status if resolved_status is None else resolved_status
+        source_type = (
+            SkillSourceType(resolved_source_type) if resolved_source_type is not None else None
+        )
+        status = SkillStatus(resolved_status) if resolved_status is not None else None
+        return AgentPlugin(
+            name=self.name,
+            organization=self.organization,
+            description=self.description,
+            icons=self.icons,
+            workspace=self.workspace,
+            status=status,
+            tags=tags,
+            aliases=aliases,
+            latest_version=resolved_latest_version,
+            source_type=source_type,
+            asset_counts={
+                "skills": self.resolved_skill_count or 0,
+                "mcp_servers": self.resolved_mcp_server_count or 0,
+            },
+            created_by=self.created_by,
+            last_updated_by=self.last_updated_by,
+            creation_timestamp=self.created_at,
+            last_updated_timestamp=self.last_updated_at,
+        )
+
+
+class SqlAgentPluginVersion(Base):
+    __tablename__ = "agent_plugin_versions"
+
+    workspace = Column(
+        String(63),
+        nullable=False,
+        default=DEFAULT_WORKSPACE_NAME,
+        server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
+    )
+    organization = Column(String(64), nullable=False, default="", server_default=sa.text("''"))
+    name = Column(String(128), nullable=False)
+    version = Column(AGENT_PLUGIN_VERSION_STRING, nullable=False)
+    version_major = Column(Integer, nullable=False)
+    version_minor = Column(Integer, nullable=False)
+    version_patch = Column(Integer, nullable=False)
+    version_prerelease_sort_key = Column(String(512), nullable=False)
+    plugin_json = Column(JSON, nullable=False)
+    search_text = Column(Text, nullable=True)
+    source_type = Column(String(20), nullable=True)
+    source = Column(String(2048), nullable=True)
+    ref = Column(String(2048), nullable=True)
+    subpath = Column(String(2048), nullable=True)
+    status = Column(
+        String(20),
+        nullable=False,
+        default=SkillStatus.ACTIVE.value,
+        server_default=sa.text(f"'{SkillStatus.ACTIVE.value}'"),
+    )
+    status_reason = Column(Text, nullable=True)
+    created_by = Column(String(256), nullable=True)
+    last_updated_by = Column(String(256), nullable=True)
+    created_at = Column(BigInteger, default=get_current_time_millis, nullable=False)
+    last_updated_at = Column(BigInteger, default=get_current_time_millis, nullable=False)
+
+    plugin = relationship(
+        "SqlAgentPlugin",
+        backref=backref("plugin_versions", cascade="all, delete-orphan"),
+        foreign_keys=[workspace, organization, name],
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "workspace", "organization", "name", "version", name="agent_plugin_versions_pk"
+        ),
+        ForeignKeyConstraint(
+            ["workspace", "organization", "name"],
+            ["agent_plugins.workspace", "agent_plugins.organization", "agent_plugins.name"],
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+            name="agent_plugin_versions_plugin_fkey",
+        ),
+        # Keep this index narrow enough for MySQL's 3072-byte key limit: the
+        # coarse SemVer core prefix prunes candidates, and the prerelease sort
+        # key (excluded here) refines ordering at query time via _version_order_by.
+        Index(
+            "ix_agent_plugin_versions_latest_lookup",
+            "workspace",
+            "organization",
+            "name",
+            "status",
+            "version_major",
+            "version_minor",
+            "version_patch",
+            "created_at",
+        ),
+    )
+
+    @validates("version")
+    def _materialize_version_components(self, key, value):
+        # Populate the NOT NULL SemVer sort columns whenever ``version`` is set in
+        # Python (store writes and tests), guaranteeing stored rows sort exactly
+        # as latest resolution does. ``value`` must already be canonical SemVer
+        # (the registry layer normalizes via normalize_semver before persisting).
+        if value is not None:
+            parsed = parse_semver(value)
+            self.version_major = parsed.major
+            self.version_minor = parsed.minor
+            self.version_patch = parsed.patch
+            self.version_prerelease_sort_key = encode_prerelease_sort_key(parsed)
+        return value
+
+    def __repr__(self):
+        return f"<SqlAgentPluginVersion ({self.name}, {self.version}, {self.status})>"
+
+    def to_mlflow_entity(self, alias_names=None):
+        tags = {t.key: t.value for t in self.version_tags}
+        if alias_names is None:
+            alias_names = [a.alias for a in self.plugin.plugin_aliases if a.version == self.version]
+        source_type = SkillSourceType(self.source_type) if self.source_type is not None else None
+        plugin_json = (
+            self.plugin_json if isinstance(self.plugin_json, dict) else json.loads(self.plugin_json)
+        )
+        skills = [
+            _format_uri(_SKILL_SCHEME, m.member_organization, m.member_name, m.member_version, None)
+            for m in self.members
+        ]
+        return AgentPluginVersion(
+            name=self.name,
+            version=self.version,
+            organization=self.organization,
+            plugin_json=plugin_json,
+            source=build_source(source_type, self.source, self.ref, self.subpath),
+            source_type=source_type,
+            status=SkillStatus(self.status),
+            status_reason=self.status_reason,
+            tags=tags,
+            skills=skills,
+            mcp_servers={
+                m.member_name: MCPAccessEndpoint(id=m.access_endpoint_id, workspace=self.workspace)
+                for m in self.mcp_members
+            },
+            aliases=alias_names,
+            workspace=self.workspace,
+            created_by=self.created_by,
+            last_updated_by=self.last_updated_by,
+            creation_timestamp=self.created_at,
+            last_updated_timestamp=self.last_updated_at,
+        )
+
+
+class SqlAgentPluginTag(Base):
+    __tablename__ = "agent_plugin_tags"
+
+    workspace = Column(
+        String(63),
+        nullable=False,
+        default=DEFAULT_WORKSPACE_NAME,
+        server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
+    )
+    organization = Column(String(64), nullable=False, default="", server_default=sa.text("''"))
+    name = Column(String(128), nullable=False)
+    key = Column(SKILL_REGISTRY_TAG_KEY_STRING, nullable=False)
+    value = Column(SKILL_REGISTRY_TAG_VALUE_TEXT, nullable=True)
+
+    plugin = relationship(
+        "SqlAgentPlugin",
+        backref=backref("tags", cascade="all, delete-orphan"),
+        foreign_keys=[workspace, organization, name],
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "workspace", "organization", "name", "key", name="agent_plugin_tags_pk"
+        ),
+        ForeignKeyConstraint(
+            ["workspace", "organization", "name"],
+            ["agent_plugins.workspace", "agent_plugins.organization", "agent_plugins.name"],
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+            name="agent_plugin_tags_plugin_fkey",
+        ),
+    )
+
+    def __repr__(self):
+        return f"<SqlAgentPluginTag ({self.name}, {self.key}={self.value})>"
+
+
+class SqlAgentPluginVersionTag(Base):
+    __tablename__ = "agent_plugin_version_tags"
+
+    workspace = Column(
+        String(63),
+        nullable=False,
+        default=DEFAULT_WORKSPACE_NAME,
+        server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
+    )
+    organization = Column(String(64), nullable=False, default="", server_default=sa.text("''"))
+    name = Column(String(128), nullable=False)
+    version = Column(AGENT_PLUGIN_VERSION_STRING, nullable=False)
+    key = Column(SKILL_REGISTRY_TAG_KEY_STRING, nullable=False)
+    value = Column(SKILL_REGISTRY_TAG_VALUE_TEXT, nullable=True)
+
+    plugin_version = relationship(
+        "SqlAgentPluginVersion",
+        backref=backref("version_tags", cascade="all, delete-orphan"),
+        foreign_keys=[workspace, organization, name, version],
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "workspace",
+            "organization",
+            "name",
+            "version",
+            "key",
+            name="agent_plugin_version_tags_pk",
+        ),
+        ForeignKeyConstraint(
+            ["workspace", "organization", "name", "version"],
+            [
+                "agent_plugin_versions.workspace",
+                "agent_plugin_versions.organization",
+                "agent_plugin_versions.name",
+                "agent_plugin_versions.version",
+            ],
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+            name="agent_plugin_version_tags_version_fkey",
+        ),
+    )
+
+    def __repr__(self):
+        return f"<SqlAgentPluginVersionTag ({self.name}, {self.version}, {self.key}={self.value})>"
+
+
+class SqlAgentPluginAlias(Base):
+    __tablename__ = "agent_plugin_aliases"
+
+    workspace = Column(
+        String(63),
+        nullable=False,
+        default=DEFAULT_WORKSPACE_NAME,
+        server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
+    )
+    organization = Column(String(64), nullable=False, default="", server_default=sa.text("''"))
+    name = Column(String(128), nullable=False)
+    alias = Column(String(256), nullable=False)
+    version = Column(AGENT_PLUGIN_VERSION_STRING, nullable=False)
+
+    plugin = relationship(
+        "SqlAgentPlugin",
+        backref=backref(
+            "plugin_aliases",
+            cascade="all, delete-orphan",
+            order_by="SqlAgentPluginAlias.alias",
+        ),
+        foreign_keys=[workspace, organization, name],
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "workspace", "organization", "name", "alias", name="agent_plugin_aliases_pk"
+        ),
+        ForeignKeyConstraint(
+            ["workspace", "organization", "name"],
+            ["agent_plugins.workspace", "agent_plugins.organization", "agent_plugins.name"],
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+            name="agent_plugin_aliases_plugin_fkey",
+        ),
+    )
+
+    def __repr__(self):
+        return f"<SqlAgentPluginAlias ({self.name}, {self.alias} -> {self.version})>"
+
+
+class SqlAgentPluginVersionMember(Base):
+    __tablename__ = "agent_plugin_version_members"
+
+    plugin_workspace = Column(
+        String(63),
+        nullable=False,
+        default=DEFAULT_WORKSPACE_NAME,
+        server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
+    )
+    plugin_organization = Column(
+        String(64), nullable=False, default="", server_default=sa.text("''")
+    )
+    plugin_name = Column(String(128), nullable=False)
+    plugin_version = Column(AGENT_PLUGIN_VERSION_STRING, nullable=False)
+    member_name = Column(String(128), nullable=False)
+    # member_organization and member_version are held only for the skill_versions
+    # FK and as stored data; they are intentionally out of the primary key so the
+    # member-name uniqueness tuple stays within MySQL's 3072-byte key limit.
+    member_organization = Column(
+        String(64), nullable=False, default="", server_default=sa.text("''")
+    )
+    member_version = Column(Integer, nullable=False)
+
+    plugin_version_rel = relationship(
+        "SqlAgentPluginVersion",
+        backref=backref(
+            "members",
+            cascade="all, delete-orphan",
+            order_by="SqlAgentPluginVersionMember.member_name",
+        ),
+        foreign_keys=[plugin_workspace, plugin_organization, plugin_name, plugin_version],
+    )
+
+    __table_args__ = (
+        # The member-name uniqueness tuple is the primary key: a plugin version
+        # cannot contain two members with the same name regardless of their
+        # organization or version.
+        PrimaryKeyConstraint(
+            "plugin_workspace",
+            "plugin_organization",
+            "plugin_name",
+            "plugin_version",
+            "member_name",
+            name="agent_plugin_version_members_pk",
+        ),
+        ForeignKeyConstraint(
+            ["plugin_workspace", "plugin_organization", "plugin_name", "plugin_version"],
+            [
+                "agent_plugin_versions.workspace",
+                "agent_plugin_versions.organization",
+                "agent_plugin_versions.name",
+                "agent_plugin_versions.version",
+            ],
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+            name="agent_plugin_version_members_plugin_fkey",
+        ),
+        # Skills and agent plugins share a workspace, so plugin_workspace is
+        # reused for the skill FK. NO ACTION blocks hard deletion of a
+        # skill_version still referenced by a live plugin version.
+        #
+        # NO ACTION (not RESTRICT): SQL Server's T-SQL foreign-key grammar has no
+        # RESTRICT keyword, so RESTRICT makes the migration fail on MSSQL (a CI
+        # matrix dialect). NO ACTION is behavior-equivalent for us -- it still
+        # rejects the delete on all four dialects (MySQL treats it as RESTRICT;
+        # PostgreSQL/SQLite enforce it at statement end) -- and matches the rest
+        # of MLflow, which never uses RESTRICT.
+        ForeignKeyConstraint(
+            ["plugin_workspace", "member_organization", "member_name", "member_version"],
+            [
+                "skill_versions.workspace",
+                "skill_versions.organization",
+                "skill_versions.name",
+                "skill_versions.version",
+            ],
+            ondelete="NO ACTION",
+            name="agent_plugin_version_members_skill_fkey",
+        ),
+        Index(
+            "ix_agent_plugin_version_members_skill_fkey",
+            "plugin_workspace",
+            "member_organization",
+            "member_name",
+            "member_version",
+        ),
+        # Backs "which plugins bundle this skill".
+        Index(
+            "ix_agent_plugin_version_members_member_name",
+            "plugin_workspace",
+            "member_name",
+            "plugin_organization",
+            "plugin_name",
+        ),
+    )
+
+    def __repr__(self):
+        return (
+            f"<SqlAgentPluginVersionMember ({self.plugin_name}, {self.plugin_version} -> "
+            f"{self.member_name}, {self.member_version})>"
+        )
+
+
+# MCP member names ``GitHub`` and ``github`` need to be considered as different members.
+AGENT_PLUGIN_MCP_MEMBER_NAME_STRING = (
+    String(128)
+    .with_variant(MYSQL_VARCHAR(128, collation="utf8mb4_bin"), "mysql")
+    .with_variant(MSSQL_VARCHAR(128, collation="SQL_Latin1_General_CP1_CS_AS"), "mssql")
+)
+
+
+class SqlAgentPluginVersionMCPMember(Base):
+    """Maps a plugin-local MCP server name to the access endpoint that holds its configuration."""
+
+    __tablename__ = "agent_plugin_version_mcp_members"
+
+    plugin_workspace = Column(
+        String(63),
+        nullable=False,
+        default=DEFAULT_WORKSPACE_NAME,
+        server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
+    )
+    plugin_organization = Column(
+        String(64), nullable=False, default="", server_default=sa.text("''")
+    )
+    plugin_name = Column(String(128), nullable=False)
+    plugin_version = Column(AGENT_PLUGIN_VERSION_STRING, nullable=False)
+    member_name = Column(AGENT_PLUGIN_MCP_MEMBER_NAME_STRING, nullable=False)
+    # No foreign key: an endpoint may be deleted while plugin versions still reference it.
+    access_endpoint_id = Column(String(36), nullable=False)
+
+    plugin_version_rel = relationship(
+        "SqlAgentPluginVersion",
+        backref=backref(
+            "mcp_members",
+            cascade="all, delete-orphan",
+            order_by="SqlAgentPluginVersionMCPMember.member_name",
+        ),
+        foreign_keys=[plugin_workspace, plugin_organization, plugin_name, plugin_version],
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint(
+            "plugin_workspace",
+            "plugin_organization",
+            "plugin_name",
+            "plugin_version",
+            "member_name",
+            name="agent_plugin_version_mcp_members_pk",
+        ),
+        ForeignKeyConstraint(
+            ["plugin_workspace", "plugin_organization", "plugin_name", "plugin_version"],
+            [
+                "agent_plugin_versions.workspace",
+                "agent_plugin_versions.organization",
+                "agent_plugin_versions.name",
+                "agent_plugin_versions.version",
+            ],
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+            name="agent_plugin_version_mcp_members_plugin_fkey",
+        ),
+        # Backs "which plugin versions reference this endpoint".
+        Index(
+            "ix_agent_plugin_version_mcp_members_endpoint",
+            "plugin_workspace",
+            "access_endpoint_id",
+        ),
+    )
+
+    def __repr__(self):
+        return (
+            f"<SqlAgentPluginVersionMCPMember ({self.plugin_name}, {self.plugin_version} -> "
+            f"{self.member_name}, {self.access_endpoint_id})>"
+        )

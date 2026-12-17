@@ -302,6 +302,7 @@ from mlflow.server._request_keys import (
     SCOPED_SCORER_LIST,
     SCORER_LIST_SCOPE_REQUIRED,
 )
+from mlflow.server.agent_plugin_api import is_agent_plugin_api_path
 from mlflow.server.asgi_utils import get_routed_asgi_path
 from mlflow.server.auth.config import DEFAULT_AUTHORIZATION_FUNCTION, read_auth_config
 from mlflow.server.auth.entities import GetUserPermissionResult, Role, User
@@ -523,8 +524,10 @@ from mlflow.store.tracking.scorer_list_scope import (
     scorer_row_key,
 )
 from mlflow.store.tracking.skill_registry.artifact_paths import (
+    AGENT_PLUGIN_UPLOAD_ROOT,
+    SKILL_UPLOAD_ROOT,
     SkillArtifactIdentity,
-    is_skill_upload_namespace,
+    artifact_proxy_root,
     parse_skill_upload_path,
 )
 from mlflow.store.workspace.utils import get_default_workspace_optional
@@ -1310,8 +1313,13 @@ def _canonical_artifact_proxy_path(artifact_path: str) -> "str | None":
             )
             in {"", "file"},
         )
-    except MlflowException:
+    except (MlflowException, ValueError):
         return None
+
+
+def _is_agent_plugin_artifact(artifact_path: str | None) -> bool:
+    canonical = _canonical_artifact_proxy_path(artifact_path or "")
+    return canonical is not None and artifact_proxy_root(canonical) == AGENT_PLUGIN_UPLOAD_ROOT
 
 
 def _without_dot_segments(path: str) -> str:
@@ -1325,7 +1333,7 @@ class _ArtifactAuthTarget:
     relative_path: str | None = None
     workspace: str | None = None
     skill: SkillArtifactIdentity | None = None
-    skill_namespace: bool = False
+    root: str | None = None
     experiment_id: str | None = None
     invalid: bool = False
 
@@ -1354,7 +1362,7 @@ def _parse_artifact_auth_target(artifact_path: str | None) -> _ArtifactAuthTarge
         relative_path=relative_path,
         workspace=workspace,
         skill=skill,
-        skill_namespace=is_skill_upload_namespace(canonical),
+        root=artifact_proxy_root(canonical),
         experiment_id=_experiment_id_from_canonical_proxy_path(relative_path),
     )
 
@@ -1482,7 +1490,8 @@ def _parse_skill_upload_path_for_auth(artifact_path: str) -> SkillArtifactIdenti
 
 
 def _permission_for_artifact_target(target: _ArtifactAuthTarget, username: str) -> Permission:
-    if target.invalid:
+    # Package contents, including embedded Skills, have no access policy until RHAI-57320.
+    if target.invalid or target.root == AGENT_PLUGIN_UPLOAD_ROOT:
         return NO_PERMISSIONS
     if (
         target.workspace is not None
@@ -1494,7 +1503,7 @@ def _permission_for_artifact_target(target: _ArtifactAuthTarget, username: str) 
         return _get_skill_permission(target.skill.organization, target.skill.name, username)
     # The root and organization directories name no single Skill ACL. Their
     # listing could reveal names, so only admins bypass this permission check.
-    if target.skill_namespace:
+    if target.root == SKILL_UPLOAD_ROOT:
         return NO_PERMISSIONS
 
     if target.experiment_id is not None:
@@ -6623,6 +6632,12 @@ def _before_request():
     )
     if scorer_head:
         scope_key = (request.path, "GET")
+    if (
+        request.method in {"GET", "HEAD"}
+        and _is_proxy_artifact_path(request.path)
+        and _is_agent_plugin_artifact(_artifact_proxy_path())
+    ):
+        return make_forbidden_response()
     if sender_is_admin():
         if REQUEST_SCOPE_HANDLERS.get(scope_key) is _scope_list_scorers_query:
             setattr(request, SCOPED_SCORER_LIST, None)
@@ -8072,8 +8087,17 @@ def redact_secrets_config_for_non_admins(resp: Response) -> None:
         resp.data = json.dumps({k: v for k, v in body.items() if k != "using_default_passphrase"})
 
 
+def _hide_proxy_artifacts(resp: Response, should_hide: Callable[[str], bool]) -> None:
+    response_message = ListArtifacts.Response()
+    parse_dict(resp.json, response_message)
+    for file_info in list(response_message.files):
+        if should_hide(file_info.path):
+            response_message.files.remove(file_info)
+    resp.data = message_to_json(response_message)
+
+
 def filter_list_artifacts_proxy(resp: Response) -> None:
-    """Withhold run directories from an experiment-root listing whose run tier denies reads.
+    """Hide the gated plugin root and run directories whose run tier denies reads.
 
     Listing ``<experiment_id>`` returns one entry per run -- the bare ``<run_id>`` directory --
     beside the ``models`` and ``traces`` folders. The request is authorized against the
@@ -8083,14 +8107,14 @@ def filter_list_artifacts_proxy(resp: Response) -> None:
     of it would be denied. The ``models`` and ``traces`` folder names stay: they are tier
     folders, not resource ids, and listing either is judged against that tier.
     """
-    if sender_is_admin():
-        return
-    artifact_path = _artifact_proxy_path()
-    if not artifact_path:
-        # The destination root lists experiment directories, which name no run.
-        return
-    canonical = _canonical_artifact_proxy_path(artifact_path)
+    canonical = _canonical_artifact_proxy_path(_artifact_proxy_path() or "")
     if canonical is None:
+        return
+    if artifact_proxy_root(canonical) is None:
+        # The destination or workspace root can reveal the reserved directory even to admins.
+        _hide_proxy_artifacts(resp, lambda path: path.lower() == AGENT_PLUGIN_UPLOAD_ROOT)
+        return
+    if sender_is_admin():
         return
     canonical = _without_dot_segments(canonical)
     experiment_id = _experiment_id_from_canonical_proxy_path(canonical)
@@ -8109,12 +8133,7 @@ def filter_list_artifacts_proxy(resp: Response) -> None:
         _get_permission_from_experiment_id_artifact_proxy,
     ):
         return
-    response_message = ListArtifacts.Response()
-    parse_dict(resp.json, response_message)
-    for file_info in list(response_message.files):
-        if _RUN_ID_SEGMENT_PATTERN.fullmatch(file_info.path):
-            response_message.files.remove(file_info)
-    resp.data = message_to_json(response_message)
+    _hide_proxy_artifacts(resp, lambda path: _RUN_ID_SEGMENT_PATTERN.fullmatch(path) is not None)
 
 
 AFTER_REQUEST_PATH_HANDLERS = {
@@ -10035,6 +10054,9 @@ def _authorize_fastapi_artifact_proxy(
 def _get_fastapi_proxy_artifact_validator(
     path: str, method: str
 ) -> Callable[[str, StarletteRequest], Awaitable[bool]]:
+    if method == "GET" and _is_agent_plugin_artifact(_artifact_proxy_path_suffix(path)):
+        return _deny_agent_plugin_api
+
     async def validator(username: str, request: StarletteRequest) -> bool:
         action = {"GET": "read", "PUT": "update", "DELETE": "manage", "POST": "update"}.get(method)
         if action is None:
@@ -10046,6 +10068,12 @@ def _get_fastapi_proxy_artifact_validator(
         )
 
     return validator
+
+
+async def _deny_agent_plugin_api(username: str, request: StarletteRequest) -> bool:
+    # Temporary fail-closed gate until RHAI-57320 implements Agent Plugin,
+    # member Skill, and MCP endpoint permissions plus initial grants.
+    return False
 
 
 def _find_fastapi_validator(
@@ -10098,6 +10126,9 @@ def _find_fastapi_validator(
 
     if is_skill_registry_api_path(path):
         return _get_skill_registry_validator(path)
+
+    if is_agent_plugin_api_path(path):
+        return _deny_agent_plugin_api
 
     return None
 
@@ -10422,12 +10453,13 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
         if after_handler is not None and not is_skill_registry_api_path(path):
             request.state.raw_body = await request.body()
 
-        # Admins have full access: skip validators only. Flask's ``_before_request``
+        # Admins normally skip validators only. Flask's ``_before_request``
         # similarly returns early for admins while ``_after_request`` still runs;
         # mirror that here so delete cleanup (``_mcp_server_after_delete``) cannot
         # be bypassed — otherwise recreating the same server name would restore
         # previously authorized users' grants (CWE-862).
-        if not user.is_admin:
+        # The temporary Agent Plugin gate covers both the API and package downloads for admins.
+        if not user.is_admin or validator is _deny_agent_plugin_api:
             try:
                 if not await validator(user.username, request):
                     return PlainTextResponse(

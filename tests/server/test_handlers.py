@@ -8227,9 +8227,14 @@ def test_upload_artifact_falls_back_to_log_artifact_without_mixin(enable_serve_a
 )
 @pytest.mark.parametrize(
     "path",
-    ["skills/private/token/SKILL.md", "%2e/workspaces/team-a/skills/private/token/SKILL.md"],
+    [
+        "skills/private/token/SKILL.md",
+        "%2e/workspaces/team-a/skills/private/token/SKILL.md",
+        "agent-plugins/private/token/mcp.json",
+        "workspaces/team-a/agent-plugins/private/token/skills/member/SKILL.md",
+    ],
 )
-def test_skill_content_cannot_be_mutated_through_flask_artifact_handlers(
+def test_registry_content_cannot_be_mutated_through_flask_artifact_handlers(
     enable_serve_artifacts, handler, method, path
 ):
     with (
@@ -8306,11 +8311,12 @@ def test_delete_artifact_mlflow_artifacts_rejects_workspace_root(
         _abort_multipart_upload_artifact,
     ],
 )
-def test_skill_content_cannot_be_mutated_through_multipart_artifact_handlers(
-    enable_serve_artifacts, handler
+@pytest.mark.parametrize("path", ["skills/private/token", "agent-plugins/private/token"])
+def test_registry_content_cannot_be_mutated_through_multipart_artifact_handlers(
+    enable_serve_artifacts, handler, path
 ):
     with app.test_request_context(method="POST"):
-        response = handler("skills/private/token")
+        response = handler(path)
     assert response.status_code == 403
 
 
@@ -8328,19 +8334,36 @@ _MULTIPART_UPLOAD_HANDLER_CASES = [
 @pytest.mark.parametrize(
     ("handler", "repo_method", "request_fields"), _MULTIPART_UPLOAD_HANDLER_CASES
 )
+@pytest.mark.parametrize("root", ["skills", "agent-plugins"])
+def test_multipart_upload_handlers_reject_registry_root_as_filename(
+    enable_serve_artifacts, handler, repo_method, request_fields, root
+):
+    with (
+        app.test_request_context(method="POST", json={"path": f"src/{root}", **request_fields}),
+        mock.patch("mlflow.server.handlers._get_artifact_repo_mlflow_artifacts") as get_repo,
+    ):
+        response = handler("workspaces/team-a")
+    assert response.status_code == 403
+    get_repo.assert_not_called()
+
+
 @pytest.mark.parametrize(
-    "path",
+    ("handler", "repo_method", "request_fields"), _MULTIPART_UPLOAD_HANDLER_CASES
+)
+@pytest.mark.parametrize(
+    ("path", "expected"),
     [
-        "model.bin",
-        "src/model.bin",
-        "/tmp/src/model.bin",
-        "C:\\Users\\me\\model.bin",
+        ("model.bin", "model.bin"),
+        ("src/model.bin", "model.bin"),
+        ("/tmp/src/model.bin", "model.bin"),
+        ("C:\\Users\\me\\model.bin", "model.bin"),
         # A separator that arrives percent-encoded is only visible after decoding.
-        "src%2Fmodel.bin",
+        ("src%2Fmodel.bin", "model.bin"),
+        ("src/agent-plugins", "agent-plugins"),
     ],
 )
 def test_multipart_upload_handlers_pass_basename_of_path_to_repo(
-    enable_serve_artifacts, handler, repo_method, request_fields, path
+    enable_serve_artifacts, handler, repo_method, request_fields, path, expected
 ):
     repo = mock.MagicMock()
     repo.create_multipart_upload.return_value = CreateMultipartUploadResponse(
@@ -8352,9 +8375,6 @@ def test_multipart_upload_handlers_pass_basename_of_path_to_repo(
             "mlflow.server.handlers._get_artifact_repo_mlflow_artifacts", return_value=repo
         ) as get_repo,
         mock.patch("mlflow.server.handlers._validate_support_multipart_upload") as validate,
-        mock.patch(
-            "mlflow.server.handlers._reject_skill_artifact_mutation", wraps=lambda _: None
-        ) as reject_skill_mutation,
     ):
         response = handler("0/run/artifacts")
 
@@ -8362,9 +8382,7 @@ def test_multipart_upload_handlers_pass_basename_of_path_to_repo(
     get_repo.assert_called_once()
     validate.assert_called_once_with(repo)
     getattr(repo, repo_method).assert_called_once()
-    assert getattr(repo, repo_method).call_args.args[0] == "model.bin"
-    # The skill guard must evaluate the key that is actually written.
-    assert reject_skill_mutation.call_args_list[-1].args == ("0/run/artifacts/model.bin",)
+    assert getattr(repo, repo_method).call_args.args[0] == expected
 
 
 @pytest.mark.parametrize(

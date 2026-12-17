@@ -2,7 +2,7 @@ import { CopyIcon, useDesignSystemTheme } from '@databricks/design-system';
 import { CodeSnippet } from '@databricks/web-shared/snippet';
 
 import { CopyButton } from '../../shared/building_blocks/CopyButton';
-import { overlayButtonStyles } from '../styles';
+import { overlayButtonStyles } from '../../common/styles/registry-styles';
 
 export type SnippetFormat = 'cli' | 'python';
 

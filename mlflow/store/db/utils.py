@@ -160,8 +160,12 @@ def _get_managed_session_maker(SessionMaker, db_type):
     # and send to the main workers. The test time validation detects when the
     # actual write query is marked read-only.
     @contextmanager
-    def make_managed_session(read_only=True):
-        """Provide a transactional scope around a series of operations."""
+    def make_managed_session(read_only=True, *, log_sql_errors=True):
+        """Provide a transactional scope around a series of operations.
+
+        Callers handling sensitive SQL parameters can defer logging until after redaction
+        by setting ``log_sql_errors=False``. Exception causes are preserved for retries.
+        """
         with SessionMaker() as session:
             try:
                 if db_type == SQLITE:
@@ -190,10 +194,11 @@ def _get_managed_session_maker(SessionMaker, db_type):
                 raise
             except sqlalchemy.exc.OperationalError as e:
                 session.rollback()
-                _logger.exception(
-                    "SQLAlchemy database error. The following exception is caught.\n%s",
-                    e,
-                )
+                if log_sql_errors:
+                    _logger.exception(
+                        "SQLAlchemy database error. The following exception is caught.\n%s",
+                        e,
+                    )
                 raise MlflowException(message=e, error_code=TEMPORARILY_UNAVAILABLE) from e
             except sqlalchemy.exc.SQLAlchemyError as e:
                 session.rollback()
@@ -222,14 +227,17 @@ def _get_routing_session_maker(write_session_maker, read_session_maker, db_type)
             ``_get_managed_session_maker`` for dialect-specific session configuration.
 
     Returns:
-        A context-manager factory accepting an optional ``read_only`` keyword argument.
+        A context-manager factory accepting optional ``read_only`` and ``log_sql_errors``
+        keyword arguments.
     """
     _write = _get_managed_session_maker(write_session_maker, db_type)
     _read = _get_managed_session_maker(read_session_maker, db_type)
 
     @contextmanager
-    def make_managed_session(read_only=True):
-        with (_read if read_only else _write)(read_only=read_only) as session:
+    def make_managed_session(read_only=True, *, log_sql_errors=True):
+        with (_read if read_only else _write)(
+            read_only=read_only, log_sql_errors=log_sql_errors
+        ) as session:
             yield session
 
     return make_managed_session

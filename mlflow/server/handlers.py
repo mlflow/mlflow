@@ -414,6 +414,7 @@ from mlflow.store.tracking.scorer_list_scope import (
     ScorerListScope,
     reject_unsupported_scorer_scope,
 )
+from mlflow.store.tracking.skill_registry.artifact_paths import is_registry_upload_namespace
 from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
 from mlflow.telemetry import get_telemetry_client
 from mlflow.telemetry.installation_id import get_or_create_installation_id
@@ -4227,12 +4228,10 @@ def _download_artifact(artifact_path):
         raise
 
 
-def _reject_skill_artifact_mutation(artifact_path: str) -> None:
-    from mlflow.store.tracking.skill_registry.artifact_paths import is_skill_upload_namespace
-
-    if is_skill_upload_namespace(artifact_path):
+def _reject_registry_artifact_mutation(artifact_path: str) -> None:
+    if is_registry_upload_namespace(artifact_path):
         raise MlflowException(
-            "Skill upload content is immutable; register a new version instead",
+            "Registry upload content is immutable. Register a new version instead.",
             error_code=PERMISSION_DENIED,
         )
 
@@ -4246,7 +4245,7 @@ def _upload_artifact(artifact_path):
     to `artifact_path` (a relative path from the root artifact directory).
     """
     artifact_path = validate_path_is_safe(artifact_path)
-    _reject_skill_artifact_mutation(artifact_path)
+    _reject_registry_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
     head, tail = posixpath.split(artifact_path)
     artifact_repo = _get_artifact_repo_mlflow_artifacts()
@@ -4295,10 +4294,10 @@ def _delete_artifact_mlflow_artifacts(artifact_path):
     `path` (a relative path from the root artifact directory).
     """
     artifact_path = validate_path_is_safe(artifact_path)
-    _reject_skill_artifact_mutation(artifact_path)
+    _reject_registry_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
-    # The artifact root, the shared `workspaces` directory and each workspace root hold Skill
-    # uploads, which must not be deleted.
+    # The artifact root, the shared `workspaces` directory and each workspace root
+    # hold registry uploads, which must not be deleted.
     segments = [segment for segment in artifact_path.split("/") if segment not in ("", ".")]
     if not segments or (len(segments) <= 2 and segments[0].lower() == "workspaces"):
         raise MlflowException.invalid_parameter_value(
@@ -4526,7 +4525,7 @@ def _create_multipart_upload_artifact(artifact_path):
     to `artifact_path` (a relative path from the root artifact directory).
     """
     artifact_path = validate_path_is_safe(artifact_path)
-    _reject_skill_artifact_mutation(artifact_path)
+    _reject_registry_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
 
     request_message = _get_request_message(
@@ -4538,7 +4537,7 @@ def _create_multipart_upload_artifact(artifact_path):
     )
     path = _get_multipart_upload_file_name(request_message.path)
     num_parts = request_message.num_parts
-    _reject_skill_artifact_mutation(posixpath.join(artifact_path, path))
+    _reject_registry_artifact_mutation(posixpath.join(artifact_path, path))
 
     artifact_repo = _get_artifact_repo_mlflow_artifacts()
     _validate_support_multipart_upload(artifact_repo)
@@ -4562,7 +4561,7 @@ def _complete_multipart_upload_artifact(artifact_path):
     to `artifact_path` (a relative path from the root artifact directory).
     """
     artifact_path = validate_path_is_safe(artifact_path)
-    _reject_skill_artifact_mutation(artifact_path)
+    _reject_registry_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
 
     request_message = _get_request_message(
@@ -4576,7 +4575,7 @@ def _complete_multipart_upload_artifact(artifact_path):
     path = _get_multipart_upload_file_name(request_message.path)
     upload_id = request_message.upload_id
     parts = [MultipartUploadPart.from_proto(part) for part in request_message.parts]
-    _reject_skill_artifact_mutation(posixpath.join(artifact_path, path))
+    _reject_registry_artifact_mutation(posixpath.join(artifact_path, path))
 
     artifact_repo = _get_artifact_repo_mlflow_artifacts()
     _validate_support_multipart_upload(artifact_repo)
@@ -4598,7 +4597,7 @@ def _abort_multipart_upload_artifact(artifact_path):
     to `artifact_path` (a relative path from the root artifact directory).
     """
     artifact_path = validate_path_is_safe(artifact_path)
-    _reject_skill_artifact_mutation(artifact_path)
+    _reject_registry_artifact_mutation(artifact_path)
     artifact_path = _get_workspace_scoped_repo_path_if_enabled(artifact_path)
 
     request_message = _get_request_message(
@@ -4610,7 +4609,7 @@ def _abort_multipart_upload_artifact(artifact_path):
     )
     path = _get_multipart_upload_file_name(request_message.path)
     upload_id = request_message.upload_id
-    _reject_skill_artifact_mutation(posixpath.join(artifact_path, path))
+    _reject_registry_artifact_mutation(posixpath.join(artifact_path, path))
 
     artifact_repo = _get_artifact_repo_mlflow_artifacts()
     _validate_support_multipart_upload(artifact_repo)

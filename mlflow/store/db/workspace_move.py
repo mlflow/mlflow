@@ -18,10 +18,13 @@ from mlflow.store.model_registry.dbmodels.models import (
     SqlWebhook,
 )
 from mlflow.store.tracking.dbmodels.models import (
+    SqlAgentPluginVersionMCPMember,
+    SqlAgentPluginVersionMember,
     SqlEvaluationDataset,
     SqlExperiment,
     SqlExperimentTag,
     SqlJob,
+    SqlMCPAccessEndpoint,
     SqlMCPServer,
     SqlMCPServerTag,
     SqlSkill,
@@ -313,6 +316,80 @@ def _find_conflicts(
     return [row[0] for row in conn.execute(stmt.order_by(name_col)).fetchall()]
 
 
+def _find_plugin_versions_pinning_skills(
+    conn,
+    workspace: str,
+    identities: list[tuple[str, str]] | None,
+) -> list[str]:
+    """Return the agent plugin versions in *workspace* that pin any of the given skills.
+
+    *identities* is a list of (organization, name) pairs, or ``None`` for every skill in
+    the workspace. Plugin versions are formatted as ``@organization/name/version``.
+    """
+    members = SqlAgentPluginVersionMember.__table__
+    skills = SqlSkill.__table__
+    stmt = (
+        sa
+        .select(members.c.plugin_organization, members.c.plugin_name, members.c.plugin_version)
+        .select_from(
+            members.join(
+                skills,
+                sa.and_(
+                    skills.c.workspace == members.c.plugin_workspace,
+                    skills.c.organization == members.c.member_organization,
+                    skills.c.name == members.c.member_name,
+                ),
+            )
+        )
+        .where(members.c.plugin_workspace == workspace)
+        .distinct()
+    )
+    if identities is None:
+        rows = conn.execute(stmt).fetchall()
+    else:
+        rows = []
+        for chunk in chunk_list(identities, _SKILL_ID_CHUNK_SIZE):
+            rows.extend(conn.execute(stmt.where(_skill_filter_condition(skills, chunk))))
+    return sorted({_format_plugin_version(*row) for row in rows})
+
+
+def _find_plugin_versions_using_server_endpoints(
+    conn,
+    workspace: str,
+    name_filter: list[str] | sa.Select | None,
+) -> list[str]:
+    """Return the agent plugin versions in *workspace* whose MCP members use an access
+    endpoint of the given MCP servers, which would move with the server.
+
+    *name_filter* holds server names (a list or a subquery), or is ``None`` for every
+    server in the workspace.
+    """
+    members = SqlAgentPluginVersionMCPMember.__table__
+    endpoints = SqlMCPAccessEndpoint.__table__
+    stmt = (
+        sa
+        .select(members.c.plugin_organization, members.c.plugin_name, members.c.plugin_version)
+        .select_from(
+            members.join(
+                endpoints,
+                sa.and_(
+                    endpoints.c.workspace == members.c.plugin_workspace,
+                    endpoints.c.id == members.c.access_endpoint_id,
+                ),
+            )
+        )
+        .where(members.c.plugin_workspace == workspace, endpoints.c.server_name.is_not(None))
+        .distinct()
+    )
+    if name_filter is not None:
+        stmt = stmt.where(endpoints.c.server_name.in_(name_filter))
+    return sorted({_format_plugin_version(*row) for row in conn.execute(stmt)})
+
+
+def _format_plugin_version(organization: str, name: str, version: str) -> str:
+    return f"{_format_skill_name(organization, name)}/{version}"
+
+
 def _resolve_target_artifact_root(
     workspace_store: AbstractStore,
     target_workspace: str,
@@ -486,6 +563,34 @@ def move_resources(
                     f"artifact content in {target_label}. Remove or re-register those "
                     "versions before retrying."
                 )
+
+            if pinning := _find_plugin_versions_pinning_skills(conn, source_workspace, name_filter):
+                formatted = format_truncated_list(
+                    [repr(plugin_version) for plugin_version in pinning],
+                    max_rows=None if verbose else 10,
+                )
+                raise RuntimeError(
+                    "Move aborted: agent plugin versions pin these skills, and a plugin "
+                    "version must stay in the workspace of the skills it pins. Moving agent "
+                    "plugins is not yet supported, so delete those plugins first, then retry: "
+                    f"{formatted}"
+                )
+
+        if spec.model is SqlMCPServer and (
+            using := _find_plugin_versions_using_server_endpoints(
+                conn, source_workspace, name_filter
+            )
+        ):
+            formatted = format_truncated_list(
+                [repr(plugin_version) for plugin_version in using],
+                max_rows=None if verbose else 10,
+            )
+            raise RuntimeError(
+                "Move aborted: agent plugin versions use access endpoints of these MCP "
+                "servers, and the endpoints would move with them. An endpoint must stay in "
+                "the workspace of the plugin versions that use it, and moving agent plugins "
+                f"is not yet supported, so delete those plugins first, then retry: {formatted}"
+            )
 
         table = spec.table
         name_col = table.c[spec.name_column]

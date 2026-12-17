@@ -545,6 +545,29 @@ module.exports = {
   "workspace_selector": "",
   "workspace_selector.tooltip": "",
 
+  // -- mlflow.agent_plugin --
+  "mlflow.agent_plugin.beta_tag": "",
+
+  // -- mlflow.agent_plugin_registry --
+  "mlflow.agent_plugin_registry.empty_state.create": "",
+  "mlflow.agent_plugin_registry.error": "",
+  "mlflow.agent_plugin_registry.error.retry": "",
+  "mlflow.agent_plugin_registry.filter.active": "",
+  "mlflow.agent_plugin_registry.filter.member": "",
+  "mlflow.agent_plugin_registry.filter.organization": "",
+  "mlflow.agent_plugin_registry.filter.source_type": "",
+  "mlflow.agent_plugin_registry.search": "",
+  "mlflow.agent_plugin_registry.search.help_tooltip": "",
+  "mlflow.agent_plugin_registry.table.description_tooltip": "",
+  "mlflow.agent_plugin_registry.table.header": "",
+  "mlflow.agent_plugin_registry.table.mcp_server_count": "",
+  "mlflow.agent_plugin_registry.table.name_link": "",
+  "mlflow.agent_plugin_registry.table.name_tooltip": "",
+  "mlflow.agent_plugin_registry.table.pagination": "",
+  "mlflow.agent_plugin_registry.table.skill_count": "",
+  "mlflow.agent_plugin_registry.table.source": "",
+  "mlflow.agent_plugin_registry.table.status": "",
+
   // -- mlflow.artifact_view --
   "mlflow.artifact_view.download_artifact": "",
   "mlflow.artifact_view.markdown_render_mode": "",
@@ -2266,6 +2289,7 @@ module.exports = {
 
   // -- mlflow.sidebar --
   "mlflow.sidebar.account": "",
+  "mlflow.sidebar.agent_plugin_tab_link": "",
   "mlflow.sidebar.ai_registry_tab_link": "",
   "mlflow.sidebar.docs_link": "",
   "mlflow.sidebar.experiments_tab_link": "",
