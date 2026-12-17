@@ -249,6 +249,41 @@ def test_candidate_requires_mlflow_review_approval_of_head(
         assert "awaits approval of this commit from mlflow-review[bot]" in summary
 
 
+@pytest.mark.parametrize(
+    ("requested", "eligible"),
+    [
+        ([], True),
+        ([{"login": "octocat", "id": 1}], True),
+        ([{"login": "Copilot", "id": 175728472}], False),
+    ],
+)
+def test_candidate_waits_for_requested_copilot_review(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    requested: list[dict[str, str | int]],
+    eligible: bool,
+) -> None:
+    monkeypatch.setenv("BASE_BRANCH", "master")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    approvals = {
+        cli.COPILOT: review(cli.COPILOT, "old", "Approved"),
+        cli.MLFLOW_REVIEW: review(cli.MLFLOW_REVIEW, "head", "Approved"),
+    }
+    reviewers = json.dumps({"users": requested, "teams": []}).encode()
+    gh = Mock(side_effect=lambda cmd, *args: reviewers if cmd == "api" else b"{}")
+    monkeypatch.setattr(cli, "gh", gh)
+    monkeypatch.setattr(cli, "approved_reviews", lambda number: approvals)
+
+    assert (cli.candidate(TRIAGE_PR) is not None) == eligible
+    lookup = call("api", f"repos/{cli.REPO}/pulls/123/requested_reviewers")
+    issue = call("issue", "view", "456", "--repo", cli.REPO, "--json", "number,title,body")
+    assert gh.call_args_list == ([lookup, issue] if eligible else [lookup])
+    if not eligible:
+        summary = (tmp_path / "summary").read_text()
+        assert f"awaits approval of this commit from {cli.COPILOT}" in summary
+
+
 RUN = {"id": 7, "head_branch": "master", "head_repository_id": 1, "repository_id": 1}
 RUN_URL = "https://github.com/mlflow/mlflow/actions/runs/7"
 RUN_LINK = f"[run 7]({RUN_URL}/attempts/2)"

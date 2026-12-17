@@ -35,6 +35,8 @@ FIELDS = [
 ]
 ISSUE_BRANCH = r"triage/issue-([1-9][0-9]*)"
 COPILOT = "copilot-pull-request-reviewer[bot]"
+# Review requests list Copilot under the login `Copilot`, so match its account ID instead.
+COPILOT_ID = 175728472
 MLFLOW_REVIEW = "mlflow-review[bot]"
 REVIEWERS = {COPILOT, MLFLOW_REVIEW}
 
@@ -224,7 +226,7 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, l
         elif approvals[MLFLOW_REVIEW]["commit"] != head:
             reason = f"awaits approval of this commit from {MLFLOW_REVIEW}"
         elif approvals[COPILOT]["commit"] != head and any(
-            reviewer["login"] == COPILOT
+            reviewer["id"] == COPILOT_ID
             for reviewer in json.loads(
                 gh("api", f"repos/{REPO}/pulls/{number}/requested_reviewers")
             )["users"]
