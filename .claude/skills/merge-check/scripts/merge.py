@@ -80,6 +80,13 @@ class PullRequest(TypedDict):
     autoMergeRequest: AutoMergeRequest | None
 
 
+class Review(TypedDict):
+    author: str
+    commit: str | None
+    submitted_at: str
+    body: str
+
+
 class Candidate(TypedDict):
     number: int
     head: str
@@ -161,16 +168,17 @@ def pulls(numbers: list[str]) -> list[PullRequest]:
     return prs
 
 
-def approved_reviews(number: int, head: str) -> dict[str, str]:
+def approved_reviews(number: int) -> dict[str, Review]:
     pages = json.loads(
         gh("api", "--paginate", "--slurp", f"repos/{REPO}/pulls/{number}/reviews?per_page=100")
     )
     # GitHub returns reviews in chronological order, including superseded and dismissed reviews.
-    approvals: dict[str, str] = {}
+    # A reviewer's latest review counts even if it covers a commit older than the head.
+    approvals: dict[str, Review] = {}
     for page in pages:
         for review in page:
             login = (review["user"] or {}).get("login")
-            if login in REVIEWERS and review["commit_id"] == head:
+            if login in REVIEWERS:
                 approves = review["state"] == "APPROVED"
                 if login == COPILOT and review["state"] == "COMMENTED":
                     # Copilot puts its assessment at the top of the review overview.
@@ -178,13 +186,18 @@ def approved_reviews(number: int, head: str) -> dict[str, str]:
                     heading = body.lstrip().partition("\n")[0].rstrip()
                     approves = heading == "### 🟢 Approval recommended"
                 if approves:
-                    approvals[login] = review.get("body") or ""
+                    approvals[login] = {
+                        "author": login,
+                        "commit": review["commit_id"],
+                        "submitted_at": review["submitted_at"],
+                        "body": review.get("body") or "",
+                    }
                 else:
                     approvals.pop(login, None)
     return approvals
 
 
-def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, str | None] | None:
+def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, list[Review]] | None:
     triage = (
         not pr["isCrossRepository"]
         and pr["author"] is not None
@@ -201,7 +214,7 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, s
         # For now, skip fixes for mlflow/internal issues, which get a `triage/issue-x<hash>` branch.
         if not re.fullmatch(ISSUE_BRANCH, pr["headRefName"]) or "mlflow/internal" in pr["body"]:
             return None
-    approvals = approved_reviews(number, head)
+    approvals = approved_reviews(number)
     if not requested and (missing := sorted(REVIEWERS - approvals.keys())):
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
             print(
@@ -209,7 +222,7 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, s
                 file=summary,
             )
         return None
-    review = approvals.get(MLFLOW_REVIEW) or None
+    reviews = [approvals[k] for k in sorted(approvals)]
     issue = None
     if triage and (match := re.fullmatch(ISSUE_BRANCH, pr["headRefName"])):
         issue = json.loads(
@@ -222,7 +235,7 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, s
         pr["title"],
         pr["body"],
         issue,
-        review,
+        reviews,
         agent,
         MAX_RATIONALE_LENGTH,
     ]
@@ -234,7 +247,7 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, s
         "head": head,
         "name": f"merge-verdict-{number}-{head}-{key}{suffix}",
     }
-    return entry, review
+    return entry, reviews
 
 
 @cache
@@ -315,18 +328,18 @@ def collect() -> None:
     write_output("cached_verdicts", cached)
 
 
-def current_candidate() -> tuple[PullRequest, str | None] | None:
+def current_candidate() -> tuple[PullRequest, list[Review]] | None:
     (pr,) = pulls([os.environ["PR_NUMBER"]])
     if not (result := candidate(pr, requested=str(pr["number"]) in requested_numbers())):
         return None
-    entry, review = result
-    return (pr, review) if entry["name"] == os.environ["ARTIFACT"] else None
+    entry, reviews = result
+    return (pr, reviews) if entry["name"] == os.environ["ARTIFACT"] else None
 
 
 def prepare() -> None:
     if not (result := current_candidate()):
         return
-    pr, review = result
+    pr, reviews = result
     # A merged head can already be part of its base. GitHub retains the PR's original diff.
     if pr["state"] == "MERGED":
         endpoint = f"repos/{REPO}/pulls/{pr['number']}"
@@ -344,7 +357,7 @@ def prepare() -> None:
         "title": pr["title"],
         "body": pr["body"],
         "head": pr["headRefOid"],
-        "review": review,
+        "reviews": reviews,
         "diff": subprocess.check_output([".claude/scripts/mask-diff.sh"], input=diff).decode(),
     }
     directory.mkdir(exist_ok=True)
