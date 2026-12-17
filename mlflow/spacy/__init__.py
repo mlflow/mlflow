@@ -10,8 +10,11 @@ spaCy (native) format
     `TextCategorizer <https://spacy.io/api/textcategorizer>`_.
 """
 
+import functools
+import importlib.util
 import logging
 import os
+import types
 from typing import Any
 
 import pandas as pd
@@ -19,6 +22,7 @@ import yaml
 
 import mlflow
 from mlflow import pyfunc
+from mlflow.environment_variables import MLFLOW_ALLOW_MODEL_CODE_EXECUTION
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelSignature
 from mlflow.models.model import MLMODEL_FILE_NAME
@@ -42,6 +46,7 @@ from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
     _copy_extra_files,
     _get_flavor_configuration,
+    _is_model_code_loading_allowed,
     _validate_and_copy_code_paths,
     _validate_and_prepare_target_save_path,
 )
@@ -50,6 +55,11 @@ from mlflow.utils.requirements_utils import _get_pinned_requirement
 FLAVOR_NAME = "spacy"
 
 _MODEL_DATA_SUBPATH = "model.spacy"
+
+# Packages whose languages, pipeline components and registered functions only read data from
+# the pipeline files. spacy-legacy provides spaCy's earlier architecture versions. Other packages,
+# such as spacy-transformers, can run code shipped with the pipeline while loading it.
+_TRUSTED_PACKAGES = frozenset({"spacy", "spacy_legacy", "thinc"})
 
 _logger = logging.getLogger(__name__)
 
@@ -297,10 +307,147 @@ def log_model(
     )
 
 
+def _iter_registered_functions(config):
+    if isinstance(config, dict):
+        for key, value in config.items():
+            if key.startswith("@"):
+                yield key[1:], value
+            else:
+                yield from _iter_registered_functions(value)
+    elif isinstance(config, (list, tuple)):
+        for item in config:
+            yield from _iter_registered_functions(item)
+
+
+@functools.cache
+def _get_trusted_package_dirs() -> tuple[str, ...]:
+    return tuple(
+        os.path.realpath(d)
+        for name in _TRUSTED_PACKAGES
+        if (spec := importlib.util.find_spec(name))
+        for d in spec.submodule_search_locations or []
+    )
+
+
+def _is_defined_in_trusted_package(obj) -> bool:
+    if isinstance(obj, functools.partial):
+        # `functools.update_wrapper` can give a partial the metadata of a trusted function.
+        targets = [obj.func, *obj.args, *obj.keywords.values()]
+        return all(_is_from_trusted_package(f) for f in targets if callable(f))
+    module = getattr(obj, "__module__", None) or ""
+    if module.partition(".")[0] not in _TRUSTED_PACKAGES:
+        return False
+    if isinstance(obj, types.FunctionType):
+        # `functools.wraps` copies `__module__` from the wrapped function, so also check the file
+        # that defines a Python function. Functions created with `exec` or in a notebook have a
+        # synthetic file name outside of the trusted packages.
+        filename = obj.__code__.co_filename
+        if not os.path.isabs(filename):
+            return False
+        filename = os.path.realpath(filename)
+        return any(filename.startswith(d + os.sep) for d in _get_trusted_package_dirs())
+    # Cython functions report a relative file name, so only their module is checked.
+    return True
+
+
+def _is_from_trusted_package(func) -> bool:
+    # `Language.component` registers a factory defined in spaCy that returns the component, so the
+    # functions a registered function closes over must come from a trusted package too.
+    closure = [cell.cell_contents for cell in getattr(func, "__closure__", None) or ()]
+    return all(_is_defined_in_trusted_package(f) for f in [func, *closure] if callable(f))
+
+
+def _get_framework_weight_layers():
+    # These trusted layers wrap a PyTorch or MXNet model and restore its weights from the pipeline
+    # files with the framework's own deserializer. thinc calls `torch.load` without
+    # `weights_only`, which unpickles arbitrary objects with torch < 2.6 or when
+    # `TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD` is set.
+    from spacy.ml.models.tok2vec import BiLSTMEncoder
+    from thinc.api import (
+        MXNetWrapper,
+        PyTorchLSTM,
+        PyTorchRNNWrapper,
+        PyTorchWrapper,
+        PyTorchWrapper_v2,
+        PyTorchWrapper_v3,
+        TorchScriptWrapper_v1,
+    )
+
+    return (
+        BiLSTMEncoder,
+        MXNetWrapper,
+        PyTorchLSTM,
+        PyTorchRNNWrapper,
+        PyTorchWrapper,
+        PyTorchWrapper_v2,
+        PyTorchWrapper_v3,
+        TorchScriptWrapper_v1,
+    )
+
+
+def _get_untrusted_pipeline_parts(path) -> list[str]:
+    """
+    Returns the parts of the spaCy pipeline config at ``path`` that ``spacy.load`` would create
+    with code outside of spaCy and thinc, or with layers that deserialize PyTorch or MXNet weights.
+    """
+    import spacy
+    from spacy.tokenizer import Tokenizer
+
+    # `spacy.load` interpolates the component configs, so `${...}` references can pull in
+    # registered functions from other sections.
+    config = spacy.util.load_config(os.path.join(path, "config.cfg"), interpolate=True)
+    nlp_config = config.get("nlp", {})
+    components = config.get("components", {})
+    lang_cls = spacy.util.get_lang_class(nlp_config.get("lang"))
+    if not _is_from_trusted_package(lang_cls):
+        return [f"language {lang_cls.lang!r}"]
+    untrusted = []
+    # Creating the language registers the components that packages provide through entry points,
+    # as `spacy.load` does before it creates the pipeline. A basic tokenizer avoids the language's
+    # default one, which may need optional dependencies the saved pipeline doesn't use.
+    nlp = lang_cls(create_tokenizer=lambda nlp: Tokenizer(nlp.vocab))
+    for name, component in components.items():
+        if "source" in component:
+            untrusted.append(f"component {name!r} sourced from another pipeline")
+        if factory := component.get("factory"):
+            internal_name = nlp.get_factory_name(factory)
+            if spacy.registry.has("factories", internal_name):
+                factory = internal_name
+            if not _is_from_trusted_package(spacy.registry.get("factories", factory)):
+                untrusted.append(f"component {name!r}")
+    framework_weight_layers = _get_framework_weight_layers()
+    for registry_name, func_name in _iter_registered_functions([nlp_config, components]):
+        if (registry_name, func_name) == ("callbacks", "spacy.copy_from_base_model.v1"):
+            # This callback loads the pipelines named by its arguments without these checks.
+            untrusted.append(f"{func_name!r}, which loads another pipeline")
+            continue
+        func = spacy.registry.get(registry_name, func_name)
+        if not _is_from_trusted_package(func) or func in framework_weight_layers:
+            untrusted.append(f"{func_name!r}")
+    tokenizer = nlp_config.get("tokenizer") or {}
+    if tokenizer.get("@tokenizers") == "spacy.zh.ChineseTokenizer" and (
+        tokenizer.get("segmenter") == "pkuseg"
+        or os.path.exists(os.path.join(path, "tokenizer", "pkuseg_model"))
+    ):
+        # `ChineseTokenizer.from_disk` loads a saved pkuseg model whenever spacy-pkuseg is
+        # installed, and spacy-pkuseg falls back to unpickling `features.pkl` from the model files.
+        untrusted.append("'spacy.zh.ChineseTokenizer' with a pkuseg model")
+    return untrusted
+
+
 def _load_model(path):
     import spacy
 
     path = os.path.abspath(path)
+    if not _is_model_code_loading_allowed() and (untrusted := _get_untrusted_pipeline_parts(path)):
+        raise MlflowException(
+            "Loading a spaCy pipeline that uses components or functions from packages other "
+            "than spaCy and thinc, layers that deserialize PyTorch or MXNet weights, pkuseg "
+            "tokenizer models, or callbacks that load other pipelines "
+            f"({', '.join(untrusted)}), is disallowed "
+            "because they can run code supplied by the model. If you trust this model, set "
+            f"environment variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it."
+        )
     return spacy.load(path)
 
 
