@@ -3178,11 +3178,15 @@ def test_search_traces_fails_when_rlike_exceeds_time_limit_on_sqlite(
 
 
 @pytest.mark.parametrize(
-    ("pattern", "message"),
-    [("a{1000000}", "too long"), ("(?R)", "call a group")],
+    ("filter_string", "message"),
+    [
+        ('tag.key RLIKE "a{1000000}"', "too long"),
+        ('tag.key RLIKE "(?R)"', "call a group"),
+        ('tag.key RLIKE "x{3000}|a" AND tag.key RLIKE "y{3000}|a"', "too long together"),
+    ],
 )
 def test_search_traces_fails_for_rlike_pattern_unsupported_on_sqlite(
-    store: SqlAlchemyStore, pattern: str, message: str
+    store: SqlAlchemyStore, filter_string: str, message: str
 ):
     if store.db_type != SQLITE:
         pytest.skip("Other databases evaluate RLIKE themselves.")
@@ -3191,7 +3195,7 @@ def test_search_traces_fails_for_rlike_pattern_unsupported_on_sqlite(
     _create_trace(store, "tr-0", exp_id, tags={"key": "aab"})
 
     with pytest.raises(MlflowException, match=message) as exc_info:
-        store.search_traces([exp_id], filter_string=f'tag.key RLIKE "{pattern}"')
+        store.search_traces([exp_id], filter_string=filter_string)
     assert exc_info.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
     traces, _ = store.search_traces([exp_id], filter_string='tag.key RLIKE "^a+b$"')

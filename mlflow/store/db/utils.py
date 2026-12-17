@@ -4,6 +4,7 @@ import math
 import os
 import re
 import sqlite3
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -108,9 +109,11 @@ def _get_min_repetition_count(pattern: str, pos: int) -> int | None:
     return int(digits or "0")
 
 
-def _get_unsupported_sqlite_regexp_reason(pattern: str) -> str | None:
+def _get_sqlite_regexp_expanded_length(pattern: str) -> int:
     """
-    Returns why the SQLite REGEXP function refuses ``pattern``, or None if it evaluates it.
+    Returns how long ``pattern`` can be with its counted repetitions written out. Raises
+    MlflowException for a pattern that the SQLite REGEXP function does not evaluate, which is
+    one that is over the limit or that calls a group.
 
     This reads the pattern as text instead of parsing it, so it cannot always tell where a group
     or a character set starts, or whether verbose mode is on. Wherever that matters it takes the
@@ -127,7 +130,7 @@ def _get_unsupported_sqlite_regexp_reason(pattern: str) -> str | None:
     # The loop below would refuse this pattern too. Refusing it here keeps the loop from running
     # `_COUNTED_REPETITION` over text of any length.
     if len(pattern) > limit:
-        return too_long
+        raise MlflowException.invalid_parameter_value(too_long)
 
     # Upper bound on the length of the pattern before `pos` with its repetitions written out.
     expanded = 0
@@ -151,6 +154,10 @@ def _get_unsupported_sqlite_regexp_reason(pattern: str) -> str | None:
     groups_tracked = True
     # How long the group that the last `)` closed can be with its repetitions written out.
     group_length = 0
+    # The longest item that came right before a `{` that does not start a counted repetition.
+    # Such a `{` can start a fuzzy matching setting that allows no errors, such as `{e<=0}`.
+    # `regex` drops a setting like that, so a quantifier after its `}` repeats that item.
+    braced_length = 0
     pos = 0
     while pos < len(pattern):
         char = pattern[pos]
@@ -160,7 +167,7 @@ def _get_unsupported_sqlite_regexp_reason(pattern: str) -> str | None:
         elif char == "(":
             if _GROUP_CALL.match(pattern, pos):
                 # A group that calls itself recurses until `regex` runs out of memory.
-                return (
+                raise MlflowException.invalid_parameter_value(
                     "RLIKE patterns that call a group, such as `(?R)` or `(?1)`, are not "
                     "supported by a SQLite backend store."
                 )
@@ -172,17 +179,23 @@ def _get_unsupported_sqlite_regexp_reason(pattern: str) -> str | None:
             group_start = group_starts.pop() if group_starts else 0
             group_length = expanded + 1 - (group_start if groups_tracked else 0)
         elif char == "{":
+            # How long the item is that a quantifier here repeats.
+            if maybe_comment:
+                # Which item that is is unknown. It can reach back to the start of the pattern.
+                item_length = expanded
+            elif previous == ")":
+                item_length = group_length
+            elif previous == "]":
+                item_length = set_length
+            elif previous == "}":
+                item_length = max(braced_length, 1)
+            else:
+                item_length = 1
             count = _get_min_repetition_count(pattern, pos)
-            if count is not None and count > 1:
-                if maybe_comment:
-                    # What is repeated is unknown. It can reach back to the start of the pattern.
-                    expanded *= count
-                elif previous == ")":
-                    expanded += (count - 1) * group_length
-                elif previous == "]":
-                    expanded += (count - 1) * set_length
-                else:
-                    expanded += count - 1
+            if count is None:
+                braced_length = max(braced_length, item_length)
+            elif count > 1:
+                expanded += (count - 1) * item_length
         elif char == "[":
             if set_depth == 0:
                 set_start = pos
@@ -202,12 +215,12 @@ def _get_unsupported_sqlite_regexp_reason(pattern: str) -> str | None:
 
         expanded += width
         if expanded > limit:
-            return too_long
+            raise MlflowException.invalid_parameter_value(too_long)
         if not char.isspace():
             previous = char
         first_in_set = char == "[" or (first_in_set and char == "^")
         pos += width
-    return None
+    return expanded
 
 
 def _get_sqlite_regexp_timeout_seconds() -> float | None:
@@ -237,24 +250,24 @@ class _SqliteRegexpBudget:
     # SQLite replaces what REGEXP raises with an error of its own, so the `handle_error`
     # listener raises this one in its place.
     failure: MlflowException | None = None
+    # How long the patterns of the statement are together with their counted repetitions
+    # written out. The compiled patterns stay in memory until the statement is done, so the
+    # limit on the length of one pattern also covers all of them together.
+    expanded_length: int = 0
     # Compiled once per statement because looking a pattern up in the cache of `regex` costs
     # several times more than matching a short string. None marks an invalid pattern.
     _compiled: "dict[str, regex.Pattern | None]" = field(default_factory=dict)
 
     def search(self, pattern: str, string: str) -> bool:
-        timeout = None
-        if self.limit_seconds is not None:
-            timeout = self.limit_seconds - self.spent_seconds
-            # `regex` reads a negative timeout as no timeout, so never pass one on.
-            if timeout <= 0:
-                self.exhausted = True
-                raise TimeoutError("regex timed out")
-
         start = time.perf_counter()
         try:
+            # Stops here, before compiling another pattern, when no time is left.
+            self._get_timeout(start)
             compiled = self._compile(pattern)
             if compiled is None:
                 return False
+            # Compiling the pattern has taken some of the time that was left.
+            timeout = self._get_timeout(start)
             try:
                 return compiled.search(string, timeout=timeout) is not None
             except TimeoutError:
@@ -270,9 +283,32 @@ class _SqliteRegexpBudget:
         finally:
             self.spent_seconds += time.perf_counter() - start
 
+    def _get_timeout(self, start: float) -> float | None:
+        """
+        Returns how long a match may take in the REGEXP call that began at ``start``, or None
+        when no limit applies. Raises TimeoutError when the statement has no time left.
+        """
+        if self.limit_seconds is None:
+            return None
+        timeout = self.limit_seconds - self.spent_seconds - (time.perf_counter() - start)
+        # `regex` reads a negative timeout as no timeout, so never pass one on.
+        if timeout <= 0:
+            self.exhausted = True
+            raise TimeoutError("regex timed out")
+        return timeout
+
     def _compile(self, pattern: str) -> "regex.Pattern | None":
         if pattern not in self._compiled:
             try:
+                self.expanded_length += _get_sqlite_regexp_expanded_length(pattern)
+                if self.expanded_length > _SQLITE_REGEXP_MAX_EXPANDED_LENGTH:
+                    raise MlflowException.invalid_parameter_value(
+                        "The RLIKE patterns of this filter are too long together for a SQLite "
+                        f"backend store: they exceed {_SQLITE_REGEXP_MAX_EXPANDED_LENGTH} "
+                        "characters once their counted repetitions, such as `{100}`, are "
+                        "written out. Use fewer or shorter patterns, or lower the repetition "
+                        "counts."
+                    )
                 self._compiled[pattern] = _compile_sqlite_regexp(pattern)
             except MlflowException as e:
                 self.failure = e
@@ -301,12 +337,11 @@ def _import_regex():
 
 def _compile_sqlite_regexp(pattern: str) -> "regex.Pattern | None":
     """
-    Compiles ``pattern`` for the SQLite REGEXP function. Returns None for an invalid pattern,
-    which matches nothing, and raises MlflowException for one that REGEXP does not evaluate.
+    Compiles ``pattern`` for the SQLite REGEXP function, which has checked the length of the
+    pattern with `_get_sqlite_regexp_expanded_length`. Returns None for an invalid pattern,
+    which matches nothing, and raises MlflowException for one that `regex` cannot compile.
     """
     regex = _import_regex()
-    if reason := _get_unsupported_sqlite_regexp_reason(pattern):
-        raise MlflowException.invalid_parameter_value(reason)
     try:
         # `regex` would otherwise keep up to 500 compiled patterns in its own cache, and one
         # compiled pattern can take megabytes.
@@ -320,6 +355,25 @@ def _compile_sqlite_regexp(pattern: str) -> "regex.Pattern | None":
         raise MlflowException.invalid_parameter_value(
             f"A SQLite backend store could not compile the RLIKE pattern: {e!r}"
         ) from e
+    finally:
+        _forget_sqlite_regexp(regex, pattern)
+
+
+def _forget_sqlite_regexp(regex, pattern: str) -> None:
+    """
+    Removes what `regex` remembers about ``pattern`` after compiling it. For every pattern it
+    compiles, cached or not, `regex` records whether the pattern sets the locale flag, and it
+    only clears those records when its cache of compiled patterns fills up. The SQLite REGEXP
+    function keeps its patterns out of that cache, so without this the text of every distinct
+    RLIKE pattern would stay in memory for as long as the process runs.
+    """
+    # The records are not part of the API of `regex`, and the module that holds them has had
+    # more than one name, so this looks them up where `compile` is defined and skips the
+    # cleanup when they are not there.
+    module = sys.modules.get(regex.compile.__module__)
+    locale_sensitive = getattr(module, "_locale_sensitive", None)
+    if isinstance(locale_sensitive, dict):
+        locale_sensitive.pop((type(pattern), pattern), None)
 
 
 def _get_package_dir():
@@ -773,6 +827,13 @@ def create_sqlalchemy_engine(db_uri):
         @event.listens_for(engine, "before_cursor_execute")
         def _reset_sqlite_regexp_budget(conn, cursor, statement, parameters, context, executemany):
             conn.info.pop(_SQLITE_REGEXP_BUDGET_KEY, None)
+
+        # The budget has to outlive the statement, because SQLite calls REGEXP while the rows
+        # are fetched. It holds the compiled patterns, which can take megabytes, so it does
+        # not stay with a connection that waits in the pool for its next statement.
+        @event.listens_for(engine, "checkin")
+        def _drop_sqlite_regexp_budget(dbapi_conn, connection_record):
+            connection_record.info.pop(_SQLITE_REGEXP_BUDGET_KEY, None)
 
         @event.listens_for(engine, "handle_error")
         def _raise_if_sqlite_regexp_failed(context):
