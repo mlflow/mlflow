@@ -2,7 +2,7 @@
 
 ## 3.18.2 (2026-12-16)
 
-MLflow 3.18.2 is a patch release that fixes gateway judges and Spark UDF environment archives.
+MLflow 3.18.2 is a patch release that fixes gateway judge and Spark UDF environment archive issues.
 
 Bug fixes:
 
