@@ -3,6 +3,7 @@ import base64
 import copy
 import json
 import logging
+from dataclasses import dataclass
 from functools import cached_property
 from typing import Any, NoReturn, Union
 
@@ -26,7 +27,12 @@ from mlflow.entities.span_status import SpanStatus, SpanStatusCode
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.tracing.attachments import Attachment
-from mlflow.tracing.constant import TRACE_ID_V4_PREFIX, TRACE_REQUEST_ID_PREFIX, SpanAttributeKey
+from mlflow.tracing.constant import (
+    TRACE_ID_V4_PREFIX,
+    TRACE_REQUEST_ID_PREFIX,
+    SpanAttributeKey,
+    TraceMetadataKey,
+)
 from mlflow.tracing.utils import (
     build_otel_context,
     construct_trace_id_v4,
@@ -49,6 +55,20 @@ from mlflow.tracing.utils.otlp import (
 from mlflow.tracing.utils.processor import apply_span_processors
 
 _logger = logging.getLogger(__name__)
+
+# Inline base64 counts toward the trace ingest request limit (30 MiB), and spans are exported
+# in batches of up to 5. Capping each span's inline media at 4 MiB of raw bytes (about 5.3 MiB
+# as base64) keeps a full batch under that limit, so one large item can't drop the whole batch.
+_UC_INLINE_MEDIA_BUDGET_BYTES = 4 * 1024 * 1024
+_uc_inline_media_budget_warning_logged = False
+
+
+@dataclass
+class _InlineMediaBudget:
+    remaining_bytes: int
+    used_bytes: int = 0
+    kept_count: int = 0
+    dropped_count: int = 0
 
 
 def _normalize_link_trace_id(link_trace_id: str, source_trace_id: str | None) -> str | None:
@@ -755,6 +775,12 @@ def _encode_bytes_to_base64(bytes: bytes) -> str:
     return base64.b64encode(bytes).decode("utf-8")
 
 
+def _format_size(num_bytes: int) -> str:
+    if num_bytes < 1024 * 1024:
+        return f"{round(num_bytes / 1024, 1):g} KiB"
+    return f"{round(num_bytes / (1024 * 1024), 1):g} MiB"
+
+
 def _decode_id_from_byte(trace_or_span_id_b64: str) -> int:
     # Decoding the base64 encoded trace or span ID to bytes and then converting it to int.
     bytes = base64.b64decode(trace_or_span_id_b64)
@@ -801,6 +827,10 @@ class LiveSpan(Span):
 
         self._span = otel_span
         self._attachments: dict[str, Attachment] = {}
+        # Unity Catalog traces only: inline media per attribute key (inputs, outputs), and the
+        # budget being applied while one of them is processed.
+        self._inline_media: dict[str, _InlineMediaBudget] = {}
+        self._active_inline_media_budget: _InlineMediaBudget | None = None
         self._attributes = _SpanAttributesRegistry(otel_span)
         self._attributes.set(SpanAttributeKey.REQUEST_ID, trace_id)
         self._attributes.set(SpanAttributeKey.SPAN_TYPE, span_type)
@@ -851,22 +881,114 @@ class LiveSpan(Span):
 
     def set_inputs(self, inputs: Any):
         """Set the input values to the span."""
-        extract_base64 = self._should_extract_base64()
-        inputs = self._extract_attachments(inputs, extract_base64)
-        self.set_attribute(SpanAttributeKey.INPUTS, inputs)
+        self._set_inputs_or_outputs(SpanAttributeKey.INPUTS, inputs)
+
+    def set_outputs(self, outputs: Any):
+        """Set the output values to the span."""
+        self._set_inputs_or_outputs(SpanAttributeKey.OUTPUTS, outputs)
+
+    def _set_inputs_or_outputs(self, attr_key: str, value: Any):
+        from mlflow.environment_variables import MLFLOW_TRACE_EXTRACT_ATTACHMENTS
+
+        extract_base64 = MLFLOW_TRACE_EXTRACT_ATTACHMENTS.get()
+        if self._is_uc_trace():
+            # Unity Catalog traces have nowhere to upload attachments yet, so their media stays
+            # inline. Only explicit Attachment objects are converted here; the budget pass then
+            # finds every media item once, in the serialized form.
+            value = self._extract_attachments(value, extract_base64=False)
+            self.set_attribute(attr_key, value)
+            if extract_base64:
+                self._apply_uc_inline_media_budget(attr_key)
+            return
+
+        value = self._extract_attachments(value, extract_base64)
+        self.set_attribute(attr_key, value)
         # Second pass on the serialized form handles framework objects
         # (e.g., Pydantic models, LangChain BaseMessage) that only become
         # plain dicts after JSON serialization by set_attribute.
         if extract_base64:
-            self._extract_attachments_from_serialized(SpanAttributeKey.INPUTS)
+            self._extract_attachments_from_serialized(attr_key)
 
-    def set_outputs(self, outputs: Any):
-        """Set the output values to the span."""
-        extract_base64 = self._should_extract_base64()
-        outputs = self._extract_attachments(outputs, extract_base64)
-        self.set_attribute(SpanAttributeKey.OUTPUTS, outputs)
-        if extract_base64:
-            self._extract_attachments_from_serialized(SpanAttributeKey.OUTPUTS)
+    def _apply_uc_inline_media_budget(self, attr_key: str):
+        """Keep a Unity Catalog span's inline media within the span's inline media budget.
+
+        Items are kept in order while they fit in what's left of the budget; each one that
+        doesn't fit is replaced with a placeholder, and later items are still considered.
+        Inputs and outputs share one budget per span.
+        """
+        if not self._is_recording():
+            return
+        previous = self._inline_media.pop(attr_key, None)
+        used_by_others = sum(media.used_bytes for media in self._inline_media.values())
+        budget = _InlineMediaBudget(
+            remaining_bytes=max(_UC_INLINE_MEDIA_BUDGET_BYTES - used_by_others, 0)
+        )
+        serialized = self._attributes.get(attr_key)
+        if serialized is not None:
+            self._active_inline_media_budget = budget
+            try:
+                processed = self._extract_attachments(serialized, extract_base64=True)
+            finally:
+                self._active_inline_media_budget = None
+            if processed != serialized:
+                self.set_attribute(attr_key, processed)
+        if budget.kept_count or budget.dropped_count:
+            self._inline_media[attr_key] = budget
+        self._update_trace_inline_media_counts(previous, budget)
+
+    def _keep_inline_within_budget(
+        self, attachment: Attachment, inline_value: str | None, budget: _InlineMediaBudget
+    ) -> str:
+        global _uc_inline_media_budget_warning_logged
+
+        size = len(attachment.content_bytes)
+        if size <= budget.remaining_bytes:
+            budget.remaining_bytes -= size
+            budget.used_bytes += size
+            budget.kept_count += 1
+            if inline_value is not None:
+                return inline_value
+            encoded = _encode_bytes_to_base64(attachment.content_bytes)
+            return f"data:{attachment.content_type};base64,{encoded}"
+
+        budget.dropped_count += 1
+        if not _uc_inline_media_budget_warning_logged:
+            _uc_inline_media_budget_warning_logged = True
+            _logger.warning(
+                "Traces stored in Unity Catalog keep media inline as base64, up to "
+                f"{_format_size(_UC_INLINE_MEDIA_BUDGET_BYTES)} per span. Media that didn't fit "
+                "was replaced with a placeholder, so the span stays under the trace ingest "
+                "request size limit."
+            )
+        return (
+            f"[Attachment not stored: {attachment.content_type}, {_format_size(size)} doesn't "
+            f"fit in this span's {_format_size(_UC_INLINE_MEDIA_BUDGET_BYTES)} inline media "
+            "budget]"
+        )
+
+    def _update_trace_inline_media_counts(
+        self, previous: _InlineMediaBudget | None, current: _InlineMediaBudget
+    ):
+        from mlflow.tracing.trace_manager import InMemoryTraceManager
+
+        deltas = {
+            TraceMetadataKey.INLINE_MEDIA_COUNT: current.kept_count
+            - (previous.kept_count if previous else 0),
+            TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT: current.dropped_count
+            - (previous.dropped_count if previous else 0),
+        }
+        if not any(deltas.values()):
+            return
+        with InMemoryTraceManager.get_instance().get_trace(self.trace_id) as trace:
+            if trace is None:
+                return
+            metadata = trace.info.trace_metadata
+            for key, delta in deltas.items():
+                count = int(metadata.get(key, 0)) + delta
+                if count > 0:
+                    metadata[key] = str(count)
+                else:
+                    metadata.pop(key, None)
 
     def _extract_attachments_from_serialized(self, attr_key: str):
         """Re-extract attachments from the serialized attribute value.
@@ -908,7 +1030,15 @@ class LiveSpan(Span):
             return [self._extract_attachments(item, extract_base64) for item in value]
         return value
 
-    def _store_attachment(self, attachment: Attachment) -> str:
+    def _store_attachment(self, attachment: Attachment, inline_value: str | None = None) -> str:
+        """Store an attachment and return the value that replaces it in the span.
+
+        Args:
+            attachment: The media to store.
+            inline_value: How the media was written in the span, if it came from base64 found
+                there. Unity Catalog traces keep media inline, so this value is returned
+                unchanged when the media fits in the span's inline media budget.
+        """
         from mlflow.environment_variables import MLFLOW_TRACE_MAX_ATTACHMENT_SIZE
 
         if not self._is_recording():
@@ -925,6 +1055,8 @@ class LiveSpan(Span):
             _logger.warning(msg)
             self.record_exception(msg)
             return f"[Attachment too large: {size_bytes} bytes exceeds {max_size} bytes limit]"
+        if (budget := self._active_inline_media_budget) is not None:
+            return self._keep_inline_within_budget(attachment, inline_value, budget)
         if self._is_uc_trace():
             _logger.warning(
                 "Traces stored in Unity Catalog can't store attachments yet, so the "
@@ -941,13 +1073,6 @@ class LiveSpan(Span):
         trace_id = self.trace_id
         return isinstance(trace_id, str) and trace_id.startswith(TRACE_ID_V4_PREFIX)
 
-    def _should_extract_base64(self) -> bool:
-        from mlflow.environment_variables import MLFLOW_TRACE_EXTRACT_ATTACHMENTS
-
-        # Unity Catalog traces have nowhere to upload attachments yet, so extracting their
-        # media would drop it. Keep the base64 inline instead.
-        return MLFLOW_TRACE_EXTRACT_ATTACHMENTS.get() and not self._is_uc_trace()
-
     def _try_convert_data_uri(self, value: str) -> str | None:
         if not value.startswith("data:") or ";base64," not in value:
             return None
@@ -959,7 +1084,9 @@ class LiveSpan(Span):
             content_bytes = base64.b64decode(b64data, validate=True)
         except Exception:
             return None
-        return self._store_attachment(Attachment(content_type=mime, content_bytes=content_bytes))
+        return self._store_attachment(
+            Attachment(content_type=mime, content_bytes=content_bytes), inline_value=value
+        )
 
     def _try_convert_structured_content(self, value: dict[str, Any]) -> dict[str, Any] | str | None:
         # TODO: If this grows unwieldy, consider either (a) splitting into per-provider
@@ -980,7 +1107,8 @@ class LiveSpan(Span):
                     return None
                 content_type = "audio/mpeg" if fmt == "mp3" else f"audio/{fmt}"
                 ref = self._store_attachment(
-                    Attachment(content_type=content_type, content_bytes=content_bytes)
+                    Attachment(content_type=content_type, content_bytes=content_bytes),
+                    inline_value=data,
                 )
                 return {
                     **value,
@@ -998,7 +1126,8 @@ class LiveSpan(Span):
                     except Exception:
                         return None
                     ref = self._store_attachment(
-                        Attachment(content_type=media_type, content_bytes=content_bytes)
+                        Attachment(content_type=media_type, content_bytes=content_bytes),
+                        inline_value=data,
                     )
                     return {
                         **value,
@@ -1013,7 +1142,8 @@ class LiveSpan(Span):
             except Exception:
                 return None
             ref = self._store_attachment(
-                Attachment(content_type="image/png", content_bytes=content_bytes)
+                Attachment(content_type="image/png", content_bytes=content_bytes),
+                inline_value=b64,
             )
             return {**value, "b64_json": ref}
 
@@ -1027,7 +1157,8 @@ class LiveSpan(Span):
                 except Exception:
                     return None
                 ref = self._store_attachment(
-                    Attachment(content_type="audio/wav", content_bytes=content_bytes)
+                    Attachment(content_type="audio/wav", content_bytes=content_bytes),
+                    inline_value=data,
                 )
                 return {
                     **value,
@@ -1048,7 +1179,8 @@ class LiveSpan(Span):
                     except Exception:
                         return None
                     ref = self._store_attachment(
-                        Attachment(content_type=f"image/{fmt}", content_bytes=content_bytes)
+                        Attachment(content_type=f"image/{fmt}", content_bytes=content_bytes),
+                        inline_value=data,
                     )
                     return {
                         **value,
@@ -1078,7 +1210,8 @@ class LiveSpan(Span):
                     except Exception:
                         return None
                 ref = self._store_attachment(
-                    Attachment(content_type=mime_type, content_bytes=content_bytes)
+                    Attachment(content_type=mime_type, content_bytes=content_bytes),
+                    inline_value=data,
                 )
                 return {
                     **value,
@@ -1098,7 +1231,8 @@ class LiveSpan(Span):
                 except Exception:
                     return None
                 ref = self._store_attachment(
-                    Attachment(content_type=f"image/{fmt}", content_bytes=content_bytes)
+                    Attachment(content_type=f"image/{fmt}", content_bytes=content_bytes),
+                    inline_value=data,
                 )
                 return {**value, "result": ref}
 

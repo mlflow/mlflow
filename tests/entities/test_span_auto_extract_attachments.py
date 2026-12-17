@@ -1,10 +1,15 @@
 import base64
 from unittest import mock
 
+import pytest
 from pydantic import BaseModel
 
 from mlflow.entities.span import LiveSpan
 from mlflow.tracing.attachments import Attachment
+from mlflow.tracing.constant import TraceMetadataKey
+from mlflow.tracing.trace_manager import InMemoryTraceManager
+
+from tests.tracing.helper import create_test_trace_info
 
 
 def _make_live_span(trace_id="tr-test123"):
@@ -707,3 +712,159 @@ def test_uc_trace_explicit_attachment_over_size_limit_is_discarded(monkeypatch):
 
     assert "[Attachment too large:" in span.inputs["image"]
     assert len(span._attachments) == 0
+
+
+# --- Unity Catalog traces: per-span inline media budget ---
+
+
+def _data_uri(num_bytes, content_type="image/png"):
+    return f"data:{content_type};base64,{base64.b64encode(b'x' * num_bytes).decode()}"
+
+
+@pytest.fixture
+def small_inline_budget(monkeypatch):
+    monkeypatch.setattr("mlflow.entities.span._UC_INLINE_MEDIA_BUDGET_BYTES", 400)
+    monkeypatch.setattr("mlflow.entities.span._uc_inline_media_budget_warning_logged", False)
+
+
+@pytest.fixture
+def uc_trace():
+    trace_manager = InMemoryTraceManager.get_instance()
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    trace_manager.register_trace(span._span.context.trace_id, create_test_trace_info(UC_TRACE_ID))
+    yield span
+    InMemoryTraceManager.reset()
+
+
+def _trace_metadata():
+    with InMemoryTraceManager.get_instance().get_trace(UC_TRACE_ID) as trace:
+        return trace.info.trace_metadata
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_replaces_media_that_does_not_fit_and_keeps_going():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    first = _data_uri(200)
+    second = _data_uri(300)
+    third = _data_uri(100)
+    span.set_inputs({"images": [first, second, third]})
+
+    images = span.inputs["images"]
+    assert images[0] == first
+    assert images[1].startswith("[Attachment not stored: image/png, 0.3 KiB doesn't fit")
+    assert images[2] == third
+    assert len(span._attachments) == 0
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_inputs_and_outputs_share_one_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_outputs({"image": _data_uri(200)})
+
+    assert span.inputs["image"] == _data_uri(300)
+    assert span.outputs["image"].startswith("[Attachment not stored:")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_setting_inputs_again_releases_their_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_outputs({"image": _data_uri(100)})
+
+    assert span.inputs["image"] == _data_uri(300)
+    assert span.outputs["image"] == _data_uri(100)
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_keeps_provider_base64_in_its_original_form():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    audio_part = {
+        "type": "input_audio",
+        "input_audio": {"data": base64.b64encode(b"x" * 100).decode(), "format": "wav"},
+    }
+    span.set_inputs({"messages": [{"role": "user", "content": [audio_part]}]})
+
+    assert span.inputs["messages"][0]["content"][0] == audio_part
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_replaces_provider_base64_that_does_not_fit():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    image_block = {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": "image/jpeg",
+            "data": base64.b64encode(b"x" * 500).decode(),
+        },
+    }
+    span.set_inputs({"messages": [{"role": "user", "content": [image_block]}]})
+
+    data = span.inputs["messages"][0]["content"][0]["source"]["data"]
+    assert data.startswith("[Attachment not stored: image/jpeg")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_explicit_attachment_counts_toward_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=b"x" * 200)})
+
+    assert span.outputs["image"].startswith("[Attachment not stored: image/png")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_extraction_disabled_leaves_payload_untouched(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_EXTRACT_ATTACHMENTS", "false")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"images": [_data_uri(300), _data_uri(300)]})
+
+    assert span.inputs["images"] == [_data_uri(300), _data_uri(300)]
+
+
+def test_uc_trace_max_attachment_size_applies_to_provider_base64(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", "1")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    assert span.inputs["image"].startswith("[Attachment too large:")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_budget_warning_is_logged_once():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_inputs({"images": [_data_uri(500), _data_uri(500)]})
+        span.set_outputs({"image": _data_uri(500)})
+
+    mock_warning.assert_called_once()
+    message = mock_warning.call_args[0][0]
+    assert "Unity Catalog" in message
+    assert "placeholder" in message
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_records_inline_and_dropped_counts_in_trace_metadata(uc_trace):
+    uc_trace.set_inputs({"images": [_data_uri(200), _data_uri(300), _data_uri(100)]})
+    uc_trace.set_outputs({"text": "no media"})
+
+    metadata = _trace_metadata()
+    assert metadata[TraceMetadataKey.INLINE_MEDIA_COUNT] == "2"
+    assert metadata[TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT] == "1"
+
+    uc_trace.set_inputs({"text": "media removed"})
+
+    metadata = _trace_metadata()
+    assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
+    assert TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT not in metadata
+
+
+def test_uc_trace_without_media_records_no_counts(uc_trace):
+    uc_trace.set_inputs({"question": "What is MLflow?"})
+    uc_trace.set_outputs({"answer": "An open-source platform."})
+
+    metadata = _trace_metadata()
+    assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
+    assert TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT not in metadata
