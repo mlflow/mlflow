@@ -230,17 +230,20 @@ def test_candidate_requires_mlflow_review_approval_of_head(
         cli.COPILOT: review(cli.COPILOT, copilot, "Approved"),
         cli.MLFLOW_REVIEW: review(cli.MLFLOW_REVIEW, mlflow_review, "Approved"),
     }
-    gh = Mock(return_value=b"{}")
+    gh = Mock(side_effect=lambda cmd, *args: b'{"users": []}' if cmd == "api" else b"{}")
     get_approvals = Mock(return_value=approvals)
     monkeypatch.setattr(cli, "gh", gh)
     monkeypatch.setattr(cli, "approved_reviews", get_approvals)
 
     assert (cli.candidate(TRIAGE_PR) is not None) == eligible
     issue = call("issue", "view", "456", "--repo", cli.REPO, "--json", "number,title,body")
-    assert gh.call_args_list == ([issue] if eligible else [])
+    expected = [issue] if eligible else []
+    if eligible and copilot != "head":
+        expected.insert(0, call("api", f"repos/{cli.REPO}/pulls/123/requested_reviewers"))
+    assert gh.call_args_list == expected
     assert cli.candidate(TRIAGE_PR, requested=True) is not None
     assert get_approvals.call_args_list == [call(123), call(123)]
-    assert gh.call_args_list == [issue] * (2 if eligible else 1)
+    assert gh.call_args_list == expected + [issue]
     if not eligible:
         summary = (tmp_path / "summary").read_text()
         assert "awaits approval of this commit from mlflow-review[bot]" in summary
@@ -529,7 +532,13 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     issue = call("issue", "view", "456", "--repo", cli.REPO, "--json", "number,title,body")
     queue = {"data": {"node": {"isInMergeQueue": False, "timelineItems": {"nodes": []}}}}
     replies = {"issue": b"{}", "api": json.dumps(queue).encode(), "pr": b""}
-    gh = Mock(side_effect=lambda cmd, *args, **kwargs: replies[cmd])
+    gh = Mock(
+        side_effect=lambda cmd, *args, **kwargs: (
+            b'{"users": []}'
+            if cmd == "api" and args[0].endswith("/requested_reviewers")
+            else replies[cmd]
+        )
+    )
     monkeypatch.setattr(cli, "gh", gh)
     approved = {
         cli.COPILOT: review(cli.COPILOT, "old", "Approved"),
@@ -559,7 +568,11 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         approvals.assert_not_called()
     else:
         approvals.assert_called_once_with(123)
-    expected = [] if status == "ineligible" else [issue]
+    expected = (
+        []
+        if status == "ineligible"
+        else [call("api", f"repos/{cli.REPO}/pulls/123/requested_reviewers"), issue]
+    )
     if status == "Enabled auto-merge":
         expected.append(
             call("api", "graphql", "-f", "id=PR_123", "-f", f"query={cli.QUEUE_STATUS_QUERY}")
