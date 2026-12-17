@@ -121,6 +121,109 @@ describe('ReviewQueueList', () => {
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ item_id: 'tr-1' }));
   });
 
+  it.each([
+    { activation: 'Enter', key: '{Enter}', status: 'COMPLETE' as const, selectable: false },
+    { activation: 'Space', key: ' ', status: 'DECLINED' as const, selectable: false },
+    { activation: 'Enter', key: '{Enter}', status: 'COMPLETE' as const, selectable: true },
+    { activation: 'Space', key: ' ', status: 'DECLINED' as const, selectable: true },
+  ])(
+    'opens a non-first $status item with $activation when selectable=$selectable',
+    async ({ key, status, selectable }) => {
+      const user = userEvent.setup();
+      const onOpen = jest.fn();
+      const target = item('tr-2', status);
+      renderWithProviders(
+        <ReviewQueueList
+          items={[item('tr-1', 'PENDING'), target]}
+          onOpen={onOpen}
+          nowMs={NOW}
+          onRemoveItems={
+            selectable ? jest.fn<(ids: string[]) => Promise<void>>().mockResolvedValue(undefined) : undefined
+          }
+        />,
+      );
+
+      const openButton = screen.getByRole('button', { name: 'Open trace tr-2 for review' });
+      for (let tab = 0; tab < 20 && document.activeElement !== openButton; tab++) {
+        await user.tab();
+      }
+      expect(openButton).toHaveFocus();
+      await user.keyboard(key);
+
+      expect(onOpen).toHaveBeenCalledTimes(1);
+      expect(onOpen).toHaveBeenCalledWith(target);
+      const checkboxes = screen.queryAllByRole('checkbox');
+      expect(checkboxes).toHaveLength(selectable ? 3 : 0);
+      checkboxes.forEach((checkbox) => expect(checkbox).not.toBeChecked());
+    },
+  );
+
+  it('keeps keyboard selection separate from the row open action', async () => {
+    const user = userEvent.setup();
+    const onOpen = jest.fn();
+    const target = item('tr-1', 'COMPLETE');
+    renderWithProviders(
+      <ReviewQueueList
+        items={[target, item('tr-2', 'DECLINED')]}
+        onOpen={onOpen}
+        nowMs={NOW}
+        onRemoveItems={jest.fn<(ids: string[]) => Promise<void>>().mockResolvedValue(undefined)}
+      />,
+    );
+
+    const rowCheckbox = screen.getAllByRole('checkbox')[1];
+    for (let tab = 0; tab < 20 && document.activeElement !== rowCheckbox; tab++) {
+      await user.tab();
+    }
+    expect(rowCheckbox).toHaveFocus();
+    await user.keyboard(' ');
+    expect(rowCheckbox).toBeChecked();
+    expect(onOpen).not.toHaveBeenCalled();
+
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Open trace tr-1 for review' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledWith(target);
+    expect(rowCheckbox).toBeChecked();
+  });
+
+  it('opens the chosen item once on a button click without selecting it', async () => {
+    const user = userEvent.setup();
+    const onOpen = jest.fn();
+    const target = item('tr-2', 'DECLINED');
+    renderWithProviders(
+      <ReviewQueueList
+        items={[item('tr-1', 'PENDING'), target]}
+        onOpen={onOpen}
+        nowMs={NOW}
+        onRemoveItems={jest.fn<(ids: string[]) => Promise<void>>().mockResolvedValue(undefined)}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Open trace tr-2 for review' }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onOpen).toHaveBeenCalledWith(target);
+    screen.getAllByRole('checkbox').forEach((checkbox) => expect(checkbox).not.toBeChecked());
+  });
+
+  it.each([undefined, 'Same request'])('identifies each open action when request previews are %s', (preview) => {
+    mockTraces.mockReturnValueOnce({
+      data: [
+        { info: { trace_id: 'tr-1', request_preview: preview } },
+        { info: { trace_id: 'tr-2', request_preview: preview } },
+      ],
+    });
+    renderWithProviders(
+      <ReviewQueueList items={[item('tr-1', 'COMPLETE'), item('tr-2', 'DECLINED')]} onOpen={jest.fn()} nowMs={NOW} />,
+    );
+
+    for (const traceId of ['tr-1', 'tr-2']) {
+      const openButton = screen.getByRole('button', { name: `Open trace ${traceId} for review` });
+      expect(openButton.closest('[role="cell"]')).toHaveTextContent(preview ?? '—');
+    }
+  });
+
   it('renders the declined status label', () => {
     renderWithProviders(<ReviewQueueList items={[item('tr-3', 'DECLINED', 'carol')]} onOpen={jest.fn()} nowMs={NOW} />);
     expect(screen.getByText('Declined')).toBeInTheDocument();
