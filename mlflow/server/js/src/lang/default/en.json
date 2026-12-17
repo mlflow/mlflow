@@ -19651,6 +19651,10 @@
     "defaultMessage": "Input",
     "description": "Label indicating that the logged model was the input of the experiment run. Displayed in logged model list table on the run page."
   },
+  "wvOjGS": {
+    "defaultMessage": "Loading turn messages",
+    "description": "Accessible label for the placeholder shown while a session turn's messages load"
+  },
   "wvirRa": {
     "defaultMessage": "Cancel",
     "description": "Demo data deletion cancel button"
