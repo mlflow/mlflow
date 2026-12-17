@@ -86,7 +86,7 @@ class ChatAgentState(TypedDict):
 
     **LangGraph ChatAgent Example**
 
-    This example has been tested to work with LangGraph 0.2.70.
+    This example targets LangGraph 1.0.6 and later.
 
     Step 1: Create the LangGraph Agent
 
