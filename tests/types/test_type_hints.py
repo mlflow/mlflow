@@ -368,6 +368,126 @@ def test_pydantic_model_validation(type_hint, example):
 
 
 @pytest.mark.parametrize(
+    ("field_kwargs", "example"),
+    [
+        ({"alias": "external_value"}, {"external_value": 1}),
+        (
+            {"validation_alias": "input_value", "serialization_alias": "output_value"},
+            {"input_value": 1},
+        ),
+        (
+            {"validation_alias": pydantic.AliasChoices("first_value", "second_value")},
+            {"second_value": 1},
+        ),
+        (
+            {"validation_alias": pydantic.AliasPath("payload", "value")},
+            {"payload": {"value": 1}},
+        ),
+    ],
+)
+def test_pydantic_model_validation_with_aliases(field_kwargs, example):
+    class Model(pydantic.BaseModel):
+        value: int = pydantic.Field(**field_kwargs)
+
+    instance = Model(**example)
+    assert _validate_data_against_type_hint(instance, Model) is instance
+    assert _validate_data_against_type_hint(example, Model) == instance
+    with pytest.raises(MlflowException, match="Data doesn't match type hint"):
+        _validate_data_against_type_hint({"value": 1}, Model)
+
+
+def test_pydantic_model_validation_with_nested_aliases():
+    class Inner(pydantic.BaseModel):
+        value: int = pydantic.Field(alias="external_value")
+
+    class Outer(pydantic.BaseModel):
+        inner: Inner
+
+    inner = Inner(external_value=1)
+    outer = Outer(inner=inner)
+    assert _validate_data_against_type_hint(outer, Outer) is outer
+    assert _validate_data_against_type_hint([inner], list[Inner])[0] is inner
+    assert _validate_data_against_type_hint({"item": inner}, dict[str, Inner])["item"] is inner
+
+
+@pytest.mark.parametrize(
+    ("revalidate_instances", "subclass_instance", "should_revalidate"),
+    [
+        ("never", False, False),
+        ("never", True, False),
+        ("always", False, True),
+        ("always", True, True),
+        ("subclass-instances", False, False),
+        ("subclass-instances", True, True),
+    ],
+)
+def test_pydantic_model_instance_revalidation(
+    revalidate_instances, subclass_instance, should_revalidate
+):
+    class Model(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(
+            revalidate_instances=revalidate_instances, populate_by_name=True
+        )
+        value: int = pydantic.Field(alias="external_value")
+
+    class Subclass(Model):
+        pass
+
+    model_class = Subclass if subclass_instance else Model
+    instance = model_class.model_construct(value="invalid")
+    if should_revalidate:
+        with pytest.raises(MlflowException, match="Data doesn't match type hint"):
+            _validate_data_against_type_hint(instance, Model)
+    else:
+        assert _validate_data_against_type_hint(instance, Model) is instance
+
+
+def test_pydantic_model_instance_validation_runs_model_validators():
+    class Model(pydantic.BaseModel):
+        value: int
+
+        @pydantic.model_validator(mode="after")
+        def check_positive(self):
+            if self.value < 0:
+                raise ValueError("value must be positive")
+            return self
+
+    with pytest.raises(MlflowException, match="value must be positive"):
+        _validate_data_against_type_hint(Model.model_construct(value=-1), Model)
+
+
+def test_pydantic_model_instance_validation_does_not_serialize():
+    class Model(pydantic.BaseModel):
+        value: int
+
+        @pydantic.field_serializer("value")
+        def serialize_value(self, value):
+            return str(value)
+
+    instance = Model(value=1)
+    assert _validate_data_against_type_hint(instance, Model) is instance
+
+
+def test_pydantic_model_validation_preserves_cross_model_input():
+    class Source(pydantic.BaseModel):
+        value: int
+
+    class Target(pydantic.BaseModel):
+        value: int
+
+    instance = Source(value=1)
+    assert _validate_data_against_type_hint(instance, Target) is instance
+
+
+def test_pydantic_model_validation_with_alias_is_strict():
+    class Model(pydantic.BaseModel):
+        value: int = pydantic.Field(alias="external_value")
+
+    with pytest.raises(MlflowException, match="Data doesn't match type hint"):
+        _validate_data_against_type_hint({"external_value": "1"}, Model)
+
+
+@pytest.mark.parametrize(
     ("type_hint", "example"),
     [
         (int, 1),
