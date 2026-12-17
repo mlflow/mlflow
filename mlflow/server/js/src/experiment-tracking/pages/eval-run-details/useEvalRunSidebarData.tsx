@@ -13,7 +13,7 @@ import {
 import { filterTracesByAssessmentSourceRunId } from '@databricks/web-shared/genai-traces-table/utils/TraceUtils';
 import { useGetRunQuery } from '../../components/run-page/hooks/useGetRunQuery';
 import { listArtifactsApi } from '../../actions';
-import type { ArtifactFileInfo } from '../../types';
+import type { ArtifactFileInfo, ArtifactListFilesResponse } from '../../types';
 import { aggregateEvalRunSidebarTraceStats } from './evalRunConfigurationData';
 import { buildEvalRunTraceFilter } from './useEvalRunTracesV4Controller';
 import { getConsistentScorerDigest, getConsistentScorerReference } from './scorerLineage';
@@ -52,9 +52,8 @@ export const useEvalRunSidebarData = ({ experimentId, runUuid }: UseEvalRunSideb
   const { data: artifacts } = useQuery({
     queryKey: ['eval-run-sidebar-root-artifacts', runUuid],
     queryFn: async (): Promise<ArtifactFileInfo[]> => {
-      const response: unknown = await listArtifactsApi(runUuid).payload;
-      const files = response && typeof response === 'object' && 'files' in response ? response.files : undefined;
-      return Array.isArray(files) ? files : [];
+      const response = (await listArtifactsApi(runUuid).payload) as ArtifactListFilesResponse;
+      return response.files ?? [];
     },
     refetchOnWindowFocus: false,
   });

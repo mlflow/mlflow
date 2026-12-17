@@ -287,11 +287,15 @@ describe('ArtifactPage', () => {
       );
       return artifactPageWrapper.find(ArtifactPageImpl).instance();
     };
-    it('selects path from route when present', () => {
+    it.each([
+      ['passedInPath', 'passedInPath'],
+      ['folder/my%20report%25.txt', 'folder/my report%.txt'],
+      ['folder/malformed%path.txt', 'folder/malformed%path.txt'],
+    ])('selects artifact path %s from the route as %s', (initialPath, expectedPath) => {
       const instance = getInstance({
-        initialPath: 'passedInPath',
+        initialPath,
       });
-      expect(instance.props['initialSelectedArtifactPath']).toBe('passedInPath');
+      expect(instance.props['initialSelectedArtifactPath']).toBe(expectedPath);
     });
     it('autoselects from runtag if no path is present', () => {
       const instance = getInstance({
