@@ -14384,6 +14384,7 @@ def test_invoke_scorer_dry_run_submits_the_stored_scorer_at_sample_rate_one(mock
     assert response.status_code == 200, response.get_json()
     assert response.get_json() == {"jobs": [{"job_id": "job-1", "trace_ids": ["tr-1", "tr-2"]}]}
     assert submit_job.call_args.kwargs["function"] is run_online_trace_scorer_dry_run_job
+    assert submit_job.call_args.kwargs["timeout"] == 300
     params = submit_job.call_args.kwargs["params"]
     assert params["experiment_id"] == "exp-123"
     assert params["trace_ids"] == ["tr-1", "tr-2"]

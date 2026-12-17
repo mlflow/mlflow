@@ -11,6 +11,9 @@ MAX_TRACES_PER_JOB = 500
 # Maximum traces a dry run of a scorer scores
 MAX_DRY_RUN_TRACES = 20
 
+# How long a dry run may take before the job runner stops it. Most finish in under a minute.
+DRY_RUN_TIMEOUT_SECONDS = 5 * 60
+
 # Maximum sessions to include in a single scoring job
 MAX_SESSIONS_PER_JOB = 100
 
