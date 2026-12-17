@@ -771,10 +771,10 @@ def test_uc_trace_setting_inputs_again_releases_their_budget():
     span = _make_live_span(trace_id=UC_TRACE_ID)
     span.set_inputs({"image": _data_uri(300)})
     span.set_inputs({"image": _data_uri(300)})
-    span.set_outputs({"image": _data_uri(100)})
+    span.set_outputs({"image": _data_uri(50)})
 
     assert span.inputs["image"] == _data_uri(300)
-    assert span.outputs["image"] == _data_uri(100)
+    assert span.outputs["image"] == _data_uri(50)
 
 
 @pytest.mark.usefixtures("small_inline_budget")
@@ -804,6 +804,49 @@ def test_uc_trace_replaces_provider_base64_that_does_not_fit():
 
     data = span.inputs["messages"][0]["content"][0]["source"]["data"]
     assert data.startswith("[Attachment not stored: image/jpeg")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_charges_gemini_bytes_repr_by_its_inline_size():
+    # 150 raw bytes would fit, but their repr is 4 characters per byte.
+    part = {"inline_data": {"mime_type": "audio/wav", "data": repr(b"\x00" * 150)}}
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"contents": [{"parts": [part]}]})
+
+    data = span.inputs["contents"][0]["parts"][0]["inline_data"]["data"]
+    assert data.startswith("[Attachment not stored: audio/wav")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_keeps_gemini_bytes_repr_that_fits():
+    part = {"inline_data": {"mime_type": "audio/wav", "data": repr(b"\x00" * 50)}}
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"contents": [{"parts": [part]}]})
+
+    assert span.inputs["contents"][0]["parts"][0] == part
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_explicit_attachment_warning_mentions_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=b"x" * 500)})
+
+    assert span.outputs["image"].startswith("[Attachment not stored: image/png")
+    first_message = mock_warning.call_args_list[0][0][0]
+    assert "if it fits in the span's 0.4 KiB inline media budget" in first_message
+    assert "is kept inline" not in first_message
+
+
+def test_uc_trace_explicit_attachment_warning_without_extraction(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_EXTRACT_ATTACHMENTS", "false")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=PNG_BYTES)})
+
+    assert span.outputs["image"] == PNG_DATA_URI
+    mock_warning.assert_called_once()
+    assert "is kept inline in the span as base64" in mock_warning.call_args[0][0]
 
 
 @pytest.mark.usefixtures("small_inline_budget")

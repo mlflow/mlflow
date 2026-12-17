@@ -57,8 +57,9 @@ from mlflow.tracing.utils.processor import apply_span_processors
 _logger = logging.getLogger(__name__)
 
 # Inline base64 counts toward the trace ingest request limit (30 MiB), and spans are exported
-# in batches of up to 5. Capping each span's inline media at 4 MiB of raw bytes (about 5.3 MiB
-# as base64) keeps a full batch under that limit, so one large item can't drop the whole batch.
+# in batches of up to 5 by default. Capping each span's inline media at 4 MiB of raw bytes
+# (about 5.3 MiB as base64) keeps a full default batch under that limit, so one large item
+# can't drop the whole batch.
 _UC_INLINE_MEDIA_BUDGET_BYTES = 4 * 1024 * 1024
 _uc_inline_media_budget_warning_logged = False
 
@@ -937,19 +938,20 @@ class LiveSpan(Span):
         self._update_trace_inline_media_counts(previous, budget)
 
     def _keep_inline_within_budget(
-        self, attachment: Attachment, inline_value: str | None, budget: _InlineMediaBudget
+        self, attachment: Attachment, inline_value: str, budget: _InlineMediaBudget
     ) -> str:
         global _uc_inline_media_budget_warning_logged
 
         size = len(attachment.content_bytes)
-        if size <= budget.remaining_bytes:
-            budget.remaining_bytes -= size
-            budget.used_bytes += size
+        # The budget is in raw bytes, but what stays in the span is the inline text. Base64 text
+        # is about 4/3 of the raw size, so charging 3/4 of the text length matches the raw size;
+        # other encodings, such as the Gemini SDK's bytes repr, can be up to 4x the raw size.
+        charged = max(size, len(inline_value) * 3 // 4)
+        if charged <= budget.remaining_bytes:
+            budget.remaining_bytes -= charged
+            budget.used_bytes += charged
             budget.kept_count += 1
-            if inline_value is not None:
-                return inline_value
-            encoded = _encode_bytes_to_base64(attachment.content_bytes)
-            return f"data:{attachment.content_type};base64,{encoded}"
+            return inline_value
 
         budget.dropped_count += 1
         if not _uc_inline_media_budget_warning_logged:
@@ -1039,7 +1041,10 @@ class LiveSpan(Span):
                 there. Unity Catalog traces keep media inline, so this value is returned
                 unchanged when the media fits in the span's inline media budget.
         """
-        from mlflow.environment_variables import MLFLOW_TRACE_MAX_ATTACHMENT_SIZE
+        from mlflow.environment_variables import (
+            MLFLOW_TRACE_EXTRACT_ATTACHMENTS,
+            MLFLOW_TRACE_MAX_ATTACHMENT_SIZE,
+        )
 
         if not self._is_recording():
             _logger.debug("Skipping attachment storage because the span is no longer recording.")
@@ -1055,12 +1060,20 @@ class LiveSpan(Span):
             _logger.warning(msg)
             self.record_exception(msg)
             return f"[Attachment too large: {size_bytes} bytes exceeds {max_size} bytes limit]"
-        if (budget := self._active_inline_media_budget) is not None:
+        budget = self._active_inline_media_budget
+        if budget is not None and inline_value is not None:
             return self._keep_inline_within_budget(attachment, inline_value, budget)
         if self._is_uc_trace():
+            # With extraction on, the budget pass that follows may still replace this attachment.
+            outcome = (
+                "is stored inline in the span as base64 if it fits in the span's "
+                f"{_format_size(_UC_INLINE_MEDIA_BUDGET_BYTES)} inline media budget"
+                if MLFLOW_TRACE_EXTRACT_ATTACHMENTS.get()
+                else "is kept inline in the span as base64"
+            )
             _logger.warning(
                 "Traces stored in Unity Catalog can't store attachments yet, so the "
-                f"{attachment.content_type} attachment is kept inline in the span as base64."
+                f"{attachment.content_type} attachment {outcome}."
             )
             encoded = _encode_bytes_to_base64(attachment.content_bytes)
             return f"data:{attachment.content_type};base64,{encoded}"
