@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## 3.18.2 (TBD)
+## 3.18.2 (2026-12-16)
 
 MLflow 3.18.2 is a patch release that fixes gateway judges and Spark UDF environment archives.
 
