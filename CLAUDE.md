@@ -183,6 +183,10 @@ Use [gh-stack](https://github.com/github/gh-stack) to manage stacked pull reques
   )"
   ```
 
+### Addressing Review Comments
+
+Resolve review threads with a concise reply when no further discussion or action is needed.
+
 ### Checking CI Status
 
 Use GitHub CLI to check for failing CI:
