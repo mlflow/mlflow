@@ -532,6 +532,11 @@ def save_model(
 
     # Save pytorch model
     if serialization_format == SERIALIZATION_FORMAT_PT2:
+        if Version(torch.__version__) < Version("2.4"):
+            raise MlflowException(
+                "If `serialization_format` is set to 'pt2', `torch` package version must be >= 2.4."
+            )
+
         if isinstance(pytorch_model, torch.jit.ScriptModule):
             raise MlflowException(
                 "The 'pt2' serialization format is not supported for torch.jit.ScriptModule "
@@ -569,14 +574,30 @@ def save_model(
             torch.from_numpy(v) if isinstance(v, np.ndarray) else v for v in input_example
         ]
 
-        # Dim.AUTO allows torch.export to specialize size-0 and size-1 dimensions.
+        # torch.export specializes size-0 and size-1 dimensions to constants. Dim.AUTO
+        # allows this specialization. On torch 2.4, which lacks Dim.AUTO, only mark
+        # dimensions larger than 1 as dynamic to avoid a constraint violation.
         # A dynamic batch dimension requires an input example with batch size > 1.
         dynamic_shapes = []
-        # Reject a signature with a different number of inputs than the example.
-        for tensor_spec, _ in zip(tensor_spec_list, input_example_tensors, strict=True):
-            dynamic_shape = {
-                i: ExportDim.AUTO for i, size in enumerate(tensor_spec.shape) if size == -1
-            }
+        # `strict=True` so a signature/`input_example` arity mismatch fails loudly instead of
+        # silently truncating and misaligning `dynamic_shapes` with the exported inputs.
+        for tensor_spec, example_tensor in zip(
+            tensor_spec_list, input_example_tensors, strict=True
+        ):
+            dynamic_shape = {}
+            for dim_idx, dim_size in enumerate(tensor_spec.shape):
+                if dim_size != -1:
+                    continue
+                if hasattr(ExportDim, "AUTO"):
+                    dynamic_shape[dim_idx] = ExportDim.AUTO
+                elif example_tensor.shape[dim_idx] > 1:
+                    # Name is keyed on the dimension index and SHARED across inputs on purpose:
+                    # batched multi-inputs share the same batch dimension, so `torch.export`
+                    # requires the same-index dynamic dims to use one `Dim`. Per-input-unique
+                    # names make it treat them as independent and then raise "Constraints
+                    # violated" when it discovers they must be equal. `Dim.AUTO` infers this
+                    # coupling automatically.
+                    dynamic_shape[dim_idx] = ExportDim(f"dim_{dim_idx}")
             dynamic_shapes.append(dynamic_shape or None)
 
         exported_prog = torch.export.export(
@@ -939,6 +960,11 @@ def _load_model(path, device=None, **kwargs):
         model_path = path
 
     if is_exported_model:
+        if Version(torch.__version__) < Version("2.4"):
+            raise MlflowException(
+                "The model is exported by `torch.export` API. To load the model, "
+                "`torch` package version must be >= 2.4"
+            )
         if not _is_pickle_loading_allowed():
             _validate_pt2_archive_is_pickle_free(model_path)
         pytorch_model = torch.export.load(model_path, **kwargs).module()
