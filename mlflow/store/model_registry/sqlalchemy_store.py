@@ -18,7 +18,11 @@ from mlflow.entities.model_registry.model_version_stages import (
 from mlflow.entities.model_registry.prompt_version import IS_PROMPT_TAG_KEY
 from mlflow.entities.webhook import Webhook, WebhookEvent, WebhookStatus
 from mlflow.exceptions import MlflowException
-from mlflow.prompt.registry_utils import handle_resource_already_exist_error, has_prompt_tag
+from mlflow.prompt.registry_utils import (
+    handle_resource_already_exist_error,
+    has_prompt_tag,
+    validate_prompt_version_tag_key_is_mutable,
+)
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
     INVALID_STATE,
@@ -1445,6 +1449,18 @@ class SqlAlchemyStore(AbstractStore):
             )
         return tags[0]
 
+    def _validate_matched_model_version_tag_key(self, session, name, version, key):
+        """
+        Return the stored tag that the database matches to ``key``, refusing to change it when
+        it is a reserved prompt version tag stored under a different key. Collations such as
+        MySQL's default ``utf8mb4_0900_ai_ci`` compare keys case- and accent-insensitively, so
+        a differently spelled key can address (and rewrite or delete) a reserved tag's row.
+        """
+        existing_tag = self._get_model_version_tag(session, name, version, key)
+        if existing_tag is not None and existing_tag.key != key:
+            validate_prompt_version_tag_key_is_mutable(existing_tag.key)
+        return existing_tag
+
     def set_model_version_tag(self, name, version, tag):
         """
         Set a tag for the model version.
@@ -1463,6 +1479,7 @@ class SqlAlchemyStore(AbstractStore):
         with self.ManagedSessionMaker(read_only=False) as session:
             # check if model version exists
             sql_model_version = self._get_sql_model_version(session, name, version)
+            self._validate_matched_model_version_tag_key(session, name, version, tag.key)
             session.merge(
                 SqlModelVersionTag(
                     workspace=sql_model_version.workspace,
@@ -1491,7 +1508,7 @@ class SqlAlchemyStore(AbstractStore):
         with self.ManagedSessionMaker(read_only=False) as session:
             # check if model version exists
             self._get_sql_model_version(session, name, version)
-            existing_tag = self._get_model_version_tag(session, name, version, key)
+            existing_tag = self._validate_matched_model_version_tag_key(session, name, version, key)
             if existing_tag is not None:
                 session.delete(existing_tag)
 
