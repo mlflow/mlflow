@@ -1990,7 +1990,7 @@ def test_search_traces_assessment_value_filters_only_evaluate_active_workspace(
 
     with WorkspaceContext("team-assessment-regexp-a"):
         traces, _ = workspace_tracking_store.search_traces(
-            locations=[exp_a], filter_string="expectation.label RLIKE '^team'"
+            filter_string="expectation.label RLIKE '^team'"
         )
 
     assert [trace.trace_id for trace in traces] == ["trace-a"]

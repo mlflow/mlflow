@@ -4635,10 +4635,18 @@ def _scope_assessment_value_filter(scoped_trace_query: Query, value_filter):
     outside the active workspace and requested experiments. Unlike `AND` or a join, `CASE`
     evaluates its conditions in order, so the value filter is never evaluated on those rows.
     """
-    scoped_trace_ids = scoped_trace_query.with_entities(SqlTraceInfo.request_id)
+    # Correlate only `SqlAssessments`, so that the session-scoped query, which also selects
+    # from `SqlTraceInfo`, keeps its own trace table in this subquery.
+    scoped_trace_exists = (
+        scoped_trace_query
+        .with_entities(SqlTraceInfo.request_id)
+        .filter(SqlTraceInfo.request_id == SqlAssessments.trace_id)
+        .correlate(SqlAssessments)
+        .exists()
+    )
     return (
         sqlalchemy.case(
-            (SqlAssessments.trace_id.not_in(scoped_trace_ids), 0),
+            (~scoped_trace_exists, 0),
             (value_filter, 1),
             else_=0,
         )
