@@ -25,6 +25,7 @@ from mlflow.genai.discovery.checkpoint import (
 from mlflow.genai.discovery.schedule import (
     POLL_INTERVAL_MS,
     DetectionSchedule,
+    DetectionScheduleState,
     ScheduleModel,
     adopt_timing,
     claim_first_occurrence,
@@ -33,7 +34,6 @@ from mlflow.genai.discovery.schedule import (
     parse_detection_schedule_state,
     read_detection_schedule,
     reanchor_timing,
-    write_detection_schedule_state,
 )
 from mlflow.genai.discovery.settings import read_detection_settings
 from mlflow.genai.discovery.utils import in_flight_detection_run
@@ -163,27 +163,35 @@ def _submit_occurrence(
 
 
 def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) -> None:
+    from mlflow.server.jobs.utils import _periodic_scheduler_owner
+
     schedule = read_detection_schedule(experiment)
     if schedule is None:
         return
-    expected_value = experiment.tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE, "")
+    scheduler_owner = _periodic_scheduler_owner.get()
+    expected_value = experiment.tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE)
+
+    def set_state(state: DetectionScheduleState) -> bool:
+        return store._compare_and_set_experiment_tag(
+            experiment.experiment_id,
+            ExperimentTag(MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE, state.to_json()),
+            expected_value=expected_value,
+            scheduler_owner=scheduler_owner,
+        )
+
     state = parse_detection_schedule_state(expected_value)
     if state is None:
         # First time this server has seen the schedule. Anchor it and wait: its first run belongs
         # at the next fire time, not the moment it was noticed.
-        write_detection_schedule_state(
-            store,
-            experiment.experiment_id,
-            claim_first_occurrence(now_ms, schedule),
-        )
+        set_state(claim_first_occurrence(now_ms, schedule))
         return
     if state.timing != schedule.timing:
-        if state.timing is None:
+        retimed = state.timing is not None
+        if not retimed:
             # Dispatched before this server recorded timings. Written down without moving the
             # anchor, so an upgrade does not delay anybody's next occurrence, and then treated
             # as any other pass -- nothing about the schedule has actually changed.
             state = adopt_timing(state, schedule)
-            write_detection_schedule_state(store, experiment.experiment_id, state)
         else:
             # The owner moved the schedule, and this pass is finding out afterwards. Anchored
             # at the previous pass rather than at this instant: that pass saw the old timing, so
@@ -191,7 +199,9 @@ def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) 
             # occurrence the edit placed in between -- 16:00 chosen at 15:55, noticed now.
             # A save gets this exactly right on its own; see the schedule-state endpoint.
             state = reanchor_timing(state, schedule, now_ms - POLL_INTERVAL_MS)
-            write_detection_schedule_state(store, experiment.experiment_id, state)
+        if not set_state(state):
+            return
+        if retimed:
             _logger.info(
                 "Issue detection schedule for experiment %s was retimed; its next occurrence is %s",
                 experiment.experiment_id,
@@ -231,14 +241,7 @@ def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) 
         fire_time_ms,
     )
     # A schedule save can re-anchor the state while the job is being submitted.
-    store._compare_and_set_experiment_tag(
-        experiment.experiment_id,
-        ExperimentTag(
-            MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
-            claim_occurrence(state, fire_time_ms, schedule, now_ms).to_json(),
-        ),
-        expected_value=expected_value,
-    )
+    set_state(claim_occurrence(state, fire_time_ms, schedule, now_ms))
 
 
 def run_issue_detection_scheduler(now_ms: int | None = None) -> None:

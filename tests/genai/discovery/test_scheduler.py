@@ -32,6 +32,7 @@ from mlflow.genai.discovery.schedule import (
 )
 from mlflow.genai.discovery.scheduler import (
     MAX_EXPERIMENTS_PER_PASS,
+    _dispatch_if_due,
     _provider_credentials,
     run_issue_detection_scheduler,
 )
@@ -43,6 +44,7 @@ from mlflow.server import (
 )
 from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY
 from mlflow.server.handlers import _sync_issue_detection_schedule_state_handler
+from mlflow.server.jobs import submit_job
 from mlflow.server.jobs.lock_manager import JobLockManager
 from mlflow.server.jobs.utils import _prevent_concurrent_periodic_task
 from mlflow.store.jobs.abstract_store import SchedulerLeaseOwner
@@ -118,6 +120,18 @@ def _state(store, experiment_id: str) -> DetectionScheduleState | None:
 def test_an_experiment_with_no_schedule_is_never_dispatched(store, dispatch):
     _experiment_with(store, "unscheduled")
     assert dispatch(ONE_PM_MS).call_count == 0
+
+
+@pytest.mark.parametrize("state_value", [None, "", "invalid"], ids=["null", "empty", "invalid"])
+def test_the_first_pass_repairs_unreadable_state_without_running_it(store, dispatch, state_value):
+    schedule = DetectionSchedule(cadence=DetectionCadence.HOURLY)
+    experiment_id = _experiment_with(store, "unreadable-state", **_schedule_tags(schedule))
+    store.set_experiment_tag(
+        experiment_id, ExperimentTag(MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE, state_value)
+    )
+
+    dispatch(ONE_PM_MS).assert_not_called()
+    assert _state(store, experiment_id).last_fire_time_ms == ONE_PM_MS
 
 
 def test_the_first_pass_anchors_a_new_schedule_without_running_it(store, dispatch):
@@ -232,6 +246,95 @@ def test_dispatch_preserves_schedule_state_retimed_during_submission(store, disp
     state_after_submit = _state(store, experiment_id)
     dispatch(due_ms + POLL_INTERVAL_MS).assert_not_called()
     assert state_after_submit.next_fire_time_ms == expected_next_fire_ms
+
+
+@pytest.mark.parametrize("state_timing", ["missing", "legacy", "old"])
+def test_stale_scheduler_cannot_write_schedule_state_after_takeover(store, db_uri, state_timing):
+    schedule = DetectionSchedule(cadence=DetectionCadence.HOURLY)
+    experiment_id = _experiment_with(store, "takeover", **_schedule_tags(schedule))
+    if state_timing != "missing":
+        state = DetectionScheduleState(
+            last_fire_time_ms=ONE_PM_MS, timing=None if state_timing == "legacy" else "old"
+        )
+        store.set_experiment_tag(
+            experiment_id, ExperimentTag(MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE, state.to_json())
+        )
+
+    job_store = SqlAlchemyJobStore(db_uri)
+    old_lease = JobLockManager(job_store).acquire_scheduler_lease(
+        PERIODIC_TASKS_LEASE_KEY, ttl_seconds=60
+    )
+    assert old_lease is not None
+    assert old_lease.owner_token is not None
+    snapshot = store.get_experiment(experiment_id)
+    with job_store.ManagedSessionMaker(read_only=False) as session:
+        session.execute(
+            update(SqlSchedulerLease)
+            .where(SqlSchedulerLease.lease_key == old_lease.lease_key)
+            .values(acquired_at=0)
+        )
+    new_lease = JobLockManager(SqlAlchemyJobStore(db_uri)).acquire_scheduler_lease(
+        PERIODIC_TASKS_LEASE_KEY, ttl_seconds=60
+    )
+    assert new_lease is not None
+    assert new_lease.owner_token is not None
+    assert new_lease.owner_token != old_lease.owner_token
+
+    def run_pass(lease, experiment, now_ms):
+        dispatch = _prevent_concurrent_periodic_task(
+            _dispatch_if_due,
+            scheduler_owner=SchedulerLeaseOwner(lease.lease_key, lease.owner_token),
+        )
+        dispatch(store, experiment, now_ms)
+
+    with mock.patch(
+        "mlflow.server.jobs.submit_job", return_value=mock.Mock(job_id="job-1")
+    ) as submit:
+        run_pass(old_lease, snapshot, ONE_PM_MS + HOUR_MS)
+        assert store.get_experiment(experiment_id).tags == snapshot.tags
+        submit.assert_not_called()
+
+        run_pass(new_lease, snapshot, ONE_PM_MS + HOUR_MS)
+        successor_snapshot = store.get_experiment(experiment_id)
+        assert successor_snapshot.tags != snapshot.tags
+        if state_timing == "missing":
+            submit.assert_not_called()
+        else:
+            submit.assert_called_once()
+
+        submit.reset_mock()
+        run_pass(old_lease, snapshot, ONE_PM_MS + HOUR_MS)
+        assert store.get_experiment(experiment_id).tags == successor_snapshot.tags
+        submit.assert_not_called()
+
+
+@pytest.mark.parametrize("initialized", [False, True])
+def test_dispatch_preserves_edit_before_writing_schedule_state(store, dispatch, initialized):
+    schedule = DetectionSchedule(cadence=DetectionCadence.DAILY, fire_time="16:00")
+    experiment_id = _experiment_with(store, "edited-before-state-write", **_schedule_tags(schedule))
+    if initialized:
+        dispatch(_ms("UTC", 2026, 5, 4, 15)).assert_not_called()
+        _retime(store, experiment_id, replace(schedule, fire_time="17:00"))
+    snapshot = store.get_experiment(experiment_id)
+
+    _retime(store, experiment_id, replace(schedule, fire_time="17:05"))
+    edit_time = _ms("UTC", 2026, 5, 4, 17, 8)
+    with (
+        mock.patch("mlflow.server.handlers._get_tracking_store", return_value=store) as tracking,
+        mock.patch("mlflow.utils.time.get_current_time_millis", return_value=edit_time) as clock,
+        app.test_request_context(method="POST", json={"experiment_id": experiment_id}),
+    ):
+        response = _sync_issue_detection_schedule_state_handler()
+    tracking.assert_called_once_with()
+    clock.assert_called_once_with()
+    assert response.get_json() == {"next_fire_time_ms": _ms("UTC", 2026, 5, 5, 17, 5)}
+    edited_state = _state(store, experiment_id)
+
+    with mock.patch("mlflow.server.jobs.submit_job") as submit:
+        _dispatch_if_due(store, snapshot, edit_time)
+
+    submit.assert_not_called()
+    assert _state(store, experiment_id) == edited_state
 
 
 def test_moving_a_schedule_earlier_does_not_fire_it_on_the_spot(store, dispatch):
@@ -587,6 +690,60 @@ def test_a_stale_scheduler_leaves_the_occurrence_due_for_its_successor(
     assert jobs.call_count == check_requirements.call_count == 2
     get_huey.assert_called_once_with(job.job_name)
     get_huey.return_value.submit_task.assert_called_once()
+
+
+def test_lease_loss_after_submission_prevents_schedule_advancement(
+    store, dispatch, db_uri, monkeypatch
+):
+    schedule = DetectionSchedule(cadence=DetectionCadence.HOURLY)
+    experiment_id = _experiment_with(store, "takeover-after-submit", **_schedule_tags(schedule))
+    dispatch(ONE_PM_MS).assert_not_called()
+    snapshot = store.get_experiment(experiment_id)
+
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.delenv("MLFLOW_SERVER_JOB_EXECUTION_ENGINE", raising=False)
+    job_store = SqlAlchemyJobStore(db_uri)
+    lease = JobLockManager(job_store).acquire_scheduler_lease(
+        PERIODIC_TASKS_LEASE_KEY, ttl_seconds=60
+    )
+    assert lease is not None
+    assert lease.owner_token is not None
+
+    def submit_then_take_over(**kwargs):
+        submitted = submit_job(**kwargs)
+        assert job_store.get_job(submitted.job_id).status == JobStatus.PENDING
+        with job_store.ManagedSessionMaker(read_only=False) as session:
+            session.execute(
+                update(SqlSchedulerLease)
+                .where(SqlSchedulerLease.lease_key == lease.lease_key)
+                .values(acquired_at=0)
+            )
+        successor = JobLockManager(SqlAlchemyJobStore(db_uri)).acquire_scheduler_lease(
+            PERIODIC_TASKS_LEASE_KEY, ttl_seconds=60
+        )
+        assert successor is not None
+        assert successor.owner_token is not None
+        assert successor.owner_token != lease.owner_token
+        return submitted
+
+    leader_pass = _prevent_concurrent_periodic_task(
+        _dispatch_if_due, scheduler_owner=SchedulerLeaseOwner(lease.lease_key, lease.owner_token)
+    )
+    with (
+        mock.patch("mlflow.server.jobs.submit_job", side_effect=submit_then_take_over) as submit,
+        mock.patch("mlflow.server.jobs._get_job_store", return_value=job_store) as jobs,
+        mock.patch("mlflow.server.jobs.utils._check_requirements") as check_requirements,
+        mock.patch("mlflow.server.jobs.utils._get_or_init_huey_instance") as get_huey,
+    ):
+        leader_pass(store, snapshot, ONE_PM_MS + HOUR_MS)
+
+    (job,) = job_store.list_jobs()
+    submit.assert_called_once()
+    jobs.assert_called_once()
+    check_requirements.assert_called_once()
+    get_huey.assert_called_once_with(job.job_name)
+    get_huey.return_value.submit_task.assert_called_once()
+    assert store.get_experiment(experiment_id).tags == snapshot.tags
 
 
 def test_a_failed_submission_is_logged_and_retried(store, dispatch, caplog):

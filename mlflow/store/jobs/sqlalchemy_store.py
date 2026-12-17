@@ -21,7 +21,7 @@ from mlflow.store.db.utils import (
     create_sqlalchemy_engine_with_retry,
     get_current_time_millis_expression,
 )
-from mlflow.store.jobs._scheduler_lease import lock_scheduler_lease
+from mlflow.store.jobs._scheduler_lease import holds_scheduler_lease
 from mlflow.store.jobs.abstract_store import (
     AbstractJobStore,
     JobTerminalStateUpdateException,
@@ -270,18 +270,11 @@ class SqlAlchemyJobStore(AbstractJobStore):
             return job.to_mlflow_entity()
 
     def _validate_scheduler_owner(self, session, owner: SchedulerLeaseOwner) -> None:
-        lease = lock_scheduler_lease(session, self.db_type, owner.lease_key)
-        if lease is not None and owner.token and lease.owner_token == owner.token:
-            # Sample the database clock after any wait for the lease row.
-            db_now = session.execute(
-                sqlalchemy.select(get_current_time_millis_expression(self.db_type, wall_clock=True))
-            ).scalar_one()
-            if db_now < lease.acquired_at + lease.ttl_seconds * 1000:
-                return
-        raise MlflowException(
-            "Cannot submit a periodic job without an active scheduler lease.",
-            error_code=TEMPORARILY_UNAVAILABLE,
-        )
+        if not holds_scheduler_lease(session, self.db_type, owner):
+            raise MlflowException(
+                "Cannot submit a periodic job without an active scheduler lease.",
+                error_code=TEMPORARILY_UNAVAILABLE,
+            )
 
     def _try_claim_job(
         self, session, job_id: str, lease_duration: float | None = None

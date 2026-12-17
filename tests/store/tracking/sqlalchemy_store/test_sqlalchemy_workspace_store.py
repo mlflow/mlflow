@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 from sqlalchemy.dialects.mysql import mysqldb, pymysql
+from sqlalchemy.orm import Session
 
 from mlflow.entities import (
     AssessmentSource,
@@ -915,17 +916,42 @@ def test_compare_and_set_experiment_tag_is_workspace_scoped(workspace_tracking_s
     with WorkspaceContext("team-a"):
         experiment_id = store.create_experiment("scheduled")
         assert not store._compare_and_set_experiment_tag(experiment_id, replacement, "old")
-        store.set_experiment_tag(experiment_id, ExperimentTag("state", "old"))
+        assert store._compare_and_set_experiment_tag(
+            experiment_id, ExperimentTag("state", "old"), None
+        )
 
     with WorkspaceContext("team-b"):
         with pytest.raises(MlflowException, match=f"No Experiment with id={experiment_id} exists"):
-            store._compare_and_set_experiment_tag(experiment_id, replacement, "old")
+            store._compare_and_set_experiment_tag(experiment_id, replacement, None)
 
     with WorkspaceContext("team-a"):
+        assert not store._compare_and_set_experiment_tag(experiment_id, replacement, None)
         assert not store._compare_and_set_experiment_tag(experiment_id, replacement, "OLD")
         assert store.get_experiment(experiment_id).tags["state"] == "old"
         assert store._compare_and_set_experiment_tag(experiment_id, replacement, "old")
         assert store.get_experiment(experiment_id).tags["state"] == "new"
+
+
+def test_compare_and_set_experiment_tag_preserves_concurrent_insert(workspace_tracking_store):
+    store = workspace_tracking_store
+    begin_nested = Session.begin_nested
+    with WorkspaceContext("team-a"):
+        experiment_id = store.create_experiment("scheduled")
+
+        def insert_competing_state(session):
+            # Run after the CAS reads the missing tag, but before it attempts its insert.
+            store.set_experiment_tag(experiment_id, ExperimentTag("state", "editor"))
+            return begin_nested(session)
+
+        with mock.patch.object(
+            Session, "begin_nested", autospec=True, side_effect=insert_competing_state
+        ) as begin_insert:
+            assert not store._compare_and_set_experiment_tag(
+                experiment_id, ExperimentTag("state", "scheduler"), None
+            )
+
+        begin_insert.assert_called_once()
+        assert store.get_experiment(experiment_id).tags["state"] == "editor"
 
 
 @pytest.mark.parametrize(
