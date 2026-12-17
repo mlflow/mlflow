@@ -42,23 +42,6 @@ def _expected_llm_span_name(model_cls, *, stream: bool = False) -> str:
     return "InstrumentedModel.request_stream" if stream else "InstrumentedModel.request"
 
 
-# In pydantic-ai >= 1.63.0, _agent_graph calls execute_tool_call directly instead of handle_call.
-# _tool_manager module doesn't exist in older versions (e.g. 0.2.x).
-# pydantic-ai >= 1.78.0 renamed it to the public tool_manager.
-try:
-    from mlflow.pydantic_ai import _get_tool_manager_module_path
-
-    _tm_mod = __import__(_get_tool_manager_module_path(), fromlist=["ToolManager"])
-    _ToolManager = _tm_mod.ToolManager
-    TOOL_MANAGER_SPAN_NAME = (
-        "ToolManager.execute_tool_call"
-        if hasattr(_ToolManager, "execute_tool_call")
-        else "ToolManager.handle_call"
-    )
-except ImportError:
-    TOOL_MANAGER_SPAN_NAME = "ToolManager.handle_call"
-
-
 def _make_dummy_response_without_tool():
     parts = [TextPart(content=_FINAL_ANSWER_WITHOUT_TOOL)]
     usage = RequestUsage(input_tokens=1, output_tokens=1)
