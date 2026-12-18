@@ -1904,6 +1904,15 @@ def test_mlflow_gc_all_jobs_deleted_with_jobs_flag(sqlite_store_with_jobs):
         job_store.get_job(job3.job_id)
 
 
+def test_mlflow_gc_jobs_without_backend_store_uri_skips_job_cleanup(db_uri, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", db_uri)
+    monkeypatch.delenv("MLFLOW_BACKEND_STORE_URI", raising=False)
+
+    result = CliRunner().invoke(gc, ["--jobs"], catch_exceptions=False)
+
+    assert result.exit_code == 0
+
+
 def test_mlflow_gc_deletes_jobs_through_job_store_plugin(sqlite_store_with_jobs):
     _, job_store, db_uri = sqlite_store_with_jobs
     job = _create_test_job(job_store)

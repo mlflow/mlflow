@@ -1187,19 +1187,23 @@ def test_mlflow_server_with_installed_plugin(tmp_path, monkeypatch):
     assert plugin_file_store.is_plugin
 
 
-def test_get_job_store_with_installed_plugin(tmp_path, monkeypatch):
+def test_get_job_store_with_installed_plugin(db_uri, monkeypatch):
     from mlflow_test_plugin.job_store import PluginJobStore
 
-    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, f"file-plugin:{tmp_path / 'mlflow.db'}")
+    monkeypatch.setenv(
+        BACKEND_STORE_URI_ENV_VAR, f"file-plugin:{db_uri.removeprefix('sqlite:///')}"
+    )
     monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
     plugin_job_store = mlflow.server.handlers._get_job_store()
     assert isinstance(plugin_job_store, PluginJobStore)
     assert plugin_job_store.is_plugin
 
 
-def test_get_job_store_does_not_cache_a_store_without_workspace_support(tmp_path, monkeypatch):
+def test_get_job_store_does_not_cache_a_store_without_workspace_support(db_uri, monkeypatch):
     monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", "true")
-    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, f"file-plugin:{tmp_path / 'mlflow.db'}")
+    monkeypatch.setenv(
+        BACKEND_STORE_URI_ENV_VAR, f"file-plugin:{db_uri.removeprefix('sqlite:///')}"
+    )
     monkeypatch.setattr(mlflow.server.handlers, "_job_store", None)
     for _ in range(2):
         with pytest.raises(MlflowException, match="does not support workspace-aware operations"):

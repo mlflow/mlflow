@@ -1353,19 +1353,19 @@ def gc(
     if jobs or job_ids:
         from mlflow.store.jobs.registry import JobStoreRegistry
 
-        store_uri = backend_store_uri or os.environ.get("MLFLOW_BACKEND_STORE_URI")
-        try:
-            store_builder = JobStoreRegistry().get_store_builder(store_uri)
-        except MlflowException:
-            # No job store for this backend - skip job cleanup silently
-            pass
-        else:
-            job_store = store_builder(store_uri)
-            if MLFLOW_ENABLE_WORKSPACES.get():
-                from mlflow.server.handlers import _verify_job_store_workspace_support
+        if store_uri := backend_store_uri or os.environ.get("MLFLOW_BACKEND_STORE_URI"):
+            try:
+                store_builder = JobStoreRegistry().get_store_builder(store_uri)
+            except MlflowException:
+                # No job store for this backend - skip job cleanup silently
+                pass
+            else:
+                job_store = store_builder(store_uri)
+                if MLFLOW_ENABLE_WORKSPACES.get():
+                    from mlflow.server.handlers import _verify_job_store_workspace_support
 
-                _verify_job_store_workspace_support(job_store)
-            job_ids_list = job_ids.split(",") if job_ids else None
+                    _verify_job_store_workspace_support(job_store)
+                job_ids_list = job_ids.split(",") if job_ids else None
 
     for workspace_name in _resolve_gc_workspaces(
         backend_store=backend_store,

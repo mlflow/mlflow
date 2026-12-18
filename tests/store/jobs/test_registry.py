@@ -12,9 +12,9 @@ from mlflow.store.jobs.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchem
     ("enable_workspaces", "store_cls"),
     [("false", SqlAlchemyJobStore), ("true", WorkspaceAwareSqlAlchemyJobStore)],
 )
-def test_builtin_job_store_for_database_uri(tmp_path, monkeypatch, enable_workspaces, store_cls):
+def test_builtin_job_store_for_database_uri(db_uri, monkeypatch, enable_workspaces, store_cls):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, enable_workspaces)
-    store_uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    store_uri = db_uri
 
     store = JobStoreRegistry().get_store_builder(store_uri)(store_uri)
 
