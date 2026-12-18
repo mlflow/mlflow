@@ -5,7 +5,7 @@ import threading
 import time
 from concurrent.futures import as_completed
 from http import HTTPStatus
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote, urlparse, urlunparse
 
 import requests
 from requests import HTTPError
@@ -176,7 +176,7 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
         file_name = os.path.basename(local_file)
         mime_type = _guess_mime_type(file_name)
         paths = (artifact_path, file_name) if artifact_path else (file_name,)
-        endpoint = posixpath.join("/", *paths)
+        endpoint = quote(posixpath.join("/", *paths))
         extra_headers = {"Content-Type": mime_type}
         with open(local_file, "rb") as f:
             resp = http_request(
@@ -277,7 +277,7 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
                 else:
                     raise
 
-        endpoint = posixpath.join("/", remote_file_path)
+        endpoint = quote(posixpath.join("/", remote_file_path))
         resp = http_request(self._host_creds, endpoint, "GET", stream=True)
         augmented_raise_for_status(resp)
         with open(local_path, "wb") as f:
@@ -309,6 +309,7 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
             chunks = list(_yield_chunks(remote_file_path, file_size, chunk_size))
             initial_pass = True
             failed_downloads = []
+            chunk_errors = {}
             max_retries = MLFLOW_HTTP_REQUEST_MAX_RETRIES.get()
             backoff_factor = MLFLOW_HTTP_REQUEST_BACKOFF_FACTOR.get()
             num_retries = max_retries
@@ -316,10 +317,19 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
             while initial_pass or failed_downloads:
                 if not initial_pass:
                     if num_retries <= 0:
-                        raise MlflowException(
-                            f"Failed to download {len(failed_downloads)} chunk(s) for "
-                            f"{remote_file_path} after all retries exhausted."
+                        failed = sorted(failed_downloads, key=lambda chunk: chunk.index)
+                        details = "\n".join(
+                            f"- chunk {chunk.index}: {type(chunk_errors[chunk.index]).__name__}: "
+                            f"{chunk_errors[chunk.index]}"
+                            for chunk in failed[:5]
                         )
+                        if len(failed) > 5:
+                            details += f"\n- ... and {len(failed) - 5} more chunk(s)"
+                        raise MlflowException(
+                            f"Failed to download {len(failed)} chunk(s) for "
+                            f"{remote_file_path} after all retries exhausted. "
+                            f"Last error per chunk:\n{details}"
+                        ) from chunk_errors[failed[0].index]
                     _logger.info(
                         f"Retrying {len(failed_downloads)} failed chunk(s) for {remote_file_path}. "
                         f"Retries remaining: {num_retries}"
@@ -380,6 +390,7 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
                                     f"Retry failed for chunk {chunk.index} of {chunk.path}: {e}"
                                 )
                             _logger.debug(log_msg)
+                            chunk_errors[chunk.index] = e
                             failed_downloads.append(chunk)
 
                 initial_pass = False
@@ -407,7 +418,7 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
         return PresignedDownloadUrlResponse.from_dict(resp.json())
 
     def delete_artifacts(self, artifact_path=None):
-        endpoint = posixpath.join("/", artifact_path) if artifact_path else "/"
+        endpoint = quote(posixpath.join("/", artifact_path)) if artifact_path else "/"
         resp = http_request(self._host_creds, endpoint, "DELETE", stream=True)
         augmented_raise_for_status(resp)
 
@@ -415,7 +426,7 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
         uri, path = self.artifact_uri.split("/mlflow-artifacts/artifacts", maxsplit=1)
         path = path.strip("/")
         endpoint = (
-            posixpath.join(base_endpoint, path, artifact_path)
+            posixpath.join(base_endpoint, path, quote(artifact_path))
             if artifact_path
             else posixpath.join(base_endpoint, path)
         )

@@ -173,16 +173,10 @@ const HighlightedText = ({
   const { theme } = useDesignSystemTheme();
   const highlightBackgroundColor =
     highlightTone === 'error'
-      ? theme.isDarkMode
-        ? theme.colors.red800
-        : theme.colors.red200
+      ? theme.colors.backgroundDanger
       : highlightTone === 'success'
-        ? theme.isDarkMode
-          ? theme.colors.green800
-          : theme.colors.green200
-        : theme.isDarkMode
-          ? theme.colors.yellow800
-          : theme.colors.yellow200;
+        ? theme.colors.backgroundSuccess
+        : theme.colors.backgroundWarning;
   const matches: Array<[number, number]> = [];
   for (const highlight of highlights) {
     if (!highlight) {
@@ -389,7 +383,7 @@ const IssueEvidenceStep = ({
           ...(mono
             ? {
                 backgroundColor: theme.colors.backgroundSecondary,
-                borderRadius: theme.borders.borderRadiusSm + theme.spacing.xs / 2,
+                borderRadius: theme.borders.borderRadiusSm,
                 padding: `${theme.spacing.sm}px ${theme.spacing.sm + theme.spacing.xs / 2}px`,
               }
             : {}),
@@ -521,7 +515,7 @@ export const IssueEvidenceCard = ({
         minWidth: 0,
         padding: theme.spacing.sm + theme.spacing.xs / 2,
         backgroundColor: theme.colors.backgroundSecondary,
-        borderRadius: theme.borders.borderRadiusMd + theme.spacing.xs / 2,
+        borderRadius: theme.borders.borderRadiusMd,
         // "Open trace" appears while the card is hovered, or while something in it holds a visible
         // focus ring so a keyboard reader can reach the button. Gated on `:focus-visible` rather
         // than `:focus-within`: expanding a card leaves the pointer's focus on its chevron, which

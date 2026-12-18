@@ -521,7 +521,7 @@ def test_conversation_simulator_evaluation_dataset_expectations(expectations, in
         "tags": [{"topic": "learning"}, {}],
     })
     mock_dataset.to_df.return_value = df
-    mock_dataset.name = "conversation_dataset"
+    mock_dataset._to_mlflow_entity.return_value.name = "conversation_dataset"
 
     simulator = ConversationSimulator(test_cases=mock_dataset)
 
@@ -536,7 +536,7 @@ def test_conversation_simulator_evaluation_dataset_expectations(expectations, in
     ]
     assert inputs[0].get("expectations") == input_expectations
     assert "expectations" not in inputs[1]
-    assert simulator._source_dataset is mock_dataset
+    assert simulator._source_dataset is mock_dataset._to_mlflow_entity.return_value
     assert simulator._get_dataset_name() == "conversation_dataset"
     mock_dataset.to_df.assert_called_once()
 
@@ -571,6 +571,40 @@ def test_reassignment_with_dataframe(simple_test_case):
     df = pd.DataFrame([{"goal": "Goal from DataFrame", "persona": "Analyst"}])
     simulator.test_cases = df
     assert simulator.test_cases == [{"goal": "Goal from DataFrame", "persona": "Analyst"}]
+
+
+def test_reassignment_from_evaluation_dataset_to_list_clears_source_dataset():
+    dataset = create_mock_evaluation_dataset([{"goal": "Original goal"}])
+    simulator = ConversationSimulator(test_cases=dataset, max_turns=2)
+
+    simulator.test_cases = [{"goal": "New goal"}]
+
+    assert simulator._source_dataset is None
+    assert simulator._get_dataset_name() == "conversational_dataset"
+
+
+def test_reassignment_from_list_to_evaluation_dataset_sets_source_dataset(simple_test_case):
+    simulator = ConversationSimulator(test_cases=[simple_test_case], max_turns=2)
+    dataset = create_mock_evaluation_dataset([{"goal": "Managed goal"}])
+    dataset._to_mlflow_entity.return_value.name = "managed-dataset"
+
+    simulator.test_cases = dataset
+
+    assert simulator._source_dataset is dataset._to_mlflow_entity.return_value
+    assert simulator._get_dataset_name() == "managed-dataset"
+
+
+def test_invalid_reassignment_preserves_source_dataset():
+    dataset = create_mock_evaluation_dataset([{"goal": "Original goal"}])
+    simulator = ConversationSimulator(test_cases=dataset, max_turns=2)
+    original_test_cases = simulator.test_cases
+
+    with pytest.raises(ValueError, match="test_cases cannot be empty"):
+        simulator.test_cases = []
+
+    dataset._to_mlflow_entity.assert_called_once()
+    assert simulator._source_dataset is dataset._to_mlflow_entity.return_value
+    assert simulator.test_cases == original_test_cases
 
 
 @pytest.mark.parametrize(
@@ -779,14 +813,23 @@ def test_conversation_simulator_uses_default_persona(mock_predict_fn):
 
 
 @pytest.mark.parametrize("use_evaluation_dataset", [False, True])
+@pytest.mark.parametrize("async_logging", [True, False])
+@pytest.mark.parametrize("traced_predict_fn", [True, False])
 def test_conversation_simulator_logs_expectations_to_first_trace(
-    mock_predict_fn, use_evaluation_dataset
+    mock_predict_fn, monkeypatch, use_evaluation_dataset, async_logging, traced_predict_fn
 ):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", str(async_logging))
+    # Keep spans queued until an explicit flush to reproduce the expectation-write race.
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_INTERVAL_MILLIS", "60000")
+    monkeypatch.setenv("MLFLOW_ASYNC_TRACE_LOGGING_MAX_SPAN_BATCH_SIZE", "512")
+    if traced_predict_fn:
+        mock_predict_fn = mlflow.trace(mock_predict_fn)
+
     expectations = {"expected_topic": "MLflow", "expected_sentiment": "positive"}
     if use_evaluation_dataset:
         test_cases = create_mock_evaluation_dataset([{"goal": "Test goal"}])
         test_cases.to_df.return_value["expectations"] = [expectations]
-        test_cases.name = "conversation_dataset"
+        test_cases._to_mlflow_entity.return_value.name = "conversation_dataset"
     else:
         test_cases = [{"goal": "Test goal", "expectations": expectations}]
 
@@ -918,7 +961,7 @@ def test_conversation_simulator_get_dataset_name_default():
 def test_conversation_simulator_get_dataset_name_from_evaluation_dataset():
     inputs = [{"goal": "Learn about MLflow"}]
     mock_dataset = create_mock_evaluation_dataset(inputs)
-    mock_dataset.name = "my_custom_dataset"
+    mock_dataset._to_mlflow_entity.return_value.name = "my_custom_dataset"
 
     simulator = ConversationSimulator(test_cases=mock_dataset, max_turns=2)
 

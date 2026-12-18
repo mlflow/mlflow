@@ -60,13 +60,13 @@ repos:
         files: |
           (?x)^(
             dev/.*\.py|
-            \.claude/skills/.*\.py
+            \.claude/skills/.*\.py|
+            mlflow/tracing/constant\.py
           )$
         exclude: |
           (?x)^(
             dev/gen_rest_api\.py|
             dev/proto_plugin\.py|
-            dev/update_ml_package_versions\.py|
             dev/proto_to_graphql/.*\.py|
             dev/benchmarks/gateway/fake_server\.py|
             dev/benchmarks/gateway/benchmark\.py|
@@ -189,7 +189,7 @@ repos:
 
       - id: mlver
         name: ml-package-versions-consistency
-        entry: "uv run --only-group lint dev/update_ml_package_versions.py --skip-yml"
+        entry: "uv run --only-group lint flavors update --skip-yml"
         files: '^(mlflow/ml-package-versions\.yml|mlflow/ml_package_versions\.py)$'
         language: system
         stages: [pre-commit]
@@ -253,9 +253,9 @@ repos:
         stages: [pre-commit]
         require_serial: true
 
-      - id: check-init-py
-        name: check-init-py
-        entry: uv run --only-group lint dev/check_init_py.py
+      - id: check-init
+        name: check-init
+        entry: uv run --only-group lint dev/check_init.py
         language: system
         files: '^(mlflow|tests)/.*\.py$'
         stages: [pre-commit]
@@ -320,6 +320,15 @@ repos:
         name: skills
         entry: uv run --only-group lint dev/check_skills.py
         language: system
-        files: '(^|/)SKILL\.md$'
+        files: '(^|/)(SKILL\.md|agents/openai\.yaml)$'
         stages: [pre-commit]
-        require_serial: true
+        pass_filenames: false
+
+      - id: lychee
+        name: lychee
+        entry: bash -c 'git ls-files ":(glob).claude/**/*.md" | bin/lychee --offline --include-fragments --no-progress --files-from -'
+        language: system
+        # A link breaks when its target is renamed or deleted, which can happen anywhere.
+        always_run: true
+        stages: [pre-commit]
+        pass_filenames: false

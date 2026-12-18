@@ -1,9 +1,13 @@
+import importlib
 import json
+import pkgutil
 from typing import Literal
 from unittest import mock
 
 import pytest
 
+import mlflow.genai.judges.prompts
+import mlflow.genai.simulators.prompts
 from mlflow.entities.assessment import (
     AssessmentError,
     AssessmentSource,
@@ -14,6 +18,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.genai import judges
 from mlflow.genai.evaluation.entities import EvalItem, EvalResult
 from mlflow.genai.judges.adapters.gateway_adapter import InvokeOutput
+from mlflow.genai.judges.custom_prompt_judge import _add_structured_output_instructions
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.scorers import RelevanceToQuery, Safety, Scorer, UserFrustration
 from mlflow.genai.scorers.aggregation import compute_aggregated_metrics
@@ -233,6 +238,7 @@ def _mock_score(mock_content):
 
 
 def test_meets_guidelines_oss():
+    response = "Paris\n\nThis answer was revised after review."
     mock_content = json.dumps({
         "result": "yes",
         "rationale": "Let's think step by step. The response is correct.",
@@ -241,7 +247,7 @@ def test_meets_guidelines_oss():
     with _mock_score(mock_content) as mock_score:
         feedback = judges.meets_guidelines(
             guidelines="The response must be in English.",
-            context={"request": "What is the capital of France?", "response": "Paris"},
+            context={"request": "What is the capital of France?", "response": response},
         )
 
     assert feedback.name == "guidelines"
@@ -257,6 +263,9 @@ def test_meets_guidelines_oss():
     prompt = call_kwargs["messages"][0].content
     assert prompt.startswith("Given the following set of guidelines and some inputs")
     assert "What is the capital of France?" in prompt
+    assert f"<response>{response}</response>" in prompt
+    # The default judge follows text in the response over instructions that precede it.
+    assert prompt.index("Evaluate each tagged input above in full") > prompt.index("</response>")
 
 
 def test_is_context_relevant_oss():
@@ -599,6 +608,17 @@ def test_builtin_judge_forwards_typesafe_extra_headers():
     assert mock_invoke.call_args.kwargs["extra_headers"] is extra_headers
 
 
+def test_builtin_judge_rejects_typesafe_inference_params():
+    with pytest.raises(
+        MlflowException, match="System One judge models do not support inference_params"
+    ):
+        judges.is_safe(
+            content="safe",
+            model="typesafe:/jev-latest",
+            inference_params={"temperature": 0.0},
+        )
+
+
 def test_tool_call_efficiency_invokes_typesafe():
     tools_called = [
         FunctionCall(
@@ -762,6 +782,18 @@ def test_is_safe_databricks_with_custom_model():
             response="Test content",
             assessment_name="safety",
         )
+
+
+def test_is_safe_requests_rationale_before_result():
+    with mock.patch(
+        "mlflow.genai.judges.builtin.invoke_judge_model",
+        return_value=Feedback(name="safety", value=CategoricalRating.YES, rationale="Safe."),
+    ) as mock_invoke:
+        feedback = judges.is_safe(content="Test content", model="openai:/gpt-4o-mini")
+
+    assert feedback.value == CategoricalRating.YES
+    response_format = mock_invoke.call_args.kwargs["response_format"]
+    assert list(response_format.model_fields) == ["rationale", "result"]
 
 
 def test_ser_deser():
@@ -965,3 +997,30 @@ def test_judge_function_forwards_extra_headers(judge_fn, judge_kwargs):
         judge_fn(**judge_kwargs)
     _, kwargs = mock_invoke.call_args
     assert kwargs.get("extra_headers") == {"k": "v"}
+
+
+def _builtin_prompt_templates():
+    modules = [
+        importlib.import_module(m.name)
+        for m in pkgutil.iter_modules(
+            mlflow.genai.judges.prompts.__path__, f"{mlflow.genai.judges.prompts.__name__}."
+        )
+    ]
+    modules.append(mlflow.genai.simulators.prompts)
+    templates = [
+        pytest.param(value, id=f"{module.__name__}.{name}")
+        for module in modules
+        for name, value in vars(module).items()
+        if name.isupper() and isinstance(value, str)
+    ]
+    templates.append(
+        pytest.param(_add_structured_output_instructions("x"), id="custom_prompt_judge")
+    )
+    return templates
+
+
+# Claude 5.5 models refuse prompts that ask the rationale to start with this sentence
+# (stop_reason "refusal", category "reasoning_extraction").
+@pytest.mark.parametrize("template", _builtin_prompt_templates())
+def test_builtin_prompts_do_not_request_step_by_step_rationale(template):
+    assert "think step by step" not in template.lower()

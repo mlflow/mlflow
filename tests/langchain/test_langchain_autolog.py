@@ -8,7 +8,6 @@ from operator import itemgetter
 from typing import Any
 from unittest import mock
 
-import langchain_core
 import pytest
 from langchain_community.document_loaders import TextLoader
 from langchain_community.vectorstores import FAISS
@@ -36,7 +35,6 @@ from langchain_core.runnables.router import RouterRunnable
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters.character import CharacterTextSplitter
-from packaging import version
 
 import mlflow
 from mlflow.entities.span import SpanType
@@ -59,17 +57,10 @@ MODEL_DIR = "model"
 # So the expected output will be the prompt itself.
 TEST_CONTENT = "What is MLflow?"
 # The chain under test ends with StrOutputParser, so its output is the JSON string the mock
-# returns. Logged directly to a database, it is stored as that string. Logged through
-# `mlflow server`, RestStore.log_spans sends the decoded value and the server cannot tell it
-# from a raw JSON string sent by a third-party OTel client, so it is parsed into a list.
-# That gap is tracked separately from https://github.com/mlflow/mlflow/issues/26941.
+# returns. It stays a string whether logged directly to a database or through `mlflow server`.
 _EXPECTED_CHAIN_OUTPUT = json.dumps([{"role": "user", "content": TEST_CONTENT}])
-if IS_TRACING_SDK_ONLY:
-    _EXPECTED_CHAIN_OUTPUT = json.loads(_EXPECTED_CHAIN_OUTPUT)
 
 _SIMPLE_MODEL_CODE_PATH = "tests/langchain/sample_code/simple_runnable.py"
-
-IS_LANGCHAIN_v1 = version.parse(langchain_core.__version__).major >= 1
 
 
 def create_openai_runnable(temperature=0.9):
@@ -446,7 +437,6 @@ def test_chat_model_bind_tool_autolog():
     assert span.model_name == "gpt-4o-mini"
 
 
-@pytest.mark.skipif(not IS_LANGCHAIN_v1, reason="create_agent is not supported in langchain v0")
 @skip_when_testing_trace_sdk
 def test_agent_autolog(async_logging_enabled):
     mlflow.langchain.autolog()
@@ -1117,7 +1107,6 @@ def test_langchain_auto_tracing_in_serving_runnable(model_info):
     assert child_span.span_type == "CHAT_MODEL"
 
 
-@pytest.mark.skipif(not IS_LANGCHAIN_v1, reason="create_agent is not supported in langchain v0")
 @skip_when_testing_trace_sdk
 def test_langchain_auto_tracing_in_serving_agent():
     mlflow.langchain.autolog()

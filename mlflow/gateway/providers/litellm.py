@@ -13,6 +13,28 @@ from mlflow.gateway.utils import parse_sse_lines
 from mlflow.tracing.constant import TokenUsageKey
 from mlflow.utils.validation import GATEWAY_DESTINATION_KEYS, GATEWAY_REGION_KEYS
 
+# Credential selectors can take precedence over configured keys or select credentials from
+# the server's filesystem. They belong to endpoint configuration, never inference payloads.
+# The ``oauth_*`` keys switch on litellm's client-credentials flow, which posts to a token
+# endpoint before the model call and replaces the configured API key with the token it returns.
+_LITELLM_CREDENTIAL_KEYS = frozenset({
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "aws_session_name",
+    "aws_profile_name",
+    "aws_role_name",
+    "aws_web_identity_token",
+    "aws_external_id",
+    "aws_session_tags",
+    "vertex_credentials",
+    "vertex_ai_credentials",
+    "oauth_client_credentials",
+    "oauth_client_id",
+    "oauth_client_secret",
+    "oauth_scope",
+})
+
 
 def _usage_to_dict(usage: Any) -> dict[str, Any]:
     """Forward token usage in OpenAI shape, including cache-read tokens.
@@ -75,6 +97,9 @@ class LiteLLMProvider(BaseProvider):
 
     DISPLAY_NAME = "LiteLLM"
     CONFIG_TYPE = LiteLLMConfig
+    # LiteLLM forwards `cache_control` to providers that support prompt caching and ignores
+    # it for the others: https://docs.litellm.ai/docs/completion/prompt_caching
+    SUPPORTS_CACHE_CONTROL = True
 
     PASSTHROUGH_PROVIDER_PATHS = {
         PassthroughAction.OPENAI_CHAT: "chat/completions",
@@ -148,6 +173,12 @@ class LiteLLMProvider(BaseProvider):
                 status_code=400,
                 detail=f"The request must not set {', '.join(map(repr, caller_keys))}: the "
                 "upstream destination is fixed by the endpoint configuration.",
+            )
+        if credential_keys := sorted(_LITELLM_CREDENTIAL_KEYS & set(payload)):
+            raise HTTPException(
+                status_code=400,
+                detail=f"The request must not set {', '.join(map(repr, credential_keys))}: "
+                "provider credentials are fixed by the endpoint configuration.",
             )
         kwargs = self._build_litellm_kwargs(payload)
         if not upstream_protection_enabled():

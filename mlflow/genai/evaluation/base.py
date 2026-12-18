@@ -309,8 +309,10 @@ def evaluate(
             ``min``, ``max``, ``mean``, ``median``, ``variance``, or ``p90``. ``OR`` isn't
             supported, and each metric can have only one condition. Each scorer name
             must match exactly one scorer in ``scorers``. The run counts as passing only when
-            every condition holds. The criteria are recorded on the evaluation run; they
-            don't change how rows are scored.
+            every condition holds: a condition that doesn't hold, or whose metric this
+            evaluation didn't produce, makes ``result.passed`` ``False`` and is named in
+            ``result.reason``, alongside any row that failed its scorer. The criteria are
+            recorded on the evaluation run; they don't change how rows are scored.
 
             .. code-block:: python
 
@@ -362,6 +364,7 @@ def _run_harness(
     # Handle ConversationSimulator: prepare for simulation, but run it inside the run context
     # so that traces are logged to the correct run.
     simulator = None
+    simulator_source_dataset = None
     sim_predict_fn = None
     precomputed_digest = None
     precomputed_dataset_name = None
@@ -376,6 +379,7 @@ def _run_harness(
         # produce the same digest regardless of LLM non-determinism in generated conversations.
         precomputed_digest = data._compute_test_case_digest()
         precomputed_dataset_name = data._get_dataset_name()
+        simulator_source_dataset = data._source_dataset
 
         # Wrap async predict_fn for synchronous execution during simulation
         sim_predict_fn = predict_fn
@@ -449,7 +453,12 @@ def _run_harness(
             )
             os.environ[MLFLOW_GENAI_EVAL_MAX_WORKERS.name] = os.environ["RAG_EVAL_MAX_WORKERS"]
 
-        if isinstance(data, (EvaluationDataset, EntityEvaluationDataset)):
+        if simulator_source_dataset is not None:
+            # Keep the generated traces as evaluation rows while logging the managed dataset
+            # that supplied the simulator's test cases as the run input.
+            mlflow_dataset = simulator_source_dataset
+            df = data
+        elif isinstance(data, (EvaluationDataset, EntityEvaluationDataset)):
             mlflow_dataset = data
             df = data.to_df()
         elif dataset_entity is not None:
@@ -500,8 +509,13 @@ def _run_harness(
             eval_df=df,
             scorers=scorers,
             run_id=run_id,
-            dataset=mlflow_dataset if is_managed_dataset or dataset_entity is not None else None,
+            dataset=mlflow_dataset
+            if is_managed_dataset
+            or dataset_entity is not None
+            or simulator_source_dataset is not None
+            else None,
             extra_aggregations=get_extra_aggregations(quality_criteria_rules),
+            quality_criteria=quality_criteria_rules,
         )
         warn_on_unmeasured_quality_criteria(quality_criteria_rules, result.metrics)
 

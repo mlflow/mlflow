@@ -1,17 +1,20 @@
 from unittest import mock
 
 import pytest
+import transformers
+from tokenizers import Tokenizer, models, pre_tokenizers
 
 from mlflow.exceptions import MlflowException
 from mlflow.transformers import _build_pipeline_from_model_input
 from mlflow.transformers.flavor_config import (
     build_flavor_config,
+    build_flavor_config_from_local_checkpoint,
     update_flavor_conf_to_persist_pretrained_model,
 )
 from mlflow.transformers.torch_utils import _get_torch_dtype_kwarg_name
 from mlflow.utils.huggingface_utils import is_valid_hf_repo_id
 
-from tests.transformers.helper import IS_NEW_FEATURE_EXTRACTION_API, IS_TRANSFORMERS_V5_OR_LATER
+from tests.transformers.helper import IS_TRANSFORMERS_V5_OR_LATER
 
 
 @pytest.fixture
@@ -20,20 +23,12 @@ def multi_modal_pipeline(component_multi_modal):
     pipeline = _build_pipeline_from_model_input(component_multi_modal, task)
 
     tokenizer_type = type(pipeline.tokenizer).__name__
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        processor = pipeline.image_processor
-        components = {
-            "tokenizer": tokenizer_type,
-            "image_processor": "ViltImageProcessor",
-            "processor": "ViltImageProcessor",
-        }
-    else:
-        processor = pipeline.feature_extractor
-        components = {
-            "tokenizer": tokenizer_type,
-            "feature_extractor": "ViltProcessor",
-            "processor": "ViltProcessor",
-        }
+    processor = pipeline.image_processor
+    components = {
+        "tokenizer": tokenizer_type,
+        "image_processor": "ViltImageProcessor",
+        "processor": "ViltImageProcessor",
+    }
 
     return pipeline, task, processor, components
 
@@ -184,3 +179,37 @@ def test_update_flavor_conf_to_persist_pretrained_model_raise_if_already_persist
 
     with pytest.raises(MlflowException, match="It appears that the pretrained model weight"):
         update_flavor_conf_to_persist_pretrained_model(flavor_conf)
+
+
+@pytest.fixture
+def tiny_local_checkpoint(tmp_path):
+    config = transformers.GPT2Config(n_layer=1, n_head=2, n_embd=8, vocab_size=16, n_positions=16)
+    transformers.GPT2LMHeadModel(config).save_pretrained(tmp_path)
+    tokenizer = Tokenizer(models.WordLevel({"[UNK]": 0, "hello": 1}, unk_token="[UNK]"))
+    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+    transformers.PreTrainedTokenizerFast(
+        tokenizer_object=tokenizer, unk_token="[UNK]"
+    ).save_pretrained(tmp_path)
+    return str(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "impl",
+    [
+        transformers.TextGenerationPipeline,
+        # transformers >= 5.23 stores a dotted-path string instead of the class
+        "transformers.pipelines.text_generation.TextGenerationPipeline",
+    ],
+)
+def test_build_flavor_config_from_local_checkpoint_pipeline_impl(tiny_local_checkpoint, impl):
+    task_metadata = ("text-generation", {"impl": impl}, None)
+    with mock.patch(
+        "transformers.pipelines.check_task", return_value=task_metadata
+    ) as mock_check_task:
+        flavor_conf = build_flavor_config_from_local_checkpoint(
+            tiny_local_checkpoint, "text-generation"
+        )
+
+    mock_check_task.assert_called_once_with("text-generation")
+    assert flavor_conf["instance_type"] == "TextGenerationPipeline"
+    assert flavor_conf["pipeline_model_type"] == "GPT2LMHeadModel"

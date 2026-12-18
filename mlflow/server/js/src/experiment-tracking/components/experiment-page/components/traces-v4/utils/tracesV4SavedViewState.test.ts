@@ -1,12 +1,13 @@
 import { describe, expect, test } from '@jest/globals';
 import { FilterOp, TRACE_COLUMN_IDS } from '@databricks/web-shared/traces-table';
 import {
+  applyV4ViewQuery,
+  hasV4ViewTimeRange,
   captureV4ViewState,
   buildV4ViewQuery,
   decodeViewColumns,
   decodeViewColumnOrder,
   getTraceV4SavedViewShareUrl,
-  getTraceV4SavedViewTagKey,
   getTraceV4SavedViewIdFromTagKey,
   urlHasCapturedV4ViewState,
   TRACE_V4_SAVED_VIEW_TAG_PREFIX,
@@ -15,13 +16,38 @@ import {
 
 const params = (query: string) => new URLSearchParams(query);
 
-describe('tracesV4SavedViewState tag-key helpers', () => {
-  test('round-trips a view id through the tag key', () => {
-    const key = getTraceV4SavedViewTagKey('abc');
-    expect(key).toBe(`${TRACE_V4_SAVED_VIEW_TAG_PREFIX}abc`);
-    expect(getTraceV4SavedViewIdFromTagKey(key)).toBe('abc');
-  });
+test.each([
+  ['ALL', true],
+  ['CUSTOM', true],
+  ['LAST_HOUR', true],
+  ['', false],
+  [undefined, false],
+  [null, false],
+] as const)('a view owns a time range only with a non-empty label: %s', (label, expected) => {
+  expect(hasV4ViewTimeRange(label)).toBe(expected);
+});
 
+describe('applyV4ViewQuery', () => {
+  test.each(['sort=duration', 'startTimeLabel=&startTime=old&endTime=old'])(
+    'a view without a time label ignores stored bounds and preserves the current range: %s',
+    (query) => {
+      const current = params('startTimeLabel=CUSTOM&startTime=1000&endTime=2000&q=old');
+      const next = applyV4ViewQuery(current, params(query));
+      expect(next.get('startTimeLabel')).toBe('CUSTOM');
+      expect(next.get('startTime')).toBe('1000');
+      expect(next.get('endTime')).toBe('2000');
+      expect(next.has('q')).toBe(false);
+      expect(current.get('q')).toBe('old');
+    },
+  );
+
+  test('an explicitly saved custom range replaces the browsing range', () => {
+    const query = 'startTimeLabel=CUSTOM&startTime=3000&endTime=4000';
+    expect(applyV4ViewQuery(params('startTimeLabel=ALL'), params(query)).toString()).toBe(query);
+  });
+});
+
+describe('tracesV4SavedViewState tag-key helpers', () => {
   test('a key that is exactly the prefix (no id) is not a saved-view key', () => {
     expect(getTraceV4SavedViewIdFromTagKey(TRACE_V4_SAVED_VIEW_TAG_PREFIX)).toBeNull();
   });
@@ -39,7 +65,7 @@ describe('captureV4ViewState', () => {
   test('captures the whitelisted URL view params and drops the transient ones', () => {
     const state = captureV4ViewState(
       params(
-        'q=refund&sort=duration&dir=asc&pageSize=50&page=3&traceId=abc123&startTimeLabel=LAST_7_DAYS&groupBy=session',
+        'q=refund&sort=duration&dir=asc&pageSize=50&page=3&traceId=abc123&spanId=child&startTimeLabel=LAST_7_DAYS&groupBy=session',
       ),
       ['start_time', 'input', 'duration'],
     );
@@ -56,6 +82,7 @@ describe('captureV4ViewState', () => {
     // Transient state is never part of a saved view.
     expect(out.get('page')).toBeNull();
     expect(out.get('traceId')).toBeNull();
+    expect(out.get('spanId')).toBeNull();
   });
 
   test('preserves repeatable tag filters in order', () => {
@@ -137,14 +164,6 @@ describe('captureV4ViewState', () => {
     expect(state.single.cols).toBe('start_time,input'); // live columns win, not the URL's cols
     const out = params(buildV4ViewQuery(state, 'view-b'));
     expect(out.get(TRACE_V4_SHARE_URL_PARAM_KEY)).toBe('view-b'); // the new id, not the old one
-  });
-});
-
-describe('buildV4ViewQuery', () => {
-  test('always sets the share key to the given view id', () => {
-    const state = captureV4ViewState(params('q=x'), ['start_time']);
-    const out = params(buildV4ViewQuery(state, 'my-id'));
-    expect(out.get(TRACE_V4_SHARE_URL_PARAM_KEY)).toBe('my-id');
   });
 });
 
