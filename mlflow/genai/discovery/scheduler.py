@@ -14,6 +14,7 @@ import time
 from contextlib import nullcontext
 
 from mlflow.entities.experiment import Experiment
+from mlflow.entities.experiment_tag import ExperimentTag
 from mlflow.entities.view_type import ViewType
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.genai.discovery.checkpoint import (
@@ -24,20 +25,23 @@ from mlflow.genai.discovery.checkpoint import (
 from mlflow.genai.discovery.schedule import (
     POLL_INTERVAL_MS,
     DetectionSchedule,
+    DetectionScheduleState,
     ScheduleModel,
     adopt_timing,
     claim_first_occurrence,
     claim_occurrence,
     due_occurrence_ms,
+    parse_detection_schedule_state,
     read_detection_schedule,
-    read_detection_schedule_state,
     reanchor_timing,
-    write_detection_schedule_state,
 )
 from mlflow.genai.discovery.settings import read_detection_settings
 from mlflow.genai.discovery.utils import in_flight_detection_run
 from mlflow.store.tracking.abstract_store import AbstractStore
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+)
 from mlflow.utils.workspace_context import ServerWorkspaceContext
 
 _logger = logging.getLogger(__name__)
@@ -134,7 +138,7 @@ def _submit_occurrence(
     from mlflow.genai.discovery.job import run_scheduled_issue_detection_job
     from mlflow.server.jobs import submit_job
 
-    # The window is fixed here, at claim time, so the occurrence covers exactly the stretch the
+    # The window is fixed here, at submission time, so the occurrence covers exactly the stretch the
     # dispatcher decided it covers -- not whatever had arrived by the time a queued job ran.
     window = sample_window(
         read_detection_checkpoint(experiment),
@@ -159,26 +163,35 @@ def _submit_occurrence(
 
 
 def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) -> None:
+    from mlflow.server.jobs.utils import _periodic_scheduler_owner
+
     schedule = read_detection_schedule(experiment)
     if schedule is None:
         return
-    state = read_detection_schedule_state(experiment)
+    scheduler_owner = _periodic_scheduler_owner.get()
+    expected_value = experiment.tags.get(MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE)
+
+    def set_state(state: DetectionScheduleState) -> bool:
+        return store._compare_and_set_experiment_tag(
+            experiment.experiment_id,
+            ExperimentTag(MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE, state.to_json()),
+            expected_value=expected_value,
+            scheduler_owner=scheduler_owner,
+        )
+
+    state = parse_detection_schedule_state(expected_value)
     if state is None:
         # First time this server has seen the schedule. Anchor it and wait: its first run belongs
         # at the next fire time, not the moment it was noticed.
-        write_detection_schedule_state(
-            store,
-            experiment.experiment_id,
-            claim_first_occurrence(now_ms, schedule),
-        )
+        set_state(claim_first_occurrence(now_ms, schedule))
         return
     if state.timing != schedule.timing:
-        if state.timing is None:
+        retimed = state.timing is not None
+        if not retimed:
             # Dispatched before this server recorded timings. Written down without moving the
             # anchor, so an upgrade does not delay anybody's next occurrence, and then treated
             # as any other pass -- nothing about the schedule has actually changed.
             state = adopt_timing(state, schedule)
-            write_detection_schedule_state(store, experiment.experiment_id, state)
         else:
             # The owner moved the schedule, and this pass is finding out afterwards. Anchored
             # at the previous pass rather than at this instant: that pass saw the old timing, so
@@ -186,12 +199,15 @@ def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) 
             # occurrence the edit placed in between -- 16:00 chosen at 15:55, noticed now.
             # A save gets this exactly right on its own; see the schedule-state endpoint.
             state = reanchor_timing(state, schedule, now_ms - POLL_INTERVAL_MS)
-            write_detection_schedule_state(store, experiment.experiment_id, state)
+        if not set_state(state):
+            return
+        if retimed:
             _logger.info(
                 "Issue detection schedule for experiment %s was retimed; its next occurrence is %s",
                 experiment.experiment_id,
                 state.next_fire_time_ms,
             )
+        expected_value = state.to_json()
     # Not returned after a re-anchor: an occurrence the edit placed between the previous pass and
     # this one is due now, and dispatching it here is what makes "16:00, chosen at 15:55" run at
     # 16:00 rather than tomorrow.
@@ -213,28 +229,10 @@ def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) 
         )
         return
 
-    # Claim before submitting. A crash between the two loses this occurrence rather than running
-    # it twice, and losing one costs nothing: the watermark only advances when a run finishes, so
-    # the next occurrence's window still covers the traces this one would have analyzed.
-    write_detection_schedule_state(
-        store,
-        experiment.experiment_id,
-        claim_occurrence(state, fire_time_ms, schedule, now_ms),
-    )
-    try:
-        job_id = _submit_occurrence(store, experiment, schedule, fire_time_ms)
-    except Exception:
-        # The claim is already written, so this occurrence is skipped rather than retried. Said
-        # here because the caller only sees "could not dispatch": without this, the one trace of
-        # a lost occurrence is a claim with no matching submission, which reads like a silent
-        # drop rather than the deliberate at-most-once behaviour above.
-        _logger.warning(
-            "Issue detection for experiment %s was claimed at fire time %d but not submitted, so "
-            "this occurrence is skipped; the next one covers its traces",
-            experiment.experiment_id,
-            fire_time_ms,
-        )
-        raise
+    # A rejected lease must leave the occurrence due for the successor. Submission and the tag
+    # update are separate writes, so a crash after submission can still cause a duplicate.
+    # Commit the job row and tag together when scheduled detection moves to the SQL executor.
+    job_id = _submit_occurrence(store, experiment, schedule, fire_time_ms)
     _logger.info(
         "Submitted scheduled issue detection job %s for experiment %s (%s occurrence at %d)",
         job_id,
@@ -242,6 +240,8 @@ def _dispatch_if_due(store: AbstractStore, experiment: Experiment, now_ms: int) 
         schedule.cadence.value,
         fire_time_ms,
     )
+    # A schedule save can re-anchor the state while the job is being submitted.
+    set_state(claim_occurrence(state, fire_time_ms, schedule, now_ms))
 
 
 def run_issue_detection_scheduler(now_ms: int | None = None) -> None:

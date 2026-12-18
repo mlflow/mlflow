@@ -321,13 +321,16 @@ def _make_parent_dirs_if_sqlite(db_uri: str) -> None:
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
 
-def get_current_time_millis_expression(db_type: str) -> BinaryExpression:
+def get_current_time_millis_expression(
+    db_type: str, *, wall_clock: bool = False
+) -> BinaryExpression:
     """
     Make a SQL expression that gets the current time from the database clock in milliseconds since
     the Unix epoch
 
     Args:
         db_type: The database dialect string (``postgresql``, ``mysql``, ``sqlite``, ``mssql``).
+        wall_clock: Use the actual time rather than transaction start time on PostgreSQL.
 
     Returns:
         A SQLAlchemy binary expression. Use it in a query the same way you use a literal value.
@@ -337,7 +340,8 @@ def get_current_time_millis_expression(db_type: str) -> BinaryExpression:
     """
 
     if db_type == POSTGRES:
-        return func.floor(func.extract("epoch", func.now()) * 1000)
+        now = func.clock_timestamp() if wall_clock else func.now()
+        return func.floor(func.extract("epoch", now) * 1000)
 
     if db_type == MYSQL:
         epoch = "1970-01-01 00:00:00"

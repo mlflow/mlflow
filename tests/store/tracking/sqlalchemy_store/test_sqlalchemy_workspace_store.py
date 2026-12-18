@@ -7,6 +7,8 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from sqlalchemy.dialects.mysql import mysqldb, pymysql
+from sqlalchemy.orm import Session
 
 from mlflow.entities import (
     AssessmentSource,
@@ -58,6 +60,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlAssessmentDailyRollup,
     SqlEntityAssociation,
     SqlExperiment,
+    SqlExperimentTag,
     SqlSkill,
     SqlSkillAlias,
     SqlSkillTag,
@@ -905,6 +908,79 @@ def test_experiment_tags_are_workspace_scoped(workspace_tracking_store):
         workspace_tracking_store.set_experiment_tag(exp_b_id, ExperimentTag("owner", "team-b"))
         experiment = workspace_tracking_store.get_experiment(exp_b_id)
         assert experiment.tags["owner"] == "team-b"
+
+
+def test_compare_and_set_experiment_tag_is_workspace_scoped(workspace_tracking_store):
+    store = workspace_tracking_store
+    replacement = ExperimentTag("state", "new")
+    with WorkspaceContext("team-a"):
+        experiment_id = store.create_experiment("scheduled")
+        assert not store._compare_and_set_experiment_tag(experiment_id, replacement, "old")
+        assert store._compare_and_set_experiment_tag(
+            experiment_id, ExperimentTag("state", "old"), None
+        )
+
+    with WorkspaceContext("team-b"):
+        with pytest.raises(MlflowException, match=f"No Experiment with id={experiment_id} exists"):
+            store._compare_and_set_experiment_tag(experiment_id, replacement, None)
+
+    with WorkspaceContext("team-a"):
+        assert not store._compare_and_set_experiment_tag(experiment_id, replacement, None)
+        assert not store._compare_and_set_experiment_tag(experiment_id, replacement, "OLD")
+        assert store.get_experiment(experiment_id).tags["state"] == "old"
+        assert store._compare_and_set_experiment_tag(experiment_id, replacement, "old")
+        assert store.get_experiment(experiment_id).tags["state"] == "new"
+
+
+def test_compare_and_set_experiment_tag_preserves_concurrent_insert(workspace_tracking_store):
+    store = workspace_tracking_store
+    begin_nested = Session.begin_nested
+    with WorkspaceContext("team-a"):
+        experiment_id = store.create_experiment("scheduled")
+
+        def insert_competing_state(session):
+            # Run after the CAS reads the missing tag, but before it attempts its insert.
+            store.set_experiment_tag(experiment_id, ExperimentTag("state", "editor"))
+            return begin_nested(session)
+
+        with mock.patch.object(
+            Session, "begin_nested", autospec=True, side_effect=insert_competing_state
+        ) as begin_insert:
+            assert not store._compare_and_set_experiment_tag(
+                experiment_id, ExperimentTag("state", "scheduler"), None
+            )
+
+        begin_insert.assert_called_once()
+        assert store.get_experiment(experiment_id).tags["state"] == "editor"
+
+
+@pytest.mark.parametrize(
+    "dialect_cls", [pymysql.dialect, mysqldb.dialect], ids=["pymysql", "mysqldb"]
+)
+def test_compare_and_set_experiment_tag_mysql_binds_expected_value_as_text(dialect_cls):
+    expected_value = "Café "
+    store = mock.Mock(spec=SqlAlchemyStore, db_type="mysql")
+    store.ManagedSessionMaker = mock.MagicMock()
+    session = store.ManagedSessionMaker.return_value.__enter__.return_value
+    query = session.query.return_value
+    query.filter.return_value.update.return_value = 1
+
+    assert SqlAlchemyStore._compare_and_set_experiment_tag(
+        store, "1", ExperimentTag("state", "new"), expected_value
+    )
+
+    query.filter.assert_called_once()
+    query.filter.return_value.update.assert_called_once_with(
+        {SqlExperimentTag.value: "new"}, synchronize_session=False
+    )
+    value_matches = query.filter.call_args.args[-1]
+    # Both MySQL drivers expose bytes as DBAPI.Binary; SQLAlchemy 1.4 applies it to binary binds.
+    dbapi = mock.Mock(Binary=bytes, paramstyle="format")
+    compiled = value_matches.compile(dialect=dialect_cls(dbapi=dbapi))
+    assert str(compiled).count(" AS BINARY)") == 2
+    (parameter,) = compiled.params
+    process = compiled._bind_processors.get(parameter, lambda value: value)
+    assert process(compiled.params[parameter]) == expected_value
 
 
 def test_run_data_logging_enforces_workspaces(workspace_tracking_store):

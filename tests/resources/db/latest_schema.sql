@@ -135,6 +135,7 @@ CREATE TABLE scheduler_leases (
 	lease_key VARCHAR(255) NOT NULL,
 	acquired_at BIGINT NOT NULL,
 	ttl_seconds INTEGER NOT NULL,
+	owner_token VARCHAR(36),
 	CONSTRAINT scheduler_leases_pk PRIMARY KEY (lease_key)
 )
 

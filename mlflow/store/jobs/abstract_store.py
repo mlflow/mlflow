@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Iterator
 
@@ -26,6 +27,12 @@ class JobUpdateStatus(str, Enum):
     WRONG_STATE = "WRONG_STATE"
 
 
+@dataclass(frozen=True)
+class SchedulerLeaseOwner:
+    lease_key: str
+    token: str
+
+
 @developer_stable
 class AbstractJobStore(ABC):
     """
@@ -45,6 +52,8 @@ class AbstractJobStore(ABC):
         timeout: float | None = None,
         creator: str | None = None,
         executor_backend: str | None = None,
+        *,
+        scheduler_owner: SchedulerLeaseOwner | None = None,
     ) -> Job:
         """
         Create a new job with the specified function and parameters.
@@ -56,6 +65,7 @@ class AbstractJobStore(ABC):
             creator: Username of the authenticated user creating the job, or ``None``
             executor_backend: Name of the executor backend selected for this job, or ``None``
                 when no backend was selected (e.g. the default engine)
+            scheduler_owner: If provided, create the job only while this scheduler owns the lease.
 
         Returns:
             Job entity instance

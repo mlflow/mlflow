@@ -48,6 +48,10 @@ MLFLOW_HUEY_INSTANCE_KEY = "_MLFLOW_HUEY_INSTANCE_KEY"
 # runner subprocess, used to avoid re-enqueuing jobs created after the server started.
 MLFLOW_SERVER_UP_TIME = "_MLFLOW_SERVER_UP_TIME"
 
+# Scheduler lease held by the coordinator and used to fence periodic submissions.
+PERIODIC_TASKS_LEASE_KEY = "periodic-tasks-scheduler"
+PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR = "_MLFLOW_SERVER_PERIODIC_TASKS_LEASE_TOKEN"
+
 # Secrets management - KEK (Key Encryption Key) environment variables
 # NOTE: These are duplicated in mlflow/utils/crypto.py for skinny client compatibility.
 # The canonical definitions are in mlflow/utils/crypto.py to avoid Flask import dependency.
