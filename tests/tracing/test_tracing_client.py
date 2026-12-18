@@ -955,3 +955,41 @@ def test_issue_client_forwards_extended_options():
             include_total_count=True,
             view="basic",
         )
+
+
+@pytest.mark.parametrize(
+    ("tracking_uri", "expected_server_uri"),
+    [
+        ("databricks://my-profile", "databricks://my-profile"),
+        ("sqlite:///mlruns.db", "databricks"),
+    ],
+)
+def test_volume_files_uses_databricks_credentials_for_the_tracking_uri(
+    tracking_uri, expected_server_uri
+):
+    with (
+        patch(
+            "mlflow.utils.databricks_utils.get_databricks_workspace_client_config"
+        ) as mock_config,
+        patch("databricks.sdk.WorkspaceClient") as mock_workspace_client,
+    ):
+        files = TracingClient(tracking_uri)._volume_files
+
+    mock_config.assert_called_once_with(expected_server_uri)
+    mock_workspace_client.assert_called_once_with(config=mock_config.return_value)
+    assert files is mock_workspace_client.return_value.files
+
+
+def test_download_volume_file_wraps_unexpected_errors():
+    client = TracingClient("databricks")
+    files = Mock()
+    files.download.side_effect = ConnectionError("connection reset")
+
+    with (
+        patch.object(TracingClient, "_volume_files", files),
+        pytest.raises(
+            MlflowException,
+            match="from the Unity Catalog Volume main.claims.photos: connection reset",
+        ),
+    ):
+        client._download_volume_file("/Volumes/main/claims/photos/claim_1.png")
