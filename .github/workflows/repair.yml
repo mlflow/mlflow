@@ -46,6 +46,7 @@ env:
   DRY_RUN: ${{ inputs.dry_run || false }}
   TRUSTED_REF: ${{ github.sha }}
   CONTEXT_PATH: /tmp/repair-context/context.json
+  DIFF_PATH: /tmp/repair-context/pr.diff
   OUT_DIR: /tmp/repair-out
   SCRIPT: .claude/skills/repair/scripts/cli.py
 
@@ -234,6 +235,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python "$SCRIPT" check-budget --context "$CONTEXT_PATH"
+      - name: Prepare PR diff
+        if: steps.budget.outputs.eligible == 'true'
+        working-directory: trusted
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ matrix.pr.number }}
+          HEAD_SHA: ${{ matrix.pr.head_sha }}
+        run: |
+          gh pr diff "$PR_NUMBER" --repo "$GH_REPO" | .claude/scripts/mask-diff.sh > "$DIFF_PATH"
+          head=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq .head.sha)
+          if [ "$head" != "$HEAD_SHA" ]; then
+            echo "::error::PR head changed while fetching the diff."
+            exit 1
+          fi
       - name: Repair PR
         if: steps.budget.outputs.eligible == 'true'
         working-directory: trusted
@@ -268,10 +283,11 @@ jobs:
           OTEL_LOG_TOOL_CONTENT: "1"
           OTEL_RESOURCE_ATTRIBUTES: github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
-          printf -v prompt '/repair "%s" "%s" "%s" "%s"' \
+          printf -v prompt '/repair "%s" "%s" "%s" "%s" "%s"' \
             "$GITHUB_WORKSPACE/trusted" \
             "$GITHUB_WORKSPACE/pr" \
             "$CONTEXT_PATH" \
+            "$DIFF_PATH" \
             "$OUT_DIR"
           token=$(cat /proc/sys/kernel/random/uuid)
           echo "::stop-commands::$token"
