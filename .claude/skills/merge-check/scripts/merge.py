@@ -68,7 +68,7 @@ class AutoMergeRequest(TypedDict):
 class PullRequest(TypedDict):
     id: str
     mergeStateStatus: str
-    reviewDecision: str | None
+    reviewDecision: str
     number: int
     state: str
     isDraft: bool
