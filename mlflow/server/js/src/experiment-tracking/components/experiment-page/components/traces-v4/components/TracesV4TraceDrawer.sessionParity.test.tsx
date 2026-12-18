@@ -120,7 +120,9 @@ describe('TracesV4TraceDrawer session parity with the session page', () => {
   test('does not navigate from the last turn to a repeated copy of itself', async () => {
     renderDrawer({ traceId: 'tr-turn-3', session: makeSession() });
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Previous trace' })).toBeEnabled(), { timeout: 10000 });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Previous trace' })).toBeEnabled(), {
+      timeout: 10000,
+    });
     expect(screen.getByRole('button', { name: 'Next trace' })).toBeDisabled();
   });
 
