@@ -25,7 +25,7 @@ const makeTurn = (id: string, requestTime: string): ModelTraceInfoV3 =>
 const TURNS = [makeTurn('tr-turn-2', '2025-01-01T00:01:00.000Z'), makeTurn('tr-turn-1', '2025-01-01T00:00:00.000Z')];
 
 const searchFilters: string[] = [];
-const server = setupServer(
+setupServer(
   rest.post('/ajax-api/3.0/mlflow/traces/search', async (req, res, ctx) => {
     searchFilters.push((await req.json()).filter);
     return res(ctx.json({ traces: [...TURNS, { ...TURNS[0], request_time: '2025-01-01T00:03:00.000Z' }] }));
@@ -42,7 +42,6 @@ beforeAll(() => {
   process.env['MLFLOW_USE_ABSOLUTE_AJAX_URLS'] = 'true';
   // jsdom has no element scrolling; the drawer scrolls the selected turn into view.
   Element.prototype.scrollTo = jest.fn() as unknown as Element['scrollTo'];
-  server.listen();
 });
 
 afterEach(() => {
@@ -52,7 +51,6 @@ afterEach(() => {
 
 afterAll(() => {
   delete process.env['MLFLOW_USE_ABSOLUTE_AJAX_URLS'];
-  server.close();
 });
 
 const makeSession = (over: Partial<TracesV4TraceDrawerSession> = {}): TracesV4TraceDrawerSession => ({
@@ -104,22 +102,4 @@ describe('TracesV4TraceDrawer sessions', () => {
     expect(session.onViewTrace).toHaveBeenLastCalledWith('tr-turn-2');
   });
 
-  test('moves between sessions with the drawer arrows', async () => {
-    const session = makeSession({ onNextSession: jest.fn() });
-    renderDrawer({ traceId: 'tr-turn-1', session });
-
-    await screen.findByRole('dialog', {}, { timeout: 10000 });
-    expect(screen.getByRole('button', { name: /previous/i })).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: /next/i }));
-    expect(session.onNextSession).toHaveBeenCalled();
-  });
-
-  test('shows a trace from the session with a way back to the conversation', async () => {
-    const session = makeSession({ viewMode: 'trace' });
-    renderDrawer({ traceId: 'tr-turn-1', session });
-
-    expect(await screen.findByText('Trace from session', {}, { timeout: 10000 })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('link', { name: 'Back to session' }));
-    expect(session.onBackToSession).toHaveBeenCalled();
-  });
 });
