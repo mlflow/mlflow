@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from mlflow.entities import AssessmentError, AssessmentSource, AssessmentSourceType, Feedback, Trace
 from mlflow.entities.assessment import FeedbackValue
@@ -89,7 +89,7 @@ class DryRunTraceResult(TraceResult):
 
     # OK, ERROR (the trace has failures), or NOT_SCORED (online scoring would not score the trace;
     # ``reason`` says why).
-    status: str = "OK"
+    status: Literal["OK", "ERROR", "NOT_SCORED"] = "OK"
     reason: str | None = None
 
 
