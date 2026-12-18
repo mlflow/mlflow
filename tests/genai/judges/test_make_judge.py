@@ -4360,6 +4360,36 @@ def test_conversation_with_timing_parameter(mock_invoke_judge_model, include_tim
     assert ("slowest spans:" in conversation_content) is include_timing
 
 
+@pytest.mark.parametrize("include_timing", [True, False])
+def test_include_timing_in_conversation_survives_serialization(
+    mock_invoke_judge_model, include_timing
+):
+    with mlflow.start_span(name="turn_0") as span:
+        span.set_inputs({"messages": [{"role": "user", "content": "Test question"}]})
+        span.set_outputs("Test response")
+        mlflow.update_current_trace(metadata={TraceMetadataKey.TRACE_SESSION: "test_session"})
+    trace = mlflow.get_trace(span.trace_id)
+
+    judge = make_judge(
+        name="test_timing_judge",
+        instructions="Evaluate this {{ conversation }}",
+        model="openai:/gpt-4",
+        include_timing_in_conversation=include_timing,
+    )
+
+    serialized = judge.model_dump()
+    pydantic_data = serialized["instructions_judge_pydantic_data"]
+    assert ("include_timing_in_conversation" in pydantic_data) is include_timing
+
+    deserialized = Scorer.model_validate(serialized)
+    assert deserialized._include_timing_in_conversation is include_timing
+
+    deserialized(session=[trace])
+
+    _, prompt, _ = mock_invoke_judge_model.calls[0]
+    assert ("Response duration:" in prompt[1].content) is include_timing
+
+
 def test_make_judge_preserves_non_ascii_in_template_variables():
     judge = make_judge(
         name="unicode_judge",
