@@ -53,12 +53,11 @@ afterAll(() => {
   delete process.env['MLFLOW_USE_ABSOLUTE_AJAX_URLS'];
 });
 
-const makeSession = (over: Partial<TracesV4TraceDrawerSession> = {}): TracesV4TraceDrawerSession => ({
+const makeSession = (): TracesV4TraceDrawerSession => ({
   sessionId: SESSION_ID,
   viewMode: 'session',
   onViewTrace: jest.fn(),
   onBackToSession: jest.fn(),
-  ...over,
 });
 
 const renderDrawer = ({ traceId, session }: { traceId?: string; session: TracesV4TraceDrawerSession }) =>
@@ -101,5 +100,4 @@ describe('TracesV4TraceDrawer sessions', () => {
     await userEvent.click(viewTraceButtons[1]);
     expect(session.onViewTrace).toHaveBeenLastCalledWith('tr-turn-2');
   });
-
 });

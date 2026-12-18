@@ -118,14 +118,12 @@ describe('TracesV4TraceDrawer session parity with the session page', () => {
     expect(screen.getByRole('button', { name: 'Previous trace' })).toBeDisabled();
   });
 
-
   test('does not navigate from the last turn to a repeated copy of itself', async () => {
     renderDrawer({ traceId: 'tr-turn-3', session: makeSession({ viewMode: 'trace' }) });
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Previous trace' })).toBeEnabled(), { timeout: 10000 });
     expect(screen.getByRole('button', { name: 'Next trace' })).toBeDisabled();
   });
-
 
   test('without a session the arrows still move through the page and no session is loaded', async () => {
     const onSelectTrace = jest.fn();
