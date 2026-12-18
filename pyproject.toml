@@ -315,8 +315,6 @@ explicit = true
 line-length = 100
 target-version = "py311"
 required-version = "0.17.7"
-# dev/ruff.py and the GitHub Actions problem matcher parse rule codes.
-output-prefer-rule-codes = true
 force-exclude = true
 extend-include = ["*.ipynb"]
 extension = { mdx = "markdown" }
