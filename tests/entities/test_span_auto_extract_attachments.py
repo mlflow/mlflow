@@ -1123,6 +1123,20 @@ def test_uc_trace_records_referenced_volumes_and_leaves_refs_untouched(uc_trace)
     assert metadata[TraceMetadataKey.INLINE_MEDIA_COUNT] == "1"
 
 
+def test_uc_trace_stores_reference_to_volume_file(uc_trace):
+    path = "/Volumes/main/claims/photos/claim_1.png"
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        uc_trace.set_inputs({"photo": Attachment.from_uc_volume(path)})
+
+    ref = uc_trace.inputs["photo"]
+    assert Attachment.parse_ref(ref)["volume_path"] == path
+    assert len(uc_trace._attachments) == 0
+    mock_warning.assert_not_called()
+    metadata = _trace_metadata()
+    assert metadata[TraceMetadataKey.REFERENCED_VOLUME_PREFIX + "main.claims.photos"] == "1"
+    assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
+
+
 # --- OTLP-only export ---
 
 
@@ -1180,3 +1194,13 @@ def test_otlp_only_export_inlines_explicit_attachment(otlp_only_exporter):
 
     outputs = _exported_attribute(otlp_only_exporter, SpanAttributeKey.OUTPUTS)
     assert outputs["chart"] == PNG_DATA_URI
+
+
+def test_otlp_only_export_keeps_volume_file_reference(otlp_only_exporter):
+    # The file is already in a Volume, so its reference stays a reference.
+    path = "/Volumes/main/claims/photos/claim_1.png"
+    with mlflow.start_span("tool") as span:
+        span.set_inputs({"photo": Attachment.from_uc_volume(path)})
+
+    ref = _exported_attribute(otlp_only_exporter, SpanAttributeKey.INPUTS)["photo"]
+    assert Attachment.parse_ref(ref)["volume_path"] == path
