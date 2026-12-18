@@ -1,5 +1,7 @@
 import mimetypes
+import re
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -7,6 +9,8 @@ from mlflow.exceptions import MlflowException
 from mlflow.utils.annotations import experimental
 
 _VOLUMES_PATH_PREFIX = "/Volumes/"
+# Matches an mlflow-attachment:// reference inside serialized span data.
+_ATTACHMENT_REF_RE = re.compile(r"mlflow-attachment://[^\s\"'\\]+")
 
 
 def _volume_full_name(volume_path: str) -> str | None:
@@ -166,3 +170,27 @@ class Attachment:
             "size": size,
             "volume_path": volume_path,
         }
+
+
+@dataclass(frozen=True)
+class TraceAttachment:
+    """
+    An attachment that a span of a trace references, as returned by
+    :py:func:`mlflow.get_trace_attachments`.
+
+    Args:
+        span_id: ID of the span that references the attachment.
+        ref: The ``mlflow-attachment://`` reference in the span.
+        content_type: The attachment's MIME type.
+        volume_path: The Unity Catalog Volume file the attachment is stored in, or ``None`` for
+            an attachment stored in the trace's artifact location.
+        content: The attachment's bytes, or ``None`` if it couldn't be read.
+        error: Why the attachment couldn't be read, or ``None`` if it was.
+    """
+
+    span_id: str
+    ref: str
+    content_type: str
+    volume_path: str | None
+    content: bytes | None
+    error: str | None

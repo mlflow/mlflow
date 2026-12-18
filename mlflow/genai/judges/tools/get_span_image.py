@@ -16,7 +16,6 @@ through the Databricks Files API as the identity running the judge.
 
 import base64
 import json
-import re
 from dataclasses import dataclass
 
 from mlflow.entities.trace import Trace
@@ -24,10 +23,8 @@ from mlflow.environment_variables import MLFLOW_TRACE_MAX_ATTACHMENT_SIZE
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.judges.tools.constants import ToolNames
-from mlflow.tracing.attachments import Attachment
+from mlflow.tracing.attachments import _ATTACHMENT_REF_RE, Attachment
 from mlflow.types.llm import FunctionToolDefinition, ToolDefinition, ToolParamsSchema
-
-_ATTACHMENT_REF_RE = re.compile(r"mlflow-attachment://[^\s\"'\\]+")
 
 # Unlike the write-time env var (MLFLOW_TRACE_MAX_ATTACHMENT_SIZE, unset by default), this
 # read path is ALWAYS capped: an oversized image inlined into the judge's context would
