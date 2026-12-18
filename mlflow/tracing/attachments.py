@@ -1,15 +1,11 @@
 import mimetypes
 import uuid
 from pathlib import Path
-from typing import Literal
 from urllib.parse import parse_qs, urlencode, urlparse
 
 from mlflow.exceptions import MlflowException
 
 _VOLUMES_PATH_PREFIX = "/Volumes/"
-# Who manages a file in a Unity Catalog Volume that a reference points to: "mlflow" for media
-# MLflow stored there itself, "customer" for an existing file of the user's.
-_VOLUME_FILE_OWNERS = ("mlflow", "customer")
 
 
 def _volume_full_name(volume_path: str) -> str | None:
@@ -61,13 +57,7 @@ class Attachment:
     def content_bytes(self) -> bytes:
         return self._content_bytes
 
-    def ref(
-        self,
-        trace_id: str,
-        *,
-        volume_path: str | None = None,
-        owner: Literal["mlflow", "customer"] | None = None,
-    ) -> str:
+    def ref(self, trace_id: str, *, volume_path: str | None = None) -> str:
         """
         Return the ``mlflow-attachment://`` reference that stands in for this attachment in span
         data.
@@ -77,26 +67,19 @@ class Attachment:
             volume_path: For an attachment stored in a Unity Catalog Volume, the file's path, such
                 as ``/Volumes/main/agents/media/photo.png``. Readers fetch the file from this path
                 instead of the trace's artifact location.
-            owner: Required with ``volume_path``. ``"mlflow"`` if MLflow stored the file, or
-                ``"customer"`` if the reference points to an existing file of the user's.
         """
         params = {
             "content_type": self._content_type,
             "trace_id": trace_id,
             "size": str(len(self._content_bytes)),
         }
-        if volume_path is not None or owner is not None:
-            if volume_path is None or _volume_full_name(volume_path) is None:
+        if volume_path is not None:
+            if _volume_full_name(volume_path) is None:
                 raise MlflowException.invalid_parameter_value(
                     "volume_path must be the path of a file in a Unity Catalog Volume, such as "
                     f"/Volumes/<catalog>/<schema>/<volume>/<file>. Got: {volume_path!r}"
                 )
-            if owner not in _VOLUME_FILE_OWNERS:
-                raise MlflowException.invalid_parameter_value(
-                    f"owner must be 'mlflow' or 'customer' when volume_path is set. Got: {owner!r}"
-                )
             params["volume_path"] = volume_path
-            params["owner"] = owner
         return f"mlflow-attachment://{self._id}?{urlencode(params)}"
 
     @staticmethod
@@ -118,12 +101,7 @@ class Attachment:
         if size is not None and size <= 0:
             size = None
         volume_path = params.get("volume_path", [None])[0]
-        owner = params.get("owner", [None])[0]
-        if (volume_path is not None or owner is not None) and (
-            volume_path is None
-            or _volume_full_name(volume_path) is None
-            or owner not in _VOLUME_FILE_OWNERS
-        ):
+        if volume_path is not None and _volume_full_name(volume_path) is None:
             return None
         return {
             "attachment_id": attachment_id,
@@ -131,5 +109,4 @@ class Attachment:
             "trace_id": trace_id,
             "size": size,
             "volume_path": volume_path,
-            "owner": owner,
         }

@@ -88,9 +88,9 @@ def test_attachment_upload_inside_server_with_proxied_artifact_root(tmp_path, mo
     assert artifact_repo.download_trace_attachment(attachment_id) == image_bytes
 
 
-def _volume_ref(volume_path, owner="mlflow"):
+def _volume_ref(volume_path):
     attachment = Attachment(content_type="image/png", content_bytes=b"img")
-    return attachment.ref("tr-123", volume_path=volume_path, owner=owner)
+    return attachment.ref("tr-123", volume_path=volume_path)
 
 
 def _logged_referenced_volumes(trace_id):
@@ -104,26 +104,22 @@ def _logged_referenced_volumes(trace_id):
 
 def test_trace_records_volumes_its_references_point_to():
     with mlflow.start_span(name="root") as root:
-        root.set_inputs({"photo": _volume_ref("/Volumes/main/claims/photos/a.png", "customer")})
+        root.set_inputs({"photo": _volume_ref("/Volumes/main/claims/photos/a.png")})
         with mlflow.start_span(name="model") as child:
             child.set_inputs({
                 "messages": [{"content": [_volume_ref("/Volumes/main/agents/media/tr/b.png")]}]
             })
-            child.set_outputs({
-                "image": _volume_ref("/Volumes/main/claims/photos/c.png", "customer")
-            })
+            child.set_outputs({"image": _volume_ref("/Volumes/main/claims/photos/c.png")})
 
     assert _logged_referenced_volumes(root.trace_id) == ["main.agents.media", "main.claims.photos"]
 
 
 def test_setting_inputs_again_drops_volumes_no_longer_referenced():
     with mlflow.start_span(name="root") as root:
-        root.set_inputs({"photo": _volume_ref("/Volumes/main/claims/photos/a.png", "customer")})
+        root.set_inputs({"photo": _volume_ref("/Volumes/main/claims/photos/a.png")})
         with mlflow.start_span(name="model") as child:
             child.set_inputs({"image": _volume_ref("/Volumes/main/agents/media/tr/b.png")})
-            child.set_inputs({
-                "image": _volume_ref("/Volumes/main/claims/photos/a.png", "customer")
-            })
+            child.set_inputs({"image": _volume_ref("/Volumes/main/claims/photos/a.png")})
 
     assert _logged_referenced_volumes(root.trace_id) == ["main.claims.photos"]
 
@@ -147,8 +143,8 @@ def test_volume_name_too_long_for_its_metadata_key_is_skipped(monkeypatch):
     ):
         span.set_inputs({
             "photos": [
-                _volume_ref(f"/Volumes/main/claims/{long_volume}/a.png", "customer"),
-                _volume_ref("/Volumes/main/claims/photos/b.png", "customer"),
+                _volume_ref(f"/Volumes/main/claims/{long_volume}/a.png"),
+                _volume_ref("/Volumes/main/claims/photos/b.png"),
             ]
         })
 

@@ -82,18 +82,14 @@ def test_ref_without_volume_path_omits_volume_params():
     ref = Attachment(content_type="image/png", content_bytes=b"data").ref("tr-abc123")
 
     assert "volume_path" not in ref
-    assert "owner" not in ref
-    parsed = Attachment.parse_ref(ref)
-    assert parsed["volume_path"] is None
-    assert parsed["owner"] is None
+    assert Attachment.parse_ref(ref)["volume_path"] is None
 
 
-@pytest.mark.parametrize("owner", ["mlflow", "customer"])
-def test_ref_with_volume_path_round_trips(owner):
+def test_ref_with_volume_path_round_trips():
     att = Attachment(content_type="image/png", content_bytes=b"data")
     volume_path = "/Volumes/main/agents/media/tr-abc123/photo 1.png"
 
-    parsed = Attachment.parse_ref(att.ref("tr-abc123", volume_path=volume_path, owner=owner))
+    parsed = Attachment.parse_ref(att.ref("tr-abc123", volume_path=volume_path))
 
     assert parsed == {
         "attachment_id": att.id,
@@ -101,37 +97,24 @@ def test_ref_with_volume_path_round_trips(owner):
         "trace_id": "tr-abc123",
         "size": 4,
         "volume_path": volume_path,
-        "owner": owner,
     }
 
 
 @pytest.mark.parametrize(
-    ("volume_path", "owner", "match"),
-    [
-        ("/tmp/photo.png", "mlflow", "volume_path must be the path of a file"),
-        ("/Volumes/main/agents/media", "mlflow", "volume_path must be the path of a file"),
-        ("/Volumes/main//media/photo.png", "mlflow", "volume_path must be the path of a file"),
-        ("/Volumes/main/agents/media/photo.png", None, "owner must be"),
-        ("/Volumes/main/agents/media/photo.png", "someone", "owner must be"),
-        (None, "mlflow", "volume_path must be the path of a file"),
-    ],
+    "volume_path",
+    ["/tmp/photo.png", "/Volumes/main/agents/media", "/Volumes/main//media/photo.png"],
 )
-def test_ref_rejects_invalid_volume_params(volume_path, owner, match):
+def test_ref_rejects_volume_path_outside_a_volume(volume_path):
     att = Attachment(content_type="image/png", content_bytes=b"data")
-    with pytest.raises(MlflowException, match=match):
-        att.ref("tr-abc123", volume_path=volume_path, owner=owner)
+    with pytest.raises(MlflowException, match="volume_path must be the path of a file"):
+        att.ref("tr-abc123", volume_path=volume_path)
 
 
 @pytest.mark.parametrize(
     "query",
-    [
-        "volume_path=%2FVolumes%2Fmain%2Fagents%2Fmedia%2Fphoto.png",
-        "owner=mlflow",
-        "volume_path=%2Ftmp%2Fphoto.png&owner=mlflow",
-        "volume_path=%2FVolumes%2Fmain%2Fagents%2Fmedia%2Fphoto.png&owner=someone",
-    ],
+    ["volume_path=%2Ftmp%2Fphoto.png", "volume_path=%2FVolumes%2Fmain%2Fagents%2Fmedia"],
 )
-def test_parse_ref_rejects_invalid_volume_params(query):
+def test_parse_ref_rejects_volume_path_outside_a_volume(query):
     ref = f"mlflow-attachment://abc?content_type=image%2Fpng&trace_id=tr-1&size=4&{query}"
     assert Attachment.parse_ref(ref) is None
 
