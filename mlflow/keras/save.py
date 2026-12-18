@@ -35,9 +35,7 @@ from mlflow.utils.environment import (
     _PythonEnv,
 )
 from mlflow.utils.file_utils import get_total_file_size, write_to
-from mlflow.utils.model_utils import (
-    _validate_and_prepare_target_save_path,
-)
+from mlflow.utils.model_utils import _validate_and_prepare_target_save_path
 from mlflow.utils.requirements_utils import _get_pinned_requirement
 
 FLAVOR_NAME = "keras"
