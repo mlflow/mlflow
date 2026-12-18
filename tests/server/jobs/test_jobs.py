@@ -320,16 +320,16 @@ def test_job_queue_parallelism(monkeypatch, tmp_path):
             p3_succeeded_count = 0
 
             jobs = list(job_store.list_jobs())
-            for job in jobs:
-                if job.job_name == "job_fun_parallelism2":
-                    if job.status == JobStatus.RUNNING:
+            for submitted_job in jobs:
+                if submitted_job.job_name == "job_fun_parallelism2":
+                    if submitted_job.status == JobStatus.RUNNING:
                         p2_parallelism += 1
-                    elif job.status == JobStatus.SUCCEEDED:
+                    elif submitted_job.status == JobStatus.SUCCEEDED:
                         p2_succeeded_count += 1
-                elif job.job_name == "job_fun_parallelism3":
-                    if job.status == JobStatus.RUNNING:
+                elif submitted_job.job_name == "job_fun_parallelism3":
+                    if submitted_job.status == JobStatus.RUNNING:
                         p3_parallelism += 1
-                    elif job.status == JobStatus.SUCCEEDED:
+                    elif submitted_job.status == JobStatus.SUCCEEDED:
                         p3_succeeded_count += 1
 
             if p2_parallelism > p2_peak_parallelism:
