@@ -144,6 +144,7 @@ from mlflow.prompt.registry_utils import validate_prompt_version_tag_key_is_muta
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
+    ENDPOINT_NOT_FOUND,
     FEATURE_DISABLED,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
@@ -1548,13 +1549,17 @@ def _disable_unless_serve_artifacts(func):
     @wraps(func)
     def wrapper(*args, **kwargs):
         if not _is_serving_proxied_artifacts():
+            # 404 rather than 503: the client retries 503 as a transient failure.
+            e = MlflowException(
+                f"Endpoint: {request.url_rule} disabled due to the mlflow server running "
+                "with `--no-serve-artifacts`. To enable artifacts server functionality, "
+                "run `mlflow server` with `--serve-artifacts`",
+                error_code=ENDPOINT_NOT_FOUND,
+            )
             return Response(
-                (
-                    f"Endpoint: {request.url_rule} disabled due to the mlflow server running "
-                    "with `--no-serve-artifacts`. To enable artifacts server functionality, "
-                    "run `mlflow server` with `--serve-artifacts`"
-                ),
-                503,
+                e.serialize_as_json(),
+                status=e.get_http_status_code(),
+                mimetype="application/json",
             )
         return func(*args, **kwargs)
 
