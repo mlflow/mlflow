@@ -151,3 +151,25 @@ def test_volume_name_too_long_for_its_metadata_key_is_skipped(monkeypatch):
     assert _logged_referenced_volumes(span.trace_id) == ["main.claims.photos"]
     mock_warning.assert_called_once()
     assert f"main.claims.{long_volume}" in mock_warning.call_args[0][0]
+
+
+def test_volume_file_reference_on_trace_outside_uc_is_kept_with_a_warning(monkeypatch):
+    monkeypatch.setattr("mlflow.entities.span._volume_file_reference_warning_logged", False)
+    path = "/Volumes/main/claims/photos/claim_1.png"
+    with (
+        mock.patch("mlflow.entities.span._logger.warning") as mock_warning,
+        mlflow.start_span(name="root") as span,
+    ):
+        span.set_inputs({
+            "photo": Attachment.from_uc_volume(path),
+            "scan": Attachment.from_uc_volume("/Volumes/main/claims/scans/claim_1.pdf"),
+        })
+        uploads = dict(span._attachments)
+
+    assert uploads == {}
+    mock_warning.assert_called_once()
+    assert "stored in Unity Catalog" in mock_warning.call_args[0][0]
+    mlflow.flush_trace_async_logging()
+    stored = mlflow.get_trace(span.trace_id).data.spans[0].inputs
+    assert Attachment.parse_ref(stored["photo"])["volume_path"] == path
+    assert _logged_referenced_volumes(span.trace_id) == ["main.claims.photos", "main.claims.scans"]

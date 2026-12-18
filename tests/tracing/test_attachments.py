@@ -170,3 +170,57 @@ def test_parse_ref_invalid_size(bad_size):
     parsed = Attachment.parse_ref(uri)
     assert parsed is not None
     assert parsed["size"] is None
+
+
+@pytest.mark.parametrize(
+    ("path", "expected_content_type"),
+    [
+        ("/Volumes/main/claims/photos/claim_1.png", "image/png"),
+        ("/Volumes/main/claims/docs/report.pdf", "application/pdf"),
+        ("/Volumes/main/claims/raw/blob", "application/octet-stream"),
+    ],
+)
+def test_from_uc_volume_guesses_content_type(path, expected_content_type):
+    att = Attachment.from_uc_volume(path)
+
+    assert att.volume_path == path
+    assert att.content_type == expected_content_type
+    assert att.content_bytes == b""
+
+
+def test_from_uc_volume_with_content_type():
+    att = Attachment.from_uc_volume("/Volumes/main/claims/raw/blob", content_type="audio/wav")
+    assert att.content_type == "audio/wav"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/tmp/claim_1.png",
+        "/Volumes/main/claims/photos",
+        "dbfs:/Volumes/main/claims/photos/claim_1.png",
+    ],
+)
+def test_from_uc_volume_rejects_path_outside_a_volume(path):
+    with pytest.raises(MlflowException, match="path must be the path of a file"):
+        Attachment.from_uc_volume(path)
+
+
+def test_from_uc_volume_ref_points_at_the_file_without_a_size():
+    path = "/Volumes/main/claims/photos/claim_1.png"
+    att = Attachment.from_uc_volume(path)
+
+    ref = att.ref("tr-abc123")
+
+    assert "size=" not in ref
+    assert Attachment.parse_ref(ref) == {
+        "attachment_id": att.id,
+        "content_type": "image/png",
+        "trace_id": "tr-abc123",
+        "size": None,
+        "volume_path": path,
+    }
+
+
+def test_attachment_with_bytes_has_no_volume_path():
+    assert Attachment(content_type="image/png", content_bytes=b"data").volume_path is None

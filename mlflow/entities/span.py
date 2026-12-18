@@ -63,6 +63,7 @@ _logger = logging.getLogger(__name__)
 _UC_INLINE_MEDIA_BUDGET_BYTES = 4 * 1024 * 1024
 _uc_inline_media_budget_warning_logged = False
 _referenced_volume_name_warning_logged = False
+_volume_file_reference_warning_logged = False
 
 
 @dataclass
@@ -809,6 +810,19 @@ def _decode_media_bytes(data: str) -> bytes | None:
         return None
 
 
+def _warn_volume_file_reference_outside_uc():
+    global _volume_file_reference_warning_logged
+
+    if _volume_file_reference_warning_logged:
+        return
+    _volume_file_reference_warning_logged = True
+    _logger.warning(
+        "References to Unity Catalog Volume files (Attachment.from_uc_volume) are for traces "
+        "stored in Unity Catalog. The reference is kept in the span, but readers of this trace "
+        "may not be able to load the file."
+    )
+
+
 def _warn_referenced_volume_name_too_long(volume: str):
     global _referenced_volume_name_warning_logged
 
@@ -1164,6 +1178,13 @@ class LiveSpan(Span):
 
         if not self._is_recording():
             _logger.debug("Skipping attachment storage because the span is no longer recording.")
+            return attachment.ref(self.trace_id)
+
+        if attachment.volume_path is not None:
+            # The file is already in a Volume, so the reference is all the span needs: there's
+            # nothing to upload, keep inline or check the size of.
+            if not self._is_uc_trace():
+                _warn_volume_file_reference_outside_uc()
             return attachment.ref(self.trace_id)
 
         # An OTLP-only export uploads no attachments, so a reference would point at nothing.
