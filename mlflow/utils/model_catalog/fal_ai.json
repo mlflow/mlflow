@@ -10657,6 +10657,39 @@
       },
       "last_updated_at": "2026-11-11"
     },
+    "meta/muse-video-2/image-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-18"
+    },
+    "meta/muse-video-2/reference-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-18"
+    },
+    "meta/muse-video-2/text-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-18"
+    },
     "microsoft/mai-image-2.7/edit": {
       "mode": "image_generation",
       "capabilities": {

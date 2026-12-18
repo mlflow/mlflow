@@ -7,7 +7,6 @@ from packaging.version import Version
 from tests.helper_functions import start_mock_openai_server
 
 _OPENAI_MAJOR = Version(importlib.metadata.version("openai")).major
-is_v1 = _OPENAI_MAJOR >= 1
 
 if _OPENAI_MAJOR >= 3:
     import httpx2 as httpx

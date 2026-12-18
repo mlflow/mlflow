@@ -84,6 +84,7 @@ from mlflow.tracing.assessment import (
 from mlflow.tracing.client import TracingClient
 from mlflow.utils.jsonpath_utils import (
     filter_json_by_fields,
+    has_wildcard,
     jsonpath_extract_values,
     validate_field_paths,
 )
@@ -357,7 +358,7 @@ def search_traces(
         ]
 
     if output == "jsonl":
-        unmatched_fields = [field for field in (field_list or []) if "*" not in field]
+        unmatched_fields = [field for field in (field_list or []) if not has_wildcard(field)]
         sample_data = None
         while True:
             for trace in traces:

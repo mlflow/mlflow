@@ -430,7 +430,10 @@ def test_search_all_pages_requires_jsonl(runner, output):
 
 
 @pytest.mark.parametrize("empty_first_page", [False, True])
-def test_search_jsonl_validates_fields(runner, search_trace, empty_first_page):
+@pytest.mark.parametrize(
+    "extract_fields", ["invalid.field", "info.trace_i*", "info.tags.`*`", "info.tags.a*b"]
+)
+def test_search_jsonl_validates_fields(runner, search_trace, empty_first_page, extract_fields):
     with mock.patch("mlflow.cli.traces.TracingClient") as client:
         client.return_value.search_traces.side_effect = (
             [PagedList([], "next")] if empty_first_page else []
@@ -445,7 +448,7 @@ def test_search_jsonl_validates_fields(runner, search_trace, empty_first_page):
                 "jsonl",
                 "--all-pages",
                 "--extract-fields",
-                "invalid.field",
+                extract_fields,
             ],
         )
     assert result.exit_code == 2
@@ -496,11 +499,14 @@ def test_search_all_pages_requires_positive_page_size(runner, max_results):
 
 @pytest.mark.parametrize("separate_pages", [False, True])
 @pytest.mark.parametrize("empty_first_page", [False, True])
-def test_search_jsonl_optional_fields(runner, search_trace, separate_pages, empty_first_page):
+@pytest.mark.parametrize("tag_name", ["special", "*", "a*b"])
+def test_search_jsonl_optional_fields(
+    runner, search_trace, separate_pages, empty_first_page, tag_name
+):
     missing = copy.deepcopy(search_trace)
     missing.info.tags.clear()
     present = copy.deepcopy(missing)
-    present.info.tags["special"] = "value"
+    present.info.tags[tag_name] = "value"
     traces = [missing, present]
     pages = (
         [PagedList([traces[0]], "next"), PagedList([traces[1]], None)]
@@ -521,11 +527,32 @@ def test_search_jsonl_optional_fields(runner, search_trace, separate_pages, empt
                 "jsonl",
                 "--all-pages",
                 "--extract-fields",
-                "info.tags.special",
+                f"info.tags.`{tag_name}`",
             ],
         )
     assert result.exit_code == 0, result.output
     assert [json.loads(line) for line in result.stdout.splitlines()] == [
         {},
-        {"info": {"tags": {"special": "value"}}},
+        {"info": {"tags": {tag_name: "value"}}},
     ]
+
+
+@pytest.mark.parametrize("extract_fields", ["info.tags.*", "data.spans.*.name"])
+def test_search_jsonl_allows_unmatched_wildcards(runner, search_trace, extract_fields):
+    search_trace.info.tags.clear()
+    with mock.patch("mlflow.cli.traces.TracingClient") as client:
+        client.return_value.search_traces.return_value = PagedList([search_trace], None)
+        result = runner.invoke(
+            commands,
+            [
+                "search",
+                "--experiment-id",
+                "1",
+                "--output",
+                "jsonl",
+                "--extract-fields",
+                extract_fields,
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {}

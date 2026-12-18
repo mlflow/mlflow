@@ -3,7 +3,6 @@ import json
 
 import openai
 import pytest
-from packaging.version import Version
 
 import mlflow
 from mlflow.entities.span import SpanType
@@ -11,12 +10,6 @@ from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 
 from tests.openai.conftest import mock_openai_response
 from tests.tracing.helper import get_traces
-
-if Version(openai.__version__) < Version("1.66.00"):
-    pytest.skip(
-        "OpenAI < 1.66.0 does not support the Responses API.",
-        allow_module_level=True,
-    )
 
 
 @pytest.fixture(params=[True, False], ids=["sync", "async"])
