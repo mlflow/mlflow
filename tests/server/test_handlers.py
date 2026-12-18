@@ -3614,6 +3614,64 @@ def test_get_trace_artifact_repo(location, expected_class, expected_uri, monkeyp
     assert repo.artifact_uri == expected_uri
 
 
+@pytest.mark.parametrize(
+    ("workspace", "location", "expected_uri"),
+    [
+        # A workspace whose default_artifact_root is proxied stores unprefixed locations.
+        (
+            "team-b",
+            "mlflow-artifacts:/2/traces/123/artifacts",
+            "s3://bucket/workspaces/team-b/2/traces/123/artifacts",
+        ),
+        # Locations inherited from the server's root already carry the prefix.
+        (
+            "team-a",
+            "mlflow-artifacts:/workspaces/team-a/1/traces/123/artifacts",
+            "s3://bucket/workspaces/team-a/1/traces/123/artifacts",
+        ),
+        # The default workspace keeps the legacy unprefixed layout.
+        (
+            DEFAULT_WORKSPACE_NAME,
+            "mlflow-artifacts:/0/traces/123/artifacts",
+            "s3://bucket/0/traces/123/artifacts",
+        ),
+    ],
+)
+def test_get_trace_artifact_repo_scopes_proxied_location_to_workspace(
+    workspace, location, expected_uri, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "true")
+    monkeypatch.setenv(ARTIFACTS_DESTINATION_ENV_VAR, "s3://bucket")
+    trace_info = TraceInfo(
+        trace_id="123",
+        trace_location=EntityTraceLocation.from_experiment_id("0"),
+        request_time=0,
+        execution_duration=1,
+        state=TraceState.OK,
+        tags={MLFLOW_ARTIFACT_LOCATION: location},
+    )
+    with WorkspaceContext(workspace):
+        repo = _get_trace_artifact_repo(trace_info)
+    assert repo.artifact_uri == expected_uri
+
+
+def test_get_trace_artifact_repo_rejects_other_workspace_location(monkeypatch):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "true")
+    monkeypatch.setenv(ARTIFACTS_DESTINATION_ENV_VAR, "s3://bucket")
+    trace_info = TraceInfo(
+        trace_id="123",
+        trace_location=EntityTraceLocation.from_experiment_id("0"),
+        request_time=0,
+        execution_duration=1,
+        state=TraceState.OK,
+        tags={MLFLOW_ARTIFACT_LOCATION: "mlflow-artifacts:/workspaces/team-b/1/traces/123"},
+    )
+    with WorkspaceContext("team-a"), pytest.raises(MlflowException, match="targets workspace"):
+        _get_trace_artifact_repo(trace_info)
+
+
 ### Prompt Registry Tests ###
 def test_create_prompt_as_registered_model(mock_get_request_message, mock_model_registry_store):
     tags = [RegisteredModelTag(key=IS_PROMPT_TAG_KEY, value="true")]
@@ -9650,6 +9708,25 @@ def test_get_artifact_handler_serves_foreign_host_when_scheme_allowed(monkeypatc
             get_artifact_handler()
 
     mock_get_repo.assert_called_once_with("ftp://internal-host:21/pub/run1/artifacts")
+
+
+@pytest.mark.parametrize(
+    ("handler", "method"),
+    [(_download_artifact, "GET"), (_upload_artifact, "PUT")],
+)
+def test_proxied_artifact_handlers_return_404_under_no_serve_artifacts(
+    monkeypatch, handler, method
+):
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "false")
+
+    with app.test_request_context(method=method):
+        response = handler("model.pkl")
+
+    assert response.status_code == 404
+    assert response.mimetype == "application/json"
+    body = json.loads(response.get_data(as_text=True))
+    assert body["error_code"] == "ENDPOINT_NOT_FOUND"
+    assert "--serve-artifacts" in body["message"]
 
 
 def test_get_artifact_handler_http_root_under_no_serve_artifacts_is_refused(monkeypatch):

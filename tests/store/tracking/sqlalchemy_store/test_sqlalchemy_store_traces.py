@@ -8414,7 +8414,6 @@ def _archive_traces(
         return store.archive_traces(**kwargs)
 
 
-@pytest.fixture
 def test_log_spans_rejects_archived_trace_in_multi_trace_batch(store: SqlAlchemyStore):
     experiment_id = store.create_experiment("test_multi_trace_archived_experiment")
     archived_trace_id = "tr-multi-archived"

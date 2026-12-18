@@ -124,6 +124,8 @@ Once running:
 
 You can now log runs, metrics, artifacts, and models to your local MLflow instance.
 
+All published ports (MLflow, PostgreSQL, and RustFS) are bound to `127.0.0.1`, so the stack is reachable only from the machine running it. Before exposing it to other hosts, change the example credentials in `.env` and enable authentication on the MLflow server (for example, add `Flask-WTF` to the `pip install` line and `--app-name basic-auth` to the `mlflow server` command in `docker-compose.yml`, and set `MLFLOW_FLASK_SERVER_SECRET_KEY` and `MLFLOW_AUTH_ADMIN_PASSWORD` in the `mlflow` service's `environment`), then remove the `127.0.0.1:` prefix from the relevant `ports` entry in `docker-compose.yml`.
+
 ---
 
 ## 5. Shutdown
