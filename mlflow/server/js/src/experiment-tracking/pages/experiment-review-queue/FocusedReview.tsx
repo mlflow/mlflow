@@ -658,9 +658,7 @@ export const FocusedReview = ({
                       {answered ? (
                         <CheckIcon css={{ fontSize: 16 }} />
                       ) : (
-                        <span
-                          css={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: unansweredColor }}
-                        />
+                        <span css={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: unansweredColor }} />
                       )}
                     </span>
                     <div
