@@ -261,7 +261,7 @@ Open the tabs below to see examples of custom scorers that evaluate the detailed
         # Gather the URIs of all retrieved documents (stored in each document's metadata)
         retrieved_uris = set()
         for span in retriever_spans:
-            retrieved_uris.update(doc.get("metadata", {}).get("doc_uri") for doc in span.outputs)
+            retrieved_uris.update(doc.get("metadata", {}).get("doc_uri") for doc in span.outputs or [])
 
         # Compute the recall
         true_positives = len(expected_uris & retrieved_uris)
