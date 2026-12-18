@@ -1,7 +1,7 @@
 import json
 import logging
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from mlflow.data.dataset import Dataset
 from mlflow.data.dataset_source import DatasetSource
@@ -20,6 +20,7 @@ _MAX_ROWS_FOR_DIGEST_COMPUTATION_AND_SCHEMA_INFERENCE = 10000
 
 if TYPE_CHECKING:
     import datasets
+    import pandas as pd
 
 
 class HuggingFaceDataset(Dataset, PyFuncConvertibleDatasetMixin):
@@ -27,19 +28,21 @@ class HuggingFaceDataset(Dataset, PyFuncConvertibleDatasetMixin):
     Represents a HuggingFace dataset for use with MLflow Tracking.
     """
 
-    def __init__(  # noqa: D417
+    def __init__(
         self,
         ds: "datasets.Dataset",
         source: HuggingFaceDatasetSource,
-        targets: Optional[str] = None,
-        name: Optional[str] = None,
-        digest: Optional[str] = None,
+        targets: str | None = None,
+        name: str | None = None,
+        digest: str | None = None,
     ):
         """
         Args:
             ds: A Hugging Face dataset. Must be an instance of `datasets.Dataset`.
                 Other types, such as :py:class:`datasets.DatasetDict`, are not supported.
             source: The source of the Hugging Face dataset.
+            targets: The optional name of the Hugging Face dataset column containing targets
+                (labels) for supervised learning.
             name: The name of the dataset. E.g. "wiki_train". If unspecified, a name is
                 automatically generated.
             digest: The digest (hash, fingerprint) of the dataset. If unspecified, a digest
@@ -61,12 +64,17 @@ class HuggingFaceDataset(Dataset, PyFuncConvertibleDatasetMixin):
         Computes a digest for the dataset. Called if the user doesn't supply
         a digest when constructing the dataset.
         """
-        df = next(
+        return compute_pandas_digest(self._first_rows_as_pandas())
+
+    def _first_rows_as_pandas(self) -> "pd.DataFrame":
+        if self._ds.num_rows == 0:
+            # The batched conversion yields nothing for an empty dataset.
+            return self._ds.to_pandas()
+        return next(
             self._ds.to_pandas(
                 batch_size=_MAX_ROWS_FOR_DIGEST_COMPUTATION_AND_SCHEMA_INFERENCE, batched=True
             )
         )
-        return compute_pandas_digest(df)
 
     def to_dict(self) -> dict[str, str]:
         """Create config dictionary for the dataset.
@@ -76,12 +84,10 @@ class HuggingFaceDataset(Dataset, PyFuncConvertibleDatasetMixin):
         """
         schema = json.dumps({"mlflow_colspec": self.schema.to_dict()}) if self.schema else None
         config = super().to_dict()
-        config.update(
-            {
-                "schema": schema,
-                "profile": json.dumps(self.profile),
-            }
-        )
+        config.update({
+            "schema": schema,
+            "profile": json.dumps(self.profile),
+        })
         return config
 
     @property
@@ -95,7 +101,7 @@ class HuggingFaceDataset(Dataset, PyFuncConvertibleDatasetMixin):
         return self._ds
 
     @property
-    def targets(self) -> Optional[str]:
+    def targets(self) -> str | None:
         """
         The name of the Hugging Face dataset column containing targets (labels) for supervised
         learning.
@@ -115,7 +121,7 @@ class HuggingFaceDataset(Dataset, PyFuncConvertibleDatasetMixin):
         return self._source
 
     @property
-    def profile(self) -> Optional[Any]:
+    def profile(self) -> Any | None:
         """
         Summary statistics for the Hugging Face dataset, including the number of rows,
         size, and size in bytes.
@@ -127,17 +133,12 @@ class HuggingFaceDataset(Dataset, PyFuncConvertibleDatasetMixin):
         }
 
     @cached_property
-    def schema(self) -> Optional[Schema]:
+    def schema(self) -> Schema | None:
         """
         The MLflow ColSpec schema of the Hugging Face dataset.
         """
         try:
-            df = next(
-                self._ds.to_pandas(
-                    batch_size=_MAX_ROWS_FOR_DIGEST_COMPUTATION_AND_SCHEMA_INFERENCE, batched=True
-                )
-            )
-            return _infer_schema(df)
+            return _infer_schema(self._first_rows_as_pandas())
         except Exception as e:
             _logger.warning("Failed to infer schema for Hugging Face dataset. Exception: %s", e)
             return None
@@ -177,15 +178,15 @@ class HuggingFaceDataset(Dataset, PyFuncConvertibleDatasetMixin):
 
 def from_huggingface(
     ds,
-    path: Optional[str] = None,
-    targets: Optional[str] = None,
-    data_dir: Optional[str] = None,
-    data_files: Optional[Union[str, Sequence[str], Mapping[str, Union[str, Sequence[str]]]]] = None,
+    path: str | None = None,
+    targets: str | None = None,
+    data_dir: str | None = None,
+    data_files: str | Sequence[str] | Mapping[str, str | Sequence[str]] | None = None,
     revision=None,
-    name: Optional[str] = None,
-    digest: Optional[str] = None,
-    trust_remote_code: Optional[bool] = None,
-    source: Optional[Union[str, DatasetSource]] = None,
+    name: str | None = None,
+    digest: str | None = None,
+    trust_remote_code: bool | None = None,
+    source: str | DatasetSource | None = None,
 ) -> HuggingFaceDataset:
     """
     Create a `mlflow.data.huggingface_dataset.HuggingFaceDataset` from a Hugging Face dataset.

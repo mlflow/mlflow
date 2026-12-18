@@ -1,6 +1,7 @@
 import paddle
 
 import mlflow
+from mlflow.tracking.fluent import _initialize_logged_model
 from mlflow.utils.autologging_utils import (
     BatchMetricsLogger,
     ExceptionSafeAbstractClass,
@@ -101,7 +102,7 @@ def patched_fit(original, self, *args, **kwargs):
 
     model_id = None
     if log_models:
-        model_id = mlflow.initialize_logged_model("model").model_id
+        model_id = _initialize_logged_model("model", flavor=mlflow.paddle.FLAVOR_NAME).model_id
     metrics_logger = BatchMetricsLogger(run_id, tracking_uri, model_id=model_id)
 
     early_stop_callback = None
@@ -115,7 +116,7 @@ def patched_fit(original, self, *args, **kwargs):
                 early_stop_callback = callback
                 _log_early_stop_params(early_stop_callback, client, run_id)
                 break
-        kwargs["callbacks"].append(mlflow_callback)
+        kwargs["callbacks"] = [*callbacks, mlflow_callback]
     else:
         kwargs["callbacks"] = [mlflow_callback]
     client.flush(synchronous=False)

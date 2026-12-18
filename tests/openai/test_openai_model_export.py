@@ -1,4 +1,3 @@
-import importlib
 import json
 from unittest import mock
 
@@ -16,7 +15,6 @@ from mlflow.models.utils import load_serving_example
 from mlflow.types.schema import ColSpec, ParamSchema, ParamSpec, Schema, TensorSpec
 
 from tests.helper_functions import pyfunc_serve_and_score_model
-from tests.openai.conftest import is_v1
 
 
 @pytest.fixture(scope="module")
@@ -25,31 +23,12 @@ def spark():
         yield s
 
 
-def chat_completions():
-    return openai.chat.completions if is_v1 else openai.ChatCompletion
-
-
-def completions():
-    return openai.completions if is_v1 else openai.Completion
-
-
-def embeddings():
-    return openai.embeddings if is_v1 else openai.Embedding
-
-
 @pytest.fixture(autouse=True)
 def set_envs(monkeypatch, mock_openai):
-    monkeypatch.setenvs(
-        {
-            "MLFLOW_TESTING": "true",
-            "OPENAI_API_KEY": "test",
-            "OPENAI_API_BASE": mock_openai,
-        }
-    )
-    if is_v1:
-        openai.base_url = mock_openai
-    else:
-        importlib.reload(openai)
+    monkeypatch.setenv("MLFLOW_TESTING", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("OPENAI_API_BASE", mock_openai)
+    openai.base_url = mock_openai
 
 
 def test_log_model():
@@ -72,20 +51,18 @@ def test_log_model():
 def test_chat_single_variable(tmp_path):
     mlflow.openai.save_model(
         model="gpt-4o-mini",
-        task=chat_completions(),
+        task=openai.chat.completions,
         path=tmp_path,
         messages=[{"role": "user", "content": "{x}"}],
     )
 
     model = mlflow.pyfunc.load_model(tmp_path)
-    data = pd.DataFrame(
-        {
-            "x": [
-                "a",
-                "b",
-            ]
-        }
-    )
+    data = pd.DataFrame({
+        "x": [
+            "a",
+            "b",
+        ]
+    })
     expected_output = [
         [{"content": "a", "role": "user"}],
         [{"content": "b", "role": "user"}],
@@ -108,20 +85,18 @@ def test_chat_single_variable(tmp_path):
 def test_completion_single_variable(tmp_path):
     mlflow.openai.save_model(
         model="text-davinci-003",
-        task=completions(),
+        task=openai.completions,
         path=tmp_path,
         prompt="Say {text}",
     )
 
     model = mlflow.pyfunc.load_model(tmp_path)
-    data = pd.DataFrame(
-        {
-            "x": [
-                "this is a test",
-                "this is another test",
-            ]
-        }
-    )
+    data = pd.DataFrame({
+        "x": [
+            "this is a test",
+            "this is another test",
+        ]
+    })
     expected_output = ["Say this is a test", "Say this is another test"]
     assert model.predict(data) == expected_output
 
@@ -141,7 +116,7 @@ def test_completion_single_variable(tmp_path):
 def test_chat_multiple_variables(tmp_path):
     mlflow.openai.save_model(
         model="gpt-4o-mini",
-        task=chat_completions(),
+        task=openai.chat.completions,
         path=tmp_path,
         messages=[{"role": "user", "content": "{x} {y}"}],
     )
@@ -155,18 +130,16 @@ def test_chat_multiple_variables(tmp_path):
     ]
 
     model = mlflow.pyfunc.load_model(tmp_path)
-    data = pd.DataFrame(
-        {
-            "x": [
-                "a",
-                "b",
-            ],
-            "y": [
-                "c",
-                "d",
-            ],
-        }
-    )
+    data = pd.DataFrame({
+        "x": [
+            "a",
+            "b",
+        ],
+        "y": [
+            "c",
+            "d",
+        ],
+    })
     expected_output = [
         [{"content": "a c", "role": "user"}],
         [{"content": "b d", "role": "user"}],
@@ -183,7 +156,7 @@ def test_chat_multiple_variables(tmp_path):
 def test_chat_role_content(tmp_path):
     mlflow.openai.save_model(
         model="gpt-4o-mini",
-        task=chat_completions(),
+        task=openai.chat.completions,
         path=tmp_path,
         messages=[{"role": "{role}", "content": "{content}"}],
     )
@@ -197,18 +170,16 @@ def test_chat_role_content(tmp_path):
     ]
 
     model = mlflow.pyfunc.load_model(tmp_path)
-    data = pd.DataFrame(
-        {
-            "role": [
-                "system",
-                "user",
-            ],
-            "content": [
-                "c",
-                "d",
-            ],
-        }
-    )
+    data = pd.DataFrame({
+        "role": [
+            "system",
+            "user",
+        ],
+        "content": [
+            "c",
+            "d",
+        ],
+    })
     expected_output = [
         [{"content": "c", "role": "system"}],
         [{"content": "d", "role": "user"}],
@@ -219,7 +190,7 @@ def test_chat_role_content(tmp_path):
 def test_completion_multiple_variables(tmp_path):
     mlflow.openai.save_model(
         model="text-davinci-003",
-        task=completions(),
+        task=openai.completions,
         path=tmp_path,
         prompt="Say {x} and {y}",
     )
@@ -233,18 +204,16 @@ def test_completion_multiple_variables(tmp_path):
     ]
 
     model = mlflow.pyfunc.load_model(tmp_path)
-    data = pd.DataFrame(
-        {
-            "x": [
-                "a",
-                "b",
-            ],
-            "y": [
-                "c",
-                "d",
-            ],
-        }
-    )
+    data = pd.DataFrame({
+        "x": [
+            "a",
+            "b",
+        ],
+        "y": [
+            "c",
+            "d",
+        ],
+    })
     expected_output = ["Say a and c", "Say b and d"]
     assert model.predict(data) == expected_output
 
@@ -258,7 +227,7 @@ def test_completion_multiple_variables(tmp_path):
 def test_chat_multiple_messages(tmp_path):
     mlflow.openai.save_model(
         model="gpt-4o-mini",
-        task=chat_completions(),
+        task=openai.chat.completions,
         path=tmp_path,
         messages=[
             {"role": "user", "content": "{x}"},
@@ -275,18 +244,16 @@ def test_chat_multiple_messages(tmp_path):
     ]
 
     model = mlflow.pyfunc.load_model(tmp_path)
-    data = pd.DataFrame(
-        {
-            "x": [
-                "a",
-                "b",
-            ],
-            "y": [
-                "c",
-                "d",
-            ],
-        }
-    )
+    data = pd.DataFrame({
+        "x": [
+            "a",
+            "b",
+        ],
+        "y": [
+            "c",
+            "d",
+        ],
+    })
     expected_output = [
         [{"content": "a", "role": "user"}, {"content": "c", "role": "user"}],
         [{"content": "b", "role": "user"}, {"content": "d", "role": "user"}],
@@ -303,7 +270,7 @@ def test_chat_multiple_messages(tmp_path):
 def test_chat_no_variables(tmp_path):
     mlflow.openai.save_model(
         model="gpt-4o-mini",
-        task=chat_completions(),
+        task=openai.chat.completions,
         path=tmp_path,
         messages=[{"role": "user", "content": "a"}],
     )
@@ -316,11 +283,9 @@ def test_chat_no_variables(tmp_path):
     ]
 
     model = mlflow.pyfunc.load_model(tmp_path)
-    data = pd.DataFrame(
-        {
-            "content": ["b", "c"],
-        }
-    )
+    data = pd.DataFrame({
+        "content": ["b", "c"],
+    })
     expected_output = [
         [{"content": "a", "role": "user"}, {"content": "b", "role": "user"}],
         [{"content": "a", "role": "user"}, {"content": "c", "role": "user"}],
@@ -343,19 +308,17 @@ def test_chat_no_variables(tmp_path):
 def test_completion_no_variable(tmp_path):
     mlflow.openai.save_model(
         model="text-davinci-003",
-        task=completions(),
+        task=openai.completions,
         path=tmp_path,
     )
 
     model = mlflow.pyfunc.load_model(tmp_path)
-    data = pd.DataFrame(
-        {
-            "x": [
-                "this is a test",
-                "this is another test",
-            ]
-        }
-    )
+    data = pd.DataFrame({
+        "x": [
+            "this is a test",
+            "this is another test",
+        ]
+    })
     expected_output = ["this is a test", "this is another test"]
     assert model.predict(data) == expected_output
 
@@ -375,7 +338,7 @@ def test_completion_no_variable(tmp_path):
 def test_chat_no_messages(tmp_path):
     mlflow.openai.save_model(
         model="gpt-4o-mini",
-        task=chat_completions(),
+        task=openai.chat.completions,
         path=tmp_path,
     )
     model = mlflow.models.Model.load(tmp_path)
@@ -387,11 +350,9 @@ def test_chat_no_messages(tmp_path):
     ]
 
     model = mlflow.pyfunc.load_model(tmp_path)
-    data = pd.DataFrame(
-        {
-            "content": ["b", "c"],
-        }
-    )
+    data = pd.DataFrame({
+        "content": ["b", "c"],
+    })
     expected_output = [
         [{"content": "b", "role": "user"}],
         [{"content": "c", "role": "user"}],
@@ -425,24 +386,16 @@ def test_invalid_messages(tmp_path, messages):
     ):
         mlflow.openai.save_model(
             model="gpt-4o-mini",
-            task=chat_completions(),
+            task=openai.chat.completions,
             path=tmp_path,
             messages=messages,
         )
 
 
 def test_task_argument_accepts_class(tmp_path):
-    mlflow.openai.save_model(model="gpt-4o-mini", task=chat_completions(), path=tmp_path)
+    mlflow.openai.save_model(model="gpt-4o-mini", task=openai.chat.completions, path=tmp_path)
     loaded_model = mlflow.openai.load_model(tmp_path)
     assert loaded_model["task"] == "chat.completions"
-
-
-@pytest.mark.skipif(is_v1, reason="Requires OpenAI SDK v0")
-def test_model_argument_accepts_retrieved_model(tmp_path):
-    model = openai.Model.retrieve("gpt-4o-mini")
-    mlflow.openai.save_model(model=model, task=chat_completions(), path=tmp_path)
-    loaded_model = mlflow.openai.load_model(tmp_path)
-    assert loaded_model["model"] == "gpt-4o-mini"
 
 
 def test_save_model_with_secret_scope(tmp_path, monkeypatch):
@@ -496,7 +449,7 @@ def test_spark_udf_chat(tmp_path, spark):
 
 class ChatCompletionModel(mlflow.pyfunc.PythonModel):
     def predict(self, context, model_input, params=None):
-        completion = chat_completions.create(
+        completion = openai.chat.completions.create(
             model="gpt-4o-mini",
             messages=[{"role": "user", "content": "What is MLflow?"}],
         )
@@ -506,7 +459,7 @@ class ChatCompletionModel(mlflow.pyfunc.PythonModel):
 def test_embeddings(tmp_path):
     mlflow.openai.save_model(
         model="text-embedding-ada-002",
-        task=embeddings(),
+        task=openai.embeddings,
         path=tmp_path,
     )
 
@@ -531,7 +484,7 @@ def test_embeddings_batch_size_azure(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_ENGINE", "test_engine")
     mlflow.openai.save_model(
         model="text-embedding-ada-002",
-        task=embeddings(),
+        task=openai.embeddings,
         path=tmp_path,
     )
     model = mlflow.pyfunc.load_model(tmp_path)
@@ -544,7 +497,7 @@ def test_embeddings_pyfunc_server_and_score():
     with mlflow.start_run():
         model_info = mlflow.openai.log_model(
             "text-embedding-ada-002",
-            embeddings(),
+            openai.embeddings,
             name="model",
             input_example=df,
         )
@@ -563,7 +516,7 @@ def test_embeddings_pyfunc_server_and_score():
 def test_spark_udf_embeddings(tmp_path, spark):
     mlflow.openai.save_model(
         model="text-embedding-ada-002",
-        task=embeddings(),
+        task=openai.embeddings,
         path=tmp_path,
     )
     udf = mlflow.pyfunc.spark_udf(spark, tmp_path, result_type="array<double>")
@@ -581,7 +534,7 @@ def test_spark_udf_embeddings(tmp_path, spark):
 def test_inference_params(tmp_path):
     mlflow.openai.save_model(
         model="text-embedding-ada-002",
-        task=embeddings(),
+        task=openai.embeddings,
         path=tmp_path,
         signature=ModelSignature(
             inputs=Schema([ColSpec(type="string", name=None)]),
@@ -606,7 +559,7 @@ def test_inference_params_overlap(tmp_path):
     with pytest.raises(mlflow.MlflowException, match=r"any of \['prefix'\] as parameters"):
         mlflow.openai.save_model(
             model="text-davinci-003",
-            task=completions(),
+            task=openai.completions,
             path=tmp_path,
             prefix="Classify the following text's sentiment:",
             signature=ModelSignature(
@@ -615,3 +568,114 @@ def test_inference_params_overlap(tmp_path):
                 params=ParamSchema([ParamSpec(name="prefix", default=None, dtype="string")]),
             ),
         )
+
+
+def test_multimodal_messages(tmp_path):
+    # Test multimodal content with variable placeholders
+    mlflow.openai.save_model(
+        model="gpt-4o-mini",
+        task=openai.chat.completions,
+        path=tmp_path,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "{system_prompt}"},
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": "data:image/jpeg;base64,{image_base64}",
+                            "detail": "low",
+                        },
+                    },
+                ],
+            }
+        ],
+    )
+
+    model = mlflow.models.Model.load(tmp_path)
+    assert model.signature.inputs.to_dict() == [
+        {"name": "image_base64", "type": "string", "required": True},
+        {"name": "system_prompt", "type": "string", "required": True},
+    ]
+    assert model.signature.outputs.to_dict() == [
+        {"type": "string", "required": True},
+    ]
+
+    model = mlflow.pyfunc.load_model(tmp_path)
+    data = pd.DataFrame({
+        "system_prompt": ["Analyze this image"],
+        "image_base64": [
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="
+        ],
+    })
+
+    expected_output = [
+        [
+            {
+                "content": [
+                    {"type": "text", "text": "Analyze this image"},
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": (
+                                "data:image/jpeg;base64,"
+                                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=="
+                            ),
+                            "detail": "low",
+                        },
+                    },
+                ],
+                "role": "user",
+            }
+        ]
+    ]
+
+    assert list(map(json.loads, model.predict(data))) == expected_output
+
+
+def test_multimodal_messages_no_variables(tmp_path):
+    mlflow.openai.save_model(
+        model="gpt-4o-mini",
+        task=openai.chat.completions,
+        path=tmp_path,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "What's in this image?"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/jpeg;base64,abc123", "detail": "low"},
+                    },
+                ],
+            }
+        ],
+    )
+
+    model = mlflow.models.Model.load(tmp_path)
+    # Should add default content variable since no variables found
+    assert model.signature.inputs.to_dict() == [
+        {"type": "string", "required": True},
+    ]
+
+    model = mlflow.pyfunc.load_model(tmp_path)
+    data = pd.DataFrame({"content": ["Additional context"]})
+
+    expected_output = [
+        [
+            {
+                "content": [
+                    {"type": "text", "text": "What's in this image?"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/jpeg;base64,abc123", "detail": "low"},
+                    },
+                ],
+                "role": "user",
+            },
+            {"content": "Additional context", "role": "user"},
+        ]
+    ]
+
+    assert list(map(json.loads, model.predict(data))) == expected_output

@@ -4,6 +4,7 @@ import decimal
 import importlib
 import json
 import logging
+import ntpath
 import os
 import re
 import shutil
@@ -13,7 +14,7 @@ import uuid
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Union
 
 import numpy as np
 import pandas as pd
@@ -21,6 +22,7 @@ import pydantic
 
 import mlflow
 from mlflow.entities import LoggedModel
+from mlflow.environment_variables import MLFLOW_DISABLE_SCHEMA_DETAILS
 from mlflow.exceptions import INVALID_PARAMETER_VALUE, MlflowException
 from mlflow.models import Model
 from mlflow.models.model_config import _set_model_config
@@ -34,8 +36,7 @@ from mlflow.types.utils import (
     _is_none_or_nan,
     clean_tensor_type,
 )
-from mlflow.utils import IS_PYDANTIC_V2_OR_NEWER
-from mlflow.utils.annotations import experimental
+from mlflow.utils.annotations import deprecated
 from mlflow.utils.databricks_utils import is_in_databricks_runtime
 from mlflow.utils.file_utils import create_tmp_dir, get_local_path_or_none
 from mlflow.utils.mlflow_tags import MLFLOW_MODEL_IS_EXTERNAL
@@ -90,19 +91,9 @@ ModelInputExample = Union[
     pd.DataFrame, np.ndarray, dict, list, "csr_matrix", "csc_matrix", str, bytes, tuple
 ]
 
-PyFuncLLMSingleInput = Union[
-    dict[str, Any],
-    bool,
-    bytes,
-    float,
-    int,
-    str,
-]
+PyFuncLLMSingleInput = dict[str, Any] | bool | bytes | float | int | str
 
-PyFuncLLMOutputChunk = Union[
-    dict[str, Any],
-    str,
-]
+PyFuncLLMOutputChunk = dict[str, Any] | str
 
 PyFuncInput = Union[
     pd.DataFrame,
@@ -119,11 +110,11 @@ PyFuncInput = Union[
     int,
     str,
 ]
-PyFuncOutput = Union[pd.DataFrame, pd.Series, np.ndarray, list, str]
+PyFuncOutput = pd.DataFrame | pd.Series | np.ndarray | list | str | dict[str, Any]
 
 if HAS_PYSPARK:
-    PyFuncInput = Union[PyFuncInput, SparkDataFrame]
-    PyFuncOutput = Union[PyFuncOutput, SparkDataFrame]
+    PyFuncInput = PyFuncInput | SparkDataFrame
+    PyFuncOutput = PyFuncOutput | SparkDataFrame
 
 _logger = logging.getLogger(__name__)
 
@@ -163,7 +154,7 @@ def _handle_ndarray_nans(x: np.ndarray):
         return x
 
 
-def _handle_ndarray_input(input_array: Union[np.ndarray, dict]):
+def _handle_ndarray_input(input_array: np.ndarray | dict[str, Any]):
     if isinstance(input_array, dict):
         result = {}
         for name in input_array.keys():
@@ -183,7 +174,9 @@ def _handle_sparse_matrix(x: Union["csr_matrix", "csc_matrix"]):
 
 
 def _handle_dataframe_nans(df: pd.DataFrame):
-    return df.where(df.notnull(), None)
+    # Cast to object first: float and datetime columns cannot hold `None`, so `where` would
+    # put `NaN`/`NaT` back, which serialize to invalid JSON (`NaN`) or the string "NaT".
+    return df.astype(object).where(df.notnull(), None)
 
 
 def _coerce_to_pandas_df(input_ex):
@@ -225,7 +218,6 @@ def _convert_dataframe_to_split_dict(df):
 
 
 def _contains_nd_array(data):
-    import numpy as np
 
     if isinstance(data, np.ndarray):
         return True
@@ -307,9 +299,7 @@ class _Example:
         model_input = deepcopy(self._inference_data)
 
         if isinstance(model_input, pydantic.BaseModel):
-            model_input = (
-                model_input.model_dump() if IS_PYDANTIC_V2_OR_NEWER else model_input.dict()
-            )
+            model_input = model_input.model_dump()
 
         is_unified_llm_input = False
         if isinstance(model_input, dict):
@@ -372,12 +362,10 @@ class _Example:
             model_input = _convert_dataframe_to_split_dict(model_input)
             self.serving_input = {DF_SPLIT: model_input}
             orient = "split" if "columns" in model_input else "values"
-            self.info.update(
-                {
-                    "type": "dataframe",
-                    "pandas_orient": orient,
-                }
-            )
+            self.info.update({
+                "type": "dataframe",
+                "pandas_orient": orient,
+            })
         elif np.isscalar(model_input) or isinstance(model_input, dt.datetime):
             self.info["type"] = "json_object"
             self.serving_input = {INPUTS: model_input}
@@ -468,8 +456,7 @@ def _split_input_data_and_params(input_example):
     return input_example, None
 
 
-@experimental(version="2.16.0")
-def convert_input_example_to_serving_input(input_example) -> Optional[str]:
+def convert_input_example_to_serving_input(input_example) -> str | None:
     """
     Helper function to convert a model's input example to a serving input example that
     can be used for model inference in the scoring server.
@@ -489,9 +476,9 @@ def convert_input_example_to_serving_input(input_example) -> Optional[str]:
     return example.json_serving_input
 
 
-def _save_example(  # noqa: D417
-    mlflow_model: Model, input_example: Optional[ModelInputExample], path: str
-) -> Optional[_Example]:
+def _save_example(
+    mlflow_model: Model, input_example: ModelInputExample | None, path: str
+) -> _Example | None:
     """
     Saves example to a file on the given path and updates passed Model with example metadata.
 
@@ -521,7 +508,9 @@ def _save_example(  # noqa: D417
     return example
 
 
-def _get_mlflow_model_input_example_dict(mlflow_model: Model, uri_or_path: str) -> Optional[dict]:
+def _get_mlflow_model_input_example_dict(
+    mlflow_model: Model, uri_or_path: str
+) -> dict[str, Any] | None:
     """
     Args:
         mlflow_model: Model metadata.
@@ -548,7 +537,7 @@ def _get_mlflow_model_input_example_dict(mlflow_model: Model, uri_or_path: str) 
     )
 
 
-def _load_serving_input_example(mlflow_model: Model, path: str) -> Optional[str]:
+def _load_serving_input_example(mlflow_model: Model, path: str) -> str | None:
     """
     Load serving input example from a model directory. Returns None if there is no serving input
     example.
@@ -749,7 +738,7 @@ def _enforce_tensor_spec(
     return values
 
 
-def _enforce_mlflow_datatype(name, values: pd.Series, t: DataType):
+def _enforce_mlflow_datatype(name, values: pd.Series, t: DataType, *, required: bool = True):
     """
     Enforce the input column type matches the declared in model input schema.
 
@@ -767,15 +756,25 @@ def _enforce_mlflow_datatype(name, values: pd.Series, t: DataType):
     treated as float64.
     7. decimal -> double
 
-    Any other type mismatch will raise error.
+    Optional integer columns may retain pandas' float64 representation when missing
+    values are present and all other values are safely representable integers.
     """
 
     if values.dtype == object and t not in (DataType.binary, DataType.string):
         values = values.infer_objects()
 
-    if t == DataType.string and values.dtype == object:
+    if t == DataType.string and (
+        values.dtype == object or isinstance(values.dtype, pd.StringDtype)
+    ):
         # NB: the object can contain any type and we currently cannot cast to pandas Strings
         # due to how None is cast
+        return values
+
+    if t == DataType.binary and isinstance(values.dtype, pd.StringDtype):
+        # pandas 3 infers plain-string columns as StringDtype rather than object. Binary
+        # columns historically arrived as object and were passed through unchanged (see the
+        # ``t.to_pandas() == values.dtype`` check below, where binary maps to object), so accept
+        # StringDtype the same way.
         return values
 
     # NB: Comparison of pandas and numpy data type fails when numpy data type is on the left hand
@@ -795,11 +794,22 @@ def _enforce_mlflow_datatype(name, values: pd.Series, t: DataType):
         # NB: datetime values have variable precision denoted by brackets, e.g. datetime64[ns]
         # denotes nanosecond precision. Since MLflow datetime type is precision agnostic, we
         # ignore precision when matching datetime columns.
-        return values.astype(np.dtype("datetime64[ns]"))
+        try:
+            return values.astype(np.dtype("datetime64[ns]"))
+        except TypeError as e:
+            raise MlflowException(
+                "Please ensure that the input data of datetime column only contains timezone-naive "
+                f"datetime objects. Error: {e}"
+            )
 
-    if t == DataType.datetime and (values.dtype == object or values.dtype == t.to_python()):
+    if t == DataType.datetime and (
+        values.dtype == object
+        or isinstance(values.dtype, pd.StringDtype)
+        or values.dtype == t.to_python()
+    ):
         # NB: Pyspark date columns get converted to object when converted to a pandas
         # DataFrame. To respect the original typing, we convert the column to datetime.
+        # pandas 3 infers columns of date strings as StringDtype rather than object.
         try:
             return values.astype(np.dtype("datetime64[ns]"), errors="raise")
         except ValueError as e:
@@ -850,16 +860,27 @@ def _enforce_mlflow_datatype(name, values: pd.Series, t: DataType):
         # NB: conversion between incompatible types (e.g. floats -> ints or
         # double -> float) are not allowed. While supported by pandas and numpy,
         # these conversions alter the values significantly.
-        def all_ints(xs):
-            return all(pd.isnull(x) or int(x) == x for x in xs)
+        def all_safe_integers(xs):
+            present = xs.dropna().to_numpy()
+            bounds = np.iinfo(numpy_type)
+            # At ±2**53, an adjacent integer may already have rounded to the same float64.
+            return (
+                (np.abs(present) < 2**53).all()
+                and (present >= bounds.min).all()
+                and (present <= bounds.max).all()
+                and (present == np.trunc(present)).all()
+            )
 
         hint = ""
         if (
             values.dtype == np.float64
             and numpy_type.kind in ("i", "u")
             and values.hasnans
-            and all_ints(values)
+            and all_safe_integers(values)
         ):
+            if not required:
+                # Casting to a NumPy integer dtype would lose the missing values.
+                return values
             hint = (
                 " Hint: the type mismatch is likely caused by missing values. "
                 "Integer columns in python can not represent missing values and are therefore "
@@ -957,8 +978,11 @@ def _enforce_unnamed_col_schema(pf_input: pd.DataFrame, input_schema: Schema):
         # Otherwise, the schema is not valid.
         else:
             new_pf_input[x] = pd.Series(
-                [_enforce_type(obj, input_types[i]) for obj in pf_input[x]], name=x
+                [_enforce_type(obj, input_types[i]) for obj in pf_input[x]],
+                index=pf_input.index,
+                name=x,
             )
+    # pandas aligns these Series by index, so each branch must retain the input index.
     return pd.DataFrame(new_pf_input)
 
 
@@ -979,13 +1003,18 @@ def _enforce_named_col_schema(pf_input: pd.DataFrame, input_schema: Schema):
             else:
                 continue
         if isinstance(input_type, DataType):
-            new_pf_input[name] = _enforce_mlflow_datatype(name, pf_input[name], input_type)
+            new_pf_input[name] = _enforce_mlflow_datatype(
+                name, pf_input[name], input_type, required=required
+            )
         # If the input_type is objects/arrays/maps, we assume pf_input must be a pandas DataFrame.
         # Otherwise, the schema is not valid.
         else:
             new_pf_input[name] = pd.Series(
-                [_enforce_type(obj, input_type, required) for obj in pf_input[name]], name=name
+                [_enforce_type(obj, input_type, required) for obj in pf_input[name]],
+                index=pf_input.index,
+                name=name,
             )
+    # pandas aligns these Series by index, so each branch must retain the input index.
     return pd.DataFrame(new_pf_input)
 
 
@@ -997,7 +1026,8 @@ def _reshape_and_cast_pandas_column_values(name, pd_series, tensor_spec):
             f"of {'input ' + name if name else 'the unnamed input'} is {tensor_spec.shape}."
         )
 
-    if np.isscalar(pd_series[0]):
+    first_value = pd_series.iloc[0]
+    if np.isscalar(first_value):
         for shape in [(-1,), (-1, 1)]:
             if tensor_spec.shape == shape:
                 return _enforce_tensor_spec(
@@ -1009,7 +1039,7 @@ def _reshape_and_cast_pandas_column_values(name, pd_series, tensor_spec):
             f"shape of {tensor_spec.shape}.",
             error_code=INVALID_PARAMETER_VALUE,
         )
-    elif isinstance(pd_series[0], list) and np.isscalar(pd_series[0][0]):
+    elif isinstance(first_value, list) and np.isscalar(first_value[0]):
         # If the pandas column contains list type values,
         # in this case, the shape and type information is lost,
         # so do not enforce the shape and type, instead,
@@ -1031,7 +1061,7 @@ def _reshape_and_cast_pandas_column_values(name, pd_series, tensor_spec):
         if len(reshaped_numpy_arr) != len(pd_series):
             raise MlflowException(reshape_err_msg, error_code=INVALID_PARAMETER_VALUE)
         return reshaped_numpy_arr
-    elif isinstance(pd_series[0], np.ndarray):
+    elif isinstance(first_value, np.ndarray):
         reshape_err_msg = (
             f"The value in the Input DataFrame column '{name}' could not be converted to the "
             f"expected shape of: '{tensor_spec.shape}'. Ensure that each of the input numpy "
@@ -1129,7 +1159,7 @@ def _enforce_tensor_schema(pf_input: PyFuncInput, input_schema: Schema):
     return new_pf_input
 
 
-def _enforce_schema(pf_input: PyFuncInput, input_schema: Schema, flavor: Optional[str] = None):
+def _enforce_schema(pf_input: PyFuncInput, input_schema: Schema, flavor: str | None = None):
     """
     Enforces the provided input matches the model's input schema,
 
@@ -1195,16 +1225,14 @@ def _enforce_schema(pf_input: PyFuncInput, input_schema: Schema, flavor: Optiona
                         # ColSpec model signatures do not support array columns, so subsequent
                         # validation logic will result in a clear "incompatible input types"
                         # exception. This is preferable to a pandas DataFrame construction error
-                        pf_input = pd.DataFrame(
-                            {
-                                key: (
-                                    value.tolist()
-                                    if (isinstance(value, np.ndarray) and value.ndim > 1)
-                                    else value
-                                )
-                                for key, value in pf_input.items()
-                            }
-                        )
+                        pf_input = pd.DataFrame({
+                            key: (
+                                value.tolist()
+                                if (isinstance(value, np.ndarray) and value.ndim > 1)
+                                else value
+                            )
+                            for key, value in pf_input.items()
+                        })
                     else:
                         pf_input = pd.DataFrame(pf_input)
                 except Exception as e:
@@ -1249,10 +1277,17 @@ def _enforce_schema(pf_input: PyFuncInput, input_schema: Schema, flavor: Optiona
         missing_cols = [c for c in input_names if c in missing_cols]
         extra_cols = [c for c in actual_cols if c in extra_cols]
         if missing_cols:
-            message = f"Model is missing inputs {missing_cols}."
-            if extra_cols:
-                message += f" Note that there were extra inputs: {extra_cols}"
+            # If the user has set MLFLOW_DISABLE_SCHEMA_DETAILS to true, we raise a generic error
+            if MLFLOW_DISABLE_SCHEMA_DETAILS.get():
+                message = "Input schema validation failed. Mismatched or missing input(s)."
+                if extra_cols:
+                    message += " Note that there were extra inputs provided."
+            else:
+                message = f"Model is missing inputs {missing_cols}."
+                if extra_cols:
+                    message += f" Note that there were extra inputs: {extra_cols}."
             raise MlflowException(message)
+
         if extra_cols:
             _logger.warning(
                 "Found extra inputs in the model input that are not defined in the model "
@@ -1287,7 +1322,7 @@ def _enforce_pyspark_dataframe_schema(
     original_pf_input: SparkDataFrame,
     pf_input_as_pandas,
     input_schema: Schema,
-    flavor: Optional[str] = None,
+    flavor: str | None = None,
 ):
     """
     Enforce that the input PySpark DataFrame conforms to the model's input schema.
@@ -1349,8 +1384,11 @@ def _enforce_datatype(data: Any, dtype: DataType, required=True):
     try:
         pd_series = _enforce_mlflow_datatype("", pd_series, dtype)
     except MlflowException:
+        # error_code is INVALID_PARAMETER_VALUE but this is a schema enforcement failure
         raise MlflowException(
-            f"Failed to enforce schema of data `{data}` with dtype `{dtype.name}`"
+            f"Failed to enforce schema of data `{data}` with dtype `{dtype.name}`",
+            error_code=INVALID_PARAMETER_VALUE,
+            error_class="SCHEMA_ENFORCEMENT_FAILED",
         )
     return pd_series[0]
 
@@ -1371,18 +1409,25 @@ def _enforce_array(data: Any, arr: Array, required: bool = True):
     if isinstance(arr.dtype, DataType):
         # TODO: this is still significantly slower than direct np.asarray dtype conversion
         # pd.Series conversion can be removed once we support direct validation on the numpy array
-        data_enforced = (
-            _enforce_mlflow_datatype("", pd.Series(data), arr.dtype).to_numpy(
-                dtype=arr.dtype.to_numpy()
-            )
-            if len(data) > 0
-            else data
-        )
+        if len(data) > 0:
+            values = _enforce_mlflow_datatype("", pd.Series(data), arr.dtype)
+            if isinstance(values.dtype, pd.StringDtype):
+                # pandas 3 infers StringDtype for string data, and its to_numpy(dtype=str)
+                # truncates every element to one character when a missing value is present.
+                values = pd.Series(data, dtype=object)
+            data_enforced = values.to_numpy(dtype=arr.dtype.to_numpy())
+        else:
+            data_enforced = data
     else:
         data_enforced = [_enforce_type(x, arr.dtype, required=required) for x in data]
 
     if isinstance(data, list) and isinstance(data_enforced, np.ndarray):
-        data_enforced = data_enforced.tolist()
+        # NumPy's tolist() converts datetime64[ns] values to integers.
+        data_enforced = (
+            pd.Series(data_enforced).tolist()
+            if arr.dtype == DataType.datetime
+            else data_enforced.tolist()
+        )
     elif isinstance(data, np.ndarray) and isinstance(data_enforced, list):
         data_enforced = np.array(data_enforced)
 
@@ -1410,8 +1455,7 @@ def _enforce_object(data: dict[str, Any], obj: Object, required: bool = True):
         )
     properties = {prop.name: prop for prop in obj.properties}
     required_props = {k for k, prop in properties.items() if prop.required}
-    missing_props = required_props - set(data.keys())
-    if missing_props:
+    if missing_props := required_props - set(data.keys()):
         raise MlflowException(f"Missing required properties: {missing_props}")
     if invalid_props := data.keys() - properties.keys():
         raise MlflowException(
@@ -1442,7 +1486,7 @@ def _enforce_map(data: Any, map_type: Map, required: bool = True):
     return {k: _enforce_type(v, map_type.value_type, required=required) for k, v in data.items()}
 
 
-def _enforce_type(data: Any, data_type: Union[DataType, Array, Object, Map], required=True):
+def _enforce_type(data: Any, data_type: DataType | Array | Object | Map, required=True):
     if isinstance(data_type, DataType):
         return _enforce_datatype(data, data_type, required=required)
     if isinstance(data_type, Array):
@@ -1569,9 +1613,10 @@ def add_libraries_to_model(model_uri, run_id=None, registered_model_name=None):
             add_libraries_to_model(model_uri, registered_model_name="new-model")
     """
 
-    import mlflow
-    from mlflow.models.wheeled_model import WheeledModel
+    from mlflow.models.wheeled_model import WheeledModel, _check_adding_libraries_allowed
 
+    # Refuse before resuming the source run so the refusal does not mark that run as failed.
+    _check_adding_libraries_allowed()
     if mlflow.active_run() is None:
         if run_id is None:
             run_id = get_model_version_from_model_uri(model_uri).run_id
@@ -1586,7 +1631,6 @@ def get_model_version_from_model_uri(model_uri):
     Helper function to fetch a model version from a model uri of the form
     models:/<model_name>/<model_version/stage/latest>.
     """
-    import mlflow
     from mlflow import MlflowClient
 
     databricks_profile_uri = (
@@ -1597,7 +1641,7 @@ def get_model_version_from_model_uri(model_uri):
     return client.get_model_version(name, version)
 
 
-def _enforce_params_schema(params: Optional[dict[str, Any]], schema: Optional[ParamSchema]):
+def _enforce_params_schema(params: dict[str, Any] | None, schema: ParamSchema | None):
     if schema is None:
         if params in [None, {}]:
             return params
@@ -1629,8 +1673,7 @@ def _enforce_params_schema(params: Optional[dict[str, Any]], schema: Optional[Pa
         params = {str(k): v for k, v in params.items()}
 
     allowed_keys = {param.name for param in schema.params}
-    ignored_keys = set(params) - allowed_keys
-    if ignored_keys:
+    if ignored_keys := set(params) - allowed_keys:
         _logger.warning(
             f"Unrecognized params {list(ignored_keys)} are ignored for inference. "
             f"Supported params are: {allowed_keys}. "
@@ -1649,7 +1692,7 @@ def _enforce_params_schema(params: Optional[dict[str, Any]], schema: Optional[Pa
             except MlflowException as e:
                 invalid_params.add((param_spec.name, e.message))
         else:
-            params[param_spec.name] = param_spec.default
+            params[param_spec.name] = deepcopy(param_spec.default)
 
     if invalid_params:
         raise MlflowException.invalid_parameter_value(
@@ -1681,8 +1724,7 @@ def convert_complex_types_pyspark_to_pandas(value, dataType):
         return [
             convert_complex_types_pyspark_to_pandas(elem, dataType.elementType) for elem in value
         ]
-    converter = type_mapping.get(type(dataType))
-    if converter:
+    if converter := type_mapping.get(type(dataType)):
         return converter(value)
     return value
 
@@ -1778,7 +1820,7 @@ def _convert_llm_ndarray_to_list(data):
     return data
 
 
-def _convert_llm_input_data(data: Any) -> Union[list, dict]:
+def _convert_llm_input_data(data: Any) -> list[Any] | dict[str, Any]:
     """
     Convert input data to a format that can be passed to the model with GenAI flavors such as
     LangChain and LLamaIndex.
@@ -1873,7 +1915,7 @@ def _validate_and_get_model_code_path(model_code_path: str, temp_dir: str) -> st
 
 
 @contextmanager
-def _config_context(config: Optional[Union[str, dict[str, Any]]] = None):
+def _config_context(config: str | dict[str, Any] | None = None):
     # Check if config_path is None and set it to "" so when loading the model
     # the config_path is set to "" so the ModelConfig can correctly check if the
     # config is set or not
@@ -1927,6 +1969,15 @@ def _mock_dbutils(globals_dict):
             del globals_dict[module_name]
 
 
+def _get_saved_file_basename(path: str) -> str:
+    """
+    Return the file name of a path recorded in an MLmodel file. The path may have been recorded
+    on a different OS (e.g., a Windows path loaded on Linux), so both ``/`` and ``\\`` are treated
+    as separators regardless of the current OS.
+    """
+    return ntpath.basename(path)
+
+
 # Python's module caching mechanism prevents the re-importation of previously loaded modules by
 # default. Once a module is imported, it's added to `sys.modules`, and subsequent import attempts
 # retrieve the cached module rather than re-importing it.
@@ -1934,7 +1985,7 @@ def _mock_dbutils(globals_dict):
 # This function addresses this by dynamically importing the `code path` module under a unique,
 # dynamically generated module name. This bypasses the caching mechanism, as each import is
 # considered a separate module by the Python interpreter.
-def _load_model_code_path(code_path: str, model_config: Optional[Union[str, dict[str, Any]]]):
+def _load_model_code_path(code_path: str, model_config: str | dict[str, Any] | None):
     with _config_context(model_config):
         try:
             new_module_name = f"code_model_{uuid.uuid4().hex}"
@@ -1958,7 +2009,7 @@ def _load_model_code_path(code_path: str, model_config: Optional[Union[str, dict
     if mlflow.models.model.__mlflow_model__ is None:
         raise MlflowException(
             "If the model is logged as code, ensure the model is set using "
-            "mlflow.models.set_model() within the code file code file."
+            f"mlflow.models.set_model() within the code file {code_path}."
         )
     return mlflow.models.model.__mlflow_model__
 
@@ -1978,11 +2029,13 @@ def _flatten_nested_params(
 
 # NB: this function should always be kept in sync with the serving
 # process in scoring_server invocations.
-@experimental(version="2.16.0")
-def validate_serving_input(model_uri: str, serving_input: Union[str, dict[str, Any]]):
+def _validate_serving_input(model_uri: str, serving_input: str | dict[str, Any]):
     """
-    Helper function to validate the model can be served and provided input is valid
-    prior to serving the model.
+    Internal helper used by MLflow's model logging pipeline to validate that an
+    ``input_example`` can be successfully served. The public-facing wrapper
+    ``validate_serving_input`` is deprecated, but this function is preserved so
+    that ``log_model`` can keep validating examples without emitting a
+    deprecation warning.
 
     Args:
         model_uri: URI of the model to be served.
@@ -2012,6 +2065,27 @@ def validate_serving_input(model_uri: str, serving_input: Union[str, dict[str, A
     finally:
         if output_dir and os.path.exists(output_dir):
             shutil.rmtree(output_dir)
+
+
+@deprecated(alternative="mlflow.models.predict", since="3.13.0")
+def validate_serving_input(model_uri: str, serving_input: str | dict[str, Any]):
+    """
+    Helper function to validate the model can be served and provided input is valid
+    prior to serving the model.
+
+    .. note::
+        This API is deprecated. Use :py:func:`mlflow.models.predict` instead, which
+        validates the input example by running prediction in an isolated environment
+        (e.g. with ``env_manager="uv"``) that closely mirrors the serving environment.
+
+    Args:
+        model_uri: URI of the model to be served.
+        serving_input: Input data to be validated. Should be a dictionary or a JSON string.
+
+    Returns:
+        The prediction result from the model.
+    """
+    return _validate_serving_input(model_uri, serving_input)
 
 
 def get_external_mlflow_model_spec(logged_model: LoggedModel) -> Model:

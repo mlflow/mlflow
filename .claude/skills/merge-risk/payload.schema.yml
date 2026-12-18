@@ -1,0 +1,21 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Merge-risk verdict
+description: >-
+  The merge-risk agent's verdict. The agent writes verdict.json following this
+  schema; nothing validates it downstream, so match it exactly.
+type: object
+additionalProperties: false
+required: [small_change, borderline, rationale]
+properties:
+  small_change:
+    type: boolean
+    description: True when the PR is safe to stamp without a closer look.
+  borderline:
+    type: boolean
+    description: True when the verdict rests on an unverifiable claim or the evidence cuts both ways.
+  rationale:
+    type: string
+    minLength: 1
+    maxLength: 1000
+    pattern: \S
+    description: Decisive evidence; floors hit or excepted.

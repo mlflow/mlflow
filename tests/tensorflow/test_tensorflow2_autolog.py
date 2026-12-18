@@ -1,6 +1,5 @@
 # pep8: disable=E501
 
-import collections
 import functools
 import json
 import os
@@ -13,7 +12,6 @@ import numpy as np
 import pytest
 import tensorflow as tf
 import yaml
-from packaging.version import Version
 from tensorflow.keras import layers
 
 import mlflow
@@ -30,14 +28,10 @@ from mlflow.utils.autologging_utils import (
     AUTOLOGGING_INTEGRATIONS,
     autologging_is_disabled,
 )
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.process import _exec_cmd
 
 np.random.seed(1337)
-
-SavedModelInfo = collections.namedtuple(
-    "SavedModelInfo",
-    ["path", "meta_graph_tags", "signature_def_key", "inference_df", "expected_results_df"],
-)
 
 
 @pytest.fixture(autouse=True)
@@ -54,7 +48,8 @@ def random_train_data():
 
 @pytest.fixture
 def random_one_hot_labels():
-    n, n_class = (150, 3)
+    n = 150
+    n_class = 3
     classes = np.random.randint(0, n_class, n)
     labels = np.zeros((n, n_class))
     labels[np.arange(n), classes] = 1
@@ -112,9 +107,11 @@ def fashion_mnist_tf_dataset_eval():
 
 
 def _create_fashion_mnist_model():
-    model = tf.keras.Sequential(
-        [tf.keras.Input((28, 28)), tf.keras.layers.Flatten(), tf.keras.layers.Dense(10)]
-    )
+    model = tf.keras.Sequential([
+        tf.keras.Input((28, 28)),
+        tf.keras.layers.Flatten(),
+        tf.keras.layers.Dense(10),
+    ])
     model.compile(
         optimizer=tf.keras.optimizers.Adam(),
         loss=tf.keras.losses.SparseCategoricalCrossentropy(from_logits=True),
@@ -232,14 +229,12 @@ def test_tf_keras_autolog_log_datasets_configuration_with_numpy(
         assert len(dataset_inputs) == 1
         feature_schema = _infer_schema(data)
         target_schema = _infer_schema(labels)
-        assert dataset_inputs[0].dataset.schema == json.dumps(
-            {
-                "mlflow_tensorspec": {
-                    "features": feature_schema.to_json(),
-                    "targets": target_schema.to_json(),
-                }
+        assert dataset_inputs[0].dataset.schema == json.dumps({
+            "mlflow_tensorspec": {
+                "features": feature_schema.to_json(),
+                "targets": target_schema.to_json(),
             }
-        )
+        })
     else:
         assert len(dataset_inputs) == 0
     logged_model_inputs = run_inputs.model_inputs
@@ -275,14 +270,12 @@ def test_tf_keras_autolog_log_datasets_configuration_with_tensor(
         assert len(dataset_inputs) == 1
         feature_schema = _infer_schema(data_as_tensor.numpy())
         target_schema = _infer_schema(labels_as_tensor.numpy())
-        assert dataset_inputs[0].dataset.schema == json.dumps(
-            {
-                "mlflow_tensorspec": {
-                    "features": feature_schema.to_json(),
-                    "targets": target_schema.to_json(),
-                }
+        assert dataset_inputs[0].dataset.schema == json.dumps({
+            "mlflow_tensorspec": {
+                "features": feature_schema.to_json(),
+                "targets": target_schema.to_json(),
             }
-        )
+        })
     else:
         assert len(dataset_inputs) == 0
 
@@ -300,16 +293,14 @@ def test_tf_keras_autolog_log_datasets_configuration_with_tf_dataset(
     if log_datasets:
         assert len(dataset_inputs) == 1
         numpy_data = next(fashion_mnist_tf_dataset.as_numpy_iterator())
-        assert dataset_inputs[0].dataset.schema == json.dumps(
-            {
-                "mlflow_tensorspec": {
-                    "features": _infer_schema(
-                        {str(i): data_element for i, data_element in enumerate(numpy_data)}
-                    ).to_json(),
-                    "targets": None,
-                }
+        assert dataset_inputs[0].dataset.schema == json.dumps({
+            "mlflow_tensorspec": {
+                "features": _infer_schema({
+                    str(i): data_element for i, data_element in enumerate(numpy_data)
+                }).to_json(),
+                "targets": None,
             }
-        )
+        })
 
     else:
         assert len(dataset_inputs) == 0
@@ -486,9 +477,8 @@ class __GeneratorClass:
         pytest.param(
             functools.partial(__GeneratorClass, np.array([[1]] * 10), np.array([[1]] * 10)),
             marks=pytest.mark.skipif(
-                Version(tf.__version__).release >= (2, 15)
-                and "TF_USE_LEGACY_KERAS" not in os.environ,
-                reason="does not support",
+                "TF_USE_LEGACY_KERAS" not in os.environ,
+                reason="Generator class inputs require legacy Keras",
             ),
         ),
     ],
@@ -588,10 +578,6 @@ def test_tf_keras_autolog_implicit_batch_size_works_multi_input(generate_data, b
     assert mlflow.last_active_run().data.params["batch_size"] == str(batch_size)
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.1.4"),
-    reason="Does not support passing of generator classes as `x` in `fit`",
-)
 @pytest.mark.parametrize(
     "generator",
     [
@@ -599,9 +585,8 @@ def test_tf_keras_autolog_implicit_batch_size_works_multi_input(generate_data, b
         pytest.param(
             __GeneratorClass,
             marks=pytest.mark.skipif(
-                Version(tf.__version__).release >= (2, 15)
-                and "TF_USE_LEGACY_KERAS" not in os.environ,
-                reason="does not support",
+                "TF_USE_LEGACY_KERAS" not in os.environ,
+                reason="Generator class inputs require legacy Keras",
             ),
         ),
     ],
@@ -990,47 +975,32 @@ def test_tf_keras_autolog_logs_to_and_deletes_temporary_directory_when_tensorboa
 def get_text_vec_model(train_samples):
     # Taken from: https://github.com/mlflow/mlflow/issues/3910
 
-    try:
-        from tensorflow.keras.layers.experimental.preprocessing import TextVectorization
-    except ModuleNotFoundError:
-        from tensorflow.keras.layers import TextVectorization
-
     VOCAB_SIZE = 10
     SEQUENCE_LENGTH = 16
     EMBEDDING_DIM = 16
 
-    vectorizer_layer = TextVectorization(
+    vectorizer_layer = layers.TextVectorization(
         max_tokens=VOCAB_SIZE,
         output_mode="int",
         output_sequence_length=SEQUENCE_LENGTH,
     )
     vectorizer_layer.adapt(train_samples)
-    model = tf.keras.Sequential(
-        [
-            vectorizer_layer,
-            tf.keras.layers.Embedding(
-                VOCAB_SIZE,
-                EMBEDDING_DIM,
-                name="embedding",
-                mask_zero=True,
-            ),
-            tf.keras.layers.GlobalAveragePooling1D(),
-            tf.keras.layers.Dense(16, activation="relu"),
-            tf.keras.layers.Dense(1, activation="tanh"),
-        ]
-    )
+    model = tf.keras.Sequential([
+        vectorizer_layer,
+        tf.keras.layers.Embedding(
+            VOCAB_SIZE,
+            EMBEDDING_DIM,
+            name="embedding",
+            mask_zero=True,
+        ),
+        tf.keras.layers.GlobalAveragePooling1D(),
+        tf.keras.layers.Dense(16, activation="relu"),
+        tf.keras.layers.Dense(1, activation="tanh"),
+    ])
     model.compile(optimizer="adam", loss="mse", metrics=["mae"])
     return model
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.3.0"),
-    reason=(
-        "Deserializing a model with `TextVectorization` and `Embedding` "
-        "fails in tensorflow < 2.3.0. See this issue: "
-        "https://github.com/tensorflow/tensorflow/issues/38250."
-    ),
-)
 def test_autolog_text_vec_model(tmp_path):
     """
     Verifies autolog successfully saves a model that can't be saved in the H5 format
@@ -1088,9 +1058,6 @@ def test_callback_is_picklable():
     pickle.dumps(tb)
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.1.0"), reason="This test requires tensorflow >= 2.1.0"
-)
 def test_tf_keras_autolog_distributed_training(random_train_data, random_one_hot_labels):
     # Ref: https://www.tensorflow.org/tutorials/distribute/keras
     mlflow.tensorflow.autolog()
@@ -1114,9 +1081,10 @@ def test_import_tensorflow_with_fluent_autolog_enables_tensorflow_autologging():
 
 def _assert_autolog_infers_model_signature_correctly(input_sig_spec, output_sig_spec):
     logged_model = mlflow.last_logged_model()
-    ml_model_path = os.path.join(logged_model.artifact_location, "MLmodel")
+    artifact_path = local_file_uri_to_path(logged_model.artifact_location)
+    ml_model_path = os.path.join(artifact_path, "MLmodel")
     with open(ml_model_path) as f:
-        data = yaml.load(f, Loader=yaml.FullLoader)
+        data = yaml.safe_load(f)
         assert data is not None
         assert "signature" in data
         signature = data["signature"]
@@ -1159,10 +1127,6 @@ def test_keras_autolog_infers_model_signature_correctly_with_nparray(
         )
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.1.0"),
-    reason="tf.data.Dataset inputs are unsupported for input example logging in TensorFlow < 2.1.0",
-)
 def test_keras_autolog_input_example_load_and_predict_with_tf_dataset(fashion_mnist_tf_dataset):
     mlflow.tensorflow.autolog(log_input_examples=True, log_model_signatures=True)
     fashion_mnist_model = _create_fashion_mnist_model()
@@ -1175,10 +1139,6 @@ def test_keras_autolog_input_example_load_and_predict_with_tf_dataset(fashion_mn
         pyfunc_model.predict(input_example)
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.1.0"),
-    reason="tf.data.Dataset inputs are unsupported for signature logging in TensorFlow < 2.1.0",
-)
 def test_keras_autolog_infers_model_signature_correctly_with_tf_dataset(fashion_mnist_tf_dataset):
     mlflow.tensorflow.autolog(log_model_signatures=True)
     fashion_mnist_model = _create_fashion_mnist_model()
@@ -1253,7 +1213,8 @@ def test_keras_autolog_load_saved_hdf5_model(keras_data_gen_sequence):
     with mlflow.start_run():
         model.fit(keras_data_gen_sequence)
         logged_model = mlflow.last_logged_model()
-        assert Path(logged_model.artifact_location, "data", "model.h5").exists()
+        artifact_path = local_file_uri_to_path(logged_model.artifact_location)
+        assert Path(artifact_path, "data", "model.h5").exists()
 
 
 def test_keras_autolog_logs_model_signature_by_default(keras_data_gen_sequence):
@@ -1262,7 +1223,8 @@ def test_keras_autolog_logs_model_signature_by_default(keras_data_gen_sequence):
     initial_model.fit(keras_data_gen_sequence)
 
     logged_model = mlflow.last_logged_model()
-    mlmodel_path = f"{logged_model.artifact_location}/MLmodel"
+    artifact_path = local_file_uri_to_path(logged_model.artifact_location)
+    mlmodel_path = os.path.join(artifact_path, "MLmodel")
     with open(mlmodel_path) as f:
         mlmodel_contents = yaml.safe_load(f)
     assert "signature" in mlmodel_contents.keys()
@@ -1298,10 +1260,6 @@ def test_extract_input_example_from_tf_input_fn_unsupported_type_returns_None():
     )
 
 
-@pytest.mark.skipif(
-    Version(tf.__version__) < Version("2.6.0"),
-    reason=("TensorFlow only has a hard dependency on Keras in version >= 2.6.0"),
-)
 def test_import_keras_model_trigger_import_tensorflow():
     # This test is for guarding importing keras model will trigger importing tensorflow
     # Because in Keras>=2.6, the keras autologging patching is installed by
@@ -1309,13 +1267,11 @@ def test_import_keras_model_trigger_import_tensorflow():
     # and then import keras, if keras does not trigger importing tensorflow,
     # then the keras autologging patching cannot be installed.
     py_executable = sys.executable
-    _exec_cmd(
-        [
-            py_executable,
-            "-c",
-            "from keras import Model; import sys; assert 'tensorflow' in sys.modules",
-        ]
-    )
+    _exec_cmd([
+        py_executable,
+        "-c",
+        "from keras import Model; import sys; assert 'tensorflow' in sys.modules",
+    ])
 
 
 def test_autolog_throw_error_on_explicit_mlflow_callback(keras_data_gen_sequence):

@@ -34,12 +34,8 @@ def test_uc_models_artifact_repo_init_with_uri_containing_profile():
 
 
 def test_uc_models_artifact_repo_scoped_token_oss(monkeypatch):
-    monkeypatch.setenvs(
-        {
-            "DATABRICKS_HOST": "my-host",
-            "DATABRICKS_TOKEN": "my-token",
-        }
-    )
+    monkeypatch.setenv("DATABRICKS_HOST", "my-host")
+    monkeypatch.setenv("DATABRICKS_TOKEN", "my-token")
     artifact_location = "s3://blah_bucket/"
     fake_key_id = "fake_key_id"
     fake_secret_access_key = "fake_secret_access_key"
@@ -76,6 +72,7 @@ def test_uc_models_artifact_repo_scoped_token_oss(monkeypatch):
             host_creds=ANY,
             endpoint="/api/2.1/unity-catalog/temporary-model-version-credentials",
             method="POST",
+            raise_on_status=False,
             json={
                 "catalog_name": "test-catalog",
                 "schema_name": "test-schema",

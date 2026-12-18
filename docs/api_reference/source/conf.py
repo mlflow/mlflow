@@ -12,7 +12,12 @@
 # serve to show the default.
 
 import os
+import subprocess
 import sys
+from pathlib import Path
+
+from sphinx.application import Sphinx
+from sphinx.environment import BuildEnvironment
 
 # If extensions (or modules to document with autodoc) are in another directory,
 # add these directories to sys.path here. If the directory is relative to the
@@ -21,10 +26,28 @@ sys.path.insert(0, os.path.abspath("../.."))
 sys.path.insert(0, os.path.abspath("."))
 
 import languagesections
+import sphinx.ext.napoleon as _napoleon
 from docutils.nodes import Text
+from docutils.parsers.rst import directives
 from sphinx.addnodes import pending_xref
+from sphinx.directives.code import CodeBlock
 
 import mlflow
+
+# Pydantic's BaseModel always has MockValSer placeholders for __pydantic_validator__ and
+# __pydantic_serializer__. Accessing __qualname__ on them raises PydanticUserError instead
+# of AttributeError, crashing Napoleon's _skip_member. Wrap it before Napoleon's setup()
+# registers it so MockValSer objects are silently skipped.
+_original_napoleon_skip_member = _napoleon._skip_member
+
+
+def _napoleon_skip_member_safe(app, what, name, obj, skip, options):
+    if "MockValSer" in type(obj).__name__:
+        return True
+    return _original_napoleon_skip_member(app, what, name, obj, skip, options)
+
+
+_napoleon._skip_member = _napoleon_skip_member_safe
 
 # -- General configuration ------------------------------------------------
 
@@ -40,8 +63,6 @@ extensions = [
     "sphinx.ext.napoleon",
     "sphinx_click.ext",
     "sphinx_tabs.tabs",
-    "testcode_block",
-    "nbsphinx",
     "sphinx_reredirects",
 ]
 
@@ -177,7 +198,8 @@ html_favicon = "_static/favicon.ico"
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ["_static"]
-html_js_files = ["runllm.js"]
+# Hook for the Ask MLflow docs assistant, shared with the main docs site (see docusaurus.config.ts).
+html_js_files = [("https://mlflow.org/ask-mlflow.js", {"async": "async"})]
 # Add any extra paths that contain custom files (such as robots.txt or
 # .htaccess) here, relative to this directory. These files are copied
 # directly to the root of the documentation.
@@ -272,7 +294,16 @@ latex_documents = [
 
 # Mock torch imports as per suggestion in
 # https://github.com/sphinx-doc/sphinx/issues/6521#issuecomment-505765893
-autodoc_mock_imports = ["torch", "langchain_core", "langgraph"]
+autodoc_mock_imports = [
+    "torch",
+    "pytorch_lightning",
+    "langchain_core",
+    "langgraph",
+    "langchain_community",
+    "langchain_community.chat_models",
+    "langchain_community.llms",
+    "ragas",
+]
 
 # The name of an image file (relative to this directory) to place at the top of
 # the title page.
@@ -400,9 +431,34 @@ def resolve_missing_references(app, doctree):
             text_node.parent.replace(text_node, Text(text_to_render, ""))
 
 
+def env_updated(app: Sphinx, env: BuildEnvironment) -> None:
+    items: list[str] = []
+    for _domain_name, domain in env.domains.items():
+        for _name, display_name, obj_type, _doc_name, _anchor, _priority in domain.get_objects():
+            if obj_type in ("function", "method", "class"):
+                items.append(display_name)
+
+    repo_root = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
+    path = Path(repo_root, "docs", "api_reference", "api_inventory.txt")
+    if not path.parent.exists():
+        path.parent.mkdir(parents=True)
+    path.write_text("\n".join(sorted(items)) + "\n")
+
+
+class TestCodeBlockDirective(CodeBlock):
+    """
+    Overrides the `code-block` directive to accept the `:test:` option.
+    The actual test extraction is done by the standalone testcode_block.py script.
+    """
+
+    option_spec = {**CodeBlock.option_spec, "test": directives.flag}
+
+
 def setup(app):
     languagesections.setup(app)
+    app.add_directive("code-block", TestCodeBlockDirective, override=True)
     app.connect("doctree-read", resolve_missing_references)
+    app.connect("env-updated", env_updated)
 
 
 linkcheck_ignore = [

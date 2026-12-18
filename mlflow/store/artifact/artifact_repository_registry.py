@@ -4,10 +4,12 @@ from mlflow.exceptions import MlflowException
 from mlflow.store.artifact.artifact_repo import ArtifactRepository
 from mlflow.store.artifact.azure_blob_artifact_repo import AzureBlobArtifactRepository
 from mlflow.store.artifact.azure_data_lake_artifact_repo import AzureDataLakeArtifactRepository
+from mlflow.store.artifact.b2_artifact_repo import B2ArtifactRepository
 from mlflow.store.artifact.dbfs_artifact_repo import dbfs_artifact_repo_factory
 from mlflow.store.artifact.ftp_artifact_repo import FTPArtifactRepository
 from mlflow.store.artifact.gcs_artifact_repo import GCSArtifactRepository
 from mlflow.store.artifact.hdfs_artifact_repo import HdfsArtifactRepository
+from mlflow.store.artifact.host_policy import enforce_server_artifact_uri_host_policy
 from mlflow.store.artifact.http_artifact_repo import HttpArtifactRepository
 from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
 from mlflow.store.artifact.mlflow_artifacts_repo import MlflowArtifactsRepository
@@ -19,6 +21,7 @@ from mlflow.store.artifact.sftp_artifact_repo import SFTPArtifactRepository
 from mlflow.store.artifact.uc_volume_artifact_repo import uc_volume_artifact_repo_factory
 from mlflow.utils.plugins import get_entry_points
 from mlflow.utils.uri import get_uri_scheme, is_uc_volumes_uri
+from mlflow.utils.workspace_context import get_request_workspace
 
 
 class ArtifactRepositoryRegistry:
@@ -54,7 +57,9 @@ class ArtifactRepositoryRegistry:
                     stacklevel=2,
                 )
 
-    def get_artifact_repository(self, artifact_uri):
+    def get_artifact_repository(
+        self, artifact_uri: str, tracking_uri: str | None = None, registry_uri: str | None = None
+    ) -> ArtifactRepository:
         """
         Get an artifact repository from the registry based on the scheme of artifact_uri
 
@@ -62,11 +67,19 @@ class ArtifactRepositoryRegistry:
             artifact_uri: The artifact store URI. This URI is used to select which artifact
                 repository implementation to instantiate and is passed to the constructor of the
                 implementation.
+            tracking_uri: The tracking URI. This URI is passed to the constructor of the
+                implementation.
+            registry_uri: The registry URI. This URI is passed to the constructor of the
+                implementation.
 
         Returns:
             An instance of `mlflow.store.ArtifactRepository` that fulfills the artifact URI
             requirements.
         """
+        # Applied here rather than only in the server handlers so that repositories resolved
+        # indirectly (`runs:/`, `models:/`) and those built by the tracking client inside server
+        # jobs follow the same policy.
+        enforce_server_artifact_uri_host_policy(artifact_uri)
         scheme = get_uri_scheme(artifact_uri)
         repository = self._registry.get(scheme)
         if repository is None:
@@ -74,7 +87,15 @@ class ArtifactRepositoryRegistry:
                 f"Could not find a registered artifact repository for: {artifact_uri}. "
                 f"Currently registered schemes are: {list(self._registry.keys())}"
             )
-        return repository(artifact_uri)
+        repository_instance = repository(
+            artifact_uri, tracking_uri=tracking_uri, registry_uri=registry_uri
+        )
+
+        workspace_name = get_request_workspace()
+        if workspace_name and hasattr(repository_instance, "for_workspace"):
+            repository_instance = repository_instance.for_workspace(workspace_name)
+
+        return repository_instance
 
     def get_registered_artifact_repositories(self):
         """
@@ -86,11 +107,13 @@ class ArtifactRepositoryRegistry:
         return self._registry
 
 
-def _dbfs_artifact_repo_factory(artifact_uri: str) -> ArtifactRepository:
+def _dbfs_artifact_repo_factory(
+    artifact_uri: str, tracking_uri: str | None = None, registry_uri: str | None = None
+) -> ArtifactRepository:
     return (
-        uc_volume_artifact_repo_factory(artifact_uri)
+        uc_volume_artifact_repo_factory(artifact_uri, tracking_uri, registry_uri)
         if is_uc_volumes_uri(artifact_uri)
-        else dbfs_artifact_repo_factory(artifact_uri)
+        else dbfs_artifact_repo_factory(artifact_uri, tracking_uri, registry_uri)
     )
 
 
@@ -100,6 +123,7 @@ _artifact_repository_registry.register("", LocalArtifactRepository)
 _artifact_repository_registry.register("file", LocalArtifactRepository)
 _artifact_repository_registry.register("s3", S3ArtifactRepository)
 _artifact_repository_registry.register("r2", R2ArtifactRepository)
+_artifact_repository_registry.register("b2", B2ArtifactRepository)
 _artifact_repository_registry.register("gs", GCSArtifactRepository)
 _artifact_repository_registry.register("wasbs", AzureBlobArtifactRepository)
 _artifact_repository_registry.register("ftp", FTPArtifactRepository)
@@ -117,7 +141,9 @@ _artifact_repository_registry.register("abfss", AzureDataLakeArtifactRepository)
 _artifact_repository_registry.register_entrypoints()
 
 
-def get_artifact_repository(artifact_uri: str) -> ArtifactRepository:
+def get_artifact_repository(
+    artifact_uri: str, tracking_uri: str | None = None, registry_uri: str | None = None
+) -> ArtifactRepository:
     """
     Get an artifact repository from the registry based on the scheme of artifact_uri
 
@@ -125,12 +151,18 @@ def get_artifact_repository(artifact_uri: str) -> ArtifactRepository:
         artifact_uri: The artifact store URI. This URI is used to select which artifact
             repository implementation to instantiate and is passed to the constructor of the
             implementation.
+        tracking_uri: The tracking URI. This URI is passed to the constructor of the
+            implementation.
+        registry_uri: The registry URI. This URI is passed to the constructor of the
+            implementation.
 
     Returns:
         An instance of `mlflow.store.ArtifactRepository` that fulfills the artifact URI
         requirements.
     """
-    return _artifact_repository_registry.get_artifact_repository(artifact_uri)
+    return _artifact_repository_registry.get_artifact_repository(
+        artifact_uri, tracking_uri, registry_uri
+    )
 
 
 def get_registered_artifact_repositories() -> dict[str, ArtifactRepository]:

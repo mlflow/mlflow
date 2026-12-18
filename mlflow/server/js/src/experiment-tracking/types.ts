@@ -1,3 +1,5 @@
+import { type KeyValueEntity } from '../common/types';
+
 /**
  * Type definitions for models used in experiment tracking.
  * See 'src/experiment-tracking/sdk/MlflowMessages.js' for reference
@@ -5,25 +7,16 @@
  * Note: this could be automatically generated in the future.
  */
 import { type CSSProperties } from 'react';
-import { ExperimentPageViewState } from './components/experiment-page/models/ExperimentPageViewState';
-import { RawEvaluationArtifact } from './sdk/EvaluationArtifactService';
+import type { ExperimentPageViewState } from './components/experiment-page/models/ExperimentPageViewState';
+import type { RawEvaluationArtifact } from './sdk/EvaluationArtifactService';
 import { type ArtifactNode } from './utils/ArtifactUtils';
-import { GetRun } from '../graphql/__generated__/graphql';
+import type { GetRun } from '../graphql/__generated__/graphql';
 
 export interface RunItem {
   runId: string;
   name: string;
   color: CSSProperties['color'];
   y: number;
-}
-
-/**
- * Simple key/value model enhanced with immutable.js
- * getter methods
- */
-export interface KeyValueEntity {
-  key: string;
-  value: string;
 }
 
 export type ModelAliasMap = { alias: string; version: string }[];
@@ -79,10 +72,27 @@ export interface RunEntity {
   };
   info: RunInfoEntity;
   inputs?: RunInfoInputsEntity;
+  outputs?: RunInfoOutputsEntity;
 }
+
+/**
+ * RunEntity with children information for UI parent-child hierarchy rendering.
+ */
+export type RunEntityWithChildren = RunEntity & {
+  children?: RunEntityWithChildren[];
+};
 
 export interface RunInfoInputsEntity {
   datasetInputs?: RunDatasetWithTags[];
+  modelInputs?: RunModelEntity[];
+}
+
+export interface RunInfoOutputsEntity {
+  modelOutputs?: RunModelEntity[];
+}
+
+export interface RunModelEntity {
+  modelId: string;
 }
 
 export interface RunInfoEntity {
@@ -129,6 +139,7 @@ export interface ExperimentEntity {
   allowedActions?: string[];
   artifactLocation: string;
   creationTime: number;
+  effectiveTraceArchivalRetention?: string;
   experimentId: string;
   lastUpdateTime: number;
   lifecycleStage: string;
@@ -149,6 +160,19 @@ export type SampledMetricsByRunUuidState = {
     };
   };
 };
+
+export interface RunInputsType {
+  modelInputs?: {
+    modelId: string;
+  }[];
+  datasetInputs?: RunDatasetWithTags[];
+}
+
+export interface RunOutputsType {
+  modelOutputs?: {
+    modelId: string;
+  }[];
+}
 
 export interface ExperimentStoreEntities {
   /**
@@ -175,6 +199,14 @@ export interface ExperimentStoreEntities {
    * Dictionary of recorded input datasets by run UUIDs
    */
   runDatasetsByUuid: Record<string, RunDatasetWithTags[]>;
+
+  runInputsOutputsByUuid: Record<
+    string,
+    {
+      inputs?: RunInputsType;
+      outputs?: RunOutputsType;
+    }
+  >;
 
   /**
    * Dictionary with run UUID as key and metric sub-dictionary as a value.
@@ -309,7 +341,13 @@ export enum DatasetSourceTypes {
   S3 = 's3',
   HUGGING_FACE = 'hugging_face',
   UC = 'uc_volume',
+  DATABRICKS_UC_TABLE = 'databricks-uc-table',
 }
+
+// MLflow's `Dataset.name` property falls back to this literal when a dataset is logged without an
+// explicit name (e.g. inline code/local eval data) — see mlflow/data/dataset.py. The eval-runs UI
+// treats a dataset carrying this placeholder as "unnamed".
+export const DEFAULT_INLINE_DATASET_NAME = 'dataset';
 
 /**
  * Describes a single entry in the text evaluation artifact
@@ -411,8 +449,10 @@ export interface ArtifactLogTableImageObject {
 }
 
 export interface EvaluateCellImage {
-  url: string;
-  compressed_url: string;
+  /** Run-scoped paths used by the presigned image loader. */
+  runUuid: string;
+  filepath: string;
+  compressedFilepath: string;
 }
 
 export interface GetRunApiResponse {
@@ -421,11 +461,13 @@ export interface GetRunApiResponse {
 
 export interface SearchRunsApiResponse {
   runs?: RunEntity[];
+  runsMatchingFilter?: RunEntity[];
   next_page_token?: string;
 }
 
 export interface SearchExperimentsApiResponse {
   experiments: ExperimentEntity[];
+  next_page_token?: string;
 }
 
 export interface GetExperimentApiResponse {

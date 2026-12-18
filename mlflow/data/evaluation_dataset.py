@@ -88,8 +88,10 @@ def _hash_data_as_bytes(data):
             return _hash_dict_as_bytes(data)
         if np.isscalar(data):
             return _hash_uint64_ndarray_as_bytes(pd.util.hash_array(np.array([data])))
-    finally:
-        return b""  # Skip unsupported types by returning an empty byte string
+    except Exception:
+        pass
+    # Skip unsupported types by returning an empty byte string
+    return b""
 
 
 def _hash_dict_as_bytes(data_dict):
@@ -138,13 +140,24 @@ def _hash_array_like_obj_as_bytes(data):
     elif isinstance(data, np.ndarray) and len(data) > 0 and isinstance(data[0], list):
         # convert numpy array of lists into numpy array of the string representation of the lists
         # because lists are not hashable
-        hashable = np.array(str(val) for val in data)
+        hashable = np.array([str(val) for val in data])
         return _hash_ndarray_as_bytes(hashable)
-    elif isinstance(data, np.ndarray) and len(data) > 0 and isinstance(data[0], np.ndarray):
+    elif isinstance(data, np.ndarray) and any(isinstance(row, np.ndarray) for row in data):
         # convert numpy array of numpy arrays into 2d numpy arrays
-        # because numpy array of numpy arrays are not hashable
-        hashable = np.array(data.tolist())
-        return _hash_ndarray_as_bytes(hashable)
+        # because numpy array of numpy arrays are not hashable. Check every row rather
+        # than just the first, since the first row may be a missing value (None or NaN).
+        try:
+            hashable = np.array(data.tolist())
+            return _hash_ndarray_as_bytes(hashable)
+        except ValueError:
+            # Ragged nested arrays can't be stacked; hash each row along with its size
+            # so that different row boundaries produce different hashes. `np.size` (not
+            # `len`) handles non-array rows such as None or NaN for missing values.
+            return b"".join(
+                _hash_data_as_bytes(row)
+                + _hash_uint64_ndarray_as_bytes(np.array([np.size(row)], dtype="uint64"))
+                for row in data
+            )
     elif isinstance(data, np.ndarray):
         return _hash_ndarray_as_bytes(data)
     elif isinstance(data, list):
@@ -176,7 +189,7 @@ def _gen_md5_for_arraylike_obj(md5_gen, data):
         md5_gen.update(_hash_array_like_obj_as_bytes(tail_rows))
 
 
-def convert_data_to_mlflow_dataset(data, targets=None, predictions=None):
+def convert_data_to_mlflow_dataset(data, targets=None, predictions=None, name=None):
     """Convert input data to mlflow dataset."""
     supported_dataframe_types = [pd.DataFrame]
     if "pyspark" in sys.modules:
@@ -192,18 +205,18 @@ def convert_data_to_mlflow_dataset(data, targets=None, predictions=None):
 
     if isinstance(data, list):
         # If the list is flat, we assume each element is an independent sample.
-        if not isinstance(data[0], (list, np.ndarray)):
+        if data and not isinstance(data[0], (list, np.ndarray)):
             data = [[elm] for elm in data]
 
         return mlflow.data.from_numpy(
-            np.array(data), targets=np.array(targets) if targets else None
+            np.array(data), targets=np.array(targets) if targets is not None else None, name=name
         )
     elif isinstance(data, np.ndarray):
-        return mlflow.data.from_numpy(data, targets=targets)
+        return mlflow.data.from_numpy(data, targets=targets, name=name)
     elif isinstance(data, pd.DataFrame):
-        return mlflow.data.from_pandas(df=data, targets=targets, predictions=predictions)
+        return mlflow.data.from_pandas(df=data, targets=targets, predictions=predictions, name=name)
     elif "pyspark" in sys.modules and isinstance(data, spark_df_type):
-        return mlflow.data.from_spark(df=data, targets=targets, predictions=predictions)
+        return mlflow.data.from_spark(df=data, targets=targets, predictions=predictions, name=name)
     else:
         # Cannot convert to mlflow dataset, return original data.
         _logger.info(

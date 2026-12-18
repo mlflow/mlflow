@@ -20,12 +20,21 @@ from mlflow.utils.environment import (
     _mlflow_additional_pip_env,
     _overwrite_pip_deps,
 )
-from mlflow.utils.model_utils import _validate_and_prepare_target_save_path
+from mlflow.utils.model_utils import (
+    _check_model_code_loading_allowed,
+    _validate_and_prepare_target_save_path,
+)
 from mlflow.utils.uri import get_databricks_profile_uri_from_artifact_uri
 
 _WHEELS_FOLDER_NAME = "wheels"
 _ORIGINAL_REQ_FILE_NAME = "original_requirements.txt"
 _PLATFORM = "platform"
+
+
+def _check_adding_libraries_allowed():
+    # pip can build source distributions named by the model's requirements, which runs
+    # their build backends, so refuse before downloading or logging the model.
+    _check_model_code_loading_allowed("a model to add its libraries")
 
 
 class WheeledModel:
@@ -73,6 +82,7 @@ class WheeledModel:
             with mlflow.start_run():
                 WheeledModel.log_model(model_uri)
         """
+        _check_adding_libraries_allowed()
         parsed_uri = _parse_model_uri(model_uri)
         return Model.log(
             artifact_path=None,
@@ -101,6 +111,7 @@ class WheeledModel:
         """
         from mlflow.pyfunc import ENV, FLAVOR_NAME, _extract_conda_env
 
+        _check_adding_libraries_allowed()
         path = os.path.abspath(path)
         _validate_and_prepare_target_save_path(path)
 
@@ -190,9 +201,9 @@ class WheeledModel:
         if mlflow_model is None:
             mlflow_model = Model(run_id=run_id)
 
-        original_model_metadata.__dict__.update(
-            {k: v for k, v in mlflow_model.__dict__.items() if v}
-        )
+        original_model_metadata.__dict__.update({
+            k: v for k, v in mlflow_model.__dict__.items() if v
+        })
         mlflow_model.__dict__.update(original_model_metadata.__dict__)
         mlflow_model.artifact_path = WheeledModel.get_wheel_artifact_path(
             mlflow_model.artifact_path
@@ -202,7 +213,9 @@ class WheeledModel:
         return mlflow_model
 
     @classmethod
-    def _download_wheels(cls, pip_requirements_path, dst_path):
+    def _download_wheels(
+        cls, pip_requirements_path, dst_path, extra_envs: dict[str, str] | None = None
+    ):
         """
         Downloads all the wheels of the dependencies specified in the requirements.txt file.
         The pip wheel download_command defaults to downloading only binary packages using
@@ -213,11 +226,45 @@ class WheeledModel:
         Args:
             pip_requirements_path: Path to requirements.txt in the model directory
             dst_path: Path to the directory where the wheels are to be downloaded
+            extra_envs: Extra environment variables to be passed to the subprocess.
         """
         if not os.path.exists(dst_path):
             os.makedirs(dst_path)
 
         pip_wheel_options = MLFLOW_WHEELED_MODEL_PIP_DOWNLOAD_OPTIONS.get()
+
+        allowed_options = {
+            "--only-binary=:all:",
+            "--only-binary=:none:",
+            "--no-binary=:all:",
+            "--no-binary=:none:",
+            "--prefer-binary",
+            "--no-build-isolation",
+            "--use-pep517",
+            "--check-build-dependencies",
+            "--ignore-requires-python",
+            "--no-deps",
+            "--no-verify",
+            "--pre",
+            "--require-hashes",
+            "--no-clean",
+        }
+        all_options = set(pip_wheel_options.split(" "))
+        if not all_options.issubset(allowed_options):
+            raise MlflowException.invalid_parameter_value(
+                "Invalid pip wheel option passed to `MLFLOW_WHEELED_MODEL_PIP_DOWNLOAD_OPTIONS`. "
+                f"Allowed options: {', '.join(allowed_options)}. "
+                "To use other options, set them as environment variables or use `extra_envs` to "
+                "apply them when downloading the wheels. Check "
+                "https://pip.pypa.io/en/stable/cli/pip_wheel/#options for corresponding "
+                "environment variables.",
+            )
+
+        if extra_envs:
+            env = os.environ.copy()
+            env.update(extra_envs)
+        else:
+            env = None
 
         try:
             subprocess.run(
@@ -237,6 +284,7 @@ class WheeledModel:
                 check=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
+                env=env,
             )
         except subprocess.CalledProcessError as e:
             raise MlflowException(

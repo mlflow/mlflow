@@ -1,9 +1,9 @@
-import { Alert, LegacySkeleton, Typography, useDesignSystemTheme } from '@databricks/design-system';
-
+import { LegacySkeleton, useDesignSystemTheme } from '@databricks/design-system';
 import { useEffect, useState } from 'react';
 import { ErrorCodes } from '../../../common/constants';
-import NotFoundPage from '../NotFoundPage';
-import { PermissionDeniedView } from '../PermissionDeniedView';
+import { getExperimentApi } from '../../actions';
+import { ExperimentKind, EXPERIMENT_PAGE_VIEW_STATE_SHARE_URL_PARAM_KEY } from '../../constants';
+import { useSearchParams } from '../../../common/utils/RoutingUtils';
 import { ExperimentViewHeaderCompare } from './components/header/ExperimentViewHeaderCompare';
 import { ExperimentViewRuns } from './components/runs/ExperimentViewRuns';
 import { useExperiments } from './hooks/useExperiments';
@@ -13,34 +13,37 @@ import { searchDatasetsApi } from '../../actions';
 import Utils from '../../../common/utils/Utils';
 import { ExperimentPageUIStateContextProvider } from './contexts/ExperimentPageUIStateContext';
 import { first } from 'lodash';
-import {
-  isExperimentEvalResultsMonitoringUIEnabled,
-  isExperimentLoggedModelsUIEnabled,
-  shouldEnableTracingUI,
-  shouldUsePredefinedErrorsInExperimentTracking,
-} from '../../../common/utils/FeatureUtils';
+import { shouldUsePredefinedErrorsInExperimentTracking } from '../../../common/utils/FeatureUtils';
 import { useExperimentPageSearchFacets } from './hooks/useExperimentPageSearchFacets';
 import { usePersistExperimentPageViewState } from './hooks/usePersistExperimentPageViewState';
+import { useSharedViewActions } from './hooks/useSharedViewActions';
+import { usePublishSharedViewActions } from './hooks/useSharedViewActionsBridge';
+import { ExperimentViewSharedViewBanner } from './components/header/ExperimentViewSharedViewBanner';
 import { useDispatch } from 'react-redux';
-import { ThunkDispatch } from '../../../redux-types';
+import type { ThunkDispatch } from '../../../redux-types';
 import { useExperimentRuns } from './hooks/useExperimentRuns';
-import { ExperimentRunsSelectorResult } from './utils/experimentRuns.selector';
+import type { ExperimentRunsSelectorResult } from './utils/experimentRuns.selector';
 import { useSharedExperimentViewState } from './hooks/useSharedExperimentViewState';
 import { useInitializeUIState } from './hooks/useInitializeUIState';
-import { ExperimentViewDescriptionNotes } from './components/ExperimentViewDescriptionNotes';
-import { ExperimentViewHeader } from './components/header/ExperimentViewHeader';
+import { ExperimentViewMetadataEditor } from './components/ExperimentViewMetadataEditor';
 import invariant from 'invariant';
 import { useExperimentPageViewMode } from './hooks/useExperimentPageViewMode';
 import { ExperimentViewTraces } from './components/ExperimentViewTraces';
-import { FormattedMessage } from 'react-intl';
 import { ErrorWrapper } from '../../../common/utils/ErrorWrapper';
 import { NotFoundError, PermissionError } from '@databricks/web-shared/errors';
 import { ExperimentViewNotFound } from './components/ExperimentViewNotFound';
 import { ExperimentViewNoPermissionsError } from './components/ExperimentViewNoPermissionsError';
 import { ErrorViewV2 } from '../../../common/components/ErrorViewV2';
+import { ExperimentViewHeader } from './components/header/ExperimentViewHeader';
+import { ExperimentViewHeaderKindSelector } from './components/header/ExperimentViewHeaderKindSelector';
+import { useExperimentKind } from '../../utils/ExperimentKindUtils';
+import { useUpdateExperimentKind } from './hooks/useUpdateExperimentKind';
+import { canModifyExperiment } from './utils/experimentPage.common-utils';
+import { useInferExperimentKind } from './hooks/useInferExperimentKind';
+import { ExperimentViewInferredKindModal } from './components/header/ExperimentViewInferredKindModal';
+import { shouldEnableWorkflowBasedNavigation } from '../../../common/utils/FeatureUtils';
 
-// END-EDGE
-export const ExperimentView = () => {
+export const ExperimentView = ({ showHeader = true }: { showHeader?: boolean }) => {
   const dispatch = useDispatch<ThunkDispatch>();
   const { theme } = useDesignSystemTheme();
 
@@ -57,12 +60,46 @@ export const ExperimentView = () => {
 
   const [editing, setEditing] = useState(false);
 
-  const [showAddDescriptionButton, setShowAddDescriptionButton] = useState(true);
-
   // Create new version of the UI state for the experiment page on this level
   const [uiState, setUIState, seedInitialUIState] = useInitializeUIState(experimentIds);
 
-  const { isViewStateShared } = useSharedExperimentViewState(setUIState, first(experiments));
+  const { isViewStateShared, sharedViewActive, exitSharedView } = useSharedExperimentViewState(
+    setUIState,
+    first(experiments),
+  );
+
+  const { handleOverrideSavedView, handleDiscardSharedView } = useSharedViewActions({
+    experimentIds,
+    searchFacets,
+    uiState,
+    setUIState,
+    exitSharedView,
+  });
+
+  // Publish the shared-view state + actions up to the header Views dropdown (which lives in a higher
+  // tree), so Override/Discard stay reachable there after the banner is dismissed.
+  usePublishSharedViewActions({
+    active: sharedViewActive,
+    override: handleOverrideSavedView,
+    discard: handleDiscardSharedView,
+  });
+
+  // Lets the user hide the shared-view banner without leaving the view (Override/Discard remain in
+  // the Views menu). Ephemeral and keyed on the active share key (mirroring the traces tab) so that
+  // opening a DIFFERENT shared view re-shows its banner even though `sharedViewActive` stays latched
+  // true across the switch. Does NOT touch `sharedViewActive`, so the view stays applied and
+  // persistence stays paused while dismissed.
+  const [searchParams] = useSearchParams();
+  const activeShareKey = searchParams.get(EXPERIMENT_PAGE_VIEW_STATE_SHARE_URL_PARAM_KEY);
+  const [dismissedShareKey, setDismissedShareKey] = useState<string | null>(null);
+  const bannerDismissed = sharedViewActive && dismissedShareKey === activeShareKey;
+  // Clear the remembered dismissal once the shared view ends (Override/Discard), so re-opening the
+  // same view later in the session shows its banner again rather than staying hidden by stale state.
+  useEffect(() => {
+    if (!sharedViewActive) {
+      setDismissedShareKey(null);
+    }
+  }, [sharedViewActive]);
 
   // Get the maximized state from the new view state model if flag is set
   const isMaximized = uiState.viewMaximized;
@@ -74,15 +111,13 @@ export const ExperimentView = () => {
     moreRunsAvailable,
     requestError: runsRequestError,
     refreshRuns,
+    pageSizeSelect,
   } = useExperimentRuns(uiState, searchFacets, experimentIds);
 
   useEffect(() => {
     // If the new tabbed UI is enabled, fetch the experiments only if they are not already loaded.
     // Helps with the smooth page transition.
-    if (
-      (isExperimentLoggedModelsUIEnabled() || isExperimentEvalResultsMonitoringUIEnabled()) &&
-      experimentIds.every((id) => experiments.find((exp) => exp.experimentId === id))
-    ) {
+    if (experimentIds.every((id) => experiments.find((exp) => exp.experimentId === id))) {
       return;
     }
     fetchExperiments(experimentIds);
@@ -106,9 +141,39 @@ export const ExperimentView = () => {
 
   const isComparingExperiments = experimentIds.length > 1;
 
-  usePersistExperimentPageViewState(uiState, searchFacets, experimentIds, isViewStateShared || isPreview);
+  // `isViewStateShared` keeps persistence off while the share key is in the URL; `sharedViewActive`
+  // keeps it off after the key leaves the URL (e.g. tab navigation) until the user explicitly saves
+  // or discards — so a shared view never silently overwrites the user's own saved view.
+  usePersistExperimentPageViewState(
+    uiState,
+    searchFacets,
+    experimentIds,
+    isViewStateShared || sharedViewActive || isPreview,
+  );
 
   const isViewInitialized = Boolean(!isLoadingExperiment && experiments[0] && runsData && searchFacets);
+
+  const { mutate: updateExperimentKind, isLoading: updatingExperimentKind } = useUpdateExperimentKind(() => {
+    if (isComparingExperiments) {
+      return;
+    }
+    return dispatch(getExperimentApi(experimentIds[0]));
+  });
+
+  const experimentKind = useExperimentKind(first(experiments)?.tags);
+  const firstExperimentId = first(experiments)?.experimentId;
+
+  const {
+    inferredExperimentKind,
+    isLoading: inferringExperimentType,
+    dismiss,
+  } = useInferExperimentKind({
+    experimentId: firstExperimentId,
+    isLoadingExperiment,
+    enabled: showHeader && !isComparingExperiments && !experimentKind,
+    experimentTags: first(experiments)?.tags,
+    updateExperimentKind,
+  });
 
   if (
     // Scenario for 404: either request error is resolved to NotFoundError or the code of ErrorWrapper is "RESOURCE_DOES_NOT_EXIST"
@@ -141,15 +206,62 @@ export const ExperimentView = () => {
 
   const isLoading = isLoadingExperiment || !experiments[0];
 
+  const canUpdateExperimentKind = true;
+  const enableWorkflowBasedNavigation = shouldEnableWorkflowBasedNavigation();
+
+  if (
+    !enableWorkflowBasedNavigation &&
+    inferredExperimentKind === ExperimentKind.NO_INFERRED_TYPE &&
+    canUpdateExperimentKind
+  ) {
+    return (
+      <ExperimentViewInferredKindModal
+        onConfirm={(kind) => {
+          firstExperimentId &&
+            updateExperimentKind(
+              { experimentId: firstExperimentId, kind },
+              {
+                onSettled: dismiss,
+              },
+            );
+        }}
+        onDismiss={dismiss}
+      />
+    );
+  }
+
+  const renderTaskSection = () => {
+    return null;
+  };
+
   const renderExperimentHeader = () => (
     <>
-      <ExperimentViewHeader
-        experiment={firstExperiment}
-        searchFacetsState={searchFacets || undefined}
-        uiState={uiState}
-        showAddDescriptionButton={showAddDescriptionButton}
-        setEditing={setEditing}
-      />
+      <>
+        <ExperimentViewHeader
+          experiment={firstExperiment}
+          setEditing={setEditing}
+          experimentKindSelector={
+            !enableWorkflowBasedNavigation && !isComparingExperiments && firstExperimentId ? (
+              <ExperimentViewHeaderKindSelector
+                value={experimentKind}
+                inferredExperimentKind={inferredExperimentKind}
+                onChange={(kind) => updateExperimentKind({ experimentId: firstExperimentId, kind })}
+                isUpdating={updatingExperimentKind || inferringExperimentType}
+                key={inferredExperimentKind}
+                readOnly={!canUpdateExperimentKind}
+              />
+            ) : null
+          }
+        />
+        <div
+          css={{
+            width: '100%',
+            borderTop: `1px solid ${theme.colors.border}`,
+            marginTop: theme.spacing.sm,
+            marginBottom: theme.spacing.sm,
+          }}
+        />
+      </>
       <div
         style={{
           maxHeight: isMaximized ? 0 : hideableElementHeight,
@@ -157,19 +269,14 @@ export const ExperimentView = () => {
         css={{ overflowY: 'hidden', flexShrink: 0, transition: 'max-height .12s' }}
       >
         <div ref={observeHeight}>
-          <ExperimentViewDescriptionNotes
-            experiment={firstExperiment}
-            setShowAddDescriptionButton={setShowAddDescriptionButton}
-            editing={editing}
-            setEditing={setEditing}
-          />
+          <ExperimentViewMetadataEditor experiment={firstExperiment} editing={editing} setEditing={setEditing} />
         </div>
       </div>
     </>
   );
 
   const getRenderedView = () => {
-    if (shouldEnableTracingUI() && viewMode === 'TRACES') {
+    if (viewMode === 'TRACES') {
       return <ExperimentViewTraces experimentIds={experimentIds} />;
     }
 
@@ -182,6 +289,7 @@ export const ExperimentView = () => {
         searchFacetsState={searchFacets}
         loadMoreRuns={loadMoreRuns}
         moreRunsAvailable={moreRunsAvailable}
+        pageSizeSelect={pageSizeSelect}
         requestError={runsRequestError}
         refreshRuns={refreshRuns}
         uiState={uiState}
@@ -194,7 +302,7 @@ export const ExperimentView = () => {
       <div css={styles.experimentViewWrapper}>
         {isLoading ? (
           <LegacySkeleton title paragraph={false} active />
-        ) : (
+        ) : showHeader ? (
           <>
             {isComparingExperiments ? (
               <ExperimentViewHeaderCompare experiments={experiments} />
@@ -202,7 +310,20 @@ export const ExperimentView = () => {
               renderExperimentHeader()
             )}
           </>
+        ) : (
+          // When the header is not shown, we still want to render the promo banner and task section
+          <>
+            {/* prettier-ignore */}
+            {renderTaskSection()}
+          </>
         )}
+        {sharedViewActive && !bannerDismissed ? (
+          <ExperimentViewSharedViewBanner
+            onOverride={handleOverrideSavedView}
+            onDiscard={handleDiscardSharedView}
+            onDismiss={() => setDismissedShareKey(activeShareKey)}
+          />
+        ) : null}
         {getRenderedView()}
       </div>
     </ExperimentPageUIStateContextProvider>

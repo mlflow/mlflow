@@ -18,8 +18,7 @@ const attachCustomTooltip = (toolTipClass: string, labelText: string, targetLabe
   const tooltipGroup = document.createElementNS(svgNS, 'g');
   const newRect = document.createElementNS(svgNS, 'rect');
   const newText = document.createElementNS(svgNS, 'text');
-  newText.innerHTML = labelText;
-  newText.setAttribute('fill', 'black');
+  newText.textContent = labelText;
   tooltipGroup.classList.add(toolTipClass);
   tooltipGroup.appendChild(newRect);
   tooltipGroup.appendChild(newText);
@@ -31,7 +30,6 @@ const attachCustomTooltip = (toolTipClass: string, labelText: string, targetLabe
   newRect.setAttribute('y', (textBBox.y - tooltipPadding).toString());
   newRect.setAttribute('width', (textBBox.width + 2 * tooltipPadding).toString());
   newRect.setAttribute('height', (textBBox.height + 2 * tooltipPadding).toString());
-  newRect.setAttribute('fill', 'white');
 };
 
 const ParallelCoordinatesPlotImpl = (props: {
@@ -343,7 +341,7 @@ const ParallelCoordinatesPlotImpl = (props: {
 
       // rotate and truncate axis labels
       wrapperElement.querySelectorAll('.parcoords .label').forEach((e) => {
-        const originalLabel = e.innerHTML;
+        const originalLabel = e.textContent || '';
         if (num_axes > axesRotateThreshold) {
           e.setAttribute('transform', 'rotate(-30)');
         }
@@ -351,8 +349,8 @@ const ParallelCoordinatesPlotImpl = (props: {
         e.setAttribute('x', '20');
         const width_pre_truncation = e.getBoundingClientRect().width;
         if (width_pre_truncation > maxAxesLabelWidth) {
-          e.innerHTML = truncateChartMetricString(originalLabel, axesLabelTruncationThreshold);
-          if (originalLabel !== e.innerHTML) {
+          e.textContent = truncateChartMetricString(originalLabel, axesLabelTruncationThreshold);
+          if (originalLabel !== e.textContent) {
             attachCustomTooltip('axis-label-tooltip', originalLabel, e);
           }
         }
@@ -360,11 +358,11 @@ const ParallelCoordinatesPlotImpl = (props: {
 
       // truncate tick labels
       wrapperElement.querySelectorAll('.parcoords .tick text').forEach((e) => {
-        const originalLabel = e.innerHTML;
+        const originalLabel = e.textContent || '';
         const width_pre_truncation = e.getBoundingClientRect().width;
         if (width_pre_truncation > maxTickLabelWidth) {
-          e.innerHTML = truncateChartMetricString(originalLabel, tickLabelTruncationThreshold);
-          if (originalLabel !== e.innerHTML) {
+          e.textContent = truncateChartMetricString(originalLabel, tickLabelTruncationThreshold);
+          if (originalLabel !== e.textContent) {
             attachCustomTooltip('tick-label-tooltip', originalLabel, e);
           }
         }
@@ -458,7 +456,17 @@ const ParallelCoordinatesPlot = (props: any) => {
         '.parcoords': {
           backgroundColor: theme.colors.backgroundPrimary,
         },
+        '.parcoords svg': {
+          overflow: 'visible !important',
+        },
         '.parcoords text.label': {
+          fill: theme.colors.textPrimary,
+        },
+        '.parcoords g.axis-label-tooltip rect, .parcoords g.tick-label-tooltip rect': {
+          fill: theme.colors.backgroundPrimary,
+          outline: `1px solid ${theme.isDarkMode ? theme.colors.grey300 : theme.colors.textSecondary}`,
+        },
+        '.parcoords g.axis-label-tooltip text, .parcoords g.tick-label-tooltip text': {
           fill: theme.colors.textPrimary,
         },
       }}

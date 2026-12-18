@@ -52,7 +52,7 @@ import posixpath
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import yaml
 
@@ -75,6 +75,7 @@ from mlflow.tracking.artifact_utils import (
     _download_artifact_from_uri,
     _get_root_uri_and_artifact_path,
 )
+from mlflow.tracking.fluent import _initialize_logged_model
 from mlflow.utils import databricks_utils
 from mlflow.utils.docstring_utils import LOG_MODEL_PARAM_DOCS, format_docstring
 from mlflow.utils.environment import (
@@ -95,6 +96,7 @@ from mlflow.utils.file_utils import (
 )
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _check_model_code_loading_allowed,
     _get_flavor_configuration_from_uri,
     _validate_and_copy_code_paths,
 )
@@ -192,7 +194,7 @@ def get_default_conda_env():
 @format_docstring(LOG_MODEL_PARAM_DOCS.format(package_name="johnsnowlabs"))
 def log_model(
     spark_model,
-    artifact_path: Optional[str] = None,
+    artifact_path: str | None = None,
     conda_env=None,
     code_paths=None,
     dfs_tmpdir=None,
@@ -204,12 +206,12 @@ def log_model(
     extra_pip_requirements=None,
     metadata=None,
     store_license=False,
-    name: Optional[str] = None,
-    params: Optional[dict[str, Any]] = None,
-    tags: Optional[dict[str, Any]] = None,
-    model_type: Optional[str] = None,
+    name: str | None = None,
+    params: dict[str, Any] | None = None,
+    tags: dict[str, Any] | None = None,
+    model_type: str | None = None,
     step: int = 0,
-    model_id: Optional[str] = None,
+    model_id: str | None = None,
 ):
     """
     Log a ``Johnsnowlabs NLUPipeline`` created via `nlp.load()
@@ -310,9 +312,10 @@ def log_model(
         trainable_classifier = nlp.load("train.classifier")
 
         # Create a sample training dataset
-        data = pd.DataFrame(
-            {"text": ["I hate covid ", "I love covid"], "y": ["negative", "positive"]}
-        )
+        data = pd.DataFrame({
+            "text": ["I hate covid ", "I love covid"],
+            "y": ["negative", "positive"],
+        })
 
         # Fit and get a trained classifier
         trained_classifier = trainable_classifier.fit(data)
@@ -359,12 +362,13 @@ def log_model(
             model_id=model_id,
         )
     # Otherwise, override the default model log behavior and save model directly to artifact repo
-    logged_model = mlflow.initialize_logged_model(
+    logged_model = _initialize_logged_model(
         name=name,
         source_run_id=run.info.run_id if (run := mlflow.active_run()) else None,
         model_type=model_type,
         params=params,
         tags=tags,
+        flavor=FLAVOR_NAME,
     )
     mlflow_model = Model(artifact_path=logged_model.artifact_location, run_id=run_id)
     with TempDir() as tmp:
@@ -766,7 +770,7 @@ def _load_pyfunc(path, spark=None):
     )
 
 
-def _get_or_create_sparksession(model_path=None):  # noqa: D417
+def _get_or_create_sparksession(model_path=None):
     """Check if SparkSession running and get it.
 
     If none exists, create a new one using jars in model_path. If model_path not defined, rely on
@@ -790,6 +794,12 @@ def _get_or_create_sparksession(model_path=None):  # noqa: D417
     if spark is None:
         spark_conf = {}
         spark_conf["spark.python.worker.reuse"] = "true"
+        if model_path:
+            # The JARs run in the new JVM and the license keys are copied into the environment.
+            _check_model_code_loading_allowed(
+                "a John Snow Labs model that starts a Spark session with the JARs and license "
+                "stored in the model"
+            )
         os.environ["PYSPARK_PYTHON"] = sys.executable
         os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
         if model_path:
@@ -797,9 +807,9 @@ def _get_or_create_sparksession(model_path=None):  # noqa: D417
             if license_path:
                 with open(license_path) as f:
                     loaded_license = json.load(f)
-                    os.environ.update(
-                        {k: str(v) for k, v in loaded_license.items() if v is not None}
-                    )
+                    os.environ.update({
+                        k: str(v) for k, v in loaded_license.items() if v is not None
+                    })
                     os.environ["JSL_NLP_LICENSE"] = loaded_license["HC_LICENSE"]
             _logger.info("Starting a new Session with Jars: %s", jar_paths)
             spark = nlp.start(
@@ -873,7 +883,7 @@ class _PyFuncModelWrapper:
         """
         return self.spark_model
 
-    def predict(self, text, params: Optional[dict[str, Any]] = None):
+    def predict(self, text, params: dict[str, Any] | None = None):
         """Generate predictions given input data in a pandas DataFrame.
 
         Args:

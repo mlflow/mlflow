@@ -2,10 +2,10 @@ import abc
 import functools
 import inspect
 import itertools
-import typing
 import uuid
+from collections.abc import Mapping
 from contextlib import asynccontextmanager, contextmanager
-from typing import Optional
+from typing import Any, Callable, NamedTuple
 
 import mlflow
 import mlflow.utils.autologging_utils
@@ -22,6 +22,7 @@ from mlflow.utils.autologging_utils.logging_and_warnings import (
 from mlflow.utils.mlflow_tags import MLFLOW_AUTOLOGGING
 
 _AUTOLOGGING_PATCHES = {}
+_AUTOLOGGING_CLEANUP_CALLBACKS = {}
 
 
 # Function attribute used for testing purposes to verify that a given function
@@ -235,6 +236,7 @@ def safe_patch(
     patch_function,
     manage_run=False,
     extra_tags=None,
+    return_patch_result=False,
 ):
     """Patches the specified `function_name` on the specified `destination` class for autologging
     purposes, preceding its implementation with an error-safe copy of the specified patch
@@ -258,6 +260,9 @@ def safe_patch(
             does not apply the `with_managed_run` wrapper to the specified
             `patch_function`.
         extra_tags: A dictionary of extra tags to set on each managed run created by autologging.
+        return_patch_result: If `True`, returns the result of `patch_function` instead of the
+            original function. This is required when the patch wraps the original return value,
+            such as a generator for a streaming API.
     """
     from mlflow.tracking.fluent import active_run
     from mlflow.utils.autologging_utils import autologging_is_disabled, get_autologging_config
@@ -415,6 +420,7 @@ def safe_patch(
             patch_function_run_for_testing = None
             # The exception raised during executing patching function
             patch_error = None
+            patch_result = None
 
             with _AutologgingSessionManager.start_session(autologging_integration) as session:
                 event_logger = AutologgingEventLoggerWrapper(session, destination, function_name)
@@ -481,7 +487,7 @@ def safe_patch(
 
                     event_logger.log_patch_function_start(args, kwargs)
 
-                    patch_function(call_original, *args, **kwargs)
+                    patch_result = patch_function(call_original, *args, **kwargs)
 
                     session.state = "succeeded"
                     event_logger.log_patch_function_success(args, kwargs)
@@ -507,6 +513,8 @@ def safe_patch(
                         )
                 try:
                     if original_has_been_called:
+                        if return_patch_result and patch_error is None:
+                            return patch_result
                         return original_result
                     else:
                         return call_original_fn_with_event_logging(original, args, kwargs)
@@ -578,6 +586,7 @@ def safe_patch(
             failed_during_original = False
             patch_function_run_for_testing = None
             patch_error = None
+            patch_result = None
 
             async with _AutologgingSessionManager.astart_session(
                 autologging_integration
@@ -631,7 +640,7 @@ def safe_patch(
 
                     event_logger.log_patch_function_start(args, kwargs)
 
-                    await patch_function(call_original, *args, **kwargs)
+                    patch_result = await patch_function(call_original, *args, **kwargs)
 
                     session.state = "succeeded"
                     event_logger.log_patch_function_success(args, kwargs)
@@ -657,6 +666,8 @@ def safe_patch(
                         )
                 try:
                     if original_has_been_called:
+                        if return_patch_result and patch_error is None:
+                            return patch_result
                         return original_result
                     else:
                         return await call_original_fn_with_event_logging(original, args, kwargs)
@@ -719,6 +730,15 @@ def revert_patches(autologging_integration):
         gorilla.revert(patch)
 
     _AUTOLOGGING_PATCHES.pop(autologging_integration, None)
+
+    # Call any registered cleanup callbacks (e.g., for OTel uninstrumentation)
+    for callback in _AUTOLOGGING_CLEANUP_CALLBACKS.get(autologging_integration, []):
+        try:
+            callback()
+        except Exception as e:
+            _logger.warning(f"Error calling cleanup callback for {autologging_integration}: {e}")
+
+    _AUTOLOGGING_CLEANUP_CALLBACKS.pop(autologging_integration, None)
 
 
 # Represents an active autologging session using two fields:
@@ -850,7 +870,7 @@ def _validate_autologging_run(autologging_integration, run_id):
     )
 
 
-class ValidationExemptArgument(typing.NamedTuple):
+class ValidationExemptArgument(NamedTuple):
     """
     A NamedTuple representing the properties of an argument that is exempt from validation
 
@@ -864,9 +884,9 @@ class ValidationExemptArgument(typing.NamedTuple):
 
     autologging_integration: str
     function_name: str
-    type_function: typing.Callable
-    positional_argument_index: Optional[int] = None
-    keyword_argument_name: Optional[str] = None
+    type_function: Callable[..., Any]
+    positional_argument_index: int | None = None
+    keyword_argument_name: str | None = None
 
     def matches(
         self,
@@ -916,6 +936,85 @@ _VALIDATION_EXEMPT_ARGUMENTS = [
     #    the first element.
     ValidationExemptArgument("tensorflow", "fit", is_iterator, 1, "x"),
     ValidationExemptArgument("keras", "fit", is_iterator, 1, "x"),
+    ValidationExemptArgument("dspy", "__call__", lambda x: isinstance(x, Callable), 2, "metric"),
+    # Autologging injects tracing context headers as `extra_headers` to enable distributed
+    # tracing between client spans and gateway spans. The user may or may not have passed
+    # `extra_headers` originally, so the argument value will differ from the user's input.
+    ValidationExemptArgument(
+        "openai", "create", lambda x: isinstance(x, (dict, type(None))), None, "extra_headers"
+    ),
+    ValidationExemptArgument(
+        "openai", "parse", lambda x: isinstance(x, (dict, type(None))), None, "extra_headers"
+    ),
+    ValidationExemptArgument(
+        "anthropic", "create", lambda x: isinstance(x, (dict, type(None))), None, "extra_headers"
+    ),
+    # Mistral and Groq also forward the client span's traceparent to the gateway. The
+    # SDKs accept mapping-valued headers, and the injected value may differ from the user input.
+    ValidationExemptArgument(
+        "mistral", "complete", lambda x: x is None or isinstance(x, Mapping), None, "http_headers"
+    ),
+    ValidationExemptArgument(
+        "mistral",
+        "complete_async",
+        lambda x: x is None or isinstance(x, Mapping),
+        None,
+        "http_headers",
+    ),
+    ValidationExemptArgument(
+        "mistral",
+        "stream",
+        lambda x: x is None or isinstance(x, Mapping),
+        None,
+        "http_headers",
+    ),
+    ValidationExemptArgument(
+        "mistral",
+        "stream_async",
+        lambda x: x is None or isinstance(x, Mapping),
+        None,
+        "http_headers",
+    ),
+    ValidationExemptArgument(
+        "groq", "create", lambda x: x is None or isinstance(x, Mapping), None, "extra_headers"
+    ),
+    # Gemini header injection goes through config.http_options.headers. Config can be
+    # None, a dict, or a Pydantic-style object with an http_options attribute.
+    ValidationExemptArgument(
+        "gemini",
+        "_generate_content",
+        lambda x: x is None or isinstance(x, dict) or hasattr(x, "http_options"),
+        None,
+        "config",
+    ),
+    ValidationExemptArgument(
+        "gemini",
+        "_generate_content_stream",
+        lambda x: x is None or isinstance(x, dict) or hasattr(x, "http_options"),
+        None,
+        "config",
+    ),
+    ValidationExemptArgument(
+        "gemini",
+        "send_message",
+        lambda x: x is None or isinstance(x, dict) or hasattr(x, "http_options"),
+        None,
+        "config",
+    ),
+    ValidationExemptArgument(
+        "gemini",
+        "count_tokens",
+        lambda x: x is None or isinstance(x, dict) or hasattr(x, "http_options"),
+        None,
+        "config",
+    ),
+    ValidationExemptArgument(
+        "gemini",
+        "embed_content",
+        lambda x: x is None or isinstance(x, dict) or hasattr(x, "http_options"),
+        None,
+        "config",
+    ),
 ]
 
 

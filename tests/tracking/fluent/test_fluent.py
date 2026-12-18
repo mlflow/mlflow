@@ -2,6 +2,7 @@ import json
 import multiprocessing
 import os
 import random
+import re
 import subprocess
 import sys
 import threading
@@ -11,9 +12,12 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from importlib import reload
 from itertools import zip_longest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pandas as pd
+import polars as pl
 import pytest
 
 import mlflow
@@ -21,6 +25,7 @@ import mlflow.tracking.context.registry
 import mlflow.tracking.fluent
 from mlflow import MlflowClient, clear_active_model, set_active_model
 from mlflow.data.http_dataset_source import HTTPDatasetSource
+from mlflow.data.meta_dataset import MetaDataset
 from mlflow.data.pandas_dataset import from_pandas
 from mlflow.entities import (
     LifecycleStage,
@@ -37,6 +42,7 @@ from mlflow.entities import (
 from mlflow.entities.logged_model_status import LoggedModelStatus
 from mlflow.environment_variables import (
     _MLFLOW_ACTIVE_MODEL_ID,
+    _MLFLOW_ENABLE_SGC_RUN_RESUMPTION_FOR_DATABRICKS_JOBS,
     MLFLOW_ACTIVE_MODEL_ID,
     MLFLOW_EXPERIMENT_ID,
     MLFLOW_EXPERIMENT_NAME,
@@ -54,7 +60,7 @@ from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.model_registry import (
     SEARCH_REGISTERED_MODEL_MAX_RESULTS_DEFAULT,
 )
-from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT
+from mlflow.store.tracking import SEARCH_MAX_RESULTS_THRESHOLD
 from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.tracking.fluent import (
     _ACTIVE_MODEL_CONTEXT,
@@ -62,6 +68,7 @@ from mlflow.tracking.fluent import (
     _get_active_model_id_global,
     _get_experiment_id,
     _get_experiment_id_from_env,
+    _get_sgc_mlflow_run_id_for_resumption,
     _reset_last_logged_model_id,
     get_run,
     search_runs,
@@ -75,7 +82,6 @@ from mlflow.utils.async_logging.async_logging_queue import (
 )
 from mlflow.utils.time import get_current_time_millis
 
-from tests.helper_functions import multi_context
 from tests.tracing.helper import get_traces
 
 
@@ -199,15 +205,15 @@ def test_get_experiment_id_from_env(monkeypatch):
     assert _get_experiment_id_from_env() is None
 
     # set only ID
-    name = f"random experiment {random.randint(1, 1e6)}"
+    name = f"random experiment {random.randint(1, int(1e6))}"
     exp_id = mlflow.create_experiment(name)
     assert exp_id is not None
     monkeypatch.delenv(MLFLOW_EXPERIMENT_NAME.name, raising=False)
-    monkeypatch.setenv(MLFLOW_EXPERIMENT_ID.name, exp_id)
+    monkeypatch.setenv(MLFLOW_EXPERIMENT_ID.name, str(exp_id))
     assert _get_experiment_id_from_env() == exp_id
 
     # set only name
-    name = f"random experiment {random.randint(1, 1e6)}"
+    name = f"random experiment {random.randint(1, int(1e6))}"
     exp_id = mlflow.create_experiment(name)
     assert exp_id is not None
     monkeypatch.delenv(MLFLOW_EXPERIMENT_ID.name, raising=False)
@@ -215,26 +221,26 @@ def test_get_experiment_id_from_env(monkeypatch):
     assert _get_experiment_id_from_env() == exp_id
 
     # create experiment from env name
-    name = f"random experiment {random.randint(1, 1e6)}"
+    name = f"random experiment {random.randint(1, int(1e6))}"
     monkeypatch.delenv(MLFLOW_EXPERIMENT_ID.name, raising=False)
     monkeypatch.setenv(MLFLOW_EXPERIMENT_NAME.name, name)
     assert MlflowClient().get_experiment_by_name(name) is None
     assert _get_experiment_id_from_env() is not None
 
     # assert experiment creation from encapsulating function
-    name = f"random experiment {random.randint(1, 1e6)}"
+    name = f"random experiment {random.randint(1, int(1e6))}"
     monkeypatch.delenv(MLFLOW_EXPERIMENT_ID.name, raising=False)
     monkeypatch.setenv(MLFLOW_EXPERIMENT_NAME.name, name)
     assert MlflowClient().get_experiment_by_name(name) is None
     assert _get_experiment_id() is not None
 
     # assert raises from conflicting experiment_ids
-    name = f"random experiment {random.randint(1, 1e6)}"
+    name = f"random experiment {random.randint(1, int(1e6))}"
     exp_id = mlflow.create_experiment(name)
-    random_id = random.randint(100, 1e6)
+    random_id = random.randint(100, int(1e6))
     assert exp_id != random_id
     monkeypatch.delenv(MLFLOW_EXPERIMENT_NAME.name, raising=False)
-    monkeypatch.setenv(MLFLOW_EXPERIMENT_ID.name, random_id)
+    monkeypatch.setenv(MLFLOW_EXPERIMENT_ID.name, str(random_id))
     with pytest.raises(
         MlflowException,
         match=(
@@ -245,11 +251,12 @@ def test_get_experiment_id_from_env(monkeypatch):
         _get_experiment_id_from_env()
 
     # assert raises from name to id mismatch
-    name = f"random experiment {random.randint(1, 1e6)}"
+    name = f"random experiment {random.randint(1, int(1e6))}"
     exp_id = mlflow.create_experiment(name)
-    random_id = random.randint(100, 1e6)
+    random_id = random.randint(100, int(1e6))
     assert exp_id != random_id
-    monkeypatch.setenvs({MLFLOW_EXPERIMENT_ID.name: random_id, MLFLOW_EXPERIMENT_NAME.name: name})
+    monkeypatch.setenv(MLFLOW_EXPERIMENT_ID.name, str(random_id))
+    monkeypatch.setenv(MLFLOW_EXPERIMENT_NAME.name, name)
     with pytest.raises(
         MlflowException,
         match=(
@@ -261,20 +268,19 @@ def test_get_experiment_id_from_env(monkeypatch):
 
     # assert does not raise if active experiment is set with invalid env variables
     invalid_name = "invalid experiment"
-    name = f"random experiment {random.randint(1, 1e6)}"
+    name = f"random experiment {random.randint(1, int(1e6))}"
     exp_id = mlflow.create_experiment(name)
     assert exp_id is not None
-    random_id = random.randint(100, 1e6)
-    monkeypatch.setenvs(
-        {MLFLOW_EXPERIMENT_ID.name: random_id, MLFLOW_EXPERIMENT_NAME.name: invalid_name}
-    )
+    random_id = random.randint(100, int(1e6))
+    monkeypatch.setenv(MLFLOW_EXPERIMENT_ID.name, str(random_id))
+    monkeypatch.setenv(MLFLOW_EXPERIMENT_NAME.name, invalid_name)
     mlflow.set_experiment(experiment_id=exp_id)
     assert _get_experiment_id() == exp_id
 
 
 def test_get_experiment_id_with_active_experiment_returns_active_experiment_id():
     # Create a new experiment and set that as active experiment
-    name = f"Random experiment {random.randint(1, 1e6)}"
+    name = f"Random experiment {random.randint(1, int(1e6))}"
     exp_id = mlflow.create_experiment(name)
     assert exp_id is not None
     mlflow.set_experiment(name)
@@ -296,7 +302,7 @@ def test_get_experiment_id_in_databricks_detects_notebook_id_by_default():
 
 
 def test_get_experiment_id_in_databricks_with_active_experiment_returns_active_experiment_id():
-    exp_name = f"random experiment {random.randint(1, 1e6)}"
+    exp_name = f"random experiment {random.randint(1, int(1e6))}"
     exp_id = mlflow.create_experiment(exp_name)
     mlflow.set_experiment(exp_name)
     notebook_id = str(int(exp_id) + 73)
@@ -312,11 +318,11 @@ def test_get_experiment_id_in_databricks_with_active_experiment_returns_active_e
 def test_get_experiment_id_in_databricks_with_experiment_defined_in_env_returns_env_experiment_id(
     monkeypatch,
 ):
-    exp_name = f"random experiment {random.randint(1, 1e6)}"
+    exp_name = f"random experiment {random.randint(1, int(1e6))}"
     exp_id = mlflow.create_experiment(exp_name)
     notebook_id = str(int(exp_id) + 73)
     monkeypatch.delenv(MLFLOW_EXPERIMENT_NAME.name, raising=False)
-    monkeypatch.setenv(MLFLOW_EXPERIMENT_ID.name, exp_id)
+    monkeypatch.setenv(MLFLOW_EXPERIMENT_ID.name, str(exp_id))
 
     with mock.patch(
         "mlflow.tracking.fluent.default_experiment_registry.get_experiment_id",
@@ -327,7 +333,7 @@ def test_get_experiment_id_in_databricks_with_experiment_defined_in_env_returns_
 
 
 def test_get_experiment_by_id():
-    name = f"Random experiment {random.randint(1, 1e6)}"
+    name = f"Random experiment {random.randint(1, int(1e6))}"
     exp_id = mlflow.create_experiment(name)
 
     experiment = mlflow.get_experiment(exp_id)
@@ -344,14 +350,20 @@ def test_get_experiment_by_id_with_is_in_databricks_job():
 
 
 def test_get_experiment_by_name():
-    name = f"Random experiment {random.randint(1, 1e6)}"
+    name = f"Random experiment {random.randint(1, int(1e6))}"
     exp_id = mlflow.create_experiment(name)
 
     experiment = mlflow.get_experiment_by_name(name)
     assert experiment.experiment_id == exp_id
 
 
-def test_search_experiments(tmp_path):
+def test_search_experiments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Reduce max results to a small number to speed up test execution
+    MAX_RESULTS = 50
+    monkeypatch.setattr(
+        "mlflow.store.tracking.sqlalchemy_store.SEARCH_MAX_RESULTS_DEFAULT", MAX_RESULTS
+    )
+
     sqlite_uri = "sqlite:///{}".format(tmp_path.joinpath("test.db"))
     mlflow.set_tracking_uri(sqlite_uri)
     # Why do we need this line? If we didn't have this line, the first `mlflow.create_experiment`
@@ -360,9 +372,9 @@ def test_search_experiments(tmp_path):
     # creation time, which makes the search order non-deterministic and this test flaky.
     mlflow.search_experiments()
 
-    num_all_experiments = SEARCH_MAX_RESULTS_DEFAULT + 1  # +1 for the default experiment
-    num_active_experiments = SEARCH_MAX_RESULTS_DEFAULT // 2
-    num_deleted_experiments = SEARCH_MAX_RESULTS_DEFAULT - num_active_experiments
+    num_all_experiments = MAX_RESULTS + 1  # +1 for the default experiment
+    num_active_experiments = MAX_RESULTS // 2
+    num_deleted_experiments = MAX_RESULTS - num_active_experiments
 
     active_experiment_names = [f"active_{i}" for i in range(num_active_experiments)]
     tag_values = ["x", "x", "y"]
@@ -556,7 +568,8 @@ def test_start_run_defaults(empty_active_run_stack):
     )
     mock_source_version = mock.Mock()
     source_version_patch = mock.patch(
-        "mlflow.tracking.context.git_context._get_source_version", return_value=mock_source_version
+        "mlflow.tracking.context.git_context._resolve_git_info",
+        return_value={mlflow_tags.MLFLOW_GIT_COMMIT: mock_source_version},
     )
     run_name = "my name"
 
@@ -570,7 +583,7 @@ def test_start_run_defaults(empty_active_run_stack):
 
     create_run_patch = mock.patch.object(MlflowClient, "create_run")
 
-    with multi_context(
+    with (
         experiment_id_patch,
         user_patch,
         source_name_patch,
@@ -601,7 +614,8 @@ def test_start_run_defaults_databricks_notebook(
     )
     mock_source_version = mock.Mock()
     source_version_patch = mock.patch(
-        "mlflow.tracking.context.git_context._get_source_version", return_value=mock_source_version
+        "mlflow.tracking.context.git_context._resolve_git_info",
+        return_value={mlflow_tags.MLFLOW_GIT_COMMIT: mock_source_version},
     )
     mock_notebook_id = mock.Mock()
     notebook_id_patch = mock.patch(
@@ -621,8 +635,8 @@ def test_start_run_defaults_databricks_notebook(
     )
     mock_workspace_id = mock.Mock()
     workspace_info_patch = mock.patch(
-        "mlflow.utils.databricks_utils.get_workspace_info_from_dbutils",
-        return_value=(mock_webapp_url, mock_workspace_id),
+        "mlflow.utils.databricks_utils.get_workspace_id",
+        return_value=mock_workspace_id,
     )
 
     expected_tags = {
@@ -639,7 +653,7 @@ def test_start_run_defaults_databricks_notebook(
 
     create_run_patch = mock.patch.object(MlflowClient, "create_run")
 
-    with multi_context(
+    with (
         experiment_id_patch,
         databricks_notebook_patch,
         user_patch,
@@ -685,7 +699,8 @@ def test_start_run_creates_new_run_with_user_specified_tags():
     )
     mock_source_version = mock.Mock()
     source_version_patch = mock.patch(
-        "mlflow.tracking.context.git_context._get_source_version", return_value=mock_source_version
+        "mlflow.tracking.context.git_context._resolve_git_info",
+        return_value={mlflow_tags.MLFLOW_GIT_COMMIT: mock_source_version},
     )
     user_specified_tags = {
         "ml_task": "regression",
@@ -703,7 +718,7 @@ def test_start_run_creates_new_run_with_user_specified_tags():
 
     create_run_patch = mock.patch.object(MlflowClient, "create_run")
 
-    with multi_context(
+    with (
         experiment_id_patch,
         user_patch,
         source_name_patch,
@@ -728,6 +743,14 @@ def test_start_run_resumes_existing_run_and_sets_user_specified_tags():
     mlflow.end_run()
     restarted_run = mlflow.start_run(run_id, tags=tags_to_set)
     assert tags_to_set.items() <= restarted_run.data.tags.items()
+
+
+def test_start_run_resumes_existing_run_and_update_run_name():
+    with mlflow.start_run(run_name="old_name") as run:
+        run_id = run.info.run_id
+    with mlflow.start_run(run_id, run_name="new_name"):
+        pass
+    assert MlflowClient().get_run(run_id).info.run_name == "new_name"
 
 
 def test_start_run_with_parent():
@@ -756,7 +779,7 @@ def test_start_run_with_parent():
 
     create_run_patch = mock.patch.object(MlflowClient, "create_run")
 
-    with multi_context(
+    with (
         active_run_stack_patch,
         create_run_patch,
         user_patch,
@@ -833,7 +856,7 @@ def test_start_run_existing_run_from_environment_with_set_environment(
     with mock.patch.object(MlflowClient, "get_run", return_value=mock_run):
         set_experiment("test-run")
         with pytest.raises(
-            MlflowException, match="active run ID does not match environment run ID"
+            MlflowException, match="active experiment ID does not match environment run ID"
         ):
             start_run()
 
@@ -888,7 +911,8 @@ def test_start_run_with_description(empty_active_run_stack):
     )
     mock_source_version = mock.Mock()
     source_version_patch = mock.patch(
-        "mlflow.tracking.context.git_context._get_source_version", return_value=mock_source_version
+        "mlflow.tracking.context.git_context._resolve_git_info",
+        return_value={mlflow_tags.MLFLOW_GIT_COMMIT: mock_source_version},
     )
 
     description = "Test description"
@@ -903,7 +927,7 @@ def test_start_run_with_description(empty_active_run_stack):
 
     create_run_patch = mock.patch.object(MlflowClient, "create_run")
 
-    with multi_context(
+    with (
         experiment_id_patch,
         user_patch,
         source_name_patch,
@@ -1045,7 +1069,7 @@ def test_search_runs_all_experiments(search_runs_output_format):
 
 
 def test_search_runs_by_experiment_name():
-    name = f"Random experiment {random.randint(1, 1e6)}"
+    name = f"Random experiment {random.randint(1, int(1e6))}"
     exp_id = uuid.uuid4().hex
     experiment = create_experiment(experiment_id=exp_id, name=name)
     runs, data = create_test_runs_and_expected_data(exp_id)
@@ -1066,12 +1090,11 @@ def test_search_runs_by_non_existing_experiment_name():
     """When invalid experiment names are used (including None), it should return an empty
     collection.
     """
-    for name in [None, f"Random {random.randint(1, 1e6)}"]:
+    for name in [None, f"Random {random.randint(1, int(1e6))}"]:
         assert search_runs(experiment_names=[name], output_format="list") == []
 
 
 def test_search_runs_by_experiment_id_and_name():
-    """When both experiment_ids and experiment_names are used, it should throw an exception"""
     err_msg = "Only experiment_ids or experiment_names can be used, but not both"
     with pytest.raises(MlflowException, match=err_msg):
         search_runs(experiment_ids=["id"], experiment_names=["name"])
@@ -1264,6 +1287,41 @@ def test_set_experiment_tags():
         assert str(exact_expected_tags[tag_key]) == tag_value
 
 
+def test_delete_experiment_tag():
+    with start_run() as active_run:
+        test_experiment = active_run.info.experiment_id
+        mlflow.set_experiment_tag("a", "b")
+        current_experiment = mlflow.tracking.MlflowClient().get_experiment(test_experiment)
+        assert "a" in current_experiment.tags
+        mlflow.delete_experiment_tag("a")
+        finished_experiment = mlflow.tracking.MlflowClient().get_experiment(test_experiment)
+        assert "a" not in finished_experiment.tags
+
+
+def test_restore_experiment():
+    name = f"restore_experiment_test_{random.randint(1, int(1e6))}"
+    exp_id = mlflow.create_experiment(name)
+    mlflow.delete_experiment(exp_id)
+    deleted_experiment = MlflowClient().get_experiment(exp_id)
+    assert deleted_experiment.lifecycle_stage == "deleted"
+
+    mlflow.restore_experiment(exp_id)
+    restored_experiment = MlflowClient().get_experiment(exp_id)
+    assert restored_experiment.lifecycle_stage == "active"
+
+
+def test_restore_run():
+    with start_run() as active_run:
+        run_id = active_run.info.run_id
+    mlflow.delete_run(run_id)
+    deleted_run = MlflowClient().get_run(run_id)
+    assert deleted_run.info.lifecycle_stage == "deleted"
+
+    mlflow.restore_run(run_id)
+    restored_run = MlflowClient().get_run(run_id)
+    assert restored_run.info.lifecycle_stage == "active"
+
+
 @pytest.mark.parametrize("error_code", [RESOURCE_DOES_NOT_EXIST, TEMPORARILY_UNAVAILABLE])
 def test_set_experiment_throws_for_unexpected_error(error_code: int):
     with mock.patch(
@@ -1273,6 +1331,25 @@ def test_set_experiment_throws_for_unexpected_error(error_code: int):
         with pytest.raises(MlflowException, match="Unexpected error"):
             mlflow.set_experiment("test-experiment")
         mock_create_experiment.assert_called_once()
+
+
+def test_set_experiment_sets_active_experiment_when_creation_race_is_lost():
+    experiment_id = mlflow.create_experiment("race-experiment")
+    existing_experiment = MlflowClient().get_experiment(experiment_id)
+    # Simulate another process creating the experiment between this process's lookup and
+    # its create_experiment call.
+    with mock.patch(
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.get_experiment_by_name",
+        side_effect=[None, existing_experiment],
+    ) as mock_get_experiment_by_name:
+        experiment = mlflow.set_experiment("race-experiment")
+        assert mock_get_experiment_by_name.call_count == 2
+
+    assert experiment.experiment_id == experiment_id
+    assert mlflow.tracking.fluent._active_experiment_id == experiment_id
+    with start_run() as run:
+        pass
+    assert run.info.experiment_id == experiment_id
 
 
 def test_log_input(tmp_path):
@@ -1371,6 +1448,24 @@ def test_log_inputs(tmp_path):
     assert dataset_inputs[2].tags[0].value == "train3"
 
 
+def test_log_input_polars(tmp_path):
+    df = pl.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6], "c": [7, 8, 9]})
+    path = tmp_path / "temp.csv"
+    df.write_csv(path)
+    dataset = mlflow.data.from_polars(df, source=path)
+    with start_run() as run:
+        mlflow.log_input(dataset, "train")
+
+    logged_inputs = MlflowClient().get_run(run.info.run_id).inputs
+    dataset_inputs = logged_inputs.dataset_inputs
+
+    assert len(dataset_inputs) == 1
+    assert dataset_inputs[0].dataset.name == "dataset"
+    # Digest value varies across Polars versions due to hash_rows() implementation changes
+    assert re.match(r"^[0-9a-f]{8}$", dataset_inputs[0].dataset.digest)
+    assert dataset_inputs[0].dataset.source_type == "local"
+
+
 def test_log_input_metadata_only():
     source_uri = "test:/my/test/uri"
     source = HTTPDatasetSource(url=source_uri)
@@ -1408,10 +1503,10 @@ def test_log_metric_async():
     run_operations = []
 
     with mlflow.start_run() as parent:
-        for num in range(100):
-            run_operations.append(
-                mlflow.log_metric("async single metric", step=num, value=num, synchronous=False)
-            )
+        run_operations.extend(
+            mlflow.log_metric("async single metric", step=num, value=num, synchronous=False)
+            for num in range(100)
+        )
         metrics = {f"async batch metric {num}": num for num in range(100)}
         run_operations.append(mlflow.log_metrics(metrics=metrics, step=1, synchronous=False))
 
@@ -1541,6 +1636,17 @@ def test_set_tag_async():
         assert parent_run.data.tags[f"async batch tag {num}"] == str(num)
 
 
+def test_set_tag_async_applies_last_value():
+    final_values = []
+    for _ in range(5):
+        with mlflow.start_run() as run:
+            for i in range(20):
+                mlflow.set_tag("stage", str(i), synchronous=False)
+        final_values.append(mlflow.get_run(run.info.run_id).data.tags["stage"])
+
+    assert final_values == ["19"] * 5
+
+
 @pytest.fixture
 def spark_session_with_registry_uri(request):
     with mock.patch(
@@ -1552,12 +1658,14 @@ def spark_session_with_registry_uri(request):
         yield spark
 
 
-def test_registry_uri_from_spark_conf(spark_session_with_registry_uri):
+def test_registry_uri_from_spark_conf(
+    spark_session_with_registry_uri, monkeypatch: pytest.MonkeyPatch
+):
     assert mlflow.get_registry_uri() == "http://custom.uri"
     # The MLFLOW_REGISTRY_URI environment variable should still take precedence over the
     # spark conf if present
-    with mock.patch.dict(os.environ, {MLFLOW_REGISTRY_URI.name: "something-else"}):
-        assert mlflow.get_registry_uri() == "something-else"
+    monkeypatch.setenv(MLFLOW_REGISTRY_URI.name, "something-else")
+    assert mlflow.get_registry_uri() == "something-else"
 
 
 def test_set_experiment_thread_safety(tmp_path):
@@ -1581,9 +1689,9 @@ def test_set_experiment_thread_safety(tmp_path):
             exp = mlflow.set_experiment("test_experiment")
             created_exp_ids.append(exp.experiment_id)
 
-        t1 = threading.Thread(target=thread_target)
+        t1 = threading.Thread(name="test-fluent-set-experiment-1", target=thread_target)
         t1.start()
-        t2 = threading.Thread(target=thread_target)
+        t2 = threading.Thread(name="test-fluent-set-experiment-2", target=thread_target)
         t2.start()
 
         t1.join()
@@ -1647,7 +1755,7 @@ def test_mlflow_active_run_thread_local(tmp_path):
             nonlocal thread_active_run
             thread_active_run = mlflow.active_run()
 
-        thread1 = threading.Thread(target=thread_target)
+        thread1 = threading.Thread(name="test-fluent-active-run", target=thread_target)
         thread1.start()
         thread1.join()
         # assert in another thread, active run is None.
@@ -1681,7 +1789,7 @@ def test_mlflow_last_active_run_thread_local(tmp_path):
         nonlocal thread_last_active_run
         thread_last_active_run = mlflow.last_active_run()
 
-    thread1 = threading.Thread(target=thread_target)
+    thread1 = threading.Thread(name="test-fluent-last-active-run", target=thread_target)
     thread1.start()
     thread1.join()
     # assert in another thread, active run is None.
@@ -1791,8 +1899,10 @@ def test_initialize_logged_model_tags_from_context():
             return_value=SourceType.from_string(expected_tags[mlflow_tags.MLFLOW_SOURCE_TYPE]),
         ) as m_get_source_type,
         mock.patch(
-            "mlflow.tracking.context.git_context._get_source_version",
-            return_value=expected_tags[mlflow_tags.MLFLOW_GIT_COMMIT],
+            "mlflow.tracking.context.git_context._resolve_git_info",
+            return_value={
+                mlflow_tags.MLFLOW_GIT_COMMIT: expected_tags[mlflow_tags.MLFLOW_GIT_COMMIT]
+            },
         ) as m_get_source_version,
     ):
         model = mlflow.initialize_logged_model()
@@ -1845,7 +1955,9 @@ def test_create_external_model(tmp_path):
     assert mlflow_model.metadata is not None
     assert mlflow_model.metadata.get(mlflow_tags.MLFLOW_MODEL_IS_EXTERNAL) is True
 
-    exp_id = mlflow.create_experiment("test")
+    exp_id = mlflow.create_experiment(
+        "test", artifact_location=(tmp_path / "exp-artifacts").as_uri()
+    )
     with mlflow.start_run(experiment_id=exp_id) as run:
         pass
     with mock.patch("mlflow.tracking.fluent._get_experiment_id", return_value=None) as m:
@@ -1880,7 +1992,11 @@ def test_last_logged_model():
     assert mlflow.last_logged_model().model_id == another_model.model_id
 
     # model created by another thread should be ignored
-    t = threading.Thread(daemon=True, target=lambda: mlflow.initialize_logged_model())
+    t = threading.Thread(
+        name="test-fluent-last-logged-model",
+        daemon=True,
+        target=lambda: mlflow.initialize_logged_model(),
+    )
     t.start()
     t.join()
     assert mlflow.last_logged_model().model_id == another_model.model_id
@@ -2017,6 +2133,47 @@ def test_search_logged_models_max_results():
         )
 
 
+def test_search_logged_models_caps_page_size():
+    with mock.patch("mlflow.tracking.fluent.MlflowClient") as MockClient:
+        mock_client = MockClient.return_value
+        mock_client.search_logged_models.side_effect = [
+            make_mock_search_logged_model_page(["model_1"], "token_1"),
+            make_mock_search_logged_model_page(["model_2"], None),
+        ]
+
+        result = mlflow.search_logged_models(
+            experiment_ids=["123"],
+            max_results=SEARCH_MAX_RESULTS_THRESHOLD + 1,
+            output_format="list",
+        )
+
+        assert result == ["model_1", "model_2"]
+        assert [
+            c.kwargs["max_results"] for c in mock_client.search_logged_models.call_args_list
+        ] == [SEARCH_MAX_RESULTS_THRESHOLD, SEARCH_MAX_RESULTS_THRESHOLD]
+
+
+def test_search_logged_models_last_page_requests_only_remaining():
+    with (
+        mock.patch("mlflow.tracking.fluent.SEARCH_MAX_RESULTS_THRESHOLD", 2),
+        mock.patch("mlflow.tracking.fluent.MlflowClient") as MockClient,
+    ):
+        mock_client = MockClient.return_value
+        mock_client.search_logged_models.side_effect = [
+            make_mock_search_logged_model_page(["model_1", "model_2"], "token_1"),
+            make_mock_search_logged_model_page(["model_3"], "token_2"),
+        ]
+
+        result = mlflow.search_logged_models(
+            experiment_ids=["123"], max_results=3, output_format="list"
+        )
+
+        assert result == ["model_1", "model_2", "model_3"]
+        assert [
+            c.kwargs["max_results"] for c in mock_client.search_logged_models.call_args_list
+        ] == [2, 1]
+
+
 def test_set_active_model():
     assert mlflow.get_active_model_id() is None
 
@@ -2075,7 +2232,6 @@ def test_set_active_model_env_var(monkeypatch):
 
 @pytest.mark.parametrize("is_in_databricks_serving", [False, True])
 def test_set_active_model_public_env_var(monkeypatch, is_in_databricks_serving):
-    """Test that MLFLOW_ACTIVE_MODEL_ID (public env var) works correctly."""
     with mock.patch(
         "mlflow.tracking.fluent.is_in_databricks_model_serving_environment",
         return_value=is_in_databricks_serving,
@@ -2106,7 +2262,6 @@ def test_set_active_model_public_env_var(monkeypatch, is_in_databricks_serving):
 
 
 def test_set_active_model_env_var_precedence(monkeypatch):
-    """Test that MLFLOW_ACTIVE_MODEL_ID takes precedence over _MLFLOW_ACTIVE_MODEL_ID."""
     # Set both environment variables
     monkeypatch.setenv(_MLFLOW_ACTIVE_MODEL_ID.name, "legacy-model-id")
     monkeypatch.setenv(MLFLOW_ACTIVE_MODEL_ID.name, "public-model-id")
@@ -2129,7 +2284,6 @@ def test_set_active_model_env_var_precedence(monkeypatch):
 
 
 def test_clear_active_model_clears_env_vars(monkeypatch):
-    """Test that clear_active_model() properly clears environment variables."""
     # Set both environment variables
     monkeypatch.setenv(_MLFLOW_ACTIVE_MODEL_ID.name, "legacy-model-id")
     monkeypatch.setenv(MLFLOW_ACTIVE_MODEL_ID.name, "public-model-id")
@@ -2203,7 +2357,9 @@ def test_set_active_model_in_databricks_serving():
 def test_get_active_model_id_global():
     model = mlflow.create_external_model()
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with ThreadPoolExecutor(
+        max_workers=4, thread_name_prefix="test-fluent-active-model-id"
+    ) as executor:
         futures = [executor.submit(set_active_model, model_id=model.model_id) for i in range(4)]
         for f in futures:
             f.result()
@@ -2211,7 +2367,9 @@ def test_get_active_model_id_global():
     assert mlflow.get_active_model_id() is None
     assert _get_active_model_id_global() == model.model_id
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with ThreadPoolExecutor(
+        max_workers=4, thread_name_prefix="test-fluent-active-model-name"
+    ) as executor:
         futures = [executor.submit(set_active_model, name=f"test_model_{i}") for i in range(4)]
         for f in futures:
             f.result()
@@ -2243,7 +2401,7 @@ def test_active_model_set_in_threads_can_be_fetched_from_main_process(monkeypatc
         _update_active_model_id_based_on_mlflow_model(pyfunc_model._model_meta)
         return pyfunc_model
 
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="test-fluent-load-model") as executor:
         futures = [executor.submit(_load_model, model_info.model_uri) for i in range(4)]
         for f in futures:
             f.result()
@@ -2324,3 +2482,438 @@ def test_clear_active_model():
 def test_set_logged_model_tags_error():
     with pytest.raises(MlflowException, match="You may not have access to the logged model"):
         mlflow.set_logged_model_tags("non-existing-model-id", {"tag": "value"})
+
+
+def test_log_metrics_not_fetching_run_if_active():
+    with mlflow.start_run():
+        with mock.patch("mlflow.tracking.fluent.MlflowClient.get_run") as mock_client_get_run:
+            mlflow.log_metrics({"metric": 1})
+            mock_client_get_run.assert_not_called()
+
+
+def test_log_metrics_with_active_model_log_model_once():
+    mlflow.set_active_model(name="test_model")
+    with mlflow.start_run():
+        with (
+            mock.patch("mlflow.tracking.fluent.MlflowClient.get_run") as mock_client_get_run,
+            mock.patch("mlflow.tracking.fluent.MlflowClient.log_inputs") as mock_client_log_inputs,
+        ):
+            mlflow.log_metrics({"metric": 1})
+            mlflow.log_metrics({"metric": 2})
+            mock_client_get_run.assert_not_called()
+            mock_client_log_inputs.assert_called_once()
+
+
+def test_log_metric_with_dataset_entity():
+    """Test that log_metric works with both mlflow.entities.Dataset and mlflow.data.dataset.Dataset.
+
+    Regression test for issue https://github.com/mlflow/mlflow/issues/18573.
+    """
+    # Test with mlflow.entities.Dataset (retrieved from run.inputs)
+    with mlflow.start_run() as run:
+        dataset_source = HTTPDatasetSource(url="some_uri")
+        dataset = MetaDataset(source=dataset_source, name="my_dataset", digest="12345678")
+        mlflow.log_input(dataset, context="eval")
+
+        run_data = mlflow.get_run(run.info.run_id)
+        dataset_entity = run_data.inputs.dataset_inputs[0].dataset
+
+        mlflow.log_metric("accuracy", 0.95, dataset=dataset_entity)
+
+        run_data = mlflow.get_run(run.info.run_id)
+        assert "accuracy" in run_data.data.metrics
+        assert run_data.data.metrics["accuracy"] == 0.95
+
+    # Test with mlflow.data.dataset.Dataset (backward compatibility)
+    with mlflow.start_run() as run:
+        dataset_source = HTTPDatasetSource(url="another_uri")
+        dataset = MetaDataset(source=dataset_source, name="my_dataset2", digest="87654321")
+
+        mlflow.log_metric("precision", 0.92, dataset=dataset)
+
+        run_data = mlflow.get_run(run.info.run_id)
+        assert "precision" in run_data.data.metrics
+        assert run_data.data.metrics["precision"] == 0.92
+
+
+def test_log_model_updates_active_run_outputs():
+    """Test that log_model updates the cached active run's outputs so that
+    log_metric can automatically infer the model_id.
+
+    Regression test for https://github.com/mlflow/mlflow/issues/21836.
+    """
+
+    class Model(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    with mlflow.start_run():
+        model_info = mlflow.pyfunc.log_model(name="model", python_model=Model())
+
+        # The cached active run should have outputs populated after log_model
+        active = mlflow.active_run()
+        assert active.outputs is not None
+        assert len(active.outputs.model_outputs) == 1
+        assert active.outputs.model_outputs[0].model_id == model_info.model_id
+
+        # _get_model_ids_for_new_metric_if_exist should find the model from cached outputs
+        from mlflow.tracking.fluent import _get_model_ids_for_new_metric_if_exist
+
+        model_ids = _get_model_ids_for_new_metric_if_exist(active, 0)
+        assert model_ids == [model_info.model_id]
+
+        # Logging a second model should append to the existing outputs (the
+        # else branch), not overwrite them
+        model_info_2 = mlflow.pyfunc.log_model(name="model_2", python_model=Model())
+
+        assert len(active.outputs.model_outputs) == 2
+        assert active.outputs.model_outputs[1].model_id == model_info_2.model_id
+
+        model_ids = _get_model_ids_for_new_metric_if_exist(active, 0)
+        assert model_ids == [model_info.model_id, model_info_2.model_id]
+
+
+def test_get_sgc_mlflow_run_id_for_resumption_with_tag(empty_active_run_stack):
+    # Create an experiment with a tag
+    experiment_id = mlflow.create_experiment("test_sgc_experiment")
+    client = MlflowClient()
+
+    # Create a run and store its ID in experiment tag
+    run = client.create_run(experiment_id)
+    run_id = run.info.run_id
+
+    sgc_tag_key = f"{mlflow_tags.MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX}.12345"
+    client.set_experiment_tag(experiment_id, sgc_tag_key, run_id)
+
+    # Test retrieval
+    retrieved_run_id = _get_sgc_mlflow_run_id_for_resumption(client, experiment_id, sgc_tag_key)
+    assert retrieved_run_id == run_id
+
+
+def test_get_sgc_mlflow_run_id_for_resumption_without_tag(empty_active_run_stack):
+    experiment_id = mlflow.create_experiment("test_sgc_no_tag")
+    client = MlflowClient()
+
+    sgc_tag_key = f"{mlflow_tags.MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX}.nonexistent"
+
+    # Test retrieval when tag doesn't exist
+    retrieved_run_id = _get_sgc_mlflow_run_id_for_resumption(client, experiment_id, sgc_tag_key)
+    assert retrieved_run_id is None
+
+
+def test_get_sgc_mlflow_run_id_for_resumption_with_default_experiment(empty_active_run_stack):
+    # Use default experiment
+    client = MlflowClient()
+    default_exp_id = _get_experiment_id()
+
+    # Create a run and store its ID in experiment tag
+    run = client.create_run(default_exp_id)
+    run_id = run.info.run_id
+
+    sgc_tag_key = f"{mlflow_tags.MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX}.default"
+    client.set_experiment_tag(default_exp_id, sgc_tag_key, run_id)
+
+    # Test retrieval with None experiment_id
+    retrieved_run_id = _get_sgc_mlflow_run_id_for_resumption(client, None, sgc_tag_key)
+    assert retrieved_run_id == run_id
+
+
+def test_get_sgc_mlflow_run_id_for_resumption_handles_exception():
+    client = MlflowClient()
+
+    # Test with non-existent experiment ID
+    sgc_tag_key = f"{mlflow_tags.MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX}.error"
+    retrieved_run_id = _get_sgc_mlflow_run_id_for_resumption(
+        client, "nonexistent_exp_id", sgc_tag_key
+    )
+    assert retrieved_run_id is None
+
+
+def test_start_run_sgc_resumption_creates_tag(empty_active_run_stack, monkeypatch):
+    experiment_id = mlflow.create_experiment("test_sgc_create_tag")
+    sgc_job_run_id = "12345"
+
+    # Mock get_sgc_job_run_id to return a job run ID
+    with mock.patch(
+        "mlflow.tracking.fluent.get_sgc_job_run_id", return_value=sgc_job_run_id
+    ) as mock_get_sgc:
+        with mlflow.start_run(experiment_id=experiment_id) as run:
+            run_id = run.info.run_id
+
+        mock_get_sgc.assert_called_once()
+
+        # Check that the experiment tag was set
+        client = MlflowClient()
+        exp = client.get_experiment(experiment_id)
+        expected_tag_key = (
+            f"{mlflow_tags.MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX}.{sgc_job_run_id}"
+        )
+        assert expected_tag_key in exp.tags
+        assert exp.tags[expected_tag_key] == run_id
+
+
+def test_start_run_sgc_resumption_resumes_run(empty_active_run_stack, monkeypatch):
+    experiment_id = mlflow.create_experiment("test_sgc_resume")
+    client = MlflowClient()
+    sgc_job_run_id = "67890"
+
+    # Create an initial run and set the experiment tag
+    with mock.patch(
+        "mlflow.tracking.fluent.get_sgc_job_run_id", return_value=sgc_job_run_id
+    ) as mock_get_sgc:
+        with mlflow.start_run(experiment_id=experiment_id) as first_run:
+            first_run_id = first_run.info.run_id
+            mlflow.log_param("initial_param", "value1")
+        mock_get_sgc.assert_called()
+
+    # Start a new run with the same SGC job run ID - should resume the previous run
+    with mock.patch(
+        "mlflow.tracking.fluent.get_sgc_job_run_id", return_value=sgc_job_run_id
+    ) as mock_get_sgc:
+        with mlflow.start_run(experiment_id=experiment_id) as resumed_run:
+            resumed_run_id = resumed_run.info.run_id
+            mlflow.log_param("resumed_param", "value2")
+        mock_get_sgc.assert_called()
+
+    # Verify it's the same run
+    assert resumed_run_id == first_run_id
+
+    # Verify both params are present
+    run_data = client.get_run(resumed_run_id)
+    assert run_data.data.params["initial_param"] == "value1"
+    assert run_data.data.params["resumed_param"] == "value2"
+
+
+def test_start_run_sgc_resumption_disabled(empty_active_run_stack, monkeypatch):
+    experiment_id = mlflow.create_experiment("test_sgc_disabled")
+    sgc_job_run_id = "11111"
+
+    # Disable SGC resumption feature
+    monkeypatch.setenv(_MLFLOW_ENABLE_SGC_RUN_RESUMPTION_FOR_DATABRICKS_JOBS.name, "false")
+
+    # Mock get_sgc_job_run_id (but won't be used since feature is disabled)
+    with mock.patch("mlflow.tracking.fluent.get_sgc_job_run_id", return_value=sgc_job_run_id):
+        # Create first run
+        with mlflow.start_run(experiment_id=experiment_id) as first_run:
+            first_run_id = first_run.info.run_id
+
+        # Create second run - should be a new run since feature is disabled
+        with mlflow.start_run(experiment_id=experiment_id) as second_run:
+            second_run_id = second_run.info.run_id
+
+    # Verify they are different runs
+    assert second_run_id != first_run_id
+
+
+def test_start_run_sgc_resumption_no_job_run_id(empty_active_run_stack, monkeypatch):
+    experiment_id = mlflow.create_experiment("test_sgc_no_job_id")
+
+    # Mock get_sgc_job_run_id to return None
+    with mock.patch("mlflow.tracking.fluent.get_sgc_job_run_id", return_value=None) as mock_get_sgc:
+        with mlflow.start_run(experiment_id=experiment_id):
+            pass
+
+        mock_get_sgc.assert_called_once()
+
+        # No tag should be set since job_run_id is None
+        client = MlflowClient()
+        exp = client.get_experiment(experiment_id)
+        sgc_tags = [key for key in exp.tags.keys() if "sgc" in key.lower()]
+        assert len(sgc_tags) == 0
+
+
+def test_start_run_sgc_resumption_explicit_run_id_takes_precedence(empty_active_run_stack):
+    experiment_id = mlflow.create_experiment("test_sgc_precedence")
+    client = MlflowClient()
+
+    # Create a run
+    run1 = client.create_run(experiment_id)
+    run1_id = run1.info.run_id
+
+    # Start run with explicit run_id, should resume the specified run
+    # SGC logic is bypassed when explicit run_id is provided
+    with mlflow.start_run(run_id=run1_id, experiment_id=experiment_id) as resumed_run:
+        assert resumed_run.info.run_id == run1_id
+
+
+def test_start_run_sgc_resumption_handles_tag_set_error(empty_active_run_stack, monkeypatch):
+    experiment_id = mlflow.create_experiment("test_sgc_tag_error")
+    sgc_job_run_id = "error123"
+
+    # Mock get_sgc_job_run_id and set_experiment_tag
+    with (
+        mock.patch(
+            "mlflow.tracking.fluent.get_sgc_job_run_id", return_value=sgc_job_run_id
+        ) as mock_get_sgc,
+        mock.patch.object(
+            MlflowClient, "set_experiment_tag", side_effect=Exception("Tag error")
+        ) as mock_set_tag,
+    ):
+        # Should still create run successfully despite tag error
+        with mlflow.start_run(experiment_id=experiment_id) as run:
+            assert run.info.run_id is not None
+        mock_get_sgc.assert_called()
+        mock_set_tag.assert_called_once()
+
+
+def test_import_checkpoints_overwrite(tmp_path):
+    exp_id = mlflow.create_experiment(
+        "test_import_checkpoints_overwrite", artifact_location=(tmp_path / "artifacts").as_uri()
+    )
+    mlflow.set_experiment(experiment_id=exp_id)
+
+    ws = mock.MagicMock()
+
+    def patched_list_directory_contents(dir_path):
+        return [
+            SimpleNamespace(path=f"{dir_path}/ckpt1/"),
+            SimpleNamespace(path=f"{dir_path}/ckpt2"),
+        ]
+
+    ws.files.list_directory_contents = patched_list_directory_contents
+
+    with mock.patch("databricks.sdk.WorkspaceClient", return_value=ws):
+        with mlflow.start_run() as run:
+            logged_models = mlflow.import_checkpoints(
+                "/Volumes/checkpoints",
+                model_prefix="model1_",
+            )
+
+            assert logged_models[0].name == "model1_ckpt1"
+            assert logged_models[0].source_run_id == run.info.run_id
+            assert logged_models[0].tags["original_artifact_path"] == "/Volumes/checkpoints/ckpt1"
+            assert logged_models[1].name == "model1_ckpt2"
+            assert logged_models[1].tags["original_artifact_path"] == "/Volumes/checkpoints/ckpt2"
+            assert logged_models[1].source_run_id == run.info.run_id
+
+            ckpt1_model_id = logged_models[0].model_id
+            ckpt2_model_id = logged_models[1].model_id
+
+            # assert the models are actually logged
+            searched_models = mlflow.search_logged_models(
+                experiment_ids=[exp_id],
+                filter_string=f"model_id IN ('{ckpt1_model_id}', '{ckpt2_model_id}')",
+                output_format="list",
+            )
+            assert len(searched_models) == 2
+
+            # test disabling overwrite
+            logged_models2 = mlflow.import_checkpoints(
+                "/Volumes/checkpoints",
+                model_prefix="model1_",
+                overwrite_checkpoints=False,
+            )
+            assert len(logged_models2) == 2
+            assert logged_models[0].model_id == ckpt1_model_id
+            assert logged_models[1].model_id == ckpt2_model_id
+
+            # check the existing models are not overwritten
+            searched_models2 = mlflow.search_logged_models(
+                experiment_ids=[exp_id],
+                filter_string=f"model_id IN ('{ckpt1_model_id}', '{ckpt2_model_id}')",
+                output_format="list",
+            )
+            assert len(searched_models2) == 2
+
+            # test enabling overwrite
+            overwritten_logged_models = mlflow.import_checkpoints(
+                "/Volumes/checkpoints2",
+                model_prefix="model1_",
+                overwrite_checkpoints=True,
+            )
+            assert len(overwritten_logged_models) == 2
+
+            assert (
+                overwritten_logged_models[0].tags["original_artifact_path"]
+                == "/Volumes/checkpoints2/ckpt1"
+            )
+            assert (
+                overwritten_logged_models[1].tags["original_artifact_path"]
+                == "/Volumes/checkpoints2/ckpt2"
+            )
+            new_ckpt1_model_id = overwritten_logged_models[0].model_id
+            new_ckpt2_model_id = overwritten_logged_models[1].model_id
+
+            assert (
+                len(
+                    mlflow.search_logged_models(
+                        experiment_ids=[exp_id],
+                        filter_string=f"model_id IN ('{ckpt1_model_id}', '{ckpt2_model_id}')",
+                        output_format="list",
+                    )
+                )
+                == 0
+            )
+            assert (
+                len(
+                    mlflow.search_logged_models(
+                        experiment_ids=[exp_id],
+                        filter_string=(
+                            f"model_id IN ('{new_ckpt1_model_id}', '{new_ckpt2_model_id}')"
+                        ),
+                        output_format="list",
+                    )
+                )
+                == 2
+            )
+
+
+def test_import_checkpoints_skip_name_with_invalid_char(tmp_path):
+    exp_id = mlflow.create_experiment(
+        "test_import_checkpoints_skip_name_with_invalid_char",
+        artifact_location=(tmp_path / "artifacts").as_uri(),
+    )
+    mlflow.set_experiment(experiment_id=exp_id)
+
+    ws = mock.MagicMock()
+
+    def patched_list_directory_contents(dir_path):
+        return [
+            SimpleNamespace(path=os.path.join(dir_path, "ckpt1.a")),
+            SimpleNamespace(path=os.path.join(dir_path, "ckpt2")),
+        ]
+
+    ws.files.list_directory_contents = patched_list_directory_contents
+
+    with (
+        mock.patch("databricks.sdk.WorkspaceClient", return_value=ws),
+        mock.patch("mlflow.tracking.fluent._logger.warning") as mock_warning,
+    ):
+        with mlflow.start_run():
+            logged_models = mlflow.import_checkpoints(
+                "/Volumes/checkpoints",
+            )
+
+        assert len(logged_models) == 1
+        assert logged_models[0].name == "ckpt2"
+
+        warn_msg = mock_warning.call_args[0][0]
+        assert "The model name is invalid" in warn_msg
+        assert "ckpt1.a" in warn_msg
+
+
+def test_import_checkpoints_without_run(tmp_path):
+    exp_id = mlflow.create_experiment(
+        "test_import_checkpoints_without_run", artifact_location=(tmp_path / "artifacts").as_uri()
+    )
+    mlflow.set_experiment(experiment_id=exp_id)
+
+    ws = mock.MagicMock()
+
+    def patched_list_directory_contents(dir_path):
+        return [
+            SimpleNamespace(path=os.path.join(dir_path, "ckpt")),
+        ]
+
+    ws.files.list_directory_contents = patched_list_directory_contents
+
+    mlflow.end_run()
+    with mock.patch("databricks.sdk.WorkspaceClient", return_value=ws):
+        with pytest.raises(
+            MlflowException,
+            match=(
+                "Please set 'source_run_id' or start an active run before "
+                "calling 'import_checkpoints'"
+            ),
+        ):
+            mlflow.import_checkpoints("/Volumes/checkpoints")

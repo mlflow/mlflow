@@ -6,14 +6,9 @@
  */
 
 import React, { Component } from 'react';
-// @ts-expect-error TS(7016): Could not find a declaration file for module 'reac... Remove this comment to see the full error message
 import { Document, Page, pdfjs } from 'react-pdf';
 import { Pagination, Spinner } from '@databricks/design-system';
-import {
-  getArtifactBytesContent,
-  getArtifactLocationUrl,
-  getLoggedModelArtifactLocationUrl,
-} from '../../../common/utils/ArtifactUtils';
+import { getArtifactBytesContent } from '../../../common/utils/ArtifactUtils';
 import './ShowArtifactPdfView.css';
 import Utils from '../../../common/utils/Utils';
 import { ErrorWrapper } from '../../../common/utils/ErrorWrapper';
@@ -21,15 +16,14 @@ import { ArtifactViewSkeleton } from './ArtifactViewSkeleton';
 import { ArtifactViewErrorState } from './ArtifactViewErrorState';
 import type { LoggedModelArtifactViewerProps } from './ArtifactViewComponents.types';
 import { fetchArtifactUnified, type FetchArtifactUnifiedFn } from './utils/fetchArtifactUnified';
+import { setupReactPDFWorker } from './utils/setupReactPDFWorker';
 
-// See: https://github.com/wojtekmaj/react-pdf/blob/master/README.md#enable-pdfjs-worker for how
-// workerSrc is supposed to be specified.
-pdfjs.GlobalWorkerOptions.workerSrc = `./static-files/pdf.worker.js`;
+setupReactPDFWorker(pdfjs);
 
 type Props = {
   runUuid: string;
   path: string;
-  getArtifact: FetchArtifactUnifiedFn;
+  getArtifact: FetchArtifactUnifiedFn<ArrayBuffer>;
 } & LoggedModelArtifactViewerProps;
 
 type State = any;
@@ -43,20 +37,30 @@ class ShowArtifactPdfView extends Component<Props, State> {
     numPages: 1,
   };
 
+  private artifactRequestId = 0;
+
+  componentWillUnmount() {
+    this.artifactRequestId += 1;
+  }
+
   static defaultProps = {
     getArtifact: fetchArtifactUnified,
   };
 
   /** Fetches artifacts and updates component state with the result */
   fetchPdf() {
-    const { path, runUuid, isLoggedModelsMode, loggedModelId, experimentId } = this.props;
+    const requestId = ++this.artifactRequestId;
+    const { artifactRootUri, path, runUuid, isLoggedModelsMode, loggedModelId } = this.props;
+    this.setState({ loading: true, error: undefined, pdfData: undefined, currentPage: 1, numPages: 1 });
 
     this.props
-      .getArtifact?.({ path, runUuid, isLoggedModelsMode, loggedModelId, experimentId }, getArtifactBytesContent)
+      .getArtifact?.({ artifactRootUri, path, runUuid, isLoggedModelsMode, loggedModelId }, getArtifactBytesContent)
       .then((artifactPdfData: any) => {
-        this.setState({ pdfData: { data: artifactPdfData }, loading: false });
+        if (requestId !== this.artifactRequestId) return;
+        this.setState({ pdfData: { data: artifactPdfData }, error: undefined, loading: false });
       })
       .catch((error: any) => {
+        if (requestId !== this.artifactRequestId) return;
         this.setState({ error: error, loading: false });
       });
   }
@@ -65,8 +69,25 @@ class ShowArtifactPdfView extends Component<Props, State> {
     this.fetchPdf();
   }
 
+  resetPDFState() {
+    this.setState({
+      pdfData: undefined,
+      error: undefined,
+      loading: true,
+      currentPage: 1,
+      numPages: 1,
+    });
+  }
+
   componentDidUpdate(prevProps: Props) {
-    if (this.props.path !== prevProps.path || this.props.runUuid !== prevProps.runUuid) {
+    if (
+      this.props.path !== prevProps.path ||
+      this.props.runUuid !== prevProps.runUuid ||
+      this.props.artifactRootUri !== prevProps.artifactRootUri ||
+      this.props.isLoggedModelsMode !== prevProps.isLoggedModelsMode ||
+      this.props.loggedModelId !== prevProps.loggedModelId
+    ) {
+      this.resetPDFState();
       this.fetchPdf();
     }
   }
@@ -86,8 +107,8 @@ class ShowArtifactPdfView extends Component<Props, State> {
   renderPdf = () => {
     return (
       <React.Fragment>
-        <div className="pdf-viewer">
-          <div className="paginator">
+        <div className="mlflow-pdf-viewer">
+          <div className="mlflow-paginator">
             <Pagination
               // @ts-expect-error TS(2322): Type '{ simple: true; currentPageIndex: number; nu... Remove this comment to see the full error message
               simple
@@ -102,14 +123,19 @@ class ShowArtifactPdfView extends Component<Props, State> {
               dangerouslySetAntdProps={{ simple: true }}
             />
           </div>
-          <div className="document">
+          <div className="mlflow-document">
             <Document
               file={this.state.pdfData}
               onLoadSuccess={this.onDocumentLoadSuccess}
               onLoadError={this.onDocumentLoadError}
               loading={<Spinner />}
             >
-              <Page pageNumber={this.state.currentPage} loading={<Spinner />} />
+              <Page
+                pageNumber={this.state.currentPage}
+                loading={<Spinner />}
+                renderTextLayer={false}
+                renderAnnotationLayer={false}
+              />
             </Document>
           </div>
         </div>
@@ -122,9 +148,9 @@ class ShowArtifactPdfView extends Component<Props, State> {
       return <ArtifactViewSkeleton className="artifact-pdf-view-loading" />;
     }
     if (this.state.error) {
-      return <ArtifactViewErrorState className="artifact-pdf-view-error" />;
+      return <ArtifactViewErrorState error={this.state.error} className="artifact-pdf-view-error" />;
     } else {
-      return <div className="pdf-outer-container">{this.renderPdf()}</div>;
+      return <div className="mlflow-pdf-outer-container">{this.renderPdf()}</div>;
     }
   }
 }

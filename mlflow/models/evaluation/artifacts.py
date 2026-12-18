@@ -1,8 +1,8 @@
 import json
 import pathlib
 import pickle
-from collections import namedtuple
 from json import JSONDecodeError
+from typing import NamedTuple
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -11,6 +11,10 @@ import pandas as pd
 from mlflow.exceptions import MlflowException
 from mlflow.models.evaluation.base import EvaluationArtifact
 from mlflow.utils.annotations import developer_stable
+from mlflow.utils.model_utils import (
+    _deprecated_pickle_variable_hint,
+    _is_pickle_loading_allowed,
+)
 from mlflow.utils.proto_json_utils import NumpyEncoder
 
 
@@ -88,6 +92,13 @@ class PickleEvaluationArtifact(EvaluationArtifact):
             pickle.dump(self._content, f)
 
     def _load_content_from_file(self, local_artifact_path):
+        if not _is_pickle_loading_allowed(allow_in_databricks=False):
+            raise MlflowException(
+                "Deserializing evaluation artifacts using pickle is disallowed. "
+                "Set environment variable 'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' "
+                "to allow deserializing evaluation artifacts using pickle."
+                + _deprecated_pickle_variable_hint()
+            )
         with open(local_artifact_path, "rb") as f:
             self._content = pickle.load(f)
         return self._content
@@ -116,9 +127,11 @@ _TYPE_TO_ARTIFACT_MAP = {
     plt.Figure: ImageEvaluationArtifact,
 }
 
-_InferredArtifactProperties = namedtuple(
-    "_InferredArtifactProperties", ["from_path", "type", "ext"]
-)
+
+class _InferredArtifactProperties(NamedTuple):
+    from_path: bool
+    type: type[EvaluationArtifact]
+    ext: str
 
 
 def _infer_artifact_type_and_ext(artifact_name, raw_artifact, custom_metric_tuple):

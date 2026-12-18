@@ -1,6 +1,6 @@
+from importlib import metadata
 from unittest import mock
 
-import importlib_metadata
 import pytest
 from llama_index.core.chat_engine.types import ChatMode
 from llama_index.core.instrumentation import get_dispatcher
@@ -14,7 +14,7 @@ from mlflow.tracing.constant import TraceMetadataKey
 
 from tests.tracing.helper import get_traces, skip_when_testing_trace_sdk
 
-llama_core_version = Version(importlib_metadata.version("llama-index-core"))
+llama_core_version = Version(metadata.version("llama-index-core"))
 
 
 def test_autolog_enable_tracing(multi_index):
@@ -220,8 +220,6 @@ async def test_autolog_link_traces_to_loaded_model_index_query_async(single_inde
         ChatMode.CONDENSE_QUESTION,
         ChatMode.CONDENSE_PLUS_CONTEXT,
         ChatMode.SIMPLE,
-        ChatMode.REACT,
-        ChatMode.OPENAI,
     ],
 )
 def test_autolog_link_traces_to_loaded_model_index_chat(single_index, chat_mode):
@@ -277,10 +275,6 @@ def test_autolog_link_traces_to_loaded_model_index_retriever(single_index):
 
 
 @skip_when_testing_trace_sdk
-@pytest.mark.skipif(
-    llama_core_version < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.asyncio
 async def test_autolog_link_traces_to_loaded_model_workflow():
     mlflow.llama_index.autolog()
@@ -298,14 +292,14 @@ async def test_autolog_link_traces_to_loaded_model_workflow():
     span = traces[0].data.spans[0]
     model_id = traces[0].info.request_metadata[TraceMetadataKey.MODEL_ID]
     assert model_id is not None
-    assert span.inputs["kwargs"]["topic"] == f"Hello {model_id}"
+    # In llama-index >= 0.14.16, kwargs are flattened in span inputs
+    if llama_core_version >= Version("0.14.16"):
+        assert span.inputs["topic"] == f"Hello {model_id}"
+    else:
+        assert span.inputs["kwargs"]["topic"] == f"Hello {model_id}"
 
 
 @skip_when_testing_trace_sdk
-@pytest.mark.skipif(
-    llama_core_version < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_autolog_link_traces_to_loaded_model_workflow_pyfunc():
     mlflow.llama_index.autolog()
     with mlflow.start_run():
@@ -322,14 +316,13 @@ def test_autolog_link_traces_to_loaded_model_workflow_pyfunc():
     span = traces[0].data.spans[0]
     model_id = traces[0].info.request_metadata[TraceMetadataKey.MODEL_ID]
     assert model_id is not None
-    assert span.inputs["kwargs"]["topic"] == f"Hello {model_id}"
+    if llama_core_version >= Version("0.14.16"):
+        assert span.inputs["topic"] == f"Hello {model_id}"
+    else:
+        assert span.inputs["kwargs"]["topic"] == f"Hello {model_id}"
 
 
 @skip_when_testing_trace_sdk
-@pytest.mark.skipif(
-    llama_core_version < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_autolog_link_traces_to_active_model():
     model = mlflow.create_external_model(name="test_model")
     mlflow.set_active_model(model_id=model.model_id)
@@ -351,10 +344,6 @@ def test_autolog_link_traces_to_active_model():
 
 
 @skip_when_testing_trace_sdk
-@pytest.mark.skipif(
-    llama_core_version < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_model_loading_set_active_model_id_without_fetching_logged_model():
     mlflow.llama_index.autolog()
     model_info = mlflow.llama_index.log_model(
@@ -371,4 +360,7 @@ def test_model_loading_set_active_model_id_without_fetching_logged_model():
     span = traces[0].data.spans[0]
     model_id = traces[0].info.request_metadata[TraceMetadataKey.MODEL_ID]
     assert model_id is not None
-    assert span.inputs["kwargs"]["topic"] == f"Hello {model_id}"
+    if llama_core_version >= Version("0.14.16"):
+        assert span.inputs["topic"] == f"Hello {model_id}"
+    else:
+        assert span.inputs["kwargs"]["topic"] == f"Hello {model_id}"

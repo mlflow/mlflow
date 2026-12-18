@@ -1,25 +1,15 @@
-import json
 import logging
 from collections.abc import Iterable
-from typing import Any, Optional, Union
+from typing import Any
 
-from pydantic import BaseModel
+from pydantic import ValidationError
 
 from mlflow.entities.span import LiveSpan
 from mlflow.exceptions import MlflowException
-from mlflow.tracing import set_span_chat_messages, set_span_chat_tools
+from mlflow.tracing import set_span_chat_tools
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
-from mlflow.types.chat import (
-    ChatMessage,
-    ChatTool,
-    ContentType,
-    Function,
-    FunctionToolDefinition,
-    ImageContentPart,
-    ImageUrl,
-    TextContentPart,
-    ToolCall,
-)
+from mlflow.tracing.utils import set_span_model_attribute
+from mlflow.types.chat import ChatTool, FunctionToolDefinition
 
 _logger = logging.getLogger(__name__)
 
@@ -28,53 +18,56 @@ _RESPONSE_API_BUILT_IN_TOOLS = {
     "file_search",
     "computer_use_preview",
     "web_search_preview",
+    "local_shell",
+    "mcp",
+    "code_interpreter",
+    "image_generation",
 }
 
 
 def set_span_chat_attributes(span: LiveSpan, inputs: dict[str, Any], output: Any):
     # NB: This function is also used for setting chat attributes for ResponsesAgent tracing spans
     # (TODO: Add doc link). Therefore, the core logic should still run without openai package.
-    messages = _parse_inputs_output(inputs, output)
     try:
-        set_span_chat_messages(span, messages)
-    except MlflowException:
-        _logger.debug(
-            "Failed to set chat messages on span",
-            exc_info=True,
-        )
-
-    if tools := _parse_tools(inputs):
-        try:
+        if tools := _parse_tools(inputs):
             set_span_chat_tools(span, tools)
-        except MlflowException:
-            _logger.debug("Failed to set chat tools on span", exc_info=True)
+    except (MlflowException, ValidationError):
+        _logger.debug("Failed to set chat tools on span", exc_info=True)
+
+    # Set model name if available
+    # NB: Prioritize model name from the response to ensure accuracy for providers like Azure
+    #     OpenAI where the request 'model' parameter may contain deployment name instead of the
+    #     actual model name.
+    if model := _parse_model(output):
+        span.set_attribute(SpanAttributeKey.MODEL, model)
+    else:
+        set_span_model_attribute(span, inputs)
 
     # Extract and set usage information if available
     if usage := _parse_usage(output):
         span.set_attribute(SpanAttributeKey.CHAT_USAGE, usage)
 
 
-def _parse_inputs_output(inputs: dict[str, Any], output: Any) -> list[ChatMessage]:
-    if _is_responses_output(output):
-        return _parse_responses_inputs_outputs(inputs, output)
-
-    messages = []
-    if "messages" in inputs:
-        messages.extend(inputs["messages"])
-
+def _extract_tool_call_ids(output: Any) -> list[str]:
+    tool_call_ids = []
     try:
         from openai.types.chat import ChatCompletion
 
         if isinstance(output, ChatCompletion):
-            messages.append(output.choices[0].message.to_dict(exclude_unset=True))
-            return messages
+            message = output.choices[0].message
+            if tool_calls := getattr(message, "tool_calls", None):
+                tool_call_ids.extend(tool_call.id for tool_call in tool_calls)
     except ImportError:
         pass
 
-    if isinstance(output, str):
-        messages.append({"role": "assistant", "content": output})
+    if _is_responses_output(output):
+        tool_call_ids.extend(
+            call_id
+            for output_item in output.output
+            if (call_id := getattr(output_item, "call_id", None))
+        )
 
-    return messages
+    return tool_call_ids
 
 
 def _is_responses_output(output: Any) -> bool:
@@ -93,199 +86,12 @@ def _is_responses_output(output: Any) -> bool:
     try:
         from mlflow.types.responses import ResponsesAgentResponse
 
-        if ResponsesAgentResponse.validate_compat(output):
+        if ResponsesAgentResponse.model_validate(output):
             return True
     except Exception:
         pass
 
     return False
-
-
-def _parse_responses_inputs_outputs(
-    inputs: dict[str, Any], output: Union[BaseModel, dict[str, Any]]
-) -> list[ChatMessage]:
-    messages = []
-    if _input := inputs.get("input"):
-        if isinstance(_input, str):
-            messages.append(ChatMessage(role="user", content=_input))
-        elif isinstance(_input, list):
-            for item in _input:
-                messages.extend(_parse_response_item(item, messages))
-
-    output = output if isinstance(output, dict) else output.model_dump()
-    for output_item in output["output"]:
-        messages.extend(_parse_response_item(output_item, messages))
-
-    return messages
-
-
-def _parse_response_item(
-    item: Union[dict[str, Any], BaseModel],
-    past_messages: list[ChatMessage],
-) -> list[ChatMessage]:
-    """Parse Response API output into MLflow standard chat messages"""
-    if isinstance(item, BaseModel):
-        item = item.model_dump()
-
-    item_type = item.get("type", "message")
-    if item_type == "message":
-        content, refusal = _parse_message_content(item["content"], past_messages)
-        message = ChatMessage(role=item["role"])
-        if content:
-            message.content = content
-        if refusal:
-            message.refusal = refusal
-        return [message]
-
-    elif item_type == "function_call":
-        return [
-            _get_tool_call_message(
-                tool_id=item["call_id"], tool_name=item["name"], arguments=item["arguments"]
-            )
-        ]
-
-    elif item_type == "function_call_output":
-        return [
-            ChatMessage(
-                role="tool",
-                content=item["output"],
-                tool_call_id=item["call_id"],
-            )
-        ]
-
-    elif item_type == "file_search_call":
-        return [
-            _get_tool_call_message(
-                tool_id=item["id"],
-                tool_name=item["type"],
-                arguments=json.dumps({"queries": item["queries"]}),
-            ),
-            ChatMessage(role="tool", tool_call_id=item.get("id"), content=item_type),
-        ]
-
-    elif item_type == "web_search_call":
-        return [
-            _get_tool_call_message(tool_id=item["id"], tool_name=item["type"], arguments=""),
-            ChatMessage(role="tool", tool_call_id=item.get("id"), content=item_type),
-        ]
-
-    elif item_type == "computer_call":
-        return [
-            _get_tool_call_message(
-                tool_id=item["call_id"],
-                tool_name=item["type"],
-                arguments=json.dumps({"action": item["action"]}),
-            )
-        ]
-    elif item_type == "computer_call_output":
-        output = item["output"]
-        return [
-            ChatMessage(
-                role="tool",
-                content=[
-                    # Screenshot of the computer after taking the action
-                    ImageContentPart(
-                        image_url=ImageUrl(url=output.get("image_url")),
-                        type="image_url",
-                    ),
-                ],
-                tool_call_id=item["call_id"],
-            )
-        ]
-
-    elif item_type == "reasoning":
-        summary = item["summary"][0]["text"] if item["summary"] else None
-        return [ChatMessage(role="assistant", content=summary)]
-
-    raise MlflowException(f"Unknown output type: {type(item)}")
-
-
-def _parse_message_content(
-    content: Union[str, list[dict[str, Any]]], past_messages: Optional[list[ChatMessage]] = None
-) -> tuple[ContentType, Optional[str]]:
-    if isinstance(content, str):
-        return content, None
-
-    if not isinstance(content, list):
-        raise MlflowException(f"Invalid content type: {type(content)}")
-
-    parsed_contents = []
-    refusal = None
-    for item in content:
-        content_type = item.get("type")
-        if content_type == "input_text":
-            parsed_contents.append(TextContentPart(text=item.get("text"), type="text"))
-
-        elif content_type == "input_image":
-            parsed_contents.append(
-                ImageContentPart(
-                    image_url=ImageUrl(
-                        url=item["image_url"],
-                        detail=item.get("detail"),
-                    ),
-                    type="image_url",
-                )
-            )
-
-        elif content_type == "input_file":
-            # TODO: MLflow chat schema doesn't support file content yet. Even if it does,
-            #   including the full file data in an attribute is not a good idea.
-            parsed_contents.append(
-                TextContentPart(
-                    text=f"{item.get('file_id')}:{item.get('file_name')}",
-                    type="text",
-                )
-            )
-
-        elif content_type == "output_text":
-            if annotations := item.get("annotations"):
-                _populate_tool_result_message(annotations, past_messages)
-            parsed_contents.append(TextContentPart(text=item.get("text"), type="text"))
-
-        elif content_type == "refusal":
-            refusal = item.get("refusal")
-
-        else:
-            raise MlflowException(f"Unknown content type: {content_type}")
-
-    return parsed_contents, refusal
-
-
-def _get_tool_call_message(tool_id: str, tool_name: str, arguments: str) -> ChatMessage:
-    return ChatMessage(
-        role="assistant",
-        tool_calls=[
-            ToolCall(
-                id=tool_id,
-                type="function",
-                function=Function(name=tool_name, arguments=arguments),
-            )
-        ],
-    )
-
-
-def _populate_tool_result_message(
-    annotations: dict[str, Any], messages: list[ChatMessage]
-) -> ChatMessage:
-    """
-    Parses annotations from the Response API output into MLflow standard chat spec.
-
-    In OpenAI spec, annotations are used for populating information from file/web
-    search tools in the Responses API response. When converting to MLflow standard
-    chat spec, it should be presented as a tool result message.
-    """
-    file_citations = [a for a in annotations if a.get("type") == "file_citation"]
-    web_citations = [a for a in annotations if a.get("type") == "url_citation"]
-
-    if file_search_result_msg := _find_tool_message(messages, "file_search_call"):
-        file_search_result_msg.content = json.dumps(file_citations)
-
-    if web_search_result_msg := _find_tool_message(messages, "web_search_call"):
-        web_search_result_msg.content = json.dumps(web_citations)
-
-
-def _find_tool_message(messages, tool_type):
-    return next((msg for msg in messages if msg.role == "tool" and msg.content == tool_type), None)
 
 
 def _parse_tools(inputs: dict[str, Any]) -> list[ChatTool]:
@@ -325,7 +131,68 @@ def _parse_tools(inputs: dict[str, Any]) -> list[ChatTool]:
     return parsed_tools
 
 
-def _parse_usage(output: Any) -> Optional[dict]:
+def _parse_model(output: Any) -> str | None:
+    """
+    Parse model information from OpenAI response objects.
+
+    Args:
+        output: The response object from OpenAI API calls
+
+    Returns:
+        The model name.
+    """
+    if output is None:
+        return None
+
+    # Handle OpenAI ChatCompletion API response
+    try:
+        from openai.types.chat import ChatCompletion
+
+        if isinstance(output, ChatCompletion) and (model := output.model):
+            return model
+    except ImportError:
+        pass
+
+    # Handle OpenAI Responses API response
+    try:
+        from openai.types.responses import Response
+
+        if isinstance(output, Response) and (model := output.model):
+            return model
+    except ImportError:
+        pass
+
+    # Handle OpenAI non-chat Text Completion API
+    try:
+        from openai.types.completion import Completion
+
+        if isinstance(output, Completion) and (model := output.model):
+            return model
+    except ImportError:
+        pass
+
+    # Handle OpenAI Embeddings API
+    try:
+        from openai.types.create_embedding_response import CreateEmbeddingResponse
+
+        if isinstance(output, CreateEmbeddingResponse) and (model := output.model):
+            return model
+    except ImportError:
+        pass
+
+    # Handle OpenAI Decisions API
+    try:
+        from openai.types.decision import Decision
+
+        if isinstance(output, Decision) and (model := output.model):
+            return model
+    except ImportError:
+        pass
+
+    return None
+
+
+def _parse_usage(output: Any) -> dict[str, Any] | None:
     """
     Parse token usage information from OpenAI response objects.
 
@@ -343,11 +210,7 @@ def _parse_usage(output: Any) -> Optional[dict]:
         from openai.types.chat import ChatCompletion
 
         if isinstance(output, ChatCompletion) and (usage := output.usage):
-            return {
-                TokenUsageKey.INPUT_TOKENS: usage.prompt_tokens,
-                TokenUsageKey.OUTPUT_TOKENS: usage.completion_tokens,
-                TokenUsageKey.TOTAL_TOKENS: usage.total_tokens,
-            }
+            return _parse_chat_completion_usage(usage)
     except ImportError:
         pass
 
@@ -356,12 +219,52 @@ def _parse_usage(output: Any) -> Optional[dict]:
         from openai.types.responses import Response
 
         if isinstance(output, Response) and (usage := output.usage):
-            return {
+            usage_dict = {
                 TokenUsageKey.INPUT_TOKENS: usage.input_tokens,
                 TokenUsageKey.OUTPUT_TOKENS: usage.output_tokens,
                 TokenUsageKey.TOTAL_TOKENS: usage.total_tokens,
             }
+            if details := getattr(usage, "input_tokens_details", None):
+                if (cached := getattr(details, "cached_tokens", None)) is not None:
+                    usage_dict[TokenUsageKey.CACHE_READ_INPUT_TOKENS] = cached
+            return usage_dict
+    except ImportError:
+        pass
+
+    # Handle OpenAI Decisions API
+    try:
+        from openai.types.decision import Decision
+
+        if isinstance(output, Decision) and (usage := output.usage):
+            usage_dict = {
+                TokenUsageKey.INPUT_TOKENS: usage.input_tokens,
+                TokenUsageKey.OUTPUT_TOKENS: usage.output_tokens,
+                TokenUsageKey.TOTAL_TOKENS: usage.total_tokens,
+            }
+            if details := getattr(usage, "input_tokens_details", None):
+                if (cached := getattr(details, "cached_tokens", None)) is not None:
+                    usage_dict[TokenUsageKey.CACHE_READ_INPUT_TOKENS] = cached
+                if (created := getattr(details, "cache_write_tokens", None)) is not None:
+                    usage_dict[TokenUsageKey.CACHE_CREATION_INPUT_TOKENS] = created
+            return usage_dict
     except ImportError:
         pass
 
     return None
+
+
+def _parse_chat_completion_usage(usage: Any) -> dict[str, Any]:
+    usage_dict = {
+        TokenUsageKey.INPUT_TOKENS: usage.prompt_tokens,
+        TokenUsageKey.OUTPUT_TOKENS: usage.completion_tokens,
+        TokenUsageKey.TOTAL_TOKENS: usage.total_tokens,
+    }
+    details = getattr(usage, "prompt_tokens_details", None)
+    cached = getattr(details, "cached_tokens", None)
+    if cached is None:
+        cached = getattr(usage, "cache_read_input_tokens", None)
+    if cached is not None:
+        usage_dict[TokenUsageKey.CACHE_READ_INPUT_TOKENS] = cached
+    if (created := getattr(usage, "cache_creation_input_tokens", None)) is not None:
+        usage_dict[TokenUsageKey.CACHE_CREATION_INPUT_TOKENS] = created
+    return usage_dict

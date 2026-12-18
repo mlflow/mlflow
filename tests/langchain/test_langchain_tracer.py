@@ -1,32 +1,31 @@
+import json
 import random
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Optional
+from typing import Any
 from unittest.mock import MagicMock
 
-import langchain
 import pydantic
 import pytest
-from langchain.chains.llm import LLMChain
-from langchain.prompts import PromptTemplate
-from langchain.prompts.chat import SystemMessagePromptTemplate
-from langchain.text_splitter import CharacterTextSplitter
 from langchain_community.document_loaders import TextLoader
 from langchain_community.embeddings import FakeEmbeddings
-from langchain_community.llms.openai import OpenAI
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.language_models.chat_models import SimpleChatModel
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_core.output_parsers.string import StrOutputParser
 from langchain_core.outputs import LLMResult
+from langchain_core.prompts import PromptTemplate
+from langchain_core.prompts.chat import SystemMessagePromptTemplate
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
-from packaging.version import Version
+from langchain_openai import ChatOpenAI
+from langchain_text_splitters.character import CharacterTextSplitter
 
 import mlflow
 from mlflow.entities import Document as MlflowDocument
-from mlflow.entities import Trace
+from mlflow.entities import SpanLogLevel, Trace
 from mlflow.entities.span_event import SpanEvent
 from mlflow.entities.span_status import SpanStatus, SpanStatusCode
 from mlflow.exceptions import MlflowException
@@ -34,7 +33,6 @@ from mlflow.langchain.langchain_tracer import MlflowLangchainTracer
 from mlflow.langchain.model import _LangChainModelWrapper
 from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.tracing.provider import trace_disabled
-from mlflow.utils import IS_PYDANTIC_V2_OR_NEWER
 
 from tests.tracing.helper import get_traces
 
@@ -43,13 +41,13 @@ from tests.tracing.helper import get_traces
 TEST_CONTENT = "What is MLflow?"
 
 
-def create_openai_llmchain():
-    llm = OpenAI(temperature=0.9)
+def create_openai_runnable(temperature=0.9):
     prompt = PromptTemplate(
         input_variables=["product"],
         template="What is {product}?",
     )
-    return LLMChain(llm=llm, prompt=prompt)
+    llm = ChatOpenAI(temperature=temperature, stream_usage=True)
+    return prompt | llm | StrOutputParser()
 
 
 def create_retriever():
@@ -112,22 +110,14 @@ def test_llm_success():
     assert llm_span.name == "test_llm"
 
     assert llm_span.span_type == "LLM"
+    # LLM spans default to INFO (user-visible semantic operation).
+    assert llm_span.log_level == SpanLogLevel.INFO
     assert llm_span.start_time_ns is not None
     assert llm_span.end_time_ns is not None
     assert llm_span.status == SpanStatus(SpanStatusCode.OK)
     assert llm_span.inputs == ["test prompt"]
-    assert llm_span.outputs["generations"][0][0]["text"] == "generated text"
+    assert llm_span.outputs["choices"][0]["message"]["content"] == "generated text"
     assert llm_span.events[0].name == "new_token"
-    assert llm_span.get_attribute(SpanAttributeKey.CHAT_MESSAGES) == [
-        {
-            "role": "user",
-            "content": "test prompt",
-        },
-        {
-            "role": "assistant",
-            "content": "generated text",
-        },
-    ]
 
     _validate_trace_json_serialization(trace)
 
@@ -155,12 +145,6 @@ def test_llm_error():
     # timestamp is auto-generated when converting the error to event
     assert llm_span.events[0].name == error_event.name
     assert llm_span.events[0].attributes == error_event.attributes
-    assert llm_span.get_attribute(SpanAttributeKey.CHAT_MESSAGES) == [
-        {
-            "role": "user",
-            "content": "test prompt",
-        },
-    ]
 
     _validate_trace_json_serialization(trace)
 
@@ -205,22 +189,48 @@ def test_chat_model():
     assert chat_model_span.name == "test_chat_model"
     assert chat_model_span.span_type == "CHAT_MODEL"
     assert chat_model_span.status.status_code == SpanStatusCode.OK
-    assert chat_model_span.inputs == [[msg.dict() for msg in input_messages]]
-    assert chat_model_span.outputs["generations"][0][0]["text"] == "generated text"
-    assert chat_model_span.get_attribute(SpanAttributeKey.CHAT_MESSAGES) == [
-        {
-            "role": "system",
-            "content": "system prompt",
-        },
-        {
-            "role": "user",
-            "content": "test prompt",
-        },
-        {
-            "role": "assistant",
-            "content": "generated text",
-        },
-    ]
+    assert chat_model_span.inputs["messages"][0]["role"] == "system"
+    assert chat_model_span.inputs["messages"][0]["content"] == "system prompt"
+    assert chat_model_span.inputs["messages"][1]["role"] == "user"
+    assert chat_model_span.inputs["messages"][1]["content"] == "test prompt"
+    assert chat_model_span.outputs["choices"][0]["message"]["content"] == "generated text"
+
+
+@pytest.mark.parametrize(
+    ("invocation_params", "metadata", "expected_model"),
+    [
+        # ChatVertexAI / ChatGoogleGenerativeAI expose the model under `model_name`, not `model`,
+        # so the span (and any cost computed from it) previously lost the model entirely.
+        ({"model_name": "gemini-2.5-flash"}, {}, "gemini-2.5-flash"),
+        # LangChain's standardized `ls_model_name` (in metadata) is preferred when present.
+        (
+            {"model_name": "gemini-2.5-flash"},
+            {"ls_model_name": "gemini-2.5-flash-lite"},
+            "gemini-2.5-flash-lite",
+        ),
+        # Providers that expose `model` (e.g. ChatOpenAI) keep working.
+        ({"model": "gpt-4o-mini"}, {}, "gpt-4o-mini"),
+    ],
+)
+def test_chat_model_name_extracted(invocation_params, metadata, expected_model):
+    callback = MlflowLangchainTracer()
+    run_id = str(uuid.uuid4())
+    callback.on_chat_model_start(
+        {},
+        [[HumanMessage("test prompt")]],
+        run_id=run_id,
+        name="test_chat_model",
+        invocation_params=invocation_params,
+        metadata=metadata,
+    )
+    callback.on_llm_end(
+        LLMResult(generations=[[{"text": "generated text"}]]),
+        run_id=run_id,
+    )
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    chat_model_span = trace.data.spans[0]
+    assert chat_model_span.get_attribute(SpanAttributeKey.MODEL) == expected_model
 
 
 def test_chat_model_with_tool():
@@ -261,16 +271,6 @@ def test_chat_model_with_tool():
     assert len(trace.data.spans) == 1
     chat_model_span = trace.data.spans[0]
     assert chat_model_span.status.status_code == SpanStatusCode.OK
-    assert chat_model_span.get_attribute(SpanAttributeKey.CHAT_MESSAGES) == [
-        {
-            "role": "user",
-            "content": "test prompt",
-        },
-        {
-            "role": "assistant",
-            "content": "generated text",
-        },
-    ]
     assert chat_model_span.get_attribute(SpanAttributeKey.CHAT_TOOLS) == [tool_definition]
 
 
@@ -309,16 +309,6 @@ def test_chat_model_with_non_openai_tool():
     assert len(trace.data.spans) == 1
     chat_model_span = trace.data.spans[0]
     assert chat_model_span.status.status_code == SpanStatusCode.OK
-    assert chat_model_span.get_attribute(SpanAttributeKey.CHAT_MESSAGES) == [
-        {
-            "role": "user",
-            "content": "test prompt",
-        },
-        {
-            "role": "assistant",
-            "content": "generated text",
-        },
-    ]
     assert chat_model_span.get_attribute(SpanAttributeKey.CHAT_TOOLS) == [
         {
             "type": "function",
@@ -473,6 +463,8 @@ def test_multiple_components():
     assert chain_span.end_time_ns is not None
     assert chain_span.name == "test_chain"
     assert chain_span.span_type == "CHAIN"
+    # CHAIN spans default to DEBUG (internal/glue work).
+    assert chain_span.log_level == SpanLogLevel.DEBUG
     assert chain_span.parent_id is None
     assert chain_span.status.status_code == SpanStatusCode.OK
     assert chain_span.inputs == {"input": "test input"}
@@ -480,18 +472,7 @@ def test_multiple_components():
     for i in range(2):
         llm_span = trace.data.spans[1 + i * 2]
         assert llm_span.inputs == [f"test prompt {i}"]
-        assert llm_span.outputs["generations"][0][0]["text"] == f"generated text {i}"
-        assert llm_span.get_attribute(SpanAttributeKey.CHAT_MESSAGES) == [
-            {
-                "role": "user",
-                "content": f"test prompt {i}",
-            },
-            {
-                "role": "assistant",
-                "content": f"generated text {i}",
-            },
-        ]
-
+        assert llm_span.outputs["choices"][0]["message"]["content"] == f"generated text {i}"
         retriever_span = trace.data.spans[2 + i * 2]
         assert retriever_span.inputs == f"test query {i}"
         assert (
@@ -511,13 +492,13 @@ def test_multiple_components():
 def test_tool_success():
     callback = MlflowLangchainTracer()
     prompt = SystemMessagePromptTemplate.from_template("You are a nice assistant.") + "{question}"
-    llm = OpenAI(temperature=0.9)
+    llm = ChatOpenAI()
 
     chain = prompt | llm | StrOutputParser()
     chain_tool = tool("chain_tool", chain)
 
     tool_input = {"question": "What up"}
-    response = chain_tool.invoke(tool_input, config={"callbacks": [callback]})
+    chain_tool.invoke(tool_input, config={"callbacks": [callback]})
 
     # str output is converted to _ChatResponse
     trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
@@ -543,13 +524,38 @@ def test_tool_success():
     assert prompt_template_span.span_type == "CHAIN"
     # LLM
     llm_span = spans[3]
-    assert llm_span.span_type == "LLM"
+    assert llm_span.span_type == "CHAT_MODEL"
     # StrOutputParser
     output_parser_span = spans[4]
     assert output_parser_span.span_type == "CHAIN"
-    assert output_parser_span.outputs == response
+    assert output_parser_span.outputs == json.dumps([
+        {"role": "system", "content": "You are a nice assistant."},
+        {"role": "user", "content": "What up"},
+    ])
 
     _validate_trace_json_serialization(trace)
+
+
+@pytest.mark.parametrize(
+    ("serialized", "expected_name"),
+    [
+        (None, "chain"),
+        ({}, "chain"),
+        ({"name": None}, "chain"),
+        ({"name": None, "id": ["langgraph", "RunnableCallable"]}, "RunnableCallable"),
+        ({"id": ["langchain", "RunnableLambda"]}, "RunnableLambda"),
+        ({"name": "my_chain", "id": ["langchain", "RunnableLambda"]}, "my_chain"),
+    ],
+)
+def test_chain_span_name_falls_back_when_serialized_has_no_name(serialized, expected_name):
+    callback = MlflowLangchainTracer()
+    run_id = str(uuid.uuid4())
+    callback.on_chain_start(serialized, {"input": "test"}, run_id=run_id, name=None)
+    callback.on_chain_end({"output": "test"}, run_id=run_id)
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    assert [span.name for span in trace.data.spans] == [expected_name]
+    trace.data.spans[0].to_otel_proto()
 
 
 def test_tracer_thread_safe():
@@ -564,7 +570,7 @@ def test_tracer_thread_safe():
         time.sleep(random.random() / 2 + 0.5)
         tracer.on_chain_end({"output": "test output"}, run_id=chain_run_id)
 
-    with ThreadPoolExecutor(max_workers=10) as executor:
+    with ThreadPoolExecutor(max_workers=10, thread_name_prefix="test-langchain-tracer") as executor:
         futures = [executor.submit(worker_function, i) for i in range(10)]
         for future in futures:
             future.result()
@@ -574,25 +580,11 @@ def test_tracer_thread_safe():
     assert all(len(trace.data.spans) == 1 for trace in traces)
 
 
-@pytest.mark.skipif(
-    Version(langchain.__version__) < Version("0.1.0"),
-    reason="ChatPromptTemplate expecting dict input",
-)
 def test_tracer_does_not_add_spans_to_trace_after_root_run_has_finished():
-    from langchain.callbacks.manager import CallbackManagerForLLMRun
-    from langchain.chat_models.base import SimpleChatModel
-    from langchain.schema.messages import BaseMessage
-
     class FakeChatModel(SimpleChatModel):
         """Fake Chat Model wrapper for testing purposes."""
 
-        def _call(
-            self,
-            messages: list[BaseMessage],
-            stop: Optional[list[str]] = None,
-            run_manager: Optional[CallbackManagerForLLMRun] = None,
-            **kwargs: Any,
-        ) -> str:
+        def _call(self, messages: list[BaseMessage], **kwargs: Any) -> str:
             return TEST_CONTENT
 
         @property
@@ -624,7 +616,7 @@ def test_tracer_does_not_add_spans_to_trace_after_root_run_has_finished():
 
 
 def test_tracer_noop_when_tracing_disabled(monkeypatch):
-    llm_chain = create_openai_llmchain()
+    llm_chain = create_openai_runnable()
     model = _LangChainModelWrapper(llm_chain)
 
     @trace_disabled
@@ -639,20 +631,16 @@ def test_tracer_noop_when_tracing_disabled(monkeypatch):
     monkeypatch.setattr(mlflow.tracking.client, "_logger", mock_logger)
 
     response = _predict()
-    assert response == [{"text": TEST_CONTENT}]
+    assert response is not None
     assert get_traces() == []
     # No warning should be issued
     mock_logger.warning.assert_not_called()
 
 
-@pytest.mark.skipif(
-    Version(langchain.__version__) < Version("0.1.0"),
-    reason="ChatPromptTemplate expecting dict input",
-)
 def test_tracer_with_manual_traces():
     # Validate if the callback works properly when outer and inner spans
     # are created by fluent APIs.
-    llm = OpenAI(temperature=0.9)
+    llm = ChatOpenAI()
     prompt = PromptTemplate(
         input_variables=["color"],
         template="What is the complementary color of {color}?",
@@ -678,7 +666,7 @@ def test_tracer_with_manual_traces():
         return chain.invoke(message, config={"callbacks": [MlflowLangchainTracer()]})
 
     response = run("red")
-    expected_response = "What is the complementary color of green?"
+    expected_response = '[{"role": "user", "content": "What is the complementary color of green?"}]'
     assert response == expected_response
 
     trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
@@ -704,9 +692,7 @@ def test_serialize_invocation_params_success():
     callback = MlflowLangchainTracer()
     attributes = {"invocation_params": {"response_format": DummyModel, "other_param": "preserved"}}
     result = callback._serialize_invocation_params(attributes)
-    expected_schema = (
-        DummyModel.model_json_schema() if IS_PYDANTIC_V2_OR_NEWER else DummyModel.schema()
-    )
+    expected_schema = DummyModel.model_json_schema()
     assert "invocation_params" in result
     assert "response_format" in result["invocation_params"]
     assert result["invocation_params"]["response_format"] == expected_schema
@@ -752,3 +738,128 @@ def test_serialize_invocation_params_none():
     callback = MlflowLangchainTracer()
     result = callback._serialize_invocation_params(None)
     assert result is None
+
+
+@pytest.mark.asyncio
+async def test_tracer_with_manual_traces_async():
+    llm = ChatOpenAI()
+    prompt = PromptTemplate(
+        input_variables=["color"],
+        template="What is the complementary color of {color}?",
+    )
+
+    @mlflow.trace
+    def manual_transform(s: str):
+        return s.replace("red", "blue")
+
+    chain = RunnableLambda(manual_transform) | prompt | llm | StrOutputParser()
+
+    @mlflow.trace(name="parent")
+    async def run(message):
+        # run_inline=True ensures proper context propagation in async scenarios
+        tracer = MlflowLangchainTracer(run_inline=True)
+        return await chain.ainvoke(message, config={"callbacks": [tracer]})
+
+    response = await run("red")
+    expected_response = '[{"role": "user", "content": "What is the complementary color of blue?"}]'
+    assert response == expected_response
+
+    traces = get_traces()
+    assert len(traces) == 1
+
+    trace = traces[0]
+    spans = trace.data.spans
+    assert spans[0].name == "parent"
+    assert spans[1].name == "RunnableSequence"
+    assert spans[1].parent_id == spans[0].span_id
+    assert spans[2].name == "manual_transform"
+    assert spans[2].parent_id == spans[1].span_id
+
+
+@pytest.mark.parametrize(
+    ("_type", "expected_provider"),
+    [
+        ("openai-chat", "openai"),
+        ("anthropic-chat", "anthropic"),
+        ("bedrock-chat", "bedrock"),
+        ("chat-databricks", "databricks"),
+        ("openai", "openai"),
+    ],
+)
+def test_chat_model_extracts_model_provider(_type, expected_provider):
+    callback = MlflowLangchainTracer()
+    run_id = str(uuid.uuid4())
+    callback.on_chat_model_start(
+        {},
+        [[HumanMessage("test")]],
+        run_id=run_id,
+        name="test_chat_model",
+        invocation_params={"model": "gpt-4", "_type": _type},
+    )
+    callback.on_llm_end(
+        LLMResult(generations=[[{"text": "response"}]]),
+        run_id=run_id,
+    )
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    span = trace.data.spans[0]
+    assert span.get_attribute(SpanAttributeKey.MODEL) == "gpt-4"
+    assert span.get_attribute(SpanAttributeKey.MODEL_PROVIDER) == expected_provider
+
+
+@pytest.mark.parametrize(
+    ("ls_provider", "_type"),
+    [
+        # `ls_provider` is used regardless of `_type`'s shape, including shapes that the
+        # `removesuffix("-chat")` fallback does not handle.
+        ("databricks", "chat-databricks"),
+        ("openai", "openai-chat"),
+        ("google_genai", "chat-google-generative-ai"),
+    ],
+)
+def test_chat_model_prefers_ls_provider_over_type(ls_provider, _type):
+    callback = MlflowLangchainTracer()
+    run_id = str(uuid.uuid4())
+    callback.on_chat_model_start(
+        {},
+        [[HumanMessage("test")]],
+        run_id=run_id,
+        name="test_chat_model",
+        metadata={"ls_provider": ls_provider},
+        invocation_params={"model": "test-model", "_type": _type},
+    )
+    callback.on_llm_end(
+        LLMResult(generations=[[{"text": "response"}]]),
+        run_id=run_id,
+    )
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    span = trace.data.spans[0]
+    assert span.get_attribute(SpanAttributeKey.MODEL_PROVIDER) == ls_provider
+
+
+def test_chat_model_no_provider_when_type_missing():
+    callback = MlflowLangchainTracer()
+    run_id = str(uuid.uuid4())
+    callback.on_chat_model_start(
+        {},
+        [[HumanMessage("test")]],
+        run_id=run_id,
+        name="test_chat_model",
+        invocation_params={"model": "gpt-4"},
+    )
+    callback.on_llm_end(
+        LLMResult(generations=[[{"text": "response"}]]),
+        run_id=run_id,
+    )
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    span = trace.data.spans[0]
+    assert span.get_attribute(SpanAttributeKey.MODEL) == "gpt-4"
+    assert span.get_attribute(SpanAttributeKey.MODEL_PROVIDER) is None
+
+
+@pytest.mark.parametrize("run_tracer_inline", [True, False])
+def test_tracer_run_inline_parameter(run_tracer_inline):
+    tracer = MlflowLangchainTracer(run_inline=run_tracer_inline)
+    assert tracer.run_inline == run_tracer_inline

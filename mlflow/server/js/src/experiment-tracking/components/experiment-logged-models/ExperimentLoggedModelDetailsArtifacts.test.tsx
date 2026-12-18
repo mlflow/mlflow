@@ -1,3 +1,6 @@
+import { afterAll, afterEach, jest, describe, beforeAll, beforeEach, test, expect } from '@jest/globals';
+
+import { DesignSystemProvider } from '@databricks/design-system';
 import userEvent from '@testing-library/user-event';
 import { rest } from 'msw';
 import { IntlProvider } from 'react-intl';
@@ -9,18 +12,32 @@ import { setupServer } from '../../../common/utils/setup-msw';
 import { render, waitFor } from '../../../common/utils/TestUtils.react18';
 import { apis, artifactsByRunUuid } from '../../reducers/Reducers';
 import { ExperimentLoggedModelDetailsArtifacts } from './ExperimentLoggedModelDetailsArtifacts';
-import { isExperimentLoggedModelsUIEnabled } from '../../../common/utils/FeatureUtils';
 import { setupTestRouter, testRoute, TestRouter } from '../../../common/utils/RoutingTestUtils';
+import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
+import {
+  getLoggedModelArtifactReadCredentialsSupportedSync,
+  getWorkspacesEnabledSync,
+} from '../../hooks/useServerInfo';
 
-jest.mock('../../../common/utils/FeatureUtils', () => ({
-  isExperimentLoggedModelsUIEnabled: jest.fn(),
+jest.mock('../../hooks/useServerInfo', () => ({
+  ...jest.requireActual<typeof import('../../hooks/useServerInfo')>('../../hooks/useServerInfo'),
+  getLoggedModelArtifactReadCredentialsSupportedSync: jest.fn(),
+  getWorkspacesEnabledSync: jest.fn(),
 }));
+
+const getWorkspacesEnabledSyncMock = jest.mocked(getWorkspacesEnabledSync);
 
 describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
   const { history } = setupTestRouter();
+  let capturedRequests: { url: string; workspaceHeader: string | null; storageHeader: string | null }[] = [];
   const server = setupServer(
-    rest.get('/ajax-api/2.0/mlflow/logged-models/:modelId/artifacts/directories', (req, res, ctx) =>
-      res(
+    rest.get(/\/?ajax-api\/2\.0\/mlflow\/logged-models\/[^/]+\/artifacts\/directories/, (req, res, ctx) => {
+      capturedRequests.push({
+        url: req.url.toString(),
+        workspaceHeader: req.headers.get('X-MLFLOW-WORKSPACE'),
+        storageHeader: req.headers.get('x-storage-header'),
+      });
+      return res(
         ctx.json({
           root_uri: 'dbfs:/databricks/mlflow-tracking/123/logged_models/test-model-id/artifacts',
           files: [
@@ -36,14 +53,43 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
             },
           ],
         }),
-      ),
+      );
+    }),
+    rest.post(
+      /\/?ajax-api\/2\.0\/mlflow\/logged-models\/[^/]+\/artifacts\/credentials-for-download/,
+      async (req, res, ctx) => {
+        capturedRequests.push({
+          url: req.url.toString(),
+          workspaceHeader: req.headers.get('X-MLFLOW-WORKSPACE'),
+          storageHeader: req.headers.get('x-storage-header'),
+        });
+        const body = (await req.json()) as { paths: string[] };
+        const path = body.paths[0];
+        return res(
+          ctx.json({
+            credentials: [
+              {
+                credential_info: {
+                  type: 'AWS_PRESIGNED_URL',
+                  signed_uri: `https://storage.example/artifacts/${encodeURIComponent(path)}`,
+                  path,
+                  headers: [{ name: 'x-storage-header', value: 'required' }],
+                },
+              },
+            ],
+          }),
+        );
+      },
     ),
-    rest.get('/ajax-api/2.0/mlflow/logged-models/:modelId/artifacts/files', (req, res, ctx) =>
-      res(ctx.text('this is text file content of ' + req.url.searchParams.get('artifact_file_path'))),
-    ),
-    rest.get('/get-artifact', (req, res, ctx) =>
-      res(ctx.text('this is text file content of ' + req.url.searchParams.get('path'))),
-    ),
+    rest.get(/^https:\/\/storage\.example\/artifacts\//, (req, res, ctx) => {
+      capturedRequests.push({
+        url: req.url.toString(),
+        workspaceHeader: req.headers.get('X-MLFLOW-WORKSPACE'),
+        storageHeader: req.headers.get('x-storage-header'),
+      });
+      const path = decodeURIComponent(req.url.pathname.split('/').pop() ?? '');
+      return res(ctx.text('this is text file content of ' + path));
+    }),
   );
 
   const renderTestComponent = () => {
@@ -68,22 +114,63 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
 
     return render(<ExperimentLoggedModelDetailsArtifacts loggedModel={loggedModel} />, {
       wrapper: ({ children }) => (
-        <IntlProvider locale="en">
-          <Provider store={store}>
-            <TestRouter routes={[testRoute(<>{children}</>)]} history={history} />
-          </Provider>
-        </IntlProvider>
+        <DesignSystemProvider>
+          <IntlProvider locale="en">
+            <Provider store={store}>
+              <TestRouter routes={[testRoute(<>{children}</>)]} history={history} />
+            </Provider>
+          </IntlProvider>
+        </DesignSystemProvider>
       ),
     });
   };
 
   beforeAll(() => {
+    getWorkspacesEnabledSyncMock.mockReturnValue(true);
+    jest.mocked(getLoggedModelArtifactReadCredentialsSupportedSync).mockReturnValue(true);
+    setActiveWorkspace('team-a');
     process.env['MLFLOW_USE_ABSOLUTE_AJAX_URLS'] = 'true';
     server.listen();
   });
 
   beforeEach(() => {
-    jest.mocked(isExperimentLoggedModelsUIEnabled).mockReturnValue(true);
+    const mswFetch = global.fetch;
+    jest.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
+      const response = await mswFetch(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith('https://storage.example/artifacts/')) {
+        // MSW's Response polyfill has a Node stream body. Expose the browser
+        // reader contract so this integration exercises the bounded text reader.
+        const bytes = new TextEncoder().encode(await response.text());
+        let delivered = false;
+        Object.defineProperty(response, 'body', {
+          value: {
+            getReader: () => ({
+              read: async () => {
+                if (delivered) return { done: true, value: undefined };
+                delivered = true;
+                return { done: false, value: bytes };
+              },
+              cancel: async () => {},
+              releaseLock: () => {},
+            }),
+          },
+        });
+      }
+      return response;
+    });
+  });
+
+  afterAll(() => {
+    jest.restoreAllMocks();
+    setActiveWorkspace(null);
+    server.close();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    capturedRequests = [];
+    server.resetHandlers();
   });
 
   test('should render list of artifacts and display file contents', async () => {
@@ -99,5 +186,18 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
     await waitFor(() => {
       expect(getByText('this is text file content of requirements.txt')).toBeInTheDocument();
     });
+
+    const trackingServerRequests = capturedRequests.filter((req) => !req.url.startsWith('https://storage.example/'));
+    expect(trackingServerRequests.length).toBeGreaterThan(0);
+    for (const req of trackingServerRequests) {
+      expect(req.workspaceHeader).toBe('team-a');
+    }
+    expect(
+      capturedRequests.some((req) => req.url.includes('/artifacts/files') || req.url.includes('/get-artifact')),
+    ).toBe(false);
+    expect(capturedRequests.find((req) => req.url.startsWith('https://storage.example/'))).toEqual(
+      expect.objectContaining({ workspaceHeader: null, storageHeader: 'required' }),
+    );
+    expect(getLoggedModelArtifactReadCredentialsSupportedSync).toHaveBeenCalled();
   });
 });

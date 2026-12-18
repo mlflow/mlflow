@@ -6,9 +6,8 @@ import pytest
 from click.testing import CliRunner
 
 import mlflow
-import mlflow.pyfunc
 from mlflow.entities import FileInfo
-from mlflow.store.artifact.cli import _file_infos_to_json, download_artifacts
+from mlflow.store.artifact.cli import _file_infos_to_json, download_artifacts, list_artifacts
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 
 
@@ -44,7 +43,7 @@ def test_download_from_uri():
         def download_artifacts(self, artifact_path, **kwargs):
             return (self.scheme, artifact_path)
 
-    def test_get_artifact_repository(artifact_uri):
+    def test_get_artifact_repository(artifact_uri, tracking_uri=None, registry_uri=None):
         return TestArtifactRepo(artifact_uri)
 
     pairs = [
@@ -82,10 +81,10 @@ def test_download_from_uri():
             assert expected_result == actual_result
 
 
-def _run_download_artifact_command(args) -> pathlib.Path:  # noqa: D417
+def _run_download_artifact_command(args) -> pathlib.Path:
     """
     Args:
-        command: An `mlflow artifacts` command list.
+        args: An `mlflow artifacts` command list.
 
     Returns:
         Path to the downloaded artifact.
@@ -109,22 +108,25 @@ def test_download_artifacts_with_uri(run_with_artifact):
     # specifying `artifact_uri` and `artifact_path` together did not throw an exception (unlike
     # `mlflow.artifacts.download_artifacts()`) and instead used `artifact_uri` while ignoring
     # `run_id` and `artifact_path`
-    downloaded_content = _run_download_artifact_command(
-        ["-u", uri, "--run-id", "bad", "--artifact-path", "bad"]
-    ).read_text()
+    downloaded_content = _run_download_artifact_command([
+        "-u",
+        uri,
+        "--run-id",
+        "bad",
+        "--artifact-path",
+        "bad",
+    ]).read_text()
     assert downloaded_content == artifact_content
 
 
 def test_download_artifacts_with_run_id_and_path(run_with_artifact):
     run, artifact_path, artifact_content = run_with_artifact
-    downloaded_content = _run_download_artifact_command(
-        [
-            "--run-id",
-            run.info.run_id,
-            "--artifact-path",
-            artifact_path,
-        ]
-    ).read_text()
+    downloaded_content = _run_download_artifact_command([
+        "--run-id",
+        run.info.run_id,
+        "--artifact-path",
+        artifact_path,
+    ]).read_text()
     assert downloaded_content == artifact_content
 
 
@@ -135,3 +137,33 @@ def test_download_artifacts_with_dst_path(run_with_artifact, tmp_path, dst_subdi
     dst_path = tmp_path / dst_subdir_path if dst_subdir_path else tmp_path
     downloaded_file_path = _run_download_artifact_command(["-u", artifact_uri, "-d", str(dst_path)])
     assert str(downloaded_file_path).startswith(str(dst_path))
+
+
+def _run_list_artifacts_command(args) -> list[str]:
+    resp = CliRunner().invoke(list_artifacts, args=args, catch_exceptions=False)
+    assert resp.exit_code == 0
+    return [f["path"] for f in json.loads(resp.stdout)]
+
+
+@pytest.mark.parametrize(
+    ("extra_args", "expected"),
+    [
+        ([], ["test"]),
+        (["--artifact-path", "test"], ["test/file.txt"]),
+    ],
+)
+def test_list_artifacts_with_run_id(run_with_artifact, extra_args, expected):
+    run, _, _ = run_with_artifact
+    assert _run_list_artifacts_command(["--run-id", run.info.run_id, *extra_args]) == expected
+
+
+def test_list_artifacts_includes_logged_model_artifacts():
+    class Echo(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    with mlflow.start_run() as run:
+        mlflow.pyfunc.log_model(name="model", python_model=Echo())
+
+    paths = _run_list_artifacts_command(["--run-id", run.info.run_id, "-a", "model"])
+    assert "model/MLmodel" in paths

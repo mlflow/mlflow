@@ -1,5 +1,5 @@
 import os
-from typing import Any, Optional, Union
+from typing import Any
 
 import yaml
 
@@ -87,7 +87,7 @@ class ModelConfig:
         print(loaded_model.predict(None))
     """
 
-    def __init__(self, *, development_config: Optional[Union[str, dict[str, Any]]] = None):
+    def __init__(self, *, development_config: str | dict[str, Any] | None = None):
         config = globals().get("__mlflow_model_config__", None)
         # Here mlflow_model_config have 3 states:
         # 1. None, this means if the mlflow_model_config is None, use development_config if
@@ -124,9 +124,14 @@ class ModelConfig:
         if isinstance(self.config, dict):
             return self.config
 
-        with open(self.config) as file:
+        with open(self.config, encoding="utf-8") as file:
             try:
                 return yaml.safe_load(file)
+            except UnicodeDecodeError as e:
+                raise MlflowException(
+                    f"Config file '{self.config}' must be UTF-8 encoded.",
+                    error_code=INVALID_PARAMETER_VALUE,
+                ) from e
             except yaml.YAMLError as e:
                 raise MlflowException(
                     f"Error parsing YAML file: {e}", error_code=INVALID_PARAMETER_VALUE

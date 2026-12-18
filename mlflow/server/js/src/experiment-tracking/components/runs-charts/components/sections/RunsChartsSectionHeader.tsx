@@ -9,9 +9,9 @@ import {
   PencilIcon,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { ChartSectionConfig } from '../../../../types';
+import type { ChartSectionConfig } from '../../../../types';
 import { RunsChartsAddChartMenu } from '../RunsChartsAddChartMenu';
-import { RunsChartType } from '../../runs-charts.types';
+import type { RunsChartType } from '../../runs-charts.types';
 import { useEffect, useRef, useState } from 'react';
 import { FormattedMessage } from 'react-intl';
 import { useDragAndDropElement } from '@mlflow/mlflow/src/common/hooks/useDragAndDropElement';
@@ -189,8 +189,8 @@ export const RunsChartsSectionHeader = ({
             css={{
               position: 'absolute',
               inset: 0,
-              backgroundColor: theme.isDarkMode ? theme.colors.blue800 : theme.colors.blue100,
-              border: `2px dashed ${theme.colors.blue400}`,
+              backgroundColor: theme.colors.actionDefaultBackgroundHover,
+              border: `2px dashed ${theme.colors.actionPrimaryBackgroundDefault}`,
               opacity: 0.75,
             }}
           />

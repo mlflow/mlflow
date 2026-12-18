@@ -7,7 +7,9 @@ import sqlalchemy.dialects.sqlite.pysqlite
 
 import mlflow
 from mlflow import MlflowClient
+from mlflow.entities.assessment import IssueReference
 from mlflow.environment_variables import MLFLOW_TRACKING_URI
+from mlflow.tracking._tracking_service.utils import _get_store
 
 pytestmark = pytest.mark.notrackingurimock
 
@@ -46,8 +48,7 @@ def test_set_run_status_to_killed():
     client.set_terminated(run_id=run.info.run_id, status="KILLED")
 
 
-@mock.patch("mlflow.store.db.utils._logger.exception")
-def test_database_operational_error(exception, monkeypatch):
+def test_database_operational_error(monkeypatch):
     # This test is specifically designed to force errors with SQLite. Skip it if
     # using a non-SQLite backend.
     if not MLFLOW_TRACKING_URI.get().startswith("sqlite"):
@@ -140,15 +141,63 @@ def test_database_operational_error(exception, monkeypatch):
     # (i.e. database connections), preventing our error-throwing monkeypatches
     # from being called.
     monkeypatch.setenv(MLFLOW_TRACKING_URI.name, f"{MLFLOW_TRACKING_URI.get()}-{uuid.uuid4().hex}")
-    with pytest.raises(mlflow.MlflowException, match=r"sqlite3\.OperationalError"):
-        with mlflow.start_run():
-            # This statement will fail with an OperationalError.
-            mlflow.log_param(
-                "test_database_operational_error_1667938883_param",
-                "test_database_operational_error_1667938883_value",
-            )
-    # Verify that the error handling was executed.
-    assert any(
-        "SQLAlchemy database error" in str(call) and "sqlite3.OperationalError" in str(call)
-        for call in exception.mock_calls
+    with mock.patch("mlflow.store.db.utils._logger.exception") as exception:
+        with pytest.raises(mlflow.MlflowException, match=r"sqlite3\.OperationalError"):
+            with mlflow.start_run():
+                # This statement will fail with an OperationalError.
+                mlflow.log_param(
+                    "test_database_operational_error_1667938883_param",
+                    "test_database_operational_error_1667938883_value",
+                )
+        # Verify that the error handling was executed.
+        assert any(
+            "SQLAlchemy database error" in str(call) and "sqlite3.OperationalError" in str(call)
+            for call in exception.mock_calls
+        )
+
+
+def test_search_issues_with_trace_count():
+    exp_id = mlflow.create_experiment(f"issues-{uuid.uuid4().hex}")
+    mlflow.set_experiment(experiment_id=exp_id)
+
+    @mlflow.trace
+    def app(question):
+        return question
+
+    first = mlflow.genai.create_issue(
+        "Incorrect refund policy", severity="high", description="d", experiment_id=exp_id
     )
+    second = mlflow.genai.create_issue(
+        "Slow answers", severity="high", description="d", experiment_id=exp_id
+    )
+    for issue, num_traces in [(first, 2), (second, 1)]:
+        for _ in range(num_traces):
+            app("q")
+            trace_id = mlflow.get_last_active_trace_id()
+            mlflow.flush_trace_async_logging()
+            mlflow.log_assessment(
+                trace_id, IssueReference(issue_id=issue.issue_id, issue_name=issue.name)
+            )
+
+    store = _get_store()
+    result = store.search_issues(
+        experiment_id=exp_id,
+        include_trace_count=True,
+        include_total_count=True,
+        statuses=["pending"],
+        name="",
+    )
+    assert result.total_count == 2
+    # Same severity, so the higher trace count must sort first despite being created earlier
+    assert [(i.name, i.trace_count) for i in result] == [
+        ("Incorrect refund policy", 2),
+        ("Slow answers", 1),
+    ]
+
+    result = store.search_issues(
+        experiment_id=exp_id, include_trace_count=True, order_by=["name ASC"]
+    )
+    assert [(i.name, i.trace_count) for i in result] == [
+        ("Incorrect refund policy", 2),
+        ("Slow answers", 1),
+    ]

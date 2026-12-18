@@ -2,14 +2,14 @@
 The ``mlflow.groq`` module provides an API for logging and loading Groq models.
 """
 
-from mlflow.groq._groq_autolog import patched_call
-from mlflow.utils.annotations import experimental
+from mlflow.groq._groq_autolog import async_patched_call, patched_call
+from mlflow.telemetry.events import AutologgingEvent
+from mlflow.telemetry.track import _record_event
 from mlflow.utils.autologging_utils import autologging_integration, safe_patch
 
 FLAVOR_NAME = "groq"
 
 
-@experimental(version="2.20.0")
 @autologging_integration(FLAVOR_NAME)
 def autolog(
     log_traces: bool = True,
@@ -18,7 +18,7 @@ def autolog(
 ):
     """
     Enables (or disables) and configures autologging from Groq to MLflow.
-    Only synchronous calls are supported. Asynchronous APIs and streaming are not recorded.
+    Synchronous, asynchronous, and streaming calls are supported.
 
     Args:
         log_traces: If ``True``, traces are logged for Groq models. If ``False``, no traces are
@@ -28,10 +28,11 @@ def autolog(
             autologging. If ``False``, show all events and warnings.
     """
 
-    from groq.resources.audio.transcriptions import Transcriptions
-    from groq.resources.audio.translations import Translations
+    from groq.resources.audio.transcriptions import AsyncTranscriptions, Transcriptions
+    from groq.resources.audio.translations import AsyncTranslations, Translations
+    from groq.resources.chat.completions import AsyncCompletions
     from groq.resources.chat.completions import Completions as ChatCompletions
-    from groq.resources.embeddings import Embeddings
+    from groq.resources.embeddings import AsyncEmbeddings, Embeddings
 
     for task in (ChatCompletions, Translations, Transcriptions, Embeddings):
         safe_patch(
@@ -40,3 +41,15 @@ def autolog(
             "create",
             patched_call,
         )
+
+    for task in (AsyncCompletions, AsyncTranslations, AsyncTranscriptions, AsyncEmbeddings):
+        safe_patch(
+            FLAVOR_NAME,
+            task,
+            "create",
+            async_patched_call,
+        )
+
+    _record_event(
+        AutologgingEvent, {"flavor": FLAVOR_NAME, "log_traces": log_traces, "disable": disable}
+    )

@@ -1,3 +1,4 @@
+import { jest, describe, beforeEach, it, expect } from '@jest/globals';
 import { EvaluationTableParseError, fetchEvaluationTableArtifact } from './EvaluationArtifactService';
 
 const mockGetArtifactChunkedText = jest.fn();
@@ -5,6 +6,15 @@ const mockGetArtifactChunkedText = jest.fn();
 jest.mock('../../common/utils/ArtifactUtils', () => ({
   ...jest.requireActual<typeof import('../../common/utils/ArtifactUtils')>('../../common/utils/ArtifactUtils'),
   getArtifactChunkedText: () => mockGetArtifactChunkedText(),
+}));
+
+jest.mock('../utils/PresignedArtifactUtils', () => ({
+  fetchRunArtifactPreferPresigned: (
+    _runUuid: string,
+    _path: string,
+    legacyArtifactLocation: string,
+    getArtifactData: (artifactLocation: string) => Promise<string>,
+  ) => getArtifactData(legacyArtifactLocation),
 }));
 
 describe('fetchEvaluationTableArtifact', () => {

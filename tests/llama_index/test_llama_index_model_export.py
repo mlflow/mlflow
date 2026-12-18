@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-import llama_index.core
+import nltk
 import numpy as np
 import pandas as pd
 import pytest
@@ -17,7 +17,6 @@ from llama_index.embeddings.databricks import DatabricksEmbedding
 from llama_index.embeddings.openai import OpenAIEmbedding
 from llama_index.llms.databricks import Databricks
 from llama_index.llms.openai import OpenAI
-from llama_index.vector_stores.qdrant import QdrantVectorStore
 from packaging.version import Version
 
 import mlflow
@@ -37,6 +36,14 @@ from mlflow.types.schema import ColSpec, DataType, Schema
 
 from tests.helper_functions import pyfunc_scoring_endpoint
 
+try:
+    from llama_index.vector_stores.qdrant import QdrantVectorStore
+
+    _QDRANT_AVAILABLE = True
+except ImportError:
+    QdrantVectorStore = None
+    _QDRANT_AVAILABLE = False
+
 _EMBEDDING_DIM = 1536
 _TEST_QUERY = "Spell llamaindex"
 
@@ -46,12 +53,20 @@ def model_path(tmp_path):
     return tmp_path / "model"
 
 
+# nltk >= 3.10.3 added a hardlink security check that rejects multiply-linked files.
+# llama_index bundles its NLTK data as hardlinks, which breaks KnowledgeGraphIndex queries.
+_skip_knowledge_graph = pytest.mark.skipif(
+    Version(nltk.__version__) >= Version("3.10.3"),
+    reason="nltk >= 3.10.3 refuses multiply-linked NLTK data files bundled by llama_index",
+)
+
+
 @pytest.mark.parametrize(
     "index_fixture",
     [
         "single_index",
         "multi_index",
-        "single_graph",
+        pytest.param("single_graph", marks=_skip_knowledge_graph),
     ],
 )
 def test_llama_index_native_save_and_load_model(request, index_fixture, model_path):
@@ -68,7 +83,7 @@ def test_llama_index_native_save_and_load_model(request, index_fixture, model_pa
     [
         "single_index",
         "multi_index",
-        "single_graph",
+        pytest.param("single_graph", marks=_skip_knowledge_graph),
     ],
 )
 def test_llama_index_native_log_and_load_model(request, index_fixture):
@@ -121,7 +136,8 @@ def test_format_predict_input_correct(single_index, engine_type):
     wrapped_model = create_pyfunc_wrapper(single_index, engine_type)
 
     assert isinstance(
-        wrapped_model._format_predict_input(pd.DataFrame({"query_str": ["hi"]})), QueryBundle
+        wrapped_model._format_predict_input(pd.DataFrame({"query_str": ["hi"]})),
+        QueryBundle,
     )
     assert isinstance(wrapped_model._format_predict_input(np.array(["hi"])), QueryBundle)
     assert isinstance(wrapped_model._format_predict_input({"query_str": ["hi"]}), QueryBundle)
@@ -137,11 +153,7 @@ def test_format_predict_input_correct(single_index, engine_type):
 def test_format_predict_input_incorrect_schema(single_index, engine_type):
     wrapped_model = create_pyfunc_wrapper(single_index, engine_type)
 
-    exception_error = (
-        r"__init__\(\) got an unexpected keyword argument 'incorrect'"
-        if Version(llama_index.core.__version__) >= Version("0.11.0")
-        else r"missing 1 required positional argument"
-    )
+    exception_error = r"__init__\(\) got an unexpected keyword argument 'incorrect'"
 
     with pytest.raises(TypeError, match=exception_error):
         wrapped_model._format_predict_input(pd.DataFrame({"incorrect": ["hi"]}))
@@ -163,12 +175,10 @@ def test_format_predict_input_correct_schema_complex(single_index, engine_type):
         "embedding": [[1.0]],
     }
     assert isinstance(wrapped_model._format_predict_input(pd.DataFrame(payload)), QueryBundle)
-    payload.update(
-        {
-            "custom_embedding_strs": ["a"],
-            "embedding": [1.0],
-        }
-    )
+    payload.update({
+        "custom_embedding_strs": ["a"],
+        "embedding": [1.0],
+    })
     assert isinstance(wrapped_model._format_predict_input(payload), QueryBundle)
 
 
@@ -213,13 +223,11 @@ def test_query_engine_predict(single_index, with_input_example, payload):
         ["string", "string"],
         np.array(["string", "string"]),
         pd.DataFrame({"query_str": ["string", "string"]}),
-        pd.DataFrame(
-            {
-                "query_str": ["hi"] * 2,
-                "custom_embedding_strs": [["a"] * _EMBEDDING_DIM] * 2,
-                "embedding": [[1.0] * _EMBEDDING_DIM] * 2,
-            }
-        ),
+        pd.DataFrame({
+            "query_str": ["hi"] * 2,
+            "custom_embedding_strs": [["a"] * _EMBEDDING_DIM] * 2,
+            "embedding": [[1.0] * _EMBEDDING_DIM] * 2,
+        }),
     ],
 )
 def test_query_engine_predict_list(single_index, with_input_example, payload):
@@ -275,12 +283,10 @@ def test_query_engine_predict_numeric(model_path, single_index, with_input_examp
             "message": "string",
             _CHAT_MESSAGE_HISTORY_PARAMETER_NAME: [{"role": "user", "content": "string"}] * 3,
         },
-        pd.DataFrame(
-            {
-                "message": ["string"],
-                _CHAT_MESSAGE_HISTORY_PARAMETER_NAME: [[{"role": "user", "content": "string"}]],
-            }
-        ),
+        pd.DataFrame({
+            "message": ["string"],
+            _CHAT_MESSAGE_HISTORY_PARAMETER_NAME: [[{"role": "user", "content": "string"}]],
+        }),
     ],
 )
 def test_chat_engine_predict(single_index, with_input_example, payload):
@@ -299,7 +305,9 @@ def test_chat_engine_predict(single_index, with_input_example, payload):
     model = mlflow.pyfunc.load_model(model_info.model_uri)
     prediction = model.predict(payload)
     assert isinstance(prediction, str)
-    assert prediction.startswith('[{"role": "user",')
+    # a default prompt is added in llama-index 0.13.0
+    # https://github.com/run-llama/llama_index/blob/1e02c7a2324838f7bd5a52c811d35c30dc6a6bd2/llama-index-core/llama_index/core/chat_engine/condense_plus_context.py#L40
+    assert '{"role": "user", "content": "string"}' in prediction
 
 
 @pytest.mark.parametrize("with_input_example", [True, False])
@@ -355,7 +363,8 @@ def test_retriever_engine_predict(single_index, with_input_example):
 
 
 def test_llama_index_databricks_integration(monkeypatch, document, model_path, mock_openai):
-    monkeypatch.setenvs({"DATABRICKS_TOKEN": "test", "DATABRICKS_SERVING_ENDPOINT": mock_openai})
+    monkeypatch.setenv("DATABRICKS_TOKEN", "test")
+    monkeypatch.setenv("DATABRICKS_SERVING_ENDPOINT", mock_openai)
     monkeypatch.setattr(Settings, "llm", Databricks(model="dbrx-instruct"))
     monkeypatch.setattr(
         Settings, "embed_model", DatabricksEmbedding(model="databricks-bge-large-en")
@@ -363,7 +372,10 @@ def test_llama_index_databricks_integration(monkeypatch, document, model_path, m
 
     index = VectorStoreIndex(nodes=[document])
     mlflow.llama_index.save_model(
-        llama_index_model=index, path=model_path, input_example="hi", engine_type="query"
+        llama_index_model=index,
+        path=model_path,
+        input_example="hi",
+        engine_type="query",
     )
 
     with model_path.joinpath("requirements.txt").open() as file:
@@ -410,9 +422,13 @@ def test_llama_index_databricks_integration(monkeypatch, document, model_path, m
             "tests/llama_index/sample_code/basic_vector_store.py",
             SimpleVectorStore,
         ),
-        (
+        pytest.param(
             "tests/llama_index/sample_code/external_vector_store.py",
             QdrantVectorStore,
+            marks=pytest.mark.skipif(
+                not _QDRANT_AVAILABLE,
+                reason="llama-index-vector-stores-qdrant not installed",
+            ),
         ),
     ],
 )
@@ -525,10 +541,6 @@ def test_save_engine_with_engine_type_issues_warning(model_path):
     assert "The `engine_type` argument" in mock_logger.warning.call_args[0][0]
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.asyncio
 async def test_save_load_workflow_as_code():
     from llama_index.core.workflow import Workflow
@@ -560,13 +572,11 @@ async def test_save_load_workflow_as_code():
     assert "pirates" in result
 
     # Batch inference
-    batch_result = pyfunc_loaded_model.predict(
-        [
-            {"topic": "pirates"},
-            {"topic": "ninjas"},
-            {"topic": "robots"},
-        ]
-    )
+    batch_result = pyfunc_loaded_model.predict([
+        {"topic": "pirates"},
+        {"topic": "ninjas"},
+        {"topic": "robots"},
+    ])
     assert len(batch_result) == 3
     assert all(isinstance(r, str) for r in batch_result)
 
@@ -590,3 +600,43 @@ async def test_save_load_workflow_as_code():
         )
         assert response.status_code == 200, response.text
         assert response.json()["predictions"] == batch_result
+
+
+def test_load_model_refuses_model_on_python_path_before_loading_settings(tmp_path, monkeypatch):
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "MLmodel").write_text("flavors:\n  llama_index: {}\n")
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with (
+        mock.patch("mlflow.llama_index.serialize_objects.deserialize_settings") as deserialize,
+        pytest.raises(MlflowException, match="on the Python path"),
+    ):
+        mlflow.llama_index.load_model(str(model_dir))
+    deserialize.assert_not_called()
+
+
+def test_load_model_refuses_model_from_code_before_loading_settings(tmp_path, monkeypatch):
+    (tmp_path / "MLmodel").write_text(
+        "flavors:\n  llama_index: {}\n  python_function:\n    model_code_path: model.py\n"
+    )
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with (
+        mock.patch("mlflow.llama_index.serialize_objects.deserialize_settings") as deserialize,
+        pytest.raises(MlflowException, match="a model from code"),
+    ):
+        mlflow.llama_index.load_model(str(tmp_path))
+    deserialize.assert_not_called()
+
+
+def test_load_model_refuses_settings_that_name_classes(tmp_path, monkeypatch):
+    (tmp_path / "MLmodel").write_text("flavors:\n  llama_index: {}\n")
+    (tmp_path / "settings.json").write_text(
+        json.dumps({"_llm": {"object_constructor": "not_a_module.Llm", "object_kwargs": {}}})
+    )
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="LlamaIndex settings that name classes"):
+        mlflow.llama_index.load_model(str(tmp_path))

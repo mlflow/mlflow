@@ -5,7 +5,7 @@ import time
 import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import requests
 
@@ -26,7 +26,7 @@ class BaseScoringServerClient(ABC):
         """
 
     @abstractmethod
-    def invoke(self, data, params: Optional[dict[str, Any]] = None):
+    def invoke(self, data, params: dict[str, Any] | None = None):
         """
         Invoke inference on input data. The input data must be pandas dataframe or numpy array or
         a dict of numpy arrays.
@@ -57,23 +57,33 @@ class ScoringServerClient(BaseScoringServerClient):
 
     def wait_server_ready(self, timeout=30, scoring_server_proc=None):
         begin_time = time.time()
+        last_error = None
 
         while True:
             time.sleep(0.3)
             try:
                 self.ping()
                 return
-            except Exception:
-                pass
+            except Exception as error:
+                last_error = error
             if time.time() - begin_time > timeout:
                 break
             if scoring_server_proc is not None:
                 return_code = scoring_server_proc.poll()
                 if return_code is not None:
                     raise RuntimeError(f"Server process already exit with returncode {return_code}")
-        raise RuntimeError("Wait scoring server ready timeout.")
+        elapsed = time.time() - begin_time
+        message = (
+            f"Scoring server at {self.url_prefix} was not ready after {elapsed:.1f}s "
+            f"(timeout: {timeout}s)."
+        )
+        if scoring_server_proc is not None:
+            message += f" Server PID: {scoring_server_proc.pid}."
+        if last_error is not None:
+            message += f" Last ping error: {type(last_error).__name__}: {last_error}"
+        raise RuntimeError(message) from last_error
 
-    def invoke(self, data, params: Optional[dict[str, Any]] = None):
+    def invoke(self, data, params: dict[str, Any] | None = None):
         """
         Args:
             data: Model input data.
@@ -98,7 +108,12 @@ class StdinScoringServerClient(BaseScoringServerClient):
     def __init__(self, process):
         super().__init__()
         self.process = process
-        self.tmpdir = Path(tempfile.mkdtemp())
+        try:
+            # Use /dev/shm (memory-based filesystem) if possible to make read/write efficient.
+            tmpdir = tempfile.mkdtemp(dir="/dev/shm")
+        except Exception:
+            tmpdir = tempfile.mkdtemp()
+        self.tmpdir = Path(tmpdir)
         self.output_json = self.tmpdir.joinpath("output.json")
 
     def wait_server_ready(self, timeout=30, scoring_server_proc=None):
@@ -106,7 +121,7 @@ class StdinScoringServerClient(BaseScoringServerClient):
         if return_code is not None:
             raise RuntimeError(f"Server process already exit with returncode {return_code}")
 
-    def invoke(self, data, params: Optional[dict[str, Any]] = None):
+    def invoke(self, data, params: dict[str, Any] | None = None):
         """
         Invoke inference on input data. The input data must be pandas dataframe or numpy array or
         a dict of numpy arrays.

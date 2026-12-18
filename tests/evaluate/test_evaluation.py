@@ -6,7 +6,7 @@ import re
 import signal
 import subprocess
 import uuid
-from collections import namedtuple
+from typing import Any, NamedTuple
 from unittest import mock
 
 import numpy as np
@@ -53,7 +53,7 @@ from mlflow.models.evaluation.base import (
 from mlflow.models.evaluation.evaluator_registry import _model_evaluation_registry
 from mlflow.pyfunc import _ServedPyFuncModel
 from mlflow.pyfunc.scoring_server.client import ScoringServerClient
-from mlflow.tracing.constant import TraceMetadataKey
+from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
 from mlflow.tracking.artifact_utils import get_artifact_uri
 from mlflow.utils.file_utils import TempDir
 
@@ -87,7 +87,11 @@ def get_breast_cancer_dataset():
     return data.data, data.target
 
 
-RunData = namedtuple("RunData", ["params", "metrics", "tags", "artifacts"])
+class RunData(NamedTuple):
+    params: dict[str, Any]
+    metrics: dict[str, Any]
+    tags: dict[str, Any]
+    artifacts: list[str]
 
 
 def get_run_data(run_id):
@@ -115,7 +119,8 @@ def get_local_artifact_path(run_id, artifact_path):
 @pytest.fixture(scope="module")
 def iris_dataset():
     X, y = get_iris()
-    eval_X, eval_y = X[0::3], y[0::3]
+    eval_X = X[0::3]
+    eval_y = y[0::3]
     constructor_args = {"data": eval_X, "targets": eval_y, "name": "dataset"}
     ds = EvaluationDataset(**constructor_args)
     ds._constructor_args = constructor_args
@@ -125,7 +130,8 @@ def iris_dataset():
 @pytest.fixture(scope="module")
 def diabetes_dataset():
     X, y = get_diabetes_dataset()
-    eval_X, eval_y = X[0::3], y[0::3]
+    eval_X = X[0::3]
+    eval_y = y[0::3]
     constructor_args = {"data": eval_X, "targets": eval_y}
     ds = EvaluationDataset(**constructor_args)
     ds._constructor_args = constructor_args
@@ -144,7 +150,8 @@ def diabetes_spark_dataset():
 @pytest.fixture(scope="module")
 def breast_cancer_dataset():
     X, y = get_breast_cancer_dataset()
-    eval_X, eval_y = X[0::3], y[0::3]
+    eval_X = X[0::3]
+    eval_y = y[0::3]
     constructor_args = {"data": eval_X, "targets": eval_y}
     ds = EvaluationDataset(**constructor_args)
     ds._constructor_args = constructor_args
@@ -172,15 +179,13 @@ def get_pipeline_model_dataset():
     f3[2::8] = np.nan
     f4[3::8] = np.nan
 
-    data = pd.DataFrame(
-        {
-            "f1": f1,
-            "f2": f2,
-            "f3": f3,
-            "f4": f4,
-            "y": y,
-        }
-    )
+    data = pd.DataFrame({
+        "f1": f1,
+        "f2": f2,
+        "f3": f3,
+        "f4": f4,
+        "y": y,
+    })
     return data, "y"
 
 
@@ -203,29 +208,27 @@ def get_pipeline_model_uri():
     encoder = sklearn.preprocessing.OrdinalEncoder()
     str_imputer = sklearn.impute.SimpleImputer(missing_values=None, strategy="most_frequent")
     num_imputer = sklearn.impute.SimpleImputer(missing_values=np.nan, strategy="mean")
-    preproc_pipeline = sklearn.pipeline.Pipeline(
-        [
-            ("imputer", str_imputer),
-            ("encoder", encoder),
-        ]
-    )
+    preproc_pipeline = sklearn.pipeline.Pipeline([
+        ("imputer", str_imputer),
+        ("encoder", encoder),
+    ])
 
-    pipeline = sklearn.pipeline.Pipeline(
-        [
-            (
-                "transformer",
-                sklearn.compose.make_column_transformer(
-                    (preproc_pipeline, ["f1", "f2"]),
-                    (num_imputer, ["f3", "f4"]),
-                ),
+    pipeline = sklearn.pipeline.Pipeline([
+        (
+            "transformer",
+            sklearn.compose.make_column_transformer(
+                (preproc_pipeline, ["f1", "f2"]),
+                (num_imputer, ["f3", "f4"]),
             ),
-            ("clf", sklearn.linear_model.LogisticRegression()),
-        ]
-    )
+        ),
+        ("clf", sklearn.linear_model.LogisticRegression()),
+    ])
     pipeline.fit(X, y)
 
     with mlflow.start_run():
-        model_info = mlflow.sklearn.log_model(pipeline, name="pipeline_model")
+        model_info = mlflow.sklearn.log_model(
+            pipeline, name="pipeline_model", serialization_format="cloudpickle"
+        )
         return model_info.model_uri
 
 
@@ -307,16 +310,15 @@ def get_svm_model_url():
 @pytest.fixture
 def iris_pandas_df_dataset():
     X, y = get_iris()
-    eval_X, eval_y = X[0::3], y[0::3]
-    data = pd.DataFrame(
-        {
-            "f1": eval_X[:, 0],
-            "f2": eval_X[:, 1],
-            "f3": eval_X[:, 2],
-            "f4": eval_X[:, 3],
-            "y": eval_y,
-        }
-    )
+    eval_X = X[0::3]
+    eval_y = y[0::3]
+    data = pd.DataFrame({
+        "f1": eval_X[:, 0],
+        "f2": eval_X[:, 1],
+        "f3": eval_X[:, 2],
+        "f4": eval_X[:, 3],
+        "y": eval_y,
+    })
     constructor_args = {"data": data, "targets": "y"}
     ds = EvaluationDataset(**constructor_args)
     ds._constructor_args = constructor_args
@@ -326,7 +328,8 @@ def iris_pandas_df_dataset():
 @pytest.fixture
 def iris_pandas_df_num_cols_dataset():
     X, y = get_iris()
-    eval_X, eval_y = X[0::3], y[0::3]
+    eval_X = X[0::3]
+    eval_y = y[0::3]
     data = pd.DataFrame(eval_X)
     data["y"] = eval_y
     constructor_args = {"data": data, "targets": "y"}
@@ -336,15 +339,13 @@ def iris_pandas_df_num_cols_dataset():
 
 
 def test_mlflow_evaluate_logs_traces():
-    eval_data = pd.DataFrame(
-        {
-            "inputs": [
-                "What is MLflow?",
-                "What is Spark?",
-            ],
-            "ground_truth": ["What is MLflow?", "Not what is Spark?"],
-        }
-    )
+    eval_data = pd.DataFrame({
+        "inputs": [
+            "What is MLflow?",
+            "What is Spark?",
+        ],
+        "ground_truth": ["What is MLflow?", "Not what is Spark?"],
+    })
 
     @mlflow.trace
     def model(inputs):
@@ -368,12 +369,10 @@ def test_pyfunc_evaluate_logs_traces():
         def add(self, x, y):
             return x + y
 
-    eval_data = pd.DataFrame(
-        {
-            "inputs": [1, 2, 4],
-            "ground_truth": [2, 4, 8],
-        }
-    )
+    eval_data = pd.DataFrame({
+        "inputs": [1, 2, 4],
+        "ground_truth": [2, 4, 8],
+    })
 
     with mlflow.start_run() as run:
         model_info = mlflow.pyfunc.log_model(name="model", python_model=Model())
@@ -716,21 +715,17 @@ def test_dataset_hash(
 
 def test_trace_dataset_hash():
     # Validates that a dataset containing Traces can be hashed.
-    df = pd.DataFrame(
-        {
-            "request": ["Hello"],
-            "trace": [Trace(info=create_test_trace_info("tr"), data=TraceData([]))],
-        }
-    )
+    df = pd.DataFrame({
+        "request": ["Hello"],
+        "trace": [Trace(info=create_test_trace_info("tr"), data=TraceData([]))],
+    })
     dataset = EvaluationDataset(data=df)
     assert dataset.hash == "757c14bf38aa42d36b93ccd70b1ea719"
     # Hash of a dataset with a different column should be different
-    df2 = pd.DataFrame(
-        {
-            "request": ["Hi"],
-            "trace": [Trace(info=create_test_trace_info("tr"), data=TraceData([]))],
-        }
-    )
+    df2 = pd.DataFrame({
+        "request": ["Hi"],
+        "trace": [Trace(info=create_test_trace_info("tr"), data=TraceData([]))],
+    })
     dataset2 = EvaluationDataset(data=df2)
     assert dataset2.hash != dataset.hash
 
@@ -879,7 +874,7 @@ def test_evaluator_evaluation_interface(multiclass_logistic_regressor_model_uri,
     with mock.patch.object(
         _model_evaluation_registry, "_registry", {"test_evaluator1": FakeEvaluator1}
     ):
-        evaluator1_config = {"eval1_confg_a": 3, "eval1_confg_b": 4}
+        evaluator1_config = {"eval1_config_a": 3, "eval1_config_b": 4}
         evaluator1_return_value = EvaluationResult(
             metrics={"m1": 5, "m2": 6},
             artifacts={"a1": FakeArtifact1(uri="uri1"), "a2": FakeArtifact2(uri="uri2")},
@@ -955,8 +950,8 @@ def test_evaluate_with_multi_evaluators(
         "_registry",
         {"test_evaluator1": FakeEvaluator1, "test_evaluator2": FakeEvaluator2},
     ):
-        evaluator1_config = {"eval1_confg": 3}
-        evaluator2_config = {"eval2_confg": 4}
+        evaluator1_config = {"eval1_config": 3}
+        evaluator2_config = {"eval2_config": 4}
         evaluator1_return_value = EvaluationResult(
             metrics={"m1": 5}, artifacts={"a1": FakeArtifact1(uri="uri1")}
         )
@@ -1022,73 +1017,69 @@ def test_evaluate_with_multi_evaluators(
                             evaluator1_config,
                         )
                     )
-                    mock_can_evaluate1.assert_has_calls(
-                        [mock.call(model_type="classifier", evaluator_config=evaluator1_config)]
-                    )
+                    mock_can_evaluate1.assert_has_calls([
+                        mock.call(model_type="classifier", evaluator_config=evaluator1_config)
+                    ])
                     mock_evaluate2.assert_called_once_with(
                         **get_evaluate_call_arg(
                             mlflow.pyfunc.load_model(multiclass_logistic_regressor_model_uri),
                             evaluator2_config,
                         )
                     )
-                    mock_can_evaluate2.assert_has_calls(
-                        [mock.call(model_type="classifier", evaluator_config=evaluator2_config)]
-                    )
+                    mock_can_evaluate2.assert_has_calls([
+                        mock.call(model_type="classifier", evaluator_config=evaluator2_config)
+                    ])
 
 
 def test_custom_evaluators_no_model_or_preds(multiclass_logistic_regressor_model_uri, iris_dataset):
     """
     Tests that custom evaluators are called correctly when no model or predictions are provided
     """
-    with mock.patch.object(
-        _model_evaluation_registry, "_registry", {"test_evaluator1": FakeEvaluator1}
+    with (
+        mock.patch.object(
+            _model_evaluation_registry, "_registry", {"test_evaluator1": FakeEvaluator1}
+        ),
+        mock.patch.object(FakeEvaluator1, "can_evaluate", return_value=True) as mock_can_evaluate,
+        mock.patch.object(FakeEvaluator1, "evaluate") as mock_evaluate,
     ):
-        with (
-            mock.patch.object(
-                FakeEvaluator1, "can_evaluate", return_value=True
-            ) as mock_can_evaluate,
-            mock.patch.object(FakeEvaluator1, "evaluate") as mock_evaluate,
-        ):
-            with mlflow.start_run() as run:
-                evaluate(
-                    model=None,
-                    data=iris_dataset._constructor_args["data"],
-                    predictions=None,
-                    model_type="classifier",
-                    targets=iris_dataset._constructor_args["targets"],
-                    evaluators="test_evaluator1",
-                    evaluator_config=None,
-                    extra_metrics=None,
-                )
+        with mlflow.start_run() as run:
+            evaluate(
+                model=None,
+                data=iris_dataset._constructor_args["data"],
+                predictions=None,
+                model_type="classifier",
+                targets=iris_dataset._constructor_args["targets"],
+                evaluators="test_evaluator1",
+                evaluator_config=None,
+                extra_metrics=None,
+            )
 
-                mock_can_evaluate.assert_called_once_with(
-                    model_type="classifier", evaluator_config={}
-                )
-                mock_evaluate.assert_called_once_with(
-                    model=None,
-                    dataset=iris_dataset,
-                    predictions=None,
-                    model_type="classifier",
-                    model_id=None,
-                    run_id=run.info.run_id,
-                    evaluator_config={},
-                    extra_metrics=None,
-                    custom_artifacts=None,
-                )
+            mock_can_evaluate.assert_called_once_with(model_type="classifier", evaluator_config={})
+            mock_evaluate.assert_called_once_with(
+                model=None,
+                dataset=iris_dataset,
+                predictions=None,
+                model_type="classifier",
+                model_id=None,
+                run_id=run.info.run_id,
+                evaluator_config={},
+                extra_metrics=None,
+                custom_artifacts=None,
+            )
 
 
 def test_start_run_or_reuse_active_run():
-    with _start_run_or_reuse_active_run() as run_id:
-        assert mlflow.active_run().info.run_id == run_id
+    with _start_run_or_reuse_active_run() as run:
+        assert mlflow.active_run().info.run_id == run.info.run_id
 
     with mlflow.start_run() as run:
         active_run_id = run.info.run_id
 
-        with _start_run_or_reuse_active_run() as run_id:
-            assert run_id == active_run_id
+        with _start_run_or_reuse_active_run() as run:
+            assert run.info.run_id == active_run_id
 
-        with _start_run_or_reuse_active_run() as run_id:
-            assert run_id == active_run_id
+        with _start_run_or_reuse_active_run() as run:
+            assert run.info.run_id == active_run_id
 
 
 def test_resolve_evaluators_and_configs():
@@ -1665,7 +1656,7 @@ def test_evaluate_with_static_dataset_error_handling_pandas_dataset():
 def test_binary_classification_missing_minority_class_exception_override(
     binary_logistic_regressor_model_uri, breast_cancer_dataset, monkeypatch
 ):
-    monkeypatch.setenv("_MLFLOW_EVALUATE_SUPPRESS_CLASSIFICATION_ERRORS", True)
+    monkeypatch.setenv("_MLFLOW_EVALUATE_SUPPRESS_CLASSIFICATION_ERRORS", "True")
 
     ds_targets = breast_cancer_dataset._constructor_args["targets"]
     # Simulate a missing target label
@@ -1695,7 +1686,7 @@ def test_binary_classification_missing_minority_class_exception_override(
 def test_multiclass_classification_missing_minority_class_exception_override(
     multiclass_logistic_regressor_model_uri, iris_dataset, monkeypatch
 ):
-    monkeypatch.setenv("_MLFLOW_EVALUATE_SUPPRESS_CLASSIFICATION_ERRORS", True)
+    monkeypatch.setenv("_MLFLOW_EVALUATE_SUPPRESS_CLASSIFICATION_ERRORS", "True")
 
     ds_targets = iris_dataset._constructor_args["targets"]
     # Simulate a missing target label
@@ -1774,18 +1765,16 @@ _TEST_GT_LIST = [
         ),
         # Dictionary input column that contains message history
         (
-            pd.DataFrame(
-                {
-                    "inputs": [
-                        {
-                            "messages": [{"content": q, "role": "user"}],
-                            "max_tokens": 10,
-                        }
-                        for q in _TEST_QUERY_LIST
-                    ],
-                    "ground_truth": _TEST_GT_LIST,
-                }
-            ),
+            pd.DataFrame({
+                "inputs": [
+                    {
+                        "messages": [{"content": q, "role": "user"}],
+                        "max_tokens": 10,
+                    }
+                    for q in _TEST_QUERY_LIST
+                ],
+                "ground_truth": _TEST_GT_LIST,
+            }),
             None,
             "ground_truth",
         ),
@@ -1821,20 +1810,20 @@ _TEST_GT_LIST = [
         ),
     ],
 )
-@mock.patch("mlflow.deployments.get_deploy_client")
-def test_evaluate_on_chat_model_endpoint(mock_deploy_client, input_data, feature_names, targets):
-    mock_deploy_client.return_value.predict.return_value = _DUMMY_CHAT_RESPONSE
-    mock_deploy_client.return_value.get_endpoint.return_value = {"task": "llm/v1/chat"}
+def test_evaluate_on_chat_model_endpoint(input_data, feature_names, targets):
+    with mock.patch("mlflow.deployments.get_deploy_client") as mock_deploy_client:
+        mock_deploy_client.return_value.predict.return_value = _DUMMY_CHAT_RESPONSE
+        mock_deploy_client.return_value.get_endpoint.return_value = {"task": "llm/v1/chat"}
 
-    with mlflow.start_run():
-        eval_result = mlflow.evaluate(
-            model="endpoints:/chat",
-            data=input_data,
-            model_type="question-answering",
-            feature_names=feature_names,
-            targets=targets,
-            inference_params={"max_tokens": 10, "temperature": 0.5},
-        )
+        with mlflow.start_run():
+            eval_result = mlflow.evaluate(
+                model="endpoints:/chat",
+                data=input_data,
+                model_type="question-answering",
+                feature_names=feature_names,
+                targets=targets,
+                inference_params={"max_tokens": 10, "temperature": 0.5},
+            )
 
     # Validate the endpoint is called with correct payloads
     call_args_list = mock_deploy_client.return_value.predict.call_args_list
@@ -1893,19 +1882,19 @@ _DUMMY_COMPLETION_RESPONSE = {
         ([{"prompt": q} for q in _TEST_QUERY_LIST], None),
     ],
 )
-@mock.patch("mlflow.deployments.get_deploy_client")
-def test_evaluate_on_completion_model_endpoint(mock_deploy_client, input_data, feature_names):
-    mock_deploy_client.return_value.predict.return_value = _DUMMY_COMPLETION_RESPONSE
-    mock_deploy_client.return_value.get_endpoint.return_value = {"task": "llm/v1/completions"}
+def test_evaluate_on_completion_model_endpoint(input_data, feature_names):
+    with mock.patch("mlflow.deployments.get_deploy_client") as mock_deploy_client:
+        mock_deploy_client.return_value.predict.return_value = _DUMMY_COMPLETION_RESPONSE
+        mock_deploy_client.return_value.get_endpoint.return_value = {"task": "llm/v1/completions"}
 
-    with mlflow.start_run():
-        eval_result = mlflow.evaluate(
-            model="endpoints:/completions",
-            data=input_data,
-            inference_params={"max_tokens": 10},
-            model_type="text",
-            feature_names=feature_names,
-        )
+        with mlflow.start_run():
+            eval_result = mlflow.evaluate(
+                model="endpoints:/completions",
+                data=input_data,
+                inference_params={"max_tokens": 10},
+                model_type="text",
+                feature_names=feature_names,
+            )
 
     # Validate the endpoint is called with correct payloads
     call_args_list = mock_deploy_client.return_value.predict.call_args_list
@@ -1928,16 +1917,15 @@ def test_evaluate_on_completion_model_endpoint(mock_deploy_client, input_data, f
     assert eval_results_table["outputs"].equals(pd.Series(["This is a response"] * 2))
 
 
-@mock.patch("mlflow.deployments.get_deploy_client")
-def test_evaluate_on_model_endpoint_without_type(mock_deploy_client):
-    # An endpoint that does not have endpoint type. For such endpoint, we simply
-    # pass the input data to the endpoint without any modification and return
-    # the response as is.
-    mock_deploy_client.return_value.get_endpoint.return_value = {}
-    mock_deploy_client.return_value.predict.return_value = "This is a response"
+def test_evaluate_on_model_endpoint_without_type():
+    with mock.patch("mlflow.deployments.get_deploy_client") as mock_deploy_client:
+        # An endpoint that does not have endpoint type. For such endpoint, we simply
+        # pass the input data to the endpoint without any modification and return
+        # the response as is.
+        mock_deploy_client.return_value.get_endpoint.return_value = {}
+        mock_deploy_client.return_value.predict.return_value = "This is a response"
 
-    input_data = pd.DataFrame(
-        {
+        input_data = pd.DataFrame({
             "inputs": [
                 {
                     "messages": [{"content": q, "role": "user"}],
@@ -1946,17 +1934,16 @@ def test_evaluate_on_model_endpoint_without_type(mock_deploy_client):
                 for q in _TEST_QUERY_LIST
             ],
             "ground_truth": _TEST_GT_LIST,
-        }
-    )
+        })
 
-    with mlflow.start_run():
-        eval_result = mlflow.evaluate(
-            model="endpoints:/random",
-            data=input_data,
-            model_type="question-answering",
-            targets="ground_truth",
-            inference_params={"max_tokens": 10, "temperature": 0.5},
-        )
+        with mlflow.start_run():
+            eval_result = mlflow.evaluate(
+                model="endpoints:/random",
+                data=input_data,
+                model_type="question-answering",
+                targets="ground_truth",
+                inference_params={"max_tokens": 10, "temperature": 0.5},
+            )
 
     # Validate the endpoint is called with correct payloads
     call_args_list = mock_deploy_client.return_value.predict.call_args_list
@@ -1989,27 +1976,25 @@ def test_evaluate_on_model_endpoint_without_type(mock_deploy_client):
     assert eval_results_table["outputs"].equals(pd.Series(["This is a response"] * 2))
 
 
-@mock.patch("mlflow.deployments.get_deploy_client")
-def test_evaluate_on_model_endpoint_invalid_payload(mock_deploy_client):
-    # An endpoint that does not have endpoint type. For such endpoint, we simply
-    # pass the input data to the endpoint without any modification and return
-    # the response as is.
-    mock_deploy_client.return_value.get_endpoint.return_value = {}
-    mock_deploy_client.return_value.predict.side_effect = ValueError("Invalid payload")
+def test_evaluate_on_model_endpoint_invalid_payload():
+    with mock.patch("mlflow.deployments.get_deploy_client") as mock_deploy_client:
+        # An endpoint that does not have endpoint type. For such endpoint, we simply
+        # pass the input data to the endpoint without any modification and return
+        # the response as is.
+        mock_deploy_client.return_value.get_endpoint.return_value = {}
+        mock_deploy_client.return_value.predict.side_effect = ValueError("Invalid payload")
 
-    input_data = pd.DataFrame(
-        {
+        input_data = pd.DataFrame({
             "inputs": [{"invalid": "payload"}],
-        }
-    )
+        })
 
-    with pytest.raises(MlflowException, match="Failed to call the deployment endpoint"):
-        mlflow.evaluate(
-            model="endpoints:/random",
-            data=input_data,
-            model_type="question-answering",
-            inference_params={"max_tokens": 10, "temperature": 0.5},
-        )
+        with pytest.raises(MlflowException, match="Failed to call the deployment endpoint"):
+            mlflow.evaluate(
+                model="endpoints:/random",
+                data=input_data,
+                model_type="question-answering",
+                inference_params={"max_tokens": 10, "temperature": 0.5},
+            )
 
 
 @pytest.mark.parametrize(
@@ -2017,13 +2002,11 @@ def test_evaluate_on_model_endpoint_invalid_payload(mock_deploy_client):
     [
         # Extra input columns
         (
-            pd.DataFrame(
-                {
-                    "inputs": _TEST_QUERY_LIST,
-                    "extra_input": ["a", "b"],
-                    "ground_truth": _TEST_GT_LIST,
-                }
-            ),
+            pd.DataFrame({
+                "inputs": _TEST_QUERY_LIST,
+                "extra_input": ["a", "b"],
+                "ground_truth": _TEST_GT_LIST,
+            }),
             "The number of input columns must be 1",
         ),
         # Missing input columns
@@ -2070,35 +2053,31 @@ def test_evaluate_on_model_endpoint_invalid_input_data(input_data, error_message
             {"messages": [{"content": "What is Spark?", "role": "user"}]},
         ],
         # Case 3: DataFrame with a column of dictionaries
-        pd.DataFrame(
-            {
-                "inputs": [
-                    {
-                        "messages": [{"content": "What is MLflow?", "role": "user"}],
-                        "max_tokens": 10,
-                    },
-                    {
-                        "messages": [{"content": "What is Spark?", "role": "user"}],
-                    },
-                ]
-            }
-        ),
+        pd.DataFrame({
+            "inputs": [
+                {
+                    "messages": [{"content": "What is MLflow?", "role": "user"}],
+                    "max_tokens": 10,
+                },
+                {
+                    "messages": [{"content": "What is Spark?", "role": "user"}],
+                },
+            ]
+        }),
         # Case 4: DataFrame with a column of strings
-        pd.DataFrame(
-            {
-                "inputs": ["What is MLflow?", "What is Spark?"],
-            }
-        ),
+        pd.DataFrame({
+            "inputs": ["What is MLflow?", "What is Spark?"],
+        }),
     ],
 )
-@mock.patch("mlflow.deployments.get_deploy_client")
-def test_model_from_deployment_endpoint(mock_deploy_client, model_input):
-    mock_deploy_client.return_value.predict.return_value = _DUMMY_CHAT_RESPONSE
-    mock_deploy_client.return_value.get_endpoint.return_value = {"task": "llm/v1/chat"}
+def test_model_from_deployment_endpoint(model_input):
+    with mock.patch("mlflow.deployments.get_deploy_client") as mock_deploy_client:
+        mock_deploy_client.return_value.predict.return_value = _DUMMY_CHAT_RESPONSE
+        mock_deploy_client.return_value.get_endpoint.return_value = {"task": "llm/v1/chat"}
 
-    model = _get_model_from_deployment_endpoint_uri("endpoints:/chat")
+        model = _get_model_from_deployment_endpoint_uri("endpoints:/chat")
 
-    response = model.predict(model_input)
+        response = model.predict(model_input)
 
     if isinstance(model_input, dict):
         assert mock_deploy_client.return_value.predict.call_count == 1
@@ -2152,7 +2131,7 @@ def test_metrics_logged_to_model_on_evaluation(
     with mlflow.start_run():
         # Log the model and retrieve its model_id
         model_info = mlflow.sklearn.log_model(
-            mlflow.pyfunc.load_model(multiclass_logistic_regressor_model_uri), name="model"
+            mlflow.sklearn.load_model(multiclass_logistic_regressor_model_uri), name="model"
         )
         model_id = model_info.model_id
 
@@ -2173,6 +2152,73 @@ def test_metrics_logged_to_model_on_evaluation(
 
         # Validate that all metrics have the correct model_id in their metadata
         assert all(metric.model_id == model_id for metric in logged_model_metrics)
+
+
+def test_builtin_evaluator_metrics_logged_once_to_model(
+    multiclass_logistic_regressor_model_uri, iris_dataset
+):
+    with mlflow.start_run() as run:
+        model_info = mlflow.sklearn.log_model(
+            mlflow.sklearn.load_model(multiclass_logistic_regressor_model_uri), name="model"
+        )
+        eval_result = mlflow.evaluate(
+            model=model_info.model_uri,
+            data=iris_dataset._constructor_args["data"],
+            model_type="classifier",
+            targets=iris_dataset._constructor_args["targets"],
+            evaluators=["default"],
+        )
+
+    logged_model_metrics = mlflow.get_logged_model(model_info.model_id).metrics
+    assert sorted(m.key for m in logged_model_metrics) == sorted(eval_result.metrics)
+    client = MlflowClient()
+    for key in eval_result.metrics:
+        assert len(client.get_metric_history(run.info.run_id, key)) == 1
+
+
+def test_non_builtin_evaluator_metrics_logged_to_model(
+    multiclass_logistic_regressor_model_uri, iris_dataset
+):
+    with mlflow.start_run():
+        model_info = mlflow.sklearn.log_model(
+            mlflow.sklearn.load_model(multiclass_logistic_regressor_model_uri), name="model"
+        )
+        eval_result = mlflow.evaluate(
+            model=model_info.model_uri,
+            data=iris_dataset._constructor_args["data"],
+            model_type="classifier",
+            targets=iris_dataset._constructor_args["targets"],
+            evaluators=["dummy_evaluator"],
+        )
+
+    logged_model_metrics = mlflow.get_logged_model(model_info.model_id).metrics
+    linked = {m.key: m.value for m in logged_model_metrics if m.dataset_digest is not None}
+    assert linked == eval_result.metrics
+
+
+def test_builtin_and_non_builtin_evaluator_metrics_logged_to_model(
+    multiclass_logistic_regressor_model_uri, iris_dataset
+):
+    with mlflow.start_run() as run:
+        model_info = mlflow.sklearn.log_model(
+            mlflow.sklearn.load_model(multiclass_logistic_regressor_model_uri), name="model"
+        )
+        eval_result = mlflow.evaluate(
+            model=model_info.model_uri,
+            data=iris_dataset._constructor_args["data"],
+            model_type="classifier",
+            targets=iris_dataset._constructor_args["targets"],
+            evaluators=["default", "dummy_evaluator"],
+        )
+
+    logged_model_metrics = mlflow.get_logged_model(model_info.model_id).metrics
+    assert {m.key for m in logged_model_metrics} == set(eval_result.metrics)
+    # Both evaluators produce `accuracy_score`, so only the other keys come from a single write
+    client = MlflowClient()
+    builtin_only_keys = set(eval_result.metrics) - {"accuracy_score"}
+    assert builtin_only_keys
+    for key in builtin_only_keys:
+        assert len(client.get_metric_history(run.info.run_id, key)) == 1
 
 
 def test_evaluate_with_model_id(iris_dataset):
@@ -2273,13 +2319,11 @@ def test_evaluate_log_metrics_to_active_model(iris_dataset):
 
     model = sklearn.linear_model.LogisticRegression()
     model.fit(iris_dataset._constructor_args["data"], iris_dataset._constructor_args["targets"])
-    eval_df = pd.DataFrame(
-        {
-            "inputs": iris_dataset._constructor_args["data"].tolist(),
-            "targets": iris_dataset._constructor_args["targets"],
-            "predictions": model.predict(iris_dataset._constructor_args["data"]),
-        }
-    )
+    eval_df = pd.DataFrame({
+        "inputs": iris_dataset._constructor_args["data"].tolist(),
+        "targets": iris_dataset._constructor_args["targets"],
+        "predictions": model.predict(iris_dataset._constructor_args["data"]),
+    })
 
     eval_dataset = mlflow.data.from_pandas(
         df=eval_df,
@@ -2312,15 +2356,13 @@ def test_evaluate_log_metrics_to_active_model(iris_dataset):
 
 
 def test_mlflow_evaluate_logs_traces_to_active_model():
-    eval_data = pd.DataFrame(
-        {
-            "inputs": [
-                "What is MLflow?",
-                "What is Spark?",
-            ],
-            "ground_truth": ["What is MLflow?", "Not what is Spark?"],
-        }
-    )
+    eval_data = pd.DataFrame({
+        "inputs": [
+            "What is MLflow?",
+            "What is Spark?",
+        ],
+        "ground_truth": ["What is MLflow?", "Not what is Spark?"],
+    })
 
     @mlflow.trace
     def model(inputs):
@@ -2387,3 +2429,54 @@ def test_mlflow_evaluate_logs_traces_to_active_model():
         assert len(traces) == 5
         assert traces[0].info.request_metadata[TraceMetadataKey.MODEL_ID] == model_info.model_id
     # TODO: test registered ModelVersion's model_id works after it's supported
+
+
+def test_delete_run_deletes_assessments_with_source_run_id():
+    @mlflow.trace
+    def model(inputs):
+        return inputs
+
+    eval_data = pd.DataFrame({
+        "inputs": ["What is MLflow?"],
+        "ground_truth": ["MLflow is an ML platform."],
+    })
+
+    with mlflow.start_run() as run:
+        evaluate(
+            model, eval_data, targets="ground_truth", extra_metrics=[mlflow.metrics.exact_match()]
+        )
+
+    traces = get_traces()
+    assert len(traces) == 1
+    trace_id = traces[0].info.trace_id
+
+    # Log a feedback assessment linked to the run via sourceRunId metadata
+    linked_feedback = mlflow.log_feedback(
+        trace_id=trace_id,
+        name="eval_feedback",
+        value="good",
+        metadata={AssessmentMetadataKey.SOURCE_RUN_ID: run.info.run_id},
+    )
+
+    # Log another feedback assessment NOT linked to any run
+    unlinked_feedback = mlflow.log_feedback(
+        trace_id=trace_id,
+        name="unlinked_feedback",
+        value="also good",
+    )
+
+    # Verify both assessments exist
+    trace = mlflow.get_trace(trace_id)
+    assert len(trace.info.assessments) >= 2
+    assessment_ids = {a.assessment_id for a in trace.info.assessments}
+    assert linked_feedback.assessment_id in assessment_ids
+    assert unlinked_feedback.assessment_id in assessment_ids
+
+    # Delete the run
+    MlflowClient().delete_run(run.info.run_id)
+
+    # Verify the linked assessment was deleted but the unlinked one survives
+    trace = mlflow.get_trace(trace_id)
+    remaining_ids = {a.assessment_id for a in trace.info.assessments}
+    assert linked_feedback.assessment_id not in remaining_ids
+    assert unlinked_feedback.assessment_id in remaining_ids

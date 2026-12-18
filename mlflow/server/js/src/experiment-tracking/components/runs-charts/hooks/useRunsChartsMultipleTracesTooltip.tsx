@@ -1,3 +1,4 @@
+import { useDesignSystemTheme } from '@databricks/design-system';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Figure } from 'react-plotly.js';
 import type {
@@ -8,7 +9,7 @@ import type {
 } from '../components/RunsMetricsLinePlot';
 import { compact, isNumber, isString, isUndefined, orderBy, throttle, uniq } from 'lodash';
 import type { LegendLabelData } from '../components/RunsMetricsLegend';
-import { RunsChartsLineChartXAxisType } from '../components/RunsCharts.common';
+import type { RunsChartsLineChartXAxisType } from '../components/RunsCharts.common';
 
 // Plotly-specific selectors for finding particular elements of interest in the plot DOM structure
 const PLOTLY_SVG_SELECTOR = '.main-svg';
@@ -58,6 +59,8 @@ export const useRunsMultipleTracesTooltipData = ({
   xAxisScaleType?: 'linear' | 'log';
   positionInSection?: number;
 }) => {
+  const { theme } = useDesignSystemTheme();
+
   // Save current boundaries/dimensions of the plot in the mutable ref object
   const chartBoundaries = useRef<{
     containerLeftPixels: number;
@@ -288,7 +291,8 @@ export const useRunsMultipleTracesTooltipData = ({
           // First, find the corresponding data entry (from chart components's input data) and trace (from data prepared for plotly)
           const correspondingDataEntry = immediateRunsData.current.find(({ uuid }) => uuid === legendEntry.uuid);
           const correspondingDataTrace = immediatePlotData.current.find(
-            ({ uuid, metricKey }) => uuid === legendEntry.uuid && legendEntry.metricKey === metricKey,
+            ({ uuid, metricKey }) =>
+              uuid === legendEntry.uuid && (!legendEntry.metricKey || legendEntry.metricKey === metricKey),
           );
 
           if (!correspondingDataTrace) {
@@ -312,7 +316,7 @@ export const useRunsMultipleTracesTooltipData = ({
             value: isNumber(value) ? value : undefined,
             color: legendEntry?.color,
             dashStyle: legendEntry?.dashStyle,
-            uuid: `${legendEntry.uuid}.${legendEntry.metricKey}`,
+            uuid: legendEntry.metricKey ? `${legendEntry.uuid}.${legendEntry.metricKey}` : `${legendEntry.uuid}`,
           };
         });
 
@@ -399,7 +403,7 @@ export const useRunsMultipleTracesTooltipData = ({
       css={{
         top: 0,
         width: 0,
-        borderLeft: `1px dashed rgba(0,0,0,0.5)`,
+        borderLeft: `1px dashed ${theme.isDarkMode ? theme.colors.grey300 : theme.colors.textSecondary}`,
         height: '100%',
         position: 'absolute',
         pointerEvents: 'none',

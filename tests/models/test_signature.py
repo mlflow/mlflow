@@ -1,6 +1,5 @@
 import json
 from dataclasses import asdict, dataclass
-from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -29,22 +28,25 @@ from mlflow.types.utils import InvalidDataForSignatureInferenceError
 def test_model_signature_with_colspec():
     signature1 = ModelSignature(
         inputs=Schema([ColSpec(DataType.boolean), ColSpec(DataType.binary)]),
-        outputs=Schema(
-            [ColSpec(name=None, type=DataType.double), ColSpec(name=None, type=DataType.double)]
-        ),
+        outputs=Schema([
+            ColSpec(name=None, type=DataType.double),
+            ColSpec(name=None, type=DataType.double),
+        ]),
     )
     signature2 = ModelSignature(
         inputs=Schema([ColSpec(DataType.boolean), ColSpec(DataType.binary)]),
-        outputs=Schema(
-            [ColSpec(name=None, type=DataType.double), ColSpec(name=None, type=DataType.double)]
-        ),
+        outputs=Schema([
+            ColSpec(name=None, type=DataType.double),
+            ColSpec(name=None, type=DataType.double),
+        ]),
     )
     assert signature1 == signature2
     signature3 = ModelSignature(
         inputs=Schema([ColSpec(DataType.boolean), ColSpec(DataType.binary)]),
-        outputs=Schema(
-            [ColSpec(name=None, type=DataType.float), ColSpec(name=None, type=DataType.double)]
-        ),
+        outputs=Schema([
+            ColSpec(name=None, type=DataType.float),
+            ColSpec(name=None, type=DataType.double),
+        ]),
     )
     assert signature3 != signature1
     as_json = json.dumps(signature1.to_dict())
@@ -86,21 +88,17 @@ def test_model_signature_with_tensorspec():
 
     # Test with name
     signature6 = ModelSignature(
-        inputs=Schema(
-            [
-                TensorSpec(np.dtype("float"), (-1, 28, 28), name="image"),
-                TensorSpec(np.dtype("int"), (-1, 10), name="metadata"),
-            ]
-        ),
+        inputs=Schema([
+            TensorSpec(np.dtype("float"), (-1, 28, 28), name="image"),
+            TensorSpec(np.dtype("int"), (-1, 10), name="metadata"),
+        ]),
         outputs=Schema([TensorSpec(np.dtype("float"), (-1, 10), name="outputs")]),
     )
     signature7 = ModelSignature(
-        inputs=Schema(
-            [
-                TensorSpec(np.dtype("float"), (-1, 28, 28), name="image"),
-                TensorSpec(np.dtype("int"), (-1, 10), name="metadata"),
-            ]
-        ),
+        inputs=Schema([
+            TensorSpec(np.dtype("float"), (-1, 28, 28), name="image"),
+            TensorSpec(np.dtype("int"), (-1, 10), name="metadata"),
+        ]),
         outputs=Schema([TensorSpec(np.dtype("float"), (-1, 10), name="outputs")]),
     )
     assert signature6 == signature7
@@ -161,9 +159,9 @@ def test_infer_signature_on_nested_array():
         ],
         model_output=[{"outputs": [np.int32(5), np.int32(6)]}],
     )
-    assert signature.inputs == Schema(
-        [ColSpec(Array(Array(Array(DataType.string))), name="inputs")]
-    )
+    assert signature.inputs == Schema([
+        ColSpec(Array(Array(Array(DataType.string))), name="inputs")
+    ])
     assert signature.outputs == Schema([ColSpec(Array(DataType.integer), name="outputs")])
 
 
@@ -179,13 +177,11 @@ def test_infer_signature_on_list_of_dictionaries():
         ],
     )
     assert signature.inputs == Schema([ColSpec(DataType.string, name="query")])
-    assert signature.outputs == Schema(
-        [
-            ColSpec(DataType.string, name="output"),
-            ColSpec(Array(DataType.string), name="candidate_ids"),
-            ColSpec(Array(DataType.string), name="candidate_sources"),
-        ]
-    )
+    assert signature.outputs == Schema([
+        ColSpec(DataType.string, name="output"),
+        ColSpec(Array(DataType.string), name="candidate_ids"),
+        ColSpec(Array(DataType.string), name="candidate_sources"),
+    ])
 
 
 def test_signature_inference_infers_datime_types_as_expected():
@@ -205,9 +201,10 @@ def test_signature_inference_infers_datime_types_as_expected():
             "current_timestamp() as timestamp", "current_date() as date"
         )
         signature = infer_signature(spark_df)
-        assert signature.inputs == Schema(
-            [ColSpec(DataType.datetime, name="timestamp"), ColSpec(DataType.datetime, name="date")]
-        )
+        assert signature.inputs == Schema([
+            ColSpec(DataType.datetime, name="timestamp"),
+            ColSpec(DataType.datetime, name="date"),
+        ])
 
 
 def test_set_signature_to_logged_model():
@@ -352,12 +349,12 @@ class CustomOutput:
 
 @dataclass
 class FlexibleChatCompletionRequest(rag_signatures.ChatCompletionRequest):
-    custom_input: Optional[CustomInput] = None
+    custom_input: CustomInput | None = None
 
 
 @dataclass
 class FlexibleChatCompletionResponse(rag_signatures.ChatCompletionResponse):
-    custom_output: Optional[CustomOutput] = None
+    custom_output: CustomOutput | None = None
 
 
 def test_infer_signature_with_optional_and_child_dataclass():
@@ -387,3 +384,21 @@ def test_infer_signature_for_pydantic_objects_error():
         r"input example with Pydantic objects",
     ):
         infer_signature([m])
+
+
+def test_model_load_warns_on_duplicated_input_names(tmp_path):
+    inputs = [
+        {"type": "string", "name": "a", "required": True},
+        {"type": "double", "name": "a", "required": True},
+    ]
+    mlmodel = {"flavors": {}, "signature": {"inputs": json.dumps(inputs), "outputs": None}}
+    tmp_path.joinpath("MLmodel").write_text(json.dumps(mlmodel))
+    with pytest.warns(FutureWarning, match=r"Duplicated input names found in schema: \['a'\]"):
+        model = Model.load(tmp_path)
+    assert model.signature.inputs.to_dict() == inputs
+
+
+def test_infer_signature_warns_on_empty_input_names():
+    with pytest.warns(FutureWarning, match="Creating Schema with empty input names is deprecated"):
+        signature = infer_signature(pd.DataFrame({"": [1]}))
+    assert signature.inputs.to_dict() == [{"type": "long", "name": "", "required": True}]

@@ -25,6 +25,29 @@ _DATABRICKS_UNITY_CATALOG_SCHEME = "databricks-uc"
 _OSS_UNITY_CATALOG_SCHEME = "uc"
 
 
+def redact_uri_credentials(uri: str | None) -> str | None:
+    """Redact userinfo and URI options before including a configured URI in an error message."""
+    if not uri:
+        return uri
+    try:
+        parsed = urllib.parse.urlparse(uri)
+    except ValueError:
+        return "<redacted URI>"
+    if not parsed.netloc and not (
+        parsed.params or parsed.query or parsed.fragment or ";" in parsed.path
+    ):
+        return uri
+    # Unescaped delimiters in userinfo can make credentials look like a path or query.
+    if parsed.netloc and any("@" in part for part in parsed[2:]):
+        return "<redacted URI>"
+    netloc = parsed.netloc
+    if "@" in netloc:
+        netloc = f"***@{netloc.rsplit('@', 1)[1]}"
+    return parsed._replace(
+        netloc=netloc, path=parsed.path.split(";", 1)[0], params="", query="", fragment=""
+    ).geturl()
+
+
 def is_local_uri(uri, is_tracking_or_registry_uri=True):
     """Returns true if the specified URI is a local file path (/foo or file:/foo).
 
@@ -76,7 +99,7 @@ def is_file_uri(uri):
 
 def is_http_uri(uri):
     scheme = urllib.parse.urlparse(uri).scheme
-    return scheme == "http" or scheme == "https"
+    return scheme in {"http", "https"}
 
 
 def is_databricks_uri(uri):
@@ -84,8 +107,23 @@ def is_databricks_uri(uri):
     Databricks URIs look like 'databricks' (default profile) or 'databricks://profile'
     or 'databricks://secret_scope:secret_key_prefix'.
     """
-    scheme = urllib.parse.urlparse(uri).scheme
-    return scheme == "databricks" or uri == "databricks"
+    return uri == "databricks" or urllib.parse.urlparse(uri).scheme == "databricks"
+
+
+def is_sagemaker_mlflow_tracking_uri(uri: str) -> bool:
+    """Whether the URI has the shape of a SageMaker MLflow tracking-server ARN."""
+    parts = uri.split(":", 5)
+    if len(parts) != 6:
+        return False
+
+    resource_type, separator, resource_id = parts[5].partition("/")
+    return (
+        parts[0] == "arn"
+        and parts[2] == "sagemaker"
+        and resource_type == "mlflow-tracking-server"
+        and separator == "/"
+        and bool(resource_id)
+    )
 
 
 def is_fuse_or_uc_volumes_uri(uri):
@@ -94,7 +132,7 @@ def is_fuse_or_uc_volumes_uri(uri):
     Multiple directory paths are collapsed into a single designator for root path validation.
     For example, "////Volumes/" will resolve to "/Volumes/" for validation purposes.
     """
-    resolved_uri = re.sub("/+", "/", uri).lower()
+    resolved_uri = re.sub(r"/+", "/", uri).lower()
     return any(
         resolved_uri.startswith(x.lower())
         for x in [
@@ -125,7 +163,7 @@ def is_valid_uc_volumes_uri(uri: str) -> bool:
 
 def is_databricks_unity_catalog_uri(uri):
     scheme = urllib.parse.urlparse(uri).scheme
-    return scheme == _DATABRICKS_UNITY_CATALOG_SCHEME or uri == _DATABRICKS_UNITY_CATALOG_SCHEME
+    return _DATABRICKS_UNITY_CATALOG_SCHEME in (scheme, uri)
 
 
 def is_oss_unity_catalog_uri(uri):
@@ -179,7 +217,7 @@ def get_db_info_from_uri(uri):
     returns None.
     """
     parsed_uri = urllib.parse.urlparse(uri)
-    if parsed_uri.scheme == "databricks" or parsed_uri.scheme == _DATABRICKS_UNITY_CATALOG_SCHEME:
+    if parsed_uri.scheme in ("databricks", _DATABRICKS_UNITY_CATALOG_SCHEME):
         # netloc should not be an empty string unless URI is formatted incorrectly.
         if parsed_uri.netloc == "":
             raise MlflowException(
@@ -240,7 +278,7 @@ def add_databricks_profile_info_to_artifact_uri(artifact_uri, databricks_profile
         return artifact_uri
 
     scheme = artifact_uri_parsed.scheme
-    if scheme == "dbfs" or scheme == "runs" or scheme == "models":
+    if scheme in {"dbfs", "runs", "models"}:
         if databricks_profile_uri == "databricks":
             netloc = "databricks"
         else:
@@ -280,6 +318,10 @@ def get_uri_scheme(uri_or_path):
     scheme = urllib.parse.urlparse(uri_or_path).scheme
     if any(scheme.lower().startswith(db) for db in DATABASE_ENGINES):
         return extract_db_type_from_uri(uri_or_path)
+    # Windows absolute paths (e.g. C:\...) are parsed with a single-letter drive scheme.
+    # Treat them as local paths by returning an empty scheme.
+    if len(scheme) == 1 and scheme.isalpha():
+        return ""
     return scheme
 
 
@@ -346,7 +388,7 @@ def append_to_uri_query_params(uri, *query_params: tuple[str, Any]) -> str:
             be a 2-element tuple. For example, ``("key", "value")``.
     """
     parsed_uri = urllib.parse.urlparse(uri)
-    parsed_query = urllib.parse.parse_qsl(parsed_uri.query)
+    parsed_query = urllib.parse.parse_qsl(parsed_uri.query, keep_blank_values=True)
     new_parsed_query = parsed_query + list(query_params)
     new_query = urllib.parse.urlencode(new_parsed_query)
     new_parsed_uri = parsed_uri._replace(query=new_query)
@@ -364,9 +406,7 @@ def _join_posixpaths_and_append_absolute_suffixes(prefix_path, suffix_path):
     >>> assert result2 == "relpath/absolutepath"
     >>> result3 = _join_posixpaths_and_append_absolute_suffixes("/absolutepath", "relpath")
     >>> assert result3 == "/absolutepath/relpath"
-    >>> result4 = _join_posixpaths_and_append_absolute_suffixes(
-    ...     "/absolutepath1", "/absolutepath2"
-    ... )
+    >>> result4 = _join_posixpaths_and_append_absolute_suffixes("/absolutepath1", "/absolutepath2")
     >>> assert result4 == "/absolutepath1/absolutepath2"
     """
     if len(prefix_path) == 0:
@@ -402,7 +442,7 @@ def is_valid_dbfs_uri(uri):
     return not parsed.netloc or db_profile_uri is not None
 
 
-def dbfs_hdfs_uri_to_fuse_path(dbfs_uri):
+def dbfs_hdfs_uri_to_fuse_path(dbfs_uri: str) -> str:
     """Converts the provided DBFS URI into a DBFS FUSE path
 
     Args:
@@ -411,9 +451,12 @@ def dbfs_hdfs_uri_to_fuse_path(dbfs_uri):
             is "dbfs:/" (e.g. Databricks)
 
     Returns:
-        A DBFS FUSE-style path, e.g. "/dbfs/my-directory"
+        A DBFS FUSE-style path, e.g. "/dbfs/my-directory". For UC Volumes paths
+        (e.g., "/Volumes/..."), returns the path unchanged.
 
     """
+    if _is_uc_volumes_path(dbfs_uri):
+        return dbfs_uri  # UC Volumes paths do not need conversion
     if not is_valid_dbfs_uri(dbfs_uri) and dbfs_uri == posixpath.abspath(dbfs_uri):
         # Convert posixpaths (e.g. "/tmp/mlflow") to DBFS URIs by adding "dbfs:/" as a prefix
         dbfs_uri = "dbfs:" + dbfs_uri
@@ -446,26 +489,22 @@ def resolve_uri_if_local(local_uri):
         if not pathlib.Path(local_path).is_absolute():
             if scheme == "":
                 if is_windows():
-                    return urllib.parse.urlunsplit(
-                        (
-                            "file",
-                            None,
-                            cwd.joinpath(local_path).as_posix(),
-                            None,
-                            None,
-                        )
-                    )
+                    return urllib.parse.urlunsplit((
+                        "file",
+                        None,
+                        cwd.joinpath(local_path).as_posix(),
+                        None,
+                        None,
+                    ))
                 return cwd.joinpath(local_path).as_posix()
             local_uri_split = urllib.parse.urlsplit(local_uri)
-            return urllib.parse.urlunsplit(
-                (
-                    local_uri_split.scheme,
-                    None,
-                    cwd.joinpath(local_path).as_posix(),
-                    local_uri_split.query,
-                    local_uri_split.fragment,
-                )
-            )
+            return urllib.parse.urlunsplit((
+                local_uri_split.scheme,
+                None,
+                cwd.joinpath(local_path).as_posix(),
+                local_uri_split.query,
+                local_uri_split.fragment,
+            ))
     return local_uri
 
 
@@ -481,7 +520,7 @@ def join_paths(*paths: str) -> str:
 _OS_ALT_SEPS = [sep for sep in [os.sep, os.path.altsep] if sep is not None and sep != "/"]
 
 
-def validate_path_is_safe(path):
+def validate_path_is_safe(path, *, validate_windows_aliases: bool = False):
     """
     Validates that the specified path is safe to join with a trusted prefix. This is a security
     measure to prevent path traversal attacks.
@@ -489,6 +528,12 @@ def validate_path_is_safe(path):
         not contain separators other than '/'
         not contain .. to navigate to parent dir in path
         not be an absolute path
+
+    Set ``validate_windows_aliases`` for local filesystem access and its server authorization.
+    On Windows it also rejects components ending in dots or spaces, DOS short-name patterns with
+    ``~N`` at a component end or before a dot, and alternate data stream syntax containing ``:``.
+    Alias validation applies to raw artifact paths, including ``file:`` spellings.
+    Remote artifact names may be valid POSIX or object-store paths even on a Windows client.
     """
     from mlflow.utils.file_utils import local_file_uri_to_path
 
@@ -500,6 +545,9 @@ def validate_path_is_safe(path):
     exc = MlflowException("Invalid path", error_code=INVALID_PARAMETER_VALUE)
     if "#" in path:
         raise exc
+
+    if validate_windows_aliases:
+        _validate_windows_path_aliases(path)
 
     if is_file_uri(path):
         path = local_file_uri_to_path(path)
@@ -513,6 +561,90 @@ def validate_path_is_safe(path):
         raise exc
 
     return path
+
+
+def _windows_path_alias_rule(component: str) -> str | None:
+    # Win32 strips trailing dots/spaces and resolves DOS short names and stream syntax. Reject
+    # ambiguous spellings before authorization, which cannot distinguish short names from literal
+    # names without the repository's filesystem. Preserve POSIX and ordinary Windows tilde names.
+    if component in {".", ".."} or not is_windows():
+        return None
+    if component.endswith((" ", ".")):
+        return "ends with a dot or space"
+    if ":" in component:
+        return "contains ':' (alternate data stream syntax)"
+    if re.search(r"~[0-9]+(?:\.|$)", component):
+        return "uses a DOS short-name '~N' spelling"
+    return None
+
+
+def _validate_windows_path_aliases(path: str) -> None:
+    for component in path.replace("\\", "/").split("/"):
+        rule = _windows_path_alias_rule(component)
+        if rule is not None:
+            raise MlflowException(
+                f"Invalid path: component {component!r} {rule}, which Windows resolves "
+                "ambiguously. Rename the artifact.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+
+
+def _strip_extended_length_prefix(path: pathlib.PurePath) -> pathlib.PurePath:
+    # On Windows, non-strict ntpath.realpath (used by Path.resolve()) keeps the `\\?\`
+    # extended-length prefix when the path doesn't fully exist and a concurrent mkdir changes
+    # the error code of its re-check (see `realpath` in CPython's Lib/ntpath.py). The prefixed
+    # and plain forms name the same location, but `is_relative_to` compares them lexically.
+    s = str(path)
+    if s.startswith("\\\\?\\UNC\\"):
+        return type(path)("\\\\" + s[len("\\\\?\\UNC\\") :])
+    if s.startswith("\\\\?\\"):
+        return type(path)(s[len("\\\\?\\") :])
+    return path
+
+
+def validate_path_within_directory(base_dir: str, constructed_path: str) -> str:
+    """
+    Validates that the constructed path (after resolving symlinks) is within the base directory.
+    This is a security measure to prevent symlink-based path traversal attacks.
+
+    Args:
+        base_dir: The trusted base directory path.
+        constructed_path: The full path that was constructed by joining base_dir with user input.
+
+    Returns:
+        The constructed_path if validation passes.
+    """
+    real_base_dir = pathlib.Path(base_dir).resolve()
+    target = pathlib.Path(constructed_path)
+    # On Windows, resolve() canonicalizes the existing vs non-existing parts of a path
+    # differently (e.g. 8.3 short-name expansion only for the part that exists). With the
+    # async artifact queue's pool of worker threads sharing one repository, the boundary
+    # between existing/non-existing can shift between these two resolve() calls, making a
+    # valid destination look like it escapes the base dir. Resolve the leaf only when a
+    # real file/dir or a (possibly dangling) symlink exists there; otherwise resolve the
+    # existing parent and append the caller-sanitized leaf verbatim.
+    #
+    # The is_symlink()/exists() check followed by resolve() is not atomic: a racing thread
+    # could plant a symlink at the leaf in that window. This TOCTOU gap is an accepted
+    # limitation. Writing into the artifact directory already requires local write access
+    # to it, and an attacker with that access needs no symlink trick to read or write
+    # files there. The original guard had an equivalent TOCTOU between its two resolve()
+    # calls, and always calling target.resolve() here would reintroduce the Windows
+    # spurious-rejection race this branch exists to avoid.
+    if target.is_symlink() or target.exists():
+        real_constructed_path = target.resolve()
+    else:
+        real_constructed_path = target.parent.resolve() / target.name
+
+    real_base_dir = _strip_extended_length_prefix(real_base_dir)
+    real_constructed_path = _strip_extended_length_prefix(real_constructed_path)
+    if not real_constructed_path.is_relative_to(real_base_dir):
+        raise MlflowException(
+            "Invalid path: resolved path is outside the artifact directory",
+            error_code=INVALID_PARAMETER_VALUE,
+        )
+
+    return constructed_path
 
 
 def _escape_control_characters(text: str) -> str:

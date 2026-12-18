@@ -10,8 +10,20 @@ module.exports = function (app) {
   const proxyTarget = process.env.MLFLOW_PROXY || 'http://localhost:5000/';
   // eslint-disable-next-line no-undef
   const proxyStaticTarget = process.env.MLFLOW_STATIC_PROXY || proxyTarget;
+  // Keep the endpoint URL copied from the dev UI usable by external MCP clients.
+  app.use(createProxyMiddleware((pathname) => pathname === '/mcp', { target: proxyTarget, changeOrigin: true }));
   app.use(
     createProxyMiddleware('/ajax-api', {
+      target: proxyTarget,
+      changeOrigin: true,
+    }),
+  );
+  // Forward any REST (``/api``) traffic to the backend. The admin UI uses
+  // ``/ajax-api`` everywhere; this proxy is here for any future direct REST
+  // callers and to keep the dev server from returning its SPA fallback
+  // (200 + index.html) on accidental ``/api`` POSTs.
+  app.use(
+    createProxyMiddleware('/api', {
       target: proxyTarget,
       changeOrigin: true,
     }),
@@ -33,6 +45,12 @@ module.exports = function (app) {
     createProxyMiddleware('/model-versions/get-artifact', {
       target: proxyStaticTarget,
       ws: true,
+      changeOrigin: true,
+    }),
+  );
+  app.use(
+    createProxyMiddleware('/gateway', {
+      target: proxyTarget,
       changeOrigin: true,
     }),
   );

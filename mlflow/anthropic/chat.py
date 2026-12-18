@@ -1,5 +1,5 @@
 import json
-from typing import Union
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -14,15 +14,12 @@ from mlflow.types.chat import (
     TextContentPart,
     ToolCall,
 )
-from mlflow.utils import IS_PYDANTIC_V2_OR_NEWER
 
 
-def convert_message_to_mlflow_chat(message: Union[BaseModel, dict]) -> ChatMessage:
+def convert_message_to_mlflow_chat(message: BaseModel | dict[str, Any]) -> ChatMessage:
     """
     Convert Anthropic message object into MLflow's standard format (OpenAI compatible).
-
     Ref: https://docs.anthropic.com/en/api/messages#body-messages
-
     Args:
         message: Anthropic message object or a dictionary representing the message.
 
@@ -49,11 +46,7 @@ def convert_message_to_mlflow_chat(message: Union[BaseModel, dict]) -> ChatMessa
         tool_call_id = None
         for content_block in content:
             if isinstance(content_block, BaseModel):
-                if IS_PYDANTIC_V2_OR_NEWER:
-                    content_block = content_block.model_dump()
-                else:
-                    content_block = content_block.dict()
-
+                content_block = content_block.model_dump()
             content_type = content_block.get("type")
             if content_type == "tool_use":
                 # Anthropic response contains tool calls in the content block
@@ -73,9 +66,16 @@ def convert_message_to_mlflow_chat(message: Union[BaseModel, dict]) -> ChatMessa
                 role = "tool"
                 tool_call_id = content_block["tool_use_id"]
                 if result_content := content_block.get("content"):
-                    contents.append(_parse_content(result_content))
+                    # `content` can be either a string or a list of content blocks
+                    if isinstance(result_content, list):
+                        contents.extend(_parse_content(c) for c in result_content)
+                    else:
+                        contents.append(_parse_content(result_content))
                 else:
                     contents.append(TextContentPart(text="", type="text"))
+            elif content_type == "redacted_thinking":
+                # Redacted thinking blocks only carry opaque encrypted data with no readable text.
+                continue
             else:
                 contents.append(_parse_content(content_block))
 
@@ -93,7 +93,7 @@ def convert_message_to_mlflow_chat(message: Union[BaseModel, dict]) -> ChatMessa
         )
 
 
-def _parse_content(content: Union[str, dict]) -> Union[TextContentPart, ImageContentPart]:
+def _parse_content(content: str | dict[str, Any]) -> TextContentPart | ImageContentPart:
     if isinstance(content, str):
         return TextContentPart(text=content, type="text")
 
@@ -115,14 +115,14 @@ def _parse_content(content: Union[str, dict]) -> Union[TextContentPart, ImageCon
         return TextContentPart(text=content["thinking"], type="text")
     else:
         raise MlflowException.invalid_parameter_value(
-            f"Unknown content type: {content_type['type']}. Please make sure the message "
+            f"Unknown content type: {content_type}. Please make sure the message "
             "is a valid Anthropic message object. If it is a valid type, contact to the "
             "MLflow maintainer via https://github.com/mlflow/mlflow/issues/new/choose for "
             "requesting support for a new message type."
         )
 
 
-def convert_tool_to_mlflow_chat_tool(tool: dict) -> ChatTool:
+def convert_tool_to_mlflow_chat_tool(tool: dict[str, Any]) -> ChatTool:
     """
     Convert Anthropic tool definition into MLflow's standard format (OpenAI compatible).
 

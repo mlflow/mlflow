@@ -1,12 +1,11 @@
 from dataclasses import dataclass
-from typing import Optional, Union
-
-import numpy as np
 
 from mlflow.utils.validation import _is_numeric
 
 
 def standard_aggregations(scores):
+    import numpy as np
+
     return {
         "mean": np.mean(scores),
         "variance": np.var(scores),
@@ -26,9 +25,9 @@ class MetricValue:
         aggregate_results: A dictionary mapping the name of the aggregation to its value
     """
 
-    scores: Optional[Union[list[str], list[float]]] = None
-    justifications: Optional[list[str]] = None
-    aggregate_results: Optional[dict[str, float]] = None
+    scores: list[str] | list[float] | None = None
+    justifications: list[str] | None = None
+    aggregate_results: dict[str, float] | None = None
 
     def __post_init__(self):
         if (

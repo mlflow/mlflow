@@ -3,18 +3,11 @@ import random
 import numpy as np
 import optuna
 import pytest
-import setfit
-import sklearn
 import sklearn.cluster
 import sklearn.datasets
 import torch
-import transformers
 from datasets import load_dataset
 from packaging.version import Version
-from sentence_transformers.losses import CosineSimilarityLoss
-from setfit import SetFitModel, sample_dataset
-from setfit import Trainer as SetFitTrainer
-from setfit import TrainingArguments as SetFitTrainingArguments
 from transformers import (
     DistilBertForSequenceClassification,
     DistilBertTokenizerFast,
@@ -34,7 +27,13 @@ def iris_data():
 
 @pytest.fixture
 def setfit_trainer():
-    dataset = load_dataset("sst2")
+    import setfit
+    from sentence_transformers.losses import CosineSimilarityLoss
+    from setfit import SetFitModel, sample_dataset
+    from setfit import Trainer as SetFitTrainer
+    from setfit import TrainingArguments as SetFitTrainingArguments
+
+    dataset = load_dataset("stanfordnlp/sst2")
 
     train_dataset = sample_dataset(dataset["train"], label_column="label", num_samples=8)
     eval_dataset = dataset["validation"]
@@ -111,7 +110,6 @@ def transformers_trainer(tmp_path):
         output_dir=str(tmp_path.joinpath("results")),
         num_train_epochs=1,
         per_device_train_batch_size=4,
-        logging_dir=str(tmp_path.joinpath("logs")),
     )
 
     return Trainer(
@@ -165,7 +163,6 @@ def transformers_hyperparameter_trainer(tmp_path):
             num_train_epochs=1,
             per_device_train_batch_size=4,
             learning_rate=learning_rate,
-            logging_dir=str(tmp_path.joinpath("logs")),
             report_to="none",
         )
 
@@ -188,7 +185,6 @@ def transformers_hyperparameter_trainer(tmp_path):
         num_train_epochs=3,
         per_device_train_batch_size=4,
         learning_rate=best_params["learning_rate"],
-        logging_dir=str(tmp_path.joinpath("logs")),
     )
 
     return Trainer(
@@ -240,7 +236,6 @@ def transformers_hyperparameter_functional(tmp_path):
         output_dir=str(tmp_path.joinpath("results")),
         num_train_epochs=1,
         per_device_train_batch_size=4,
-        logging_dir=str(tmp_path.joinpath("logs")),
         report_to="none",
     )
 
@@ -273,7 +268,6 @@ def transformers_hyperparameter_functional(tmp_path):
         num_train_epochs=1,
         per_device_train_batch_size=4,
         learning_rate=best_run.hyperparameters["learning_rate"],
-        logging_dir=str(tmp_path.joinpath("best_logs")),
     )
 
     return Trainer(
@@ -283,8 +277,7 @@ def transformers_hyperparameter_functional(tmp_path):
     )
 
 
-skip_setfit = pytest.mark.skipif(
-    Version(transformers.__version__) >= Version("4.46.0"),
+skip_setfit = pytest.mark.skip(
     reason="fails due to issue: https://github.com/huggingface/setfit/issues/564",
 )
 
@@ -297,9 +290,11 @@ def test_setfit_does_not_autolog(setfit_trainer):
 
     last_run = mlflow.last_active_run()
     assert not last_run
-    preds = setfit_trainer.model(
-        ["Always carry a towel!", "The hobbits are going to Isengard", "What's tatoes, precious?"]
-    )
+    preds = setfit_trainer.model([
+        "Always carry a towel!",
+        "The hobbits are going to Isengard",
+        "What's tatoes, precious?",
+    ])
     assert len(preds) == 3
 
 
@@ -376,12 +371,10 @@ def test_active_autolog_no_setfit_logging_followed_by_successful_sklearn_autolog
     assert metrics["accuracy"] > 0
 
     # Run inference
-    preds = setfit_trainer.model(
-        [
-            "i loved the new Star Trek show!",
-            "That burger was gross; it tasted like it was made from cat food!",
-        ]
-    )
+    preds = setfit_trainer.model([
+        "i loved the new Star Trek show!",
+        "That burger was gross; it tasted like it was made from cat food!",
+    ])
     assert len(preds) == 2
 
     # Test that autologging works for a simple sklearn model (local disabling functions)
@@ -453,12 +446,10 @@ def test_disabled_sklearn_autologging_does_not_revert_to_enabled_with_setfit(
     assert metrics["accuracy"] > 0
 
     # Run inference
-    preds = setfit_trainer.model(
-        [
-            "i loved the new Star Trek show!",
-            "That burger was gross; it tasted like it was made from cat food!",
-        ]
-    )
+    preds = setfit_trainer.model([
+        "i loved the new Star Trek show!",
+        "That burger was gross; it tasted like it was made from cat food!",
+    ])
     assert len(preds) == 2
 
     # Test that autologging does not log since it is manually disabled above.
@@ -498,9 +489,10 @@ def test_disable_sklearn_autologging_does_not_revert_with_trainer(iris_data, tra
         model=transformers_trainer.model,
         tokenizer=DistilBertTokenizerFast.from_pretrained("distilbert-base-uncased"),
     )
-    preds = pipe(
-        ["Did you hear that guitar solo? Brilliant!", "That band should avoid playing live."]
-    )
+    preds = pipe([
+        "Did you hear that guitar solo? Brilliant!",
+        "That band should avoid playing live.",
+    ])
     assert len(preds) == 2
     assert all(x["score"] > 0 for x in preds)
 

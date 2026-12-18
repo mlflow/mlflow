@@ -3,6 +3,7 @@ from unittest import mock
 import pytest
 
 from mlflow.entities import Metric, Param, Run, RunInfo, RunTag
+from mlflow.exceptions import MlflowException
 from mlflow.tracking._tracking_service.client import TrackingServiceClient
 
 
@@ -14,6 +15,15 @@ def mock_store():
 
 def newTrackingServiceClient():
     return TrackingServiceClient("databricks://scope:key")
+
+
+def test_injected_store_does_not_resolve_tracking_uri():
+    store = mock.Mock(spec=["get_experiment"])
+    with mock.patch("mlflow.tracking._tracking_service.utils._get_store") as resolve_store:
+        client = TrackingServiceClient(tracking_uri=None, store=store)
+        assert client.get_experiment("123") is store.get_experiment.return_value
+    store.get_experiment.assert_called_once_with("123")
+    resolve_store.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -62,10 +72,10 @@ def test_get_artifact_repo(artifact_uri, databricks_uri, uri_for_repo):
     ):
         client = TrackingServiceClient(databricks_uri)
         client._get_artifact_repo("some-run-id")
-        get_repo_mock.assert_called_once_with(uri_for_repo)
+        get_repo_mock.assert_called_once_with(uri_for_repo, tracking_uri=databricks_uri)
 
 
-def test_artifact_repo_is_cached_per_run_id(tmp_path):
+def test_artifact_repo_is_cached_per_run_id(db_uri):
     uri = "ftp://user:pass@host/path"
     with mock.patch(
         "mlflow.tracking._tracking_service.client.TrackingServiceClient.get_run",
@@ -74,17 +84,14 @@ def test_artifact_repo_is_cached_per_run_id(tmp_path):
             None,
         ),
     ):
-        tracking_uri = tmp_path.as_uri()
-        artifact_repo = TrackingServiceClient(tracking_uri)._get_artifact_repo("some_run_id")
-        another_artifact_repo = TrackingServiceClient(tracking_uri)._get_artifact_repo(
-            "some_run_id"
-        )
+        artifact_repo = TrackingServiceClient(db_uri)._get_artifact_repo("some_run_id")
+        another_artifact_repo = TrackingServiceClient(db_uri)._get_artifact_repo("some_run_id")
         assert artifact_repo is another_artifact_repo
 
 
 @pytest.fixture
-def tracking_client_log_batch(tmp_path):
-    client = TrackingServiceClient(tmp_path.as_uri())
+def tracking_client_log_batch(db_uri):
+    client = TrackingServiceClient(db_uri)
     exp_id = client.create_experiment("test_log_batch")
     run = client.create_run(exp_id)
     return client, run.info.run_id
@@ -142,3 +149,28 @@ def test_log_batch_with_numpy_array(tracking_client_log_batch):
     assert run_data.metrics == {metric.key: metric.value for metric in metrics}
     assert run_data.params == {param.key: param.value for param in params}
     assert run_data.tags == expected_tags
+
+
+def test_create_run_and_set_terminated_preserve_zero_timestamps(db_uri):
+    client = TrackingServiceClient(db_uri)
+    exp_id = client.create_experiment("test_zero_timestamps")
+    run_id = client.create_run(exp_id, start_time=0).info.run_id
+    client.set_terminated(run_id, end_time=0)
+
+    info = client.get_run(run_id).info
+    assert info.start_time == 0
+    assert info.end_time == 0
+
+
+def test_link_traces_to_run_validation():
+    client = newTrackingServiceClient()
+
+    with pytest.raises(MlflowException, match="run_id cannot be empty"):
+        client.link_traces_to_run(["trace1", "trace2"], "")
+
+    with pytest.raises(MlflowException, match="run_id cannot be empty"):
+        client.link_traces_to_run(["trace1", "trace2"], None)
+
+    trace_ids = [f"trace_{i}" for i in range(101)]
+    with pytest.raises(MlflowException, match="Cannot link more than 100 traces to a run"):
+        client.link_traces_to_run(trace_ids, "run_id")

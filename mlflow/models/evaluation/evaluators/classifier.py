@@ -1,8 +1,7 @@
 import logging
 import math
-from collections import namedtuple
 from contextlib import contextmanager
-from typing import Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 import numpy as np
 import pandas as pd
@@ -23,7 +22,10 @@ from mlflow.models.utils import plot_lines
 _logger = logging.getLogger(__name__)
 
 
-_Curve = namedtuple("_Curve", ["plot_fn", "plot_fn_args", "auc"])
+class _Curve(NamedTuple):
+    plot_fn: Callable[..., Any]
+    plot_fn_args: dict[str, Any]
+    auc: float
 
 
 class ClassifierEvaluator(BuiltInEvaluator):
@@ -44,7 +46,7 @@ class ClassifierEvaluator(BuiltInEvaluator):
         extra_metrics: list[EvaluationMetric],
         custom_artifacts=None,
         **kwargs,
-    ) -> Optional[EvaluationResult]:
+    ) -> EvaluationResult | None:
         # Get classification config
         self.y_true = self.dataset.labels_data
         self.label_list = self.evaluator_config.get("label_list")
@@ -91,7 +93,7 @@ class ClassifierEvaluator(BuiltInEvaluator):
         )
 
     def _generate_model_predictions(self, model, input_df):
-        predict_fn, predict_proba_fn = _extract_predict_fn_and_prodict_proba_fn(model)
+        predict_fn, predict_proba_fn = _extract_predict_fn_and_predict_proba_fn(model)
         # Classifier model is guaranteed to output single column of predictions
         y_pred = self.dataset.predictions_data if model is None else predict_fn(input_df)
 
@@ -107,11 +109,24 @@ class ClassifierEvaluator(BuiltInEvaluator):
             # np.where only works for numpy array, not list
             self.label_list = np.array(self.label_list)
 
+        if len(self.label_list) < 2:
+            raise MlflowException(
+                "Evaluation dataset for classification must contain at least two unique "
+                f"labels, but only {len(self.label_list)} unique labels were found.",
+                "Please provide a 'label_list' parameter in 'evaluator_config' with all "
+                "possible classes, e.g., evaluator_config={{'label_list': [0, 1]}}.",
+            )
+
         # sort label_list ASC, for binary classification it makes sure the last one is pos label
         self.label_list.sort()
 
-        is_binomial = len(self.label_list) <= 2
-        if is_binomial:
+        if len(self.label_list) == 2:
+            # y_probs columns are aligned with the sorted label order; capture the column
+            # holding the positive class now, before label_list is reordered below.
+            if self.pos_label is not None and self.pos_label in self.label_list:
+                self.pos_index = int(np.where(self.label_list == self.pos_label)[0][0])
+            else:
+                self.pos_index = 1
             if self.pos_label is None:
                 self.pos_label = self.label_list[-1]
             else:
@@ -120,11 +135,6 @@ class ClassifierEvaluator(BuiltInEvaluator):
                         self.label_list, np.where(self.label_list == self.pos_label)
                     )
                 self.label_list = np.append(self.label_list, self.pos_label)
-            if len(self.label_list) < 2:
-                raise MlflowException(
-                    "Evaluation dataset for classification must contain at least two unique "
-                    f"labels, but only {len(self.label_list)} unique labels were found.",
-                )
             with _suppress_class_imbalance_errors(IndexError, log_warning=False):
                 _logger.info(
                     "The evaluation dataset is inferred as binary dataset, positive label is "
@@ -140,7 +150,7 @@ class ClassifierEvaluator(BuiltInEvaluator):
     def _compute_builtin_metrics(self, model):
         self._evaluate_sklearn_model_score_if_scorable(model, self.y_true, self.sample_weights)
 
-        if len(self.label_list) <= 2:
+        if len(self.label_list) == 2:
             metrics = _get_binary_classifier_metrics(
                 y_true=self.y_true,
                 y_pred=self.y_pred,
@@ -171,7 +181,7 @@ class ClassifierEvaluator(BuiltInEvaluator):
                 self.roc_curve = _gen_classifier_curve(
                     is_binomial=True,
                     y=self.y_true,
-                    y_probs=self.y_probs[:, 1],
+                    y_probs=self.y_probs[:, self.pos_index],
                     labels=self.label_list,
                     pos_label=self.pos_label,
                     curve_type="roc",
@@ -185,7 +195,7 @@ class ClassifierEvaluator(BuiltInEvaluator):
                 self.pr_curve = _gen_classifier_curve(
                     is_binomial=True,
                     y=self.y_true,
-                    y_probs=self.y_probs[:, 1],
+                    y_probs=self.y_probs[:, self.pos_index],
                     labels=self.label_list,
                     pos_label=self.pos_label,
                     curve_type="pr",
@@ -332,12 +342,10 @@ class ClassifierEvaluator(BuiltInEvaluator):
             import matplotlib
             import matplotlib.pyplot as plt
 
-            with matplotlib.rc_context(
-                {
-                    "font.size": min(8, math.ceil(50.0 / len(self.label_list))),
-                    "axes.labelsize": 8,
-                }
-            ):
+            with matplotlib.rc_context({
+                "font.size": min(8, math.ceil(50.0 / len(self.label_list))),
+                "axes.labelsize": 8,
+            }):
                 _, ax = plt.subplots(1, 1, figsize=(6.0, 4.0), dpi=175)
                 disp = sk_metrics.ConfusionMatrixDisplay(
                     confusion_matrix=confusion_matrix,
@@ -383,7 +391,7 @@ def _infer_model_type_by_labels(labels):
         return None  # Unknown
 
 
-def _extract_predict_fn_and_prodict_proba_fn(model):
+def _extract_predict_fn_and_predict_proba_fn(model):
     predict_fn = None
     predict_proba_fn = None
 
@@ -436,6 +444,20 @@ def _suppress_class_imbalance_errors(exception_type=Exception, log_warning=True)
                 )
         else:
             raise e
+
+
+def _roc_auc_score_or_nan(**kwargs):
+    # scikit-learn < 1.6 raises instead of returning NaN when a class is absent from y_true.
+    try:
+        return sk_metrics.roc_auc_score(**kwargs)
+    except ValueError as e:
+        if "Only one class present in y_true" not in str(e):
+            raise
+        _logger.warning(
+            "ROC AUC is undefined because a class is absent from the evaluation labels. "
+            "Reporting NaN instead."
+        )
+        return np.nan
 
 
 def _get_binary_sum_up_label_pred_prob(positive_class_index, positive_class, y, y_pred, y_probs):
@@ -495,7 +517,7 @@ def _get_binary_classifier_metrics(
     *, y_true, y_pred, y_proba=None, labels=None, pos_label=1, sample_weights=None
 ):
     with _suppress_class_imbalance_errors(ValueError):
-        tn, fp, fn, tp = sk_metrics.confusion_matrix(y_true, y_pred).ravel()
+        tn, fp, fn, tp = sk_metrics.confusion_matrix(y_true, y_pred, labels=labels).ravel()
         return {
             "true_negatives": tn,
             "false_positives": fp,
@@ -532,15 +554,15 @@ def _get_multiclass_classifier_metrics(
         sample_weights=sample_weights,
     )
     if average in ("macro", "weighted") and y_proba is not None:
-        metrics.update(
-            roc_auc=sk_metrics.roc_auc_score(
+        with _suppress_class_imbalance_errors(ValueError):
+            metrics["roc_auc"] = _roc_auc_score_or_nan(
                 y_true=y_true,
                 y_score=y_proba,
+                labels=labels,
                 sample_weight=sample_weights,
                 average=average,
                 multi_class="ovr",
             )
-        )
     return metrics
 
 
@@ -558,6 +580,7 @@ def _get_classifier_per_class_metrics_collection_df(y, y_pred, labels, sample_we
         binary_classifier_metrics = _get_binary_classifier_metrics(
             y_true=y_bin,
             y_pred=y_pred_bin,
+            labels=[0, 1],  # Use binary labels for per-class metrics
             pos_label=1,
             sample_weights=sample_weights,
         )
@@ -566,9 +589,6 @@ def _get_classifier_per_class_metrics_collection_df(y, y_pred, labels, sample_we
         per_class_metrics_list.append(per_class_metrics)
 
     return pd.DataFrame(per_class_metrics_list)
-
-
-_Curve = namedtuple("_Curve", ["plot_fn", "plot_fn_args", "auc"])
 
 
 def _gen_classifier_curve(
@@ -609,7 +629,11 @@ def _gen_classifier_curve(
                 pos_label=_pos_label if _pos_label == pos_label else None,
             )
 
-            auc = sk_metrics.roc_auc_score(y_true=_y, y_score=_y_prob, sample_weight=sample_weights)
+            auc = _roc_auc_score_or_nan(
+                y_true=np.asarray(_y) == _pos_label,
+                y_score=_y_prob,
+                sample_weight=sample_weights,
+            )
             return fpr, tpr, f"AUC={auc:.3f}", auc
 
         xlabel = "False Positive Rate"

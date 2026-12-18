@@ -17,6 +17,7 @@ from azure.storage.filedatalake import (
 
 from mlflow.exceptions import MlflowException, MlflowTraceDataCorrupted
 from mlflow.protos.databricks_artifacts_pb2 import ArtifactCredentialInfo
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
 from mlflow.protos.service_pb2 import FileInfo
 from mlflow.store.artifact.artifact_repo import try_read_trace_data
 from mlflow.store.artifact.azure_data_lake_artifact_repo import (
@@ -125,6 +126,57 @@ def mock_file_client(mock_directory_client):
             "dfs.core.usgovcloudapi.net",
             "a/b",
         ),
+        (
+            "abfss://filesystem@Acct.DFS.Core.Windows.NET/a/b",
+            "filesystem",
+            "Acct",
+            "DFS.Core.Windows.NET",
+            "a/b",
+        ),
+        (
+            "abfss://ws@onelake.dfs.fabric.microsoft.com/item/a",
+            "ws",
+            "onelake",
+            "dfs.fabric.microsoft.com",
+            "item/a",
+        ),
+        (
+            "abfss://ws@westus-onelake.dfs.fabric.microsoft.com/a",
+            "ws",
+            "westus-onelake",
+            "dfs.fabric.microsoft.com",
+            "a",
+        ),
+        (
+            "abfss://fs@acct.z18.dfs.storage.azure.net/a",
+            "fs",
+            "acct",
+            "z18.dfs.storage.azure.net",
+            "a",
+        ),
+        (
+            "abfss://fs@acct.dfs.core.windows.net:443/a",
+            "fs",
+            "acct",
+            "dfs.core.windows.net",
+            "a",
+        ),
+        (
+            "abfss://filesystem@acct.dfs.core.windows.net/Pharma/Marketing%20Navigator",
+            "filesystem",
+            "acct",
+            "dfs.core.windows.net",
+            "Pharma/Marketing Navigator",
+        ),
+        (
+            # %2F decodes to "/", which lstrip("/") removes so downstream ADLS
+            # calls receive a relative path.
+            "abfss://filesystem@acct.dfs.core.windows.net/%2Ffoo/bar",
+            "filesystem",
+            "acct",
+            "dfs.core.windows.net",
+            "foo/bar",
+        ),
     ],
 )
 def test_parse_valid_abfss_uri(uri, filesystem, account, region_suffix, path):
@@ -137,11 +189,40 @@ def test_parse_valid_abfss_uri(uri, filesystem, account, region_suffix, path):
         "abfss://filesystem@acct/path",
         "abfss://acct.dfs.core.windows.net/path",
         "abfss://@acct.dfs.core.windows.net/path",
+        "abfss://filesystem@acct.example.com/path",
+        "abfss://filesystem@127.0.0.1:8443/path",
+        "abfss://filesystem@acct.dfs.core.windows.net.example.com/path",
+        "abfss://filesystem@acct.dfs.core.windows.net:8443/path",
+        "abfss://filesystem@acct.blob.core.windows.net/path",
+        "abfss://filesystem@user@acct.dfs.core.windows.net/path",
+        "abfss://filesystem@[acct.dfs.core.windows.net/path",
+        "abfss://filesystem@acct.privatelin\u212a.dfs.core.windows.net/path",
+        "abfss://fs@acct.z1.dfs.storage.azure.net/p",
+        "abfss://fs@acct.z123.dfs.storage.azure.net/p",
+        "abfss://fs@acct.zab.dfs.storage.azure.net/p",
+        "abfss://fs@a.b.z18.dfs.storage.azure.net/p",
+        "abfss://fs@onelake.dfs.fabric.microsoft.com.evil.com/p",
+        "abfss://fs@onelake.dfs.fabric.microsoft.com:8443/p",
+        "abfss://fs@evil.com#.dfs.fabric.microsoft.com/p",
+        "abfss://fs@a.b.dfs.fabric.microsoft.com/p",
+        "abfss://fs@onelake.blob.fabric.microsoft.com/p",
+        "abfss://fs@acct.dfs.core.windows.net:443:443/p",
     ],
 )
 def test_parse_invalid_abfss_uri(uri):
-    with pytest.raises(MlflowException, match="ABFSS URI must be of the form"):
+    with pytest.raises(MlflowException, match="ABFSS URI must be of the form") as exc_info:
         _parse_abfss_uri(uri)
+    assert exc_info.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+def test_non_azure_host_is_rejected_before_creating_client(monkeypatch):
+    monkeypatch.setenv("AZURE_STORAGE_SAS_TOKEN", "sig=secret")
+    with mock.patch(
+        "mlflow.store.artifact.azure_data_lake_artifact_repo._get_data_lake_client"
+    ) as mock_get_client:
+        with pytest.raises(MlflowException, match="ABFSS URI must be of the form"):
+            AzureDataLakeArtifactRepository("abfss://filesystem@acct.example.com/path")
+    mock_get_client.assert_not_called()
 
 
 def test_parse_invalid_abfss_uri_bad_scheme():
@@ -150,13 +231,13 @@ def test_parse_invalid_abfss_uri_bad_scheme():
 
 
 def test_list_artifacts_empty(mock_data_lake_client):
-    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, TEST_CREDENTIAL)
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, credential=TEST_CREDENTIAL)
     mock_data_lake_client.get_file_system_client.get_paths.return_value = MockPathList([])
     assert repo.list_artifacts() == []
 
 
 def test_list_artifacts_single_file(mock_data_lake_client):
-    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, TEST_CREDENTIAL)
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, credential=TEST_CREDENTIAL)
 
     # Evaluate single file
     path_props = PathProperties(name=posixpath.join(TEST_DATA_LAKE_URI, "file"), content_length=42)
@@ -165,7 +246,7 @@ def test_list_artifacts_single_file(mock_data_lake_client):
 
 
 def test_list_artifacts(mock_filesystem_client):
-    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, TEST_CREDENTIAL)
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, credential=TEST_CREDENTIAL)
 
     # Create some files to return
     dir_prefix = PathProperties(is_directory=True, name=posixpath.join(TEST_ROOT_PATH, "dir"))
@@ -194,7 +275,7 @@ def test_list_artifacts(mock_filesystem_client):
 )
 def test_log_artifact(mock_filesystem_client, mock_directory_client, tmp_path, contents):
     file_name = "b.txt"
-    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, TEST_CREDENTIAL)
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, credential=TEST_CREDENTIAL)
 
     parentd = tmp_path.joinpath("data")
     parentd.mkdir()
@@ -215,7 +296,9 @@ def test_log_artifact(mock_filesystem_client, mock_directory_client, tmp_path, c
 
 def test_log_artifacts(mock_filesystem_client, mock_directory_client, tmp_path):
     fake_sas_token = "fake_session_token"
-    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, AzureSasCredential(fake_sas_token))
+    repo = AzureDataLakeArtifactRepository(
+        TEST_DATA_LAKE_URI, credential=AzureSasCredential(fake_sas_token)
+    )
 
     parentd = tmp_path.joinpath("data")
     parentd.mkdir()
@@ -224,6 +307,11 @@ def test_log_artifacts(mock_filesystem_client, mock_directory_client, tmp_path):
     parentd.joinpath("a.txt").write_text("A")
     subd.joinpath("b.txt").write_text("B")
     subd.joinpath("empty-file.txt").write_text("")
+
+    # Uploads run in parallel threads, so give each file its own client mock up front instead
+    # of sharing the lazily created `get_file_client.return_value`, which is not thread-safe.
+    file_clients = {name: mock.MagicMock() for name in ("a.txt", "b.txt", "empty-file.txt")}
+    mock_directory_client.get_file_client.side_effect = file_clients.__getitem__
 
     repo.log_artifacts(parentd)
 
@@ -243,14 +331,18 @@ def test_log_artifacts(mock_filesystem_client, mock_directory_client, tmp_path):
     assert len(uploaded_filenames) == 3
     assert set(uploaded_filenames) == {"a.txt", "b.txt", "empty-file.txt"}
 
-    mock_directory_client.get_file_client("a.txt").upload_data.assert_called()
-    mock_directory_client.get_file_client("b.txt").upload_data.assert_called()
-    mock_directory_client.get_file_client("subdir/empty-file.txt").create_file.assert_called()
+    for name in ("a.txt", "b.txt"):
+        file_clients[name].upload_data.assert_called_once()
+        file_clients[name].create_file.assert_not_called()
+    file_clients["empty-file.txt"].create_file.assert_called_once()
+    file_clients["empty-file.txt"].upload_data.assert_not_called()
 
 
 def test_log_artifacts_in_parallel_when_necessary(tmp_path, monkeypatch):
     fake_sas_token = "fake_session_token"
-    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, AzureSasCredential(fake_sas_token))
+    repo = AzureDataLakeArtifactRepository(
+        TEST_DATA_LAKE_URI, credential=AzureSasCredential(fake_sas_token)
+    )
 
     parentd = tmp_path.joinpath("data")
     parentd.mkdir()
@@ -279,11 +371,9 @@ def test_log_artifacts_in_parallel_when_necessary(tmp_path, monkeypatch):
     [(None, False), (100, False), (500 * 1024**2 - 1, False), (500 * 1024**2, True)],
 )
 def test_download_file_in_parallel_when_necessary(file_size, is_parallel_download):
-    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, TEST_CREDENTIAL)
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, credential=TEST_CREDENTIAL)
     remote_file_path = "file_1.txt"
-    list_artifacts_result = (
-        [FileInfo(path=remote_file_path, is_dir=False, file_size=file_size)] if file_size else []
-    )
+    list_artifacts_result = [FileInfo(path=remote_file_path, is_dir=False, file_size=file_size)]
     with (
         mock.patch(
             f"{ADLS_ARTIFACT_REPOSITORY}.list_artifacts",
@@ -304,7 +394,7 @@ def test_download_file_in_parallel_when_necessary(file_size, is_parallel_downloa
 
 
 def test_download_file_artifact(mock_directory_client, mock_file_client, tmp_path):
-    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, TEST_CREDENTIAL)
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, credential=TEST_CREDENTIAL)
 
     def create_file(file):
         local_path = os.path.basename(file.name)
@@ -317,8 +407,56 @@ def test_download_file_artifact(mock_directory_client, mock_file_client, tmp_pat
     mock_directory_client.get_file_client.assert_called_once_with("test.txt")
 
 
+TEST_ENCODED_ROOT_PATH = "Pharma/Commercial/Global/Marketing%20Navigator"
+TEST_DECODED_ROOT_PATH = "Pharma/Commercial/Global/Marketing Navigator"
+TEST_DATA_LAKE_URI_ENCODED = posixpath.join(TEST_DATA_LAKE_URI_BASE, TEST_ENCODED_ROOT_PATH)
+
+
+def test_log_artifact_decodes_percent_encoded_path(
+    mock_filesystem_client, mock_directory_client, tmp_path
+):
+    # Paths with %20 must be decoded before being handed to the Azure SDK,
+    # otherwise the SDK re-quotes them (%2520) and a SAS signature minted over
+    # the decoded path fails validation.
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI_ENCODED, credential=TEST_CREDENTIAL)
+
+    f = tmp_path.joinpath("b.txt")
+    f.write_text("B")
+    repo.log_artifact(f)
+
+    mock_filesystem_client.get_directory_client.assert_called_once_with(TEST_DECODED_ROOT_PATH)
+    assert "%20" not in mock_filesystem_client.get_directory_client.call_args[0][0]
+
+
+def test_list_artifacts_decodes_percent_encoded_path(mock_filesystem_client):
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI_ENCODED, credential=TEST_CREDENTIAL)
+    mock_filesystem_client.get_paths.return_value = MockPathList([])
+
+    repo.list_artifacts()
+
+    mock_filesystem_client.get_paths.assert_called_once_with(
+        path=TEST_DECODED_ROOT_PATH, recursive=False
+    )
+
+
+def test_download_decodes_percent_encoded_path(
+    mock_filesystem_client, mock_directory_client, mock_file_client, tmp_path
+):
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI_ENCODED, credential=TEST_CREDENTIAL)
+
+    def create_file(file):
+        tmp_path.joinpath(os.path.basename(file.name)).write_text("hello")
+
+    mock_file_client.download_file().readinto.side_effect = create_file
+    repo.download_artifacts("test.txt")
+
+    base_dir = mock_filesystem_client.get_directory_client.call_args[0][0]
+    assert base_dir == TEST_DECODED_ROOT_PATH
+    assert "%20" not in base_dir
+
+
 def test_download_directory_artifact(mock_filesystem_client, mock_file_client, tmp_path):
-    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, TEST_CREDENTIAL)
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, credential=TEST_CREDENTIAL)
 
     file_path_1 = "file_1"
     file_path_2 = "file_2"
@@ -391,21 +529,21 @@ def test_refresh_credentials():
 
         first_credential = AzureSasCredential("fake_token")
         repo = AzureDataLakeArtifactRepository(
-            TEST_DATA_LAKE_URI, first_credential, credential_refresh
+            TEST_DATA_LAKE_URI,
+            credential=first_credential,
+            credential_refresh_def=credential_refresh,
         )
 
         get_data_lake_client_mock.assert_called_with(account_url=ANY, credential=first_credential)
 
-        try:
+        with pytest.raises(requests.HTTPError, match=r".*", check=lambda e: e == err):
             repo._download_from_cloud("test.txt", "local_path")
-        except requests.HTTPError as e:
-            assert e == err
 
         get_data_lake_client_mock.assert_called_with(account_url=ANY, credential=second_credential)
 
 
 def test_trace_data(mock_data_lake_client, tmp_path):
-    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, TEST_CREDENTIAL)
+    repo = AzureDataLakeArtifactRepository(TEST_DATA_LAKE_URI, credential=TEST_CREDENTIAL)
     with pytest.raises(MlflowException, match=r"Trace data not found for path="):
         repo.download_trace_data()
     trace_data_path = tmp_path.joinpath("traces.json")

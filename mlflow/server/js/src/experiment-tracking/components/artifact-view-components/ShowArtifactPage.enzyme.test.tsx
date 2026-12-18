@@ -5,6 +5,7 @@
  * annotations are already looking good, please remove this comment.
  */
 
+import { jest, describe, beforeEach, test, expect } from '@jest/globals';
 import React from 'react';
 import { mountWithIntl } from '@mlflow/mlflow/src/common/utils/TestUtils.enzyme';
 import ShowArtifactPage from './ShowArtifactPage';
@@ -17,6 +18,7 @@ import ShowArtifactLoggedModelView from './ShowArtifactLoggedModelView';
 import {
   IMAGE_EXTENSIONS,
   TEXT_EXTENSIONS,
+  MARKDOWN_EXTENSIONS,
   MAP_EXTENSIONS,
   HTML_EXTENSIONS,
   DATA_EXTENSIONS,
@@ -24,6 +26,7 @@ import {
 } from '../../../common/utils/FileUtils';
 import { RunTag } from '../../sdk/MlflowMessages';
 import { LazyShowArtifactAudioView } from './LazyShowArtifactAudioView';
+import { LazyShowArtifactMarkdownView } from './LazyShowArtifactMarkdownView';
 
 // Mock these methods because js-dom doesn't implement window.Request
 jest.mock('../../../common/utils/ArtifactUtils', () => ({
@@ -32,6 +35,14 @@ jest.mock('../../../common/utils/ArtifactUtils', () => ({
   getArtifactContent: jest.fn().mockResolvedValue(),
   // @ts-expect-error TS(2554): Expected 1 arguments, but got 0.
   getArtifactBytesContent: jest.fn().mockResolvedValue(),
+}));
+
+jest.mock('../../utils/PresignedArtifactUtils', () => ({
+  fetchArtifactPreferPresigned: (
+    _params: unknown,
+    legacyArtifactLocation: string,
+    getArtifactData: (artifactLocation: string) => Promise<unknown>,
+  ) => getArtifactData(legacyArtifactLocation),
 }));
 
 describe('ShowArtifactPage', () => {
@@ -50,10 +61,6 @@ describe('ShowArtifactPage', () => {
   test('should render with minimal props without exploding', () => {
     wrapper = mountWithIntl(<ShowArtifactPage {...minimalProps} />);
     expect(wrapper.length).toBe(1);
-  });
-  test('should render "select to preview" view when path is unspecified', () => {
-    wrapper = mountWithIntl(<ShowArtifactPage {...minimalProps} />);
-    expect(wrapper.text().includes('Select a file to preview')).toBe(true);
   });
   test('should render "select to preview" view when path is unspecified', () => {
     wrapper = mountWithIntl(<ShowArtifactPage {...minimalProps} />);
@@ -138,6 +145,12 @@ describe('ShowArtifactPage', () => {
     TEXT_EXTENSIONS.forEach((ext) => {
       wrapper.setProps({ path: `image.${ext}`, runUuid: 'runId' });
       expect(wrapper.find(ShowArtifactTextView).length).toBe(1);
+    });
+  });
+  test('should render markdown view for common markdown extensions', () => {
+    MARKDOWN_EXTENSIONS.forEach((ext) => {
+      wrapper.setProps({ path: `image.${ext}`, runUuid: 'runId' });
+      expect(wrapper.find(LazyShowArtifactMarkdownView).length).toBe(1);
     });
   });
   test('should render data table view for common tabular data extensions', () => {

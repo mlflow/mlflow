@@ -4,13 +4,16 @@ import json
 import logging
 import os
 import platform
+import re
 import subprocess
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NamedTuple, Optional, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple, ParamSpec, TypeVar
+from urllib.parse import urlparse
+
+from packaging.version import Version
 
 from mlflow.utils.logging_utils import eprint
-from mlflow.utils.request_utils import augmented_raise_for_status
 
 if TYPE_CHECKING:
     from pyspark.sql.connect.session import SparkSession as SparkConnectSession
@@ -18,6 +21,7 @@ if TYPE_CHECKING:
 
 import mlflow.utils
 from mlflow.environment_variables import (
+    _SERVERLESS_GPU_COMPUTE_ASSOCIATED_JOB_RUN_ID,
     MLFLOW_ENABLE_DB_SDK,
     MLFLOW_TRACKING_URI,
 )
@@ -30,8 +34,9 @@ from mlflow.legacy_databricks_cli.configure.provider import (
     ProfileConfigProvider,
     SparkTaskContextConfigProvider,
 )
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.utils._spark_utils import _get_active_spark_session
-from mlflow.utils.rest_utils import MlflowHostCreds, http_request
+from mlflow.utils.rest_utils import MlflowHostCreds, http_request, verify_rest_response
 from mlflow.utils.uri import (
     _DATABRICKS_UNITY_CATALOG_SCHEME,
     get_db_info_from_uri,
@@ -128,6 +133,13 @@ def _get_dbutils():
         raise _NoDbutilsError
 
 
+def _get_runtime_integration_client():
+    from dbruntime import UserNamespaceInitializer
+
+    driver_connection = UserNamespaceInitializer.getOrCreate().get_driver_connection()
+    return driver_connection.runtime_integration_client
+
+
 class _NoDbutilsError(Exception):
     pass
 
@@ -169,8 +181,7 @@ def _get_property_from_spark_context(key):
     try:
         from pyspark import TaskContext
 
-        task_context = TaskContext.get()
-        if task_context:
+        if task_context := TaskContext.get():
             return task_context.getLocalProperty(key)
     except Exception:
         return None
@@ -203,15 +214,8 @@ def is_in_databricks_model_serving_environment():
     Check if the code is running in Databricks Model Serving environment.
     The environment variable set by Databricks when starting the serving container.
     """
-    val = (
-        os.environ.get("IS_IN_DB_MODEL_SERVING_ENV")
-        # Checking the old env var name for backward compatibility. The env var was renamed once
-        # to fix a model loading issue, but we still need to support it for a while.
-        # TODO: Remove this once the new env var is fully rolled out.
-        or os.environ.get("IS_IN_DATABRICKS_MODEL_SERVING_ENV")
-        or "false"
-    )
-    return val.lower() == "true"
+    val = os.environ.get("IS_IN_DB_MODEL_SERVING_ENV", "false")
+    return val.lower() in ("true", "1")
 
 
 def is_mlflow_tracing_enabled_in_model_serving() -> bool:
@@ -251,6 +255,14 @@ _DATABRICKS_VERSION_FILE_PATH = "/databricks/DBR_VERSION"
 
 
 def get_databricks_runtime_version():
+    # DATABRICKS_ENV_VERSION is set for serverless clusters with the major version (e.g. 4).
+    # Use it over DATABRICKS_RUNTIME_VERSION (which includes the minor version) if present.
+    if env_version := os.environ.get("DATABRICKS_ENV_VERSION"):
+        version = f"client.{env_version}"
+        # DATABRICKS_ACCELERATOR is set for serverless GPU clusters.
+        if os.environ.get("DATABRICKS_ACCELERATOR"):
+            version += "-gpu"
+        return version
     if ver := os.environ.get("DATABRICKS_RUNTIME_VERSION"):
         return ver
     if os.path.exists(_DATABRICKS_VERSION_FILE_PATH):
@@ -313,7 +325,62 @@ class DBConnectUDFSandboxInfo:
     mlflow_version: str
 
 
-_dbconnect_udf_sandbox_info_cache: Optional[DBConnectUDFSandboxInfo] = None
+_dbconnect_udf_sandbox_info_cache: DBConnectUDFSandboxInfo | None = None
+
+
+# DBR ships only a handful of minor versions per major, so this sentinel sorts a `{major}.x`
+# minor above any real cut minor while keeping the parsed version a plain `tuple[int, int]`.
+_UNCUT_MINOR = 999
+
+# ASCII-only decimal digits; `str.isdigit()`/`isdecimal()` also accept non-ASCII digits.
+_ASCII_DIGITS = re.compile(r"[0-9]+")
+
+
+def _parse_minor_token(minor_token: str) -> int:
+    """
+    Parse a Databricks runtime minor-version token into a comparable int.
+
+    A numeric token (``'4'``) parses as-is. In DBR, an ``x`` (or ``x-<suffix>`` such as
+    ``x-photon-scala2``) minor denotes the latest *uncut* minor of a major, which is always ahead
+    of any already-released minor, so it maps to ``_UNCUT_MINOR`` (a ceiling) — ensuring
+    ``{major}.x`` sorts above every concrete minor. Any other token (e.g. ``'yyy'``) is malformed
+    and raises ``ValueError`` so callers surface it rather than silently treating it as uncut.
+
+    Matching uses an explicit ASCII-digit regex rather than ``str.isdigit()``, which also accepts
+    non-ASCII digits (e.g. superscripts, other scripts) that DBR version strings never contain.
+    """
+    if _ASCII_DIGITS.fullmatch(minor_token):
+        return int(minor_token)
+    if minor_token == "x" or minor_token.startswith("x-"):
+        return _UNCUT_MINOR
+    raise ValueError(f"Unrecognized Databricks runtime minor version token: {minor_token!r}")
+
+
+def parse_dbr_runtime_major_minor(dbr_version: str) -> tuple[int, int]:
+    """
+    Extract the leading ``(major, minor)`` integer components from a raw Databricks
+    runtime version string returned by ``current_version().dbr_version``.
+
+    Handles both the legacy ``'{major}.{minor}.x-scala...'`` format and the newer
+    ``'{major}.x-<suffix>'`` format, e.g.::
+
+        '15.4.x-scala2.12'            -> (15, 4)
+        '18.x-aarch64-photon-scala2'  -> (18, 999)
+
+    In DBR, ``{major}.x`` denotes the latest *uncut* minor of that major, which is always ahead
+    of any already-released minor. So a non-numeric minor (e.g. ``'x'``) maps to ``_UNCUT_MINOR``
+    (a ceiling), ensuring ``{major}.x`` compares greater than any concrete ``{major}.{minor}``.
+
+    Note: the SQL ``dbr_version`` string always carries a minor (or ``.x``), so a bare major
+    (``'18'``) is not expected here and is tolerated as uncut. This differs from
+    ``DatabricksRuntimeVersion.parse``, whose env-var input treats a bare major as malformed and
+    raises — the two entry points parse different-shaped inputs, so the contracts intentionally
+    differ.
+    """
+    parts = dbr_version.split(".")
+    major = int(parts[0])
+    minor = _parse_minor_token(parts[1]) if len(parts) > 1 else _UNCUT_MINOR
+    return major, minor
 
 
 def get_dbconnect_udf_sandbox_info(spark):
@@ -334,10 +401,14 @@ def get_dbconnect_udf_sandbox_info(spark):
     ):
         return _dbconnect_udf_sandbox_info_cache
 
-    # version is like '15.4.x-scala2.12'
+    # version is like '15.4.x-scala2.12' (legacy) or '18.x-aarch64-photon-scala2' (newer images).
     version = spark.sql("SELECT current_version().dbr_version").collect()[0][0]
-    major, minor, *_rest = version.split(".")
-    runtime_version = f"{major}.{minor}"
+    major, minor = parse_dbr_runtime_major_minor(version)
+    # Render an uncut minor as the honest '{major}.x' (not '{major}.999'); both round-trip through
+    # `parse_dbr_runtime_major_minor`. In the serverless-connect branch below this value also
+    # becomes `image_version`, where being dashless keeps `_verify_prebuilt_env`'s archive-name
+    # `split("-")` intact. (The Databricks-runtime branch sets `image_version` independently.)
+    runtime_version = f"{major}.x" if minor == _UNCUT_MINOR else f"{major}.{minor}"
 
     # For Databricks Serverless python REPL,
     # the UDF sandbox runs on client image, which has version like 'client.1.1'
@@ -495,8 +566,12 @@ def get_repl_id():
     Returns:
         The ID of the current Databricks Python REPL.
     """
-    # Attempt to fetch the REPL ID from the Python REPL's entrypoint object. This REPL ID
-    # is guaranteed to be set upon REPL startup in DBR / MLR 9.0
+    try:
+        return _get_runtime_integration_client().getReplId()
+    except Exception:
+        pass
+
+    # Fallback for runtimes without runtime_integration_client: use entry_point directly.
     try:
         dbutils = _get_dbutils()
         repl_id = dbutils.entry_point.getReplId()
@@ -548,15 +623,6 @@ def get_job_type_info():
     try:
         return _get_context_tag("jobType")
     except Exception:
-        return None
-
-
-@_use_repl_context_if_available("commandRunId")
-def get_command_run_id():
-    try:
-        return _get_command_context().commandRunId().get()
-    except Exception:
-        # Older runtimes may not have the commandRunId available
         return None
 
 
@@ -652,8 +718,7 @@ def warn_on_deprecated_cross_workspace_registry_uri(registry_uri):
 def get_workspace_info_from_databricks_secrets(tracking_uri):
     profile, key_prefix = get_db_info_from_uri(tracking_uri)
     if key_prefix:
-        dbutils = _get_dbutils()
-        if dbutils:
+        if dbutils := _get_dbutils():
             workspace_id = dbutils.secrets.get(scope=profile, key=key_prefix + "-workspace-id")
             workspace_host = dbutils.secrets.get(scope=profile, key=key_prefix + "-host")
             return workspace_host, workspace_id
@@ -737,8 +802,7 @@ class TrackingURIConfigProvider(DatabricksConfigProvider):
         scope, key_prefix = get_db_info_from_uri(self.tracking_uri)
 
         if scope and key_prefix:
-            dbutils = _get_dbutils()
-            if dbutils:
+            if dbutils := _get_dbutils():
                 # Prefix differentiates users and is provided as path information in the URI
                 host = dbutils.secrets.get(scope=scope, key=key_prefix + "-host")
                 token = dbutils.secrets.get(scope=scope, key=key_prefix + "-token")
@@ -770,7 +834,6 @@ def get_databricks_host_creds(server_uri=None):
 
     .. Warning:: This API is deprecated. In the future it might be removed.
     """
-
     if MLFLOW_ENABLE_DB_SDK.get():
         from databricks.sdk import WorkspaceClient
 
@@ -779,12 +842,13 @@ def get_databricks_host_creds(server_uri=None):
         if key_prefix is not None:
             try:
                 config = TrackingURIConfigProvider(server_uri).get_config()
-                WorkspaceClient(host=config.host, token=config.token)
+                ws = WorkspaceClient(host=config.host, token=config.token)
                 return MlflowHostCreds(
                     config.host,
                     token=config.token,
                     use_databricks_sdk=True,
                     use_secret_scope_token=True,
+                    workspace_id=getattr(ws.config, "workspace_id", None),
                 )
             except Exception as e:
                 raise MlflowException(
@@ -803,7 +867,8 @@ def get_databricks_host_creds(server_uri=None):
             # it will try to read authentication information by the following ways:
             # 1. Read dynamic generated token via databricks `dbutils`.
             # 2. parse relevant environment variables (such as DATABRICKS_HOST + DATABRICKS_TOKEN
-            #    or DATABRICKS_HOST + DATABRICKS_CLIENT_ID + DATABRICKS_CLIENT_SECRET)
+            #    or DATABRICKS_HOST + DATABRICKS_CLIENT_ID + DATABRICKS_CLIENT_SECRET
+            #    or DATABRICKS_HOST + DATABRICKS_AUTH_TYPE + OIDC env vars)
             #    to get authentication information
             # 3. parse ~/.databrickscfg file (generated by databricks-CLI command-line tool)
             #    to get authentication information.
@@ -811,21 +876,55 @@ def get_databricks_host_creds(server_uri=None):
             # support various authentication ways, so that it does not provide API
             # to get credential values. Instead, we can use ``WorkspaceClient``
             # API to invoke databricks shard restful APIs.
-            WorkspaceClient(profile=profile)
-            use_databricks_sdk = True
-            databricks_auth_profile = profile
+            #
+            # Only pass profile if explicitly set. Passing profile=None causes the SDK to skip
+            # environment-variable-based auth methods like OIDC (file-oidc auth type).
+            ws = WorkspaceClient(profile=profile) if profile else WorkspaceClient()
         except Exception as e:
-            _logger.debug(f"Failed to create databricks SDK workspace client, error: {e!r}")
+            _logger.warning(
+                f"Failed to create databricks SDK workspace client, error: {e!r}. "
+                "Falling back to legacy authentication."
+            )
             use_databricks_sdk = False
             databricks_auth_profile = None
+            # Config resolves workspace_id from env vars, .databrickscfg, or host
+            # discovery without requiring valid credentials, so try reading it even
+            # when WorkspaceClient auth fails (needed for SPOG header propagation).
+            try:
+                from databricks.sdk.config import Config as DatabricksConfig
+
+                workspace_id = getattr(DatabricksConfig(profile=profile), "workspace_id", None)
+            except Exception:
+                workspace_id = None
+        else:
+            use_databricks_sdk = True
+            databricks_auth_profile = profile
+            # workspace_id is best-effort. Older databricks-sdk releases (<0.30) don't have
+            # Config.workspace_id; pre-fix versions of this function let the resulting
+            # AttributeError nuke `use_databricks_sdk`, which made OAuth M2M fall through
+            # to the legacy auth path and surface a misleading "set MLFLOW_ENABLE_DB_SDK"
+            # error to the user even though they had already set it.
+            workspace_id = getattr(ws.config, "workspace_id", None)
     else:
         use_databricks_sdk = False
         databricks_auth_profile = None
+        workspace_id = None
 
-    config = _get_databricks_creds_config(server_uri)
-
-    if not config:
-        _fail_malformed_databricks_auth(profile)
+    try:
+        config = _get_databricks_creds_config(server_uri)
+    except MlflowException:
+        # Legacy credential providers require a token or password and fail for SDK-only
+        # auth flows like OIDC, Azure CLI, or Azure Managed Identity. When the SDK
+        # already authenticated, fall back to the SDK's resolved host and skip MLflow's
+        # legacy credential fields (the SDK handles auth internally on each request).
+        if use_databricks_sdk:
+            return MlflowHostCreds(
+                ws.config.host,
+                use_databricks_sdk=True,
+                databricks_auth_profile=databricks_auth_profile,
+                workspace_id=workspace_id,
+            )
+        raise
 
     return MlflowHostCreds(
         config.host,
@@ -837,7 +936,106 @@ def get_databricks_host_creds(server_uri=None):
         client_secret=config.client_secret,
         use_databricks_sdk=use_databricks_sdk,
         databricks_auth_profile=databricks_auth_profile,
+        workspace_id=workspace_id,
     )
+
+
+_DATABRICKS_SDK_SCOPES_MIN_VERSION = "0.74.0"
+
+
+def check_databricks_sdk_supports_scopes():
+    """
+    Check if the installed databricks-sdk version supports the 'scopes' parameter
+    for WorkspaceClient.
+
+    Raises:
+        MlflowException: If databricks-sdk version is < 0.74.0
+    """
+
+    sdk_version = mlflow.utils.get_installed_version("databricks-sdk")
+    if sdk_version is None:
+        raise MlflowException.invalid_parameter_value(
+            "databricks-sdk is not installed or its version could not be determined. "
+            "Please install with: pip install databricks-sdk>=0.74.0",
+        )
+
+    if sdk_version < Version(_DATABRICKS_SDK_SCOPES_MIN_VERSION):
+        raise MlflowException.invalid_parameter_value(
+            f"The 'scopes' parameter requires databricks-sdk>="
+            f"{_DATABRICKS_SDK_SCOPES_MIN_VERSION}. You have version {sdk_version}. "
+            "Please upgrade with: pip install --upgrade databricks-sdk",
+        )
+
+
+def get_databricks_workspace_client_config(server_uri: str, scopes: list[str] | None = None):
+    from databricks.sdk import WorkspaceClient
+
+    # Only pass scopes if provided to avoid breaking older databricks-sdk versions
+    kwargs = {}
+    if scopes is not None:
+        check_databricks_sdk_supports_scopes()
+        kwargs["scopes"] = scopes
+
+    profile, key_prefix = get_db_info_from_uri(server_uri)
+    profile = profile or os.environ.get("DATABRICKS_CONFIG_PROFILE")
+    if key_prefix is not None:
+        config = TrackingURIConfigProvider(server_uri).get_config()
+        return WorkspaceClient(host=config.host, token=config.token, **kwargs).config
+
+    # Only pass profile if explicitly set to avoid breaking env-based auth (OIDC, Azure CLI, etc.)
+    if profile:
+        kwargs["profile"] = profile
+    return WorkspaceClient(**kwargs).config
+
+
+_TRACE_CATALOG_REQUIRED_PRIVILEGES = {
+    "catalog": {"USE_CATALOG"},
+    "schema": {"USE_SCHEMA", "CREATE_TABLE"},
+}
+
+
+def get_default_trace_catalog(server_uri: str, schema_name: str = "default") -> str | None:
+    """
+    Return the workspace default catalog if the current user can store traces in
+    ``<catalog>.<schema_name>``, or ``None`` if it is unset, missing, inaccessible,
+    or the user neither owns it nor holds the required privileges.
+    """
+    from databricks.sdk import WorkspaceClient
+    from databricks.sdk.errors import NotFound, PermissionDenied
+
+    w = WorkspaceClient(config=get_databricks_workspace_client_config(server_uri))
+    try:
+        return _check_default_trace_catalog(w, schema_name)
+    except (NotFound, PermissionDenied):
+        return None
+
+
+def _check_default_trace_catalog(w, schema_name: str) -> str | None:
+    catalog_name = w.settings.default_namespace.get().namespace.value
+    if not catalog_name:
+        return None
+
+    user = w.current_user.me().user_name
+    for securable_type, full_name, api in [
+        ("catalog", catalog_name, w.catalogs),
+        ("schema", f"{catalog_name}.{schema_name}", w.schemas),
+    ]:
+        effective = w.grants.get_effective(securable_type, full_name, principal=user)
+        granted = {
+            p.privilege.value
+            for a in effective.privilege_assignments or []
+            for p in a.privileges or []
+            if p.privilege
+        }
+        if (
+            "ALL_PRIVILEGES" not in granted
+            and not (_TRACE_CATALOG_REQUIRED_PRIVILEGES[securable_type] <= granted)
+            # An owner holds every privilege on the object, but the grants API does not
+            # report privileges that come from ownership.
+            and api.get(full_name).owner != user
+        ):
+            return None
+    return catalog_name
 
 
 @_use_repl_context_if_available("mlflowGitRepoUrl")
@@ -905,7 +1103,7 @@ def is_running_in_ipython_environment():
         return False
 
 
-def get_databricks_run_url(tracking_uri: str, run_id: str, artifact_path=None) -> Optional[str]:
+def get_databricks_run_url(tracking_uri: str, run_id: str, artifact_path=None) -> str | None:
     """
     Obtains a Databricks URL corresponding to the specified MLflow Run, optionally referring
     to an artifact within the run.
@@ -941,7 +1139,7 @@ def get_databricks_run_url(tracking_uri: str, run_id: str, artifact_path=None) -
         return None
 
 
-def get_databricks_model_version_url(registry_uri: str, name: str, version: str) -> Optional[str]:
+def get_databricks_model_version_url(registry_uri: str, name: str, version: str) -> str | None:
     """Obtains a Databricks URL corresponding to the specified Model Version.
 
     Args:
@@ -977,12 +1175,12 @@ class DatabricksWorkspaceInfo:
     WORKSPACE_HOST_ENV_VAR = "_DATABRICKS_WORKSPACE_HOST"
     WORKSPACE_ID_ENV_VAR = "_DATABRICKS_WORKSPACE_ID"
 
-    def __init__(self, host: str, workspace_id: Optional[str] = None):
+    def __init__(self, host: str, workspace_id: str | None = None):
         self.host = host
         self.workspace_id = workspace_id
 
     @classmethod
-    def from_environment(cls) -> Optional[DatabricksWorkspaceInfoType]:
+    def from_environment(cls) -> DatabricksWorkspaceInfoType | None:
         if DatabricksWorkspaceInfo.WORKSPACE_HOST_ENV_VAR in os.environ:
             return DatabricksWorkspaceInfo(
                 host=os.environ[DatabricksWorkspaceInfo.WORKSPACE_HOST_ENV_VAR],
@@ -1001,7 +1199,7 @@ class DatabricksWorkspaceInfo:
         return env
 
 
-def get_databricks_workspace_info_from_uri(tracking_uri: str) -> Optional[DatabricksWorkspaceInfo]:
+def get_databricks_workspace_info_from_uri(tracking_uri: str) -> DatabricksWorkspaceInfo | None:
     if not is_databricks_uri(tracking_uri):
         return None
 
@@ -1027,8 +1225,7 @@ def get_databricks_workspace_info_from_uri(tracking_uri: str) -> Optional[Databr
 
 
 def check_databricks_secret_scope_access(scope_name):
-    dbutils = _get_dbutils()
-    if dbutils:
+    if dbutils := _get_dbutils():
         try:
             dbutils.secrets.list(scope_name)
         except Exception as e:
@@ -1042,12 +1239,41 @@ def check_databricks_secret_scope_access(scope_name):
             )
 
 
+def get_sgc_job_run_id() -> str | None:
+    """
+    Retrieves the Serverless GPU Compute (SGC) job run ID from Databricks.
+
+    This function is used to enable automatic run resumption for SGC jobs by fetching
+    the job run ID. It first checks the Databricks widget parameter, then falls back
+    to checking the environment variable if the widget is not found.
+
+    Returns:
+        str or None: The SGC job run ID if available, otherwise None. Returns None
+        when neither the widget nor environment variable is set.
+    """
+    try:
+        dbutils = _get_dbutils()
+        if job_run_id := dbutils.widgets.get("SERVERLESS_GPU_COMPUTE_ASSOCIATED_JOB_RUN_ID"):
+            _logger.debug(f"SGC job run ID from dbutils widget: {job_run_id}")
+            return job_run_id
+    except _NoDbutilsError:
+        _logger.debug("dbutils not available, checking environment variable")
+    except Exception as e:
+        _logger.debug(f"Failed to retrieve SGC job run ID from dbutils widget: {e}", exc_info=True)
+
+    if job_run_id := _SERVERLESS_GPU_COMPUTE_ASSOCIATED_JOB_RUN_ID.get():
+        _logger.debug(f"SGC job run ID from environment variable: {job_run_id}")
+        return job_run_id
+
+    return None
+
+
 def _construct_databricks_run_url(
     host: str,
     experiment_id: str,
     run_id: str,
-    workspace_id: Optional[str] = None,
-    artifact_path: Optional[str] = None,
+    workspace_id: str | None = None,
+    artifact_path: str | None = None,
 ) -> str:
     run_url = host
     if workspace_id and workspace_id != "0":
@@ -1062,7 +1288,7 @@ def _construct_databricks_run_url(
 
 
 def _construct_databricks_model_version_url(
-    host: str, name: str, version: str, workspace_id: Optional[str] = None
+    host: str, name: str, version: str, workspace_id: str | None = None
 ) -> str:
     model_version_url = host
     if workspace_id and workspace_id != "0":
@@ -1074,7 +1300,7 @@ def _construct_databricks_model_version_url(
 
 
 def _construct_databricks_logged_model_url(
-    workspace_url: str, experiment_id: str, model_id: str, workspace_id: Optional[str] = None
+    workspace_url: str, experiment_id: str, model_id: str, workspace_id: str | None = None
 ) -> str:
     """
     Get a Databricks URL for a given registered model version in Unity Catalog.
@@ -1093,7 +1319,7 @@ def _construct_databricks_logged_model_url(
 
 
 def _construct_databricks_uc_registered_model_url(
-    workspace_url: str, registered_model_name: str, version: str, workspace_id: Optional[str] = None
+    workspace_url: str, registered_model_name: str, version: str, workspace_id: str | None = None
 ) -> str:
     """
     Get a Databricks URL for a given registered model version in Unity Catalog.
@@ -1115,8 +1341,8 @@ def _construct_databricks_uc_registered_model_url(
 def _print_databricks_deployment_job_url(
     model_name: str,
     job_id: str,
-    workspace_url: Optional[str] = None,
-    workspace_id: Optional[str] = None,
+    workspace_url: str | None = None,
+    workspace_id: str | None = None,
 ) -> str:
     if not workspace_url:
         workspace_url = get_workspace_url()
@@ -1141,6 +1367,7 @@ def _get_databricks_creds_config(tracking_uri):
     # configuration providers defined in legacy Databricks CLI python library to
     # read token values.
     profile, key_prefix = get_db_info_from_uri(tracking_uri)
+    profile = profile or os.environ.get("DATABRICKS_CONFIG_PROFILE")
 
     config = None
 
@@ -1216,7 +1443,7 @@ def get_databricks_env_vars(tracking_uri):
 
 def _get_databricks_serverless_env_vars() -> dict[str, str]:
     """
-    Returns the environment variables required to to initialize WorkspaceClient in a subprocess
+    Returns the environment variables required to initialize WorkspaceClient in a subprocess
     with serverless compute.
 
     Note:
@@ -1240,23 +1467,33 @@ class DatabricksRuntimeVersion(NamedTuple):
     is_client_image: bool
     major: int
     minor: int
+    is_gpu_image: bool
 
     @classmethod
-    def parse(cls, databricks_runtime: Optional[str] = None):
+    def parse(cls, databricks_runtime: str | None = None):
         dbr_version = databricks_runtime or get_databricks_runtime_version()
         try:
+            is_gpu_image = dbr_version.endswith("-gpu")
+            if is_gpu_image:
+                dbr_version = dbr_version[:-4]
+
             dbr_version_splits = dbr_version.split(".", maxsplit=2)
             if dbr_version_splits[0] == "client":
                 is_client_image = True
                 major = int(dbr_version_splits[1])
-                minor = int(dbr_version_splits[2]) if len(dbr_version_splits) > 2 else 0
+                has_minor = len(dbr_version_splits) > 2
+                minor = _parse_minor_token(dbr_version_splits[2]) if has_minor else 0
             else:
                 is_client_image = False
                 major = int(dbr_version_splits[0])
-                minor = int(dbr_version_splits[1])
-            return cls(is_client_image, major, minor)
-        except Exception:
-            raise MlflowException(f"Failed to parse databricks runtime version '{dbr_version}'.")
+                # A missing minor (e.g. bare "13") is still an error; a present but non-numeric
+                # minor (e.g. "18.x-photon-scala2") is the latest uncut minor of that major.
+                minor = _parse_minor_token(dbr_version_splits[1])
+            return cls(is_client_image, major, minor, is_gpu_image)
+        except Exception as e:
+            raise MlflowException(
+                f"Failed to parse databricks runtime version '{dbr_version}'."
+            ) from e
 
 
 def get_databricks_runtime_major_minor_version():
@@ -1280,12 +1517,22 @@ def _init_databricks_dynamic_token_config_provider(entry_point):
     dbr_version = get_databricks_runtime_major_minor_version()
     dbr_major_minor_version = (dbr_version.major, dbr_version.minor)
 
+    # `entry_point.getLogger()` is only used to emit best-effort usage telemetry below. It is
+    # unavailable on some runtimes (e.g. serverless, where the Py4J entry point is disabled), so
+    # resolve it once at construction time and skip logging if it cannot be obtained rather than
+    # failing credential resolution. Resolving here (instead of in `get_config()`) avoids emitting
+    # the debug log on every credential refresh.
+    try:
+        entry_point_logger = entry_point.getLogger()
+    except Exception as e:
+        entry_point_logger = None
+        _logger.debug(f"Failed to get Databricks entry point logger: {e}")
+
     # the CLI code in client-branch-1.0 is the same as in the 15.0 runtime branch
     if dbr_version.is_client_image or dbr_major_minor_version >= (13, 2):
 
         class DynamicConfigProvider(DatabricksConfigProvider):
             def get_config(self):
-                logger = entry_point.getLogger()
                 try:
                     from dbruntime.databricks_repl_context import get_context
 
@@ -1314,11 +1561,17 @@ def _init_databricks_dynamic_token_config_provider(entry_point):
                     # Using apiToken from command context would return back the token which is not
                     # refreshed.
                     fallback_api_token_option = notebook_utils.getContext().apiToken()
-                    logger.logUsage(
-                        "refreshableTokenNotFound",
-                        {"api_url": api_url},
-                        None,
-                    )
+                    if entry_point_logger is not None:
+                        # Best-effort telemetry: never let a logging failure prevent the fallback
+                        # token retrieval below.
+                        try:
+                            entry_point_logger.logUsage(
+                                "refreshableTokenNotFound",
+                                {"api_url": api_url},
+                                None,
+                            )
+                        except Exception as e:
+                            _logger.debug(f"Failed to emit `refreshableTokenNotFound` usage: {e}")
                     if fallback_api_token_option.isDefined():
                         api_token = fallback_api_token_option.get()
 
@@ -1330,6 +1583,7 @@ def _init_databricks_dynamic_token_config_provider(entry_point):
                 return DatabricksConfig.from_token(
                     host=api_url, token=api_token, insecure=ssl_trust_all
                 )
+
     elif dbr_major_minor_version >= (10, 3):
 
         class DynamicConfigProvider(DatabricksConfigProvider):
@@ -1360,6 +1614,7 @@ def _init_databricks_dynamic_token_config_provider(entry_point):
                 return DatabricksConfig.from_token(
                     host=api_url_option.get(), token=api_token_option.get(), insecure=ssl_trust_all
                 )
+
     else:
 
         class DynamicConfigProvider(DatabricksConfigProvider):
@@ -1396,36 +1651,35 @@ def get_databricks_nfs_temp_dir():
     entry_point = _get_dbutils().entry_point
     if getpass.getuser().lower() == "root":
         return entry_point.getReplNFSTempDir()
-    else:
-        try:
-            # If it is not ROOT user, it means the code is running in Safe-spark.
-            # In this case, we should get temporary directory of current user.
-            # and `getReplNFSTempDir` will be deprecated for this case.
-            return entry_point.getUserNFSTempDir()
-        except Exception:
-            # fallback
-            return entry_point.getReplNFSTempDir()
+    try:
+        return _get_runtime_integration_client().getUserNFSTempDir()
+    except Exception:
+        pass
+    try:
+        return entry_point.getUserNFSTempDir()
+    except Exception:
+        return entry_point.getReplNFSTempDir()
 
 
 def get_databricks_local_temp_dir():
     entry_point = _get_dbutils().entry_point
     if getpass.getuser().lower() == "root":
         return entry_point.getReplLocalTempDir()
-    else:
-        try:
-            # If it is not ROOT user, it means the code is running in Safe-spark.
-            # In this case, we should get temporary directory of current user.
-            # and `getReplLocalTempDir` will be deprecated for this case.
-            return entry_point.getUserLocalTempDir()
-        except Exception:
-            # fallback
-            return entry_point.getReplLocalTempDir()
+    try:
+        return _get_runtime_integration_client().getUserLocalTempDir()
+    except Exception:
+        pass
+    try:
+        return entry_point.getUserLocalTempDir()
+    except Exception:
+        return entry_point.getReplLocalTempDir()
 
 
-def stage_model_for_databricks_model_serving(model_name: str, model_version: str):
+def stage_model_for_databricks_model_serving(model_name: str, model_version: str, host_creds=None):
+    endpoint = "/api/2.0/serving-endpoints:stageDeployment"
     response = http_request(
-        host_creds=get_databricks_host_creds(),
-        endpoint="/api/2.0/serving-endpoints:stageDeployment",
+        host_creds=host_creds or get_databricks_host_creds(),
+        endpoint=endpoint,
         method="POST",
         raise_on_status=False,
         json={
@@ -1433,4 +1687,110 @@ def stage_model_for_databricks_model_serving(model_name: str, model_version: str
             "model_version": model_version,
         },
     )
-    augmented_raise_for_status(response)
+    # Raises RestException so callers can act on the server's error_code.
+    verify_rest_response(response, endpoint)
+
+
+def get_databricks_model_serving_staging_status(
+    model_name: str, model_version: str, host_creds=None
+) -> dict[str, Any]:
+    endpoint = "/api/2.0/serving-endpoints:checkModelDeploymentStagingStatus"
+    response = http_request(
+        host_creds=host_creds or get_databricks_host_creds(),
+        endpoint=endpoint,
+        method="POST",
+        raise_on_status=False,
+        json={"model": model_name, "model_version": model_version},
+    )
+    verify_rest_response(response, endpoint)
+    return response.json().get("status") or {}
+
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def databricks_api_disabled(api_name: str = "This API", alternative: str | None = None):
+    """
+    Decorator that disables an API method when used with Databricks.
+
+    This decorator checks if the tracking URI is a Databricks URI and raises an error if so.
+
+    Args:
+        api_name: Name of the API for the error message.
+        alternative: Optional alternative solution to suggest in the error message.
+
+    Returns:
+        Decorator function that wraps the method to check for Databricks.
+    """
+
+    def decorator(func: Callable[P, T]) -> Callable[P, T]:
+        @functools.wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
+            from mlflow.tracking import get_tracking_uri
+
+            tracking_uri = get_tracking_uri()
+            if not is_databricks_uri(tracking_uri):
+                return func(*args, **kwargs)
+
+            error_msg = f"{api_name} is not supported in Databricks environments."
+            if alternative:
+                error_msg += f" {alternative}"
+
+            raise MlflowException(
+                error_msg,
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+
+        return wrapper
+
+    return decorator
+
+
+def invoke_databricks_app(
+    app_invocation_url: str, payload: dict[str, Any], config
+) -> dict[str, Any]:
+    """
+    Invoke Databricks App /invocations endpoint with OAuth authentication.
+
+    Databricks Apps require OAuth authentication and do not support PAT tokens. This function
+    uses the provided config to authenticate to the app.
+
+    Args:
+        app_invocation_url: Full app invocation URL
+            (e.g., "https://app-123.aws.databricksapps.com/invocations")
+        payload: Request payload in the format expected by the app.
+        config: Databricks SDK Config object with OAuth credentials.
+
+    Returns:
+        Response dictionary from the app
+
+    Raises:
+        MlflowException: If authentication is not OAuth-based or request fails
+    """
+    # Verify OAuth authentication and get access token.
+    # config.oauth_token() raises an exception if not using an OAuth provider.
+    try:
+        oauth_token = config.oauth_token().access_token
+    except Exception as e:
+        raise MlflowException(
+            f"Databricks Apps require OAuth authentication. {e}\n\n"
+            "See https://docs.databricks.com/aws/en/dev-tools/auth/oauth-u2m or "
+            "https://docs.databricks.com/aws/en/dev-tools/auth/oauth-m2m for details.",
+            error_code=INVALID_PARAMETER_VALUE,
+        ) from e
+
+    # Parse app URL into host and endpoint for http_request
+    parsed = urlparse(app_invocation_url)
+    host = f"{parsed.scheme}://{parsed.netloc}"
+    endpoint = parsed.path
+
+    # Create host creds with OAuth token for the app host
+    host_creds = MlflowHostCreds(host=host, token=oauth_token)
+    response = http_request(
+        host_creds=host_creds,
+        endpoint=endpoint,
+        method="POST",
+        json=payload,
+    )
+    return response.json()

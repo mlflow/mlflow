@@ -1,14 +1,18 @@
 import json
 import logging
-from typing import Any, Optional
+from typing import Any
 
 from botocore.eventstream import EventStream
 
-from mlflow.bedrock.chat import convert_message_to_mlflow_chat
-from mlflow.bedrock.utils import capture_exception
+from mlflow.bedrock.utils import (
+    capture_exception,
+    parse_complete_token_usage_from_response,
+    parse_partial_token_usage_from_response,
+)
 from mlflow.entities.span import LiveSpan
 from mlflow.entities.span_event import SpanEvent
-from mlflow.tracing.utils import set_span_chat_messages
+from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.tracing.utils import TraceJSONEncoder
 
 _logger = logging.getLogger(__name__)
 
@@ -30,7 +34,7 @@ class BaseEventStreamWrapper:
         self,
         stream: EventStream,
         span: LiveSpan,
-        inputs: Optional[dict[str, Any]] = None,
+        inputs: dict[str, Any] | None = None,
     ):
         self._stream = stream
         self._span = span
@@ -62,15 +66,73 @@ class BaseEventStreamWrapper:
         self._span.end()
 
 
+def _extract_token_usage_from_chunk(chunk: dict[str, Any]) -> dict[str, int] | None:
+    """Extract partial token usage from streaming chunk.
+
+    Args:
+        chunk: A single streaming chunk from Bedrock API.
+
+    Returns:
+        Token usage dictionary with standardized keys, or None if no usage found.
+    """
+    try:
+        match chunk:
+            case {"type": "message_start", "message": {"usage": usage}}:
+                pass
+            # Amazon Nova reports usage in the final chunk's metadata
+            case {"metadata": {"usage": usage}} | {"usage": usage}:
+                pass
+            case _:
+                return None
+        if isinstance(usage, dict):
+            return parse_partial_token_usage_from_response(usage)
+        return None
+    except (KeyError, TypeError, AttributeError) as e:
+        _logger.debug(f"Failed to extract token usage from chunk: {e}")
+        return None
+
+
 class InvokeModelStreamWrapper(BaseEventStreamWrapper):
-    """A wrapper class for a event stream returned by the InvokeModelWithResponseStream API."""
+    """A wrapper class for a event stream returned by the InvokeModelWithResponseStream API.
+
+    This wrapper intercepts streaming events from Bedrock's invoke_model_with_response_stream
+    API and accumulates token usage information across multiple chunks. It buffers partial
+    token usage data as it arrives and sets the final aggregated usage on the span when
+    the stream is exhausted.
+
+    Attributes:
+        _usage_buffer (dict): Internal buffer to accumulate token usage data from
+            streaming chunks. Uses TokenUsageKey constants as keys.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._usage_buffer = {}
+
+    def _buffer_token_usage_from_chunk(self, chunk: dict[str, Any]):
+        """Buffer token usage from streaming chunk."""
+        if usage_data := _extract_token_usage_from_chunk(chunk):
+            for token_key, token_value in usage_data.items():
+                self._usage_buffer[token_key] = token_value
 
     @capture_exception("Failed to handle event for the stream")
     def _handle_event(self, span, event):
+        """Process streaming event and buffer token usage."""
         chunk = json.loads(event["chunk"]["bytes"])
-        self._span.add_event(SpanEvent(name=chunk["type"], attributes={"json": json.dumps(chunk)}))
+        # Only Anthropic chunks carry "type"; OpenAI, Nova and Llama chunks do not.
+        self._span.add_event(
+            SpanEvent(name=chunk.get("type", "chunk"), attributes={"json": json.dumps(chunk)})
+        )
+
+        # Buffer usage information from streaming chunks
+        self._buffer_token_usage_from_chunk(chunk)
 
     def _close(self):
+        """Set accumulated token usage on span and end it."""
+        # Build a standardized usage dict from buffered data using the utility function
+        if usage_data := parse_complete_token_usage_from_response(self._usage_buffer):
+            self._span.set_attribute(SpanAttributeKey.CHAT_USAGE, usage_data)
+
         self._end_span()
 
 
@@ -97,19 +159,24 @@ class ConverseStreamWrapper(BaseEventStreamWrapper):
         self._response_builder.process_event(event_name, event[event_name])
         # Record raw event as a span event
         self._span.add_event(
-            SpanEvent(name=event_name, attributes={"json": json.dumps(event[event_name])})
+            SpanEvent(
+                name=event_name,
+                # reasoningContent.redactedContent arrives as bytes
+                attributes={"json": json.dumps(event[event_name], cls=TraceJSONEncoder)},
+            )
         )
 
     @capture_exception("Failed to record the accumulated response in the span")
     def _close(self):
-        # Record the accumulated response as the output of the span
+        """Set final response and token usage on span and end it."""
+        # Build a standardized usage dict and set it on the span if valid
         converse_response = self._response_builder.build()
         self._span.set_outputs(converse_response)
 
-        # Record the chat message attributes in the MLflow's standard format
-        messages = self._inputs.get("messages", []) + [converse_response["output"]["message"]]
-        mlflow_messages = [convert_message_to_mlflow_chat(m) for m in messages]
-        set_span_chat_messages(self._span, mlflow_messages)
+        raw_usage_data = converse_response.get("usage")
+        if isinstance(raw_usage_data, dict):
+            if usage_data := parse_complete_token_usage_from_response(raw_usage_data):
+                self._span.set_attribute(SpanAttributeKey.CHAT_USAGE, usage_data)
 
         self._end_span()
 
@@ -120,29 +187,31 @@ class _ConverseMessageBuilder:
     def __init__(self):
         self._role = "assistant"
         self._text_content_buffer = ""
-        self._tool_use = {}
+        self._tool_uses = []
         self._response = {}
 
-    def process_event(self, event_name: str, event_attr: dict):
+    def process_event(self, event_name: str, event_attr: dict[str, Any]):
         if event_name == "messageStart":
             self._role = event_attr["role"]
         elif event_name == "contentBlockStart":
             # ContentBlockStart event is only used for tool usage. It carries the tool id
             # and the name, but not the input arguments.
-            self._tool_use = {
+            self._tool_uses.append({
                 # In streaming, input is always string
                 "input": "",
                 **event_attr["start"]["toolUse"],
-            }
+            })
         elif event_name == "contentBlockDelta":
             delta = event_attr["delta"]
             if text := delta.get("text"):
                 self._text_content_buffer += text
             if tool_use := delta.get("toolUse"):
-                self._tool_use["input"] += tool_use["input"]
+                # Content blocks are streamed one after another, so a tool input delta
+                # belongs to the most recently started tool use.
+                self._tool_uses[-1]["input"] += tool_use["input"]
         elif event_name == "contentBlockStop":
             pass
-        elif event_name == "messageStop" or event_name == "metadata":
+        elif event_name in {"messageStop", "metadata"}:
             self._response.update(event_attr)
         else:
             _logger.debug(f"Unknown event, skipping: {event_name}")
@@ -152,8 +221,7 @@ class _ConverseMessageBuilder:
             "role": self._role,
             "content": [{"text": self._text_content_buffer}],
         }
-        if self._tool_use:
-            message["content"].append({"toolUse": self._tool_use})
+        message["content"].extend({"toolUse": tool_use} for tool_use in self._tool_uses)
 
         self._response.update({"output": {"message": message}})
 

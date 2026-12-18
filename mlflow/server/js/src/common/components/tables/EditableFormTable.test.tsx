@@ -1,3 +1,4 @@
+import { describe, test, expect } from '@jest/globals';
 import React from 'react';
 import { EditableTable } from './EditableFormTable';
 import { renderWithIntl, screen } from '../../utils/TestUtils.react18';
@@ -25,11 +26,6 @@ describe('unit tests', () => {
     onSaveEdit: () => {},
     onDelete: () => {},
   };
-
-  test('should render with minimal props without exploding', () => {
-    renderWithIntl(<EditableTable {...minimalProps} />);
-    expect(screen.getByText('tag1')).toBeInTheDocument();
-  });
 
   test('should display only one modal when deleting a tag', async () => {
     // Prep

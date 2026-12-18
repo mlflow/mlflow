@@ -1,8 +1,6 @@
 from unittest.mock import MagicMock, patch
 
-import langchain
 import pytest
-from langchain.agents import AgentExecutor
 from langchain_core.language_models.chat_models import SimpleChatModel
 from langchain_core.messages import (
     AIMessage,
@@ -11,10 +9,12 @@ from langchain_core.messages import (
     SystemMessage,
     ToolMessage,
 )
+from langchain_core.outputs import ChatGenerationChunk
 from langchain_core.outputs.chat_generation import ChatGeneration
 from langchain_core.outputs.generation import Generation
-from packaging.version import Version
+from pydantic import ValidationError
 
+from mlflow.exceptions import MlflowException
 from mlflow.langchain.utils.chat import (
     convert_lc_message_to_chat_message,
     parse_token_usage,
@@ -51,28 +51,258 @@ def test_convert_lc_message_to_chat_message(message, expected):
     assert convert_lc_message_to_chat_message(message) == expected
 
 
-@pytest.mark.skipif(
-    Version(langchain.__version__) < Version("0.1.0"),
-    reason="AIMessage does not have tool_calls attribute",
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            AIMessage(
+                content=[
+                    {"type": "text", "text": "Response text"},
+                    {"type": "tool_use", "id": "123", "name": "tool"},
+                ],
+                tool_calls=[{"id": "123", "name": "tool", "args": {}, "type": "tool_call"}],
+            ),
+            ChatMessage(
+                role="assistant",
+                content=[{"type": "text", "text": "Response text"}],
+                tool_calls=[
+                    _ToolCall(
+                        id="123",
+                        type="function",
+                        function=Function(name="tool", arguments="{}"),
+                    )
+                ],
+            ),
+        ),
+        (
+            AIMessage(
+                content=[
+                    {"type": "reasoning", "id": "rs_1", "summary": []},
+                    {
+                        "type": "function_call",
+                        "name": "tool",
+                        "arguments": "{}",
+                        "call_id": "123",
+                        "id": "fc_1",
+                    },
+                ],
+                tool_calls=[{"id": "123", "name": "tool", "args": {}, "type": "tool_call"}],
+            ),
+            ChatMessage(
+                role="assistant",
+                content=[{"type": "reasoning", "id": "rs_1", "summary": []}],
+                tool_calls=[
+                    _ToolCall(
+                        id="123",
+                        type="function",
+                        function=Function(name="tool", arguments="{}"),
+                    )
+                ],
+            ),
+        ),
+        (
+            AIMessage(
+                content="",
+                tool_calls=[{"id": "123", "name": "tool_name", "args": {"arg1": "val1"}}],
+            ),
+            ChatMessage(
+                role="assistant",
+                content=None,
+                tool_calls=[
+                    _ToolCall(
+                        id="123",
+                        type="function",
+                        function=Function(name="tool_name", arguments='{"arg1": "val1"}'),
+                    )
+                ],
+            ),
+        ),
+    ],
 )
-def test_convert_lc_message_to_chat_message_too_calls():
-    from langchain_core.messages import ToolCall
+def test_convert_lc_message_to_chat_message_tool_calls(message, expected):
+    assert convert_lc_message_to_chat_message(message) == expected
 
+
+def test_convert_lc_message_to_chat_message_bare_string_content():
+    message = HumanMessage(content=["hi ", {"type": "text", "text": "there"}])
+
+    assert convert_lc_message_to_chat_message(message) == ChatMessage(
+        role="user",
+        content=[
+            {"type": "text", "text": "hi "},
+            {"type": "text", "text": "there"},
+        ],
+    )
+
+
+def test_convert_lc_message_to_chat_message_bare_string_with_tool_call():
     message = AIMessage(
-        content="", tool_calls=[ToolCall(name="tool_name", args={"arg1": "val1"}, id="123")]
+        content=["Sure — ", {"type": "text", "text": "let me add"}],
+        tool_calls=[{"id": "call_1", "name": "add", "args": {"x": 1}, "type": "tool_call"}],
     )
 
     assert convert_lc_message_to_chat_message(message) == ChatMessage(
         role="assistant",
-        content=None,
+        content=[
+            {"type": "text", "text": "Sure — "},
+            {"type": "text", "text": "let me add"},
+        ],
         tool_calls=[
             _ToolCall(
-                id="123",
+                id="call_1",
                 type="function",
-                function=Function(name="tool_name", arguments='{"arg1": "val1"}'),
+                function=Function(name="add", arguments='{"x": 1}'),
             )
         ],
     )
+
+
+def test_convert_lc_message_to_chat_message_empty_string_with_tool_use():
+    # Streaming aggregation can produce ["", {...}] before a tool call. The empty
+    # string must not turn into a text part, so content stays None.
+    message = AIMessage(
+        content=["", {"type": "tool_use", "id": "call_1", "name": "add"}],
+        tool_calls=[{"id": "call_1", "name": "add", "args": {"x": 1}, "type": "tool_call"}],
+    )
+
+    result = convert_lc_message_to_chat_message(message)
+
+    assert result.content is None
+
+
+def test_convert_lc_message_to_chat_message_unknown_dict_block_raises_validation_error():
+    # A dict without a recognized ``type`` should fail validation, not KeyError.
+    message = AIMessage(
+        content=[{"text": "x"}],
+        tool_calls=[{"id": "call_1", "name": "add", "args": {}, "type": "tool_call"}],
+    )
+    with pytest.raises(ValidationError, match="Unable to extract tag using discriminator 'type'"):
+        convert_lc_message_to_chat_message(message)
+
+
+def test_convert_lc_message_to_chat_message_audio_content():
+    message = HumanMessage(
+        content=[
+            {"type": "text", "text": "What is this audio?"},
+            {
+                "type": "audio",
+                "source_type": "base64",
+                "data": "SGVsbG8=",
+                "mime_type": "audio/wav",
+            },
+        ]
+    )
+    result = convert_lc_message_to_chat_message(message)
+    assert result.role == "user"
+    assert len(result.content) == 2
+    assert result.content[0].type == "text"
+    assert result.content[0].text == "What is this audio?"
+    assert result.content[1].type == "input_audio"
+    assert result.content[1].input_audio.data == "SGVsbG8="
+    assert result.content[1].input_audio.format == "wav"
+
+
+def test_convert_lc_message_to_chat_message_audio_mp3():
+    message = HumanMessage(
+        content=[
+            {
+                "type": "audio",
+                "source_type": "base64",
+                "data": "AAAA",
+                "mime_type": "audio/mp3",
+            },
+        ]
+    )
+    result = convert_lc_message_to_chat_message(message)
+    assert result.content[0].type == "input_audio"
+    assert result.content[0].input_audio.data == "AAAA"
+    assert result.content[0].input_audio.format == "mp3"
+
+
+def test_convert_lc_message_to_chat_message_audio_mpeg():
+    message = HumanMessage(
+        content=[
+            {
+                "type": "audio",
+                "source_type": "base64",
+                "data": "AAAA",
+                "mime_type": "audio/mpeg",
+            },
+        ]
+    )
+    result = convert_lc_message_to_chat_message(message)
+    assert result.content[0].type == "input_audio"
+    assert result.content[0].input_audio.data == "AAAA"
+    assert result.content[0].input_audio.format == "mp3"
+
+
+def test_convert_lc_message_to_chat_message_reasoning_content():
+    message = AIMessage(
+        content=[
+            {
+                "type": "reasoning",
+                "summary": [{"type": "summary_text", "text": "No need to retrieve."}],
+            },
+            {"type": "text", "text": "How can I help you today?"},
+        ]
+    )
+    result = convert_lc_message_to_chat_message(message)
+    assert result.role == "assistant"
+    assert len(result.content) == 2
+    assert result.content[0].type == "reasoning"
+    assert result.content[0].summary[0].text == "No need to retrieve."
+    assert result.content[1].type == "text"
+    assert result.content[1].text == "How can I help you today?"
+
+
+def test_convert_lc_message_to_chat_message_string_content_unchanged():
+    message = HumanMessage(content="just text")
+    result = convert_lc_message_to_chat_message(message)
+    assert result.content == "just text"
+
+
+def test_convert_lc_message_audio_url_source_raises():
+    message = HumanMessage(
+        content=[
+            {
+                "type": "audio",
+                "source_type": "url",
+                "url": "https://example.com/audio.wav",
+                "mime_type": "audio/wav",
+            },
+        ]
+    )
+    with pytest.raises(MlflowException, match="Only base64-encoded audio"):
+        convert_lc_message_to_chat_message(message)
+
+
+def test_convert_lc_message_audio_no_mime_type_raises():
+    message = HumanMessage(
+        content=[
+            {
+                "type": "audio",
+                "source_type": "base64",
+                "data": "SGVsbG8=",
+            },
+        ]
+    )
+    with pytest.raises(MlflowException, match="Only base64-encoded audio"):
+        convert_lc_message_to_chat_message(message)
+
+
+def test_convert_lc_message_audio_unsupported_format_raises():
+    message = HumanMessage(
+        content=[
+            {
+                "type": "audio",
+                "source_type": "base64",
+                "data": "SGVsbG8=",
+                "mime_type": "audio/ogg",
+            },
+        ]
+    )
+    with pytest.raises(MlflowException, match="Unsupported audio format"):
+        convert_lc_message_to_chat_message(message)
 
 
 def test_transform_response_to_chat_format_no_conversion():
@@ -145,15 +375,6 @@ def test_transform_response_iter_to_chat_format_ai_message():
         )
 
 
-def test_transform_request_json_for_chat_if_necessary_no_conversion():
-    model = MagicMock(spec=AgentExecutor)
-    request_json = {"messages": [{"role": "user", "content": "some_input"}]}
-    assert transform_request_json_for_chat_if_necessary(request_json, model) == (
-        request_json,
-        False,
-    )
-
-
 def test_transform_request_json_for_chat_if_necessary_conversion():
     model = MagicMock(spec=SimpleChatModel)
     request_json = {"messages": [{"role": "user", "content": "some_input"}]}
@@ -222,13 +443,191 @@ def test_transform_request_json_for_chat_if_necessary_conversion():
             ),
             {"input_tokens": 5, "output_tokens": 10, "total_tokens": 15},
         ),
+        # OpenAI usage_metadata with input_token_details (LangChain standardized format)
+        (
+            ChatGeneration(
+                message=AIMessage(
+                    content="foo",
+                    id="123",
+                    usage_metadata={
+                        "input_tokens": 50,
+                        "output_tokens": 20,
+                        "total_tokens": 70,
+                        "input_token_details": {"cache_read": 30, "cache_creation": 0},
+                    },
+                )
+            ),
+            {
+                "input_tokens": 50,
+                "output_tokens": 20,
+                "total_tokens": 70,
+                "cache_read_input_tokens": 30,
+                "cache_creation_input_tokens": 0,
+            },
+        ),
+        # OpenAI usage_metadata with both cache_read and cache_creation
+        (
+            ChatGeneration(
+                message=AIMessage(
+                    content="foo",
+                    id="123",
+                    usage_metadata={
+                        "input_tokens": 100,
+                        "output_tokens": 50,
+                        "total_tokens": 150,
+                        "input_token_details": {"cache_read": 25, "cache_creation": 15},
+                    },
+                )
+            ),
+            {
+                "input_tokens": 100,
+                "output_tokens": 50,
+                "total_tokens": 150,
+                "cache_read_input_tokens": 25,
+                "cache_creation_input_tokens": 15,
+            },
+        ),
+        # Raw OpenAI response_metadata with prompt_tokens_details
+        (
+            ChatGeneration(
+                message=AIMessage(
+                    content="foo",
+                    id="123",
+                    response_metadata={
+                        "token_usage": {
+                            "prompt_tokens": 50,
+                            "completion_tokens": 20,
+                            "total_tokens": 70,
+                            "prompt_tokens_details": {"cached_tokens": 30},
+                        }
+                    },
+                )
+            ),
+            {
+                "input_tokens": 50,
+                "output_tokens": 20,
+                "total_tokens": 70,
+                "cache_read_input_tokens": 30,
+            },
+        ),
+        # Gemini usage_metadata with cached_content_token_count
+        (
+            ChatGeneration(
+                message=AIMessage(
+                    content="foo",
+                    id="123",
+                    usage_metadata={
+                        "input_tokens": 50,
+                        "output_tokens": 20,
+                        "total_tokens": 70,
+                        "cached_content_token_count": 30,
+                    },
+                )
+            ),
+            {
+                "input_tokens": 50,
+                "output_tokens": 20,
+                "total_tokens": 70,
+                "cache_read_input_tokens": 30,
+            },
+        ),
         # Legacy completion generation object
         (Generation(text="foo"), None),
     ],
 )
-@pytest.mark.skipif(
-    Version(langchain.__version__) < Version("0.2.0"),
-    reason="Old version of LangChain does not support usage metadata",
-)
 def test_parse_token_usage(generation, expected):
     assert parse_token_usage([generation]) == expected
+
+
+def test_parse_token_usage_streaming_chunks():
+    """
+    Test that streaming chunks with cumulative token usage are handled correctly.
+
+    In streaming mode, each ChatGenerationChunk contains:
+    - Same input_tokens (repeated for each chunk)
+    - Cumulative output_tokens (increasing with each chunk)
+
+    Expected behavior: Use only the last chunk's usage (final cumulative values)
+    """
+    # Simulate 3 streaming chunks with same input_tokens but cumulative output_tokens
+    # This matches the pattern observed in real streaming scenarios
+    chunks = [
+        ChatGenerationChunk(
+            message=AIMessageChunk(
+                content="Agreement",
+                usage_metadata={
+                    "input_tokens": 16049,
+                    "output_tokens": 2,
+                    "total_tokens": 16051,
+                },
+            )
+        ),
+        ChatGenerationChunk(
+            message=AIMessageChunk(
+                content=" ",
+                usage_metadata={
+                    "input_tokens": 16049,
+                    "output_tokens": 58,
+                    "total_tokens": 16107,
+                },
+            )
+        ),
+        ChatGenerationChunk(
+            message=AIMessageChunk(
+                content="",
+                usage_metadata={
+                    "input_tokens": 16049,
+                    "output_tokens": 115,
+                    "total_tokens": 16164,
+                },
+            )
+        ),
+    ]
+
+    result = parse_token_usage(chunks)
+
+    # Should use only the last chunk's usage (final cumulative values)
+    assert result is not None
+    assert result["input_tokens"] == 16049
+    assert result["output_tokens"] == 115
+    assert result["total_tokens"] == 16164
+
+
+def test_parse_token_usage_non_streaming_multiple_calls():
+    """
+    Test that non-streaming multiple calls still sum correctly (existing behavior).
+
+    When multiple ChatGeneration objects are present (non-streaming), they represent
+    separate LLM calls and should be summed.
+    """
+    # Simulate 2 separate non-streaming calls with different token usage
+    generations = [
+        ChatGeneration(
+            message=AIMessage(
+                content="Response 1",
+                usage_metadata={
+                    "input_tokens": 10,
+                    "output_tokens": 20,
+                    "total_tokens": 30,
+                },
+            )
+        ),
+        ChatGeneration(
+            message=AIMessage(
+                content="Response 2",
+                usage_metadata={
+                    "input_tokens": 15,
+                    "output_tokens": 25,
+                    "total_tokens": 40,
+                },
+            )
+        ),
+    ]
+
+    result = parse_token_usage(generations)
+
+    # Should sum all generations (existing non-streaming behavior)
+    assert result is not None
+    assert result["input_tokens"] == 25  # 10 + 15
+    assert result["output_tokens"] == 45  # 20 + 25
+    assert result["total_tokens"] == 70  # 30 + 40

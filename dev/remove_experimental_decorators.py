@@ -1,6 +1,6 @@
 """
 Script to automatically remove @experimental decorators from functions
-that have been experimental for more than 6 months.
+that have been experimental for more than a configurable cutoff period (default: 6 months).
 """
 
 import argparse
@@ -10,7 +10,8 @@ import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from time import sleep
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 
@@ -22,6 +23,7 @@ class ExperimentalDecorator:
     column: int
     age_days: int
     content: str
+    skip: bool = False
 
 
 def get_tracked_python_files() -> list[Path]:
@@ -32,8 +34,21 @@ def get_tracked_python_files() -> list[Path]:
 
 def get_mlflow_release_dates() -> dict[str, datetime]:
     """Fetch MLflow release dates from PyPI API."""
-    with urlopen("https://pypi.org/pypi/mlflow/json") as response:
-        data = json.loads(response.read().decode())
+    for attempt in range(3):
+        try:
+            with urlopen("https://pypi.org/pypi/mlflow/json", timeout=10) as response:
+                payload = response.read()
+            break
+        except HTTPError as exc:
+            if exc.code != 429 and not 500 <= exc.code < 600:
+                raise
+            if attempt == 2:
+                raise
+        except (URLError, TimeoutError, ConnectionError):
+            if attempt == 2:
+                raise
+        sleep(2**attempt)
+    data = json.loads(payload.decode())
 
     release_dates: dict[str, datetime] = {}
     for version, releases in data["releases"].items():
@@ -87,18 +102,27 @@ def find_experimental_decorators(
                 column=decorator.col_offset + 1,  # 1-indexed
                 age_days=age_days,
                 content=ast.unparse(decorator),
+                skip=_is_skip(decorator),
             )
             decorators.append(decorator_info)
 
     return decorators
 
 
-def _extract_version_from_ast_decorator(decorator: ast.Call) -> Optional[str]:
+def _extract_version_from_ast_decorator(decorator: ast.Call) -> str | None:
     """Extract version string from AST decorator node."""
     for keyword in decorator.keywords:
         if keyword.arg == "version" and isinstance(keyword.value, ast.Constant):
             return str(keyword.value.value)
     return None
+
+
+def _is_skip(decorator: ast.Call) -> bool:
+    """Check if the decorator has skip=True."""
+    return any(
+        kw.arg == "skip" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+        for kw in decorator.keywords
+    )
 
 
 def remove_decorators_from_file(
@@ -113,8 +137,7 @@ def remove_decorators_from_file(
     # Create a set of line numbers to remove for quick lookup (handle ranges)
     lines_to_remove: set[int] = set()
     for decorator in decorators_to_remove:
-        for line_num in range(decorator.line_number, decorator.end_line_number + 1):
-            lines_to_remove.add(line_num)
+        lines_to_remove.update(range(decorator.line_number, decorator.end_line_number + 1))
 
     new_lines: list[str] = []
 
@@ -131,10 +154,16 @@ def remove_decorators_from_file(
 def main() -> None:
     """Main entry point."""
     parser = argparse.ArgumentParser(
-        description="Remove @experimental decorators older than 6 months"
+        description="Remove @experimental decorators older than specified cutoff period"
     )
     parser.add_argument(
         "--dry-run", action="store_true", help="Show what would be removed without making changes"
+    )
+    parser.add_argument(
+        "--cutoff-days",
+        type=int,
+        default=180,
+        help="Number of days after which to remove decorators (default: 180)",
     )
     parser.add_argument(
         "files", nargs="*", help="Python files to process (defaults to all tracked Python files)"
@@ -142,9 +171,9 @@ def main() -> None:
 
     args = parser.parse_args()
     release_dates = get_mlflow_release_dates()
-    # Calculate cutoff date (6 months ago from now)
+    # Calculate cutoff date using configurable cutoff days
     now = datetime.now(timezone.utc)
-    cutoff_date = now - timedelta(days=6 * 30)  # Approximate 6 months
+    cutoff_date = now - timedelta(days=args.cutoff_days)
     print(f"Cutoff date: {cutoff_date.strftime('%Y-%m-%d %H:%M:%S UTC')}")
 
     python_files = [Path(f) for f in args.files] if args.files else get_tracked_python_files()
@@ -157,14 +186,22 @@ def main() -> None:
         if not decorators:
             continue
 
-        # Filter to only decorators that should be removed (older than 6 months)
-        old_decorators = [d for d in decorators if d.age_days > 6 * 30]  # 6 months approx
+        # Filter to only decorators that should be removed (older than cutoff days)
+        old_decorators = [d for d in decorators if d.age_days > args.cutoff_days and not d.skip]
+
+        # Log skipped decorators (those with skip=True and past the cutoff)
+        if args.dry_run:
+            for decorator in decorators:
+                if decorator.skip and decorator.age_days > args.cutoff_days:
+                    print(
+                        f"{file_path}:{decorator.line_number}:{decorator.column}: "
+                        f"Skipped (skip=True) {decorator.content}"
+                    )
         if not old_decorators:
             continue
 
         # Remove old decorators
-        removed = remove_decorators_from_file(file_path, old_decorators, args.dry_run)
-        if removed:
+        if removed := remove_decorators_from_file(file_path, old_decorators, args.dry_run):
             for decorator in removed:
                 action = "Would remove" if args.dry_run else "Removed"
                 print(

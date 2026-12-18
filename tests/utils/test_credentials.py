@@ -10,9 +10,8 @@ from mlflow.utils.credentials import login, read_mlflow_creds
 
 
 def test_read_mlflow_creds_file(tmp_path, monkeypatch):
-    monkeypatch.delenvs(
-        (MLFLOW_TRACKING_USERNAME.name, MLFLOW_TRACKING_PASSWORD.name), raising=False
-    )
+    monkeypatch.delenv(MLFLOW_TRACKING_USERNAME.name, raising=False)
+    monkeypatch.delenv(MLFLOW_TRACKING_PASSWORD.name, raising=False)
 
     creds_file = tmp_path.joinpath("credentials")
     with mock.patch("mlflow.utils.credentials._get_credentials_path", return_value=str(creds_file)):
@@ -136,6 +135,34 @@ def test_mlflow_login(tmp_path, monkeypatch):
 
     # Assert that the tracking URI is set to the databricks.
     assert get_tracking_uri() == "databricks"
+
+
+def test_mlflow_login_retries_on_invalid_host(tmp_path, monkeypatch):
+    file_name = f"{tmp_path}/.databrickscfg"
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", file_name)
+    monkeypatch.setenv("DATABRICKS_CONFIG_PROFILE", "TEST")
+    with (
+        patch(
+            "builtins.input",
+            side_effect=["http://invalid.host", "https://valid.cloud.databricks.com"],
+        ) as mock_input,
+        patch("getpass.getpass", side_effect=["dummytoken"]),
+        patch(
+            "mlflow.utils.credentials._validate_databricks_auth",
+            side_effect=[MlflowException("Invalid databricks credentials."), None],
+        ),
+        patch("mlflow.utils.credentials._logger.error") as mock_error,
+    ):
+        login("databricks")
+
+    assert mock_input.call_count == 2
+    mock_error.assert_called_once_with(
+        "Invalid host: http://invalid.host, host must begin with https://, please retry."
+    )
+    with open(file_name) as f:
+        lines = f.readlines()
+        assert lines[1] == "host = https://valid.cloud.databricks.com\n"
+        assert lines[2] == "token = dummytoken\n"
 
 
 def test_mlflow_login_noninteractive():

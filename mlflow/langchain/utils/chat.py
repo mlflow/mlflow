@@ -2,25 +2,29 @@ import json
 import logging
 import time
 from collections import defaultdict
-from typing import Any, Optional, Union
+from collections.abc import Iterator
+from typing import Any
 
 import pydantic
 from langchain_core.messages import (
     AIMessage,
     BaseMessage,
-    ChatMessage,
     FunctionMessage,
     HumanMessage,
     SystemMessage,
     ToolMessage,
 )
-from langchain_core.outputs.chat_generation import ChatGeneration
+from langchain_core.messages import (
+    ChatMessage as LangChainChatMessage,
+)
+from langchain_core.outputs import ChatGenerationChunk
 from langchain_core.outputs.generation import Generation
 
 from mlflow.environment_variables import MLFLOW_CONVERT_MESSAGES_DICT_FOR_LANGCHAIN
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.constant import TokenUsageKey
 from mlflow.types.chat import (
+    AudioContentPart,
     ChatChoice,
     ChatChoiceDelta,
     ChatChunkChoice,
@@ -29,8 +33,8 @@ from mlflow.types.chat import (
     ChatCompletionResponse,
     ChatMessage,
     ChatUsage,
+    InputAudio,
 )
-from mlflow.utils import IS_PYDANTIC_V2_OR_NEWER
 
 _logger = logging.getLogger(__name__)
 
@@ -43,39 +47,141 @@ _TOKEN_USAGE_KEY_MAPPING = {
     # OpenAI Streaming, Anthropic, etc.
     "input_tokens": TokenUsageKey.INPUT_TOKENS,
     "output_tokens": TokenUsageKey.OUTPUT_TOKENS,
+    # Anthropic
+    "cache_read_input_tokens": TokenUsageKey.CACHE_READ_INPUT_TOKENS,
+    "cache_creation_input_tokens": TokenUsageKey.CACHE_CREATION_INPUT_TOKENS,
+    # Gemini
+    "cached_content_token_count": TokenUsageKey.CACHE_READ_INPUT_TOKENS,
 }
 
 
-def convert_lc_message_to_chat_message(lc_message: Union[BaseMessage]) -> ChatMessage:
+# Maps MIME subtypes to the formats InputAudio accepts: Literal["wav", "mp3"].
+# Identity mappings (e.g. "wav" -> "wav") are handled by the fallback in _normalize_content.
+_MIME_TO_AUDIO_FORMAT: dict[str, str] = {
+    "x-wav": "wav",
+    "mpeg": "mp3",
+}
+
+
+def _normalize_content(
+    content: str | list[str | dict[str, Any]],
+) -> str | list[dict[str, Any]]:
+    """
+    Normalize multi-modal content blocks from LangChain's format to MLflow's expected format.
+
+    LangChain uses:
+
+        {"type": "audio", "source_type": "base64", "data": "...", "mime_type": "audio/wav"}
+
+    while MLflow expects:
+
+        {"type": "input_audio", "input_audio": {"data": "...", "format": "wav"}}
+
+    This function converts audio blocks to MLflow's format and returns the normalized content
+    so that it can be validated by :class:`~mlflow.types.chat.ChatMessage`.
+    """
+    if isinstance(content, str):
+        return content
+
+    normalized = []
+    for block in content:
+        match block:
+            case str(text):
+                # LangChain allows bare strings in list content (see
+                # ``BaseMessage.content`` and ``content_blocks``). Empty strings are
+                # dropped so a tool-call message such as ``["", {"type": "tool_use", ...}]``
+                # still normalizes to no content and becomes ``None`` below.
+                if text:
+                    normalized.append({"type": "text", "text": text})
+            case {
+                "type": "audio",
+                "source_type": "base64",
+                "mime_type": str(mime_type),
+                "data": str(data),
+            }:
+                # Extract and normalize format from mime_type (e.g. "audio/wav" -> "wav",
+                # "audio/mpeg" -> "mp3"). Strip parameters like "; codecs=..."
+                raw_subtype = mime_type.rsplit("/", 1)[-1].split(";")[0].strip()
+                audio_format = _MIME_TO_AUDIO_FORMAT.get(raw_subtype, raw_subtype)
+
+                try:
+                    audio_part = AudioContentPart(
+                        type="input_audio",
+                        input_audio=InputAudio(
+                            data=data,
+                            format=audio_format,
+                        ),
+                    )
+                except pydantic.ValidationError as e:
+                    raise MlflowException.invalid_parameter_value(
+                        f"Unsupported audio format {audio_format!r} derived from "
+                        f"mime_type {mime_type!r}. Supported formats: 'wav', 'mp3'."
+                    ) from e
+                normalized.append(audio_part.model_dump())
+            case {"type": "audio"}:
+                raise MlflowException.invalid_parameter_value(
+                    "Unsupported LangChain audio content. Only base64-encoded audio with a valid "
+                    "mime_type is supported for conversion to MLflow chat messages."
+                )
+            case _:
+                normalized.append(block)
+
+    return normalized
+
+
+def _extract_nested_token_details(d: dict[str, Any]) -> Iterator[tuple[str, int]]:
+    """Extract cached token counts from nested detail dicts."""
+    match d:
+        case {"input_token_details": {"cache_read": int(tokens)}}:
+            yield (TokenUsageKey.CACHE_READ_INPUT_TOKENS, tokens)
+    match d:
+        case {"input_token_details": {"cache_creation": int(tokens)}}:
+            yield (TokenUsageKey.CACHE_CREATION_INPUT_TOKENS, tokens)
+    match d:
+        case {"prompt_tokens_details": {"cached_tokens": int(tokens)}}:
+            yield (TokenUsageKey.CACHE_READ_INPUT_TOKENS, tokens)
+
+
+def convert_lc_message_to_chat_message(lc_message: BaseMessage) -> ChatMessage:
     """
     Convert LangChain's message format to the MLflow's standard chat message format.
     """
     if isinstance(lc_message, AIMessage):
         if tool_calls := _get_tool_calls_from_ai_message(lc_message):
+            content = lc_message.content
+            # Anthropic (`tool_use`) and the OpenAI Responses API (`function_call`) return tool
+            # calls in both `content` and `tool_calls`, so we need to filter them out
+            if isinstance(content, list):
+                content = [
+                    c
+                    for c in content
+                    if not (isinstance(c, dict) and c.get("type") in ("tool_use", "function_call"))
+                ]
+            content = _normalize_content(content)
             return ChatMessage(
                 role="assistant",
                 # If tool calls present, content null value should be None not empty string
                 # according to the OpenAI spec, which ChatMessage is following
                 # Ref: https://github.com/langchain-ai/langchain/blob/32917a0b98cb8edcfb8d0e84f0878434e1c3f192/libs/partners/openai/langchain_openai/chat_models/base.py#L116-L117
-                content=lc_message.content or None,
+                content=content or None,
                 tool_calls=tool_calls,
             )
         else:
-            return ChatMessage(role="assistant", content=lc_message.content)
-    elif isinstance(lc_message, ChatMessage):
-        return ChatMessage(role=lc_message.role, content=lc_message.content)
+            return ChatMessage(role="assistant", content=_normalize_content(lc_message.content))
+    elif isinstance(lc_message, LangChainChatMessage):
+        return ChatMessage(role=lc_message.role, content=_normalize_content(lc_message.content))
     elif isinstance(lc_message, FunctionMessage):
-        return ChatMessage(role="function", content=lc_message.content)
+        return ChatMessage(role="function", content=_normalize_content(lc_message.content))
     elif isinstance(lc_message, ToolMessage):
         return ChatMessage(
             role="tool",
-            content=lc_message.content,
+            content=_normalize_content(lc_message.content),
             tool_call_id=lc_message.tool_call_id,
         )
     elif isinstance(lc_message, HumanMessage):
-        return ChatMessage(role="user", content=lc_message.content)
+        return ChatMessage(role="user", content=_normalize_content(lc_message.content))
     elif isinstance(lc_message, SystemMessage):
-        return ChatMessage(role="system", content=lc_message.content)
+        return ChatMessage(role="system", content=_normalize_content(lc_message.content))
     else:
         raise MlflowException.invalid_parameter_value(
             f"Unexpected message type. Expected a BaseMessage subclass, but got: {type(lc_message)}"
@@ -102,11 +208,8 @@ def _chat_model_to_langchain_message(message: ChatMessage) -> BaseMessage:
         )
 
 
-def _get_tool_calls_from_ai_message(message: AIMessage) -> list[dict]:
-    # AIMessage does not have tool_calls field in LangChain < 0.1.0.
-    if not hasattr(message, "tool_calls"):
-        return []
-
+def _get_tool_calls_from_ai_message(message: AIMessage) -> list[dict[str, Any]]:
+    # Extract tool calls from AIMessage
     tool_calls = [
         {
             "type": "function",
@@ -145,24 +248,7 @@ def _get_tool_calls_from_ai_message(message: AIMessage) -> list[dict]:
     ]
 
 
-def convert_lc_generation_to_chat_message(lc_gen: Generation) -> ChatMessage:
-    """
-    Convert LangChain's generation format to the MLflow's standard chat message format.
-    """
-    if isinstance(lc_gen, ChatGeneration):
-        try:
-            return convert_lc_message_to_chat_message(lc_gen.message)
-        except Exception as e:
-            # When failed to convert the message, return as assistant message
-            _logger.debug(
-                f"Failed to convert the message from ChatGeneration to ResponseMessage: {e}",
-                exc_info=True,
-            )
-
-    return ChatMessage(role="assistant", content=lc_gen.text)
-
-
-def try_transform_response_to_chat_format(response: Any) -> dict:
+def try_transform_response_to_chat_format(response: Any) -> dict[str, Any]:
     """
     Try to convert the response to the standard chat format and return its dict representation.
 
@@ -194,10 +280,7 @@ def try_transform_response_to_chat_format(response: Any) -> dict:
                 total_tokens=None,
             ),
         )
-        if IS_PYDANTIC_V2_OR_NEWER:
-            return transformed_response.model_dump(mode="json", exclude_unset=True)
-        else:
-            return json.loads(transformed_response.json(exclude_unset=True))
+        return transformed_response.model_dump(mode="json", exclude_unset=True)
     else:
         return response
 
@@ -208,6 +291,7 @@ def try_transform_response_iter_to_chat_format(chunk_iter):
     def _gen_converted_chunk(message_content, message_id, finish_reason):
         transformed_response = ChatCompletionChunk(
             id=message_id,
+            object="chat.completion.chunk",
             created=int(time.time()),
             model="",
             choices=[
@@ -222,10 +306,7 @@ def try_transform_response_iter_to_chat_format(chunk_iter):
             ],
         )
 
-        if IS_PYDANTIC_V2_OR_NEWER:
-            return transformed_response.model_dump(mode="json")
-        else:
-            return json.loads(transformed_response.json())
+        return transformed_response.model_dump(mode="json", exclude_unset=True)
 
     def _convert(chunk):
         if isinstance(chunk, str):
@@ -257,12 +338,14 @@ def try_transform_response_iter_to_chat_format(chunk_iter):
     return map(_convert, chunk_iter)
 
 
-def _convert_chat_request_or_throw(chat_request: dict[str, Any]) -> list[Union[BaseMessage]]:
-    model = ChatCompletionRequest.validate_compat(chat_request)
+def _convert_chat_request_or_throw(
+    chat_request: dict[str, Any],
+) -> list[BaseMessage]:
+    model = ChatCompletionRequest.model_validate(chat_request)
     return [_chat_model_to_langchain_message(message) for message in model.messages]
 
 
-def _convert_chat_request(chat_request: Union[dict, list[dict]]):
+def _convert_chat_request(chat_request: dict[str, Any] | list[dict[str, Any]]):
     if isinstance(chat_request, list):
         return [_convert_chat_request_or_throw(request) for request in chat_request]
     else:
@@ -272,7 +355,7 @@ def _convert_chat_request(chat_request: Union[dict, list[dict]]):
 def _get_lc_model_input_fields(lc_model) -> set[str]:
     try:
         if hasattr(lc_model, "input_schema"):
-            return set(lc_model.input_schema.__fields__)
+            return set(lc_model.input_schema.model_fields)
     except Exception as e:
         _logger.debug(
             f"Unexpected exception while checking LangChain input schema for"
@@ -283,11 +366,22 @@ def _get_lc_model_input_fields(lc_model) -> set[str]:
 
 
 def _should_transform_request_json_for_chat(lc_model):
+    # Don't convert the request to LangChain's Message format for LangGraph models.
+    # Inputs may have key like "messages", but they are graph state fields, not OAI chat format.
+    try:
+        from langgraph.graph.state import CompiledStateGraph
+
+        if isinstance(lc_model, CompiledStateGraph):
+            return False
+    except ImportError:
+        pass
+
     # Avoid converting the request to LangChain's Message format if the chain
     # is an AgentExecutor, as LangChainChatMessage might not be accepted by the chain
-    from langchain.agents import AgentExecutor
+    from mlflow.langchain._compat import try_import_agent_executor
 
-    if isinstance(lc_model, AgentExecutor):
+    AgentExecutor = try_import_agent_executor()
+    if AgentExecutor and isinstance(lc_model, AgentExecutor):
         return False
 
     input_fields = _get_lc_model_input_fields(lc_model)
@@ -329,7 +423,7 @@ def transform_request_json_for_chat_if_necessary(request_json, lc_model):
             and isinstance(json_message["messages"], list)
         )
 
-    def is_list_of_chat_messages(json_message: list[dict]):
+    def is_list_of_chat_messages(json_message: list[dict[str, Any]]):
         return isinstance(json_message, list) and all(
             json_dict_might_be_chat_request(message) for message in json_message
         )
@@ -362,8 +456,26 @@ def transform_request_json_for_chat_if_necessary(request_json, lc_model):
 
 def parse_token_usage(
     lc_generations: list[Generation],
-) -> Optional[dict[str, int]]:
+) -> dict[str, int] | None:
     """Parse the token usage from the LangChain generations."""
+
+    # Check if this is streaming (contains ChatGenerationChunk)
+    is_streaming = any(isinstance(gen, ChatGenerationChunk) for gen in lc_generations)
+
+    if is_streaming:
+        # Streaming mode: collect all generations with usage, use only the last one
+        # (which contains the final cumulative token counts)
+        generations_with_usage = [
+            token_usage
+            for generation in lc_generations
+            if (token_usage := _parse_token_usage_from_generation(generation))
+        ]
+
+        if generations_with_usage:
+            return generations_with_usage[-1]
+        return None
+
+    # Non-streaming mode: existing behavior (sum all generations)
     aggregated = defaultdict(int)
     for generation in lc_generations:
         if token_usage := _parse_token_usage_from_generation(generation):
@@ -373,7 +485,9 @@ def parse_token_usage(
     return dict(aggregated) if aggregated else None
 
 
-def _parse_token_usage_from_generation(generation: Generation) -> Optional[dict[str, int]]:
+def _parse_token_usage_from_generation(
+    generation: Generation,
+) -> dict[str, int] | None:
     message = getattr(generation, "message", None)
     if not message:
         return None
@@ -392,6 +506,11 @@ def _parse_token_counts(usage_metadata: dict[str, Any]) -> dict[str, int]:
     for key, value in usage_metadata.items():
         if usage_key := _TOKEN_USAGE_KEY_MAPPING.get(key):
             usage[usage_key] = value
+
+    # Extract from nested detail dicts (e.g. input_token_details.cache_read).
+    # Uses setdefault so flat keys above take priority.
+    for usage_key, value in _extract_nested_token_details(usage_metadata):
+        usage.setdefault(usage_key, value)
 
     # If the total tokens are not present, calculate it from the input and output tokens
     if usage and usage.get(TokenUsageKey.TOTAL_TOKENS) is None:

@@ -5,8 +5,8 @@ from aiohttp import ClientTimeout
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 
-from mlflow.gateway.config import RouteConfig
-from mlflow.gateway.constants import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
+from mlflow.environment_variables import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
+from mlflow.gateway.config import EndpointConfig
 from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.providers.palm import PaLMProvider
 from mlflow.gateway.schemas import chat, completions, embeddings
@@ -50,7 +50,7 @@ async def test_completions():
         mock.patch("time.time", return_value=1677858242),
         mock.patch("aiohttp.ClientSession.post", return_value=MockAsyncResponse(resp)) as mock_post,
     ):
-        provider = PaLMProvider(RouteConfig(**config))
+        provider = PaLMProvider(EndpointConfig(**config))
         payload = {
             "prompt": "This is a test",
             "n": 1,
@@ -78,12 +78,12 @@ async def test_completions():
                 "prompt": {
                     "text": "This is a test",
                 },
-                "temperature": 0.0,
                 "candidateCount": 1,
                 "maxOutputTokens": 1000,
                 "stopSequences": ["foobar"],
             },
-            timeout=ClientTimeout(total=MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS),
+            timeout=ClientTimeout(total=MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS.get()),
+            allow_redirects=False,
         )
 
 
@@ -94,7 +94,7 @@ async def test_completions_temperature_is_scaled_correctly():
     with mock.patch(
         "aiohttp.ClientSession.post", return_value=MockAsyncResponse(resp)
     ) as mock_post:
-        provider = PaLMProvider(RouteConfig(**config))
+        provider = PaLMProvider(EndpointConfig(**config))
         payload = {
             "prompt": "This is a test",
             "temperature": 0.5,
@@ -130,7 +130,6 @@ def chat_response():
         (
             {"messages": [{"role": "user", "content": "Tell me a joke"}]},
             {
-                "temperature": 0.0,
                 "candidateCount": 1,
                 "prompt": {"messages": [{"content": "Tell me a joke", "author": "user"}]},
             },
@@ -143,7 +142,6 @@ def chat_response():
                 ]
             },
             {
-                "temperature": 0.0,
                 "candidateCount": 1,
                 "prompt": {
                     "messages": [
@@ -174,13 +172,14 @@ async def test_chat(payload, expected_llm_input):
         mock.patch("time.time", return_value=1700242674),
         mock.patch("aiohttp.ClientSession.post", return_value=MockAsyncResponse(resp)) as mock_post,
     ):
-        provider = PaLMProvider(RouteConfig(**config))
+        provider = PaLMProvider(EndpointConfig(**config))
         response = await provider.chat(chat.RequestPayload(**payload))
         assert jsonable_encoder(response) == {
             "id": None,
             "created": 1700242674,
             "object": "chat.completion",
             "model": "chat-bison",
+            "provider": "palm",
             "choices": [
                 {
                     "message": {
@@ -202,7 +201,8 @@ async def test_chat(payload, expected_llm_input):
         mock_post.assert_called_once_with(
             "https://generativelanguage.googleapis.com/v1beta3/models/chat-bison:generateMessage",
             json=expected_llm_input,
-            timeout=ClientTimeout(total=MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS),
+            timeout=ClientTimeout(total=MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS.get()),
+            allow_redirects=False,
         )
 
 
@@ -273,7 +273,7 @@ async def test_embeddings(prompt):
     with mock.patch(
         "aiohttp.ClientSession.post", return_value=MockAsyncResponse(embeddings_response())
     ) as mock_post:
-        provider = PaLMProvider(RouteConfig(**config))
+        provider = PaLMProvider(EndpointConfig(**config))
         payload = {"input": prompt}
         response = await provider.embeddings(embeddings.RequestPayload(**payload))
         assert jsonable_encoder(response) == {
@@ -304,7 +304,7 @@ async def test_embeddings_batch():
     with mock.patch(
         "aiohttp.ClientSession.post", return_value=MockAsyncResponse(embeddings_batch_response())
     ) as mock_post:
-        provider = PaLMProvider(RouteConfig(**config))
+        provider = PaLMProvider(EndpointConfig(**config))
         payload = {"input": ["this is a", "batch test"]}
         response = await provider.embeddings(embeddings.RequestPayload(**payload))
         assert jsonable_encoder(response) == {
@@ -344,7 +344,7 @@ async def test_embeddings_batch():
 @pytest.mark.asyncio
 async def test_param_model_is_not_permitted():
     config = completions_config()
-    provider = PaLMProvider(RouteConfig(**config))
+    provider = PaLMProvider(EndpointConfig(**config))
     payload = {
         "prompt": "This should fail",
         "max_tokens": 5000,
@@ -360,7 +360,7 @@ async def test_param_model_is_not_permitted():
 @pytest.mark.asyncio
 async def test_completions_throws_if_prompt_contains_non_string(prompt):
     config = completions_config()
-    provider = PaLMProvider(RouteConfig(**config))
+    provider = PaLMProvider(EndpointConfig(**config))
     payload = {"prompt": prompt}
     with pytest.raises(ValidationError, match=r"prompt"):
         await provider.completions(completions.RequestPayload(**payload))
@@ -382,7 +382,7 @@ async def test_completions_throws_if_prompt_contains_non_string(prompt):
 @pytest.mark.asyncio
 async def test_param_max_tokens_for_chat_is_not_permitted(payload):
     config = chat_config()
-    provider = PaLMProvider(RouteConfig(**config))
+    provider = PaLMProvider(EndpointConfig(**config))
     with pytest.raises(AIGatewayException, match=r".*") as e:
         await provider.chat(chat.RequestPayload(**payload))
     assert "Max tokens is not supported for PaLM chat." in e.value.detail

@@ -1,10 +1,22 @@
+import functools
 import json
 import logging
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Literal
+
+from mlflow.entities.model_registry.prompt_version import PromptVersion
+
+if TYPE_CHECKING:
+    from mlflow.entities import DatasetRecord, EvaluationDataset
+    from mlflow.genai.scorers.online.entities import OnlineScoringConfig
+
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from packaging.version import Version
 
 from mlflow.entities import (
     DatasetInput,
     Experiment,
+    Issue,
+    IssueDetectionRun,
     LoggedModel,
     LoggedModelInput,
     LoggedModelOutput,
@@ -14,46 +26,105 @@ from mlflow.entities import (
     Metric,
     Run,
     RunInfo,
-    TraceInfoV2,
+    ScorerVersion,
     ViewType,
 )
+from mlflow.entities.issue import IssueSeverity, IssueStatus
+from mlflow.exceptions import MlflowNotImplementedException
+
+# Constants for Databricks API disabled decorator
+_DATABRICKS_DATASET_API_NAME = "Evaluation dataset APIs"
+_DATABRICKS_DATASET_ALTERNATIVE = "Use the databricks-agents library for dataset operations."
 from mlflow.entities.assessment import Assessment, Expectation, Feedback
+from mlflow.entities.span import Span
 from mlflow.entities.trace import Trace
+from mlflow.entities.trace_data import TraceData
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_info_v2 import TraceInfoV2
 from mlflow.entities.trace_location import TraceLocation
+from mlflow.entities.trace_metrics import MetricAggregation, MetricDataPoint, MetricViewType
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.environment_variables import (
     _MLFLOW_CREATE_LOGGED_MODEL_PARAMS_BATCH_SIZE,
+    _MLFLOW_DELETE_TRACES_MAX_BATCH_SIZE,
     _MLFLOW_LOG_LOGGED_MODEL_PARAMS_BATCH_SIZE,
     MLFLOW_ASYNC_TRACE_LOGGING_RETRY_TIMEOUT,
 )
 from mlflow.exceptions import MlflowException
 from mlflow.protos import databricks_pb2
+from mlflow.protos.databricks_pb2 import INTERNAL_ERROR
+from mlflow.protos.issues_pb2 import (
+    CancelIssueDetectionRun,
+    CreateIssue,
+    DetectIssues,
+    GetIssue,
+    GetIssueDetectionRun,
+    SearchIssues,
+    UpdateIssue,
+)
+from mlflow.protos.label_schemas_pb2 import (
+    CreateLabelSchema,
+    DeleteLabelSchema,
+    GetLabelSchema,
+    GetLabelSchemaByName,
+    ListLabelSchemas,
+    UpdateLabelSchema,
+)
+from mlflow.protos.review_queues_pb2 import (
+    AddItemsToReviewQueue,
+    CreateReviewQueue,
+    DeleteReviewQueue,
+    GetOrCreateUserQueue,
+    GetReviewQueue,
+    GetReviewQueueByName,
+    ListReviewQueueItems,
+    ListReviewQueues,
+    RemoveItemsFromReviewQueue,
+    SetReviewQueueItemStatus,
+    UpdateReviewQueue,
+)
 from mlflow.protos.service_pb2 import (
+    AddDatasetToExperiments,
+    BatchGetTraceInfos,
+    BatchGetTraces,
+    CalculateTraceFilterCorrelation,
     CreateAssessment,
+    CreateDataset,
     CreateExperiment,
     CreateLoggedModel,
     CreateRun,
     DeleteAssessment,
+    DeleteDataset,
+    DeleteDatasetRecords,
+    DeleteDatasetTag,
     DeleteExperiment,
+    DeleteExperimentTag,
     DeleteLoggedModel,
     DeleteLoggedModelTag,
     DeleteRun,
+    DeleteScorer,
     DeleteTag,
     DeleteTraces,
     DeleteTraceTag,
     EndTrace,
     FinalizeLoggedModel,
     GetAssessmentRequest,
+    GetDataset,
+    GetDatasetExperimentIds,
+    GetDatasetRecords,
     GetExperiment,
     GetExperimentByName,
     GetLoggedModel,
     GetMetricHistory,
-    GetOnlineTraceDetails,
     GetRun,
+    GetScorer,
+    GetTrace,
     GetTraceInfo,
     GetTraceInfoV3,
+    LinkPromptsToTrace,
+    LinkTracesToRun,
+    ListScorers,
+    ListScorerVersions,
     LogBatch,
     LogInputs,
     LogLoggedModelParamsRequest,
@@ -62,14 +133,18 @@ from mlflow.protos.service_pb2 import (
     LogOutputs,
     LogParam,
     MlflowService,
+    QueryTraceMetrics,
+    RegisterScorer,
+    RemoveDatasetFromExperiments,
     RestoreExperiment,
     RestoreRun,
+    SearchEvaluationDatasets,
     SearchExperiments,
     SearchLoggedModels,
     SearchRuns,
     SearchTraces,
-    SearchTracesV3Request,
-    SearchUnifiedTraces,
+    SearchTracesV3,
+    SetDatasetTags,
     SetExperimentTag,
     SetLoggedModelTags,
     SetTag,
@@ -81,30 +156,67 @@ from mlflow.protos.service_pb2 import (
     UpdateAssessment,
     UpdateExperiment,
     UpdateRun,
+    UpsertDatasetRecords,
 )
 from mlflow.store.entities.paged_list import PagedList
-from mlflow.store.tracking import SEARCH_TRACES_DEFAULT_MAX_RESULTS
+from mlflow.store.tracking import MAX_RESULTS_QUERY_TRACE_METRICS, SEARCH_TRACES_DEFAULT_MAX_RESULTS
 from mlflow.store.tracking.abstract_store import AbstractStore
+from mlflow.store.tracking.gateway.rest_mixin import RestGatewayStoreMixin
+from mlflow.store.tracking.mcp_server_registry.rest_mixin import RestMCPServerRegistryMixin
+from mlflow.store.tracking.scorer_list_scope import (
+    ScorerListScope,
+    reject_unsupported_scorer_scope,
+)
+from mlflow.store.tracking.skill_registry.rest_mixin import RestSkillRegistryMixin
+from mlflow.store.workspace_rest_store_mixin import WorkspaceRestStoreMixin
+from mlflow.tracing.analysis import TraceFilterCorrelationResult
+from mlflow.tracing.utils import generate_assessment_id
+from mlflow.tracing.utils.otlp import (
+    MLFLOW_EXPERIMENT_ID_HEADER,
+    OTLP_TRACES_PATH,
+    resource_to_otel_proto,
+)
+from mlflow.utils.databricks_utils import databricks_api_disabled
 from mlflow.utils.proto_json_utils import message_to_json
 from mlflow.utils.rest_utils import (
     _REST_API_PATH_PREFIX,
+    _V3_ISSUES_REST_API_PATH_PREFIX,
+    _V3_LABEL_SCHEMAS_REST_API_PATH_PREFIX,
+    _V3_REST_API_PATH_PREFIX,
+    _V3_REVIEW_QUEUES_REST_API_PATH_PREFIX,
+    _V3_TRACE_REST_API_PATH_PREFIX,
+    MlflowHostCreds,
     call_endpoint,
     extract_api_info_for_service,
-    get_create_assessment_endpoint,
     get_logged_model_endpoint,
-    get_search_traces_v3_endpoint,
-    get_set_trace_tag_endpoint,
     get_single_assessment_endpoint,
     get_single_trace_endpoint,
-    get_trace_assessment_endpoint,
-    get_trace_info_endpoint,
+    get_trace_tag_endpoint,
+    http_request,
+    verify_rest_response,
+)
+from mlflow.utils.validation import (
+    _resolve_experiment_ids_and_locations,
+    validate_delete_traces_parameters,
 )
 
-_METHOD_TO_INFO = extract_api_info_for_service(MlflowService, _REST_API_PATH_PREFIX)
 _logger = logging.getLogger(__name__)
 
+_UPSERT_DATASET_RECORDS_CHUNK_SIZE = 1000
 
-class RestStore(AbstractStore):
+
+# MRO Note: RestGatewayStoreMixin must be listed before AbstractStore in the inheritance chain.
+# AbstractStore inherits from GatewayStoreMixin which defines abstract Gateway methods.
+# RestGatewayStoreMixin provides concrete implementations of those methods. For Python's MRO
+# to correctly resolve the Gateway methods to RestGatewayStoreMixin's implementations,
+# RestGatewayStoreMixin must appear first in the parent class list.
+class RestStore(
+    WorkspaceRestStoreMixin,
+    RestGatewayStoreMixin,
+    RestMCPServerRegistryMixin,
+    RestSkillRegistryMixin,
+    AbstractStore,
+):
     """
     Client for a remote tracking server accessed via REST API calls
 
@@ -114,9 +226,45 @@ class RestStore(AbstractStore):
             is a function so that we can obtain fresh credentials in the case of expiry.
     """
 
+    _METHOD_TO_INFO = extract_api_info_for_service(MlflowService, _REST_API_PATH_PREFIX)
+    _V3_METHOD_TO_INFO = extract_api_info_for_service(MlflowService, _V3_REST_API_PATH_PREFIX)
+
+    # Set of v3 APIs - includes Gateway APIs from mixin
+    _V3_APIS = RestGatewayStoreMixin._V3_GATEWAY_APIS
+
     def __init__(self, get_host_creds):
         super().__init__()
         self.get_host_creds = get_host_creds
+
+    @staticmethod
+    @functools.lru_cache
+    def _get_server_version(host_creds: MlflowHostCreds) -> Version | None:
+        """
+        Get the MLflow server version with caching.
+
+        Args:
+            host_creds: MlflowHostCreds object
+
+        Returns:
+            Version object if successful, None if failed to retrieve version.
+        """
+        try:
+            response = http_request(
+                host_creds=host_creds,
+                endpoint="/version",
+                method="GET",
+                timeout=3,  # Short timeout to fail fast if server version API isn't available
+                # Disable non-DB SDK retries; default retry policy takes minutes, which is too long
+                max_retries=0,
+                # Approximately disable DB SDK retries (0 is interpreted as 'unspecified', so use 1)
+                retry_timeout_seconds=1,
+                raise_on_status=True,
+            )
+            return Version(response.text)
+        except Exception as e:
+            _logger.debug(f"Failed to retrieve server version: {e}")
+
+        return None
 
     def _call_endpoint(
         self,
@@ -124,14 +272,19 @@ class RestStore(AbstractStore):
         json_body=None,
         endpoint=None,
         retry_timeout_seconds=None,
+        response_proto=None,
     ):
+        # Route v3 APIs to v3 endpoints, all others to v2 endpoints
+        method_to_info = self._V3_METHOD_TO_INFO if api in self._V3_APIS else self._METHOD_TO_INFO
+        self._validate_workspace_support_if_specified()
+
         if endpoint:
             # Allow customizing the endpoint for compatibility with dynamic endpoints, such as
-            # /mlflow/traces/{request_id}/info.
-            _, method = _METHOD_TO_INFO[api]
+            # /mlflow/traces/{trace_id}/info.
+            _, method = method_to_info[api]
         else:
-            endpoint, method = _METHOD_TO_INFO[api]
-        response_proto = api.Response()
+            endpoint, method = method_to_info[api]
+        response_proto = response_proto or api.Response()
         return call_endpoint(
             self.get_host_creds(),
             endpoint,
@@ -272,358 +425,414 @@ class RestStore(AbstractStore):
         response_proto = self._call_endpoint(CreateRun, req_body)
         return Run.from_proto(response_proto.run)
 
-    def start_trace(
+    def start_trace(self, trace_info: TraceInfo) -> TraceInfo:
+        """
+        Create a new trace using the V3 API format.
+
+        NB: The backend API is named "StartTraceV3" for some internal reason, but actually
+        it is supposed to be called at the end of the trace.
+
+        Args:
+            trace_info: The TraceInfo object to create in the backend.
+
+        Returns:
+            The returned TraceInfo object from the backend.
+        """
+        return self._start_trace_v3(trace_info, assign_missing_assessment_ids=True)
+
+    def _start_trace_v3(
+        self, trace_info: TraceInfo, *, assign_missing_assessment_ids: bool
+    ) -> TraceInfo:
+        # NB: The Databricks backend expects a Trace object, not a TraceInfo object, although
+        # it doesn't use the data field at all. Trace data increases the payload size significantly,
+        # so we create a Trace object with an empty data field here.
+        trace_proto = Trace(info=trace_info, data=TraceData(spans=[])).to_proto()
+        if assign_missing_assessment_ids:
+            # Assessments logged during the trace don't have IDs yet. Assign them in the request,
+            # not on the caller's objects, so that if the request is retried after the server
+            # stored it, the server updates the same assessments instead of adding new ones.
+            for assessment in trace_proto.trace_info.assessments:
+                if not assessment.assessment_id:
+                    assessment.assessment_id = generate_assessment_id()
+        req_body = message_to_json(StartTraceV3(trace=trace_proto))
+
+        try:
+            response_proto = self._call_endpoint(
+                # NB: _call_endpoint doesn't handle versioning between v2 and v3 endpoint
+                # yet, so manually passing the v3 endpoint here.
+                StartTraceV3,
+                req_body,
+                endpoint=_V3_TRACE_REST_API_PATH_PREFIX,
+                retry_timeout_seconds=MLFLOW_ASYNC_TRACE_LOGGING_RETRY_TIMEOUT.get(),
+            )
+            return TraceInfo.from_proto(response_proto.trace.trace_info)
+        except MlflowException as e:
+            if e.error_code == databricks_pb2.ErrorCode.Name(databricks_pb2.ENDPOINT_NOT_FOUND):
+                _logger.debug(
+                    "Server does not support StartTraceV3 API yet. Falling back to V2 API."
+                )
+                return self._create_trace_v2_fallback(trace_info)
+            raise
+
+    def _create_trace_v2_fallback(self, trace_info: TraceInfo) -> TraceInfo:
+        """
+        Create a new trace using the V2 API format. This is a fallback for the case where the
+        client is v3 but the tracking server does not support v3 yet(<= 3.2.0).
+        """
+        trace_info_v2 = self.deprecated_start_trace_v2(
+            experiment_id=trace_info.experiment_id,
+            timestamp_ms=trace_info.request_time,
+            request_metadata=trace_info.trace_metadata,
+            tags=trace_info.tags,
+        )
+        self.deprecated_end_trace_v2(
+            request_id=trace_info_v2.request_id,
+            timestamp_ms=trace_info.request_time + trace_info.execution_duration,
+            status=trace_info.status,
+            request_metadata=trace_info.trace_metadata,
+            tags=trace_info.tags,
+        )
+        return trace_info_v2.to_v3()
+
+    def delete_traces(
         self,
         experiment_id: str,
-        timestamp_ms: int,
-        request_metadata: dict[str, str],
-        tags: dict[str, str],
-    ) -> TraceInfoV2:
-        """
-        Start an initial TraceInfo object in the backend store.
-
-        Args:
-            experiment_id: String id of the experiment for this run.
-            timestamp_ms: Start time of the trace, in milliseconds since the UNIX epoch.
-            request_metadata: Metadata of the trace.
-            tags: Tags of the trace.
-
-        Returns:
-            The created TraceInfo object.
-        """
-        request_metadata_proto = []
-        for key, value in request_metadata.items():
-            attr = TraceRequestMetadata()
-            attr.key = key
-            attr.value = str(value)
-            request_metadata_proto.append(attr)
-
-        tags_proto = []
-        for key, value in tags.items():
-            tag = TraceTag()
-            tag.key = key
-            tag.value = str(value)
-            tags_proto.append(tag)
-
-        req_body = message_to_json(
-            StartTrace(
-                experiment_id=str(experiment_id),
-                timestamp_ms=timestamp_ms,
-                request_metadata=request_metadata_proto,
-                tags=tags_proto,
-            )
-        )
-        response_proto = self._call_endpoint(StartTrace, req_body)
-        return TraceInfoV2.from_proto(response_proto.trace_info)
-
-    def start_trace_v3(self, trace: Trace) -> TraceInfo:
-        """
-        Start a trace using the V3 API format.
-
-        NB: This method is named "Start" for internal reason in the backend, but actually
-        should be called at the end of the trace. We will migrate this to "CreateTrace"
-        API in the future to avoid confusion.
-
-        Args:
-            trace: The Trace object to create.
-
-        Returns:
-            The returned TraceInfoV3 object from the backend.
-        """
-        req_body = message_to_json(StartTraceV3(trace=trace.to_proto()))
-        response_proto = self._call_endpoint(
-            # NB: _call_endpoint doesn't handle versioning between v2 and v3 endpoint
-            # yet, so manually passing the v3 endpoint here.
-            StartTraceV3,
-            req_body,
-            endpoint="/api/3.0/mlflow/traces",
-            retry_timeout_seconds=MLFLOW_ASYNC_TRACE_LOGGING_RETRY_TIMEOUT.get(),
-        )
-        return TraceInfo.from_proto(response_proto.trace.trace_info)
-
-    def end_trace(
-        self,
-        request_id: str,
-        timestamp_ms: int,
-        status: TraceStatus,
-        request_metadata: dict[str, str],
-        tags: dict[str, str],
-    ) -> TraceInfoV2:
-        """
-        Update the TraceInfo object in the backend store with the completed trace info.
-
-        Args:
-            request_id: Unique string identifier of the trace.
-            timestamp_ms: End time of the trace, in milliseconds. The execution time field
-                in the TraceInfo will be calculated by subtracting the start time from this.
-            status: Status of the trace.
-            request_metadata: Metadata of the trace. This will be merged with the existing
-                metadata logged during the start_trace call.
-            tags: Tags of the trace. This will be merged with the existing tags logged
-                during the start_trace or set_trace_tag calls.
-
-        Returns:
-            The updated TraceInfo object.
-        """
-        request_metadata_proto = []
-        for key, value in request_metadata.items():
-            attr = TraceRequestMetadata()
-            attr.key = key
-            attr.value = str(value)
-            request_metadata_proto.append(attr)
-
-        tags_proto = []
-        for key, value in tags.items():
-            tag = TraceTag()
-            tag.key = key
-            tag.value = str(value)
-            tags_proto.append(tag)
-
-        req_body = message_to_json(
-            EndTrace(
-                request_id=request_id,
-                timestamp_ms=timestamp_ms,
-                status=status.to_proto(),
-                request_metadata=request_metadata_proto,
-                tags=tags_proto,
-            )
-        )
-        # EndTrace endpoint is a dynamic path built with the request_id
-        # Always use v2 endpoint (not v3) for this endpoint to maintain compatibility
-        endpoint = get_single_trace_endpoint(request_id, use_v3=False)
-        response_proto = self._call_endpoint(EndTrace, req_body, endpoint=endpoint)
-        return TraceInfoV2.from_proto(response_proto.trace_info)
-
-    def _delete_traces(
-        self,
-        experiment_id: str,
-        max_timestamp_millis: Optional[int] = None,
-        max_traces: Optional[int] = None,
-        request_ids: Optional[list[str]] = None,
+        max_timestamp_millis: int | None = None,
+        max_traces: int | None = None,
+        trace_ids: list[str] | None = None,
     ) -> int:
-        req_body = message_to_json(
-            DeleteTraces(
-                experiment_id=experiment_id,
-                max_timestamp_millis=max_timestamp_millis,
-                max_traces=max_traces,
-                request_ids=request_ids,
+        validate_delete_traces_parameters(max_timestamp_millis, max_traces, trace_ids)
+        # If deleting by trace_ids, split into batches to avoid hitting the
+        # Databricks server limit
+        if trace_ids:
+            batch_size = _MLFLOW_DELETE_TRACES_MAX_BATCH_SIZE.get()
+            total_deleted = 0
+            for i in range(0, len(trace_ids), batch_size):
+                batch = trace_ids[i : i + batch_size]
+                req_body = message_to_json(
+                    DeleteTraces(
+                        experiment_id=experiment_id,
+                        max_timestamp_millis=max_timestamp_millis,
+                        max_traces=max_traces,
+                        request_ids=batch,
+                    )
+                )
+                res = self._call_endpoint(DeleteTraces, req_body)
+                total_deleted += res.traces_deleted
+            return total_deleted
+        else:
+            req_body = message_to_json(
+                DeleteTraces(
+                    experiment_id=experiment_id,
+                    max_timestamp_millis=max_timestamp_millis,
+                    max_traces=max_traces,
+                    request_ids=trace_ids,
+                )
             )
-        )
-        res = self._call_endpoint(DeleteTraces, req_body)
-        return res.traces_deleted
+            res = self._call_endpoint(DeleteTraces, req_body)
+            return res.traces_deleted
 
-    def get_trace_info(self, request_id, should_query_v3: bool = False):
+    def get_trace_info(self, trace_id: str) -> TraceInfo:
         """
-        Get the trace matching the `request_id`.
+        Get the trace matching the `trace_id`.
 
         Args:
-            request_id: String id of the trace to fetch.
-            should_query_v3: If True, the backend store will query the V3 API for the trace info.
-                TODO: Remove this flag once the V3 API is the default in OSS.
+            trace_id: String id of the trace to fetch.
 
         Returns:
             The fetched Trace object, of type ``mlflow.entities.TraceInfo``.
         """
-        # If explicitly set, use the provided value, otherwise detect based on the tracking URI
-
-        if should_query_v3:
-            trace_v3_req_body = message_to_json(GetTraceInfoV3(trace_id=request_id))
-            trace_v3_endpoint = get_trace_assessment_endpoint(
-                request_id, is_databricks=should_query_v3
-            )
-            try:
-                trace_v3_response_proto = self._call_endpoint(
-                    GetTraceInfoV3, trace_v3_req_body, endpoint=trace_v3_endpoint
-                )
-                return TraceInfo.from_proto(trace_v3_response_proto.trace.trace_info)
-            except Exception:
-                # TraceV3 endpoint is not globally enabled yet; graceful fallback path.
-                _logger.debug(
-                    f"Failed to fetch trace info from V3 API for request ID {request_id!r}.",
-                    exc_info=True,
-                )
-        req_body = message_to_json(GetTraceInfo(request_id=request_id))
-        endpoint = get_trace_info_endpoint(request_id)
-        response_proto = self._call_endpoint(GetTraceInfo, req_body, endpoint=endpoint)
-        return TraceInfoV2.from_proto(response_proto.trace_info)
-
-    def _is_databricks_tracking_uri(self):
-        """
-        Check if the tracking URI associated with this store is a Databricks URI.
-        """
-        from mlflow.tracking._tracking_service.utils import get_tracking_uri
-        from mlflow.utils.uri import is_databricks_uri
-
+        trace_v3_req_body = message_to_json(GetTraceInfoV3(trace_id=trace_id))
+        trace_v3_endpoint = get_single_trace_endpoint(trace_id)
         try:
-            tracking_uri = get_tracking_uri()
-            return is_databricks_uri(tracking_uri)
-        except Exception:
-            return False
+            trace_v3_response_proto = self._call_endpoint(
+                GetTraceInfoV3, trace_v3_req_body, endpoint=trace_v3_endpoint
+            )
+            return TraceInfo.from_proto(trace_v3_response_proto.trace.trace_info)
+        except MlflowException as e:
+            # If the tracking server does not support V3 trace API yet, fallback to V2 API.
+            if e.error_code != databricks_pb2.ErrorCode.Name(databricks_pb2.ENDPOINT_NOT_FOUND):
+                raise
+            _logger.debug("Server does not support GetTraceInfoV3 API yet. Falling back to V2 API.")
 
-    def get_online_trace_details(
+        req_body = message_to_json(GetTraceInfo(request_id=trace_id))
+        endpoint = get_single_trace_endpoint(trace_id, use_v3=False)
+        response_proto = self._call_endpoint(GetTraceInfo, req_body, endpoint=endpoint)
+        return TraceInfoV2.from_proto(response_proto.trace_info).to_v3()
+
+    def get_trace(self, trace_id: str, *, allow_partial: bool = False) -> Trace:
+        req_body = message_to_json(GetTrace(trace_id=trace_id, allow_partial=allow_partial))
+        try:
+            response_proto = self._call_endpoint(
+                GetTrace, req_body, endpoint=f"{_V3_TRACE_REST_API_PATH_PREFIX}/get"
+            )
+            return Trace.from_proto(response_proto.trace)
+        except MlflowException as e:
+            # Note: Old servers might match the route pattern /mlflow/traces/{trace_id} and
+            # interpret "get" as the trace_id parameter, we should catch this and raise
+            # NotImplementedException for downstream handling.
+            if (
+                e.error_code
+                == databricks_pb2.ErrorCode.Name(databricks_pb2.RESOURCE_DOES_NOT_EXIST)
+                and "Trace with ID 'get' not found" in e.message
+            ):
+                raise MlflowNotImplementedException()
+            raise
+
+    def batch_get_traces(
         self,
-        trace_id: str,
-        sql_warehouse_id: str,
-        source_inference_table: str,
-        source_databricks_request_id: str,
-    ):
-        req = GetOnlineTraceDetails(
-            trace_id=trace_id,
-            sql_warehouse_id=sql_warehouse_id,
-            source_inference_table=source_inference_table,
-            source_databricks_request_id=source_databricks_request_id,
+        trace_ids: list[str],
+        location: str | None = None,
+        experiment_ids: list[str] | None = None,
+    ) -> list[Trace]:
+        """
+        Get a batch of complete traces with spans for given trace ids.
+
+        Args:
+            trace_ids: List of trace IDs to fetch.
+            location: Location of the trace. Should be None for OSS backend.
+            experiment_ids: Optional list of experiment IDs to scope the query to. Forwarded
+                to the remote backend only when explicitly set; a value of None is not
+                forwarded, since it has different semantics (no restriction) than an
+                explicit empty list (deny all, which is resolved locally without a request).
+
+        Returns:
+            List of Trace objects.
+        """
+        if experiment_ids is not None and not experiment_ids:
+            return []
+        request = BatchGetTraces(trace_ids=trace_ids)
+        if experiment_ids is not None:
+            request.experiment_ids.extend(experiment_ids)
+        req_body = message_to_json(request)
+        response_proto = self._call_endpoint(
+            BatchGetTraces, req_body, endpoint=f"{_V3_TRACE_REST_API_PATH_PREFIX}/batchGet"
         )
-        req_body = message_to_json(req)
-        response_proto = self._call_endpoint(GetOnlineTraceDetails, req_body)
-        return response_proto.trace_data
+        return [Trace.from_proto(proto) for proto in response_proto.traces]
+
+    def batch_get_trace_infos(
+        self,
+        trace_ids: list[str],
+        location: str | None = None,
+        experiment_ids: list[str] | None = None,
+    ) -> list[TraceInfo]:
+        """
+        Get trace metadata (TraceInfo) for given trace IDs without loading spans.
+
+        Args:
+            trace_ids: List of trace IDs to fetch.
+            location: Location of the trace. Should be None for OSS backend.
+            experiment_ids: Optional list of experiment IDs to scope the query to. Forwarded
+                to the remote backend only when explicitly set; a value of None is not
+                forwarded, since it has different semantics (no restriction) than an
+                explicit empty list (deny all, which is resolved locally without a request).
+
+        Returns:
+            List of TraceInfo objects.
+        """
+        if experiment_ids is not None and not experiment_ids:
+            return []
+        request = BatchGetTraceInfos(trace_ids=trace_ids)
+        if experiment_ids is not None:
+            request.experiment_ids.extend(experiment_ids)
+        req_body = message_to_json(request)
+        response_proto = self._call_endpoint(
+            BatchGetTraceInfos,
+            req_body,
+            endpoint=f"{_V3_TRACE_REST_API_PATH_PREFIX}/batchGetInfos",
+        )
+        return [TraceInfo.from_proto(proto) for proto in response_proto.trace_infos]
 
     def search_traces(
         self,
-        experiment_ids: list[str],
-        filter_string: Optional[str] = None,
+        experiment_ids: list[str] | None = None,
+        filter_string: str | None = None,
         max_results: int = SEARCH_TRACES_DEFAULT_MAX_RESULTS,
-        order_by: Optional[list[str]] = None,
-        page_token: Optional[str] = None,
-        model_id: Optional[str] = None,
-        sql_warehouse_id: Optional[str] = None,
+        order_by: list[str] | None = None,
+        page_token: str | None = None,
+        model_id: str | None = None,
+        locations: list[str] | None = None,
     ):
-        if sql_warehouse_id is None:
-            is_databricks = self._is_databricks_tracking_uri()
+        locations = _resolve_experiment_ids_and_locations(experiment_ids, locations)
 
-            if is_databricks:
-                # Create trace_locations from experiment_ids for the V3 API
-                trace_locations = []
-                for exp_id in experiment_ids:
-                    try:
-                        location = TraceLocation.from_experiment_id(exp_id)
-                        proto_location = location.to_proto()
-                        trace_locations.append(proto_location)
-                    except Exception as e:
-                        raise MlflowException(
-                            f"Invalid experiment ID format: {exp_id}. Error: {e!s}"
-                        ) from e
-
-                # Create V3 request message using protobuf
-                request = SearchTracesV3Request(
-                    locations=trace_locations,
-                    filter=filter_string,
-                    max_results=max_results,
-                    order_by=order_by,
-                    page_token=page_token,
-                )
-
-                req_body = message_to_json(request)
-                endpoint = get_search_traces_v3_endpoint(is_databricks=is_databricks)
-
-                try:
-                    response_proto = self._call_endpoint(
-                        SearchTracesV3Request, req_body, endpoint=endpoint
-                    )
-                    trace_infos = [TraceInfo.from_proto(t) for t in response_proto.traces]
-                except Exception as e:
-                    _logger.error(f"Error searching traces: {e!s}")
-                    raise
-            else:
-                # Non-Databricks environment - use V2 request format
-                request = SearchTraces(
-                    experiment_ids=experiment_ids,
-                    filter=filter_string,
-                    max_results=max_results,
-                    order_by=order_by,
-                    page_token=page_token,
-                )
-
-                req_body = message_to_json(request)
-
-                try:
-                    response_proto = self._call_endpoint(SearchTraces, req_body)
-                    trace_infos = [TraceInfoV2.from_proto(t).to_v3() for t in response_proto.traces]
-                except Exception as e:
-                    _logger.error(f"Error searching traces: {e!s}")
-                    raise
-        else:
-            response_proto = self._search_unified_traces(
-                model_id=model_id,
-                sql_warehouse_id=sql_warehouse_id,
-                experiment_ids=experiment_ids,
-                filter_string=filter_string,
-                max_results=max_results,
-                order_by=order_by,
-                page_token=page_token,
+        if model_id is not None:
+            raise MlflowException.invalid_parameter_value(
+                "Searching traces by model_id is not supported on the current tracking server.",
             )
-            # Convert TraceInfo (v2) objects to TraceInfoV3 objects for consistency
-            trace_infos = [TraceInfoV2.from_proto(t).to_v3() for t in response_proto.traces]
-        return trace_infos, response_proto.next_page_token or None
 
-    def _search_unified_traces(
+        return self._search_traces(
+            locations=locations,
+            filter_string=filter_string,
+            max_results=max_results,
+            order_by=order_by,
+            page_token=page_token,
+        )
+
+    def _search_traces(
         self,
-        model_id: str,
-        sql_warehouse_id: str,
-        experiment_ids: list[str],
-        filter_string: Optional[str] = None,
+        locations: list[str],
+        filter_string: str | None = None,
         max_results: int = SEARCH_TRACES_DEFAULT_MAX_RESULTS,
-        order_by: Optional[list[str]] = None,
-        page_token: Optional[str] = None,
-    ):
-        request = SearchUnifiedTraces(
-            model_id=model_id,
-            sql_warehouse_id=sql_warehouse_id,
-            experiment_ids=experiment_ids,
+        order_by: list[str] | None = None,
+        page_token: str | None = None,
+    ) -> tuple[list[TraceInfo], str | None]:
+        # Create trace_locations from experiment_ids for the V3 API
+        trace_locations = []
+        for exp_id in locations:
+            try:
+                location = TraceLocation.from_experiment_id(exp_id)
+                proto_location = location.to_proto()
+                trace_locations.append(proto_location)
+            except Exception as e:
+                raise MlflowException(
+                    f"Invalid experiment ID format: {exp_id}. Error: {e!s}"
+                ) from e
+
+        # Create V3 request message using protobuf
+        request = SearchTracesV3(
+            locations=trace_locations,
             filter=filter_string,
             max_results=max_results,
             order_by=order_by,
             page_token=page_token,
         )
-        req_body = message_to_json(request)
-        return self._call_endpoint(SearchUnifiedTraces, req_body)
 
-    def set_trace_tag(self, request_id: str, key: str, value: str):
+        req_body = message_to_json(request)
+        v3_endpoint = f"{_V3_TRACE_REST_API_PATH_PREFIX}/search"
+
+        try:
+            response_proto = self._call_endpoint(SearchTracesV3, req_body, v3_endpoint)
+        except MlflowException as e:
+            if e.error_code == databricks_pb2.ErrorCode.Name(databricks_pb2.ENDPOINT_NOT_FOUND):
+                _logger.debug(
+                    "Server does not support SearchTracesV3 API yet. Falling back to V2 API."
+                )
+                v2_request = SearchTraces(
+                    experiment_ids=locations,
+                    filter=filter_string,
+                    max_results=max_results,
+                    order_by=order_by,
+                    page_token=page_token,
+                )
+                v2_req_body = message_to_json(v2_request)
+                response_proto = self._call_endpoint(SearchTraces, v2_req_body)
+            else:
+                raise
+
+        trace_infos = [TraceInfo.from_proto(t) for t in response_proto.traces]
+        return trace_infos, response_proto.next_page_token or None
+
+    def calculate_trace_filter_correlation(
+        self,
+        experiment_ids: list[str],
+        filter_string1: str,
+        filter_string2: str,
+        base_filter: str | None = None,
+    ) -> TraceFilterCorrelationResult:
         """
-        Set a tag on the trace with the given request_id.
+        Calculate correlation between two trace filter conditions using NPMI.
 
         Args:
-            request_id: The ID of the trace.
+            experiment_ids: List of experiment_ids to search over
+            filter_string1: First filter condition in search_traces filter syntax
+            filter_string2: Second filter condition in search_traces filter syntax
+            base_filter: Optional base filter that both filter1 and filter2 are tested on top of
+
+        Returns:
+            TraceFilterCorrelationResult containing NPMI analytics data.
+        """
+        request = CalculateTraceFilterCorrelation(
+            experiment_ids=experiment_ids,
+            filter_string1=filter_string1,
+            filter_string2=filter_string2,
+        )
+        if base_filter is not None:
+            request.base_filter = base_filter
+
+        req_body = message_to_json(request)
+        v3_endpoint = f"{_V3_TRACE_REST_API_PATH_PREFIX}/calculate-filter-correlation"
+        response_proto = self._call_endpoint(CalculateTraceFilterCorrelation, req_body, v3_endpoint)
+        return TraceFilterCorrelationResult.from_proto(response_proto)
+
+    def set_trace_tag(self, trace_id: str, key: str, value: str):
+        """
+        Set a tag on the trace with the given trace_id.
+
+        Args:
+            trace_id: The ID of the trace.
             key: The string key of the tag.
             value: The string value of the tag.
         """
         # Always use v2 endpoint
         req_body = message_to_json(SetTraceTag(key=key, value=value))
-        self._call_endpoint(
-            SetTraceTag,
-            req_body,
-            endpoint=get_set_trace_tag_endpoint(request_id, is_databricks=False),
-        )
+        self._call_endpoint(SetTraceTag, req_body, endpoint=get_trace_tag_endpoint(trace_id))
 
-    def delete_trace_tag(self, request_id: str, key: str):
+    def delete_trace_tag(self, trace_id: str, key: str):
         """
-        Delete a tag on the trace with the given request_id.
+        Delete a tag on the trace with the given trace_id.
 
         Args:
-            request_id: The ID of the trace.
+            trace_id: The ID of the trace.
             key: The string key of the tag.
         """
         # Always use v2 endpoint
         req_body = message_to_json(DeleteTraceTag(key=key))
-        self._call_endpoint(
-            DeleteTraceTag,
-            req_body,
-            endpoint=get_set_trace_tag_endpoint(request_id, is_databricks=False),
+        self._call_endpoint(DeleteTraceTag, req_body, endpoint=get_trace_tag_endpoint(trace_id))
+
+    def query_trace_metrics(
+        self,
+        experiment_ids: list[str],
+        view_type: MetricViewType,
+        metric_name: str,
+        aggregations: list[MetricAggregation],
+        dimensions: list[str] | None = None,
+        filters: list[str] | None = None,
+        time_interval_seconds: int | None = None,
+        start_time_ms: int | None = None,
+        end_time_ms: int | None = None,
+        max_results: int = MAX_RESULTS_QUERY_TRACE_METRICS,
+        page_token: str | None = None,
+    ) -> PagedList[MetricDataPoint]:
+        max_results = max_results or MAX_RESULTS_QUERY_TRACE_METRICS
+        request = QueryTraceMetrics(
+            experiment_ids=experiment_ids,
+            view_type=view_type.to_proto(),
+            metric_name=metric_name,
+            aggregations=[agg.to_proto() for agg in aggregations],
+            max_results=max_results,
         )
+        if dimensions:
+            request.dimensions.extend(dimensions)
+        if filters:
+            request.filters.extend(filters)
+        if time_interval_seconds is not None:
+            request.time_interval_seconds = time_interval_seconds
+        if start_time_ms is not None:
+            request.start_time_ms = start_time_ms
+        if end_time_ms is not None:
+            request.end_time_ms = end_time_ms
+        if page_token is not None:
+            request.page_token = page_token
+
+        req_body = message_to_json(request)
+        endpoint = f"{_V3_TRACE_REST_API_PATH_PREFIX}/metrics"
+        response_proto = self._call_endpoint(QueryTraceMetrics, req_body, endpoint)
+
+        data_points = [MetricDataPoint.from_proto(dp) for dp in response_proto.data_points]
+        token = response_proto.next_page_token or None
+        return PagedList(data_points, token)
 
     def get_assessment(self, trace_id: str, assessment_id: str) -> Assessment:
         """
         Get an assessment entity from the backend store.
         """
-        is_databricks = self._is_databricks_tracking_uri()
         req_body = message_to_json(
             GetAssessmentRequest(trace_id=trace_id, assessment_id=assessment_id)
         )
         response_proto = self._call_endpoint(
             GetAssessmentRequest,
             req_body,
-            endpoint=get_single_assessment_endpoint(
-                trace_id, assessment_id, is_databricks=is_databricks
-            ),
+            endpoint=get_single_assessment_endpoint(trace_id, assessment_id),
         )
         return Assessment.from_proto(response_proto.assessment)
 
@@ -637,14 +846,11 @@ class RestStore(AbstractStore):
         Returns:
             The created Assessment object.
         """
-        is_databricks = self._is_databricks_tracking_uri()
         req_body = message_to_json(CreateAssessment(assessment=assessment.to_proto()))
         response_proto = self._call_endpoint(
             CreateAssessment,
             req_body,
-            endpoint=get_create_assessment_endpoint(
-                assessment.trace_id, is_databricks=is_databricks
-            ),
+            endpoint=f"{_V3_TRACE_REST_API_PATH_PREFIX}/{assessment.trace_id}/assessments",
         )
         return Assessment.from_proto(response_proto.assessment)
 
@@ -652,11 +858,11 @@ class RestStore(AbstractStore):
         self,
         trace_id: str,
         assessment_id: str,
-        name: Optional[str] = None,
-        expectation: Optional[Expectation] = None,
-        feedback: Optional[Feedback] = None,
-        rationale: Optional[str] = None,
-        metadata: Optional[dict[str, str]] = None,
+        name: str | None = None,
+        expectation: Expectation | None = None,
+        feedback: Feedback | None = None,
+        rationale: str | None = None,
+        metadata: dict[str, str] | None = None,
     ) -> Assessment:
         """
         Update an existing assessment entity in the backend store.
@@ -675,7 +881,6 @@ class RestStore(AbstractStore):
                 "Exactly one of `expectation` or `feedback` should be specified."
             )
 
-        is_databricks = self._is_databricks_tracking_uri()
         update = UpdateAssessment()
 
         # The assessment object to be sent to the backend (only contains fields to update and IDs)
@@ -706,9 +911,7 @@ class RestStore(AbstractStore):
         response_proto = self._call_endpoint(
             UpdateAssessment,
             req_body,
-            endpoint=get_single_assessment_endpoint(
-                trace_id, assessment_id, is_databricks=is_databricks
-            ),
+            endpoint=get_single_assessment_endpoint(trace_id, assessment_id),
         )
         return Assessment.from_proto(response_proto.assessment)
 
@@ -720,15 +923,579 @@ class RestStore(AbstractStore):
             trace_id: String ID of the trace.
             assessment_id: String ID of the assessment to delete.
         """
-        is_databricks = self._is_databricks_tracking_uri()
         req_body = message_to_json(DeleteAssessment(trace_id=trace_id, assessment_id=assessment_id))
         self._call_endpoint(
             DeleteAssessment,
             req_body,
-            endpoint=get_single_assessment_endpoint(
-                trace_id, assessment_id, is_databricks=is_databricks
-            ),
+            endpoint=get_single_assessment_endpoint(trace_id, assessment_id),
         )
+
+    def create_issue(
+        self,
+        experiment_id: str,
+        name: str,
+        description: str,
+        status: IssueStatus = IssueStatus.PENDING,
+        severity: IssueSeverity | None = None,
+        root_causes: list[str] | None = None,
+        source_run_id: str | None = None,
+        categories: list[str] | None = None,
+        created_by: str | None = None,
+        *,
+        issue_id: str | None = None,
+        last_seen_timestamp: int | None = None,
+        metadata: dict[str, str] | None = None,
+    ) -> Issue:
+        """
+        Create a new issue.
+
+        Args:
+            experiment_id: The experiment ID.
+            name: Short descriptive name for the issue.
+            description: Detailed description of the issue.
+            status: Issue status. Defaults to IssueStatus.PENDING.
+            severity: Optional severity level indicator.
+            root_causes: Optional list of root cause analyses.
+            source_run_id: Optional MLflow run ID that discovered this issue.
+            categories: Optional list of categories for the issue.
+            created_by: Optional identifier for who created this issue.
+            issue_id: Optional iss-* ID (at most 36 characters); reuse returns a conflict.
+            last_seen_timestamp: Latest observation in milliseconds; defaults to creation time.
+            metadata: String metadata map (at most 100 entries).
+
+        Returns:
+            The created Issue entity.
+        """
+        req_body = message_to_json(
+            CreateIssue(
+                experiment_id=experiment_id,
+                name=name,
+                description=description,
+                status=str(status),
+                severity=str(severity) if severity is not None else None,
+                root_causes=root_causes or [],
+                source_run_id=source_run_id,
+                categories=categories or [],
+                created_by=created_by,
+                issue_id=issue_id,
+                last_seen_timestamp=last_seen_timestamp,
+                metadata=metadata,
+            )
+        )
+        response_proto = self._call_endpoint(
+            CreateIssue, req_body, endpoint=_V3_ISSUES_REST_API_PATH_PREFIX
+        )
+        return Issue.from_proto(response_proto.issue)
+
+    def get_issue(self, issue_id: str) -> Issue:
+        """
+        Get an issue by ID.
+
+        Args:
+            issue_id: The ID of the issue to retrieve.
+
+        Returns:
+            The Issue entity.
+        """
+        req_body = message_to_json(GetIssue(issue_id=issue_id))
+        response_proto = self._call_endpoint(
+            GetIssue, req_body, endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/{issue_id}"
+        )
+        return Issue.from_proto(response_proto.issue)
+
+    def update_issue(
+        self,
+        issue_id: str,
+        status: IssueStatus | None = None,
+        name: str | None = None,
+        description: str | None = None,
+        severity: IssueSeverity | None = None,
+        *,
+        categories: list[str] | None = None,
+        last_seen_timestamp: int | None = None,
+        last_updated_by: str | None = None,
+        metadata: dict[str, str] | None = None,
+        delete_metadata_keys: list[str] | None = None,
+    ) -> Issue:
+        """
+        Update an existing issue.
+
+        Args:
+            issue_id: The ID of the issue to update.
+            status: Optional new status.
+            name: Optional new name for the issue.
+            description: Optional new description.
+            severity: Optional new severity level.
+            categories: Replacement categories; [] clears them and None leaves them unchanged.
+            last_seen_timestamp: Latest observation in milliseconds; never moves backwards.
+            last_updated_by: Update actor, overridden by the authenticated HTTP user when available.
+            metadata: Entries to merge with existing metadata.
+            delete_metadata_keys: Metadata keys to remove; cannot overlap metadata updates.
+
+        Returns:
+            The updated Issue entity.
+        """
+        req_body = message_to_json(
+            UpdateIssue(
+                issue_id=issue_id,
+                status=str(status) if status is not None else None,
+                name=name,
+                description=description,
+                severity=str(severity) if severity is not None else None,
+                categories=categories,
+                last_seen_timestamp=last_seen_timestamp,
+                last_updated_by=last_updated_by,
+                metadata=metadata,
+                delete_metadata_keys=delete_metadata_keys,
+            )
+        )
+        # Protobuf JSON omits empty repeated fields; retain an explicit clear operation.
+        if categories is not None:
+            body = json.loads(req_body)
+            body["categories"] = categories
+            req_body = json.dumps(body)
+        response_proto = self._call_endpoint(
+            UpdateIssue, req_body, endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/{issue_id}"
+        )
+        return Issue.from_proto(response_proto.issue)
+
+    def search_issues(
+        self,
+        experiment_id: str | None = None,
+        filter_string: str | None = None,
+        max_results: int | None = None,
+        page_token: str | None = None,
+        include_trace_count: bool = False,
+        *,
+        name: str | None = None,
+        statuses: list[str] | None = None,
+        severities: list[str] | None = None,
+        categories: list[str] | None = None,
+        order_by: list[str] | None = None,
+        include_total_count: bool = False,
+        view: Literal["basic", "full"] | None = None,
+    ) -> PagedList[Issue]:
+        """
+        Search for issues matching the given filters.
+
+        Args:
+            experiment_id: Optional experiment ID to filter by.
+            filter_string: Optional filter string for advanced filtering.
+            max_results: Maximum number of results to return.
+            page_token: Token for pagination.
+            include_trace_count: Whether to include the count of traces impacted by each issue.
+            name: Case-insensitive literal substring of the name (not a wildcard pattern).
+            statuses: Accepted status values, ORed within the list.
+            severities: Accepted severity values, ORed within the list.
+            categories: Match any category, ignoring case and surrounding whitespace.
+                Different filter fields are ANDed.
+            order_by: Field and optional ASC/DESC; supports name, status, severity and timestamps.
+                Issue ID breaks ties. Omit to retain the legacy severity/count/creation ordering.
+            include_total_count: Return the matching count before pagination in total_count.
+            view: "basic" returns an empty description and omits root_causes and metadata.
+                The default is "full".
+
+        Returns:
+            A PagedList of Issue entities.
+        """
+        req_body = message_to_json(
+            SearchIssues(
+                experiment_id=experiment_id,
+                filter_string=filter_string,
+                max_results=max_results,
+                page_token=page_token,
+                include_trace_count=include_trace_count,
+                name=name,
+                statuses=statuses,
+                severities=severities,
+                categories=categories,
+                order_by=order_by,
+                include_total_count=True if include_total_count else None,
+                view=view,
+            )
+        )
+        response_proto = self._call_endpoint(
+            SearchIssues, req_body, endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/search"
+        )
+        issues = [Issue.from_proto(issue_proto) for issue_proto in response_proto.issues]
+        return PagedList(
+            issues,
+            response_proto.next_page_token or None,
+            total_count=response_proto.total_count
+            if response_proto.HasField("total_count")
+            else None,
+        )
+
+    def detect_issues(
+        self,
+        experiment_id: str,
+        *,
+        filter_string: str | None = None,
+        model: str | None = None,
+        trace_ids: list[str] | None = None,
+        idempotency_token: str | None = None,
+    ) -> IssueDetectionRun:
+        """
+        Start an issue detection run over an experiment's traces.
+
+        Args:
+            experiment_id: The experiment whose traces to analyze.
+            filter_string: Restricts the run to traces matching this ``search_traces`` filter.
+            model: The model to analyze traces with, as ``"<provider>:/<model>"`` or
+                ``"gateway:/<endpoint>"``. Required.
+            trace_ids: The IDs of the traces to analyze. Cannot be combined with
+                ``filter_string``.
+            idempotency_token: Makes the request safe to retry: a request with the same token
+                as the caller's earlier one returns the run that request started.
+
+        Returns:
+            The run, which has just started.
+        """
+        # The server refuses a request without a model too. Refusing it here says what to pass.
+        if not model:
+            raise MlflowException.invalid_parameter_value(
+                "`model` is required to detect issues on an MLflow tracking server. Pass it as "
+                "'<provider>:/<model>' or 'gateway:/<endpoint>'."
+            )
+        req_body = message_to_json(
+            DetectIssues(
+                experiment_id=experiment_id,
+                filter_string=filter_string,
+                model=model,
+                trace_ids=trace_ids or [],
+                idempotency_token=idempotency_token,
+            )
+        )
+        response_proto = self._call_endpoint(
+            DetectIssues, req_body, endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detect"
+        )
+        return IssueDetectionRun.from_proto(response_proto.issue_detection_run)
+
+    def get_issue_detection_run(self, run_id: str) -> IssueDetectionRun:
+        """
+        Get an issue detection run.
+
+        Args:
+            run_id: ID of the run.
+
+        Returns:
+            The run.
+        """
+        req_body = message_to_json(GetIssueDetectionRun(run_id=run_id))
+        response_proto = self._call_endpoint(
+            GetIssueDetectionRun,
+            req_body,
+            endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detection-runs/{run_id}",
+        )
+        return IssueDetectionRun.from_proto(response_proto.issue_detection_run)
+
+    def cancel_issue_detection_run(self, run_id: str) -> IssueDetectionRun:
+        """
+        Cancel an issue detection run. Canceling a run that has ended returns it unchanged.
+
+        Args:
+            run_id: ID of the run.
+
+        Returns:
+            The run.
+        """
+        req_body = message_to_json(CancelIssueDetectionRun(run_id=run_id))
+        response_proto = self._call_endpoint(
+            CancelIssueDetectionRun,
+            req_body,
+            endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detection-runs/{run_id}/cancel",
+        )
+        return IssueDetectionRun.from_proto(response_proto.issue_detection_run)
+
+    # ----- Label schemas (tracking-store CRUD) -----
+
+    def create_label_schema(
+        self,
+        experiment_id,
+        *,
+        name,
+        type,
+        input,
+        instruction=None,
+        enable_comment=False,
+    ):
+        # Lazy import — mlflow.genai.__init__ transitively imports the
+        # artifact-repo registry, which imports RestStore, so a top-level
+        # import here creates a circular load.
+        from mlflow.genai.label_schemas.label_schemas import (
+            LabelSchema,
+            LabelSchemaType,
+            _input_to_proto,
+        )
+
+        type_proto = LabelSchemaType(str(type)).to_proto()
+        req = CreateLabelSchema(
+            experiment_id=str(experiment_id),
+            name=name,
+            type=type_proto,
+            input=_input_to_proto(input),
+            enable_comment=enable_comment,
+        )
+        if instruction is not None:
+            req.instruction = instruction
+        response_proto = self._call_endpoint(
+            CreateLabelSchema,
+            message_to_json(req),
+            endpoint=f"{_V3_LABEL_SCHEMAS_REST_API_PATH_PREFIX}/create",
+        )
+        return LabelSchema.from_proto(response_proto.label_schema)
+
+    def get_label_schema(self, schema_id):
+        from mlflow.genai.label_schemas.label_schemas import LabelSchema
+
+        req = GetLabelSchema(schema_id=schema_id)
+        response_proto = self._call_endpoint(
+            GetLabelSchema,
+            message_to_json(req),
+            endpoint=f"{_V3_LABEL_SCHEMAS_REST_API_PATH_PREFIX}/get",
+        )
+        return LabelSchema.from_proto(response_proto.label_schema)
+
+    def get_label_schema_by_name(self, experiment_id, name):
+        from mlflow.genai.label_schemas.label_schemas import LabelSchema
+
+        req = GetLabelSchemaByName(experiment_id=str(experiment_id), name=name)
+        response_proto = self._call_endpoint(
+            GetLabelSchemaByName,
+            message_to_json(req),
+            endpoint=f"{_V3_LABEL_SCHEMAS_REST_API_PATH_PREFIX}/get-by-name",
+        )
+        return LabelSchema.from_proto(response_proto.label_schema)
+
+    def list_label_schemas(self, experiment_id, max_results=100, page_token=None):
+        from mlflow.genai.label_schemas.label_schemas import LabelSchema
+
+        req = ListLabelSchemas(experiment_id=str(experiment_id), max_results=max_results)
+        if page_token is not None:
+            req.page_token = page_token
+        response_proto = self._call_endpoint(
+            ListLabelSchemas,
+            message_to_json(req),
+            endpoint=f"{_V3_LABEL_SCHEMAS_REST_API_PATH_PREFIX}/list",
+        )
+        schemas = [LabelSchema.from_proto(s) for s in response_proto.label_schemas]
+        return PagedList(schemas, response_proto.next_page_token or None)
+
+    def update_label_schema(
+        self,
+        schema_id,
+        *,
+        name=None,
+        instruction=None,
+        enable_comment=None,
+        input=None,
+    ):
+        from mlflow.genai.label_schemas.label_schemas import LabelSchema, _input_to_proto
+
+        req = UpdateLabelSchema(schema_id=schema_id)
+        if name is not None:
+            req.name = name
+        if instruction is not None:
+            req.instruction = instruction
+        if enable_comment is not None:
+            req.enable_comment = enable_comment
+        if input is not None:
+            req.input.CopyFrom(_input_to_proto(input))
+        response_proto = self._call_endpoint(
+            UpdateLabelSchema,
+            message_to_json(req),
+            endpoint=f"{_V3_LABEL_SCHEMAS_REST_API_PATH_PREFIX}/update",
+        )
+        return LabelSchema.from_proto(response_proto.label_schema)
+
+    def delete_label_schema(self, schema_id):
+        req = DeleteLabelSchema(schema_id=schema_id)
+        self._call_endpoint(
+            DeleteLabelSchema,
+            message_to_json(req),
+            endpoint=f"{_V3_LABEL_SCHEMAS_REST_API_PATH_PREFIX}/delete",
+        )
+
+    # ------------------------------------------------------------------
+    # Review queues. See mlflow/genai/review_queues/. Lazy entity imports
+    # avoid the mlflow.genai -> artifact-repo-registry -> RestStore cycle.
+    # ------------------------------------------------------------------
+
+    def create_review_queue(
+        self,
+        experiment_id,
+        *,
+        name,
+        queue_type,
+        created_by=None,
+        users=None,
+        schema_ids=None,
+    ):
+        from mlflow.genai.review_queues import ReviewQueue
+        from mlflow.genai.review_queues.validation import coerce_queue_type
+
+        req = CreateReviewQueue(
+            experiment_id=str(experiment_id),
+            name=name,
+            queue_type=coerce_queue_type(queue_type).to_proto(),
+            users=list(users) if users is not None else [],
+            schema_ids=list(schema_ids) if schema_ids is not None else [],
+        )
+        if created_by is not None:
+            req.created_by = created_by
+        response_proto = self._call_endpoint(
+            CreateReviewQueue,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/create",
+        )
+        return ReviewQueue.from_proto(response_proto.review_queue)
+
+    def get_or_create_user_queue(self, experiment_id, *, user):
+        from mlflow.genai.review_queues import ReviewQueue
+
+        req = GetOrCreateUserQueue(experiment_id=str(experiment_id), user=user)
+        response_proto = self._call_endpoint(
+            GetOrCreateUserQueue,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/get-or-create-user",
+        )
+        return ReviewQueue.from_proto(response_proto.review_queue)
+
+    def get_review_queue(self, queue_id):
+        from mlflow.genai.review_queues import ReviewQueue
+
+        req = GetReviewQueue(queue_id=queue_id)
+        response_proto = self._call_endpoint(
+            GetReviewQueue,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/get",
+        )
+        return ReviewQueue.from_proto(response_proto.review_queue)
+
+    def get_review_queue_by_name(self, experiment_id, *, name):
+        from mlflow.genai.review_queues import ReviewQueue
+
+        req = GetReviewQueueByName(experiment_id=str(experiment_id), name=name)
+        response_proto = self._call_endpoint(
+            GetReviewQueueByName,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/get-by-name",
+        )
+        return ReviewQueue.from_proto(response_proto.review_queue)
+
+    def list_review_queues(
+        self, experiment_id, *, user=None, item_id=None, max_results=None, page_token=None
+    ):
+        from mlflow.genai.review_queues import ReviewQueue
+
+        req = ListReviewQueues(experiment_id=str(experiment_id))
+        if user is not None:
+            req.user = user
+        if item_id is not None:
+            req.item_id = item_id
+        if max_results is not None:
+            req.max_results = max_results
+        if page_token is not None:
+            req.page_token = page_token
+        response_proto = self._call_endpoint(
+            ListReviewQueues,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/list",
+        )
+        queues = [ReviewQueue.from_proto(q) for q in response_proto.review_queues]
+        return PagedList(queues, response_proto.next_page_token or None)
+
+    def update_review_queue(
+        self, queue_id, *, name=None, new_owner=None, users=None, schema_ids=None
+    ):
+        from mlflow.genai.review_queues import ReviewQueue
+
+        req = UpdateReviewQueue(queue_id=queue_id)
+        if name is not None:
+            req.name = name
+        if new_owner is not None:
+            req.new_owner = new_owner
+        if users is not None:
+            req.update_users = True
+            req.users.extend(users)
+        if schema_ids is not None:
+            req.update_schema_ids = True
+            req.schema_ids.extend(schema_ids)
+        response_proto = self._call_endpoint(
+            UpdateReviewQueue,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/update",
+        )
+        return ReviewQueue.from_proto(response_proto.review_queue)
+
+    def delete_review_queue(self, queue_id):
+        req = DeleteReviewQueue(queue_id=queue_id)
+        self._call_endpoint(
+            DeleteReviewQueue,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/delete",
+        )
+
+    def add_items_to_review_queue(self, queue_id, *, item_ids, item_type="trace"):
+        from mlflow.genai.review_queues import ReviewQueueItem
+        from mlflow.genai.review_queues.validation import coerce_item_type
+
+        req = AddItemsToReviewQueue(
+            queue_id=queue_id,
+            item_type=coerce_item_type(item_type).to_proto(),
+            item_ids=list(item_ids),
+        )
+        response_proto = self._call_endpoint(
+            AddItemsToReviewQueue,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/items/add",
+        )
+        return [ReviewQueueItem.from_proto(i) for i in response_proto.items]
+
+    def remove_items_from_review_queue(self, queue_id, *, item_ids):
+        req = RemoveItemsFromReviewQueue(queue_id=queue_id, item_ids=list(item_ids))
+        self._call_endpoint(
+            RemoveItemsFromReviewQueue,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/items/remove",
+        )
+
+    def list_review_queue_items(self, queue_id, *, status=None, max_results=None, page_token=None):
+        from mlflow.genai.review_queues import ReviewQueueItem
+        from mlflow.genai.review_queues.validation import coerce_status
+
+        req = ListReviewQueueItems(queue_id=queue_id)
+        if status is not None:
+            req.status = coerce_status(status).to_proto()
+        if max_results is not None:
+            req.max_results = max_results
+        if page_token is not None:
+            req.page_token = page_token
+        response_proto = self._call_endpoint(
+            ListReviewQueueItems,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/items/list",
+        )
+        items = [ReviewQueueItem.from_proto(i) for i in response_proto.items]
+        return PagedList(items, response_proto.next_page_token or None)
+
+    def set_review_queue_item_status(self, queue_id, *, item_id, status, completed_by=None):
+        from mlflow.genai.review_queues import ReviewQueueItem
+        from mlflow.genai.review_queues.validation import coerce_status
+
+        req = SetReviewQueueItemStatus(
+            queue_id=queue_id,
+            item_id=item_id,
+            status=coerce_status(status).to_proto(),
+        )
+        if completed_by is not None:
+            req.completed_by = completed_by
+        response_proto = self._call_endpoint(
+            SetReviewQueueItemStatus,
+            message_to_json(req),
+            endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/items/set-status",
+        )
+        return ReviewQueueItem.from_proto(response_proto.item)
 
     def log_metric(self, run_id: str, metric: Metric):
         """
@@ -778,6 +1545,17 @@ class RestStore(AbstractStore):
             SetExperimentTag(experiment_id=experiment_id, key=tag.key, value=tag.value)
         )
         self._call_endpoint(SetExperimentTag, req_body)
+
+    def delete_experiment_tag(self, experiment_id, key):
+        """
+        Delete a tag from the specified experiment
+
+        Args:
+            experiment_id: String ID of the experiment
+            key: String name of the tag to be deleted
+        """
+        req_body = message_to_json(DeleteExperimentTag(experiment_id=experiment_id, key=key))
+        self._call_endpoint(DeleteExperimentTag, req_body)
 
     def set_tag(self, run_id, tag):
         """
@@ -894,11 +1672,11 @@ class RestStore(AbstractStore):
     def create_logged_model(
         self,
         experiment_id: str,
-        name: Optional[str] = None,
-        source_run_id: Optional[str] = None,
-        tags: Optional[list[LoggedModelTag]] = None,
-        params: Optional[list[LoggedModelParameter]] = None,
-        model_type: Optional[str] = None,
+        name: str | None = None,
+        source_run_id: str | None = None,
+        tags: list[LoggedModelTag] | None = None,
+        params: list[LoggedModelParameter] | None = None,
+        model_type: str | None = None,
     ) -> LoggedModel:
         """
         Create a new logged model.
@@ -969,17 +1747,21 @@ class RestStore(AbstractStore):
                 LogLoggedModelParamsRequest, json_body=req_body, endpoint=f"{endpoint}/params"
             )
 
-    def get_logged_model(self, model_id: str) -> LoggedModel:
+    def get_logged_model(self, model_id: str, allow_deleted: bool = False) -> LoggedModel:
         """
         Fetch the logged model with the specified ID.
 
         Args:
             model_id: ID of the model to fetch.
+            allow_deleted: If ``True``, allow fetching logged models in the deleted lifecycle
+                stage. Defaults to ``False``.
 
         Returns:
             The fetched model.
         """
         endpoint = get_logged_model_endpoint(model_id)
+        if allow_deleted:
+            endpoint = f"{endpoint}?allow_deleted=true"
         response_proto = self._call_endpoint(GetLoggedModel, endpoint=endpoint)
         return LoggedModel.from_proto(response_proto.model)
 
@@ -993,11 +1775,11 @@ class RestStore(AbstractStore):
     def search_logged_models(
         self,
         experiment_ids: list[str],
-        filter_string: Optional[str] = None,
-        datasets: Optional[list[dict[str, Any]]] = None,
-        max_results: Optional[int] = None,
-        order_by: Optional[list[dict[str, Any]]] = None,
-        page_token: Optional[str] = None,
+        filter_string: str | None = None,
+        datasets: list[dict[str, Any]] | None = None,
+        max_results: int | None = None,
+        order_by: list[dict[str, Any]] | None = None,
+        page_token: str | None = None,
     ) -> PagedList[LoggedModel]:
         """
         Search for logged models that match the specified search criteria.
@@ -1054,6 +1836,9 @@ class RestStore(AbstractStore):
                 page_token=page_token,
             )
         )
+        if experiment_ids == []:
+            # Protobuf omits empty repeated fields, but this required scope must stay explicit.
+            req_body = json.dumps({**json.loads(req_body), "experiment_ids": []})
         response_proto = self._call_endpoint(SearchLoggedModels, req_body)
         models = [LoggedModel.from_proto(x) for x in response_proto.models]
         return PagedList(models, response_proto.next_page_token or None)
@@ -1110,8 +1895,8 @@ class RestStore(AbstractStore):
     def log_inputs(
         self,
         run_id: str,
-        datasets: Optional[list[DatasetInput]] = None,
-        models: Optional[list[LoggedModelInput]] = None,
+        datasets: list[DatasetInput] | None = None,
+        models: list[LoggedModelInput] | None = None,
     ):
         """
         Log inputs, such as datasets, to the specified run.
@@ -1150,3 +1935,794 @@ class RestStore(AbstractStore):
         """
         req_body = message_to_json(LogOutputs(run_id=run_id, models=[m.to_proto() for m in models]))
         self._call_endpoint(LogOutputs, req_body)
+
+    ############################################################################################
+    # Scorer Management APIs
+    ############################################################################################
+
+    def register_scorer(
+        self, experiment_id: str, name: str, serialized_scorer: str
+    ) -> ScorerVersion:
+        """
+        Register a scorer for an experiment.
+
+        Args:
+            experiment_id: String ID of the experiment.
+            name: String name of the scorer.
+            serialized_scorer: String containing the serialized scorer data.
+
+        Returns:
+            ScorerVersion: The newly registered scorer version object.
+        """
+        req_body = message_to_json(
+            RegisterScorer(
+                experiment_id=experiment_id,
+                name=name,
+                serialized_scorer=serialized_scorer,
+            )
+        )
+        # Scorer APIs are v3.0 endpoints
+        response_proto = self._call_endpoint(
+            RegisterScorer,
+            req_body,
+            endpoint="/api/3.0/mlflow/scorers/register",
+        )
+
+        return ScorerVersion(
+            experiment_id=response_proto.experiment_id,
+            scorer_name=response_proto.name,
+            scorer_version=response_proto.version,
+            serialized_scorer=response_proto.serialized_scorer,
+            creation_time=response_proto.creation_time,
+            scorer_id=response_proto.scorer_id,
+        )
+
+    def list_scorers(
+        self, experiment_id: str, *, scorer_scope: ScorerListScope | None = None
+    ) -> list[ScorerVersion]:
+        """
+        List all scorers for an experiment (latest version for each scorer name).
+
+        Args:
+            experiment_id: String ID of the experiment.
+            scorer_scope: Private authorization scope; unsupported concrete values reject.
+
+        Returns:
+            List of Scorer entities.
+        """
+        reject_unsupported_scorer_scope(scorer_scope)
+        req_body = message_to_json(ListScorers(experiment_id=experiment_id))
+        # Scorer APIs are v3.0 endpoints
+        response_proto = self._call_endpoint(
+            ListScorers,
+            req_body,
+            endpoint="/api/3.0/mlflow/scorers/list",
+        )
+        return [ScorerVersion.from_proto(scorer) for scorer in response_proto.scorers]
+
+    def list_scorer_versions(self, experiment_id: str, name: str) -> list[ScorerVersion]:
+        """
+        List all versions of a specific scorer for an experiment.
+
+        Args:
+            experiment_id: String ID of the experiment.
+            name: String name of the scorer.
+
+        Returns:
+            List of Scorer entities for all versions.
+        """
+        req_body = message_to_json(ListScorerVersions(experiment_id=experiment_id, name=name))
+        # Scorer APIs are v3.0 endpoints
+        response_proto = self._call_endpoint(
+            ListScorerVersions,
+            req_body,
+            endpoint="/api/3.0/mlflow/scorers/versions",
+        )
+        return [ScorerVersion.from_proto(scorer) for scorer in response_proto.scorers]
+
+    def get_scorer(
+        self, experiment_id: str, name: str, version: int | None = None
+    ) -> ScorerVersion:
+        """
+        Get a specific scorer for an experiment.
+
+        Args:
+            experiment_id: String ID of the experiment.
+            name: String name of the scorer.
+            version: Integer version of the scorer. If None, returns the scorer
+               with maximum version.
+
+        Returns:
+            A ScorerVersion entity object.
+        """
+        req_body = message_to_json(
+            GetScorer(experiment_id=experiment_id, name=name, version=version)
+        )
+        # Scorer APIs are v3.0 endpoints
+        response_proto = self._call_endpoint(
+            GetScorer,
+            req_body,
+            endpoint="/api/3.0/mlflow/scorers/get",
+        )
+        return ScorerVersion.from_proto(response_proto.scorer)
+
+    def delete_scorer(self, experiment_id: str, name: str, version: int | None = None) -> None:
+        """
+        Delete a scorer for an experiment.
+
+        Args:
+            experiment_id: String ID of the experiment.
+            name: String name of the scorer.
+            version: Integer version of the scorer to delete. If None, deletes all versions.
+
+        Returns:
+            None.
+        """
+        req_body = message_to_json(
+            DeleteScorer(experiment_id=experiment_id, name=name, version=version)
+        )
+        # Scorer APIs are v3.0 endpoints
+        self._call_endpoint(
+            DeleteScorer,
+            req_body,
+            endpoint="/api/3.0/mlflow/scorers/delete",
+        )
+
+    def upsert_online_scoring_config(
+        self,
+        experiment_id: str,
+        scorer_name: str,
+        sample_rate: float,
+        filter_string: str | None = None,
+    ) -> "OnlineScoringConfig":
+        """
+        Create or update the online scoring configuration for a registered scorer.
+
+        Args:
+            experiment_id: The ID of the Experiment containing the scorer.
+            scorer_name: The scorer name.
+            sample_rate: The sampling rate (0.0 to 1.0).
+            filter_string: Optional filter expression for trace selection.
+
+        Returns:
+            The created or updated OnlineScoringConfig object.
+        """
+        endpoint = "/api/3.0/mlflow/scorers/online-config"
+        request_body = {
+            "experiment_id": experiment_id,
+            "name": scorer_name,
+            "sample_rate": sample_rate,
+        }
+        if filter_string is not None:
+            request_body["filter_string"] = filter_string
+
+        response = http_request(
+            host_creds=self.get_host_creds(),
+            endpoint=endpoint,
+            method="PUT",
+            json=request_body,
+        )
+
+        verify_rest_response(response, endpoint)
+        return self._parse_online_scoring_config_from_response(response, endpoint)
+
+    def get_online_scoring_configs(self, scorer_ids: list[str]) -> list["OnlineScoringConfig"]:
+        """
+        Get online scoring configurations for multiple scorers by their IDs.
+
+        A single scorer can have multiple configurations (e.g., running in different
+        experiments or with different filter strings).
+
+        Args:
+            scorer_ids: List of scorer IDs to fetch configurations for.
+
+        Returns:
+            A list of OnlineScoringConfig objects for the specified scorers.
+            Scorers without configurations are not included.
+        """
+        # Import locally to avoid circular import of RestStore
+        from mlflow.genai.scorers.online.entities import OnlineScoringConfig
+
+        if not scorer_ids:
+            return []
+
+        endpoint = "/api/3.0/mlflow/scorers/online-configs"
+        response = http_request(
+            host_creds=self.get_host_creds(),
+            endpoint=endpoint,
+            method="GET",
+            params=[("scorer_ids", sid) for sid in scorer_ids],
+        )
+
+        verify_rest_response(response, endpoint)
+        try:
+            configs_list = response.json()["configs"]
+            return [
+                OnlineScoringConfig(
+                    online_scoring_config_id=config["online_scoring_config_id"],
+                    scorer_id=config["scorer_id"],
+                    sample_rate=config["sample_rate"],
+                    filter_string=config.get("filter_string"),
+                    experiment_id=config["experiment_id"],
+                )
+                for config in configs_list
+            ]
+        except (KeyError, TypeError, ValueError) as e:
+            raise MlflowException(
+                f"Unexpected malformed response from {endpoint}: {e}",
+                error_code=INTERNAL_ERROR,
+            ) from e
+
+    def _parse_online_scoring_config_from_response(self, response, endpoint: str):
+        """
+        Parse an OnlineScoringConfig from an HTTP response.
+
+        Args:
+            response: The HTTP response object.
+            endpoint: The API endpoint for error reporting.
+
+        Returns:
+            An OnlineScoringConfig instance.
+
+        Raises:
+            MlflowException: If the response is malformed.
+        """
+        # Import locally to avoid circular import of RestStore
+        from mlflow.genai.scorers.online.entities import OnlineScoringConfig
+
+        try:
+            config_dict = response.json()["config"]
+            return OnlineScoringConfig(
+                online_scoring_config_id=config_dict["online_scoring_config_id"],
+                scorer_id=config_dict["scorer_id"],
+                sample_rate=config_dict["sample_rate"],
+                filter_string=config_dict.get("filter_string"),
+                experiment_id=config_dict["experiment_id"],
+            )
+        except (KeyError, TypeError, ValueError) as e:
+            raise MlflowException(
+                f"Unexpected malformed response from {endpoint}: {e}",
+                error_code=INTERNAL_ERROR,
+            ) from e
+
+    ############################################################################################
+    # Deprecated MLflow Tracing APIs. Kept for backward compatibility but do not use.
+    ############################################################################################
+    def deprecated_start_trace_v2(
+        self,
+        experiment_id: str,
+        timestamp_ms: int,
+        request_metadata: dict[str, str],
+        tags: dict[str, str],
+    ) -> TraceInfoV2:
+        """
+        DEPRECATED. DO NOT USE.
+
+        Start an initial TraceInfo object in the backend store.
+
+        Args:
+            experiment_id: String id of the experiment for this run.
+            timestamp_ms: Start time of the trace, in milliseconds since the UNIX epoch.
+            request_metadata: Metadata of the trace.
+            tags: Tags of the trace.
+
+        Returns:
+            The created TraceInfo object.
+        """
+        request_metadata_proto = []
+        for key, value in request_metadata.items():
+            attr = TraceRequestMetadata()
+            attr.key = key
+            attr.value = str(value)
+            request_metadata_proto.append(attr)
+
+        tags_proto = []
+        for key, value in tags.items():
+            tag = TraceTag()
+            tag.key = key
+            tag.value = str(value)
+            tags_proto.append(tag)
+
+        req_body = message_to_json(
+            StartTrace(
+                experiment_id=str(experiment_id),
+                timestamp_ms=timestamp_ms,
+                request_metadata=request_metadata_proto,
+                tags=tags_proto,
+            )
+        )
+        response_proto = self._call_endpoint(StartTrace, req_body)
+        return TraceInfoV2.from_proto(response_proto.trace_info)
+
+    def deprecated_end_trace_v2(
+        self,
+        request_id: str,
+        timestamp_ms: int,
+        status: TraceStatus,
+        request_metadata: dict[str, str],
+        tags: dict[str, str],
+    ) -> TraceInfoV2:
+        """
+        DEPRECATED. DO NOT USE.
+
+        Update the TraceInfo object in the backend store with the completed trace info.
+
+        Args:
+            request_id: Unique string identifier of the trace.
+            timestamp_ms: End time of the trace, in milliseconds. The execution time field
+                in the TraceInfo will be calculated by subtracting the start time from this.
+            status: Status of the trace.
+            request_metadata: Metadata of the trace. This will be merged with the existing
+                metadata logged during the start_trace call.
+            tags: Tags of the trace. This will be merged with the existing tags logged
+                during the start_trace or set_trace_tag calls.
+
+        Returns:
+            The updated TraceInfo object.
+        """
+        request_metadata_proto = []
+        for key, value in request_metadata.items():
+            attr = TraceRequestMetadata()
+            attr.key = key
+            attr.value = str(value)
+            request_metadata_proto.append(attr)
+
+        tags_proto = []
+        for key, value in tags.items():
+            tag = TraceTag()
+            tag.key = key
+            tag.value = str(value)
+            tags_proto.append(tag)
+
+        req_body = message_to_json(
+            EndTrace(
+                request_id=request_id,
+                timestamp_ms=timestamp_ms,
+                status=status.to_proto(),
+                request_metadata=request_metadata_proto,
+                tags=tags_proto,
+            )
+        )
+        # EndTrace endpoint is a dynamic path built with the request_id
+        # Always use v2 endpoint (not v3) for this endpoint to maintain compatibility
+        endpoint = f"{_REST_API_PATH_PREFIX}/mlflow/traces/{request_id}"
+        response_proto = self._call_endpoint(EndTrace, req_body, endpoint=endpoint)
+        return TraceInfoV2.from_proto(response_proto.trace_info)
+
+    @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
+    def create_dataset(
+        self,
+        name: str,
+        tags: dict[str, str] | None = None,
+        experiment_ids: list[str] | None = None,
+    ) -> "EvaluationDataset":
+        """
+        Create an evaluation dataset.
+
+        Args:
+            name: The name of the evaluation dataset.
+            tags: Optional tags to associate with the dataset.
+            experiment_ids: List of experiment IDs to associate with the dataset.
+
+        Returns:
+            The created EvaluationDataset.
+        """
+        from mlflow.entities import EvaluationDataset
+
+        req = CreateDataset(
+            name=name,
+            experiment_ids=experiment_ids or [],
+        )
+
+        if tags:
+            req.tags = json.dumps(tags)
+
+        req_body = message_to_json(req)
+        # Dataset APIs are v3.0 endpoints
+        response_proto = self._call_endpoint(
+            CreateDataset, req_body, endpoint="/api/3.0/mlflow/datasets/create"
+        )
+        return EvaluationDataset.from_proto(response_proto.dataset)
+
+    @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
+    def get_dataset(self, dataset_id: str) -> "EvaluationDataset":
+        """
+        Get an evaluation dataset by ID.
+
+        Args:
+            dataset_id: The ID of the dataset to retrieve.
+
+        Returns:
+            The EvaluationDataset object.
+        """
+        from mlflow.entities import EvaluationDataset
+
+        # GetDataset uses path parameter, not request body
+        response_proto = self._call_endpoint(
+            GetDataset, None, endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}"
+        )
+        return EvaluationDataset.from_proto(response_proto.dataset)
+
+    @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
+    def delete_dataset(self, dataset_id: str) -> None:
+        """
+        Delete an evaluation dataset.
+
+        Args:
+            dataset_id: The ID of the dataset to delete.
+        """
+        # DeleteDataset uses path parameter, not request body
+        self._call_endpoint(DeleteDataset, None, endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}")
+
+    def search_datasets(
+        self,
+        experiment_ids: list[str] | None = None,
+        filter_string: str | None = None,
+        max_results: int = 1000,
+        order_by: list[str] | None = None,
+        page_token: str | None = None,
+    ) -> PagedList["EvaluationDataset"]:
+        """
+        Search for evaluation datasets.
+
+        Args:
+            experiment_ids: List of experiment IDs to filter by.
+            filter_string: Filter string for dataset names.
+            max_results: Maximum number of results to return.
+            order_by: Ordering criteria.
+            page_token: Token for retrieving the next page of results.
+
+        Returns:
+            A PagedList of evaluation datasets.
+        """
+        from mlflow.entities import EvaluationDataset
+
+        req = SearchEvaluationDatasets(
+            experiment_ids=experiment_ids or [],
+            filter_string=filter_string,
+            max_results=max_results,
+            order_by=order_by or [],
+            page_token=page_token,
+        )
+        req_body = message_to_json(req)
+        response_proto = self._call_endpoint(
+            SearchEvaluationDatasets, req_body, endpoint="/api/3.0/mlflow/datasets/search"
+        )
+        datasets = [EvaluationDataset.from_proto(ds) for ds in response_proto.datasets]
+        return PagedList(datasets, response_proto.next_page_token)
+
+    @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
+    def upsert_dataset_records(
+        self, dataset_id: str, records: list[dict[str, Any]]
+    ) -> dict[str, int]:
+        """
+        Upsert evaluation dataset records.
+
+        Args:
+            dataset_id: The ID of the dataset.
+            records: List of record dictionaries to upsert.
+
+        Returns:
+            Dictionary with 'inserted' and 'updated' counts, summed across all requests.
+
+        .. note::
+            Records are sent in chunks of up to 1,000 per request, and each chunk is committed
+            independently. If a request fails, records from earlier chunks remain committed.
+        """
+        # Send at least one request so an empty upsert still reaches the server.
+        chunks = [
+            records[i : i + _UPSERT_DATASET_RECORDS_CHUNK_SIZE]
+            for i in range(0, len(records), _UPSERT_DATASET_RECORDS_CHUNK_SIZE)
+        ] or [records]
+        # Serialize every chunk up front so that unserializable records fail before any request
+        # is sent, rather than after earlier chunks have been committed.
+        req_bodies = [message_to_json(UpsertDatasetRecords(records=json.dumps(c))) for c in chunks]
+        inserted = updated = committed = 0
+        for chunk, req_body in zip(chunks, req_bodies):
+            try:
+                response_proto = self._call_endpoint(
+                    UpsertDatasetRecords,
+                    req_body,
+                    endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/records",
+                )
+            except MlflowException as e:
+                if committed:
+                    # Add progress to the original exception so its type and the server-provided
+                    # error code, SQLSTATE, and error class are preserved.
+                    e.message = (
+                        f"Failed to upsert records into dataset {dataset_id} after {committed} "
+                        f"of {len(records)} records were committed. Retrying the upsert is safe "
+                        f"because records are deduplicated by their inputs. Error: {e.message}"
+                    )
+                    e.args = (e.message, *e.args[1:])
+                raise
+            committed += len(chunk)
+            inserted += response_proto.inserted_count
+            updated += response_proto.updated_count
+        return {"inserted": inserted, "updated": updated}
+
+    @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
+    def delete_dataset_records(self, dataset_id: str, dataset_record_ids: list[str]) -> int:
+        """
+        Delete records from an evaluation dataset.
+
+        Args:
+            dataset_id: The ID of the dataset.
+            dataset_record_ids: List of record IDs to delete.
+
+        Returns:
+            The number of records deleted.
+        """
+        req = DeleteDatasetRecords(
+            dataset_record_ids=dataset_record_ids,
+        )
+        req_body = message_to_json(req)
+        response_proto = self._call_endpoint(
+            DeleteDatasetRecords,
+            req_body,
+            endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/records",
+        )
+        return response_proto.deleted_count
+
+    @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
+    def set_dataset_tags(self, dataset_id: str, tags: dict[str, Any]) -> None:
+        """
+        Set tags for an evaluation dataset.
+
+        This implements an upsert operation - existing tags are merged with new tags.
+
+        Args:
+            dataset_id: The ID of the dataset to update.
+            tags: Dictionary of tags to update.
+        """
+        req = SetDatasetTags(
+            tags=json.dumps(tags),
+        )
+        req_body = message_to_json(req)
+        self._call_endpoint(
+            SetDatasetTags, req_body, endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/tags"
+        )
+
+    @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
+    def delete_dataset_tag(self, dataset_id: str, key: str) -> None:
+        """
+        Delete a tag from an evaluation dataset.
+
+        Args:
+            dataset_id: The ID of the dataset.
+            key: The tag key to delete.
+        """
+        self._call_endpoint(
+            DeleteDatasetTag, None, endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/tags/{key}"
+        )
+
+    @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
+    def get_dataset_experiment_ids(self, dataset_id: str) -> list[str]:
+        """
+        Get experiment IDs associated with an evaluation dataset.
+
+        Args:
+            dataset_id: The ID of the dataset.
+
+        Returns:
+            List of experiment IDs associated with the dataset.
+        """
+        response_proto = self._call_endpoint(
+            GetDatasetExperimentIds,
+            None,
+            endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/experiment-ids",
+        )
+        return list(response_proto.experiment_ids)
+
+    def _load_dataset_records(
+        self, dataset_id: str, max_results: int | None = None, page_token: str | None = None
+    ) -> tuple["list[DatasetRecord]", str | None]:
+        """
+        Load dataset records with pagination support.
+
+        Args:
+            dataset_id: The ID of the dataset.
+            max_results: Maximum number of records to return. If None, returns all records.
+            page_token: Token for pagination. If None, starts from the beginning.
+
+        Returns:
+            Tuple of (list of DatasetRecord objects, next_page_token).
+            next_page_token is None if there are no more records.
+        """
+        from mlflow.entities.dataset_record import DatasetRecord
+
+        if max_results is None:
+            # No pagination requested - fetch all records
+            all_records = []
+            current_page_token = page_token
+
+            while True:
+                req = GetDatasetRecords(max_results=1000)
+                if current_page_token:
+                    req.page_token = current_page_token
+
+                req_body = message_to_json(req)
+                response_proto = self._call_endpoint(
+                    GetDatasetRecords,
+                    req_body,
+                    endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/records",
+                )
+
+                if response_proto.records:
+                    records_dicts = json.loads(response_proto.records)
+                    all_records.extend(
+                        DatasetRecord.from_dict(record_dict) for record_dict in records_dicts
+                    )
+
+                if response_proto.next_page_token:
+                    current_page_token = response_proto.next_page_token
+                else:
+                    break
+
+            return all_records, None
+        else:
+            # Paginated request - fetch only requested page
+            req = GetDatasetRecords(max_results=max_results)
+            if page_token:
+                req.page_token = page_token
+
+            req_body = message_to_json(req)
+            response_proto = self._call_endpoint(
+                GetDatasetRecords,
+                req_body,
+                endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/records",
+            )
+
+            records = []
+            if response_proto.records:
+                records_dicts = json.loads(response_proto.records)
+                records.extend(
+                    DatasetRecord.from_dict(record_dict) for record_dict in records_dicts
+                )
+
+            next_page_token = response_proto.next_page_token or None
+            return records, next_page_token
+
+    def link_traces_to_run(self, trace_ids: list[str], run_id: str) -> None:
+        """
+        Link multiple traces to a run by creating entity associations.
+
+        Args:
+            trace_ids: List of trace IDs to link to the run. Maximum 100 traces allowed.
+            run_id: ID of the run to link traces to.
+
+        Raises:
+            MlflowException: If more than 100 traces are provided.
+        """
+        req_body = message_to_json(
+            LinkTracesToRun(
+                trace_ids=trace_ids,
+                run_id=run_id,
+            )
+        )
+        self._call_endpoint(LinkTracesToRun, req_body)
+
+    def link_prompts_to_trace(self, trace_id: str, prompt_versions: list[PromptVersion]) -> None:
+        """
+        Link multiple prompt versions to a trace by creating entity associations.
+
+        Args:
+            trace_id: ID of the trace to link prompt versions to.
+            prompt_versions: List of PromptVersion objects to link.
+        """
+        # Convert PromptVersion objects to PromptVersionRef proto messages
+        prompt_refs = [
+            LinkPromptsToTrace.PromptVersionRef(name=pv.name, version=str(pv.version))
+            for pv in prompt_versions
+        ]
+
+        req_body = message_to_json(
+            LinkPromptsToTrace(
+                trace_id=trace_id,
+                prompt_versions=prompt_refs,
+            )
+        )
+        self._call_endpoint(LinkPromptsToTrace, req_body)
+
+    def add_dataset_to_experiments(
+        self, dataset_id: str, experiment_ids: list[str]
+    ) -> "EvaluationDataset":
+        """
+        Add a dataset to additional experiments via REST API.
+        """
+        # NB: Local import to avoid circular dependency:
+        # rest_store -> EvaluationDataset -> mlflow.data -> artifact_repository_registry
+        # -> dbfs_artifact_repo -> rest_store
+        from mlflow.entities.evaluation_dataset import EvaluationDataset
+
+        req_body = message_to_json(
+            AddDatasetToExperiments(
+                dataset_id=dataset_id,
+                experiment_ids=experiment_ids,
+            )
+        )
+        response = self._call_endpoint(
+            AddDatasetToExperiments,
+            req_body,
+            endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/add-experiments",
+        )
+        return EvaluationDataset.from_proto(response.dataset)
+
+    def remove_dataset_from_experiments(
+        self, dataset_id: str, experiment_ids: list[str]
+    ) -> "EvaluationDataset":
+        """
+        Remove a dataset from experiments via REST API.
+        """
+        # NB: Local import to avoid circular dependency:
+        # rest_store -> EvaluationDataset -> mlflow.data -> artifact_repository_registry
+        # -> dbfs_artifact_repo -> rest_store
+        from mlflow.entities.evaluation_dataset import EvaluationDataset
+
+        req_body = message_to_json(
+            RemoveDatasetFromExperiments(
+                dataset_id=dataset_id,
+                experiment_ids=experiment_ids,
+            )
+        )
+        response = self._call_endpoint(
+            RemoveDatasetFromExperiments,
+            req_body,
+            endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/remove-experiments",
+        )
+        return EvaluationDataset.from_proto(response.dataset)
+
+    def log_spans(self, location: str, spans: list[Span], tracking_uri=None) -> list[Span]:
+        """
+        Log multiple span entities to the tracking store via the OTel API.
+
+        Args:
+            location: Experiment ID of an MLflow experiment.
+            spans: List of Span entities to log.
+            tracking_uri: The tracking URI to use. Default to None.
+
+        Returns:
+            List of logged Span entities.
+        """
+        if not spans:
+            return []
+
+        self._validate_workspace_support_if_specified()
+
+        server_version = self._get_server_version(self.get_host_creds())
+        if server_version is None:
+            raise NotImplementedError(
+                "log_spans is not supported: could not identify MLflow server version"
+            )
+        elif server_version < Version("3.4"):
+            raise NotImplementedError(
+                f"log_spans is not supported: MLflow server version {server_version} is"
+                f" less than 3.4"
+            )
+
+        request = ExportTraceServiceRequest()
+        resource_spans = request.resource_spans.add()
+        resource = getattr(spans[0]._span, "resource", None)
+        resource_spans.resource.CopyFrom(resource_to_otel_proto(resource))
+        scope_spans = resource_spans.scope_spans.add()
+        # The server-side strip arrived in 3.7. A 3.6 server JSON-encodes every wire attribute
+        # again without stripping, so it needs the plain typed encoding. 3.4 and 3.5 servers
+        # store attributes as-is and accept either encoding.
+        serialize_strings = server_version >= Version("3.7")
+        scope_spans.spans.extend(
+            span.to_otel_proto(serialize_strings=serialize_strings) for span in spans
+        )
+
+        response = http_request(
+            host_creds=self.get_host_creds(),
+            endpoint=OTLP_TRACES_PATH,
+            method="POST",
+            data=request.SerializeToString(),
+            extra_headers={
+                "Content-Type": "application/x-protobuf",
+                MLFLOW_EXPERIMENT_ID_HEADER: location,
+            },
+        )
+
+        verify_rest_response(response, OTLP_TRACES_PATH)
+        return spans

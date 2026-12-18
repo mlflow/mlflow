@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import traceback
 from abc import abstractmethod
-from typing import Any, Callable, NamedTuple, Optional, Union
+from typing import Any, Callable, NamedTuple, Optional
 
 import numpy as np
 import pandas as pd
@@ -61,9 +61,9 @@ def _extract_raw_model(model):
 
 
 def _extract_output_and_other_columns(
-    model_predictions: Union[list, dict, pd.DataFrame, pd.Series],
-    output_column_name: Optional[str],
-) -> tuple[pd.Series, Optional[pd.DataFrame], str]:
+    model_predictions: list[Any] | dict[str, Any] | pd.DataFrame | pd.Series,
+    output_column_name: str | None,
+) -> tuple[pd.Series, pd.DataFrame | None, str]:
     y_pred = None
     other_output_columns = None
     ERROR_MISSING_OUTPUT_COLUMN_NAME = (
@@ -77,9 +77,9 @@ def _extract_output_and_other_columns(
             y_pred = pd.Series(
                 [p.get(output_column_name) for p in model_predictions], name=output_column_name
             )
-            other_output_columns = pd.DataFrame(
-                [{k: v for k, v in p.items() if k != output_column_name} for p in model_predictions]
-            )
+            other_output_columns = pd.DataFrame([
+                {k: v for k, v in p.items() if k != output_column_name} for p in model_predictions
+            ])
         elif len(model_predictions[0]) == 1:
             # Set the only key as self.predictions and its value as self.y_pred
             key, value = list(model_predictions[0].items())[0]
@@ -119,9 +119,9 @@ def _extract_output_and_other_columns(
     elif isinstance(model_predictions, dict):
         if output_column_name in model_predictions:
             y_pred = pd.Series(model_predictions[output_column_name], name=output_column_name)
-            other_output_columns = pd.DataFrame(
-                {k: v for k, v in model_predictions.items() if k != output_column_name}
-            )
+            other_output_columns = pd.DataFrame({
+                k: v for k, v in model_predictions.items() if k != output_column_name
+            })
         elif len(model_predictions) == 1:
             key, value = list(model_predictions.items())[0]
             y_pred = pd.Series(value, name=key)
@@ -146,7 +146,7 @@ def _extract_output_and_other_columns(
     )
 
 
-def _extract_predict_fn(model: Any) -> Optional[Callable]:
+def _extract_predict_fn(model: Any) -> Callable[..., Any] | None:
     """
     Extracts the predict function from the given model or raw_model.
 
@@ -157,7 +157,6 @@ def _extract_predict_fn(model: Any) -> Optional[Callable]:
 
     Args:
         model: A model object that has a predict method.
-        raw_model: A raw model object that has a predict method.
 
     Returns: The predict function.
     """
@@ -223,7 +222,7 @@ class _CustomArtifact(NamedTuple):
     artifacts_dir : the path to a temporary directory to store produced artifacts of the function
     """
 
-    function: Callable
+    function: Callable[..., Any]
     name: str
     index: int
     artifacts_dir: str
@@ -249,8 +248,8 @@ def _evaluate_custom_artifacts(custom_artifact_tuple, eval_df, builtin_metrics):
         A dictionary of artifacts.
     """
     exception_header = (
-        f"Custom artifact function '{custom_artifact_tuple.name}' "
-        " at index {custom_artifact_tuple.index}"
+        f"Custom artifact function '{custom_artifact_tuple.name}'"
+        f" at index {custom_artifact_tuple.index}"
         " in the `custom_artifacts` parameter"
     )
     artifacts = custom_artifact_tuple.function(
@@ -291,7 +290,7 @@ class BuiltInEvaluator(ModelEvaluator):
         extra_metrics: list[EvaluationMetric],
         custom_artifacts=None,
         **kwargs,
-    ) -> Optional[EvaluationResult]:
+    ) -> EvaluationResult | None:
         """Implement the evaluation logic for each evaluator."""
 
     def log_metrics(self):
@@ -447,8 +446,8 @@ class BuiltInEvaluator(ModelEvaluator):
         metric: MetricDefinition,
         eval_df: pd.DataFrame,
         input_df: pd.DataFrame,
-        other_output_df: Optional[pd.DataFrame],
-    ) -> tuple[bool, list[Union[str, pd.DataFrame]]]:
+        other_output_df: pd.DataFrame | None,
+    ) -> tuple[bool, list[str | pd.DataFrame]]:
         """
         Given a metric_tuple, read the signature of the metric function and get the appropriate
         arguments from the input/output columns, other calculated metrics, and evaluator_config.
@@ -488,13 +487,9 @@ class BuiltInEvaluator(ModelEvaluator):
             for param_name, param in parameters.items():
                 column = self.col_mapping.get(param_name, param_name)
 
-                if (
-                    column == "predictions"
-                    or column == self.predictions
-                    or column == self.dataset.predictions_name
-                ):
+                if column in ("predictions", self.predictions, self.dataset.predictions_name):
                     eval_fn_args.append(eval_df_copy["prediction"])
-                elif column == "targets" or column == self.dataset.targets_name:
+                elif column in ("targets", self.dataset.targets_name):
                     if "target" in eval_df_copy:
                         eval_fn_args.append(eval_df_copy["target"])
                     else:
@@ -548,7 +543,7 @@ class BuiltInEvaluator(ModelEvaluator):
         self,
         custom_artifacts: list[_CustomArtifact],
         prediction: pd.Series,
-        target: Optional[np.array] = None,
+        target: np.ndarray | None = None,
     ):
         """Evaluate custom artifacts provided by users."""
         if not custom_artifacts:
@@ -582,13 +577,13 @@ class BuiltInEvaluator(ModelEvaluator):
         error_message_parts = [f"Metric '{metric_name}' requires the following:"]
 
         special_params = ["targets", "predictions"]
-        for param in special_params:
-            if param in param_names:
-                error_message_parts.append(f"  - the '{param}' parameter needs to be specified")
+        error_message_parts.extend(
+            f"  - the '{param}' parameter needs to be specified"
+            for param in special_params
+            if param in param_names
+        )
 
-        remaining_params = [param for param in param_names if param not in special_params]
-
-        if remaining_params:
+        if remaining_params := [param for param in param_names if param not in special_params]:
             error_message_parts.append(
                 f"  - missing columns {remaining_params} need to be defined or mapped"
             )
@@ -642,7 +637,7 @@ class BuiltInEvaluator(ModelEvaluator):
 
         raise MlflowException(error_message, error_code=INVALID_PARAMETER_VALUE)
 
-    def _get_eval_df(self, prediction: pd.Series, target: Optional[np.array] = None):
+    def _get_eval_df(self, prediction: pd.Series, target: np.ndarray | None = None):
         """
         Create a DataFrame with "prediction" and "target" columns.
 
@@ -657,7 +652,7 @@ class BuiltInEvaluator(ModelEvaluator):
         self,
         metrics: list[EvaluationMetric],
         eval_df: pd.DataFrame,
-        other_output_df: Optional[pd.DataFrame],
+        other_output_df: pd.DataFrame | None,
     ):
         """
         Order the list metrics so they can be computed in sequence.
@@ -698,7 +693,7 @@ class BuiltInEvaluator(ModelEvaluator):
         self,
         metrics: list[MetricDefinition],
         eval_df: pd.DataFrame,
-        other_output_df: Optional[pd.DataFrame],
+        other_output_df: pd.DataFrame | None,
     ):
         # test calculations on first row of eval_df
         _logger.info("Testing metrics on first row...")
@@ -710,8 +705,7 @@ class BuiltInEvaluator(ModelEvaluator):
                 _, eval_fn_args = self._get_args_for_metrics(
                     metric, first_row_df, first_row_input_df, other_output_df
                 )
-                metric_value = metric.evaluate(eval_fn_args)
-                if metric_value:
+                if metric_value := metric.evaluate(eval_fn_args):
                     name = f"{metric.name}/{metric.version}" if metric.version else metric.name
                     self.metrics_values.update({name: metric_value})
             except Exception as e:
@@ -730,8 +724,8 @@ class BuiltInEvaluator(ModelEvaluator):
         self,
         metrics: list[EvaluationMetric],
         prediction: pd.Series,
-        target: Optional[np.array] = None,
-        other_output_df: Optional[pd.DataFrame] = None,
+        target: np.ndarray | None = None,
+        other_output_df: pd.DataFrame | None = None,
     ):
         """
         Evaluate the metrics on the given prediction and target data.
@@ -758,9 +752,7 @@ class BuiltInEvaluator(ModelEvaluator):
         input_df = self.X.copy_to_avoid_mutation()
         for metric in metrics:
             _, eval_fn_args = self._get_args_for_metrics(metric, eval_df, input_df, other_output_df)
-            metric_value = metric.evaluate(eval_fn_args)
-
-            if metric_value:
+            if metric_value := metric.evaluate(eval_fn_args):
                 name = f"{metric.name}/{metric.version}" if metric.version else metric.name
                 self.metrics_values.update({name: metric_value})
 
@@ -772,37 +764,38 @@ class BuiltInEvaluator(ModelEvaluator):
         ):
             return
 
+        # Model outputs may have indexes unrelated to the input, unlike labels from the dataset.
+        # Drop only output indexes so table assignment matches the positional metric path.
+        if isinstance(y_pred, pd.Series):
+            y_pred = y_pred.array
+
         metric_prefix = self.evaluator_config.get("metric_prefix", "")
         if not isinstance(metric_prefix, str):
             metric_prefix = ""
         if isinstance(self.dataset.features_data, pd.DataFrame):
             # Handle DataFrame case
             if self.dataset.has_targets:
-                data = self.dataset.features_data.assign(
-                    **{
-                        self.dataset.targets_name or "target": self.dataset.labels_data,
-                        self.dataset.predictions_name or self.predictions or "outputs": y_pred,
-                    }
-                )
+                data = self.dataset.features_data.assign(**{
+                    self.dataset.targets_name or "target": self.dataset.labels_data,
+                    self.dataset.predictions_name or self.predictions or "outputs": y_pred,
+                })
             else:
                 data = self.dataset.features_data.assign(outputs=y_pred)
         else:
             # Handle NumPy array case, converting it to a DataFrame
             data = pd.DataFrame(self.dataset.features_data, columns=self.dataset.feature_names)
             if self.dataset.has_targets:
-                data = data.assign(
-                    **{
-                        self.dataset.targets_name or "target": self.dataset.labels_data,
-                        self.dataset.predictions_name or self.predictions or "outputs": y_pred,
-                    }
-                )
+                data = data.assign(**{
+                    self.dataset.targets_name or "target": self.dataset.labels_data,
+                    self.dataset.predictions_name or self.predictions or "outputs": y_pred,
+                })
             else:
                 data = data.assign(outputs=y_pred)
 
         # Include other_output_columns used in evaluation to the eval table
         if other_output_columns is not None and len(self.other_output_columns_for_eval) > 0:
             for column in self.other_output_columns_for_eval:
-                data[column] = other_output_columns[column]
+                data[column] = other_output_columns[column].array
 
         columns = {}
         for metric_name, metric_value in self.metrics_values.items():
@@ -925,14 +918,13 @@ class BuiltInEvaluator(ModelEvaluator):
         if extra_metrics is None:
             extra_metrics = []
 
-        bad_metrics = []
-        for metric in extra_metrics:
-            if not isinstance(metric, EvaluationMetric):
-                bad_metrics.append(metric)
+        bad_metrics = [
+            metric for metric in extra_metrics if not isinstance(metric, EvaluationMetric)
+        ]
         if len(bad_metrics) > 0:
-            message = "\n".join(
-                [f"- Metric '{m}' has type '{type(m).__name__}'" for m in bad_metrics]
-            )
+            message = "\n".join([
+                f"- Metric '{m}' has type '{type(m).__name__}'" for m in bad_metrics
+            ])
             raise MlflowException(
                 f"In the 'extra_metrics' parameter, the following metrics have the wrong type:\n"
                 f"{message}\n"

@@ -1,10 +1,11 @@
 import inspect
 import logging
+from typing import Any
 
 import mlflow
 from mlflow.entities import SpanType
 from mlflow.entities.span import LiveSpan
-from mlflow.smolagents.chat import set_span_chat_attributes
+from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 from mlflow.utils.autologging_utils.config import AutoLoggingConfig
 
 _logger = logging.getLogger(__name__)
@@ -25,10 +26,8 @@ def patched_class_call(original, self, *args, **kwargs):
 
                 # Need to convert the response of smolagents API for better visualization
                 outputs = result.__dict__ if hasattr(result, "__dict__") else result
-                if span_type == SpanType.CHAT_MODEL:
-                    set_span_chat_attributes(
-                        span=span, messages=inputs.get("messages", []), output=outputs
-                    )
+                if token_usage := _parse_usage(outputs):
+                    span.set_attribute(SpanAttributeKey.CHAT_USAGE, token_usage)
                 span.set_outputs(outputs)
                 return result
     except Exception as e:
@@ -89,7 +88,7 @@ def _set_span_attributes(span: LiveSpan, instance):
                     span.set_attribute(key, str(value) if isinstance(value, list) else value)
 
     except Exception as e:
-        _logger.warn("An exception happens when saving span attributes. Exception: %s", e)
+        _logger.warning("An exception happens when saving span attributes. Exception: %s", e)
 
 
 def _get_agent_attributes(instance):
@@ -123,17 +122,33 @@ def _get_tool_attributes(instance):
 
 
 def _parse_tools(tools):
-    result = []
-    for tool in tools:
-        res = _inner_get_tool_attributes(tool)
-        result.append(res)
-    return result
+    return [_inner_get_tool_attributes(tool) for tool in tools]
+
+
+# smolagents models keep the provider API key or HF token in `client_kwargs`.
+_CREDENTIAL_ATTRIBUTES = {"api_key", "token", "client_kwargs"}
 
 
 def _get_model_attributes(instance):
-    model = {}
+    model = {SpanAttributeKey.MESSAGE_FORMAT: "smolagents"}
     for key, value in instance.__dict__.items():
-        if value is None or key == "api_key":
+        if value is None or key in _CREDENTIAL_ATTRIBUTES:
             continue
         model[key] = str(value)
     return model
+
+
+def _parse_usage(output: Any) -> dict[str, int] | None:
+    try:
+        if isinstance(output, dict) and "raw" in output:
+            output = output["raw"]
+
+        if usage := getattr(output, "usage", None):
+            return {
+                TokenUsageKey.INPUT_TOKENS: usage.prompt_tokens,
+                TokenUsageKey.OUTPUT_TOKENS: usage.completion_tokens,
+                TokenUsageKey.TOTAL_TOKENS: usage.total_tokens,
+            }
+    except Exception as e:
+        _logger.debug(f"Failed to parse token usage from output: {e}")
+    return None

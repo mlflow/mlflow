@@ -1,5 +1,7 @@
+import os
 import pathlib
 import posixpath
+from unittest import mock
 
 import pytest
 
@@ -7,6 +9,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.store.db.db_types import DATABASE_ENGINES
 from mlflow.utils.os import is_windows
 from mlflow.utils.uri import (
+    _strip_extended_length_prefix,
     add_databricks_profile_info_to_artifact_uri,
     append_to_uri_path,
     append_to_uri_query_params,
@@ -21,11 +24,13 @@ from mlflow.utils.uri import (
     is_fuse_or_uc_volumes_uri,
     is_http_uri,
     is_local_uri,
+    is_sagemaker_mlflow_tracking_uri,
     is_valid_dbfs_uri,
     remove_databricks_profile_info_from_artifact_uri,
     resolve_uri_if_local,
     strip_scheme,
     validate_path_is_safe,
+    validate_path_within_directory,
 )
 
 
@@ -122,12 +127,40 @@ def test_is_local_uri_windows():
     assert not is_local_uri("\\\\server\\aa\\bb")
 
 
-def test_is_databricks_uri():
-    assert is_databricks_uri("databricks")
-    assert is_databricks_uri("databricks:whatever")
-    assert is_databricks_uri("databricks://whatever")
-    assert not is_databricks_uri("mlruns")
-    assert not is_databricks_uri("http://whatever")
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("databricks", True),
+        ("databricks:whatever", True),
+        ("databricks://whatever", True),
+        ("DATABRICKS://PROFILE", True),
+        ("mlruns", False),
+        ("sqlite:////tmp/mlflow.db", False),
+        ("http://whatever", False),
+    ],
+)
+def test_is_databricks_uri(uri, expected):
+    assert is_databricks_uri(uri) == expected
+
+
+@pytest.mark.parametrize(
+    ("uri", "expected"),
+    [
+        ("arn:aws:sagemaker:us-east-1:123456789012:mlflow-tracking-server/my-server", True),
+        ("arn:aws-us-gov:sagemaker:us-gov-west-1:123456789012:mlflow-tracking-server/test", True),
+        ("arn:aws-cn:sagemaker:cn-north-1:123456789012:mlflow-tracking-server/test", True),
+        ("arn:aws-future:sagemaker:us-east-1:123456789012:mlflow-tracking-server/test", True),
+        ("arn:aws:sagemaker::123456789012:mlflow-tracking-server/test", True),
+        ("arn:aws:sagemaker:us-east-1::mlflow-tracking-server/test", True),
+        ("arn:aws:sagemaker:us-east-1:123456789012:mlflow-tracking-server/", False),
+        ("arn:aws:sagemaker:us-east-1:123456789012:mlflow-tracking-server-other/test", False),
+        ("arn:aws:sagemaker:us-east-1:123456789012:endpoint/my-endpoint", False),
+        ("sagemaker:/us-east-1", False),
+        ("https://example.com", False),
+    ],
+)
+def test_is_sagemaker_mlflow_tracking_uri(uri, expected):
+    assert is_sagemaker_mlflow_tracking_uri(uri) == expected
 
 
 def test_is_http_uri():
@@ -145,40 +178,38 @@ def validate_append_to_uri_path_test_cases(cases):
 
 
 def test_append_to_uri_path_joins_uri_paths_and_posixpaths_correctly():
-    validate_append_to_uri_path_test_cases(
-        [
-            ("", "path", "path"),
-            ("", "/path", "/path"),
-            ("path", "", "path/"),
-            ("path", "subpath", "path/subpath"),
-            ("path/", "subpath", "path/subpath"),
-            ("path/", "/subpath", "path/subpath"),
-            ("path", "/subpath", "path/subpath"),
-            ("/path", "/subpath", "/path/subpath"),
-            ("//path", "/subpath", "//path/subpath"),
-            ("///path", "/subpath", "///path/subpath"),
-            ("/path", "/subpath/subdir", "/path/subpath/subdir"),
-            ("file:path", "", "file:path/"),
-            ("file:path/", "", "file:path/"),
-            ("file:path", "subpath", "file:path/subpath"),
-            ("file:path", "/subpath", "file:path/subpath"),
-            ("file:/", "", "file:///"),
-            ("file:/path", "/subpath", "file:///path/subpath"),
-            ("file:///", "", "file:///"),
-            ("file:///", "subpath", "file:///subpath"),
-            ("file:///path", "/subpath", "file:///path/subpath"),
-            ("file:///path/", "subpath", "file:///path/subpath"),
-            ("file:///path", "subpath", "file:///path/subpath"),
-            ("s3://", "", "s3:"),
-            ("s3://", "subpath", "s3:subpath"),
-            ("s3://", "/subpath", "s3:/subpath"),
-            ("s3://host", "subpath", "s3://host/subpath"),
-            ("s3://host", "/subpath", "s3://host/subpath"),
-            ("s3://host/", "subpath", "s3://host/subpath"),
-            ("s3://host/", "/subpath", "s3://host/subpath"),
-            ("s3://host", "subpath/subdir", "s3://host/subpath/subdir"),
-        ]
-    )
+    validate_append_to_uri_path_test_cases([
+        ("", "path", "path"),
+        ("", "/path", "/path"),
+        ("path", "", "path/"),
+        ("path", "subpath", "path/subpath"),
+        ("path/", "subpath", "path/subpath"),
+        ("path/", "/subpath", "path/subpath"),
+        ("path", "/subpath", "path/subpath"),
+        ("/path", "/subpath", "/path/subpath"),
+        ("//path", "/subpath", "//path/subpath"),
+        ("///path", "/subpath", "///path/subpath"),
+        ("/path", "/subpath/subdir", "/path/subpath/subdir"),
+        ("file:path", "", "file:path/"),
+        ("file:path/", "", "file:path/"),
+        ("file:path", "subpath", "file:path/subpath"),
+        ("file:path", "/subpath", "file:path/subpath"),
+        ("file:/", "", "file:///"),
+        ("file:/path", "/subpath", "file:///path/subpath"),
+        ("file:///", "", "file:///"),
+        ("file:///", "subpath", "file:///subpath"),
+        ("file:///path", "/subpath", "file:///path/subpath"),
+        ("file:///path/", "subpath", "file:///path/subpath"),
+        ("file:///path", "subpath", "file:///path/subpath"),
+        ("s3://", "", "s3:"),
+        ("s3://", "subpath", "s3:subpath"),
+        ("s3://", "/subpath", "s3:/subpath"),
+        ("s3://host", "subpath", "s3://host/subpath"),
+        ("s3://host", "/subpath", "s3://host/subpath"),
+        ("s3://host/", "subpath", "s3://host/subpath"),
+        ("s3://host/", "/subpath", "s3://host/subpath"),
+        ("s3://host", "subpath/subdir", "s3://host/subpath/subdir"),
+    ])
 
 
 def test_append_to_uri_path_handles_special_uri_characters_in_posixpaths():
@@ -191,7 +222,7 @@ def test_append_to_uri_path_handles_special_uri_characters_in_posixpaths():
 
     def create_char_case(special_char):
         def char_case(*case_args):
-            return tuple([item.format(c=special_char) for item in case_args])
+            return tuple(item.format(c=special_char) for item in case_args)
 
         return char_case
 
@@ -215,26 +246,22 @@ def test_append_to_uri_path_handles_special_uri_characters_in_posixpaths():
         ",",
     ]:
         char_case = create_char_case(special_char)
-        validate_append_to_uri_path_test_cases(
-            [
-                char_case("", "{c}subpath", "{c}subpath"),
-                char_case("", "/{c}subpath", "/{c}subpath"),
-                char_case("dirwith{c}{c}chars", "", "dirwith{c}{c}chars/"),
-                char_case("dirwith{c}{c}chars", "subpath", "dirwith{c}{c}chars/subpath"),
-                char_case("{c}{c}charsdir", "", "{c}{c}charsdir/"),
-                char_case("/{c}{c}charsdir", "", "/{c}{c}charsdir/"),
-                char_case("/{c}{c}charsdir", "subpath", "/{c}{c}charsdir/subpath"),
-                char_case("/{c}{c}charsdir", "subpath", "/{c}{c}charsdir/subpath"),
-            ]
-        )
+        validate_append_to_uri_path_test_cases([
+            char_case("", "{c}subpath", "{c}subpath"),
+            char_case("", "/{c}subpath", "/{c}subpath"),
+            char_case("dirwith{c}{c}chars", "", "dirwith{c}{c}chars/"),
+            char_case("dirwith{c}{c}chars", "subpath", "dirwith{c}{c}chars/subpath"),
+            char_case("{c}{c}charsdir", "", "{c}{c}charsdir/"),
+            char_case("/{c}{c}charsdir", "", "/{c}{c}charsdir/"),
+            char_case("/{c}{c}charsdir", "subpath", "/{c}{c}charsdir/subpath"),
+            char_case("/{c}{c}charsdir", "subpath", "/{c}{c}charsdir/subpath"),
+        ])
 
-    validate_append_to_uri_path_test_cases(
-        [
-            ("#?charsdir:", ":?subpath#", "#?charsdir:/:?subpath#"),
-            ("/#--+charsdir.//:", "/../:?subpath#", "/#--+charsdir.//:/../:?subpath#"),
-            ("$@''(,", ")]*%", "$@''(,/)]*%"),
-        ]
-    )
+    validate_append_to_uri_path_test_cases([
+        ("#?charsdir:", ":?subpath#", "#?charsdir:/:?subpath#"),
+        ("/#--+charsdir.//:", "/../:?subpath#", "/#--+charsdir.//:/../:?subpath#"),
+        ("$@''(,", ")]*%", "$@''(,/)]*%"),
+    ])
 
 
 @pytest.mark.parametrize(
@@ -301,6 +328,12 @@ def test_append_to_uri_throws_for_malicious_query_string_in_uri(uri):
             [("new_param", "new_value")],
             "s3://bucket/key?existing_param=existing_value&new_param=new_value",
         ),
+        (
+            "https://example.com?flag=&key=value",
+            "",
+            [("new_key", "new_value")],
+            "https://example.com?flag=&key=value&new_key=new_value",
+        ),
     ],
 )
 def test_append_to_uri_query_params_appends_as_expected(
@@ -314,76 +347,74 @@ def test_append_to_uri_query_params_appends_as_expected(
 
 
 def test_append_to_uri_path_preserves_uri_schemes_hosts_queries_and_fragments():
-    validate_append_to_uri_path_test_cases(
-        [
-            ("dbscheme+dbdriver:", "", "dbscheme+dbdriver:"),
-            ("dbscheme+dbdriver:", "subpath", "dbscheme+dbdriver:subpath"),
-            ("dbscheme+dbdriver:path", "subpath", "dbscheme+dbdriver:path/subpath"),
-            ("dbscheme+dbdriver://host/path", "/subpath", "dbscheme+dbdriver://host/path/subpath"),
-            ("dbscheme+dbdriver:///path", "subpath", "dbscheme+dbdriver:/path/subpath"),
-            ("dbscheme+dbdriver:?somequery", "subpath", "dbscheme+dbdriver:subpath?somequery"),
-            ("dbscheme+dbdriver:?somequery", "/subpath", "dbscheme+dbdriver:/subpath?somequery"),
-            ("dbscheme+dbdriver:/?somequery", "subpath", "dbscheme+dbdriver:/subpath?somequery"),
-            ("dbscheme+dbdriver://?somequery", "subpath", "dbscheme+dbdriver:subpath?somequery"),
-            ("dbscheme+dbdriver:///?somequery", "/subpath", "dbscheme+dbdriver:/subpath?somequery"),
-            ("dbscheme+dbdriver:#somefrag", "subpath", "dbscheme+dbdriver:subpath#somefrag"),
-            ("dbscheme+dbdriver:#somefrag", "/subpath", "dbscheme+dbdriver:/subpath#somefrag"),
-            ("dbscheme+dbdriver:/#somefrag", "subpath", "dbscheme+dbdriver:/subpath#somefrag"),
-            ("dbscheme+dbdriver://#somefrag", "subpath", "dbscheme+dbdriver:subpath#somefrag"),
-            ("dbscheme+dbdriver:///#somefrag", "/subpath", "dbscheme+dbdriver:/subpath#somefrag"),
-            (
-                "dbscheme+dbdriver://root:password?creds=creds",
-                "subpath",
-                "dbscheme+dbdriver://root:password/subpath?creds=creds",
-            ),
-            (
-                "dbscheme+dbdriver://root:password/path/?creds=creds",
-                "/subpath/anotherpath",
-                "dbscheme+dbdriver://root:password/path/subpath/anotherpath?creds=creds",
-            ),
-            (
-                "dbscheme+dbdriver://root:password///path/?creds=creds",
-                "subpath/anotherpath",
-                "dbscheme+dbdriver://root:password///path/subpath/anotherpath?creds=creds",
-            ),
-            (
-                "dbscheme+dbdriver://root:password///path/?creds=creds",
-                "/subpath",
-                "dbscheme+dbdriver://root:password///path/subpath?creds=creds",
-            ),
-            (
-                "dbscheme+dbdriver://root:password#myfragment",
-                "/subpath",
-                "dbscheme+dbdriver://root:password/subpath#myfragment",
-            ),
-            (
-                "dbscheme+dbdriver://root:password//path/#fragmentwith$pecial@",
-                "subpath/anotherpath",
-                "dbscheme+dbdriver://root:password//path/subpath/anotherpath#fragmentwith$pecial@",
-            ),
-            (
-                "dbscheme+dbdriver://root:password@host?creds=creds#fragmentwith$pecial@",
-                "subpath",
-                "dbscheme+dbdriver://root:password@host/subpath?creds=creds#fragmentwith$pecial@",
-            ),
-            (
-                "dbscheme+dbdriver://root:password@host.com/path?creds=creds#*frag@*",
-                "subpath/dir",
-                "dbscheme+dbdriver://root:password@host.com/path/subpath/dir?creds=creds#*frag@*",
-            ),
-            (
-                "dbscheme-dbdriver://root:password@host.com/path?creds=creds#*frag@*",
-                "subpath/dir",
-                "dbscheme-dbdriver://root:password@host.com/path/subpath/dir?creds=creds#*frag@*",
-            ),
-            (
-                "dbscheme+dbdriver://root:password@host.com/path?creds=creds,param=value#*frag@*",
-                "subpath/dir",
-                "dbscheme+dbdriver://root:password@host.com/path/subpath/dir?"
-                "creds=creds,param=value#*frag@*",
-            ),
-        ]
-    )
+    validate_append_to_uri_path_test_cases([
+        ("dbscheme+dbdriver:", "", "dbscheme+dbdriver:"),
+        ("dbscheme+dbdriver:", "subpath", "dbscheme+dbdriver:subpath"),
+        ("dbscheme+dbdriver:path", "subpath", "dbscheme+dbdriver:path/subpath"),
+        ("dbscheme+dbdriver://host/path", "/subpath", "dbscheme+dbdriver://host/path/subpath"),
+        ("dbscheme+dbdriver:///path", "subpath", "dbscheme+dbdriver:/path/subpath"),
+        ("dbscheme+dbdriver:?somequery", "subpath", "dbscheme+dbdriver:subpath?somequery"),
+        ("dbscheme+dbdriver:?somequery", "/subpath", "dbscheme+dbdriver:/subpath?somequery"),
+        ("dbscheme+dbdriver:/?somequery", "subpath", "dbscheme+dbdriver:/subpath?somequery"),
+        ("dbscheme+dbdriver://?somequery", "subpath", "dbscheme+dbdriver:subpath?somequery"),
+        ("dbscheme+dbdriver:///?somequery", "/subpath", "dbscheme+dbdriver:/subpath?somequery"),
+        ("dbscheme+dbdriver:#somefrag", "subpath", "dbscheme+dbdriver:subpath#somefrag"),
+        ("dbscheme+dbdriver:#somefrag", "/subpath", "dbscheme+dbdriver:/subpath#somefrag"),
+        ("dbscheme+dbdriver:/#somefrag", "subpath", "dbscheme+dbdriver:/subpath#somefrag"),
+        ("dbscheme+dbdriver://#somefrag", "subpath", "dbscheme+dbdriver:subpath#somefrag"),
+        ("dbscheme+dbdriver:///#somefrag", "/subpath", "dbscheme+dbdriver:/subpath#somefrag"),
+        (
+            "dbscheme+dbdriver://root:password?creds=creds",
+            "subpath",
+            "dbscheme+dbdriver://root:password/subpath?creds=creds",
+        ),
+        (
+            "dbscheme+dbdriver://root:password/path/?creds=creds",
+            "/subpath/anotherpath",
+            "dbscheme+dbdriver://root:password/path/subpath/anotherpath?creds=creds",
+        ),
+        (
+            "dbscheme+dbdriver://root:password///path/?creds=creds",
+            "subpath/anotherpath",
+            "dbscheme+dbdriver://root:password///path/subpath/anotherpath?creds=creds",
+        ),
+        (
+            "dbscheme+dbdriver://root:password///path/?creds=creds",
+            "/subpath",
+            "dbscheme+dbdriver://root:password///path/subpath?creds=creds",
+        ),
+        (
+            "dbscheme+dbdriver://root:password#myfragment",
+            "/subpath",
+            "dbscheme+dbdriver://root:password/subpath#myfragment",
+        ),
+        (
+            "dbscheme+dbdriver://root:password//path/#fragmentwith$pecial@",
+            "subpath/anotherpath",
+            "dbscheme+dbdriver://root:password//path/subpath/anotherpath#fragmentwith$pecial@",
+        ),
+        (
+            "dbscheme+dbdriver://root:password@host?creds=creds#fragmentwith$pecial@",
+            "subpath",
+            "dbscheme+dbdriver://root:password@host/subpath?creds=creds#fragmentwith$pecial@",
+        ),
+        (
+            "dbscheme+dbdriver://root:password@host.com/path?creds=creds#*frag@*",
+            "subpath/dir",
+            "dbscheme+dbdriver://root:password@host.com/path/subpath/dir?creds=creds#*frag@*",
+        ),
+        (
+            "dbscheme-dbdriver://root:password@host.com/path?creds=creds#*frag@*",
+            "subpath/dir",
+            "dbscheme-dbdriver://root:password@host.com/path/subpath/dir?creds=creds#*frag@*",
+        ),
+        (
+            "dbscheme+dbdriver://root:password@host.com/path?creds=creds,param=value#*frag@*",
+            "subpath/dir",
+            "dbscheme+dbdriver://root:password@host.com/path/subpath/dir?"
+            "creds=creds,param=value#*frag@*",
+        ),
+    ])
 
 
 def test_extract_and_normalize_path():
@@ -756,22 +787,129 @@ def test_negative_detection(uri):
         "path/",
         "path/to/file",
         "dog%step%100%timestamp%100",
+        "dog+step+100+timestamp+100",
     ],
 )
 def test_validate_path_is_safe_good(path):
     validate_path_is_safe(path)
 
 
-@pytest.mark.skipif(not is_windows(), reason="This test only passes on Windows")
 @pytest.mark.parametrize(
     "path",
     [
-        # relative path from current directory of C: drive
+        "",
+        ".",
+        "./path/to/file.txt",
+        "path/./to/file.txt",
+        "path with spaces/to/file.v2.txt",
+        "path/to/.hidden",
+        "path/to/model~draft.txt",
+        "path/to/model.txt~",
+        "path/to/model~1draft.txt",
+    ],
+)
+def test_validate_path_is_safe_windows_good(path, monkeypatch):
+    monkeypatch.setattr("mlflow.utils.uri.is_windows", lambda: True)
+    assert validate_path_is_safe(path, validate_windows_aliases=True) == path
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "folder.",
+        "folder /file.txt",
+        "FOLDER~1/file.txt",
+        "folder/file:stream",
         ".../...//",
     ],
 )
-def test_validate_path_is_safe_windows_good(path):
-    validate_path_is_safe(path)
+def test_validate_path_is_safe_windows_aliases_disabled(path, monkeypatch):
+    monkeypatch.setattr("mlflow.utils.uri.is_windows", lambda: True)
+    assert validate_path_is_safe(path) == path
+    assert validate_path_is_safe(path, validate_windows_aliases=False) == path
+
+
+@pytest.mark.parametrize("kwargs", [{}, {"validate_windows_aliases": False}])
+def test_validate_path_is_safe_file_uri_conversion_with_aliases_disabled(kwargs, monkeypatch):
+    monkeypatch.setattr("mlflow.utils.uri.is_windows", lambda: True)
+    # Python versions differ in whether a relative file: URI normalizes to an absolute path.
+    monkeypatch.setattr("mlflow.utils.file_utils.local_file_uri_to_path", lambda _: "stream")
+    assert validate_path_is_safe("file:stream", **kwargs) == "stream"
+
+    monkeypatch.setattr("mlflow.utils.file_utils.local_file_uri_to_path", lambda _: "/stream")
+    with pytest.raises(MlflowException, match="^Invalid path$"):
+        validate_path_is_safe("file:stream", **kwargs)
+
+
+@pytest.mark.parametrize("path", ["../file.txt", "folder/../file.txt"])
+def test_validate_path_is_safe_windows_parent_component_error(path, monkeypatch):
+    monkeypatch.setattr("mlflow.utils.uri.is_windows", lambda: True)
+    with pytest.raises(MlflowException, match="^Invalid path$"):
+        validate_path_is_safe(path, validate_windows_aliases=True)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "folder.",
+        "folder /file.txt",
+        "folder.../file.txt",
+        "folder/file.txt.",
+        "folder/file.txt ",
+        "folder/file.txt. ",
+        "folder%2e/file.txt",
+        "folder%20/file.txt",
+        "FOLDER~1",
+        "folder~123/file.txt",
+        "folder/AB12CD~2.TXT",
+        "folder/AB12CD%7e2.TXT",
+        "folder/file:stream",
+        "file:stream",
+        "file%3astream",
+        "folder:stream/file.txt",
+        ".../...//",
+    ],
+)
+def test_validate_path_is_safe_rejects_windows_aliases(path, monkeypatch):
+    monkeypatch.setattr("mlflow.utils.uri.is_windows", lambda: True)
+    with pytest.raises(MlflowException, match="Invalid path") as exc:
+        validate_path_is_safe(path, validate_windows_aliases=True)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "folder./file.txt",
+        "folder /file.txt",
+        "folder/file.txt.",
+        "FOLDER~1/file.txt",
+        "folder/file:stream",
+    ],
+)
+def test_validate_path_is_safe_preserves_posix_names(path, monkeypatch):
+    monkeypatch.setattr("mlflow.utils.uri.is_windows", lambda: False)
+    assert validate_path_is_safe(path, validate_windows_aliases=True) == path
+
+
+@pytest.mark.parametrize(
+    ("path", "component", "rule"),
+    [
+        ("folder/file.txt.", "file.txt.", "ends with a dot or space"),
+        (r"folder.\file.txt", "folder.", "ends with a dot or space"),
+        ("run:1.txt", "run:1.txt", "alternate data stream"),
+        ("models/x~1.csv", "x~1.csv", "DOS short-name"),
+    ],
+)
+def test_validate_path_is_safe_windows_alias_error_names_component(
+    path, component, rule, monkeypatch
+):
+    monkeypatch.setattr("mlflow.utils.uri.is_windows", lambda: True)
+    with pytest.raises(MlflowException, match="Invalid path") as exc:
+        validate_path_is_safe(path, validate_windows_aliases=True)
+    message = str(exc.value)
+    assert repr(component) in message
+    assert rule in message
 
 
 @pytest.mark.skipif(is_windows(), reason="This test does not pass on Windows")
@@ -914,3 +1052,188 @@ def test_validate_path_is_safe_windows_bad(path):
 )
 def test_strip_scheme(uri: str, expected: str):
     assert strip_scheme(uri) == expected
+
+
+def test_validate_path_within_directory_allows_valid_paths(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    constructed_path = base_dir / "subdir" / "file.txt"
+    result = validate_path_within_directory(str(base_dir), str(constructed_path))
+    assert result == str(constructed_path)
+
+
+def test_validate_path_within_directory_blocks_symlink_escape(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    external_dir = tmp_path / "external"
+    external_dir.mkdir()
+    external_file = external_dir / "secret.txt"
+    external_file.write_text("SECRET")
+    symlink_path = base_dir / "leak"
+    os.symlink(str(external_dir), str(symlink_path))
+    constructed_path = symlink_path / "secret.txt"
+    with pytest.raises(MlflowException, match="resolved path is outside the artifact directory"):
+        validate_path_within_directory(str(base_dir), str(constructed_path))
+
+
+def test_validate_path_within_directory_blocks_parent_symlink(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    symlink_path = base_dir / "parent"
+    os.symlink(str(tmp_path), str(symlink_path))
+    constructed_path = symlink_path / "artifacts" / ".." / "external"
+    with pytest.raises(MlflowException, match="resolved path is outside the artifact directory"):
+        validate_path_within_directory(str(base_dir), str(constructed_path))
+
+
+def test_validate_path_within_directory_allows_internal_symlink(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    real_file = base_dir / "real_file.txt"
+    real_file.write_text("CONTENT")
+    symlink_path = base_dir / "link"
+    os.symlink(str(real_file), str(symlink_path))
+    result = validate_path_within_directory(str(base_dir), str(symlink_path))
+    assert result == str(symlink_path)
+
+
+def test_validate_path_within_directory_tolerates_extended_length_prefix(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    constructed_path = base_dir / "skills" / "@acme" / "reviewer" / "abc"
+    original_resolve = pathlib.Path.resolve
+
+    def resolve_with_prefix(self, strict=False):
+        # Mimics Windows' non-strict realpath keeping the prefix for a missing directory
+        # when a concurrent mkdir changes the error code of its re-check.
+        resolved = original_resolve(self, strict=strict)
+        return resolved if self.exists() else type(resolved)("\\\\?\\" + str(resolved))
+
+    with mock.patch.object(
+        pathlib.Path, "resolve", autospec=True, side_effect=resolve_with_prefix
+    ) as resolve:
+        result = validate_path_within_directory(str(base_dir), str(constructed_path))
+    resolve.assert_called()
+    assert result == str(constructed_path)
+
+
+@pytest.mark.parametrize("escapes", [False, True])
+def test_validate_path_within_directory_symlink_with_extended_length_prefix(tmp_path, escapes):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    link_target = tmp_path / "external" if escapes else base_dir / "internal"
+    link_target.mkdir()
+    os.symlink(str(link_target), str(base_dir / "link"))
+    constructed_path = base_dir / "link" / "new_dir" / "abc"
+    original_resolve = pathlib.Path.resolve
+
+    def resolve_with_prefix(self, strict=False):
+        # Only the missing parent comes back prefixed, so the forms differ as in the Windows
+        # race. The internal link is accepted only after stripping, and stripping must not
+        # let the external link through.
+        resolved = original_resolve(self, strict=strict)
+        return resolved if self.exists() else type(resolved)("\\\\?\\" + str(resolved))
+
+    with mock.patch.object(pathlib.Path, "resolve", autospec=True, side_effect=resolve_with_prefix):
+        if escapes:
+            with pytest.raises(
+                MlflowException, match="resolved path is outside the artifact directory"
+            ):
+                validate_path_within_directory(str(base_dir), str(constructed_path))
+        else:
+            result = validate_path_within_directory(str(base_dir), str(constructed_path))
+            assert result == str(constructed_path)
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("\\\\?\\C:\\artifacts\\a", "C:\\artifacts\\a"),
+        ("\\\\?\\UNC\\server\\share\\a", "\\\\server\\share\\a"),
+        ("C:\\artifacts\\a", "C:\\artifacts\\a"),
+        ("\\\\server\\share\\a", "\\\\server\\share\\a"),
+    ],
+)
+def test_strip_extended_length_prefix(path, expected):
+    assert _strip_extended_length_prefix(pathlib.PureWindowsPath(path)) == (
+        pathlib.PureWindowsPath(expected)
+    )
+
+
+def test_validate_path_within_directory_allows_base_dir_itself(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    result = validate_path_within_directory(str(base_dir), str(base_dir))
+    assert result == str(base_dir)
+
+
+def test_validate_path_within_directory_allows_subdirectory_symlink(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    subdir = base_dir / "subdir"
+    subdir.mkdir()
+    file_in_subdir = subdir / "file.txt"
+    file_in_subdir.write_text("CONTENT")
+    symlink_to_subdir = base_dir / "link_to_subdir"
+    os.symlink(str(subdir), str(symlink_to_subdir))
+    constructed_path = symlink_to_subdir / "file.txt"
+    result = validate_path_within_directory(str(base_dir), str(constructed_path))
+    assert result == str(constructed_path)
+
+
+def test_validate_path_within_directory_allows_nonexistent_file(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    constructed_path = base_dir / "not_yet_written.txt"
+    assert not constructed_path.exists()
+    result = validate_path_within_directory(str(base_dir), str(constructed_path))
+    assert result == str(constructed_path)
+
+
+def test_validate_path_within_directory_allows_nonexistent_subdir(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    constructed_path = base_dir / "not_yet_created_subdir"
+    assert not constructed_path.exists()
+    result = validate_path_within_directory(str(base_dir), str(constructed_path))
+    assert result == str(constructed_path)
+
+
+def test_validate_path_within_directory_blocks_dangling_symlink_escape(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    external_target = tmp_path / "external" / "secret.txt"
+    symlink_path = base_dir / "dangling_leak"
+    os.symlink(str(external_target), str(symlink_path))
+    assert not symlink_path.exists()
+    with pytest.raises(MlflowException, match="resolved path is outside the artifact directory"):
+        validate_path_within_directory(str(base_dir), str(symlink_path))
+
+
+def test_validate_path_within_directory_allows_dangling_symlink_inside(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    internal_target = base_dir / "not_yet_written.txt"
+    symlink_path = base_dir / "dangling_link"
+    os.symlink(str(internal_target), str(symlink_path))
+    assert not symlink_path.exists()
+    result = validate_path_within_directory(str(base_dir), str(symlink_path))
+    assert result == str(symlink_path)
+
+
+def test_validate_path_within_directory_allows_multi_level_nonexistent_path(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    constructed_path = base_dir / "a" / "b" / "c.txt"
+    assert not (base_dir / "a").exists()
+    result = validate_path_within_directory(str(base_dir), str(constructed_path))
+    assert result == str(constructed_path)
+
+
+def test_validate_path_within_directory_blocks_multi_level_dotdot_escape(tmp_path):
+    base_dir = tmp_path / "artifacts"
+    base_dir.mkdir()
+    constructed_path = base_dir / "a" / ".." / ".." / "evil.txt"
+    assert not (base_dir / "a").exists()
+    with pytest.raises(MlflowException, match="resolved path is outside the artifact directory"):
+        validate_path_within_directory(str(base_dir), str(constructed_path))

@@ -7,6 +7,7 @@ import atexit
 import contextlib
 import importlib
 import inspect
+import io
 import logging
 import os
 import threading
@@ -14,6 +15,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any, Generator, Literal, Optional, Union, overload
 
 import mlflow
+from mlflow.entities import Dataset as DatasetEntity
 from mlflow.entities import (
     DatasetInput,
     Experiment,
@@ -25,29 +27,40 @@ from mlflow.entities import (
     Metric,
     Param,
     Run,
+    RunInputs,
     RunStatus,
     RunTag,
     ViewType,
 )
 from mlflow.entities.lifecycle_stage import LifecycleStage
+from mlflow.entities.trace_location import UnityCatalog
 from mlflow.environment_variables import (
     _MLFLOW_ACTIVE_MODEL_ID,
+    _MLFLOW_ENABLE_SGC_RUN_RESUMPTION_FOR_DATABRICKS_JOBS,
+    _MLFLOW_ENABLE_UC_TRACE_UPSELL,
     MLFLOW_ACTIVE_MODEL_ID,
     MLFLOW_ENABLE_ASYNC_LOGGING,
     MLFLOW_ENABLE_SYSTEM_METRICS_LOGGING,
     MLFLOW_EXPERIMENT_ID,
     MLFLOW_EXPERIMENT_NAME,
     MLFLOW_RUN_ID,
+    MLFLOW_TRACING_SQL_WAREHOUSE_ID,
 )
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
     RESOURCE_DOES_NOT_EXIST,
 )
-from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT
-from mlflow.tracing.provider import _get_trace_exporter
+from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT, SEARCH_MAX_RESULTS_THRESHOLD
+from mlflow.telemetry.events import AutologgingEvent
+from mlflow.telemetry.track import _record_event
+from mlflow.tracing.databricks import get_default_trace_location
+from mlflow.tracing.provider import (
+    _get_trace_exporter,
+)
 from mlflow.tracking._tracking_service.client import TrackingServiceClient
 from mlflow.tracking._tracking_service.utils import _resolve_tracking_uri
+from mlflow.tracking._uc_upsell import show_existing_experiment_upsell, show_new_experiment_upsell
 from mlflow.utils import get_results_from_paginated_fn
 from mlflow.utils.annotations import experimental
 from mlflow.utils.async_logging.run_operations import RunOperations
@@ -60,23 +73,33 @@ from mlflow.utils.autologging_utils import (
     is_testing,
 )
 from mlflow.utils.databricks_utils import (
+    get_sgc_job_run_id,
     is_in_databricks_model_serving_environment,
     is_in_databricks_runtime,
 )
 from mlflow.utils.file_utils import TempDir
 from mlflow.utils.import_hooks import register_post_import_hook
 from mlflow.utils.mlflow_tags import (
+    MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX,
     MLFLOW_DATASET_CONTEXT,
+    MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH,
+    MLFLOW_EXPERIMENT_KIND,
     MLFLOW_EXPERIMENT_PRIMARY_METRIC_GREATER_IS_BETTER,
     MLFLOW_EXPERIMENT_PRIMARY_METRIC_NAME,
     MLFLOW_MODEL_IS_EXTERNAL,
     MLFLOW_PARENT_RUN_ID,
     MLFLOW_RUN_NAME,
     MLFLOW_RUN_NOTE,
+    ExperimentKind,
 )
 from mlflow.utils.thread_utils import ThreadLocalVariable
 from mlflow.utils.time import get_current_time_millis
-from mlflow.utils.validation import _validate_experiment_id_type, _validate_run_id
+from mlflow.utils.uri import is_databricks_uri
+from mlflow.utils.validation import (
+    _validate_experiment_id_type,
+    _validate_logged_model_name,
+    _validate_run_id,
+)
 from mlflow.version import IS_TRACING_SDK_ONLY
 
 if not IS_TRACING_SDK_ONLY:
@@ -88,7 +111,6 @@ if not IS_TRACING_SDK_ONLY:
 
 
 if TYPE_CHECKING:
-    import matplotlib
     import matplotlib.figure
     import numpy
     import pandas
@@ -124,7 +146,9 @@ _experiment_lock = threading.Lock()
 
 
 def set_experiment(
-    experiment_name: Optional[str] = None, experiment_id: Optional[str] = None
+    experiment_name: str | None = None,
+    experiment_id: str | None = None,
+    trace_location: UnityCatalog | None = None,
 ) -> Experiment:
     """
     Set the given experiment as the active experiment. The experiment must either be specified by
@@ -141,6 +165,9 @@ def set_experiment(
         experiment_name: Case sensitive name of the experiment to be activated.
         experiment_id: ID of the experiment to be activated. If an experiment with this ID
             does not exist, an exception is thrown.
+        trace_location: Optional UC trace location used to configure the experiment-derived
+            tracing destination. Must be an instance of
+            ``mlflow.entities.trace_location.UnityCatalog(...)``.
 
     Returns:
         An instance of :py:class:`mlflow.entities.Experiment` representing the new active
@@ -178,6 +205,8 @@ def set_experiment(
 
     client = TrackingServiceClient(_resolve_tracking_uri())
 
+    is_newly_created = False
+
     with _experiment_lock:
         if experiment_id is None:
             experiment = client.get_experiment_by_name(experiment_name)
@@ -189,14 +218,16 @@ def set_experiment(
                 try:
                     experiment_id = client.create_experiment(experiment_name)
                 except MlflowException as e:
-                    if e.error_code == "RESOURCE_ALREADY_EXISTS":
-                        # NB: If two simultaneous processes attempt to set the same experiment
-                        # simultaneously, a race condition may be encountered here wherein
-                        # experiment creation fails
-                        return client.get_experiment_by_name(experiment_name)
-                    raise
-
-                experiment = client.get_experiment(experiment_id)
+                    if e.error_code != "RESOURCE_ALREADY_EXISTS":
+                        raise
+                    # NB: If two simultaneous processes attempt to set the same experiment,
+                    # creation fails in all but one of them. Use the experiment created by the
+                    # other process and fall through so that it is still validated and set as
+                    # the active experiment below.
+                    experiment = client.get_experiment_by_name(experiment_name)
+                else:
+                    experiment = client.get_experiment(experiment_id)
+                    is_newly_created = True
         else:
             experiment = client.get_experiment(experiment_id)
             if experiment is None:
@@ -216,14 +247,201 @@ def set_experiment(
                 error_code=INVALID_PARAMETER_VALUE,
             )
 
+    if (
+        _MLFLOW_ENABLE_UC_TRACE_UPSELL.get()
+        and trace_location is None
+        and is_databricks_uri(_resolve_tracking_uri())
+        and MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH not in experiment.tags
+    ):
+        if is_newly_created:
+            show_new_experiment_upsell()
+        else:
+            show_existing_experiment_upsell()
+
+    if trace_location is not None and trace_location.table_prefix is None:
+        trace_location = UnityCatalog(
+            catalog_name=trace_location.catalog_name,
+            schema_name=trace_location.schema_name,
+            table_prefix=experiment.experiment_id,
+        )
+
+    try:
+        resolved_location = _resolve_experiment_to_trace_location(
+            experiment=experiment,
+            trace_location=trace_location,
+        )
+    except MlflowException as e:
+        if is_newly_created and trace_location is not None:
+            raise MlflowException.invalid_parameter_value(
+                f"Experiment '{experiment.name}' (ID: {experiment.experiment_id}) was created "
+                f"but linking to trace location '{trace_location.full_table_prefix}' failed: "
+                f"{e.message} Please fix the issue and call set_experiment again to retry."
+            ) from e
+        raise
+
     global _active_experiment_id
     _active_experiment_id = experiment.experiment_id
 
     # Set 'MLFLOW_EXPERIMENT_ID' environment variable
     # so that subprocess can inherit it.
     MLFLOW_EXPERIMENT_ID.set(_active_experiment_id)
+    if resolved_location is not None:
+        experiment.trace_location = resolved_location
+
+    _sync_trace_destination_and_provider(resolved_location)
 
     return experiment
+
+
+def _sync_trace_destination_and_provider(
+    resolved_location: UnityCatalog | None,
+) -> None:
+    from mlflow.exceptions import MlflowTracingException
+    from mlflow.tracing.provider import (
+        _MLFLOW_TRACE_USER_DESTINATION,
+        is_tracing_enabled,
+        provider,
+    )
+
+    # If the tracer provider has already been initialized, reset it so the next
+    # trace re-derives the correct processor chain from the new experiment. Skip
+    # when disabled: reset() would flip `once` off and silently re-enable tracing
+    # the user turned off (#24209). Default to resetting if the state check errors.
+    if provider.once._done:
+        try:
+            tracing_enabled = is_tracing_enabled()
+        except MlflowTracingException:
+            tracing_enabled = True
+        if tracing_enabled:
+            provider.reset()
+
+    _MLFLOW_TRACE_USER_DESTINATION.set(resolved_location)
+
+
+def _resolve_experiment_to_trace_location(
+    experiment: Experiment,
+    trace_location: UnityCatalog | None,
+) -> UnityCatalog | None:
+    """Resolve the trace destination for an experiment without mutating state.
+
+    All validation and network calls happen here. The caller is responsible
+    for committing the result (setting experiment-derived destination, etc.).
+
+    Returns:
+        The resolved UnityCatalog location if one was configured, or None.
+    """
+    if trace_location is None:
+        return None
+    if not isinstance(trace_location, UnityCatalog):
+        raise MlflowException.invalid_parameter_value(
+            "`trace_location` must be an instance of `mlflow.entities.trace_location.UnityCatalog`."
+        )
+
+    if not is_databricks_uri(_resolve_tracking_uri()):
+        raise MlflowException.invalid_parameter_value(
+            "`trace_location` is only supported with a Databricks tracking URI."
+        )
+
+    # Check if experiment is already linked via the destination path tag (no backend call).
+    if destination_path := experiment.tags.get(MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH):
+        if destination_path == trace_location.full_table_prefix:
+            return experiment.trace_location
+        raise MlflowException.invalid_parameter_value(
+            f"Experiment '{experiment.name}' is already linked to a different "
+            f"trace location '{destination_path}'."
+        )
+
+    # No existing link — register and link via backend.
+    from mlflow.tracing.client import TracingClient
+
+    tracing_client = TracingClient()
+    resolved = tracing_client._create_or_get_trace_location(
+        trace_location,
+        MLFLOW_TRACING_SQL_WAREHOUSE_ID.get(),
+    )
+    tracing_client._link_trace_location(
+        experiment_id=experiment.experiment_id,
+        location=resolved,
+    )
+    return resolved
+
+
+@experimental(version="3.19.0")
+def set_agent(
+    *,
+    name: str | None = None,
+    experiment_id: str | None = None,
+    trace_location: UnityCatalog | None = None,
+    # Returns nothing for now, so that an object representing the agent can be returned later
+    # without breaking callers.
+) -> None:
+    """
+    Set the experiment of a GenAI agent or application as the active experiment. This works like
+    :py:func:`mlflow.set_experiment` and additionally:
+
+    - Marks the experiment as a GenAI experiment, so the MLflow UI opens it with the GenAI views.
+    - On Databricks, stores traces in Unity Catalog. If ``trace_location`` is not specified and
+      the experiment is not linked to a trace location yet, the experiment is linked to the
+      location returned by :py:func:`mlflow.tracing.get_default_trace_location`. If there is no
+      such location, traces are stored in the experiment.
+
+    Args:
+        name: Case sensitive name of the agent's experiment. If an experiment with this name does
+            not exist, a new experiment is created. On Databricks, the name must be an absolute
+            workspace path, for example ``"/Users/<username>/my-agent"``.
+        experiment_id: ID of the agent's experiment. Cannot be specified together with ``name``.
+        trace_location: Optional UC trace location to link to the experiment. Must be an instance
+            of ``mlflow.entities.trace_location.UnityCatalog(...)``. Only supported with a
+            Databricks tracking URI.
+
+    .. code-block:: python
+        :test:
+        :caption: Example
+
+        import mlflow
+
+        mlflow.set_agent(name="my-agent")
+
+
+        @mlflow.trace
+        def answer(question: str) -> str:
+            return f"You asked: {question}"
+
+
+        # The trace is logged to the "my-agent" experiment.
+        answer("What is MLflow?")
+    """
+    if (name is None) == (experiment_id is None):
+        raise MlflowException.invalid_parameter_value(
+            "Must specify exactly one of: `name` or `experiment_id`."
+        )
+
+    tracking_uri = _resolve_tracking_uri()
+    client = TrackingServiceClient(tracking_uri)
+
+    if trace_location is None and is_databricks_uri(tracking_uri):
+        existing = (
+            client.get_experiment_by_name(name)
+            if experiment_id is None
+            else client.get_experiment(experiment_id)
+        )
+        # An experiment that is already linked keeps its trace location, and passing a
+        # different one to `set_experiment` would fail.
+        if not (existing and MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH in existing.tags):
+            trace_location = get_default_trace_location()
+            if trace_location is None:
+                _logger.warning(
+                    "No default Unity Catalog trace location is available, so traces will be "
+                    "stored in the experiment. Specify `trace_location` to store them in "
+                    "Unity Catalog."
+                )
+
+    experiment = set_experiment(name, experiment_id, trace_location=trace_location)
+
+    if experiment.tags.get(MLFLOW_EXPERIMENT_KIND) != ExperimentKind.GENAI_DEVELOPMENT:
+        client.set_experiment_tag(
+            experiment.experiment_id, MLFLOW_EXPERIMENT_KIND, ExperimentKind.GENAI_DEVELOPMENT.value
+        )
 
 
 def _set_experiment_primary_metric(
@@ -240,7 +458,7 @@ class ActiveRun(Run):
     """Wrapper around :py:class:`mlflow.entities.Run` to enable using Python ``with`` syntax."""
 
     def __init__(self, run):
-        Run.__init__(self, run.info, run.data)
+        Run.__init__(self, run.info, run.data, run.inputs, run.outputs)
 
     def __enter__(self):
         return self
@@ -258,15 +476,68 @@ class ActiveRun(Run):
         return exc_type is None
 
 
+def _get_sgc_job_run_id_tag_key() -> str | None:
+    """
+    Get the SGC job run ID tag key for run resumption if enabled and available.
+
+    Returns:
+        str or None: The experiment tag key for SGC resumption, or None if not applicable.
+    """
+    if not _MLFLOW_ENABLE_SGC_RUN_RESUMPTION_FOR_DATABRICKS_JOBS.get():
+        return None
+
+    if sgc_job_run_id := get_sgc_job_run_id():
+        return f"{MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX}.{sgc_job_run_id}"
+
+    return None
+
+
+def _get_sgc_mlflow_run_id_for_resumption(
+    client, experiment_id: str | None, sgc_job_run_id_tag_key: str | None
+) -> str | None:
+    """
+    Retrieves the MLflow run ID associated with a specific SGC job run ID tag key
+    for potential run resumption.
+
+    This function searches the experiment (specified by `experiment_id`, or the
+    default if None) for an experiment tag named `sgc_job_run_id_tag_key`. If the
+    tag exists, its value (the run ID to resume) is returned; otherwise, returns None.
+
+    Args:
+        client: MlflowClient instance used to query experiment information.
+        experiment_id: The experiment ID to search, or None to use the default.
+        sgc_job_run_id_tag_key: The experiment tag key that maps the SGC job run ID
+            to an MLflow run ID.
+
+    Returns:
+        str or None: The MLflow run ID to resume, if found; otherwise None.
+    """
+    search_exp_id = experiment_id or _get_experiment_id()
+
+    try:
+        exp = client.get_experiment(search_exp_id)
+        # Check if experiment has the tag for resumption
+        if prev_mlflow_run_id := exp.tags.get(sgc_job_run_id_tag_key):
+            _logger.info(
+                f"Resuming MLflow run: {prev_mlflow_run_id} "
+                f"using SGC tag key: {sgc_job_run_id_tag_key}"
+            )
+            return prev_mlflow_run_id
+    except Exception as e:
+        _logger.debug(f"Failed to retrieve SGC run ID: {e}", exc_info=True)
+
+    return None
+
+
 def start_run(
-    run_id: Optional[str] = None,
-    experiment_id: Optional[str] = None,
-    run_name: Optional[str] = None,
+    run_id: str | None = None,
+    experiment_id: str | None = None,
+    run_name: str | None = None,
     nested: bool = False,
-    parent_run_id: Optional[str] = None,
-    tags: Optional[dict[str, Any]] = None,
-    description: Optional[str] = None,
-    log_system_metrics: Optional[bool] = None,
+    parent_run_id: str | None = None,
+    tags: dict[str, Any] | None = None,
+    description: str | None = None,
+    log_system_metrics: bool | None = None,
 ) -> ActiveRun:
     """
     Start a new MLflow run, setting it as the active run under which metrics and parameters
@@ -297,7 +568,7 @@ def start_run(
             unspecified. If a new run is created and ``run_name`` is not specified,
             a random name will be generated for the run.
         nested: Controls whether run is nested in parent run. ``True`` creates a nested run.
-        parent_run_id: If specified, the current run will be nested under the the run with
+        parent_run_id: If specified, the current run will be nested under the run with
             the specified UUID. The parent run must be in the ACTIVE state.
         tags: An optional dictionary of string keys and values to set as tags on the run.
             If a run is being resumed, these tags are set on the resumed run. If a new run is
@@ -384,11 +655,17 @@ def start_run(
             ).format(active_run_stack[0].info.run_id)
         )
     client = MlflowClient()
+    sgc_job_run_id_tag_key: str | None = None
     if run_id:
         existing_run_id = run_id
     elif run_id := MLFLOW_RUN_ID.get():
         existing_run_id = run_id
         del os.environ[MLFLOW_RUN_ID.name]
+    # Get SGC job run ID tag key for run resumption if applicable
+    elif sgc_job_run_id_tag_key := _get_sgc_job_run_id_tag_key():
+        existing_run_id = _get_sgc_mlflow_run_id_for_resumption(
+            client, experiment_id, sgc_job_run_id_tag_key
+        )
     else:
         existing_run_id = None
     if existing_run_id:
@@ -400,7 +677,7 @@ def start_run(
             and _active_experiment_id != active_run_obj.info.experiment_id
         ):
             raise MlflowException(
-                f"Cannot start run with ID {existing_run_id} because active run ID "
+                f"Cannot start run with ID {existing_run_id} because active experiment ID "
                 "does not match environment run ID. Make sure --experiment-name "
                 "or --experiment-id matches experiment set with "
                 "set_experiment(), or just use command-line arguments"
@@ -413,7 +690,7 @@ def start_run(
         # Use previous `end_time` because a value is required for `update_run_info`.
         end_time = active_run_obj.info.end_time
         _get_store().update_run_info(
-            existing_run_id, run_status=RunStatus.RUNNING, end_time=end_time, run_name=None
+            existing_run_id, run_status=RunStatus.RUNNING, end_time=end_time, run_name=run_name
         )
         tags = tags or {}
         if description:
@@ -476,6 +753,22 @@ def start_run(
             tags=resolved_tags,
             run_name=run_name,
         )
+
+        # If SGC run resumption is enabled, set the experiment tag mapping
+        # SGC job_run_id to this run_id for future run resumption
+        if sgc_job_run_id_tag_key:
+            try:
+                client.set_experiment_tag(
+                    exp_id_for_run, sgc_job_run_id_tag_key, active_run_obj.info.run_id
+                )
+                _logger.info(
+                    f"Set experiment tag {sgc_job_run_id_tag_key} = {active_run_obj.info.run_id} "
+                    f"for SGC run resumption"
+                )
+            except Exception as e:
+                _logger.debug(
+                    f"Failed to set experiment tag for SGC resumption: {e}", exc_info=True
+                )
 
     if log_system_metrics is None:
         # If `log_system_metrics` is not specified, we will check environment variable.
@@ -558,7 +851,7 @@ def _safe_end_run():
 atexit.register(_safe_end_run)
 
 
-def active_run() -> Optional[ActiveRun]:
+def active_run() -> ActiveRun | None:
     """
     Get the currently active ``Run``, or None if no such run exists.
 
@@ -591,7 +884,7 @@ def active_run() -> Optional[ActiveRun]:
     return active_run_stack[-1] if len(active_run_stack) > 0 else None
 
 
-def last_active_run() -> Optional[Run]:
+def last_active_run() -> Run | None:
     """Gets the most recent active run.
 
     Examples:
@@ -691,9 +984,7 @@ def get_run(run_id: str) -> Run:
         with mlflow.start_run() as run:
             mlflow.log_param("p", 0)
         run_id = run.info.run_id
-        print(
-            f"run_id: {run_id}; lifecycle_stage: {mlflow.get_run(run_id).info.lifecycle_stage}"
-        )
+        print(f"run_id: {run_id}; lifecycle_stage: {mlflow.get_run(run_id).info.lifecycle_stage}")
 
     .. code-block:: text
         :caption: Output
@@ -703,7 +994,7 @@ def get_run(run_id: str) -> Run:
     return MlflowClient().get_run(run_id)
 
 
-def get_parent_run(run_id: str) -> Optional[Run]:
+def get_parent_run(run_id: str) -> Run | None:
     """Gets the parent run for the given run id if one exists.
 
     Args:
@@ -738,7 +1029,7 @@ def get_parent_run(run_id: str) -> Optional[Run]:
     return MlflowClient().get_parent_run(run_id)
 
 
-def log_param(key: str, value: Any, synchronous: Optional[bool] = None) -> Any:
+def log_param(key: str, value: Any, synchronous: bool | None = None) -> Any:
     """
     Log a parameter (e.g. model hyperparameter) under the current run. If no run is active,
     this method will create a new active run.
@@ -788,8 +1079,7 @@ def _shut_down_async_logging() -> None:
 def flush_artifact_async_logging() -> None:
     """Flush all pending artifact async logging."""
     run_id = _get_or_start_run().info.run_id
-    _artifact_repo = _get_artifact_repo(run_id)
-    if _artifact_repo:
+    if _artifact_repo := _get_artifact_repo(run_id):
         _artifact_repo.flush_async_logging()
 
 
@@ -800,10 +1090,25 @@ def flush_trace_async_logging(terminate=False) -> None:
     Args:
         terminate: If True, shut down the logging threads after flushing.
     """
+    # Flush ALL batch span processors and their exporters' async queues.
+    # When set_destination() is called multiple times, each call creates a new
+    # tracer provider, processor, and exporter. The registry tracks all of them
+    # so we drain both layers: span queue → exporter → async DB write queue.
+    from mlflow.tracing.export.utils import flush_exporter
+    from mlflow.tracing.processor.base_mlflow import flush_all_batch_processors
+
     try:
-        _get_trace_exporter()._async_queue.flush(terminate=terminate)
+        flush_all_batch_processors(terminate=terminate)
     except Exception as e:
-        _logger.error(f"Failed to flush trace async logging: {e}")
+        _logger.debug(f"Failed to flush batch processors: {e}", exc_info=True)
+
+    # When batch processor is disabled (no registry entries), the current exporter
+    # may still have buffered spans that need draining (SimpleSpanProcessor path).
+    try:
+        if trace_exporter := _get_trace_exporter():
+            flush_exporter(trace_exporter, terminate=terminate)
+    except Exception as e:
+        _logger.debug(f"Failed to flush trace exporter async queue: {e}", exc_info=True)
 
 
 def set_experiment_tag(key: str, value: Any) -> None:
@@ -830,7 +1135,30 @@ def set_experiment_tag(key: str, value: Any) -> None:
     MlflowClient().set_experiment_tag(experiment_id, key, value)
 
 
-def set_tag(key: str, value: Any, synchronous: Optional[bool] = None) -> Optional[RunOperations]:
+def delete_experiment_tag(key: str) -> None:
+    """
+    Delete a tag from the current experiment.
+
+    Args:
+        key: Name of the tag to be deleted.
+
+    .. code-block:: python
+        :test:
+        :caption: Example
+
+        import mlflow
+
+        exp = mlflow.set_experiment("test-delete-tag")
+        mlflow.set_experiment_tag("release.version", "1.0")
+        mlflow.delete_experiment_tag("release.version")
+        exp = mlflow.get_experiment(exp.experiment_id)
+        assert "release.version" not in exp.tags
+    """
+    experiment_id = _get_experiment_id()
+    MlflowClient().delete_experiment_tag(experiment_id, key)
+
+
+def set_tag(key: str, value: Any, synchronous: bool | None = None) -> RunOperations | None:
     """
     Set a tag under the current run. If no run is active, this method will create a new active
     run.
@@ -899,13 +1227,13 @@ def delete_tag(key: str) -> None:
 def log_metric(
     key: str,
     value: float,
-    step: Optional[int] = None,
-    synchronous: Optional[bool] = None,
-    timestamp: Optional[int] = None,
-    run_id: Optional[str] = None,
-    model_id: Optional[str] = None,
-    dataset: Optional["Dataset"] = None,
-) -> Optional[RunOperations]:
+    step: int | None = None,
+    synchronous: bool | None = None,
+    timestamp: int | None = None,
+    run_id: str | None = None,
+    model_id: str | None = None,
+    dataset: Union["Dataset", DatasetEntity] | None = None,
+) -> RunOperations | None:
     """
     Log a metric under the current run. If no run is active, this method will create
     a new active run.
@@ -952,16 +1280,17 @@ def log_metric(
         with mlflow.start_run():
             mlflow.log_metric("mse", 2500.00, synchronous=False)
     """
-    run_id = run_id or _get_or_start_run().info.run_id
+    run = _get_or_start_run() if run_id is None else MlflowClient().get_run(run_id)
+    run_id = run.info.run_id
     synchronous = synchronous if synchronous is not None else not MLFLOW_ENABLE_ASYNC_LOGGING.get()
     model_id = model_id or get_active_model_id()
     _log_inputs_for_metrics_if_necessary(
-        run_id,
+        run,
         [
             Metric(
                 key=key,
                 value=value,
-                timestamp=timestamp or get_current_time_millis(),
+                timestamp=timestamp if timestamp is not None else get_current_time_millis(),
                 step=step or 0,
                 model_id=model_id,
                 dataset_name=dataset.name if dataset is not None else None,
@@ -970,12 +1299,12 @@ def log_metric(
         ],
         datasets=[dataset] if dataset is not None else None,
     )
-    timestamp = timestamp or get_current_time_millis()
+    timestamp = timestamp if timestamp is not None else get_current_time_millis()
     step = step or 0
     model_ids = (
         [model_id]
         if model_id is not None
-        else (_get_model_ids_for_new_metric_if_exist(run_id, step) or [None])
+        else (_get_model_ids_for_new_metric_if_exist(run, step) or [None])
     )
     for model_id in model_ids:
         return MlflowClient().log_metric(
@@ -992,22 +1321,34 @@ def log_metric(
 
 
 def _log_inputs_for_metrics_if_necessary(
-    run_id, metrics: list[Metric], datasets: Optional[list["Dataset"]] = None
+    run: Run, metrics: list[Metric], datasets: list["Dataset"] | None = None
 ) -> None:
     client = MlflowClient()
-    run = client.get_run(run_id)
+    input_model_ids = (
+        {i.model_id for i in run.inputs.model_inputs}
+        if run.inputs and run.inputs.model_inputs
+        else set()
+    )
+    output_model_ids = (
+        {o.model_id for o in run.outputs.model_outputs}
+        if run.outputs and run.outputs.model_outputs
+        else set()
+    )
+    run_datasets = (
+        [(inp.dataset.name, inp.dataset.digest) for inp in run.inputs.dataset_inputs]
+        if run.inputs
+        else []
+    )
     datasets = datasets or []
+    models_to_log = []
+    datasets_to_log = []
     for metric in metrics:
-        input_model_ids = [i.model_id for i in (run.inputs and run.inputs.model_inputs) or []]
-        output_model_ids = [o.model_id for o in (run.outputs and run.outputs.model_outputs) or []]
         if (
             metric.model_id is not None
-            and metric.model_id not in input_model_ids + output_model_ids
+            and metric.model_id not in input_model_ids | output_model_ids
         ):
-            client.log_inputs(run_id, models=[LoggedModelInput(model_id=metric.model_id)])
-        if (metric.dataset_name, metric.dataset_digest) not in [
-            (inp.dataset.name, inp.dataset.digest) for inp in run.inputs.dataset_inputs
-        ]:
+            models_to_log.append(LoggedModelInput(model_id=metric.model_id))
+        if datasets and (metric.dataset_name, metric.dataset_digest) not in run_datasets:
             matching_dataset = next(
                 (
                     dataset
@@ -1018,15 +1359,22 @@ def _log_inputs_for_metrics_if_necessary(
                 None,
             )
             if matching_dataset is not None:
-                client.log_inputs(
-                    run_id,
-                    datasets=[DatasetInput(matching_dataset._to_mlflow_entity(), tags=[])],
-                )
+                if isinstance(matching_dataset, DatasetEntity):
+                    dataset_entity = matching_dataset
+                else:
+                    dataset_entity = matching_dataset._to_mlflow_entity()
+                datasets_to_log.append(DatasetInput(dataset_entity, tags=[]))
+    if models_to_log or datasets_to_log:
+        client.log_inputs(run.info.run_id, models=models_to_log, datasets=datasets_to_log)
+        # update in-memory run inputs to avoid duplicate logging
+        if run.inputs is None:
+            run._inputs = RunInputs(dataset_inputs=datasets_to_log, model_inputs=models_to_log)
+        else:
+            run._inputs._model_inputs.extend(models_to_log)
+            run._inputs._dataset_inputs.extend(datasets_to_log)
 
 
-def _get_model_ids_for_new_metric_if_exist(run_id: str, metric_step: str) -> list[str]:
-    client = MlflowClient()
-    run = client.get_run(run_id)
+def _get_model_ids_for_new_metric_if_exist(run: Run, metric_step: str) -> list[str]:
     outputs = run.outputs.model_outputs if run.outputs else []
     model_outputs_at_step = [mo for mo in outputs if mo.step == metric_step]
     return [mo.model_id for mo in model_outputs_at_step]
@@ -1034,13 +1382,13 @@ def _get_model_ids_for_new_metric_if_exist(run_id: str, metric_step: str) -> lis
 
 def log_metrics(
     metrics: dict[str, float],
-    step: Optional[int] = None,
-    synchronous: Optional[bool] = None,
-    run_id: Optional[str] = None,
-    timestamp: Optional[int] = None,
-    model_id: Optional[str] = None,
-    dataset: Optional["Dataset"] = None,
-) -> Optional[RunOperations]:
+    step: int | None = None,
+    synchronous: bool | None = None,
+    run_id: str | None = None,
+    timestamp: int | None = None,
+    model_id: str | None = None,
+    dataset: Union["Dataset", DatasetEntity] | None = None,
+) -> RunOperations | None:
     """
     Log multiple metrics for the current run. If no run is active, this method will create a new
     active run.
@@ -1085,8 +1433,9 @@ def log_metrics(
         with mlflow.start_run():
             mlflow.log_metrics(metrics, synchronous=False)
     """
-    run_id = run_id or _get_or_start_run().info.run_id
-    timestamp = timestamp or get_current_time_millis()
+    run = _get_or_start_run() if run_id is None else MlflowClient().get_run(run_id)
+    run_id = run.info.run_id
+    timestamp = timestamp if timestamp is not None else get_current_time_millis()
     step = step or 0
     dataset_name = dataset.name if dataset is not None else None
     dataset_digest = dataset.digest if dataset is not None else None
@@ -1094,7 +1443,7 @@ def log_metrics(
     model_ids = (
         [model_id]
         if model_id is not None
-        else (_get_model_ids_for_new_metric_if_exist(run_id, step) or [None])
+        else (_get_model_ids_for_new_metric_if_exist(run, step) or [None])
     )
     metrics_arr = [
         Metric(
@@ -1111,7 +1460,7 @@ def log_metrics(
         for model_id in model_ids
     ]
     _log_inputs_for_metrics_if_necessary(
-        run_id, metrics_arr, [dataset] if dataset is not None else None
+        run, metrics_arr, [dataset] if dataset is not None else None
     )
     synchronous = synchronous if synchronous is not None else not MLFLOW_ENABLE_ASYNC_LOGGING.get()
     return MlflowClient().log_batch(
@@ -1124,8 +1473,8 @@ def log_metrics(
 
 
 def log_params(
-    params: dict[str, Any], synchronous: Optional[bool] = None, run_id: Optional[str] = None
-) -> Optional[RunOperations]:
+    params: dict[str, Any], synchronous: bool | None = None, run_id: str | None = None
+) -> RunOperations | None:
     """
     Log a batch of params for the current run. If no run is active, this method will create a
     new active run.
@@ -1171,9 +1520,9 @@ def log_params(
 
 def _create_dataset_input(
     dataset: Optional["Dataset"],
-    context: Optional[str] = None,
-    tags: Optional[dict[str, str]] = None,
-) -> Optional[DatasetInput]:
+    context: str | None = None,
+    tags: dict[str, str] | None = None,
+) -> DatasetInput | None:
     if (context or tags) and dataset is None:
         raise MlflowException.invalid_parameter_value(
             "`dataset` must be specified if `context` or `tags` is specified."
@@ -1189,9 +1538,9 @@ def _create_dataset_input(
 
 def log_input(
     dataset: Optional["Dataset"] = None,
-    context: Optional[str] = None,
-    tags: Optional[dict[str, str]] = None,
-    model: Optional[LoggedModelInput] = None,
+    context: str | None = None,
+    tags: dict[str, str] | None = None,
+    model: LoggedModelInput | None = None,
 ) -> None:
     """
     Log a dataset used in the current run.
@@ -1201,8 +1550,8 @@ def log_input(
         context: Context in which the dataset is used. For example: "training", "testing".
             This will be set as an input tag with key `mlflow.data.context`.
         tags: Tags to be associated with the dataset. Dictionary of tag_key -> tag_value.
-        model: A :py:class:`mlflow.entities.LoggedModelInput` instance to log as as input
-            to the run.
+        model: A :py:class:`mlflow.entities.LoggedModelInput` instance to log as input to
+            the run.
 
     .. code-block:: python
         :test:
@@ -1226,10 +1575,10 @@ def log_input(
 
 
 def log_inputs(
-    datasets: Optional[list[Optional["Dataset"]]] = None,
-    contexts: Optional[list[Optional[str]]] = None,
-    tags_list: Optional[list[Optional[dict[str, str]]]] = None,
-    models: Optional[list[Optional[LoggedModelInput]]] = None,
+    datasets: list[Optional["Dataset"]] | None = None,
+    contexts: list[str | None] | None = None,
+    tags_list: list[dict[str, str] | None] | None = None,
+    models: list[LoggedModelInput | None] | None = None,
 ) -> None:
     """
     Log a batch of datasets used in the current run.
@@ -1322,7 +1671,7 @@ def set_experiment_tags(tags: dict[str, Any]) -> None:
         set_experiment_tag(key, value)
 
 
-def set_tags(tags: dict[str, Any], synchronous: Optional[bool] = None) -> Optional[RunOperations]:
+def set_tags(tags: dict[str, Any], synchronous: bool | None = None) -> RunOperations | None:
     """
     Log a batch of tags for the current run. If no run is active, this method will create a
     new active run.
@@ -1369,7 +1718,7 @@ def set_tags(tags: dict[str, Any], synchronous: Optional[bool] = None) -> Option
 
 
 def log_artifact(
-    local_path: str, artifact_path: Optional[str] = None, run_id: Optional[str] = None
+    local_path: str, artifact_path: str | None = None, run_id: str | None = None
 ) -> None:
     """
     Log a local file or directory as an artifact of the currently active run. If no run is
@@ -1405,7 +1754,7 @@ def log_artifact(
 
 
 def log_artifacts(
-    local_dir: str, artifact_path: Optional[str] = None, run_id: Optional[str] = None
+    local_dir: str, artifact_path: str | None = None, run_id: str | None = None
 ) -> None:
     """
     Log all the contents of a local directory as artifacts of the run. If no run is active,
@@ -1444,7 +1793,7 @@ def log_artifacts(
     MlflowClient().log_artifacts(run_id, local_dir, artifact_path)
 
 
-def log_text(text: str, artifact_file: str, run_id: Optional[str] = None) -> None:
+def log_text(text: str, artifact_file: str, run_id: str | None = None) -> None:
     """
     Log text as an artifact.
 
@@ -1476,7 +1825,7 @@ def log_text(text: str, artifact_file: str, run_id: Optional[str] = None) -> Non
     MlflowClient().log_text(run_id, text, artifact_file)
 
 
-def log_dict(dictionary: dict[str, Any], artifact_file: str, run_id: Optional[str] = None) -> None:
+def log_dict(dictionary: dict[str, Any], artifact_file: str, run_id: str | None = None) -> None:
     """
     Log a JSON/YAML-serializable object (e.g. `dict`) as an artifact. The serialization
     format (JSON or YAML) is automatically inferred from the extension of `artifact_file`.
@@ -1515,11 +1864,42 @@ def log_dict(dictionary: dict[str, Any], artifact_file: str, run_id: Optional[st
     MlflowClient().log_dict(run_id, dictionary, artifact_file)
 
 
+def log_stream(
+    stream: io.BufferedIOBase | io.RawIOBase, artifact_file: str, run_id: str | None = None
+) -> None:
+    """
+    Log a binary file-like object (e.g., ``io.BytesIO``) as an artifact.
+
+    Args:
+        stream: A binary file-like object supporting ``.read()`` method (e.g., ``io.BytesIO``).
+        artifact_file: The run-relative artifact file path in posixpath format to which
+            the stream content is saved (e.g. "dir/file.bin").
+        run_id: If specified, log the artifact to the specified run. If not specified, log the
+            artifact to the currently active run.
+
+    .. code-block:: python
+        :test:
+        :caption: Example
+
+        import io
+
+        import mlflow
+
+        with mlflow.start_run():
+            # Log a BytesIO stream
+            bytes_stream = io.BytesIO(b"binary content")
+            mlflow.log_stream(bytes_stream, "binary_file.bin")
+
+    """
+    run_id = run_id or _get_or_start_run().info.run_id
+    MlflowClient().log_stream(run_id, stream, artifact_file)
+
+
 def log_figure(
     figure: Union["matplotlib.figure.Figure", "plotly.graph_objects.Figure"],
     artifact_file: str,
     *,
-    save_kwargs: Optional[dict[str, Any]] = None,
+    save_kwargs: dict[str, Any] | None = None,
 ) -> None:
     """
     Log a figure as an artifact. The following figure objects are supported:
@@ -1570,11 +1950,11 @@ def log_figure(
 
 def log_image(
     image: Union["numpy.ndarray", "PIL.Image.Image", "mlflow.Image"],
-    artifact_file: Optional[str] = None,
-    key: Optional[str] = None,
-    step: Optional[int] = None,
-    timestamp: Optional[int] = None,
-    synchronous: Optional[bool] = False,
+    artifact_file: str | None = None,
+    key: str | None = None,
+    step: int | None = None,
+    timestamp: int | None = None,
+    synchronous: bool | None = False,
 ) -> None:
     """
     Logs an image in MLflow, supporting two use cases:
@@ -1701,7 +2081,7 @@ def log_image(
 def log_table(
     data: Union[dict[str, Any], "pandas.DataFrame"],
     artifact_file: str,
-    run_id: Optional[str] = None,
+    run_id: str | None = None,
 ) -> None:
     """
     Log a table to MLflow Tracking as a JSON artifact. If the artifact_file already exists
@@ -1752,8 +2132,8 @@ def log_table(
 
 def load_table(
     artifact_file: str,
-    run_ids: Optional[list[str]] = None,
-    extra_columns: Optional[list[str]] = None,
+    run_ids: list[str] | None = None,
+    extra_columns: list[str] | None = None,
 ) -> "pandas.DataFrame":
     """
     Load a table from MLflow Tracking as a pandas.DataFrame. The table is loaded from the
@@ -1864,7 +2244,7 @@ def get_experiment(experiment_id: str) -> Experiment:
     return MlflowClient().get_experiment(experiment_id)
 
 
-def get_experiment_by_name(name: str) -> Optional[Experiment]:
+def get_experiment_by_name(name: str) -> Experiment | None:
     """
     Retrieve an experiment by experiment name from the backend store
 
@@ -1903,9 +2283,9 @@ def get_experiment_by_name(name: str) -> Optional[Experiment]:
 
 def search_experiments(
     view_type: int = ViewType.ACTIVE_ONLY,
-    max_results: Optional[int] = None,
-    filter_string: Optional[str] = None,
-    order_by: Optional[list[str]] = None,
+    max_results: int | None = None,
+    filter_string: str | None = None,
+    order_by: list[str] | None = None,
 ) -> list[Experiment]:
     """
     Search for experiments that match the specified search query.
@@ -2017,8 +2397,9 @@ def search_experiments(
 
 def create_experiment(
     name: str,
-    artifact_location: Optional[str] = None,
-    tags: Optional[dict[str, Any]] = None,
+    artifact_location: str | None = None,
+    tags: dict[str, Any] | None = None,
+    trace_location: UnityCatalog | None = None,
 ) -> str:
     """
     Create an experiment.
@@ -2028,6 +2409,10 @@ def create_experiment(
         artifact_location: The location to store run artifacts. If not provided, the server picks
             an appropriate default.
         tags: An optional dictionary of string keys and values to set as tags on the experiment.
+        trace_location: Optional UC trace location to link to the experiment. Must be an instance
+            of ``mlflow.entities.trace_location.UnityCatalog(...)``. If ``table_prefix`` is not
+            set, it defaults to the experiment ID. Note: call ``mlflow.set_experiment`` afterward
+            to activate the experiment and sync the trace provider.
 
     Returns:
         String ID of the created experiment.
@@ -2063,7 +2448,56 @@ def create_experiment(
         Lifecycle_stage: active
         Creation timestamp: 1662004217511
     """
-    return MlflowClient().create_experiment(name, artifact_location, tags)
+    client = MlflowClient()
+    experiment_id = client.create_experiment(name, artifact_location, tags)
+
+    if trace_location is not None:
+        experiment = client.get_experiment(experiment_id)
+
+        if trace_location.table_prefix is None:
+            trace_location = UnityCatalog(
+                catalog_name=trace_location.catalog_name,
+                schema_name=trace_location.schema_name,
+                table_prefix=experiment_id,
+            )
+
+        try:
+            _resolve_experiment_to_trace_location(
+                experiment=experiment,
+                trace_location=trace_location,
+            )
+        except MlflowException as e:
+            # Attempt to soft-delete the experiment we just created so a failed
+            # trace-location link does not leave an active experiment behind.
+            # Note: delete_experiment is a soft delete; the experiment name
+            # remains reserved until permanently removed via `mlflow gc`.
+            cleanup_succeeded = False
+            try:
+                client.delete_experiment(experiment_id)
+                cleanup_succeeded = True
+            except Exception:
+                _logger.warning(
+                    "Failed to soft-delete experiment '%s' (ID: %s) after linking it to "
+                    "trace location '%s' failed. The experiment may remain active.",
+                    name,
+                    experiment_id,
+                    trace_location.full_table_prefix,
+                    exc_info=True,
+                )
+            if cleanup_succeeded:
+                raise MlflowException.invalid_parameter_value(
+                    f"Experiment '{name}' (ID: {experiment_id}) was created but linking to "
+                    f"trace location '{trace_location.full_table_prefix}' failed, so the "
+                    f"experiment was soft-deleted (its name remains reserved): {e.message}"
+                ) from e
+            else:
+                raise MlflowException.invalid_parameter_value(
+                    f"Experiment '{name}' (ID: {experiment_id}) was created but linking to "
+                    f"trace location '{trace_location.full_table_prefix}' failed; the "
+                    f"experiment could not be cleaned up and may remain active: {e.message}"
+                ) from e
+
+    return experiment_id
 
 
 def delete_experiment(experiment_id: str) -> None:
@@ -2101,14 +2535,62 @@ def delete_experiment(experiment_id: str) -> None:
     MlflowClient().delete_experiment(experiment_id)
 
 
-@experimental(version="3.0.0")
+def restore_experiment(experiment_id: str) -> None:
+    """
+    Restore a deleted experiment unless permanently deleted.
+
+    Args:
+        experiment_id: The string-ified experiment ID returned from ``create_experiment``.
+
+    .. code-block:: python
+        :test:
+        :caption: Example
+
+        import mlflow
+
+        experiment_id = mlflow.create_experiment("New Experiment")
+        mlflow.delete_experiment(experiment_id)
+
+        # Examine the deleted experiment details.
+        experiment = mlflow.get_experiment(experiment_id)
+        print(f"Name: {experiment.name}")
+        print(f"Artifact Location: {experiment.artifact_location}")
+        print(f"Lifecycle_stage: {experiment.lifecycle_stage}")
+        print(f"Last Updated timestamp: {experiment.last_update_time}")
+        print("--")
+
+        # Restore the experiment and examine the details.
+        mlflow.restore_experiment(experiment_id)
+        experiment = mlflow.get_experiment(experiment_id)
+        print(f"Name: {experiment.name}")
+        print(f"Artifact Location: {experiment.artifact_location}")
+        print(f"Lifecycle_stage: {experiment.lifecycle_stage}")
+        print(f"Last Updated timestamp: {experiment.last_update_time}")
+
+    .. code-block:: text
+        :caption: Output
+
+        Name: New Experiment
+        Artifact Location: file:///.../mlruns/2
+        Lifecycle_stage: deleted
+        Last Updated timestamp: 1662004217511
+        --
+        Name: New Experiment
+        Artifact Location: file:///.../mlruns/2
+        Lifecycle_stage: active
+        Last Updated timestamp: 1662004217512
+
+    """
+    MlflowClient().restore_experiment(experiment_id)
+
+
 def initialize_logged_model(
-    name: Optional[str] = None,
-    source_run_id: Optional[str] = None,
-    tags: Optional[dict[str, str]] = None,
-    params: Optional[dict[str, str]] = None,
-    model_type: Optional[str] = None,
-    experiment_id: Optional[str] = None,
+    name: str | None = None,
+    source_run_id: str | None = None,
+    tags: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
+    model_type: str | None = None,
+    experiment_id: str | None = None,
 ) -> LoggedModel:
     """
     Initialize a LoggedModel. Creates a LoggedModel with status ``PENDING`` and no artifacts. You
@@ -2127,6 +2609,27 @@ def initialize_logged_model(
     Returns:
         A new :py:class:`mlflow.entities.LoggedModel` object with status ``PENDING``.
     """
+    return _initialize_logged_model(
+        name=name,
+        source_run_id=source_run_id,
+        tags=tags,
+        params=params,
+        model_type=model_type,
+        experiment_id=experiment_id,
+        flavor="initialize",
+    )
+
+
+def _initialize_logged_model(
+    name: str | None = None,
+    source_run_id: str | None = None,
+    tags: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
+    model_type: str | None = None,
+    experiment_id: str | None = None,
+    # this is only for internal logging purpose
+    flavor: str | None = None,
+) -> LoggedModel:
     model = _create_logged_model(
         name=name,
         source_run_id=source_run_id,
@@ -2134,6 +2637,7 @@ def initialize_logged_model(
         params=params,
         model_type=model_type,
         experiment_id=experiment_id,
+        flavor=flavor,
     )
     _last_logged_model_id.set(model.model_id)
     return model
@@ -2157,12 +2661,12 @@ def _use_logged_model(model: LoggedModel) -> Generator[LoggedModel, None, None]:
 
 
 def create_external_model(
-    name: Optional[str] = None,
-    source_run_id: Optional[str] = None,
-    tags: Optional[dict[str, str]] = None,
-    params: Optional[dict[str, str]] = None,
-    model_type: Optional[str] = None,
-    experiment_id: Optional[str] = None,
+    name: str | None = None,
+    source_run_id: str | None = None,
+    tags: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
+    model_type: str | None = None,
+    experiment_id: str | None = None,
 ) -> LoggedModel:
     """
     Create a new LoggedModel whose artifacts are stored outside of MLflow. This is useful for
@@ -2198,6 +2702,7 @@ def create_external_model(
         params=params,
         model_type=model_type,
         experiment_id=experiment_id,
+        flavor="external",
     )
 
     # If a model is external, its artifacts (code, weights, etc.) are not stored in MLflow.
@@ -2219,12 +2724,15 @@ def create_external_model(
 
 
 def _create_logged_model(
-    name: Optional[str] = None,
-    source_run_id: Optional[str] = None,
-    tags: Optional[dict[str, str]] = None,
-    params: Optional[dict[str, str]] = None,
-    model_type: Optional[str] = None,
-    experiment_id: Optional[str] = None,
+    name: str | None = None,
+    source_run_id: str | None = None,
+    tags: dict[str, str] | None = None,
+    params: dict[str, str] | None = None,
+    model_type: str | None = None,
+    experiment_id: str | None = None,
+    flavor: str | None = None,
+    serialization_format: str | None = None,
+    uses_uv: bool = False,
 ) -> LoggedModel:
     """
     Create a new LoggedModel in the ``PENDING`` state.
@@ -2240,6 +2748,12 @@ def _create_logged_model(
                     enables you to easily search for this model and compare it to other models of
                     type ``"agent"`` in the future.
         experiment_id: The experiment ID of the experiment to which the model belongs.
+        flavor: The flavor of the model, recorded for telemetry and analytics only; it does not
+                affect the stored LoggedModel.
+        serialization_format: The serialization format of the model, recorded for telemetry and
+                              analytics only; it does not affect the stored LoggedModel.
+        uses_uv: Whether the model uses uv dependency management, recorded for telemetry and
+                 analytics only; it does not affect the stored LoggedModel.
 
     Returns:
         A new LoggedModel in the ``PENDING`` state.
@@ -2254,18 +2768,20 @@ def _create_logged_model(
             get_run(source_run_id).info.experiment_id if source_run_id else None
         )
     resolved_tags = context_registry.resolve_tags(tags)
-    return MlflowClient().create_logged_model(
+    return MlflowClient()._create_logged_model(
         experiment_id=experiment_id,
         name=name,
         source_run_id=source_run_id,
         tags=resolved_tags,
         params=params,
         model_type=model_type,
+        flavor=flavor,
+        serialization_format=serialization_format,
+        uses_uv=uses_uv,
     )
 
 
-@experimental(version="3.0.0")
-def log_model_params(params: dict[str, str], model_id: Optional[str] = None) -> None:
+def log_model_params(params: dict[str, str], model_id: str | None = None) -> None:
     """
     Log params to the specified logged model.
 
@@ -2296,9 +2812,140 @@ def log_model_params(params: dict[str, str], model_id: Optional[str] = None) -> 
     MlflowClient().log_model_params(model_id, params)
 
 
-@experimental(version="3.0.0")
+def import_checkpoints(
+    checkpoint_path: str,
+    source_run_id: str | None = None,
+    model_prefix: str | None = None,
+    overwrite_checkpoints: bool = False,
+) -> list[LoggedModel]:
+    """
+    Create external models for all top-level files and directories under the specified
+    checkpoint path.
+
+    This API only supports Databricks runtime currently.
+
+    Args:
+        checkpoint_path: Path that contains the checkpoints.
+            Only Databricks Unity Catalog Volume path is supported for now.
+            It must follows the
+            "/Volumes/<catalog_identifier>/<schema_identifier>/<volume_identifier>/<path_to_checkpoints_directory>"
+            format specified https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-volumes#volume-naming-and-reference.
+            Note: Each path must be isolated from other models and runs.
+        source_run_id: ID of the MLflow source run that these checkpoints were trained with.
+            If not provided, uses the current active run if available.
+        model_prefix: String prefix to prepend to the name of each external model created from
+            each checkpoint. If not provided, no prefix is applied.
+        overwrite_checkpoints: If True and existing models are found with the same name in the
+            associated experiment, they will be deleted and recreated to point to the latest
+            checkpoint. Defaults to False.
+
+    Returns:
+        List of imported models. If 'overwrite_checkpoints' is True, the list only contains
+            new created models, otherwise the list contains new created models for the new model
+            names and existing models for the existing model names.
+
+    Example:
+
+    .. code-block:: python
+
+        import mlflow
+
+        # Optionally start a run so `source_run_id` can be inferred
+        with mlflow.start_run() as run:
+            # ... training code that writes checkpoints to a UC Volume ...
+            logged_models = mlflow.import_checkpoints(
+                checkpoint_path=(
+                    "/Volumes/mycatalog/myschema/myvolume/mytrainingmodel/trainingrun1/checkpoints"
+                ),
+                # You can omit `source_run_id` if there is an active run.
+                # source_run_id=run.info.run_id,
+                model_prefix="my_model_",
+                overwrite_checkpoints=True,
+            )
+    """
+    from databricks.sdk import WorkspaceClient
+
+    # Validate checkpoint_path before accessing workspace files
+    if not isinstance(checkpoint_path, str) or not checkpoint_path.strip().startswith("/Volumes/"):
+        raise MlflowException(
+            "Parameter 'checkpoint_path' must be a non-empty string pointing to a Unity Catalog "
+            "Volume path that contains checkpoints, e.g. '/Volumes/...'",
+            error_code=INVALID_PARAMETER_VALUE,
+        )
+
+    # Resolve source_run_id from the active run if not provided
+    if source_run_id is None:
+        if run := active_run():
+            source_run_id = run.info.run_id
+        else:
+            raise MlflowException.invalid_parameter_value(
+                "Please set 'source_run_id' or start an active run before calling "
+                "'import_checkpoints'."
+            )
+
+    # Resolve experiment ID to operate against
+    exp_id = MlflowClient().get_run(source_run_id).info.experiment_id
+
+    ws = WorkspaceClient()
+    top_level_paths = [
+        entry.path.rstrip("/") for entry in ws.files.list_directory_contents(checkpoint_path)
+    ]
+
+    imported_models: list[LoggedModel] = []
+    client = MlflowClient()
+
+    if not top_level_paths:
+        _logger.warning(
+            f"No checkpoints were found at path '{checkpoint_path}'. "
+            "Please verify that 'checkpoint_path' is correct and accessible."
+        )
+        return []
+
+    for sub_checkpoint_path in top_level_paths:
+        base_name = os.path.basename(sub_checkpoint_path)
+
+        model_name = model_prefix + base_name if model_prefix else base_name
+
+        try:
+            _validate_logged_model_name(model_name)
+        except MlflowException as e:
+            _logger.warning(
+                f"The model name is invalid (root error: {e!s}), skip importing the "
+                f"model with name '{model_name}' from checkpoint folder '{sub_checkpoint_path}'."
+            )
+            continue
+
+        existing_models = [
+            model
+            for model in search_logged_models(
+                experiment_ids=[exp_id],
+                filter_string=f"name = '{model_name}'",
+                output_format="list",
+            )
+            if model.source_run_id == source_run_id
+        ]
+
+        if not existing_models or overwrite_checkpoints:
+            # Create a new model pointing to this checkpoint path.
+            created_model = create_external_model(
+                name=model_name,
+                source_run_id=source_run_id,
+                tags={"original_artifact_path": sub_checkpoint_path},
+                experiment_id=exp_id,
+            )
+            imported_models.append(created_model)
+        else:
+            imported_models.extend(existing_models)
+
+        if existing_models and overwrite_checkpoints:
+            for model in existing_models:
+                client.delete_logged_model(model.model_id)
+
+    return imported_models
+
+
 def finalize_logged_model(
-    model_id: str, status: Union[Literal["READY", "FAILED"], LoggedModelStatus]
+    model_id: str, status: Literal["READY", "FAILED"] | LoggedModelStatus
 ) -> LoggedModel:
     """
     Finalize a model by updating its status.
@@ -2329,7 +2976,6 @@ def finalize_logged_model(
     return MlflowClient().finalize_logged_model(model_id, status)
 
 
-@experimental(version="3.0.0")
 def get_logged_model(model_id: str) -> LoggedModel:
     """
     Get a logged model by ID.
@@ -2361,8 +3007,7 @@ def get_logged_model(model_id: str) -> LoggedModel:
     return MlflowClient().get_logged_model(model_id)
 
 
-@experimental(version="3.0.0")
-def last_logged_model() -> Optional[LoggedModel]:
+def last_logged_model() -> LoggedModel | None:
     """
     Fetches the most recent logged model in the current session.
     If no model has been logged, None is returned.
@@ -2393,33 +3038,32 @@ def last_logged_model() -> Optional[LoggedModel]:
 
 @overload
 def search_logged_models(
-    experiment_ids: Optional[list[str]] = None,
-    filter_string: Optional[str] = None,
-    datasets: Optional[list[dict[str, str]]] = None,
-    max_results: Optional[int] = None,
-    order_by: Optional[list[dict[str, Any]]] = None,
+    experiment_ids: list[str] | None = None,
+    filter_string: str | None = None,
+    datasets: list[dict[str, str]] | None = None,
+    max_results: int | None = None,
+    order_by: list[dict[str, Any]] | None = None,
     output_format: Literal["pandas"] = "pandas",
 ) -> "pandas.DataFrame": ...
 
 
 @overload
 def search_logged_models(
-    experiment_ids: Optional[list[str]] = None,
-    filter_string: Optional[str] = None,
-    datasets: Optional[list[dict[str, str]]] = None,
-    max_results: Optional[int] = None,
-    order_by: Optional[list[dict[str, Any]]] = None,
+    experiment_ids: list[str] | None = None,
+    filter_string: str | None = None,
+    datasets: list[dict[str, str]] | None = None,
+    max_results: int | None = None,
+    order_by: list[dict[str, Any]] | None = None,
     output_format: Literal["list"] = "list",
 ) -> list[LoggedModel]: ...
 
 
-@experimental(version="3.0.0")
 def search_logged_models(
-    experiment_ids: Optional[list[str]] = None,
-    filter_string: Optional[str] = None,
-    datasets: Optional[list[dict[str, str]]] = None,
-    max_results: Optional[int] = None,
-    order_by: Optional[list[dict[str, Any]]] = None,
+    experiment_ids: list[str] | None = None,
+    filter_string: str | None = None,
+    datasets: list[dict[str, str]] | None = None,
+    max_results: int | None = None,
+    order_by: list[dict[str, Any]] | None = None,
     output_format: Literal["pandas", "list"] = "pandas",
 ) -> Union[list[LoggedModel], "pandas.DataFrame"]:
     """
@@ -2516,11 +3160,16 @@ def search_logged_models(
     models = []
     page_token = None
     while True:
+        page_size = (
+            None
+            if max_results is None
+            else min(max_results - len(models), SEARCH_MAX_RESULTS_THRESHOLD)
+        )
         logged_models_page = client.search_logged_models(
             experiment_ids=experiment_ids,
             filter_string=filter_string,
             datasets=datasets,
-            max_results=max_results,
+            max_results=page_size,
             order_by=order_by,
             page_token=page_token,
         )
@@ -2557,8 +3206,7 @@ def search_logged_models(
         )
 
 
-@experimental(version="3.0.0")
-def log_outputs(models: Optional[list[LoggedModelOutput]] = None):
+def log_outputs(models: list[LoggedModelOutput] | None = None):
     """
     Log outputs, such as models, to the active run. If there is no active run, a new run will be
     created.
@@ -2603,6 +3251,41 @@ def delete_run(run_id: str) -> None:
 
     """
     MlflowClient().delete_run(run_id)
+
+
+def restore_run(run_id: str) -> None:
+    """
+    Restores a deleted run with the given ID.
+
+    Args:
+        run_id: Unique identifier for the run to restore.
+
+    .. code-block:: python
+        :test:
+        :caption: Example
+
+        import mlflow
+
+        with mlflow.start_run() as run:
+            mlflow.log_param("p", 0)
+
+        run_id = run.info.run_id
+        mlflow.delete_run(run_id)
+        lifecycle_stage = mlflow.get_run(run_id).info.lifecycle_stage
+        print(f"run_id: {run_id}; lifecycle_stage: {lifecycle_stage}")
+
+        mlflow.restore_run(run_id)
+        lifecycle_stage = mlflow.get_run(run_id).info.lifecycle_stage
+        print(f"run_id: {run_id}; lifecycle_stage: {lifecycle_stage}")
+
+    .. code-block:: text
+        :caption: Output
+
+        run_id: 45f4af3e6fd349e58579b27fcb0b8277; lifecycle_stage: deleted
+        run_id: 45f4af3e6fd349e58579b27fcb0b8277; lifecycle_stage: active
+
+    """
+    MlflowClient().restore_run(run_id)
 
 
 def set_logged_model_tags(model_id: str, tags: dict[str, Any]) -> None:
@@ -2669,7 +3352,7 @@ def delete_logged_model_tag(model_id: str, key: str) -> None:
     MlflowClient().delete_logged_model_tag(model_id, key)
 
 
-def get_artifact_uri(artifact_path: Optional[str] = None) -> str:
+def get_artifact_uri(artifact_path: str | None = None) -> str:
     """
     Get the absolute URI of the specified artifact in the currently active run.
 
@@ -2734,16 +3417,42 @@ def get_artifact_uri(artifact_path: Optional[str] = None) -> str:
     )
 
 
+@overload
 def search_runs(
-    experiment_ids: Optional[list[str]] = None,
+    experiment_ids: list[str] | None = None,
     filter_string: str = "",
     run_view_type: int = ViewType.ACTIVE_ONLY,
     max_results: int = SEARCH_MAX_RESULTS_PANDAS,
-    order_by: Optional[list[str]] = None,
-    output_format: str = "pandas",
+    order_by: list[str] | None = None,
+    output_format: Literal["pandas"] = "pandas",
     search_all_experiments: bool = False,
-    experiment_names: Optional[list[str]] = None,
-) -> Union[list[Run], "pandas.DataFrame"]:
+    experiment_names: list[str] | None = None,
+) -> "pandas.DataFrame": ...
+
+
+@overload
+def search_runs(
+    experiment_ids: list[str] | None = None,
+    filter_string: str = "",
+    run_view_type: int = ViewType.ACTIVE_ONLY,
+    max_results: int = SEARCH_MAX_RESULTS_PANDAS,
+    order_by: list[str] | None = None,
+    output_format: Literal["list"] = "list",
+    search_all_experiments: bool = False,
+    experiment_names: list[str] | None = None,
+) -> list[Run]: ...
+
+
+def search_runs(
+    experiment_ids: list[str] | None = None,
+    filter_string: str = "",
+    run_view_type: int = ViewType.ACTIVE_ONLY,
+    max_results: int = SEARCH_MAX_RESULTS_PANDAS,
+    order_by: list[str] | None = None,
+    output_format: Literal["pandas", "list"] = "pandas",
+    search_all_experiments: bool = False,
+    experiment_names: list[str] | None = None,
+) -> "list[Run] | pandas.DataFrame":
     """
     Search for Runs that fit the specified criteria.
 
@@ -2842,8 +3551,7 @@ def search_runs(
         experiments = []
         for n in experiment_names:
             if n is not None:
-                experiment_by_name = get_experiment_by_name(n)
-                if experiment_by_name:
+                if experiment_by_name := get_experiment_by_name(n):
                     experiments.append(experiment_by_name)
                 else:
                     _logger.warning("Cannot retrieve experiment by name %s", n)
@@ -2873,77 +3581,85 @@ def search_runs(
     if output_format == "list":
         return runs  # List[mlflow.entities.run.Run]
     elif output_format == "pandas":
-        import numpy as np
-        import pandas as pd
-
-        info = {
-            "run_id": [],
-            "experiment_id": [],
-            "status": [],
-            "artifact_uri": [],
-            "start_time": [],
-            "end_time": [],
-        }
-        params, metrics, tags = ({}, {}, {})
-        PARAM_NULL, METRIC_NULL, TAG_NULL = (None, np.nan, None)
-        for i, run in enumerate(runs):
-            info["run_id"].append(run.info.run_id)
-            info["experiment_id"].append(run.info.experiment_id)
-            info["status"].append(run.info.status)
-            info["artifact_uri"].append(run.info.artifact_uri)
-            info["start_time"].append(pd.to_datetime(run.info.start_time, unit="ms", utc=True))
-            info["end_time"].append(pd.to_datetime(run.info.end_time, unit="ms", utc=True))
-
-            # Params
-            param_keys = set(params.keys())
-            for key in param_keys:
-                if key in run.data.params:
-                    params[key].append(run.data.params[key])
-                else:
-                    params[key].append(PARAM_NULL)
-            new_params = set(run.data.params.keys()) - param_keys
-            for p in new_params:
-                params[p] = [PARAM_NULL] * i  # Fill in null values for all previous runs
-                params[p].append(run.data.params[p])
-
-            # Metrics
-            metric_keys = set(metrics.keys())
-            for key in metric_keys:
-                if key in run.data.metrics:
-                    metrics[key].append(run.data.metrics[key])
-                else:
-                    metrics[key].append(METRIC_NULL)
-            new_metrics = set(run.data.metrics.keys()) - metric_keys
-            for m in new_metrics:
-                metrics[m] = [METRIC_NULL] * i
-                metrics[m].append(run.data.metrics[m])
-
-            # Tags
-            tag_keys = set(tags.keys())
-            for key in tag_keys:
-                if key in run.data.tags:
-                    tags[key].append(run.data.tags[key])
-                else:
-                    tags[key].append(TAG_NULL)
-            new_tags = set(run.data.tags.keys()) - tag_keys
-            for t in new_tags:
-                tags[t] = [TAG_NULL] * i
-                tags[t].append(run.data.tags[t])
-
-        data = {}
-        data.update(info)
-        for key, value in metrics.items():
-            data["metrics." + key] = value
-        for key, value in params.items():
-            data["params." + key] = value
-        for key, value in tags.items():
-            data["tags." + key] = value
-        return pd.DataFrame(data)
+        return _runs_to_pandas(runs)
     else:
         raise ValueError(
             f"Unsupported output format: {output_format}. Supported string values are 'pandas' "
             "or 'list'"
         )
+
+
+def _runs_to_pandas(runs: list[Run]) -> "pandas.DataFrame":
+    import numpy as np
+    import pandas as pd
+
+    info = {
+        "run_id": [],
+        "experiment_id": [],
+        "status": [],
+        "artifact_uri": [],
+        "start_time": [],
+        "end_time": [],
+    }
+    params = {}
+    metrics = {}
+    tags = {}
+    PARAM_NULL = None
+    METRIC_NULL = np.nan
+    TAG_NULL = None
+    for i, run in enumerate(runs):
+        info["run_id"].append(run.info.run_id)
+        info["experiment_id"].append(run.info.experiment_id)
+        info["status"].append(run.info.status)
+        info["artifact_uri"].append(run.info.artifact_uri)
+        info["start_time"].append(pd.to_datetime(run.info.start_time, unit="ms", utc=True))
+        info["end_time"].append(pd.to_datetime(run.info.end_time, unit="ms", utc=True))
+
+        # Params
+        param_keys = set(params.keys())
+        for key in param_keys:
+            if key in run.data.params:
+                params[key].append(run.data.params[key])
+            else:
+                params[key].append(PARAM_NULL)
+        new_params = set(run.data.params.keys()) - param_keys
+        for p in new_params:
+            params[p] = [PARAM_NULL] * i  # Fill in null values for all previous runs
+            params[p].append(run.data.params[p])
+
+        # Metrics
+        metric_keys = set(metrics.keys())
+        for key in metric_keys:
+            if key in run.data.metrics:
+                metrics[key].append(run.data.metrics[key])
+            else:
+                metrics[key].append(METRIC_NULL)
+        new_metrics = set(run.data.metrics.keys()) - metric_keys
+        for m in new_metrics:
+            metrics[m] = [METRIC_NULL] * i
+            metrics[m].append(run.data.metrics[m])
+
+        # Tags
+        tag_keys = set(tags.keys())
+        for key in tag_keys:
+            if key in run.data.tags:
+                tags[key].append(run.data.tags[key])
+            else:
+                tags[key].append(TAG_NULL)
+        new_tags = set(run.data.tags.keys()) - tag_keys
+        for t in new_tags:
+            tags[t] = [TAG_NULL] * i
+            tags[t].append(run.data.tags[t])
+
+    data = {}
+    data.update(info)
+    for key, value in metrics.items():
+        data["metrics." + key] = value
+    for key, value in params.items():
+        data["params." + key] = value
+    for key, value in tags.items():
+        data["tags." + key] = value
+    return pd.DataFrame(data)
 
 
 def _get_or_start_run():
@@ -2957,8 +3673,7 @@ def _get_experiment_id_from_env():
     experiment_name = MLFLOW_EXPERIMENT_NAME.get()
     experiment_id = MLFLOW_EXPERIMENT_ID.get()
     if experiment_name is not None:
-        exp = MlflowClient().get_experiment_by_name(experiment_name)
-        if exp:
+        if exp := MlflowClient().get_experiment_by_name(experiment_name):
             if experiment_id and experiment_id != exp.experiment_id:
                 raise MlflowException(
                     message=f"The provided {MLFLOW_EXPERIMENT_ID} environment variable "
@@ -2983,7 +3698,7 @@ def _get_experiment_id_from_env():
             ) from exc
 
 
-def _get_experiment_id() -> Optional[str]:
+def _get_experiment_id() -> str | None:
     if _active_experiment_id:
         return _active_experiment_id
     else:
@@ -3001,8 +3716,8 @@ def autolog(
     exclusive: bool = False,
     disable_for_unsupported_versions: bool = False,
     silent: bool = False,
-    extra_tags: Optional[dict[str, str]] = None,
-    exclude_flavors: Optional[list[str]] = None,
+    extra_tags: dict[str, str] | None = None,
+    exclude_flavors: list[str] | None = None,
 ) -> None:
     """
     Enables (or disables) and configures autologging for all supported integrations.
@@ -3153,6 +3868,7 @@ def autolog(
 
     GENAI_LIBRARY_TO_AUTOLOG_MODULE = {
         "autogen": "mlflow.ag2",
+        "agno": "mlflow.agno",
         "anthropic": "mlflow.anthropic",
         "autogen_agentchat": "mlflow.autogen",
         "openai": "mlflow.openai",
@@ -3165,9 +3881,12 @@ def autolog(
         "crewai": "mlflow.crewai",
         "smolagents": "mlflow.smolagents",
         "groq": "mlflow.groq",
+        "strands": "mlflow.strands",
+        "haystack": "mlflow.haystack",
         "boto3": "mlflow.bedrock",
         "mistralai": "mlflow.mistral",
         "pydantic_ai": "mlflow.pydantic_ai",
+        "typesafe_sdk": "mlflow.typesafe",
     }
 
     # Currently, GenAI libraries are not enabled by `mlflow.autolog` in Databricks,
@@ -3261,6 +3980,8 @@ def autolog(
         if "pyspark.ml" in target_library_and_module:
             register_post_import_hook(setup_autologging, "pyspark.ml", overwrite=True)
 
+    _record_event(AutologgingEvent, {"flavor": "all", "log_traces": log_traces, "disable": disable})
+
 
 _active_model_id_env_lock = threading.Lock()
 
@@ -3274,7 +3995,7 @@ class ActiveModelContext:
         set_by_user: Whether the active model was set by the user or not.
     """
 
-    def __init__(self, model_id: Optional[str] = None, set_by_user: bool = False):
+    def __init__(self, model_id: str | None = None, set_by_user: bool = False):
         # use active model ID from environment variables as the default value for model_id
         # so that for subprocesses the default _ACTIVE_MODEL_CONTEXT.model_id
         # is still valid, and we don't need to read from env var.
@@ -3294,7 +4015,7 @@ class ActiveModelContext:
         return f"ActiveModelContext(model_id={self.model_id}, set_by_user={self.set_by_user})"
 
     @property
-    def model_id(self) -> Optional[str]:
+    def model_id(self) -> str | None:
         return self._model_id
 
     @property
@@ -3302,7 +4023,7 @@ class ActiveModelContext:
         return self._set_by_user
 
 
-def _get_active_model_id_from_env() -> Optional[str]:
+def _get_active_model_id_from_env() -> str | None:
     """
     Get the active model ID from environment variables, with proper precedence handling.
 
@@ -3363,7 +4084,9 @@ class ActiveModel(LoggedModel):
 # active model ID. MLflow internally should NEVER call this function directly,
 # since we need to differentiate between user and system set active model IDs.
 # For MLflow internal usage, use `_set_active_model` instead.
-def set_active_model(*, name: Optional[str] = None, model_id: Optional[str] = None) -> ActiveModel:
+
+
+def set_active_model(*, name: str | None = None, model_id: str | None = None) -> ActiveModel:
     """
     Set the active model with the specified name or model ID, and it will be used for linking
     traces that are generated during the lifecycle of the model. The return value can be used as
@@ -3409,14 +4132,16 @@ def set_active_model(*, name: Optional[str] = None, model_id: Optional[str] = No
 
 
         predict("abc")
-        traces = mlflow.search_traces(model_id=mlflow.get_active_model_id(), return_type="list")
+        traces = mlflow.search_traces(
+            model_id=mlflow.get_active_model_id(), return_type="list", flush=True
+        )
         assert len(traces) == 1
     """
     return _set_active_model(name=name, model_id=model_id, set_by_user=True)
 
 
 def _set_active_model(
-    *, name: Optional[str] = None, model_id: Optional[str] = None, set_by_user: bool = False
+    *, name: str | None = None, model_id: str | None = None, set_by_user: bool = False
 ) -> ActiveModel:
     if name is None and model_id is None:
         raise MlflowException.invalid_parameter_value(
@@ -3476,7 +4201,7 @@ def _get_active_model_context() -> ActiveModelContext:
     return _ACTIVE_MODEL_CONTEXT.get()
 
 
-def get_active_model_id() -> Optional[str]:
+def get_active_model_id() -> str | None:
     """
     Get the active model ID. If no active model is set with ``set_active_model()``, the
     default active model is set using model ID from the environment variable
@@ -3490,7 +4215,7 @@ def get_active_model_id() -> Optional[str]:
     return _get_active_model_context().model_id
 
 
-def _get_active_model_id_global() -> Optional[str]:
+def _get_active_model_id_global() -> str | None:
     """
     Get the active model ID from the global context by checking all threads.
     This is useful when we need to get the active_model_id set by a different thread.
@@ -3549,6 +4274,10 @@ def clear_active_model() -> None:
     MLFLOW_ACTIVE_MODEL_ID.unset()
     _MLFLOW_ACTIVE_MODEL_ID.unset()
 
+    # Reset the active model context to avoid the active model ID set by other threads
+    # to be used when creating a new ActiveModelContext
+    _ACTIVE_MODEL_CONTEXT.reset()
     # set_by_user is False because this API clears the state of active model
     # and MLflow might still set the active model in cases like `load_model`
     _ACTIVE_MODEL_CONTEXT.set(ActiveModelContext(set_by_user=False))
+    _logger.info("Active model is cleared")

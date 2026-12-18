@@ -21,3 +21,34 @@ class AgentEvaluationReserverKey:
 
 # A column name for storing custom expectations dictionary in Agent Evaluation.
 AGENT_EVAL_CUSTOM_EXPECTATION_KEY = "custom_expected"
+
+
+# Input dataset column names
+class InputDatasetColumn:
+    REQUEST_ID = "request_id"
+    INPUTS = "inputs"
+    REQUEST = "request"
+    RESPONSE = "response"
+    OUTPUTS = "outputs"
+    EXPECTATIONS = "expectations"
+    TAGS = "tags"
+    TRACE = "trace"
+    SOURCE = "source"
+
+
+# Result Dataframe column names
+class ResultDataFrameColumn:
+    REQUEST_ID = "request_id"
+    INPUTS = "inputs"
+    OUTPUTS = "outputs"
+    EXPECTATIONS = "expectations"
+    TAGS = "tags"
+    TRACE = "trace"
+    ERROR_MESSAGE = "error_message"
+
+
+# Run metric counting the rows whose predict_fn raised. These rows are not scored.
+PREDICT_ERROR_COUNT_METRIC = "predict_error_count"
+
+# Run metric counting the rows whose assessments were computed but not logged to a trace.
+ASSESSMENT_LOGGING_ERROR_COUNT_METRIC = "assessment_logging_error_count"

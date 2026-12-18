@@ -10,12 +10,15 @@ def get_current_time_millis():
 
 
 def conv_longdate_to_str(longdate, local_tz=True):
-    date_time = datetime.datetime.fromtimestamp(longdate / 1000.0)
+    # Convert from an aware UTC datetime: calling `astimezone()` on a naive datetime raises
+    # `OSError` on Windows for timestamps within a day of the epoch.
+    # https://github.com/python/cpython/issues/107078
+    date_time = datetime.datetime.fromtimestamp(
+        longdate / 1000.0, tz=datetime.timezone.utc
+    ).astimezone()
     str_long_date = date_time.strftime("%Y-%m-%d %H:%M:%S")
-    if local_tz:
-        tzinfo = datetime.datetime.now().astimezone().tzinfo
-        if tzinfo:
-            str_long_date += " " + tzinfo.tzname(date_time)
+    if local_tz and (tzname := date_time.tzname()):
+        str_long_date += " " + tzname
 
     return str_long_date
 

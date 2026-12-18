@@ -5,6 +5,7 @@
  * annotations are already looking good, please remove this comment.
  */
 
+import { jest, describe, beforeEach, test, expect } from '@jest/globals';
 import React from 'react';
 import { ModelVersionView, ModelVersionViewImpl } from './ModelVersionView';
 import { mockModelVersionDetailed } from '../test-utils';
@@ -23,8 +24,15 @@ import { mountWithIntl } from '@mlflow/mlflow/src/common/utils/TestUtils.enzyme'
 import { DesignSystemContainer } from '../../common/components/DesignSystemContainer';
 import { Services } from '../services';
 import { shouldShowModelsNextUI } from '../../common/utils/FeatureUtils';
+import { useGetLoggedModelQuery } from '../../experiment-tracking/hooks/logged-models/useGetLoggedModelQuery';
 
 jest.spyOn(Services, 'searchRegisteredModels').mockResolvedValue({});
+jest.mock('../../experiment-tracking/hooks/logged-models/useGetLoggedModelQuery', () => ({
+  ...jest.requireActual<typeof import('../../experiment-tracking/hooks/logged-models/useGetLoggedModelQuery')>(
+    '../../experiment-tracking/hooks/logged-models/useGetLoggedModelQuery',
+  ),
+  useGetLoggedModelQuery: jest.fn(),
+}));
 jest.mock('../../common/utils/FeatureUtils', () => ({
   ...jest.requireActual<typeof import('../../common/utils/FeatureUtils')>('../../common/utils/FeatureUtils'),
   shouldShowModelsNextUI: jest.fn(),
@@ -88,7 +96,7 @@ describe('ModelVersionView', () => {
       modelVersion: mockModelVersionDetailed('Model A', 1, Stages.NONE, ModelVersionStatus.READY),
     };
     wrapper = createComponentInstance(props);
-    expect(wrapper.find('button[data-test-id="overflow-menu-trigger"]').length).toBe(1);
+    expect(wrapper.find('button[data-testid="overflow-menu-trigger"]').length).toBe(1);
   });
   test('should disable dropdown delete menu item when model version is in active stage', () => {
     let i;
@@ -98,11 +106,11 @@ describe('ModelVersionView', () => {
         modelVersion: mockModelVersionDetailed('Model A', 1, ACTIVE_STAGES[i], ModelVersionStatus.READY),
       };
       wrapper = createComponentInstance(props);
-      wrapper.find("button[data-test-id='overflow-menu-trigger']").simulate('click');
+      wrapper.find("button[data-testid='overflow-menu-trigger']").simulate('click');
       // The antd `Menu.Item` component converts the `disabled` attribute to `aria-disabled`
       // when generating HTML. Accordingly, we check for the presence of the `aria-disabled`
       // attribute within the rendered HTML.
-      const deleteMenuItem = wrapper.find('[data-test-id="delete"]').hostNodes();
+      const deleteMenuItem = wrapper.find('[data-testid="delete"]').hostNodes();
       expect(deleteMenuItem.prop('aria-disabled')).toBe(true);
       deleteMenuItem.simulate('click');
       expect(wrapper.find(ModelVersionViewImpl).instance().state.isDeleteModalVisible).toBe(false);
@@ -117,11 +125,11 @@ describe('ModelVersionView', () => {
         modelVersion: mockModelVersionDetailed('Model A', 1, inactiveStages[i], ModelVersionStatus.READY),
       };
       wrapper = createComponentInstance(props);
-      wrapper.find('button[data-test-id="overflow-menu-trigger"]').at(0).simulate('click');
+      wrapper.find('button[data-testid="overflow-menu-trigger"]').at(0).simulate('click');
       // The antd `Menu.Item` component converts the `disabled` attribute to `aria-disabled`
       // when generating HTML. Accordingly, we check for the presence of the `aria-disabled`
       // attribute within the rendered HTML.
-      const deleteMenuItem = wrapper.find('[data-test-id="delete"]').hostNodes();
+      const deleteMenuItem = wrapper.find('[data-testid="delete"]').hostNodes();
       expect(deleteMenuItem.prop('aria-disabled')).toBeFalsy();
       deleteMenuItem.simulate('click');
       expect(wrapper.find(ModelVersionViewImpl).instance().state.isDeleteModalVisible).toBe(true);
@@ -200,21 +208,21 @@ describe('ModelVersionView', () => {
       ),
     };
     wrapper = createComponentInstance(props);
-    expect(wrapper.find('[data-test-id="descriptions-item"]').length).toBe(4);
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(0).text()).toBe('Registered At');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(1).text()).toBe('Last Modified');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(2).text()).toBe('Source Run');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(3).text()).toBe('Stage');
+    expect(wrapper.find('[data-testid="descriptions-item"]').length).toBe(4);
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(0).text()).toBe('Registered At');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(1).text()).toBe('Last Modified');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(2).text()).toBe('Source Run');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(3).text()).toBe('Stage');
   });
   test('creator description rendered if user_id is available', () => {
     jest.mocked(shouldShowModelsNextUI).mockImplementation(() => false);
     wrapper = createComponentInstance(minimalProps);
-    expect(wrapper.find('[data-test-id="descriptions-item"]').length).toBe(5);
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(0).text()).toBe('Registered At');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(1).text()).toBe('Creator');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(2).text()).toBe('Last Modified');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(3).text()).toBe('Source Run');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(4).text()).toBe('Stage');
+    expect(wrapper.find('[data-testid="descriptions-item"]').length).toBe(5);
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(0).text()).toBe('Registered At');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(1).text()).toBe('Creator');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(2).text()).toBe('Last Modified');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(3).text()).toBe('Source Run');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(4).text()).toBe('Stage');
   });
   test('should render copied from link when model version is a copy', () => {
     jest.mocked(shouldShowModelsNextUI).mockImplementation(() => true);
@@ -233,15 +241,57 @@ describe('ModelVersionView', () => {
       ),
     };
     wrapper = createComponentInstance(props);
-    expect(wrapper.find('[data-test-id="descriptions-item"]').length).toBe(7);
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(0).text()).toBe('Registered At');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(1).text()).toBe('Creator');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(2).text()).toBe('Last Modified');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(3).text()).toBe('Source Run');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(4).text()).toBe('Copied from');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(5).text()).toBe('Aliases');
-    expect(wrapper.find('[data-test-id="descriptions-item-label"]').at(6).text()).toBe('Stage (deprecated)');
-    const linkedRun = wrapper.find('[data-test-id="copied-from-link"]').at(0);
+    expect(wrapper.find('[data-testid="descriptions-item"]').length).toBe(7);
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(0).text()).toBe('Registered At');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(1).text()).toBe('Creator');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(2).text()).toBe('Last Modified');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(3).text()).toBe('Source Run');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(4).text()).toBe('Copied from');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(5).text()).toBe('Aliases');
+    expect(wrapper.find('[data-testid="descriptions-item-label"]').at(6).text()).toBe('Stage (deprecated)');
+    const linkedRun = wrapper.find('[data-testid="copied-from-link"]').at(0);
     expect(linkedRun.html()).toContain(ModelRegistryRoutes.getModelVersionPageRoute('Model B', '2'));
+  });
+  test('should render source model description when registered from a logged model', () => {
+    jest.mocked(shouldShowModelsNextUI).mockImplementation(() => true);
+    const loggedModelId = 'm-1bc96c322a8441c7a5af8de3df2cc4ce';
+    const props = {
+      ...minimalProps,
+      modelVersion: mockModelVersionDetailed(
+        'Model A',
+        1,
+        Stages.NONE,
+        ModelVersionStatus.READY,
+        [],
+        undefined,
+        'b99a0fc567ae4d32994392c800c0b6ce',
+        'richard@example.com',
+        `models:/${loggedModelId}`,
+      ),
+    };
+    jest.mocked(useGetLoggedModelQuery).mockReturnValue({
+      data: { info: { model_id: loggedModelId, experiment_id: 'experiment_id', name: 'iris_model' } },
+      isLoading: false,
+      isFetching: false,
+      error: null,
+      refetch: jest.fn(),
+    } as ReturnType<typeof useGetLoggedModelQuery>);
+    wrapper = createComponentInstance(props);
+    const descriptionLabels = wrapper
+      .find('[data-testid="descriptions-item-label"]')
+      .hostNodes()
+      .map((label: any) => label.text());
+    expect(descriptionLabels).toContain('Source Run');
+    expect(descriptionLabels).toContain('Source Model');
+    const sourceModelItem = wrapper
+      .find('[data-testid="descriptions-item"]')
+      .hostNodes()
+      .filterWhere(
+        (item: any) => item.find('[data-testid="descriptions-item-label"]').hostNodes().text() === 'Source Model',
+      );
+    expect(sourceModelItem).toHaveLength(1);
+    expect(sourceModelItem.find('[data-testid="source-model-link"]').hostNodes().prop('href')).toContain(
+      TrackingRouters.getExperimentLoggedModelDetailsPageRoute('experiment_id', loggedModelId),
+    );
   });
 });

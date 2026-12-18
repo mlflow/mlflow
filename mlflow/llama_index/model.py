@@ -1,7 +1,7 @@
 import logging
 import os
 import tempfile
-from typing import Any, Optional, Union
+from typing import Any
 
 import yaml
 
@@ -20,6 +20,7 @@ from mlflow.models.model import (
 )
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import (
+    _get_saved_file_basename,
     _load_model_code_path,
     _save_example,
     _validate_and_get_model_code_path,
@@ -27,7 +28,6 @@ from mlflow.models.utils import (
 from mlflow.tracing.provider import trace_disabled
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
-from mlflow.utils.annotations import experimental
 from mlflow.utils.docstring_utils import LOG_MODEL_PARAM_DOCS, format_docstring
 from mlflow.utils.environment import (
     _CONDA_ENV_FILE_NAME,
@@ -43,6 +43,7 @@ from mlflow.utils.environment import (
 from mlflow.utils.file_utils import get_total_file_size, write_to
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _check_model_code_loading_allowed,
     _get_flavor_configuration,
     _validate_and_copy_code_paths,
     _validate_and_copy_file_to_directory,
@@ -118,22 +119,21 @@ def _supported_classes():
     return supported
 
 
-@experimental(version="2.15.0")
 @format_docstring(LOG_MODEL_PARAM_DOCS.format(package_name=FLAVOR_NAME))
 @trace_disabled  # Suppress traces while loading model
 def save_model(
     llama_index_model,
     path: str,
-    engine_type: Optional[str] = None,
-    model_config: Optional[Union[str, dict[str, Any]]] = None,
+    engine_type: str | None = None,
+    model_config: str | dict[str, Any] | None = None,
     code_paths=None,
-    mlflow_model: Optional[Model] = None,
-    signature: Optional[ModelSignature] = None,
-    input_example: Optional[ModelInputExample] = None,
-    pip_requirements: Optional[Union[list[str], str]] = None,
-    extra_pip_requirements: Optional[Union[list[str], str]] = None,
+    mlflow_model: Model | None = None,
+    signature: ModelSignature | None = None,
+    input_example: ModelInputExample | None = None,
+    pip_requirements: list[str] | str | None = None,
+    extra_pip_requirements: list[str] | str | None = None,
     conda_env=None,
-    metadata: Optional[dict[str, Any]] = None,
+    metadata: dict[str, Any] | None = None,
 ) -> None:
     """
     Save a LlamaIndex model to a path on the local file system.
@@ -312,30 +312,29 @@ def save_model(
     _PythonEnv.current().to_yaml(os.path.join(path, _PYTHON_ENV_FILE_NAME))
 
 
-@experimental(version="2.15.0")
 @format_docstring(LOG_MODEL_PARAM_DOCS.format(package_name=FLAVOR_NAME))
 @trace_disabled  # Suppress traces while loading model
 def log_model(
     llama_index_model,
-    artifact_path: Optional[str] = None,
-    engine_type: Optional[str] = None,
-    model_config: Optional[dict[str, Any]] = None,
-    code_paths: Optional[list[str]] = None,
-    registered_model_name: Optional[str] = None,
-    signature: Optional[ModelSignature] = None,
-    input_example: Optional[ModelInputExample] = None,
+    artifact_path: str | None = None,
+    engine_type: str | None = None,
+    model_config: dict[str, Any] | None = None,
+    code_paths: list[str] | None = None,
+    registered_model_name: str | None = None,
+    signature: ModelSignature | None = None,
+    input_example: ModelInputExample | None = None,
     await_registration_for=DEFAULT_AWAIT_MAX_SLEEP_SECONDS,
-    pip_requirements: Optional[Union[list[str], str]] = None,
-    extra_pip_requirements: Optional[Union[list[str], str]] = None,
+    pip_requirements: list[str] | str | None = None,
+    extra_pip_requirements: list[str] | str | None = None,
     conda_env=None,
-    metadata: Optional[dict[str, Any]] = None,
-    prompts: Optional[list[Union[str, Prompt]]] = None,
-    name: Optional[str] = None,
-    params: Optional[dict[str, Any]] = None,
-    tags: Optional[dict[str, Any]] = None,
-    model_type: Optional[str] = None,
+    metadata: dict[str, Any] | None = None,
+    prompts: list[str | Prompt] | None = None,
+    name: str | None = None,
+    params: dict[str, Any] | None = None,
+    tags: dict[str, Any] | None = None,
+    model_type: str | None = None,
     step: int = 0,
-    model_id: Optional[str] = None,
+    model_id: str | None = None,
     **kwargs,
 ):
     """
@@ -430,8 +429,7 @@ def log_model(
                 # the rest of the model definition...
 
         code_paths: {{ code_paths }}
-        registered_model_name: This argument may change or be removed in a
-            future release without warning. If given, create a model
+        registered_model_name: If given, create a model
             version under ``registered_model_name``, also creating a
             registered model if one with the given name does not exist.
         signature: A Model Signature object that describes the input and output Schema of the
@@ -506,18 +504,16 @@ def _load_llama_model(path, flavor_conf):
     """Load the LlamaIndex index/engine/workflow from either model code or serialized index."""
     from llama_index.core import StorageContext, load_index_from_storage
 
-    _add_code_from_conf_to_system_path(path, flavor_conf)
-
     # Handle model-from-code
     pyfunc_flavor_conf = _get_flavor_configuration(model_path=path, flavor_name=pyfunc.FLAVOR_NAME)
     if model_code_path := pyfunc_flavor_conf.get(MODEL_CODE_PATH):
         # TODO: The code path saved in the MLModel file is the local absolute path to the code
         # file when it is saved. We should update the relative path in artifact directory.
-        model_code_path = os.path.join(path, os.path.basename(model_code_path))
+        model_code_path = os.path.join(path, _get_saved_file_basename(model_code_path))
 
         model_config = pyfunc_flavor_conf.get(MODEL_CONFIG) or flavor_conf.get(MODEL_CONFIG, {})
         if isinstance(model_config, str):
-            config_path = os.path.join(path, os.path.basename(model_config))
+            config_path = os.path.join(path, _get_saved_file_basename(model_config))
             model_config = _validate_and_get_model_config_from_file(config_path)
 
         return _load_model_code_path(model_code_path, model_config)
@@ -528,7 +524,6 @@ def _load_llama_model(path, flavor_conf):
         return load_index_from_storage(storage_context)
 
 
-@experimental(version="2.15.0")
 @trace_disabled  # Suppress traces while loading model
 def load_model(model_uri, dst_path=None):
     """
@@ -559,6 +554,10 @@ def load_model(model_uri, dst_path=None):
     mlflow_model = Model.load(local_model_path)
     flavor_conf = _get_flavor_configuration(model_path=local_model_path, flavor_name=FLAVOR_NAME)
 
+    # Runs before the settings are deserialized, because that imports classes named by the model.
+    _add_code_from_conf_to_system_path(local_model_path, flavor_conf)
+    if mlflow_model.flavors.get(pyfunc.FLAVOR_NAME, {}).get(MODEL_CODE_PATH):
+        _check_model_code_loading_allowed("a model from code")
     settings_path = os.path.join(local_model_path, _SETTINGS_FILE)
     # NB: Settings is a singleton and can be loaded via llama_index.core.Settings
     deserialize_settings(settings_path)
@@ -567,8 +566,7 @@ def load_model(model_uri, dst_path=None):
     return model
 
 
-def _load_pyfunc(path, model_config: Optional[dict[str, Any]] = None):
-    from mlflow.llama_index.pyfunc_wrapper import create_pyfunc_wrapper
+def _load_pyfunc(path, model_config: dict[str, Any] | None = None):
 
     index = load_model(path)
     flavor_conf = _get_flavor_configuration(model_path=path, flavor_name=FLAVOR_NAME)

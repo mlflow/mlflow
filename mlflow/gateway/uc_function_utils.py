@@ -1,10 +1,9 @@
 # TODO: Move this in mlflow/gateway/utils/uc_functions.py
 
 import json
-import re
 from dataclasses import dataclass
 from io import StringIO
-from typing import TYPE_CHECKING, Any, Literal, Optional, Union
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from databricks.sdk import WorkspaceClient
@@ -15,7 +14,7 @@ if TYPE_CHECKING:
 _UC_FUNCTION = "uc_function"
 
 
-def uc_type_to_json_schema_type(uc_type_json: Union[str, dict[str, Any]]) -> dict[str, Any]:
+def uc_type_to_json_schema_type(uc_type_json: str | dict[str, Any]) -> dict[str, Any]:
     """
     Converts the JSON representation of a Unity Catalog data type to the corresponding JSON schema
     type. The conversion is lossy because we do not need to convert it back.
@@ -71,7 +70,7 @@ def uc_type_to_json_schema_type(uc_type_json: Union[str, dict[str, Any]]) -> dic
             raise TypeError(f"Unknown type {uc_type_json}. Try upgrading this package.")
 
 
-def extract_param_metadata(p: "FunctionParameterInfo") -> dict:
+def extract_param_metadata(p: "FunctionParameterInfo") -> dict[str, Any]:
     type_json = json.loads(p.type_json)["type"]
     json_schema_type = uc_type_to_json_schema_type(type_json)
     json_schema_type["name"] = p.name
@@ -107,10 +106,10 @@ class FunctionExecutionResult:
     We always use a string to present the result value for AI model to consume.
     """
 
-    error: Optional[str] = None
-    format: Optional[Literal["SCALAR", "CSV"]] = None
-    value: Optional[str] = None
-    truncated: Optional[bool] = None
+    error: str | None = None
+    format: Literal["SCALAR", "CSV"] | None = None
+    value: str | None = None
+    truncated: bool | None = None
 
     def to_json(self) -> str:
         data = {k: v for (k, v) in self.__dict__.items() if v is not None}
@@ -126,6 +125,29 @@ def is_scalar(function: "FunctionInfo") -> bool:
     return function.data_type != ColumnTypeName.TABLE_TYPE
 
 
+def _quote_identifier(identifier: str) -> str:
+    """
+    Quotes a SQL identifier to prevent SQL injection.
+    Databricks SQL uses backticks for quoting identifiers.
+
+    For multi-part identifiers (e.g., catalog.schema.function), each part is quoted separately.
+    Existing backticks around parts are stripped before re-quoting.
+
+    Raises:
+        ValueError: If any identifier part contains embedded backticks.
+    """
+    parts = identifier.split(".")
+    stripped_parts = [part.strip("`") for part in parts]
+    for part in stripped_parts:
+        if "`" in part:
+            raise ValueError(
+                f"Invalid identifier: {identifier}. "
+                "Backticks are not allowed within Unity Catalog identifier names."
+            )
+    quoted_parts = [f"`{part}`" for part in stripped_parts]
+    return ".".join(quoted_parts)
+
+
 def get_execute_function_sql_stmt(
     function: "FunctionInfo",
     json_params: dict[str, Any],
@@ -135,10 +157,11 @@ def get_execute_function_sql_stmt(
 
     parts = []
     output_params = []
+    quoted_function_name = _quote_identifier(function.full_name)
     if is_scalar(function):
-        parts.append(f"SELECT {function.full_name}(")
+        parts.append(f"SELECT {quoted_function_name}(")
     else:
-        parts.append(f"SELECT * FROM {function.full_name}(")
+        parts.append(f"SELECT * FROM {quoted_function_name}(")
     if function.input_params is None or function.input_params.parameters is None:
         assert not json_params, "Function has no parameters but parameters were provided."
     else:
@@ -153,7 +176,8 @@ def get_execute_function_sql_stmt(
             else:
                 arg_clause = ""
                 if use_named_args:
-                    arg_clause += f"{p.name} => "
+                    quoted_param_name = _quote_identifier(p.name)
+                    arg_clause += f"{quoted_param_name} => "
                 json_value = json_params[p.name]
                 if p.type_name in (
                     ColumnTypeName.ARRAY,
@@ -272,28 +296,29 @@ class ParseResult:
     tool_messages: list[dict[str, Any]]
 
 
-_UC_REGEX = re.compile(
-    r"""
-<uc_function_call>
-(?P<uc_function_call>.*?)
-</uc_function_call>
-
-<uc_function_result>
-(?P<uc_function_result>.*?)
-</uc_function_result>
-""",
-    re.DOTALL,
-)
+_UC_CALL_START = "\n<uc_function_call>\n"
+_UC_CALL_END_RESULT_START = "\n</uc_function_call>\n\n<uc_function_result>\n"
+_UC_RESULT_END = "\n</uc_function_result>\n"
 
 
-def parse_uc_functions(content) -> Optional[ParseResult]:
+def parse_uc_functions(content) -> ParseResult | None:
     tool_calls = []
     tool_messages = []
-    for m in _UC_REGEX.finditer(content):
-        c = m.group("uc_function_call")
-        g = m.group("uc_function_result")
-        tool_calls.append(json.loads(c))
-        tool_messages.append(json.loads(g))
+    position = 0
+    while (start := content.find(_UC_CALL_START, position)) != -1:
+        call_start = start + len(_UC_CALL_START)
+        call_end = content.find(_UC_CALL_END_RESULT_START, call_start)
+        if call_end == -1:
+            break
+        result_start = call_end + len(_UC_CALL_END_RESULT_START)
+        result_end = content.find(_UC_RESULT_END, result_start)
+        if result_end == -1:
+            break
+        # Advance past each pair, and stop on a missing delimiter rather than rescanning
+        # the remaining content for every opening marker.
+        tool_calls.append(json.loads(content[call_start:call_end]))
+        tool_messages.append(json.loads(content[result_start:result_end]))
+        position = result_end + len(_UC_RESULT_END)
 
     return ParseResult(tool_calls, tool_messages) if tool_calls else None
 

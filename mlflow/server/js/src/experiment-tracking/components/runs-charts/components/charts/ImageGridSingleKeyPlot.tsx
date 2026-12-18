@@ -1,9 +1,8 @@
-import { Tooltip, useDesignSystemTheme } from '@databricks/design-system';
-import { RunColorPill } from '@mlflow/mlflow/src/experiment-tracking/components/experiment-page/components/RunColorPill';
-import { RunsChartsImageCardConfig, RunsChartsCardConfig } from '../../runs-charts.types';
-import { RunsChartsRunData } from '../RunsCharts.common';
-import { EmptyImageGridPlot, ImagePlotWithHistory } from './ImageGridPlot.common';
-import { ImageEntity } from '@mlflow/mlflow/src/experiment-tracking/types';
+import { useDesignSystemTheme } from '@databricks/design-system';
+import type { RunsChartsImageCardConfig, RunsChartsCardConfig } from '../../runs-charts.types';
+import type { RunsChartsRunData } from '../RunsCharts.common';
+import { EmptyImageGridPlot, ImagePlotWithHistory, ImageGridRunHeader } from './ImageGridPlot.common';
+import type { ImageEntity } from '@mlflow/mlflow/src/experiment-tracking/types';
 
 export const ImageGridSingleKeyPlot = ({
   previewData,
@@ -42,7 +41,7 @@ export const ImageGridSingleKeyPlot = ({
             key={run.uuid}
             css={{
               border: `1px solid transparent`,
-              borderRadius: theme.borders.borderRadiusSm,
+              borderRadius: theme.borders.borderRadiusMd,
               padding: theme.spacing.sm,
               '&:hover': {
                 border: `1px solid ${theme.colors.border}`,
@@ -50,26 +49,18 @@ export const ImageGridSingleKeyPlot = ({
               },
             }}
           >
-            <Tooltip content={run.displayName} componentId="mlflow.charts.image-plot.run-name-tooltip">
-              <div
-                css={{
-                  height: theme.typography.lineHeightMd,
-                  overflow: 'hidden',
-                  whiteSpace: 'nowrap',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: theme.spacing.sm,
-                }}
-              >
-                <RunColorPill color={run.color} />
-                {run.displayName}
-              </div>
-            </Tooltip>
+            <ImageGridRunHeader
+              displayName={run.displayName}
+              color={run.color}
+              params={run.params}
+              showParams={cardConfig.showRunParams !== false}
+            />
             <ImagePlotWithHistory
               key={run.uuid}
               step={cardConfig.step}
               metadataByStep={imageMetadataByStep}
               runUuid={run.uuid}
+              artifactRootUri={run.runInfo?.artifactUri ?? undefined}
             />
           </div>
         );

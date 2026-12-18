@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ColumnApi } from '@ag-grid-community/core';
 import { useDispatch, useSelector } from 'react-redux';
 import { useLegacyNotification } from '@databricks/design-system';
-import {
+import type { CursorPaginationProps } from '@databricks/design-system';
+import type {
   DatasetSummary,
   ExperimentEntity,
   LIFECYCLE_FILTER,
@@ -9,31 +11,37 @@ import {
   RunDatasetWithTags,
   UpdateExperimentViewStateFn,
 } from '../../../../types';
-import { ExperimentRunsSelectorResult } from '../../utils/experimentRuns.selector';
+import type { ExperimentRunsSelectorResult } from '../../utils/experimentRuns.selector';
 import { ExperimentViewRunsControls } from './ExperimentViewRunsControls';
 import { ExperimentViewRunsTable } from './ExperimentViewRunsTable';
 import { ExperimentPageViewState } from '../../models/ExperimentPageViewState';
 import Utils from '../../../../../common/utils/Utils';
 import { ATTRIBUTE_COLUMN_SORT_KEY, MLFLOW_LOGGED_IMAGE_ARTIFACTS_PATH } from '../../../../constants';
-import { RunRowType } from '../../utils/experimentPage.row-types';
+import type { RunRowType } from '../../utils/experimentPage.row-types';
 import { useExperimentRunRows } from '../../utils/experimentPage.row-utils';
 import { useFetchedRunsNotification } from '../../hooks/useFetchedRunsNotification';
-import { DatasetWithRunType, ExperimentViewDatasetDrawer } from './ExperimentViewDatasetDrawer';
+import type { DatasetWithRunType } from './ExperimentViewDatasetDrawer';
+import { ExperimentViewDatasetDrawer } from './ExperimentViewDatasetDrawer';
 import { useExperimentViewLocalStore } from '../../hooks/useExperimentViewLocalStore';
 import { EvaluationArtifactCompareView } from '../../../evaluation-artifacts-compare/EvaluationArtifactCompareView';
-import { shouldEnableExperimentPageAutoRefresh } from '../../../../../common/utils/FeatureUtils';
+import { shouldUseGetLoggedModelsBatchAPI } from '../../../../../common/utils/FeatureUtils';
 import { CreateNewRunContextProvider } from '../../hooks/useCreateNewRun';
 import { useExperimentPageViewMode } from '../../hooks/useExperimentPageViewMode';
-import { ExperimentPageUIState } from '../../models/ExperimentPageUIState';
+import type { ExperimentPageUIState } from '../../models/ExperimentPageUIState';
+import { getDefaultSelectedColumns } from '../../models/ExperimentPageUIState';
+import { useUpdateExperimentViewUIState } from '../../contexts/ExperimentPageUIStateContext';
 import { RunsCompare } from '../../../runs-compare/RunsCompare';
-import { ErrorWrapper } from '../../../../../common/utils/ErrorWrapper';
-import { ReduxState, ThunkDispatch } from '../../../../../redux-types';
-import { ExperimentPageSearchFacetsState } from '../../models/ExperimentPageSearchFacetsState';
+import type { ErrorWrapper } from '../../../../../common/utils/ErrorWrapper';
+import type { ReduxState } from '../../../../../redux-types';
+import { ThunkDispatch } from '../../../../../redux-types';
+import type { ExperimentPageSearchFacetsState } from '../../models/ExperimentPageSearchFacetsState';
 import { useIsTabActive } from '../../../../../common/hooks/useIsTabActive';
 import { ExperimentViewRunsTableResizer } from './ExperimentViewRunsTableResizer';
 import { RunsChartsSetHighlightContextProvider } from '../../../runs-charts/hooks/useRunsChartTraceHighlight';
 import { useLoggedModelsForExperimentRunsTable } from '../../hooks/useLoggedModelsForExperimentRunsTable';
 import { ExperimentViewRunsRequestError } from '../ExperimentViewRunsRequestError';
+import { useLoggedModelsForExperimentRunsTableV2 } from '../../hooks/useLoggedModelsForExperimentRunsTableV2';
+import { useResizableMaxWidth } from '@mlflow/mlflow/src/shared/web-shared/hooks/useResizableMaxWidth';
 
 export interface ExperimentViewRunsOwnProps {
   isLoading: boolean;
@@ -54,6 +62,7 @@ export interface ExperimentViewRunsProps extends ExperimentViewRunsOwnProps {
   moreRunsAvailable: boolean;
   requestError: ErrorWrapper | Error | null;
   refreshRuns: () => void;
+  pageSizeSelect: NonNullable<CursorPaginationProps['pageSizeSelect']>;
 }
 
 /**
@@ -67,7 +76,9 @@ const createCurrentTime = () => {
 };
 
 const INITIAL_RUN_COLUMN_SIZE = 295;
+const CHARTS_MIN_WIDTH = 350;
 
+// eslint-disable-next-line react-component-name/react-component-name -- TODO(FEINF-4716)
 export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) => {
   const [compareRunsMode] = useExperimentPageViewMode();
   const {
@@ -80,7 +91,10 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
     moreRunsAvailable,
     requestError,
     refreshRuns,
+    pageSizeSelect,
   } = props;
+
+  const isComparingExperiments = experiments.length > 1;
 
   // Non-persistable view model state is being created locally
   const [viewState, setViewState] = useState(new ExperimentPageViewState());
@@ -102,6 +116,7 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
     runInfos,
     runUuidsMatchingFilter,
     datasetsList,
+    inputsOutputsList,
   } = runsData;
 
   const modelVersionsByRunUuid = useSelector(({ entities }: ReduxState) => entities.modelVersionsByRunUuid);
@@ -117,8 +132,10 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
         metrics: metricsList[index],
         tags: tagsList[index],
         datasets: datasetsList[index],
+        inputs: inputsOutputsList?.[index]?.inputs || {},
+        outputs: inputsOutputsList?.[index]?.outputs || {},
       })),
-    [datasetsList, metricsList, paramsList, runInfos, tagsList],
+    [datasetsList, metricsList, paramsList, runInfos, tagsList, inputsOutputsList],
   );
 
   const { orderByKey, searchFilter } = searchFacetsState;
@@ -156,8 +173,27 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
 
   const experimentIds = useMemo(() => experiments.map(({ experimentId }) => experimentId), [experiments]);
 
-  // Fetch logged models (MLflow v3) for the experiment to be displayed in the runs table
-  const loggedModelsV3ByRunUuid = useLoggedModelsForExperimentRunsTable(experimentIds);
+  // Check if we should use new GetLoggedModels API.
+  // If true, logged (and registered) models will be fetched based on runs inputs/outputs.
+  const isUsingGetLoggedModelsAPI = shouldUseGetLoggedModelsBatchAPI();
+
+  // Conditionally use legacy hook for fetching all logged models in the experiment
+  const loggedModelsV3ByRunUuidFromExperiment = useLoggedModelsForExperimentRunsTable({
+    experimentIds,
+    enabled: !isUsingGetLoggedModelsAPI,
+  });
+
+  // Conditionally use new hook for fetching logged models based on runs inputs/outputs
+  const loggedModelsV3ByRunUuidFromRunInputsOutputs = useLoggedModelsForExperimentRunsTableV2({
+    runData,
+    enabled: isUsingGetLoggedModelsAPI,
+  });
+
+  // Select the appropriate logged models based on the feature flag
+  const loggedModelsV3ByRunUuid = isUsingGetLoggedModelsAPI
+    ? loggedModelsV3ByRunUuidFromRunInputsOutputs
+    : loggedModelsV3ByRunUuidFromExperiment;
+
   // Use new, memoized version of the row creation function.
   // Internally disabled if the flag is not set.
   const visibleRuns = useExperimentRunRows({
@@ -205,8 +241,22 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
   }, []);
 
   const isTabActive = useIsTabActive();
-  const autoRefreshEnabled = uiState.autoRefreshEnabled && shouldEnableExperimentPageAutoRefresh() && isTabActive;
+  const autoRefreshEnabled = uiState.autoRefreshEnabled && isTabActive;
   const usingGroupedValuesInCharts = uiState.useGroupedValuesInCharts ?? true;
+
+  // Published by the runs table on grid-ready so the column selector's
+  // "Reset to defaults" can imperatively reset ag-grid's column state.
+  const columnApiRef = useRef<ColumnApi | null>(null);
+  const updateUIState = useUpdateExperimentViewUIState();
+  const resetColumns = useCallback(() => {
+    updateUIState((state) => ({
+      ...state,
+      selectedColumns: getDefaultSelectedColumns(),
+      columnOrder: [],
+      columnWidths: {},
+    }));
+    columnApiRef.current?.resetColumnState();
+  }, [updateUIState]);
 
   const tableElement =
     requestError instanceof Error && !isLoadingRuns ? (
@@ -214,6 +264,7 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
     ) : (
       <ExperimentViewRunsTable
         experiments={experiments}
+        columnApiRef={columnApiRef}
         runsData={runsData}
         searchFacetsState={searchFacetsState}
         viewState={viewState}
@@ -223,6 +274,7 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
         rowsData={visibleRuns}
         loadMoreRunsFunc={loadMoreRunsCallback}
         moreRunsAvailable={moreRunsAvailable}
+        pageSizeSelect={pageSizeSelect}
         onDatasetSelected={datasetSelected}
         expandRows={expandRows}
         uiState={uiState}
@@ -240,6 +292,8 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
     [experiments],
   );
 
+  const { resizableMaxWidth, ref } = useResizableMaxWidth(CHARTS_MIN_WIDTH);
+
   return (
     <CreateNewRunContextProvider visibleRuns={visibleRuns} refreshRuns={refreshRuns}>
       <RunsChartsSetHighlightContextProvider>
@@ -255,8 +309,11 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
           refreshRuns={refreshRuns}
           uiState={uiState}
           isLoading={isLoadingRuns}
+          isComparingExperiments={isComparingExperiments}
+          onResetColumns={resetColumns}
         />
         <div
+          ref={ref}
           css={{
             minHeight: 225, // This is the exact height for displaying a minimum five rows and table header
             height: '100%',
@@ -269,6 +326,7 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
               onResize={setTableAreaWidth}
               runListHidden={runListHidden}
               width={tableAreaWidth}
+              maxWidth={resizableMaxWidth}
             >
               {tableElement}
             </ExperimentViewRunsTableResizer>
@@ -290,6 +348,7 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
               globalLineChartConfig={uiState.globalLineChartConfig}
               chartsSearchFilter={uiState.chartsSearchFilter}
               storageKey={configStorageKey}
+              minWidth={CHARTS_MIN_WIDTH}
             />
           )}
           {compareRunsMode === 'ARTIFACT' && (
