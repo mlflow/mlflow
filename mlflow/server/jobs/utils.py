@@ -14,12 +14,12 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ContextManager, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Callable, ContextManager, Iterator, ParamSpec, TypeVar
 
 from mlflow.entities._job_status import JobStatus
 from mlflow.environment_variables import (
@@ -37,6 +37,7 @@ from mlflow.environment_variables import (
 )
 from mlflow.exceptions import MlflowException
 from mlflow.server.constants import (
+    BACKEND_STORE_URI_ENV_VAR,
     HUEY_STORAGE_PATH_ENV_VAR,
     MLFLOW_SERVER_UP_TIME,
     PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR,
@@ -82,6 +83,7 @@ MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR = "_MLFLOW_ORIGINAL_PARENT_PID"
 
 # Number of worker threads for the periodic tasks consumer
 PERIODIC_TASKS_WORKER_COUNT = 5
+_PERIODIC_TASKS_STOP_TIMEOUT_SECONDS = 5
 
 
 _periodic_scheduler_owner: ContextVar[SchedulerLeaseOwner | None] = ContextVar(
@@ -759,33 +761,83 @@ def _launch_huey_consumer(job_name: str) -> None:
     threading.Thread(
         target=_huey_consumer_thread,
         name=f"MLflow-huey-consumer-{job_name}-watcher",
-        daemon=False,
+        daemon=True,
     ).start()
 
 
-def _launch_periodic_tasks_consumer() -> None:
-    """Compete for scheduler leadership and run the periodic Huey consumer while it is held."""
+def _uses_single_scheduler(backend_store_uri: str | None = None) -> bool:
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
+    if backend_store_uri is None:
+        backend_store_uri = os.environ.get(BACKEND_STORE_URI_ENV_VAR, "")
+    try:
+        url = make_url(backend_store_uri)
+    except ArgumentError:
+        return False
+    return (
+        url.get_backend_name() == "sqlite"
+        and url.database not in (None, "", ":memory:", "file::memory:", "file:")
+        and url.query.get("mode") != "memory"
+    )
+
+
+def _run_single_periodic_tasks_consumer(stop_event: threading.Event) -> None:
+    while not stop_event.is_set():
+        try:
+            consumer = _start_periodic_tasks_consumer_proc(None)
+        except Exception:
+            _logger.exception("Failed to start the periodic-tasks consumer; will retry")
+        else:
+            try:
+                while consumer.poll() is None and not stop_event.wait(1):
+                    pass
+            finally:
+                if consumer.poll() is None:
+                    consumer.terminate()
+                try:
+                    consumer.wait(timeout=_PERIODIC_TASKS_STOP_TIMEOUT_SECONDS)
+                except subprocess.TimeoutExpired:
+                    consumer.kill()
+                    consumer.wait()
+            if not stop_event.is_set():
+                _logger.warning("Periodic-tasks consumer exited with code %s", consumer.returncode)
+        stop_event.wait(1)
+
+
+@contextmanager
+def _periodic_tasks_consumer_if_enabled(stop_event: threading.Event) -> Iterator[None]:
+    if not MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS.get():
+        yield
+        return
+
     from mlflow.server.jobs._scheduler_leadership import (
+        _SCHEDULER_CHILD_STOP_TIMEOUT_SECONDS,
         _run_periodic_tasks_consumer_with_leadership,
     )
 
-    _logger.debug("Starting periodic-task scheduler leadership coordinator")
+    single_scheduler = _uses_single_scheduler()
+    if single_scheduler:
+        target = _run_single_periodic_tasks_consumer
+        args = (stop_event,)
+    else:
+        target = _run_periodic_tasks_consumer_with_leadership
+        args = (_start_periodic_tasks_consumer_proc, stop_event)
+    thread = threading.Thread(
+        target=target, args=args, name="MLflow-periodic-tasks-supervisor", daemon=True
+    )
+    thread.start()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        # A shared SQL lease acquisition can be blocked on database I/O during shutdown.
+        thread.join(timeout=None if single_scheduler else _SCHEDULER_CHILD_STOP_TIMEOUT_SECONDS + 1)
 
-    threading.Thread(
-        target=_run_periodic_tasks_consumer_with_leadership,
-        args=(_start_periodic_tasks_consumer_proc,),
-        name="MLflow-periodic-tasks-leadership-coordinator",
-        daemon=False,
-    ).start()
 
-
-def _launch_periodic_tasks_consumer_if_enabled() -> None:
-    if MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS.get():
-        _launch_periodic_tasks_consumer()
-
-
-def _start_periodic_tasks_consumer_proc(lease: "SchedulerLease") -> subprocess.Popen:
-    if not lease.owner_token:
+def _start_periodic_tasks_consumer_proc(lease: "SchedulerLease | None") -> subprocess.Popen:
+    lease_token = lease.owner_token if lease is not None else ""
+    if not lease_token and (lease is not None or not _uses_single_scheduler()):
         raise MlflowException("Cannot start the periodic-tasks consumer without a lease token.")
     cmd = [
         sys.executable,
@@ -808,7 +860,7 @@ def _start_periodic_tasks_consumer_proc(lease: "SchedulerLease") -> subprocess.P
         synchronous=False,
         extra_env={
             MLFLOW_ORIGINAL_PARENT_PID_ENV_VAR: str(os.getpid()),
-            PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR: lease.owner_token,
+            PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR: lease_token,
         },
     )
 
@@ -882,17 +934,28 @@ def _launch_job_execution_runner(env_map, server_proc_pid):
     return _launch_job_runner(env_map, server_proc_pid)
 
 
-def _start_watcher_to_kill_job_runner_if_mlflow_server_dies(check_interval: float = 1.0) -> None:
-    mlflow_server_pid = int(os.environ.get("MLFLOW_SERVER_PID"))
+def _job_runner_stop_event() -> threading.Event:
+    mlflow_server_pid = int(os.environ["MLFLOW_SERVER_PID"])
+    stop_event = threading.Event()
+    shutdown_requested = False
 
-    def watcher():
-        while True:
-            if not is_process_alive(mlflow_server_pid):
-                os.kill(os.getpid(), signal.SIGTERM)
-            time.sleep(check_interval)
+    def request_shutdown(signum, frame):
+        # A signal can interrupt the main thread while it holds the event's lock.
+        nonlocal shutdown_requested
+        shutdown_requested = True
 
-    t = threading.Thread(target=watcher, daemon=True, name="job-runner-watcher")
-    t.start()
+    signal.signal(signal.SIGTERM, request_shutdown)
+    signal.signal(signal.SIGINT, request_shutdown)
+
+    def watch_for_shutdown():
+        while not stop_event.is_set():
+            if shutdown_requested or not is_process_alive(mlflow_server_pid):
+                stop_event.set()
+                return
+            stop_event.wait(1)
+
+    threading.Thread(target=watch_for_shutdown, daemon=True, name="job-runner-watcher").start()
+    return stop_event
 
 
 def _load_function(fullname: str) -> Callable[..., Any]:

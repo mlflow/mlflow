@@ -1,17 +1,118 @@
+import os
+import runpy
 import threading
+import time
 from unittest import mock
 
+import psutil
 import pytest
 from sqlalchemy.exc import OperationalError
 
 from mlflow.exceptions import MlflowException
-from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY
+from mlflow.server.constants import (
+    BACKEND_STORE_URI_ENV_VAR,
+    HUEY_STORAGE_PATH_ENV_VAR,
+    PERIODIC_TASKS_LEASE_KEY,
+    PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR,
+)
 from mlflow.server.jobs._scheduler_leadership import (
     _run_periodic_tasks_consumer_with_leadership,
     _SchedulerLeadershipCoordinator,
 )
 from mlflow.server.jobs.lock_manager import JobLockManager, SchedulerLease
+from mlflow.server.jobs.utils import (
+    _launch_job_execution_runner,
+    _periodic_tasks_consumer_if_enabled,
+    _start_periodic_tasks_consumer_proc,
+    _uses_single_scheduler,
+)
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+from mlflow.utils.os import is_windows
+
+
+@pytest.mark.parametrize(
+    ("uri", "single_scheduler"),
+    [
+        ("sqlite:///mlflow.db", True),
+        ("sqlite+pysqlite:////tmp/mlflow.db", True),
+        ("sqlite:///file:mlflow.db?uri=true", True),
+        ("sqlite://", False),
+        ("sqlite:///:memory:", False),
+        ("sqlite:///file::memory:?uri=true&cache=shared", False),
+        ("sqlite:///file:memdb?mode=memory&uri=true", False),
+        ("postgresql://db/mlflow", False),
+        ("mysql+pymysql://db/mlflow", False),
+        ("mssql+pyodbc://db/mlflow", False),
+        ("./mlruns", False),
+    ],
+)
+def test_single_scheduler_requires_file_backed_sqlite(monkeypatch, uri, single_scheduler):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, uri)
+    assert _uses_single_scheduler() is single_scheduler
+
+
+def test_shared_sql_consumer_requires_lease_token(monkeypatch):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, "postgresql://db/mlflow")
+    monkeypatch.delenv(PERIODIC_TASKS_LEASE_TOKEN_ENV_VAR, raising=False)
+    with pytest.raises(MlflowException, match="without a lease token"):
+        _start_periodic_tasks_consumer_proc(None)
+    with pytest.raises(MlflowException, match="without a lease token"):
+        runpy.run_module("mlflow.server.jobs._periodic_tasks_consumer")
+
+
+def test_shared_sql_supervisor_starts_lease_coordinator(monkeypatch):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, "postgresql://db/mlflow")
+    monkeypatch.delenv("MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS", raising=False)
+    stop_event = threading.Event()
+    with mock.patch(
+        "mlflow.server.jobs._scheduler_leadership._run_periodic_tasks_consumer_with_leadership",
+        side_effect=lambda start, stop: stop.wait(),
+    ) as run_with_leadership:
+        with _periodic_tasks_consumer_if_enabled(stop_event):
+            assert not stop_event.is_set()
+
+    run_with_leadership.assert_called_once_with(_start_periodic_tasks_consumer_proc, stop_event)
+
+
+@pytest.mark.skipif(is_windows(), reason="MLflow job execution is not supported on Windows")
+@pytest.mark.parametrize("engine", [None, "executor"], ids=["huey", "executor"])
+def test_job_runner_reaps_sqlite_periodic_consumer_on_shutdown(
+    monkeypatch, db_uri, tmp_path, engine
+):
+    monkeypatch.delenv("MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS", raising=False)
+    monkeypatch.delenv("MLFLOW_SERVER_JOB_HUEY_REDIS_URL", raising=False)
+    if engine is None:
+        monkeypatch.delenv("MLFLOW_SERVER_JOB_EXECUTION_ENGINE", raising=False)
+    else:
+        monkeypatch.setenv("MLFLOW_SERVER_JOB_EXECUTION_ENGINE", engine)
+    env = {BACKEND_STORE_URI_ENV_VAR: db_uri, HUEY_STORAGE_PATH_ENV_VAR: str(tmp_path)}
+    consumer_arg = "mlflow.server.jobs._periodic_tasks_consumer.huey_instance"
+
+    with _launch_job_execution_runner(env, os.getpid()) as runner:
+        try:
+            parent = psutil.Process(runner.pid)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                assert runner.poll() is None
+                for child in parent.children():
+                    try:
+                        if consumer_arg in child.cmdline():
+                            break
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        continue
+                else:
+                    time.sleep(0.05)
+                    continue
+                break
+            else:
+                pytest.fail("The job runner did not start a periodic consumer")
+
+            runner.terminate()
+            assert runner.wait(timeout=15) == 0
+            assert not child.is_running()
+        finally:
+            if runner.poll() is None:
+                runner.kill()
 
 
 def test_job_store_startup_retries_and_acquires_leadership(db_uri):

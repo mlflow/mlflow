@@ -1702,11 +1702,12 @@ MLFLOW_SERVER_ENABLE_JOB_EXECUTION = _BooleanEnvironmentVariable(
     "MLFLOW_SERVER_ENABLE_JOB_EXECUTION", True
 )
 
-#: Specifies whether this MLflow server instance is eligible to lead periodic job scheduling.
+#: Specifies whether this MLflow server instance is eligible to run periodic tasks. A file-backed
+#: SQLite backend, including the default, runs them without a lease for single-instance local use.
 #: In a multi-replica Huey deployment, enable this on exactly one replica, including during
 #: rolling upgrades. Replicas without database-backed leadership do not participate in the election.
-#: Coordination across replicas requires a shared transactional SQL backend store. Local SQLite
-#: and shared Redis queues do not provide this coordination.
+#: Coordination across replicas uses a lease in a shared transactional SQL backend store. Local
+#: SQLite and shared Redis queues do not provide this coordination.
 #: Setting this to ``False`` skips periodic scheduling without disabling job execution in either
 #: the Huey or executor engine.
 #: (default: ``True``)

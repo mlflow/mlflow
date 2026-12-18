@@ -412,6 +412,7 @@ def test_run_server_passes_public_store_config_to_job_runner(
     mock_exec_cmd, monkeypatch, static_prefix, host
 ):
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
+    monkeypatch.setenv("MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS", "true")
     monkeypatch.setenv("MLFLOW_SQL_TRACE_ROLLUPS_ENABLED", "false")
     monkeypatch.delenv("MLFLOW_GATEWAY_URI", raising=False)
     mock_exec_cmd.return_value.pid = 123
@@ -443,6 +444,9 @@ def test_run_server_passes_public_store_config_to_job_runner(
     check_executor_requirements.assert_called_once()
     validate_rollup_startup.assert_called_once_with("sqlite:///primary.db")
     launch_job_runner.assert_called_once()
+    launch_job_runner.return_value.wait.assert_called_once_with(
+        timeout=server._JOB_RUNNER_STOP_TIMEOUT_SECONDS
+    )
     job_env = launch_job_runner.call_args.args[0]
     assert job_env["MLFLOW_BACKEND_STORE_URI"] == "sqlite:///primary.db"
     assert job_env["MLFLOW_DEFAULT_ARTIFACT_ROOT"] == "file:///artifacts"
@@ -801,7 +805,12 @@ def _python(code):
 
 
 def _run_server_with_job_runner(
-    monkeypatch, server_proc, launch_job_runner, engine="executor", handlers=None
+    monkeypatch,
+    server_proc,
+    launch_job_runner,
+    engine: str | None = "executor",
+    handlers=None,
+    backend_store_uri="sqlite:///primary.db",
 ):
     monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "true")
     monkeypatch.setenv("MLFLOW_SQL_TRACE_ROLLUPS_ENABLED", "false")
@@ -821,7 +830,7 @@ def _run_server_with_job_runner(
         mock.patch("mlflow.tracing.trace_rollup_service.validate_sql_trace_rollup_startup"),
     ):
         server._run_server(
-            file_store_path="sqlite:///primary.db",
+            file_store_path=backend_store_uri,
             registry_store_uri="",
             default_artifact_root="file:///artifacts",
             serve_artifacts="",
@@ -906,6 +915,52 @@ def test_run_server_does_not_watch_the_default_job_runner(monkeypatch):
         )
 
     watch.assert_not_called()
+
+
+def test_run_server_warns_without_killing_job_runner_on_shutdown_timeout(monkeypatch, caplog):
+    monkeypatch.setenv("MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS", "true")
+    server_proc = mock.Mock()
+    server_proc.wait.return_value = 0
+    runner_proc = mock.Mock()
+    runner_proc.wait.side_effect = subprocess.TimeoutExpired(
+        "runner", server._JOB_RUNNER_STOP_TIMEOUT_SECONDS
+    )
+
+    with mock.patch.object(
+        server, "_stop_server_if_job_runner_exits", return_value=threading.Event()
+    ) as watch:
+        _run_server_with_job_runner(monkeypatch, server_proc, lambda *args: runner_proc)
+
+    watch.assert_called_once()
+    runner_proc.wait.assert_called_once_with(timeout=server._JOB_RUNNER_STOP_TIMEOUT_SECONDS)
+    runner_proc.kill.assert_not_called()
+    assert "The job runner did not finish shutting down" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("backend_store_uri", "periodic_tasks_enabled"),
+    [
+        ("sqlite:///primary.db", "false"),
+        ("sqlite:///:memory:", "true"),
+        ("postgresql://localhost/mlflow", "true"),
+    ],
+)
+def test_run_server_skips_runner_wait_without_lease_free_scheduling(
+    monkeypatch, backend_store_uri, periodic_tasks_enabled
+):
+    monkeypatch.setenv("MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS", periodic_tasks_enabled)
+    server_proc = mock.Mock()
+    server_proc.wait.return_value = 0
+    runner_proc = mock.Mock()
+    _run_server_with_job_runner(
+        monkeypatch,
+        server_proc,
+        lambda *args: runner_proc,
+        engine=None,
+        backend_store_uri=backend_store_uri,
+    )
+
+    runner_proc.wait.assert_not_called()
 
 
 def test_run_server_fails_when_the_server_process_fails(mock_exec_cmd, monkeypatch):

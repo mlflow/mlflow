@@ -258,8 +258,7 @@ executor engine claims jobs from the SQL job store, not from Redis.
 Each job queue and the periodic-task queue use separate Huey namespaces, so they can share a Redis
 database without consuming one another's tasks.
 
-`MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS` defaults to `true`, which makes the instance eligible
-to run periodic tasks when it holds the scheduler lease. Set it to `false` to skip periodic
+`MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS` defaults to `true`. Set it to `false` to skip periodic
 scheduling on that instance. This does not disable job execution in either the default Huey
 engine or the opt-in executor engine. Job execution is controlled separately by
 `MLFLOW_SERVER_ENABLE_JOB_EXECUTION`.
@@ -272,13 +271,16 @@ configuration after the upgrade.
 
 For coordination across replicas, point all replicas at the same transactional SQL
 [backend store](/self-hosting/architecture/backend-store), such as PostgreSQL, using
-`--backend-store-uri`. The default local SQLite backend (`sqlite:///mlflow.db`) is suitable for
-a single instance, not for coordination across replicas. A shared Redis queue does not replace
-the shared SQL backend store.
+`--backend-store-uri`. Eligible instances acquire and renew a database lease before running
+periodic tasks. A shared Redis queue does not replace the shared SQL backend store.
 
-`MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP` has no effect on replicas using
-database-backed scheduler leadership because their periodic consumer no longer registers Huey
-task locks.
+File-backed SQLite, including the default `sqlite:///mlflow.db`, runs periodic tasks without
+a scheduler lease and is intended for single-instance development and testing only.
+Shutdown may interrupt in-progress periodic tasks, and abrupt restarts may cause brief
+scheduler overlap, potentially resulting in duplicate scheduling or conflicting writes.
+
+`MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP` has no effect because the periodic consumer
+no longer registers Huey task locks.
 
 ### Remote artifacts store \{#tracking-server-artifact-store}
 

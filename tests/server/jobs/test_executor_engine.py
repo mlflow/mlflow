@@ -1618,12 +1618,12 @@ def test_main_stops_a_backend_whose_start_failed(monkeypatch):
     monkeypatch.setattr(runner, "_select_executors", lambda: {"local": ok, "docker": broken})
     monkeypatch.setattr("mlflow.server.jobs.logging_utils.configure_logging_for_jobs", lambda: None)
     monkeypatch.setattr(
-        "mlflow.server.jobs.utils._start_watcher_to_kill_job_runner_if_mlflow_server_dies",
-        lambda: None,
+        "mlflow.server.jobs.utils._job_runner_stop_event",
+        threading.Event,
     )
     with (
         mock.patch(
-            "mlflow.server.jobs.utils._launch_periodic_tasks_consumer_if_enabled"
+            "mlflow.server.jobs.utils._periodic_tasks_consumer_if_enabled"
         ) as launch_periodic_tasks,
         mock.patch.object(runner.os, "_exit") as exit_,
     ):

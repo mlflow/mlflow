@@ -2,6 +2,7 @@ import concurrent.futures
 import json
 import multiprocessing
 import os
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -53,7 +54,7 @@ from mlflow.server.jobs.utils import (
     _exec_job,
     _exec_job_in_subproc,
     _exit_when_orphaned,
-    _launch_periodic_tasks_consumer_if_enabled,
+    _periodic_tasks_consumer_if_enabled,
     _prepare_job_subprocess,
     _PreparedJobSetupCommand,
     _PreparedJobSubprocess,
@@ -112,18 +113,13 @@ def tracking_uri_job_fun():
 
 def test_job_runner_periodic_tasks_can_be_disabled(monkeypatch):
     monkeypatch.setenv(MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS.name, "false")
-    with mock.patch("mlflow.server.jobs.utils._launch_periodic_tasks_consumer") as launch_consumer:
-        _launch_periodic_tasks_consumer_if_enabled()
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, "sqlite:///mlflow.db")
+    stop_event = threading.Event()
+    with mock.patch("mlflow.server.jobs.utils._start_periodic_tasks_consumer_proc") as start:
+        with _periodic_tasks_consumer_if_enabled(stop_event):
+            assert not stop_event.is_set()
 
-    launch_consumer.assert_not_called()
-
-
-def test_job_runner_periodic_tasks_are_enabled_by_default(monkeypatch):
-    monkeypatch.delenv(MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS.name, raising=False)
-    with mock.patch("mlflow.server.jobs.utils._launch_periodic_tasks_consumer") as launch_consumer:
-        _launch_periodic_tasks_consumer_if_enabled()
-
-    launch_consumer.assert_called_once()
+    start.assert_not_called()
 
 
 @pytest.mark.parametrize("periodic_enabled", [True, False], ids=["periodic-on", "periodic-off"])

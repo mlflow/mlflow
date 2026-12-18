@@ -12,7 +12,7 @@ Each tick also forwards store-side cancellations to the executor for in-flight j
 runner recovers jobs left unfinished by a previous server generation.
 
 Only job execution moves to the executor framework here. Periodic tasks (e.g. the online scoring
-scheduler) still run on Huey, with one database-elected leader across server replicas.
+scheduler) still run on Huey, independently of the job claim loop.
 """
 
 import json
@@ -1028,14 +1028,12 @@ def _recover_orphaned_executor_jobs(
 def main() -> None:
     from mlflow.server.jobs.logging_utils import configure_logging_for_jobs
     from mlflow.server.jobs.utils import (
-        _launch_periodic_tasks_consumer_if_enabled,
-        _start_watcher_to_kill_job_runner_if_mlflow_server_dies,
+        _job_runner_stop_event,
+        _periodic_tasks_consumer_if_enabled,
     )
 
     configure_logging_for_jobs()
-    _start_watcher_to_kill_job_runner_if_mlflow_server_dies()
-    # Periodic tasks still run on Huey, but only on the replica holding scheduler leadership.
-    _launch_periodic_tasks_consumer_if_enabled()
+    stop_event = _job_runner_stop_event()
 
     # Own the executor lifecycle here rather than inside the claim loop, starting and stopping each
     # configured backend (the default, plus a separate custom-scorer backend when one is set)
@@ -1045,38 +1043,34 @@ def main() -> None:
     started: list[tuple[str, AbstractJobExecutor]] = []
     fatal_exit = False
     try:
-        executors = _select_executors()
-        for name, executor in executors.items():
-            # Recorded before starting so a backend whose start fails part way is still stopped.
-            started.append((name, executor))
-            executor.start_executor()
-        default_backend = MLFLOW_JOB_DEFAULT_EXECUTOR_BACKEND.get()
-        _logger.info(
-            "Started executor-backed job runner "
-            f"(default backend={default_backend}, backends={sorted(executors)})"
-        )
-        run_executor_loop(executors[default_backend], executors=executors)
+        with _periodic_tasks_consumer_if_enabled(stop_event):
+            executors = _select_executors()
+            for name, executor in executors.items():
+                # Record the backend before starting so a partial startup is still cleaned up.
+                started.append((name, executor))
+                executor.start_executor()
+            default_backend = MLFLOW_JOB_DEFAULT_EXECUTOR_BACKEND.get()
+            _logger.info(
+                "Started executor-backed job runner "
+                f"(default backend={default_backend}, backends={sorted(executors)})"
+            )
+            run_executor_loop(
+                executors[default_backend], stop_event=stop_event, executors=executors
+            )
     except Exception:
         # (KeyboardInterrupt/SystemExit are intentionally not caught: a clean shutdown signal
         # should propagate normally rather than be reported as an unexpected exit.)
         _logger.exception("Executor job runner exited unexpectedly; terminating process.")
         fatal_exit = True
     finally:
-        # Guard each stop_executor so a failure (e.g. a half-initialized backend when
-        # start_executor raised) cannot skip the others or the exit below: that exit is the only
-        # thing that tears the process down, since the periodic-tasks consumer thread is
-        # non-daemon. Backends that were never started are not stopped.
+        # A failed cleanup must not skip the other backends or mask a fatal runner exit.
         for name, executor in started:
             try:
                 executor.stop_executor()
             except Exception:
                 _logger.exception("Failed to stop executor backend %r during shutdown.", name)
     if fatal_exit:
-        # A non-daemon thread (the periodic-tasks consumer) keeps this process alive, so an
-        # unhandled exit from the loop (e.g. a startup failure) would otherwise leave a live
-        # process with no executor while jobs pile up PENDING. Exit at once, after stop_executor()
-        # above, with a code of its own: the server stops when its runner exits with it, while a
-        # SIGTERM can also mean the server is shutting down.
+        # The server recognizes this exit code as a failure rather than a normal shutdown.
         # Log handlers flush on every record; os._exit skips the flush of the standard streams.
         sys.stdout.flush()
         sys.stderr.flush()
