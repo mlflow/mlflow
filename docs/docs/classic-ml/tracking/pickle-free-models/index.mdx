@@ -169,7 +169,7 @@ When set to `false`, MLflow raises an error instead of loading:
 - a John Snow Labs model loaded with <APILink fn="mlflow.johnsnowlabs.load_model" /> when no Spark session is active, because MLflow would start a new Spark session with the JARs stored in the model and copy the model's license keys into the environment. Start a Spark session yourself before loading such a model,
 - an H2O model loaded with <APILink fn="mlflow.h2o.load_model" />, because H2O reads binary models with Java deserialization, which can run code from the model file.
 
-Saving a model with `infer_code_paths=True` also raises an error, because inferring code paths requires loading the model. Pass `code_paths` explicitly instead. Inferring pip requirements also loads the model while saving; if that load is refused, MLflow logs a warning and saves the model with only its default requirements. Pass `pip_requirements` explicitly when saving such models.
+Saving a model with `infer_code_paths=True` also raises an error, because inferring code paths requires loading the model. Pass `code_paths` explicitly instead. When model code execution is disallowed, MLflow skips requirement inference that loads the model, logs a warning, and saves the model starting from its default requirements. Set `MLFLOW_REQUIREMENTS_INFERENCE_RAISE_ERRORS=true` to raise an error instead. Requirements from `uv export` are unaffected. Pass `pip_requirements` explicitly to skip inference.
 
 Adding libraries to a registered model with <APILink fn="mlflow.models.add_libraries_to_model" /> also raises an error, because pip can build source distributions named by the model's requirements, which runs their build code.
 
