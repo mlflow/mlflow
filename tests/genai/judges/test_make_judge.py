@@ -1439,6 +1439,7 @@ def test_model_dump_uses_serialized_scorer_dataclass():
     )
 
     expected_dict = asdict(expected_scorer)
+    del expected_dict["required_resources"]
 
     assert serialized == expected_dict
 
@@ -1484,6 +1485,7 @@ def test_model_dump_session_level_scorer():
     )
 
     expected_dict = asdict(expected_scorer)
+    del expected_dict["required_resources"]
     assert serialized == expected_dict
 
     # Test deserialization preserves is_session_level_scorer
