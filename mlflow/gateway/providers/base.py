@@ -17,6 +17,7 @@ from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 from mlflow.tracing.fluent import start_span_no_context
 from mlflow.types.chat import ImageContentPart, TextContentPart
 from mlflow.utils.annotations import developer_stable
+from mlflow.utils.validation import _validate_gateway_traffic_weights
 
 
 class PassthroughAction(str, Enum):
@@ -744,16 +745,8 @@ class TrafficRouteProvider(BaseProvider):
                 "'routing_strategy' must be 'TRAFFIC_SPLIT'."
             )
 
+        _validate_gateway_traffic_weights(traffic_splits)
         weights = np.array(traffic_splits, dtype=np.float64)
-        if (
-            weights.size == 0
-            or not np.isfinite(weights).all()
-            or (weights < 0).any()
-            or not (weights > 0).any()
-        ):
-            raise MlflowException.invalid_parameter_value(
-                "'traffic_splits' must contain finite, non-negative weights with a positive total."
-            )
 
         # Scale before summing to avoid overflow for large finite weights.
         weights /= weights.max()

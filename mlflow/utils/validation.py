@@ -5,6 +5,7 @@ Utilities for validating user inputs such as metric names and parameter names.
 import ipaddress
 import json
 import logging
+import math
 import numbers
 import os
 import posixpath
@@ -1168,6 +1169,18 @@ def _validate_public_https_url(
 
     if not allow_private_ips:
         _validate_hostname_resolves_to_public_ips(hostname, field_name)
+
+
+def _validate_gateway_traffic_weights(
+    weights: list[float], *, require_positive_total: bool = True
+) -> None:
+    if any(not math.isfinite(weight) or weight < 0 for weight in weights) or (
+        require_positive_total and not any(weight > 0 for weight in weights)
+    ):
+        requirement = " with a positive total" if require_positive_total else ""
+        raise MlflowException.invalid_parameter_value(
+            f"Routing weights must be finite, non-negative weights{requirement}."
+        )
 
 
 def _validate_gateway_api_base(url: str) -> None:
