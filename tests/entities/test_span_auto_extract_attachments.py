@@ -1053,7 +1053,7 @@ def test_uc_trace_without_media_records_no_counts(uc_trace):
 
 def test_uc_trace_records_referenced_volumes_and_leaves_refs_untouched(uc_trace):
     ref = Attachment(content_type="image/png", content_bytes=PNG_BYTES).ref(
-        UC_TRACE_ID, volume_path="/Volumes/main/agents/media/tr/photo.png", owner="mlflow"
+        UC_TRACE_ID, volume_path="/Volumes/main/agents/media/tr/photo.png"
     )
     uc_trace.set_inputs({"photo": ref, "image": PNG_DATA_URI})
 
