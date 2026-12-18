@@ -302,10 +302,7 @@ For coordination across replicas, point all replicas at the same transactional S
 `--backend-store-uri`. Eligible instances acquire and renew a database lease before running
 periodic tasks. A shared Redis queue does not replace the shared SQL backend store.
 
-File-backed SQLite, including the default `sqlite:///mlflow.db`, runs periodic tasks without
-a scheduler lease and is intended for single-instance development and testing only.
-Shutdown may interrupt in-progress periodic tasks, and abrupt restarts may cause brief
-scheduler overlap, potentially resulting in duplicate scheduling or conflicting writes.
+With file-backed SQLite, periodic scheduling runs without a database lease. An abrupt restart can briefly leave two schedulers running, which may cause duplicate scheduling or conflicting writes. If your deployment requires scheduler failover across replicas, we recommend a shared transactional SQL backend such as PostgreSQL or MySQL.
 
 `MLFLOW_SERVER_JOB_FLUSH_PERIODIC_LOCKS_ON_STARTUP` has no effect because the periodic consumer
 no longer registers Huey task locks.
