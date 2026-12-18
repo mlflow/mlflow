@@ -75,6 +75,7 @@ jobs:
       pull-requests: write
     outputs:
       allowed: ${{ steps.pr.outputs.allowed }}
+      conflict: ${{ steps.pr.outputs.conflict }}
       head: ${{ steps.pr.outputs.head }}
       model: ${{ steps.pr.outputs.model }}
       effort: ${{ steps.pr.outputs.effort }}
@@ -528,7 +529,7 @@ jobs:
   report-failure:
     needs: [gate, review, publish]
     if: >-
-      always() && needs.gate.outputs.allowed == 'true' &&
+      always() && (needs.gate.outputs.allowed == 'true' || needs.gate.outputs.conflict != '') &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -538,6 +539,7 @@ jobs:
       - name: Report review failure
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONFLICT: ${{ needs.gate.outputs.conflict }}
           COMMENT_ID: ${{ github.event.comment.id }}
           PR_NUMBER: ${{ inputs.pr_number }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
@@ -547,7 +549,11 @@ jobs:
           if [[ -z "$COMMENT_ID" ]]; then
             retry='re-run the workflow with the same inputs'
           fi
-          notice=$(printf '> [!CAUTION]\n> Review failed. [Check the logs](%s). If the error was transient, %s. Otherwise, fix the cause before retrying.' "$run_url" "$retry")
+          if [[ -n "$CONFLICT" ]]; then
+            notice=$(printf '> [!CAUTION]\n> [Review failed](%s). %s Then %s.' "$run_url" "$CONFLICT" "$retry")
+          else
+            notice=$(printf '> [!CAUTION]\n> Review failed. [Check the logs](%s). If the error was transient, %s. Otherwise, fix the cause before retrying.' "$run_url" "$retry")
+          fi
           echo "$notice" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$COMMENT_ID" ]]; then
             endpoint="repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID"
