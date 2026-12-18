@@ -414,14 +414,25 @@ def _deprecated_pickle_variable_hint() -> str:
     return ""
 
 
-def _is_model_code_loading_allowed() -> bool:
+def _is_model_code_loading_allowed(extra_envs: dict[str, str] | None = None) -> bool:
     # Only the new variable gates model code (code directories, models from code), so that
     # `MLFLOW_ALLOW_PICKLE_DESERIALIZATION=false` keeps refusing only pickle, as before.
-    return MLFLOW_ALLOW_MODEL_CODE_EXECUTION.get() or _is_in_databricks_managed_environment()
+    allowed = MLFLOW_ALLOW_MODEL_CODE_EXECUTION.get()
+    # `extra_envs` are passed to a child process that may not check the variable itself, so a
+    # value there can only restrict, never relax, the current process's setting.
+    # An empty or invalid value also restricts. Environment variable names are case-insensitive
+    # on Windows, so match keys case-insensitively there.
+    name = MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name
+    for key, value in (extra_envs or {}).items():
+        if key == name or (os.name == "nt" and key.upper() == name):
+            allowed = allowed and str(value).lower() in ("true", "1")
+    return allowed or _is_in_databricks_managed_environment()
 
 
-def _check_model_code_loading_allowed(model_description: str) -> None:
-    if not _is_model_code_loading_allowed():
+def _check_model_code_loading_allowed(
+    model_description: str, extra_envs: dict[str, str] | None = None
+) -> None:
+    if not _is_model_code_loading_allowed(extra_envs):
         raise MlflowException(
             f"Loading {model_description} is disallowed because it runs code supplied by the "
             "model. If you trust this model, set environment variable "

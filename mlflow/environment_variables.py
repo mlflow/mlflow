@@ -2026,9 +2026,10 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 #: models saved in the H5 or SavedModel format, H5 models loaded with Keras earlier than 3.11.3,
 #: and models loaded with Keras 3 earlier than 3.11.0, which can contain ``Lambda`` layer
 #: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), H2O binary models, which H2O
-#: reads with Java deserialization, and all PyFunc models,
-#: because a PyFunc model names the Python module that loads it. Set it to ``false`` to refuse
-#: such models. Only set it to ``true`` for models you trust.
+#: reads with Java deserialization, R ``crate`` models predicted or served with ``mlflow models``,
+#: which are R functions supplied by the model, and all PyFunc models, because a PyFunc model
+#: names the Python module that loads it. Set it to ``false`` to refuse such models. Only set
+#: it to ``true`` for models you trust.
 #: (default: ``True``)
 MLFLOW_ALLOW_MODEL_CODE_EXECUTION = _BooleanEnvironmentVariable(
     "MLFLOW_ALLOW_MODEL_CODE_EXECUTION", True
