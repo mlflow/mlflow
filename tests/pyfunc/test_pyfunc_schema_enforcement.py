@@ -31,9 +31,11 @@ from mlflow.pyfunc.scoring_server import is_unified_llm_input
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.types import ColSpec, DataType, ParamSchema, ParamSpec, Schema, TensorSpec
 from mlflow.types.schema import AnyType, Array, Map, Object, Property
+from mlflow.types.utils import _infer_param_schema
 from mlflow.utils.proto_json_utils import dump_input_data
 
-from tests.helper_functions import pyfunc_scoring_endpoint, pyfunc_serve_and_score_model
+from tests.helper_functions import pyfunc_scoring_endpoint
+from tests.pyfunc.utils import score_model_in_process
 from tests.tracing.helper import get_traces
 
 
@@ -61,22 +63,18 @@ def sample_params_basic():
 
 @pytest.fixture(scope="module")
 def param_schema_basic():
-    return ParamSchema(
-        [
-            ParamSpec("str_param", DataType.string, "str_a", None),
-            ParamSpec("int_param", DataType.integer, np.int32(1), None),
-            ParamSpec("bool_param", DataType.boolean, True, None),
-            ParamSpec("double_param", DataType.double, 1.0, None),
-            ParamSpec("float_param", DataType.float, np.float32(0.1), None),
-            ParamSpec("long_param", DataType.long, 100, None),
-            ParamSpec(
-                "datetime_param", DataType.datetime, np.datetime64("2023-06-26 00:00:00"), None
-            ),
-            ParamSpec("str_list", DataType.string, ["a", "b", "c"], (-1,)),
-            ParamSpec("bool_list", DataType.boolean, [True, False], (-1,)),
-            ParamSpec("double_array", DataType.double, [1.0, 2.0], (-1,)),
-        ]
-    )
+    return ParamSchema([
+        ParamSpec("str_param", DataType.string, "str_a", None),
+        ParamSpec("int_param", DataType.integer, np.int32(1), None),
+        ParamSpec("bool_param", DataType.boolean, True, None),
+        ParamSpec("double_param", DataType.double, 1.0, None),
+        ParamSpec("float_param", DataType.float, np.float32(0.1), None),
+        ParamSpec("long_param", DataType.long, 100, None),
+        ParamSpec("datetime_param", DataType.datetime, np.datetime64("2023-06-26 00:00:00"), None),
+        ParamSpec("str_list", DataType.string, ["a", "b", "c"], (-1,)),
+        ParamSpec("bool_list", DataType.boolean, [True, False], (-1,)),
+        ParamSpec("double_array", DataType.double, [1.0, 2.0], (-1,)),
+    ])
 
 
 class PythonModelWithBasicParams(mlflow.pyfunc.PythonModel):
@@ -105,9 +103,10 @@ def sample_params_with_arrays():
         "double_array": np.array([1.0, 2.0]),
         "float_array": np.array([np.float32(1.0), np.float32(2.0)]),
         "long_array": np.array([1, 2]),
-        "datetime_array": np.array(
-            [np.datetime64("2023-06-26 00:00:00"), np.datetime64("2023-06-26 00:00:00")]
-        ),
+        "datetime_array": np.array([
+            np.datetime64("2023-06-26 00:00:00"),
+            np.datetime64("2023-06-26 00:00:00"),
+        ]),
     }
 
 
@@ -141,18 +140,16 @@ def test_schema_enforcement_single_column_2d_array():
 
 def test_column_schema_enforcement():
     m = Model()
-    input_schema = Schema(
-        [
-            ColSpec("integer", "a"),
-            ColSpec("long", "b"),
-            ColSpec("float", "c"),
-            ColSpec("double", "d"),
-            ColSpec("boolean", "e"),
-            ColSpec("string", "g"),
-            ColSpec("binary", "f"),
-            ColSpec("datetime", "h"),
-        ]
-    )
+    input_schema = Schema([
+        ColSpec("integer", "a"),
+        ColSpec("long", "b"),
+        ColSpec("float", "c"),
+        ColSpec("double", "d"),
+        ColSpec("boolean", "e"),
+        ColSpec("string", "g"),
+        ColSpec("binary", "f"),
+        ColSpec("datetime", "h"),
+    ])
     m.signature = ModelSignature(inputs=input_schema)
     pyfunc_model = PyFuncModel(model_meta=m, model_impl=TestModel())
     pdf = pd.DataFrame(
@@ -303,7 +300,9 @@ def test_column_schema_enforcement():
         "j": [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
     }
     res = pyfunc_model.predict(d)
-    assert res.dtypes.to_dict() == expected_types
+    # pandas 3 infers the plain-string column "g" as StringDtype, whereas pandas < 3 yields
+    # object. Expect whatever pandas infers for an equivalent string column.
+    assert res.dtypes.to_dict() == {**expected_types, "g": pd.Series(["a", "b", "c"]).dtype}
 
     # 15. dictionaries of str -> list[list] fail
     d = {
@@ -347,13 +346,11 @@ def _compare_exact_tensor_dict_input(d1, d2):
 
 def test_tensor_multi_named_schema_enforcement():
     m = Model()
-    input_schema = Schema(
-        [
-            TensorSpec(np.dtype(np.uint64), (-1, 5), "a"),
-            TensorSpec(np.dtype(np.short), (-1, 2), "b"),
-            TensorSpec(np.dtype(np.float32), (2, -1, 2), "c"),
-        ]
-    )
+    input_schema = Schema([
+        TensorSpec(np.dtype(np.uint64), (-1, 5), "a"),
+        TensorSpec(np.dtype(np.short), (-1, 2), "b"),
+        TensorSpec(np.dtype(np.float32), (2, -1, 2), "c"),
+    ])
     m.signature = ModelSignature(inputs=input_schema)
     pyfunc_model = PyFuncModel(model_meta=m, model_impl=TestModel())
     inp = {
@@ -519,11 +516,40 @@ def test_schema_enforcement_single_unnamed_tensor_schema():
         pyfunc_model.predict(input_df)
 
 
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("index", [range(2), [10, 20], ["left", "right"], [0, 0]])
+@pytest.mark.parametrize(
+    ("values", "shape"),
+    [
+        ([1.0, 2.0], (-1,)),
+        ([1.0, 2.0], (-1, 1)),
+        ([[1.0, 2.0], [3.0, 4.0]], (-1, 2)),
+        ([np.array([1.0, 2.0]), np.array([3.0, 4.0])], (-1, 2)),
+    ],
+)
+def test_tensor_schema_enforcement_dataframe_row_index(named, index, values, shape):
+    df = pd.DataFrame({"x": values}, index=index)
+    original = df.copy(deep=True)
+    model = Model()
+    model.signature = ModelSignature(
+        inputs=Schema([TensorSpec(np.dtype("float64"), shape, "x" if named else None)])
+    )
+    pyfunc_model = PyFuncModel(model_meta=model, model_impl=TestModel())
+
+    result = pyfunc_model.predict(df)
+    if named:
+        result = result["x"]
+    np.testing.assert_array_equal(result, np.array(values).reshape(shape))
+    assert result.dtype == np.dtype("float64")
+    pd.testing.assert_frame_equal(df, original)
+
+
 def test_schema_enforcement_named_tensor_schema_1d():
     m = Model()
-    input_schema = Schema(
-        [TensorSpec(np.dtype(np.uint64), (-1,), "a"), TensorSpec(np.dtype(np.float32), (-1,), "b")]
-    )
+    input_schema = Schema([
+        TensorSpec(np.dtype(np.uint64), (-1,), "a"),
+        TensorSpec(np.dtype(np.float32), (-1,), "b"),
+    ])
     m.signature = ModelSignature(inputs=input_schema)
     pyfunc_model = PyFuncModel(model_meta=m, model_impl=TestModel())
     pdf = pd.DataFrame(data=[[0, 0], [1, 1]], columns=["a", "b"])
@@ -543,12 +569,10 @@ def test_schema_enforcement_named_tensor_schema_1d():
 
     wrong_m = Model()
     wrong_m.signature = ModelSignature(
-        inputs=Schema(
-            [
-                TensorSpec(np.dtype(np.uint64), (-1, 2), "a"),
-                TensorSpec(np.dtype(np.float32), (-1,), "b"),
-            ]
-        )
+        inputs=Schema([
+            TensorSpec(np.dtype(np.uint64), (-1, 2), "a"),
+            TensorSpec(np.dtype(np.float32), (-1,), "b"),
+        ])
     )
     wrong_pyfunc_model = PyFuncModel(model_meta=wrong_m, model_impl=TestModel())
     with pytest.raises(
@@ -561,12 +585,10 @@ def test_schema_enforcement_named_tensor_schema_1d():
     ):
         wrong_pyfunc_model.predict(pdf)
 
-    wrong_m.signature.inputs = Schema(
-        [
-            TensorSpec(np.dtype(np.uint64), (2, -1), "a"),
-            TensorSpec(np.dtype(np.float32), (-1,), "b"),
-        ]
-    )
+    wrong_m.signature.inputs = Schema([
+        TensorSpec(np.dtype(np.uint64), (2, -1), "a"),
+        TensorSpec(np.dtype(np.float32), (-1,), "b"),
+    ])
     with pytest.raises(
         expected_exception=MlflowException,
         match=re.escape(
@@ -587,19 +609,18 @@ def test_schema_enforcement_named_tensor_schema_1d():
 
 def test_schema_enforcement_named_tensor_schema_multidimensional():
     m = Model()
-    input_schema = Schema(
-        [
-            TensorSpec(np.dtype(np.uint64), (-1, 2, 3), "a"),
-            TensorSpec(np.dtype(np.float32), (-1, 3, 4), "b"),
-        ]
-    )
+    input_schema = Schema([
+        TensorSpec(np.dtype(np.uint64), (-1, 2, 3), "a"),
+        TensorSpec(np.dtype(np.float32), (-1, 3, 4), "b"),
+    ])
     m.signature = ModelSignature(inputs=input_schema)
     pyfunc_model = PyFuncModel(model_meta=m, model_impl=TestModel())
     data_a = np.array(range(12), dtype=np.uint64)
     data_b = np.array(range(24), dtype=np.float32) + 10.0
-    pdf = pd.DataFrame(
-        {"a": data_a.reshape(-1, 2 * 3).tolist(), "b": data_b.reshape(-1, 3 * 4).tolist()}
-    )
+    pdf = pd.DataFrame({
+        "a": data_a.reshape(-1, 2 * 3).tolist(),
+        "b": data_b.reshape(-1, 3 * 4).tolist(),
+    })
     d_inp = {
         "a": data_a.reshape((-1, 2, 3)),
         "b": data_b.reshape((-1, 3, 4)),
@@ -610,9 +631,10 @@ def test_schema_enforcement_named_tensor_schema_multidimensional():
     assert _compare_exact_tensor_dict_input(res, d_inp)
 
     # test dataframe input works for 1d tensor specs and input is converted to dict
-    pdf_contains_numpy_array = pd.DataFrame(
-        {"a": list(data_a.reshape(-1, 2 * 3)), "b": list(data_b.reshape(-1, 3 * 4))}
-    )
+    pdf_contains_numpy_array = pd.DataFrame({
+        "a": list(data_a.reshape(-1, 2 * 3)),
+        "b": list(data_b.reshape(-1, 3 * 4)),
+    })
     res = pyfunc_model.predict(pdf_contains_numpy_array)
     assert _compare_exact_tensor_dict_input(res, d_inp)
 
@@ -659,6 +681,22 @@ def test_missing_value_hint_is_displayed_when_it_should():
     with pytest.raises(MlflowException, match=match) as ex:
         pyfunc_model.predict(pdf)
     assert hint not in str(ex.value.message)
+
+
+@pytest.mark.parametrize("dtype", [None, object, "string"])
+def test_column_schema_enforcement_datetime_from_strings(dtype):
+    m = Model()
+    m.signature = ModelSignature(inputs=Schema([ColSpec("datetime", "d")]))
+    pyfunc_model = PyFuncModel(model_meta=m, model_impl=TestModel())
+    expected = [pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02 03:04:05")]
+    # pandas 3 infers the default column as StringDtype; object is what pandas 2 infers.
+    # "string" gives StringDtype on both.
+    pdf = pd.DataFrame({"d": ["2024-01-01", "2024-01-02 03:04:05"]}, dtype=dtype)
+    res = pyfunc_model.predict(pdf)
+    assert res["d"].dtype == np.dtype("datetime64[ns]")
+    assert res["d"].tolist() == expected
+    with pytest.raises(MlflowException, match="Failed to convert column d"):
+        pyfunc_model.predict(pd.DataFrame({"d": ["not a date"]}, dtype=dtype))
 
 
 def test_column_schema_enforcement_no_col_names():
@@ -904,14 +942,12 @@ def test_schema_enforcement_for_inputs_style_orientation_of_dataframe(orient):
 
 
 def test_schema_enforcement_for_optional_columns():
-    input_schema = Schema(
-        [
-            ColSpec("double", "a"),
-            ColSpec("double", "b"),
-            ColSpec("string", "c", required=False),
-            ColSpec("long", "d", required=False),
-        ]
-    )
+    input_schema = Schema([
+        ColSpec("double", "a"),
+        ColSpec("double", "b"),
+        ColSpec("string", "c", required=False),
+        ColSpec("long", "d", required=False),
+    ])
     signature = ModelSignature(inputs=input_schema)
     test_data_with_all_cols = {"a": [1.0], "b": [1.0], "c": ["something"], "d": [2]}
     test_data_with_only_required_cols = {"a": [1.0], "b": [1.0]}
@@ -937,6 +973,98 @@ def test_schema_enforcement_for_optional_columns():
     pd_data = pd.DataFrame(test_missing_required)
     with pytest.raises(MlflowException, match="Model is missing inputs"):
         _enforce_schema(pd_data, signature.inputs)
+
+
+@pytest.mark.parametrize("first_row", [{"a": 1}, {"a": 1, "b": None}])
+@pytest.mark.parametrize(
+    ("value", "dtype"),
+    [(3, DataType.long), (2**53 - 1, DataType.long), (np.int32(-(2**31)), DataType.integer)],
+)
+def test_inferred_signature_accepts_optional_integer_column(first_row, value, dtype):
+    data = [first_row, {"a": 2, "b": value}]
+    signature = infer_signature(data)
+
+    assert signature.inputs == Schema([
+        ColSpec(DataType.long, "a"),
+        ColSpec(dtype, "b", required=False),
+    ])
+    pd.testing.assert_frame_equal(_enforce_schema(data, signature.inputs), pd.DataFrame(data))
+
+
+@pytest.mark.parametrize(
+    ("dtype", "values"),
+    [
+        (DataType.long, [3.0]),
+        (DataType.long, [None, 3.5]),
+        (DataType.long, [None, np.inf]),
+        (DataType.long, [None, 2**53 + 1]),
+        (DataType.integer, [None, 2**31]),
+        (DataType.integer, [None, -(2**31) - 1]),
+    ],
+)
+def test_optional_integer_column_rejects_unsafe_floats(dtype, values):
+    schema = Schema([ColSpec(dtype, "b", required=False)])
+    with pytest.raises(MlflowException, match="Incompatible input types for column b"):
+        _enforce_schema(pd.DataFrame({"b": values}), schema)
+
+
+@pytest.fixture
+def optional_integer_model_path(tmp_path):
+    class IdentityModel(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    example = [{"a": 1}, {"a": 2, "b": 3}]
+    path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        path=path, python_model=IdentityModel(), input_example=example, pip_requirements=[]
+    )
+    return path
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [{"a": 1}, {"a": 2, "b": 3}],
+        [{"a": 1}],
+        [{"a": 2, "b": 3}],
+    ],
+    ids=["partially-missing", "omitted", "fully-populated"],
+)
+def test_optional_integer_column_in_saved_input_example(optional_integer_model_path, data):
+    model = mlflow.pyfunc.load_model(optional_integer_model_path)
+    assert model.metadata.signature is not None
+    assert model.metadata.signature.inputs == Schema([
+        ColSpec(DataType.long, "a"),
+        ColSpec(DataType.long, "b", required=False),
+    ])
+    pd.testing.assert_frame_equal(model.predict(data), pd.DataFrame(data))
+
+
+@pytest.mark.parametrize("format_key", ["dataframe_records", "dataframe_split"])
+@pytest.mark.parametrize(("value", "status_code"), [(3, 200), (3.5, 400)])
+def test_optional_integer_column_in_dataframe_requests(
+    optional_integer_model_path, format_key, value, status_code
+):
+    if format_key == "dataframe_records":
+        data = [{"a": 1}, {"a": 2, "b": value}]
+    else:
+        data = {"columns": ["a", "b"], "data": [[1, None], [2, value]]}
+
+    response = score_model_in_process(
+        optional_integer_model_path,
+        data=json.dumps({format_key: data}),
+        content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
+    )
+
+    assert response.status_code == status_code, response.content
+    if status_code == 200:
+        pd.testing.assert_frame_equal(
+            pd.DataFrame(response.json()["predictions"]),
+            pd.DataFrame({"a": [1, 2], "b": [None, 3]}),
+        )
+    else:
+        assert "Incompatible input types for column b" in response.json()["message"]
 
 
 def test_schema_enforcement_for_list_inputs_back_compatibility_check():
@@ -1154,33 +1282,27 @@ def test_enforce_params_schema_with_success():
         "bool_list": [True, False],
         "object": {"a": 1, "b": ["x", "y"], "c": {"d": 2}},
     }
-    test_schema = ParamSchema(
-        [
-            ParamSpec("str_param", DataType.string, "str_a", None),
-            ParamSpec("int_param", DataType.integer, np.int32(1), None),
-            ParamSpec("bool_param", DataType.boolean, True, None),
-            ParamSpec("double_param", DataType.double, 1.0, None),
-            ParamSpec("float_param", DataType.float, np.float32(0.1), None),
-            ParamSpec("long_param", DataType.long, 100, None),
-            ParamSpec(
-                "datetime_param", DataType.datetime, np.datetime64("2023-06-26 00:00:00"), None
-            ),
-            ParamSpec("str_list", DataType.string, ["a", "b", "c"], (-1,)),
-            ParamSpec("bool_list", DataType.boolean, [True, False], (-1,)),
-            ParamSpec(
-                "object",
-                Object(
-                    [
-                        Property("a", DataType.long),
-                        Property("b", Array(DataType.string)),
-                        Property("c", Object([Property("d", DataType.long)])),
-                    ]
-                ),
-                {"a": 1, "b": ["x", "y"], "c": {"d": 2}},
-                None,
-            ),
-        ]
-    )
+    test_schema = ParamSchema([
+        ParamSpec("str_param", DataType.string, "str_a", None),
+        ParamSpec("int_param", DataType.integer, np.int32(1), None),
+        ParamSpec("bool_param", DataType.boolean, True, None),
+        ParamSpec("double_param", DataType.double, 1.0, None),
+        ParamSpec("float_param", DataType.float, np.float32(0.1), None),
+        ParamSpec("long_param", DataType.long, 100, None),
+        ParamSpec("datetime_param", DataType.datetime, np.datetime64("2023-06-26 00:00:00"), None),
+        ParamSpec("str_list", DataType.string, ["a", "b", "c"], (-1,)),
+        ParamSpec("bool_list", DataType.boolean, [True, False], (-1,)),
+        ParamSpec(
+            "object",
+            Object([
+                Property("a", DataType.long),
+                Property("b", Array(DataType.string)),
+                Property("c", Object([Property("d", DataType.long)])),
+            ]),
+            {"a": 1, "b": ["x", "y"], "c": {"d": 2}},
+            None,
+        ),
+    ])
     assert _enforce_params_schema(test_parameters, test_schema) == test_parameters
 
     # Correct parameters & schema with array
@@ -1188,27 +1310,24 @@ def test_enforce_params_schema_with_success():
         "double_array": np.array([1.0, 2.0]),
         "float_array": np.array([np.float32(1.0), np.float32(2.0)]),
         "long_array": np.array([1, 2]),
-        "datetime_array": np.array(
-            [np.datetime64("2023-06-26 00:00:00"), np.datetime64("2023-06-26 00:00:00")]
-        ),
+        "datetime_array": np.array([
+            np.datetime64("2023-06-26 00:00:00"),
+            np.datetime64("2023-06-26 00:00:00"),
+        ]),
     }
-    schema = ParamSchema(
-        [
-            ParamSpec("double_array", DataType.double, np.array([1.0, 2.0]), (-1,)),
-            ParamSpec(
-                "float_array", DataType.float, np.array([np.float32(1.0), np.float32(2.0)]), (-1,)
-            ),
-            ParamSpec("long_array", DataType.long, np.array([1, 2]), (-1,)),
-            ParamSpec(
-                "datetime_array",
-                DataType.datetime,
-                np.array(
-                    [np.datetime64("2023-06-26 00:00:00"), np.datetime64("2023-06-26 00:00:00")]
-                ),
-                (-1,),
-            ),
-        ]
-    )
+    schema = ParamSchema([
+        ParamSpec("double_array", DataType.double, np.array([1.0, 2.0]), (-1,)),
+        ParamSpec(
+            "float_array", DataType.float, np.array([np.float32(1.0), np.float32(2.0)]), (-1,)
+        ),
+        ParamSpec("long_array", DataType.long, np.array([1, 2]), (-1,)),
+        ParamSpec(
+            "datetime_array",
+            DataType.datetime,
+            np.array([np.datetime64("2023-06-26 00:00:00"), np.datetime64("2023-06-26 00:00:00")]),
+            (-1,),
+        ),
+    ])
     for param, value in params.items():
         assert (_enforce_params_schema(params, schema)[param] == value).all()
 
@@ -1282,9 +1401,10 @@ def test_enforce_params_schema_with_success():
 
     # Add default values if the parameter is not provided
     test_parameters = {"a": "str_a"}
-    test_schema = ParamSchema(
-        [ParamSpec("a", DataType.string, ""), ParamSpec("b", DataType.long, 1)]
-    )
+    test_schema = ParamSchema([
+        ParamSpec("a", DataType.string, ""),
+        ParamSpec("b", DataType.long, 1),
+    ])
     updated_parameters = {"b": 1}
     updated_parameters.update(test_parameters)
     assert _enforce_params_schema(test_parameters, test_schema) == updated_parameters
@@ -1346,27 +1466,35 @@ def test_enforce_params_schema_add_default_values():
     assert loaded_predict == ["string", [1, 2, 3]]
 
 
+def test_enforce_params_schema_default_values_are_not_shared_across_calls():
+    schema = _infer_param_schema({"filters": {"customer": "any"}, "stop": ["a"]})
+
+    params = _enforce_params_schema(None, schema)
+    params["filters"]["customer"] = "acme"
+    params["stop"].append("b")
+
+    assert _enforce_params_schema(None, schema) == {"filters": {"customer": "any"}, "stop": ["a"]}
+
+
 def test_enforce_params_schema_errors():
     # Raise error when failing to convert value to DataType.datetime
-    test_schema = ParamSchema(
-        [ParamSpec("datetime_param", DataType.datetime, np.datetime64("2023-06-06"))]
-    )
+    test_schema = ParamSchema([
+        ParamSpec("datetime_param", DataType.datetime, np.datetime64("2023-06-06"))
+    ])
     with pytest.raises(
         MlflowException,
         match=r"Failed to convert value `1.0` from type `<class 'float'>` to `DataType.datetime`",
     ):
         _enforce_params_schema({"datetime_param": 1.0}, test_schema)
     # With array
-    test_schema = ParamSchema(
-        [
-            ParamSpec(
-                "datetime_array",
-                DataType.datetime,
-                np.array([np.datetime64("2023-06-06"), np.datetime64("2023-06-06")]),
-                (-1,),
-            )
-        ]
-    )
+    test_schema = ParamSchema([
+        ParamSpec(
+            "datetime_array",
+            DataType.datetime,
+            np.array([np.datetime64("2023-06-06"), np.datetime64("2023-06-06")]),
+            (-1,),
+        )
+    ])
     with pytest.raises(
         MlflowException,
         match=r"Failed to convert value `1.0` from type `<class 'float'>` to `DataType.datetime`",
@@ -1380,9 +1508,9 @@ def test_enforce_params_schema_errors():
     ):
         _enforce_params_schema({"float_param": "a"}, test_schema)
     # With array
-    test_schema = ParamSchema(
-        [ParamSpec("float_array", DataType.float, np.array([np.float32(1), np.float32(2)]), (-1,))]
-    )
+    test_schema = ParamSchema([
+        ParamSpec("float_array", DataType.float, np.array([np.float32(1), np.float32(2)]), (-1,))
+    ])
     with pytest.raises(
         MlflowException, match=r"Failed to validate type and shape for 'float_array'"
     ):
@@ -1415,13 +1543,11 @@ def test_enforce_params_schema_errors():
 
     # Raise error if invalid parameters are passed
     test_parameters = {"a": True, "b": (1, 2), "c": b"test"}
-    test_schema = ParamSchema(
-        [
-            ParamSpec("a", DataType.boolean, False),
-            ParamSpec("b", DataType.string, [], (-1,)),
-            ParamSpec("c", DataType.string, ""),
-        ]
-    )
+    test_schema = ParamSchema([
+        ParamSpec("a", DataType.boolean, False),
+        ParamSpec("b", DataType.string, [], (-1,)),
+        ParamSpec("c", DataType.string, ""),
+    ])
     with pytest.raises(
         MlflowException,
         match=re.escape(
@@ -1657,17 +1783,15 @@ def test_schema_enforcement_all_feature_types_pandas():
         "double_nullable": [1.0, 2.0, None],
     }
     df = pd.DataFrame.from_dict(data)
-    schema = Schema(
-        [
-            ColSpec(DataType.long, "long"),
-            ColSpec(DataType.boolean, "bool"),
-            ColSpec(DataType.string, "string"),
-            ColSpec(DataType.datetime, "datetime"),
-            ColSpec(DataType.boolean, "bool_nullable", required=False),
-            ColSpec(DataType.string, "string_nullable", required=False),
-            ColSpec(DataType.double, "double_nullable", required=False),
-        ]
-    )
+    schema = Schema([
+        ColSpec(DataType.long, "long"),
+        ColSpec(DataType.boolean, "bool"),
+        ColSpec(DataType.string, "string"),
+        ColSpec(DataType.datetime, "datetime"),
+        ColSpec(DataType.boolean, "bool_nullable", required=False),
+        ColSpec(DataType.string, "string_nullable", required=False),
+        ColSpec(DataType.double, "double_nullable", required=False),
+    ])
     pd.testing.assert_frame_equal(_enforce_schema(df, schema), df, check_dtype=False)
 
 
@@ -1693,11 +1817,10 @@ def test_enforce_schema_in_python_model_serving(sample_params_basic):
         "bool_list": [True, False],
         "double_array": np.array([1.0, 2.0]),
     }
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=dump_input_data(["a", "b"], params=test_params),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200
     prediction = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -1713,11 +1836,10 @@ def test_enforce_schema_in_python_model_serving(sample_params_basic):
     with pytest.raises(TypeError, match=r"Object of type int32 is not JSON serializable"):
         dump_input_data(["a", "b"], params={"int_param": np.int32(1)})
 
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=dump_input_data(["a", "b"], params={"double_param": "invalid"}),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 400
     assert (
@@ -1727,11 +1849,10 @@ def test_enforce_schema_in_python_model_serving(sample_params_basic):
 
     # Can not pass bytes to request
     with pytest.raises(TypeError, match=r"Object of type bytes is not JSON serializable"):
-        pyfunc_serve_and_score_model(
+        score_model_in_process(
             model_info.model_uri,
             data=dump_input_data(["a", "b"], params={"str_param": b"bytes"}),
             content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-            extra_args=["--env-manager", "local"],
         )
 
 
@@ -1811,11 +1932,10 @@ cloudpickle==2.2.1
     assert local_predict.values[0].tolist() == ["input"]
 
     # model serving is compatible
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_uri,
         data=dump_input_data(["a", "b"]),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200
     prediction = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -1909,11 +2029,10 @@ pandas==2.0.3
     assert local_predict.values[0].tolist() == ["input"]
 
     # model serving is compatible
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_uri,
         data=dump_input_data(["a", "b"]),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200
     prediction = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -2114,11 +2233,10 @@ def test_pyfunc_model_input_example_with_params(
             else:
                 payload = json.dumps({"inputs": example})
 
-        response = pyfunc_serve_and_score_model(
+        response = score_model_in_process(
             model_info.model_uri,
             data=payload,
             content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-            extra_args=["--env-manager", "local"],
         )
         assert response.status_code == 200, response.content
         result = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -2208,9 +2326,10 @@ def assert_equal(a, b):
         (
             [{"a": ["sentence1", "sentence2"], "b": ["answer1", "answer2"]}],
             ModelSignature(
-                Schema(
-                    [ColSpec(Array(DataType.string), "a"), ColSpec(Array(DataType.string), "b")]
-                ),
+                Schema([
+                    ColSpec(Array(DataType.string), "a"),
+                    ColSpec(Array(DataType.string), "b"),
+                ]),
                 Schema([ColSpec(DataType.string, "output")]),
             ),
             pd.DataFrame([{"a": ["sentence1", "sentence2"], "b": ["answer1", "answer2"]}]),
@@ -2219,21 +2338,17 @@ def assert_equal(a, b):
         (
             {"messages": [{"role": "user", "content": "some question"}]},
             ModelSignature(
-                Schema(
-                    [
-                        ColSpec(
-                            Array(
-                                Object(
-                                    [
-                                        Property("role", DataType.string),
-                                        Property("content", DataType.string),
-                                    ]
-                                )
-                            ),
-                            "messages",
-                        )
-                    ]
-                ),
+                Schema([
+                    ColSpec(
+                        Array(
+                            Object([
+                                Property("role", DataType.string),
+                                Property("content", DataType.string),
+                            ])
+                        ),
+                        "messages",
+                    )
+                ]),
                 Schema([ColSpec(DataType.string, "output")]),
             ),
             # we assume the field is array so we need another list wrapper
@@ -2263,11 +2378,10 @@ def test_input_example_validation_during_logging(
     mlflow_model = Model.load(model_info.model_uri)
     local_path = _download_artifact_from_uri(model_info.model_uri, output_path=tmp_path)
     serving_input_example = mlflow_model.get_serving_input(local_path)
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=serving_input_example,
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200, response.content
     if is_unified_llm_input(example):
@@ -2320,12 +2434,10 @@ def test_pyfunc_schema_inference_not_generate_trace():
         ),
         (
             {"query": ["sentence_1", "sentence_2"], "table": "some_table"},
-            Schema(
-                [
-                    ColSpec(DataType.string, name="query"),
-                    ColSpec(DataType.string, name="table"),
-                ]
-            ),
+            Schema([
+                ColSpec(DataType.string, name="query"),
+                ColSpec(DataType.string, name="table"),
+            ]),
         ),
         (
             [{"query": "sentence"}, {"query": "sentence"}],
@@ -2336,12 +2448,10 @@ def test_pyfunc_schema_inference_not_generate_trace():
                 {"query": ["sentence_1", "sentence_2"], "table": "some_table"},
                 {"query": ["sentence_1", "sentence_2"], "table": "some_table"},
             ],
-            Schema(
-                [
-                    ColSpec(DataType.string, name="query"),
-                    ColSpec(DataType.string, name="table"),
-                ]
-            ),
+            Schema([
+                ColSpec(DataType.string, name="query"),
+                ColSpec(DataType.string, name="table"),
+            ]),
         ),
     ],
 )
@@ -2383,12 +2493,10 @@ def test_pyfunc_model_schema_enforcement_with_dicts_and_lists(data, schema):
         ),
         (
             {"query": ["sentence_1", "sentence_2"], "table": "some_table"},
-            Schema(
-                [
-                    ColSpec(DataType.string, name="query"),
-                    ColSpec(DataType.string, name="table"),
-                ]
-            ),
+            Schema([
+                ColSpec(DataType.string, name="query"),
+                ColSpec(DataType.string, name="table"),
+            ]),
         ),
     ],
 )
@@ -2417,11 +2525,10 @@ def test_pyfunc_model_serving_with_dicts(data, schema, format_key):
     elif format_key in ("dataframe_split", "dataframe_records"):
         payload = {format_key: df.to_dict(orient=format_key[10:])}
 
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=json.dumps(payload),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200, response.content
     result = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -2441,12 +2548,10 @@ def test_pyfunc_model_serving_with_dicts(data, schema, format_key):
                 {"query": ["sentence_1", "sentence_2"], "table": "some_table"},
                 {"query": ["sentence_1", "sentence_2"], "table": "some_table"},
             ],
-            Schema(
-                [
-                    ColSpec(DataType.string, name="query"),
-                    ColSpec(DataType.string, name="table"),
-                ]
-            ),
+            Schema([
+                ColSpec(DataType.string, name="query"),
+                ColSpec(DataType.string, name="table"),
+            ]),
         ),
     ],
 )
@@ -2471,11 +2576,10 @@ def test_pyfunc_model_serving_with_lists_of_dicts(data, schema, format_key):
     elif format_key in ("dataframe_split", "dataframe_records"):
         payload = {format_key: df.to_dict(orient=format_key[10:])}
 
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=json.dumps(payload),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200, response.content
     result = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -2492,42 +2596,34 @@ def test_pyfunc_model_serving_with_lists_of_dicts(data, schema, format_key):
         ),
         (
             {"query": {"a": "a", "b": 1}},
-            Schema(
-                [
-                    ColSpec(
-                        Object([Property("a", DataType.string), Property("b", DataType.long)]),
-                        "query",
-                    )
-                ]
-            ),
+            Schema([
+                ColSpec(
+                    Object([Property("a", DataType.string), Property("b", DataType.long)]),
+                    "query",
+                )
+            ]),
         ),
         (
             {"query": ["sentence_1", "sentence_2"], "table": "some_table"},
-            Schema(
-                [
-                    ColSpec(Array(DataType.string), name="query"),
-                    ColSpec(DataType.string, name="table"),
-                ]
-            ),
+            Schema([
+                ColSpec(Array(DataType.string), name="query"),
+                ColSpec(DataType.string, name="table"),
+            ]),
         ),
         (
             {"query": [{"name": "value", "age": 10}, {"name": "value"}], "table": ["some_table"]},
-            Schema(
-                [
-                    ColSpec(
-                        Array(
-                            Object(
-                                [
-                                    Property("name", DataType.string),
-                                    Property("age", DataType.long, required=False),
-                                ]
-                            )
-                        ),
-                        name="query",
+            Schema([
+                ColSpec(
+                    Array(
+                        Object([
+                            Property("name", DataType.string),
+                            Property("age", DataType.long, required=False),
+                        ])
                     ),
-                    ColSpec(Array(DataType.string), name="table"),
-                ]
-            ),
+                    name="query",
+                ),
+                ColSpec(Array(DataType.string), name="table"),
+            ]),
         ),
         (
             [{"query": "sentence"}, {"query": "sentence"}],
@@ -2538,12 +2634,10 @@ def test_pyfunc_model_serving_with_lists_of_dicts(data, schema, format_key):
                 {"query": ["sentence_1", "sentence_2"], "table": "some_table"},
                 {"query": ["sentence_1", "sentence_2"]},
             ],
-            Schema(
-                [
-                    ColSpec(Array(DataType.string), name="query"),
-                    ColSpec(DataType.string, name="table", required=False),
-                ]
-            ),
+            Schema([
+                ColSpec(Array(DataType.string), name="query"),
+                ColSpec(DataType.string, name="table", required=False),
+            ]),
         ),
     ],
 )
@@ -2617,11 +2711,10 @@ def test_pyfunc_model_scoring_with_objects_and_arrays(data, format_key):
     elif format_key == "dataframe_records":
         payload = {format_key: df.to_dict(orient="records")}
 
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=json.dumps(payload),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200, response.content
     result = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -2652,11 +2745,10 @@ def test_pyfunc_model_scoring_with_objects_and_arrays_instances(data):
         )
 
     df = pd.DataFrame(data) if isinstance(data, list) else pd.DataFrame([data])
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=json.dumps({"instances": data}),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200, response.content
     result = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -2690,11 +2782,10 @@ def test_pyfunc_model_scoring_with_objects_and_arrays_instances_errors(data):
             signature=infer_signature(data),
         )
 
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=json.dumps({"instances": data}),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 400, response.content
     assert "Failed to enforce schema" in json.loads(response.content.decode("utf-8"))["message"]
@@ -2732,11 +2823,10 @@ def test_pyfunc_model_scoring_instances_backwards_compatibility(data, schema):
             signature=ModelSignature(schema),
         )
 
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=json.dumps({"instances": data}),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200, response.content
     result = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -2790,6 +2880,98 @@ def test_pyfunc_model_schema_enforcement_nested_array(data, schema):
 
 
 @pytest.mark.parametrize(
+    ("complex_type", "values"),
+    [
+        (Array(DataType.string), [["a"], ["b"], ["c"], ["d"]]),
+        (
+            Object([Property("value", DataType.string)]),
+            [{"value": value} for value in "abcd"],
+        ),
+        (Map(value_type=DataType.string), [{"key": value} for value in "abcd"]),
+    ],
+)
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize(
+    "index", [range(4), pd.Index(["first", "second", "third", "fourth"], name="row_id")]
+)
+def test_pyfunc_model_preserves_nondefault_dataframe_index(complex_type, values, named, index):
+    df = pd.DataFrame({"scalar": [1.0, 2.0, 3.0, 4.0], "complex": values}, index=index)
+    filtered_df = df.iloc[2:]
+    schema = Schema([
+        ColSpec(DataType.double, name="scalar" if named else None),
+        ColSpec(complex_type, name="complex" if named else None),
+    ])
+    model = Model()
+    model.signature = ModelSignature(inputs=schema)
+    pyfunc_model = PyFuncModel(model_meta=model, model_impl=TestModel())
+
+    pd.testing.assert_frame_equal(pyfunc_model.predict(filtered_df), filtered_df)
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_pyfunc_model_preserves_nondefault_dataframe_index_scalar_only(named):
+    df = pd.DataFrame(
+        {"scalar": [1, 2, 3, 4]},
+        index=pd.Index(["first", "second", "third", "fourth"], name="row_id"),
+        dtype=np.int32,
+    )
+    filtered_df = df.iloc[2:]
+    schema = Schema([ColSpec(DataType.double, name="scalar" if named else None)])
+    model = Model()
+    model.signature = ModelSignature(inputs=schema)
+    pyfunc_model = PyFuncModel(model_meta=model, model_impl=TestModel())
+
+    pd.testing.assert_frame_equal(pyfunc_model.predict(filtered_df), filtered_df.astype(float))
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_loaded_pyfunc_model_preserves_nondefault_dataframe_index(tmp_path, named):
+    class IdentityModel(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input, params=None):
+            return model_input
+
+    df = pd.DataFrame(
+        {"scalar": [3.0, 4.0], "complex": [["c"], ["d"]]},
+        index=pd.Index(["third", "fourth"], name="row_id"),
+    )
+    schema = Schema([
+        ColSpec(DataType.double, name="scalar" if named else None),
+        ColSpec(Array(DataType.string), name="complex" if named else None),
+    ])
+    model_path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        path=model_path,
+        python_model=IdentityModel(),
+        signature=ModelSignature(inputs=schema),
+        pip_requirements=["mlflow"],
+    )
+
+    pd.testing.assert_frame_equal(mlflow.pyfunc.load_model(model_path).predict(df), df)
+
+
+def test_loaded_pyfunc_model_preserves_datetime_lists(tmp_path):
+    class CalendarModel(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return [value.year for value in model_input.iloc[0]["dates"]]
+
+    data = pd.DataFrame({"dates": [[datetime.datetime(2025, 1, 2), datetime.datetime(2025, 1, 3)]]})
+    model = CalendarModel()
+    signature = infer_signature(data)
+    assert signature.inputs == Schema([ColSpec(Array(DataType.datetime), name="dates")])
+    assert model.predict(None, data) == [2025, 2025]
+
+    model_path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        path=model_path,
+        python_model=model,
+        signature=signature,
+        pip_requirements=[],
+    )
+
+    assert mlflow.pyfunc.load_model(model_path).predict(data) == [2025, 2025]
+
+
+@pytest.mark.parametrize(
     ("data", "schema"),
     [
         (
@@ -2840,21 +3022,17 @@ def test_pyfunc_model_schema_enforcement_nested_array(data, schema):
                     {"c": {"key1": "c1"}},
                 ]
             },
-            Schema(
-                [
-                    ColSpec(
-                        Map(
-                            value_type=Object(
-                                [
-                                    Property("key1", DataType.string),
-                                    Property("key2", DataType.long, required=False),
-                                ]
-                            )
-                        ),
-                        name="object_in_map",
-                    )
-                ]
-            ),
+            Schema([
+                ColSpec(
+                    Map(
+                        value_type=Object([
+                            Property("key1", DataType.string),
+                            Property("key2", DataType.long, required=False),
+                        ])
+                    ),
+                    name="object_in_map",
+                )
+            ]),
         ),
         (
             {
@@ -2873,19 +3051,15 @@ def test_pyfunc_model_schema_enforcement_nested_array(data, schema):
                     {"key1": {"d": 6}},
                 ]
             },
-            Schema(
-                [
-                    ColSpec(
-                        Object(
-                            [
-                                Property("key1", Map(value_type=DataType.long)),
-                                Property("key2", Map(value_type=DataType.long), required=False),
-                            ]
-                        ),
-                        name="map_in_object",
-                    )
-                ]
-            ),
+            Schema([
+                ColSpec(
+                    Object([
+                        Property("key1", Map(value_type=DataType.long)),
+                        Property("key2", Map(value_type=DataType.long), required=False),
+                    ]),
+                    name="map_in_object",
+                )
+            ]),
         ),
     ],
 )
@@ -2921,11 +3095,10 @@ def test_pyfunc_model_schema_enforcement_map_type(data, schema, format_key):
 
             return super().default(o)
 
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=json.dumps(payload, cls=CustomJsonEncoder),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200, response.content
     result = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -2949,24 +3122,20 @@ def test_pyfunc_model_schema_enforcement_map_type(data, schema, format_key):
                     "array_column": [{"name": "value"}],
                 },
             ],
-            Schema(
-                [
-                    ColSpec(
-                        Object(
-                            [
-                                Property("query", Array(DataType.string)),
-                                Property("table", DataType.string, required=False),
-                            ]
-                        ),
-                        "object_column",
-                    ),
-                    ColSpec(DataType.string, "string_column"),
-                    ColSpec(
-                        Array(Object([Property("name", DataType.string)])),
-                        "array_column",
-                    ),
-                ]
-            ),
+            Schema([
+                ColSpec(
+                    Object([
+                        Property("query", Array(DataType.string)),
+                        Property("table", DataType.string, required=False),
+                    ]),
+                    "object_column",
+                ),
+                ColSpec(DataType.string, "string_column"),
+                ColSpec(
+                    Array(Object([Property("name", DataType.string)])),
+                    "array_column",
+                ),
+            ]),
         ),
     ],
 )
@@ -2997,11 +3166,10 @@ def test_pyfunc_model_schema_enforcement_complex(data, schema, format_key):
     elif format_key == "dataframe_records":
         payload = {format_key: df.to_dict(orient="records")}
 
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=json.dumps(payload),
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200, response.content
     result = json.loads(response.content.decode("utf-8"))["predictions"]
@@ -3079,30 +3247,28 @@ def test_zero_or_one_longs_convert_to_floats():
                     "text": "Hello?",
                 }
             ],
-            Schema(
-                [
-                    ColSpec(
-                        Array(
-                            Object(
-                                properties=[
-                                    Property("content", DataType.string),
-                                    Property("additional_kwargs", AnyType(), required=False),
-                                    Property("response_metadata", AnyType(), required=False),
-                                    Property("type", DataType.string),
-                                    Property("name", AnyType(), required=False),
-                                    Property("id", AnyType(), required=False),
-                                    Property("example", DataType.boolean, required=False),
-                                    Property("tool_calls", AnyType(), required=False),
-                                    Property("invalid_tool_calls", AnyType(), required=False),
-                                    Property("usage_metadata", AnyType(), required=False),
-                                ]
-                            )
-                        ),
-                        name="messages",
+            Schema([
+                ColSpec(
+                    Array(
+                        Object(
+                            properties=[
+                                Property("content", DataType.string),
+                                Property("additional_kwargs", AnyType(), required=False),
+                                Property("response_metadata", AnyType(), required=False),
+                                Property("type", DataType.string),
+                                Property("name", AnyType(), required=False),
+                                Property("id", AnyType(), required=False),
+                                Property("example", DataType.boolean, required=False),
+                                Property("tool_calls", AnyType(), required=False),
+                                Property("invalid_tool_calls", AnyType(), required=False),
+                                Property("usage_metadata", AnyType(), required=False),
+                            ]
+                        )
                     ),
-                    ColSpec(DataType.string, name="text"),
-                ]
-            ),
+                    name="messages",
+                ),
+                ColSpec(DataType.string, name="text"),
+            ]),
             [
                 {
                     "messages": [
@@ -3145,11 +3311,10 @@ def test_schema_enforcement_for_anytype(input_example, expected_schema, payload_
     pd.testing.assert_frame_equal(prediction, df)
 
     data = convert_input_example_to_serving_input(payload_example)
-    response = pyfunc_serve_and_score_model(
+    response = score_model_in_process(
         model_info.model_uri,
         data=data,
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=["--env-manager", "local"],
     )
     assert response.status_code == 200, response.content
     result = json.loads(response.content.decode("utf-8"))["predictions"]

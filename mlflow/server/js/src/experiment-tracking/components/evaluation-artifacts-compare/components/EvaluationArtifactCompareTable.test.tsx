@@ -1,23 +1,39 @@
+import { jest, describe, beforeAll, afterAll, it, expect } from '@jest/globals';
 import { Provider } from 'react-redux';
-import { RunRowType } from '../../experiment-page/utils/experimentPage.row-types';
+import type { RunRowType } from '../../experiment-page/utils/experimentPage.row-types';
 import { EvaluationArtifactCompareTable } from './EvaluationArtifactCompareTable';
 import { screen, waitFor, renderWithIntl } from '../../../../common/utils/TestUtils.react18';
-import { UseEvaluationArtifactTableDataResult } from '../hooks/useEvaluationArtifactTableData';
+import type { UseEvaluationArtifactTableDataResult } from '../hooks/useEvaluationArtifactTableData';
 import configureStore from 'redux-mock-store';
 import thunk from 'redux-thunk';
 import promiseMiddleware from 'redux-promise-middleware';
 import { BrowserRouter } from '../../../../common/utils/RoutingUtils';
+import { DesignSystemProvider } from '@databricks/design-system';
+import { fetchArtifactPreferPresigned } from '../../../utils/PresignedArtifactUtils';
 
+// eslint-disable-next-line no-restricted-syntax -- TODO(FEINF-4392)
 jest.setTimeout(90000);
 
 jest.mock('../../experiment-page/hooks/useExperimentRunColor', () => ({
   useGetExperimentRunColor: jest.fn().mockReturnValue((_: string) => '#000000'),
 }));
 
+jest.mock('../../../utils/PresignedArtifactUtils', () => ({
+  fetchArtifactPreferPresigned: jest.fn(),
+}));
+
 describe('EvaluationArtifactCompareTable', () => {
   let originalImageSrc: any;
+  const originalCreateObjectURL = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+  const originalRevokeObjectURL = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
 
   beforeAll(() => {
+    jest.mocked(fetchArtifactPreferPresigned).mockResolvedValue(new Blob(['image']));
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: jest.fn().mockReturnValue('blob:evaluation-image'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: jest.fn() });
     // Mock <img> src setter to trigger load callback
     originalImageSrc = Object.getOwnPropertyDescriptor(window.Image.prototype, 'src');
     Object.defineProperty(window.Image.prototype, 'src', {
@@ -30,6 +46,10 @@ describe('EvaluationArtifactCompareTable', () => {
 
   afterAll(() => {
     Object.defineProperty(window.Image.prototype, 'src', originalImageSrc);
+    if (originalCreateObjectURL) Object.defineProperty(URL, 'createObjectURL', originalCreateObjectURL);
+    else delete (URL as Partial<typeof URL>).createObjectURL;
+    if (originalRevokeObjectURL) Object.defineProperty(URL, 'revokeObjectURL', originalRevokeObjectURL);
+    else delete (URL as Partial<typeof URL>).revokeObjectURL;
   });
 
   const renderComponent = (
@@ -37,6 +57,7 @@ describe('EvaluationArtifactCompareTable', () => {
     groupByColumns: string[],
     outputColumnName: string,
     isImageColumn: boolean,
+    highlightedText = '',
   ) => {
     const visibleRuns: RunRowType[] = [
       {
@@ -138,7 +159,6 @@ describe('EvaluationArtifactCompareTable', () => {
     ];
     const onHideRun = jest.fn();
     const onDatasetSelected = jest.fn();
-    const highlightedText = '';
 
     const SAMPLE_STATE = {
       evaluationArtifactsBeingUploaded: {},
@@ -190,16 +210,18 @@ describe('EvaluationArtifactCompareTable', () => {
     renderWithIntl(
       <BrowserRouter>
         <Provider store={mockStore}>
-          <EvaluationArtifactCompareTable
-            resultList={resultList}
-            visibleRuns={visibleRuns}
-            groupByColumns={groupByColumns}
-            onHideRun={onHideRun}
-            onDatasetSelected={onDatasetSelected}
-            highlightedText={highlightedText}
-            outputColumnName={outputColumnName}
-            isImageColumn={isImageColumn}
-          />
+          <DesignSystemProvider>
+            <EvaluationArtifactCompareTable
+              resultList={resultList}
+              visibleRuns={visibleRuns}
+              groupByColumns={groupByColumns}
+              onHideRun={onHideRun}
+              onDatasetSelected={onDatasetSelected}
+              highlightedText={highlightedText}
+              outputColumnName={outputColumnName}
+              isImageColumn={isImageColumn}
+            />
+          </DesignSystemProvider>
         </Provider>
       </BrowserRouter>,
     );
@@ -329,6 +351,27 @@ describe('EvaluationArtifactCompareTable', () => {
           expect(cells.length).toBeGreaterThan(0);
         });
       });
+    });
+  });
+
+  it('does not crash when highlightedText contains special characters', async () => {
+    const resultList: UseEvaluationArtifactTableDataResult = [
+      {
+        key: 'question_1',
+        groupByCellValues: {
+          data: 'question[_1',
+        },
+        cellValues: {
+          run_b: 'answer_1_run_b',
+          run_a: 'answer_1_run_a',
+        },
+        isPendingInputRow: false,
+      },
+    ];
+    renderComponent(resultList, ['data'], 'output', false, '[');
+
+    await waitFor(() => {
+      expect(screen.getByRole('columnheader', { name: 'data' })).toBeInTheDocument();
     });
   });
 
@@ -498,16 +541,18 @@ describe('EvaluationArtifactCompareTable', () => {
     renderWithIntl(
       <BrowserRouter>
         <Provider store={mockStore}>
-          <EvaluationArtifactCompareTable
-            resultList={resultList}
-            visibleRuns={visibleRuns}
-            groupByColumns={groupByColumns}
-            onHideRun={onHideRun}
-            onDatasetSelected={onDatasetSelected}
-            highlightedText={highlightedText}
-            outputColumnName={outputColumnName}
-            isImageColumn={isImageColumn}
-          />
+          <DesignSystemProvider>
+            <EvaluationArtifactCompareTable
+              resultList={resultList}
+              visibleRuns={visibleRuns}
+              groupByColumns={groupByColumns}
+              onHideRun={onHideRun}
+              onDatasetSelected={onDatasetSelected}
+              highlightedText={highlightedText}
+              outputColumnName={outputColumnName}
+              isImageColumn={isImageColumn}
+            />
+          </DesignSystemProvider>
         </Provider>
       </BrowserRouter>,
     );
@@ -751,16 +796,18 @@ describe('EvaluationArtifactCompareTable', () => {
     renderWithIntl(
       <BrowserRouter>
         <Provider store={mockStore}>
-          <EvaluationArtifactCompareTable
-            resultList={resultList}
-            visibleRuns={visibleRuns}
-            groupByColumns={groupByColumns}
-            onHideRun={onHideRun}
-            onDatasetSelected={onDatasetSelected}
-            highlightedText={highlightedText}
-            outputColumnName={outputColumnName}
-            isImageColumn={isImageColumn}
-          />
+          <DesignSystemProvider>
+            <EvaluationArtifactCompareTable
+              resultList={resultList}
+              visibleRuns={visibleRuns}
+              groupByColumns={groupByColumns}
+              onHideRun={onHideRun}
+              onDatasetSelected={onDatasetSelected}
+              highlightedText={highlightedText}
+              outputColumnName={outputColumnName}
+              isImageColumn={isImageColumn}
+            />
+          </DesignSystemProvider>
         </Provider>
       </BrowserRouter>,
     );
@@ -768,8 +815,9 @@ describe('EvaluationArtifactCompareTable', () => {
 
   it('should render the component with images', async () => {
     const imageJson = {
-      url: 'get-artifact?path=fakePathUncompressed&run_uuid=test-run-uuid',
-      compressed_url: 'get-artifact?path=fakePath&run_uuid=test-run-uuid',
+      runUuid: 'test-run-uuid',
+      filepath: 'fakePathUncompressed',
+      compressedFilepath: 'fakePath',
     };
     const resultList: UseEvaluationArtifactTableDataResult = [
       {
@@ -823,10 +871,12 @@ describe('EvaluationArtifactCompareTable', () => {
       const image = screen.getAllByRole('img');
       expect(image.length).toBeGreaterThan(0);
       expect(image[0]).toBeInTheDocument();
-      expect(image[0]).toHaveAttribute(
-        'src',
-        expect.stringContaining('get-artifact?path=fakePath&run_uuid=test-run-uuid'),
-      );
+      expect(image[0]).toHaveAttribute('src', 'blob:evaluation-image');
     });
+    expect(fetchArtifactPreferPresigned).toHaveBeenCalledWith(
+      expect.objectContaining({ runUuid: 'test-run-uuid', path: 'fakePath' }),
+      expect.stringContaining('get-artifact?path=fakePath&run_uuid=test-run-uuid'),
+      expect.any(Function),
+    );
   });
 });

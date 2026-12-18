@@ -339,6 +339,64 @@ def test_safe_patch_returns_original_result_and_ignores_patch_return_value(
     assert patch_impl_called
 
 
+def test_safe_patch_returns_patch_result_when_requested(
+    patch_destination, test_autologging_integration
+):
+    @asyncify(patch_destination.is_async)
+    def patch_impl(original, *args, **kwargs):
+        return ("wrapped", original(*args, **kwargs))
+
+    safe_patch(
+        test_autologging_integration,
+        patch_destination,
+        "fn",
+        patch_impl,
+        return_patch_result=True,
+    )
+    assert run_sync_or_async(patch_destination.fn) == (
+        "wrapped",
+        PATCH_DESTINATION_FN_DEFAULT_RESULT,
+    )
+    assert patch_destination.fn_call_count == 1
+
+
+def test_safe_patch_returns_original_result_when_patch_with_return_patch_result_throws(
+    patch_destination, test_autologging_integration
+):
+    @asyncify(patch_destination.is_async)
+    def patch_impl(original, *args, **kwargs):
+        original(*args, **kwargs)
+        raise Exception("Bad patch postamble")
+
+    safe_patch(
+        test_autologging_integration,
+        patch_destination,
+        "fn",
+        patch_impl,
+        return_patch_result=True,
+    )
+    assert run_sync_or_async(patch_destination.fn) == PATCH_DESTINATION_FN_DEFAULT_RESULT
+    assert patch_destination.fn_call_count == 1
+
+
+def test_safe_patch_with_return_patch_result_calls_original_when_patch_skips_it(
+    patch_destination, test_autologging_integration
+):
+    @asyncify(patch_destination.is_async)
+    def patch_impl(original, *args, **kwargs):
+        return "patch result without calling original"
+
+    safe_patch(
+        test_autologging_integration,
+        patch_destination,
+        "fn",
+        patch_impl,
+        return_patch_result=True,
+    )
+    assert run_sync_or_async(patch_destination.fn) == PATCH_DESTINATION_FN_DEFAULT_RESULT
+    assert patch_destination.fn_call_count == 1
+
+
 @pytest.mark.usefixtures(test_mode_on.__name__)
 def test_safe_patch_validates_arguments_to_original_function_in_test_mode(
     patch_destination, test_autologging_integration
@@ -1256,13 +1314,6 @@ def test_validate_args_throws_when_arg_types_or_values_are_changed():
 
 
 @pytest.mark.usefixtures(test_mode_on.__name__)
-@mock.patch(
-    "mlflow.utils.autologging_utils.safety._VALIDATION_EXEMPT_ARGUMENTS",
-    [
-        ValidationExemptArgument("foo", "fit", lambda x: isinstance(x, int), 1, "x"),
-        ValidationExemptArgument("ml", "flow", lambda z: isinstance(z, list), 0, "cool"),
-    ],
-)
 @pytest.mark.parametrize(
     ("expectation", "al_name", "func_name", "user_args", "user_kwargs", "al_args", "al_kwargs"),
     [
@@ -1365,7 +1416,16 @@ def test_validate_args_throws_when_arg_types_or_values_are_changed():
 def test_validate_args_respects_validation_exemptions(
     expectation, al_name, func_name, user_args, user_kwargs, al_args, al_kwargs
 ):
-    with expectation:
+    with (
+        mock.patch(
+            "mlflow.utils.autologging_utils.safety._VALIDATION_EXEMPT_ARGUMENTS",
+            [
+                ValidationExemptArgument("foo", "fit", lambda x: isinstance(x, int), 1, "x"),
+                ValidationExemptArgument("ml", "flow", lambda z: isinstance(z, list), 0, "cool"),
+            ],
+        ),
+        expectation,
+    ):
         _validate_args(al_name, func_name, user_args, user_kwargs, al_args, al_kwargs)
 
 

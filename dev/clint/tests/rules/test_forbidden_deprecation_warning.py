@@ -1,14 +1,13 @@
 from pathlib import Path
 
 from clint.config import Config
-from clint.linter import Location, lint_file
+from clint.index import SymbolIndex
+from clint.linter import Position, Range, lint_file
 from clint.rules import ForbiddenDeprecationWarning
 
 
-def test_forbidden_deprecation_warning(index_path: Path, tmp_path: Path) -> None:
-    tmp_file = tmp_path / "test.py"
-    tmp_file.write_text(
-        """
+def test_forbidden_deprecation_warning(index: SymbolIndex) -> None:
+    code = """
 import warnings
 
 # Bad - should be flagged
@@ -26,21 +25,16 @@ warnings.warn("message")  # no category specified
 warnings.warn("message", stacklevel=2)  # no category specified
 other_function("message", category=DeprecationWarning)  # not warnings.warn
 """
-    )
-
     config = Config(select={ForbiddenDeprecationWarning.name})
-    results = lint_file(tmp_file, config, index_path)
+    results = lint_file(Path("test.py"), code, config, index)
     assert len(results) == 2
     assert all(isinstance(r.rule, ForbiddenDeprecationWarning) for r in results)
-    assert results[0].loc == Location(4, 34)  # First warnings.warn call
-    assert results[1].loc == Location(7, 13)  # Second warnings.warn call
+    assert results[0].range == Range(Position(4, 34))  # First warnings.warn call
+    assert results[1].range == Range(Position(7, 13))  # Second warnings.warn call
 
 
-def test_forbidden_deprecation_warning_import_variants(index_path: Path, tmp_path: Path) -> None:
-    """Test detection with different import styles."""
-    tmp_file = tmp_path / "test.py"
-    tmp_file.write_text(
-        """
+def test_forbidden_deprecation_warning_import_variants(index: SymbolIndex) -> None:
+    code = """
 import warnings
 from warnings import warn
 import warnings as w
@@ -50,38 +44,28 @@ warnings.warn("message", category=DeprecationWarning)
 warn("message", category=DeprecationWarning)
 w.warn("message", category=DeprecationWarning)
 """
-    )
-
     config = Config(select={ForbiddenDeprecationWarning.name})
-    results = lint_file(tmp_file, config, index_path)
+    results = lint_file(Path("test.py"), code, config, index)
     assert len(results) == 3
     assert all(isinstance(r.rule, ForbiddenDeprecationWarning) for r in results)
 
 
-def test_forbidden_deprecation_warning_parameter_order(index_path: Path, tmp_path: Path) -> None:
-    """Test detection regardless of parameter order."""
-    tmp_file = tmp_path / "test.py"
-    tmp_file.write_text(
-        """
+def test_forbidden_deprecation_warning_parameter_order(index: SymbolIndex) -> None:
+    code = """
 import warnings
 
 # Different parameter orders - should be flagged
 warnings.warn("message", category=DeprecationWarning)
 warnings.warn(category=DeprecationWarning, message="test")
 """
-    )
-
     config = Config(select={ForbiddenDeprecationWarning.name})
-    results = lint_file(tmp_file, config, index_path)
+    results = lint_file(Path("test.py"), code, config, index)
     assert len(results) == 2
     assert all(isinstance(r.rule, ForbiddenDeprecationWarning) for r in results)
 
 
-def test_forbidden_deprecation_warning_positional_args(index_path: Path, tmp_path: Path) -> None:
-    """Test detection with positional arguments."""
-    tmp_file = tmp_path / "test.py"
-    tmp_file.write_text(
-        """
+def test_forbidden_deprecation_warning_positional_args(index: SymbolIndex) -> None:
+    code = """
 import warnings
 
 # Positional arguments - should be flagged
@@ -92,9 +76,7 @@ warnings.warn("message", DeprecationWarning, 2)
 warnings.warn("message", FutureWarning)
 warnings.warn("message")  # no category specified
 """
-    )
-
     config = Config(select={ForbiddenDeprecationWarning.name})
-    results = lint_file(tmp_file, config, index_path)
+    results = lint_file(Path("test.py"), code, config, index)
     assert len(results) == 2
     assert all(isinstance(r.rule, ForbiddenDeprecationWarning) for r in results)

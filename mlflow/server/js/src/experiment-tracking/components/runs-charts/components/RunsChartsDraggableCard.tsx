@@ -23,6 +23,7 @@ interface RunsChartsDraggableCardProps extends RunsChartsCardProps {
   onResizeStop: () => void;
 }
 
+// eslint-disable-next-line react-component-name/react-component-name -- TODO(FEINF-4716)
 export const RunsChartsDraggableCard = memo((props: RunsChartsDraggableCardProps) => {
   const { setElementRef, isInViewport } = useIsInViewport<HTMLDivElement>();
   const { uuid, translateBy, onResizeStart, onResize, onResizeStop, ...cardProps } = props;
@@ -96,7 +97,7 @@ export const RunsChartsDraggableCard = memo((props: RunsChartsDraggableCardProps
         css={{
           backgroundColor: theme.colors.backgroundPrimary,
           border: `1px solid ${theme.colors.border}`,
-          borderRadius: theme.general.borderRadiusBase,
+          borderRadius: theme.borders.borderRadiusMd,
         }}
         ref={setElementRef}
       />
@@ -146,6 +147,7 @@ export const RunsChartsDraggableCard = memo((props: RunsChartsDraggableCardProps
   );
 });
 
+// eslint-disable-next-line react-component-name/react-component-name -- TODO(FEINF-4716)
 const ResizableHandle = forwardRef((props, ref) => {
   const { theme } = useDesignSystemTheme();
   return (
@@ -160,7 +162,7 @@ const ResizableHandle = forwardRef((props, ref) => {
         cursor: 'se-resize',
         lineHeight: 0,
         padding: theme.spacing.xs,
-        color: theme.colors.actionDefaultIconDefault,
+        color: theme.colors.textSecondary,
       }}
     >
       <svg width="8" height="8" viewBox="0 0 8 8">

@@ -9,8 +9,8 @@ import lightgbm as lgb
 import matplotlib as mpl
 import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
-from packaging.version import Version
 from sklearn import datasets
 
 import mlflow
@@ -89,90 +89,21 @@ def test_lgb_autolog_logs_default_params(bst_params, train_set):
     run = get_latest_run()
     params = run.data.params
 
-    expected_params = {
-        "num_boost_round": 100,
-        "keep_training_booster": False,
+    assert params == {
+        **{key: str(value) for key, value in bst_params.items()},
+        "num_boost_round": "100",
+        "keep_training_booster": "False",
     }
-    if Version(lgb.__version__) <= Version("3.3.1"):
-        # The parameter `verbose_eval` in `lightgbm.train` is removed in this PR:
-        # https://github.com/microsoft/LightGBM/pull/4878
-        expected_params["verbose_eval"] = (
-            # The default value of `verbose_eval` in `lightgbm.train` has been changed to 'warn'
-            # in this PR: https://github.com/microsoft/LightGBM/pull/4577
-            "warn" if Version(lgb.__version__) > Version("3.2.1") else True
-        )
-    if Version(lgb.__version__) <= Version("4.5.0"):
-        # these params were removed in this PR:
-        # https://github.com/microsoft/LightGBM/pull/6706
-        expected_params["feature_name"] = "auto"
-        expected_params["categorical_feature"] = "auto"
-
-    expected_params.update(bst_params)
-
-    for key, val in expected_params.items():
-        assert key in params
-        assert params[key] == str(val)
-
-    unlogged_params = [
-        "params",
-        "train_set",
-        "valid_sets",
-        "valid_names",
-        "fobj",
-        "feval",
-        "init_model",
-        "learning_rates",
-        "callbacks",
-    ]
-    if Version(lgb.__version__) <= Version("3.3.1"):
-        # The parameter `evals_result` in `lightgbm.train` is removed in this PR:
-        # https://github.com/microsoft/LightGBM/pull/4882
-        unlogged_params.append("evals_result")
-
-    for param in unlogged_params:
-        assert param not in params
 
 
 def test_lgb_autolog_logs_specified_params(bst_params, train_set):
     mlflow.lightgbm.autolog()
-    expected_params = {
-        "num_boost_round": 10,
+    lgb.train(bst_params, train_set, valid_sets=[train_set], num_boost_round=10)
+    assert get_latest_run().data.params == {
+        **{key: str(value) for key, value in bst_params.items()},
+        "num_boost_round": "10",
+        "keep_training_booster": "False",
     }
-    if Version(lgb.__version__) <= Version("3.3.1"):
-        # The parameter `verbose_eval` in `lightgbm.train` is removed in this PR:
-        # https://github.com/microsoft/LightGBM/pull/4878
-        # The parameter `early_stopping_rounds` in `lightgbm.train` is removed in this PR:
-        # https://github.com/microsoft/LightGBM/pull/4908
-        expected_params["verbose_eval"] = False
-        expected_params["early_stopping_rounds"] = 5
-    lgb.train(bst_params, train_set, valid_sets=[train_set], **expected_params)
-    run = get_latest_run()
-    params = run.data.params
-
-    expected_params.update(bst_params)
-
-    for key, val in expected_params.items():
-        assert key in params
-        assert params[key] == str(val)
-
-    unlogged_params = [
-        "params",
-        "train_set",
-        "valid_sets",
-        "valid_names",
-        "fobj",
-        "feval",
-        "init_model",
-        "learning_rates",
-        "callbacks",
-    ]
-    if Version(lgb.__version__) <= Version("3.3.1"):
-        # The parameter `evals_result` in `lightgbm.train` is removed in this PR:
-        # https://github.com/microsoft/LightGBM/pull/4882
-        unlogged_params.append("evals_result")
-
-    for param in unlogged_params:
-        assert param not in params
 
 
 def test_lgb_autolog_sklearn():
@@ -243,15 +174,13 @@ def test_lgb_autolog_with_sklearn_outputs_do_not_reflect_training_dataset_mutati
     ):
         mlflow.lightgbm.autolog(log_models=True, log_model_signatures=True, log_input_examples=True)
 
-        X = pd.DataFrame(
-            {
-                "Total Volume": [64236.62, 54876.98, 118220.22],
-                "Total Bags": [8696.87, 9505.56, 8145.35],
-                "Small Bags": [8603.62, 9408.07, 8042.21],
-                "Large Bags": [93.25, 97.49, 103.14],
-                "XLarge Bags": [0.0, 0.0, 0.0],
-            }
-        )
+        X = pd.DataFrame({
+            "Total Volume": [64236.62, 54876.98, 118220.22],
+            "Total Bags": [8696.87, 9505.56, 8145.35],
+            "Small Bags": [8603.62, 9408.07, 8042.21],
+            "Large Bags": [93.25, 97.49, 103.14],
+            "XLarge Bags": [0.0, 0.0, 0.0],
+        })
         y = pd.Series([1, 0, 1])
 
         params = {"n_estimators": 10, "reg_lambda": 1}
@@ -271,24 +200,14 @@ def test_lgb_autolog_with_sklearn_outputs_do_not_reflect_training_dataset_mutati
 def test_lgb_autolog_logs_metrics_with_validation_data(bst_params, train_set):
     mlflow.lightgbm.autolog()
     evals_result = {}
-    if Version(lgb.__version__) <= Version("3.3.1"):
-        lgb.train(
-            bst_params,
-            train_set,
-            num_boost_round=10,
-            valid_sets=[train_set],
-            valid_names=["train"],
-            evals_result=evals_result,
-        )
-    else:
-        lgb.train(
-            bst_params,
-            train_set,
-            num_boost_round=10,
-            valid_sets=[train_set],
-            valid_names=["train"],
-            callbacks=[lgb.record_evaluation(evals_result)],
-        )
+    lgb.train(
+        bst_params,
+        train_set,
+        num_boost_round=10,
+        valid_sets=[train_set],
+        valid_names=["train"],
+        callbacks=[lgb.record_evaluation(evals_result)],
+    )
     run = get_latest_run()
     data = run.data
     client = MlflowClient()
@@ -301,6 +220,29 @@ def test_lgb_autolog_logs_metrics_with_validation_data(bst_params, train_set):
     assert {m.key: m.value for m in logged_model.metrics} == data.metrics
 
 
+def test_lgb_autolog_does_not_mutate_callbacks_across_runs(bst_params, train_set):
+    mlflow.lightgbm.autolog()
+    callbacks = [lgb.log_evaluation(period=0)]
+    original_callbacks = list(callbacks)
+    run_ids = []
+    for _ in range(2):
+        with mlflow.start_run() as run:
+            lgb.train(
+                bst_params,
+                train_set,
+                num_boost_round=5,
+                valid_sets=[train_set],
+                valid_names=["train"],
+                callbacks=callbacks,
+            )
+        run_ids.append(run.info.run_id)
+
+    assert callbacks == original_callbacks
+    client = MlflowClient()
+    for run_id in run_ids:
+        assert len(client.get_metric_history(run_id, "train-multi_logloss")) == 5
+
+
 def test_lgb_autolog_logs_metrics_with_multi_validation_data(bst_params, train_set):
     mlflow.lightgbm.autolog()
     evals_result = {}
@@ -308,24 +250,14 @@ def test_lgb_autolog_logs_metrics_with_multi_validation_data(bst_params, train_s
     # To avoid that, create a new Dataset object.
     valid_sets = [train_set, lgb.Dataset(train_set.data)]
     valid_names = ["train", "valid"]
-    if Version(lgb.__version__) <= Version("3.3.1"):
-        lgb.train(
-            bst_params,
-            train_set,
-            num_boost_round=10,
-            valid_sets=valid_sets,
-            valid_names=valid_names,
-            evals_result=evals_result,
-        )
-    else:
-        lgb.train(
-            bst_params,
-            train_set,
-            num_boost_round=10,
-            valid_sets=valid_sets,
-            valid_names=valid_names,
-            callbacks=[lgb.record_evaluation(evals_result)],
-        )
+    lgb.train(
+        bst_params,
+        train_set,
+        num_boost_round=10,
+        valid_sets=valid_sets,
+        valid_names=valid_names,
+        callbacks=[lgb.record_evaluation(evals_result)],
+    )
     run = get_latest_run()
     data = run.data
     client = MlflowClient()
@@ -346,24 +278,14 @@ def test_lgb_autolog_logs_metrics_with_multi_metrics(bst_params, train_set):
     params.update(bst_params)
     valid_sets = [train_set]
     valid_names = ["train"]
-    if Version(lgb.__version__) <= Version("3.3.1"):
-        lgb.train(
-            params,
-            train_set,
-            num_boost_round=10,
-            valid_sets=valid_sets,
-            valid_names=valid_names,
-            evals_result=evals_result,
-        )
-    else:
-        lgb.train(
-            params,
-            train_set,
-            num_boost_round=10,
-            valid_sets=valid_sets,
-            valid_names=valid_names,
-            callbacks=[lgb.record_evaluation(evals_result)],
-        )
+    lgb.train(
+        params,
+        train_set,
+        num_boost_round=10,
+        valid_sets=valid_sets,
+        valid_names=valid_names,
+        callbacks=[lgb.record_evaluation(evals_result)],
+    )
     run = get_latest_run()
     data = run.data
     client = MlflowClient()
@@ -384,24 +306,14 @@ def test_lgb_autolog_logs_metrics_with_multi_validation_data_and_metrics(bst_par
     params.update(bst_params)
     valid_sets = [train_set, lgb.Dataset(train_set.data)]
     valid_names = ["train", "valid"]
-    if Version(lgb.__version__) <= Version("3.3.1"):
-        lgb.train(
-            params,
-            train_set,
-            num_boost_round=10,
-            valid_sets=valid_sets,
-            valid_names=valid_names,
-            evals_result=evals_result,
-        )
-    else:
-        lgb.train(
-            params,
-            train_set,
-            num_boost_round=10,
-            valid_sets=valid_sets,
-            valid_names=valid_names,
-            callbacks=[lgb.record_evaluation(evals_result)],
-        )
+    lgb.train(
+        params,
+        train_set,
+        num_boost_round=10,
+        valid_sets=valid_sets,
+        valid_names=valid_names,
+        callbacks=[lgb.record_evaluation(evals_result)],
+    )
     run = get_latest_run()
     data = run.data
     client = MlflowClient()
@@ -441,24 +353,14 @@ def test_lgb_autolog_batch_metrics_logger_logs_expected_metrics(bst_params, trai
         params.update(bst_params)
         valid_sets = [train_set, lgb.Dataset(train_set.data)]
         valid_names = ["train", "valid"]
-        if Version(lgb.__version__) <= Version("3.3.1"):
-            lgb.train(
-                params,
-                train_set,
-                num_boost_round=10,
-                valid_sets=valid_sets,
-                valid_names=valid_names,
-                evals_result=evals_result,
-            )
-        else:
-            lgb.train(
-                params,
-                train_set,
-                num_boost_round=10,
-                valid_sets=valid_sets,
-                valid_names=valid_names,
-                callbacks=[lgb.record_evaluation(evals_result)],
-            )
+        lgb.train(
+            params,
+            train_set,
+            num_boost_round=10,
+            valid_sets=valid_sets,
+            valid_names=valid_names,
+            callbacks=[lgb.record_evaluation(evals_result)],
+        )
 
     run = get_latest_run()
     original_metrics = run.data.metrics
@@ -474,14 +376,12 @@ def test_lgb_autolog_batch_metrics_logger_logs_expected_metrics(bst_params, trai
 def ranking_dataset(num_rows=100, num_queries=10):
     # https://stackoverflow.com/a/67621253
     num_rows_per_query = num_rows // num_queries
-    df = pd.DataFrame(
-        {
-            "query_id": [i for i in range(num_queries) for _ in range(num_rows_per_query)],
-            "f1": np.random.random(size=(num_rows,)),
-            "f2": np.random.random(size=(num_rows,)),
-            "relevance": np.random.randint(2, size=(num_rows,)),
-        }
-    )
+    df = pd.DataFrame({
+        "query_id": [i for i in range(num_queries) for _ in range(num_rows_per_query)],
+        "f1": np.random.random(size=(num_rows,)),
+        "f2": np.random.random(size=(num_rows,)),
+        "relevance": np.random.randint(2, size=(num_rows,)),
+    })
     train_size = int(num_rows * 0.75)
     df_train = df[:train_size]
     df_valid = df[train_size:]
@@ -521,28 +421,17 @@ def test_lgb_autolog_logs_metrics_with_early_stopping(bst_params, train_set, log
     params.update(bst_params)
     valid_sets = [train_set, lgb.Dataset(train_set.data)]
     valid_names = ["train", "valid"]
-    if Version(lgb.__version__) <= Version("3.3.1"):
-        model = lgb.train(
-            params,
-            train_set,
-            num_boost_round=10,
-            early_stopping_rounds=5,
-            valid_sets=valid_sets,
-            valid_names=valid_names,
-            evals_result=evals_result,
-        )
-    else:
-        model = lgb.train(
-            params,
-            train_set,
-            num_boost_round=10,
-            valid_sets=valid_sets,
-            valid_names=valid_names,
-            callbacks=[
-                lgb.record_evaluation(evals_result),
-                lgb.early_stopping(5),
-            ],
-        )
+    model = lgb.train(
+        params,
+        train_set,
+        num_boost_round=10,
+        valid_sets=valid_sets,
+        valid_names=valid_names,
+        callbacks=[
+            lgb.record_evaluation(evals_result),
+            lgb.early_stopping(5),
+        ],
+    )
     run = get_latest_run()
     data = run.data
     client = MlflowClient()
@@ -768,9 +657,9 @@ def test_lgb_log_datasets(bst_params, train_set, log_datasets):
     dataset_inputs = client.get_run(run_id).inputs.dataset_inputs
     if log_datasets:
         assert len(dataset_inputs) == 1
-        assert dataset_inputs[0].dataset.schema == json.dumps(
-            {"mlflow_colspec": _infer_schema(train_set.data).to_dict()}
-        )
+        assert dataset_inputs[0].dataset.schema == json.dumps({
+            "mlflow_colspec": _infer_schema(train_set.data).to_dict()
+        })
     else:
         assert len(dataset_inputs) == 0
 
@@ -785,13 +674,13 @@ def test_lgb_log_datasets_with_valid_set(bst_params, train_set, valid_set):
     dataset_inputs = client.get_run(run_id).inputs.dataset_inputs
     assert len(dataset_inputs) == 2
     assert dataset_inputs[0].tags[0].value == "train"
-    assert dataset_inputs[0].dataset.schema == json.dumps(
-        {"mlflow_colspec": _infer_schema(train_set.data).to_dict()}
-    )
+    assert dataset_inputs[0].dataset.schema == json.dumps({
+        "mlflow_colspec": _infer_schema(train_set.data).to_dict()
+    })
     assert dataset_inputs[1].tags[0].value == "eval"
-    assert dataset_inputs[1].dataset.schema == json.dumps(
-        {"mlflow_colspec": _infer_schema(valid_set.data).to_dict()}
-    )
+    assert dataset_inputs[1].dataset.schema == json.dumps({
+        "mlflow_colspec": _infer_schema(valid_set.data).to_dict()
+    })
 
 
 def test_lgb_log_datasets_with_valid_set_with_name(bst_params, train_set, valid_set):
@@ -812,3 +701,21 @@ def test_lgb_log_datasets_with_valid_set_with_name(bst_params, train_set, valid_
     assert dataset_inputs[0].tags[0].value == "train"
     assert dataset_inputs[1].tags[0].value == "eval"
     assert dataset_inputs[1].dataset.name == "my_valid_set"
+
+
+def test_lgb_log_datasets_with_polars(bst_params):
+    iris = datasets.load_iris()
+    X = pl.DataFrame(iris.data[:, :2], schema=["f1", "f2"])
+    y = iris.target
+    train_set = lgb.Dataset(X, y, free_raw_data=False)
+
+    with mlflow.start_run() as run:
+        mlflow.lightgbm.autolog(log_datasets=True)
+        lgb.train(bst_params, train_set, num_boost_round=1)
+
+    run_id = run.info.run_id
+    client = MlflowClient()
+    dataset_inputs = client.get_run(run_id).inputs.dataset_inputs
+    assert len(dataset_inputs) == 1
+    assert dataset_inputs[0].tags[0].value == "train"
+    assert dataset_inputs[0].dataset.source_type == "code"

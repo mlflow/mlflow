@@ -5,9 +5,24 @@
  * annotations are already looking good, please remove this comment.
  */
 
-import React from 'react';
+import { test, expect } from '@jest/globals';
 
 import MlflowUtils from './MlflowUtils';
+
+test('getExperimentChatSessionPageRoute encodes session IDs', () => {
+  expect(MlflowUtils.getExperimentChatSessionPageRoute('1', 'plain-id')).toEqual(
+    '/experiments/1/chat-sessions/plain-id',
+  );
+  expect(MlflowUtils.getExperimentChatSessionPageRoute('1', 'web/3f9c2a')).toEqual(
+    '/experiments/1/chat-sessions/web%2F3f9c2a',
+  );
+  expect(MlflowUtils.getExperimentChatSessionPageRoute('1', 'order#1001')).toEqual(
+    '/experiments/1/chat-sessions/order%231001',
+  );
+  expect(MlflowUtils.getExperimentChatSessionPageRoute('1', 'Zm9v+YmFy/cXV4==')).toEqual(
+    '/experiments/1/chat-sessions/Zm9v%2BYmFy%2FcXV4%3D%3D',
+  );
+});
 
 test('baseName', () => {
   expect(MlflowUtils.baseName('foo')).toEqual('foo');
@@ -25,54 +40,58 @@ test('renderNotebookSource', () => {
   const queryParams = '?o=123456789';
 
   expect(MlflowUtils.renderNotebookSource(null, null, null, null, sourceName, null)).toEqual('iris_feature');
-  expect(MlflowUtils.renderNotebookSource(null, notebookId, null, null, sourceName, null)).toEqual(
-    <a title={sourceName} href={`http://localhost/#notebook/${notebookId}`} target="_top">
-      iris_feature
-    </a>,
-  );
-  expect(MlflowUtils.renderNotebookSource(null, notebookId, revisionId, null, sourceName, null)).toEqual(
-    <a title={sourceName} href={`http://localhost/#notebook/${notebookId}/revision/${revisionId}`} target="_top">
-      iris_feature
-    </a>,
-  );
-  expect(MlflowUtils.renderNotebookSource(null, notebookId, revisionId, runUuid, sourceName, null)).toEqual(
+  expect(MlflowUtils.renderNotebookSource(null, notebookId, null, null, sourceName, null)).toMatchInlineSnapshot(`
     <a
-      title={sourceName}
-      href={`http://localhost/#notebook/${notebookId}/revision/${revisionId}/mlflow/run/${runUuid}`}
+      href="http://localhost/#notebook/12345678"
+      onClick={[Function]}
       target="_top"
+      title="/Users/test/iris_feature"
     >
       iris_feature
-    </a>,
-  );
-  expect(MlflowUtils.renderNotebookSource(null, notebookId, revisionId, runUuid, null, null)).toEqual(
+    </a>
+  `);
+  expect(MlflowUtils.renderNotebookSource(null, notebookId, revisionId, null, sourceName, null)).toMatchInlineSnapshot(`
     <a
-      title={MlflowUtils.getDefaultNotebookRevisionName(notebookId, revisionId)}
-      href={`http://localhost/#notebook/${notebookId}/revision/${revisionId}/mlflow/run/${runUuid}`}
+      href="http://localhost/#notebook/12345678/revision/987654"
+      onClick={[Function]}
       target="_top"
-    >
-      {MlflowUtils.getDefaultNotebookRevisionName(notebookId, revisionId)}
-    </a>,
-  );
-  expect(
-    MlflowUtils.renderNotebookSource(null, notebookId, revisionId, runUuid, sourceName, null, nameOverride),
-  ).toEqual(
-    <a
-      title={sourceName}
-      href={`http://localhost/#notebook/${notebookId}/revision/${revisionId}/mlflow/run/${runUuid}`}
-      target="_top"
-    >
-      {nameOverride}
-    </a>,
-  );
-  expect(MlflowUtils.renderNotebookSource(queryParams, notebookId, revisionId, runUuid, sourceName, null)).toEqual(
-    <a
-      title={sourceName}
-      href={`http://localhost/${queryParams}#notebook/${notebookId}/revision/${revisionId}/mlflow/run/${runUuid}`}
-      target="_top"
+      title="/Users/test/iris_feature"
     >
       iris_feature
-    </a>,
-  );
+    </a>
+  `);
+  expect(MlflowUtils.renderNotebookSource(null, notebookId, revisionId, runUuid, null, null)).toMatchInlineSnapshot(`
+    <a
+      href="http://localhost/#notebook/12345678/revision/987654/mlflow/run/1133557799"
+      onClick={[Function]}
+      target="_top"
+      title="revision 987654 of notebook 12345678"
+    >
+      revision 987654 of notebook 12345678
+    </a>
+  `);
+  expect(MlflowUtils.renderNotebookSource(null, notebookId, revisionId, runUuid, sourceName, null, nameOverride))
+    .toMatchInlineSnapshot(`
+    <a
+      href="http://localhost/#notebook/12345678/revision/987654/mlflow/run/1133557799"
+      onClick={[Function]}
+      target="_top"
+      title="/Users/test/iris_feature"
+    >
+      some feature
+    </a>
+  `);
+  expect(MlflowUtils.renderNotebookSource(queryParams, notebookId, revisionId, runUuid, sourceName, null))
+    .toMatchInlineSnapshot(`
+    <a
+      href="http://localhost/?o=123456789#notebook/12345678/revision/987654/mlflow/run/1133557799"
+      onClick={[Function]}
+      target="_top"
+      title="/Users/test/iris_feature"
+    >
+      iris_feature
+    </a>
+  `);
   expect(
     MlflowUtils.renderNotebookSource(
       queryParams,
@@ -84,15 +103,16 @@ test('renderNotebookSource', () => {
       'http://databricks',
       null,
     ),
-  ).toEqual(
+  ).toMatchInlineSnapshot(`
     <a
-      title={sourceName}
-      href={`http://databricks/${queryParams}#notebook/${notebookId}/revision/${revisionId}/mlflow/run/${runUuid}`}
+      href="http://databricks/?o=123456789#notebook/12345678/revision/987654/mlflow/run/1133557799"
+      onClick={[Function]}
       target="_top"
+      title="/Users/test/iris_feature"
     >
       iris_feature
-    </a>,
-  );
+    </a>
+  `);
 });
 
 test('renderJobSource', () => {
@@ -103,48 +123,79 @@ test('renderJobSource', () => {
   const queryParams = '?o=123456789';
 
   expect(MlflowUtils.renderJobSource(null, null, null, jobName, null)).toEqual(jobName);
-  expect(MlflowUtils.renderJobSource(null, jobId, null, jobName, null)).toEqual(
-    <a title={jobName} href={`http://localhost/#job/${jobId}`} target="_top">
-      {jobName}
-    </a>,
-  );
-  expect(MlflowUtils.renderJobSource(null, jobId, null, null, null)).toEqual(
-    <a title={`job ${jobId}`} href={`http://localhost/#job/${jobId}`} target="_top">
-      {`job ${jobId}`}
-    </a>,
-  );
-  expect(MlflowUtils.renderJobSource(null, jobId, jobRunId, jobName, null)).toEqual(
-    <a title={jobName} href={`http://localhost/#job/${jobId}/run/${jobRunId}`} target="_top">
-      {jobName}
-    </a>,
-  );
-  expect(MlflowUtils.renderJobSource(null, jobId, jobRunId, null, null)).toEqual(
+  expect(MlflowUtils.renderJobSource(null, jobId, null, jobName, null)).toMatchInlineSnapshot(`
     <a
-      title={MlflowUtils.getDefaultJobRunName(jobId, jobRunId)}
-      href={`http://localhost/#job/${jobId}/run/${jobRunId}`}
+      href="http://localhost/jobs/123456"
+      onClick={[Function]}
       target="_top"
+      title="job xxx"
     >
-      {MlflowUtils.getDefaultJobRunName(jobId, jobRunId)}
-    </a>,
-  );
-  expect(MlflowUtils.renderJobSource(null, jobId, jobRunId, jobName, null, nameOverride)).toEqual(
-    <a title={jobName} href={`http://localhost/#job/${jobId}/run/${jobRunId}`} target="_top">
-      {nameOverride}
-    </a>,
-  );
-  expect(MlflowUtils.renderJobSource(queryParams, jobId, jobRunId, jobName, null)).toEqual(
-    <a title={jobName} href={`http://localhost/${queryParams}#job/${jobId}/run/${jobRunId}`} target="_top">
-      {jobName}
-    </a>,
-  );
+      job xxx
+    </a>
+  `);
+  expect(MlflowUtils.renderJobSource(null, jobId, null, null, null)).toMatchInlineSnapshot(`
+    <a
+      href="http://localhost/jobs/123456"
+      onClick={[Function]}
+      target="_top"
+      title="job 123456"
+    >
+      job 123456
+    </a>
+  `);
+  expect(MlflowUtils.renderJobSource(null, jobId, jobRunId, jobName, null)).toMatchInlineSnapshot(`
+    <a
+      href="http://localhost/jobs/123456/runs/98765"
+      onClick={[Function]}
+      target="_top"
+      title="job xxx"
+    >
+      job xxx
+    </a>
+  `);
+  expect(MlflowUtils.renderJobSource(null, jobId, jobRunId, null, null)).toMatchInlineSnapshot(`
+    <a
+      href="http://localhost/jobs/123456/runs/98765"
+      onClick={[Function]}
+      target="_top"
+      title="run 98765 of job 123456"
+    >
+      run 98765 of job 123456
+    </a>
+  `);
+  expect(MlflowUtils.renderJobSource(null, jobId, jobRunId, jobName, null, nameOverride)).toMatchInlineSnapshot(`
+    <a
+      href="http://localhost/jobs/123456/runs/98765"
+      onClick={[Function]}
+      target="_top"
+      title="job xxx"
+    >
+      random text
+    </a>
+  `);
+  expect(MlflowUtils.renderJobSource(queryParams, jobId, jobRunId, jobName, null)).toMatchInlineSnapshot(`
+    <a
+      href="http://localhost/jobs/123456/runs/98765?o=123456789"
+      onClick={[Function]}
+      target="_top"
+      title="job xxx"
+    >
+      job xxx
+    </a>
+  `);
   expect(
     // @ts-expect-error TS(2345): Argument of type '"https://databricks"' is not ass... Remove this comment to see the full error message
-    MlflowUtils.renderJobSource(queryParams, jobId, jobRunId, jobName, 'https://databricks', null),
-  ).toEqual(
-    <a title={jobName} href={`https://databricks/${queryParams}#job/${jobId}/run/${jobRunId}`} target="_top">
-      {jobName}
-    </a>,
-  );
+    MlflowUtils.renderJobSource('?o=123456789', jobId, jobRunId, jobName, 'https://databricks', null),
+  ).toMatchInlineSnapshot(`
+    <a
+      href="https://databricks/jobs/123456/runs/98765?o=123456789"
+      onClick={[Function]}
+      target="_top"
+      title="job xxx"
+    >
+      job xxx
+    </a>
+  `);
 });
 
 test('formatSource & renderSource', () => {
@@ -191,11 +242,15 @@ test('formatSource & renderSource', () => {
   };
   expect(MlflowUtils.formatSource(github_url)).toEqual('mlflow-apps:entry');
   // @ts-expect-error TS(2554): Expected 3 arguments, but got 1.
-  expect(MlflowUtils.renderSource(github_url)).toEqual(
-    <a href="https://github.com/mlflow/mlflow-apps" target="_top">
+  expect(MlflowUtils.renderSource(github_url)).toMatchInlineSnapshot(`
+    <a
+      href="https://github.com/mlflow/mlflow-apps"
+      onClick={[Function]}
+      target="_top"
+    >
       mlflow-apps:entry
-    </a>,
-  );
+    </a>
+  `);
 
   const gitlab_url = {
     'mlflow.source.name': { value: 'git@gitlab.com:mlflow/mlflow-apps.git' },
@@ -204,11 +259,15 @@ test('formatSource & renderSource', () => {
   };
   expect(MlflowUtils.formatSource(gitlab_url)).toEqual('mlflow-apps:entry');
   // @ts-expect-error TS(2554): Expected 3 arguments, but got 1.
-  expect(MlflowUtils.renderSource(gitlab_url)).toEqual(
-    <a href="https://gitlab.com/mlflow/mlflow-apps" target="_top">
+  expect(MlflowUtils.renderSource(gitlab_url)).toMatchInlineSnapshot(`
+    <a
+      href="https://gitlab.com/mlflow/mlflow-apps"
+      onClick={[Function]}
+      target="_top"
+    >
       mlflow-apps:entry
-    </a>,
-  );
+    </a>
+  `);
 
   const gitlab_long_url = {
     'mlflow.source.name': { value: 'git@gitlab.com:mlflow/mlflow-apps.git#tmp' },
@@ -217,11 +276,15 @@ test('formatSource & renderSource', () => {
   };
   expect(MlflowUtils.formatSource(gitlab_long_url)).toEqual('mlflow-apps:entry');
   // @ts-expect-error TS(2554): Expected 3 arguments, but got 1.
-  expect(MlflowUtils.renderSource(gitlab_long_url)).toEqual(
-    <a href="https://gitlab.com/mlflow/mlflow-apps/-/tree/master/tmp" target="_top">
+  expect(MlflowUtils.renderSource(gitlab_long_url)).toMatchInlineSnapshot(`
+    <a
+      href="https://gitlab.com/mlflow/mlflow-apps/-/tree/master/tmp"
+      onClick={[Function]}
+      target="_top"
+    >
       mlflow-apps:entry
-    </a>,
-  );
+    </a>
+  `);
 
   const bitbucket_url = {
     'mlflow.source.name': { value: 'git@bitbucket.org:mlflow/mlflow-apps.git' },
@@ -230,11 +293,26 @@ test('formatSource & renderSource', () => {
   };
   expect(MlflowUtils.formatSource(bitbucket_url)).toEqual('mlflow-apps:entry');
   // @ts-expect-error TS(2554): Expected 3 arguments, but got 1.
-  expect(MlflowUtils.renderSource(bitbucket_url)).toEqual(
-    <a href="https://bitbucket.org/mlflow/mlflow-apps" target="_top">
+  expect(MlflowUtils.renderSource(bitbucket_url)).toMatchInlineSnapshot(`
+    <a
+      href="https://bitbucket.org/mlflow/mlflow-apps"
+      onClick={[Function]}
+      target="_top"
+    >
       mlflow-apps:entry
-    </a>,
+    </a>
+  `);
+});
+
+test('getGitRepoUrl rejects non-http(s) URLs', () => {
+  expect(MlflowUtils.getGitRepoUrl('https://git.custom.in/repo/dir#file/dir')).toEqual(
+    'https://git.custom.in/repo/dir/tree/master/file/dir',
   );
+
+  /* eslint-disable no-script-url */
+  expect(MlflowUtils.getGitRepoUrl('javascript:alert(1)//git/a')).toBeNull();
+  expect(MlflowUtils.getGitRepoUrl('JavaScript:alert(1)//git/a')).toBeNull();
+  /* eslint-enable no-script-url */
 });
 
 test('setQueryParams', () => {
@@ -408,15 +486,16 @@ test('renderSourceFromMetadata', () => {
       'mlflow.source.git.commit': 'b2fda8216f2568b62213ee99314f5bf4ce89be96',
     },
   };
-  expect(MlflowUtils.renderSourceFromMetadata(gitSourceWithCommit)).toEqual(
+  expect(MlflowUtils.renderSourceFromMetadata(gitSourceWithCommit)).toMatchInlineSnapshot(`
     <a
-      target="_blank"
-      rel="noopener noreferrer"
       href="https://github.com/username/repo/tree/b2fda8216f2568b62213ee99314f5bf4ce89be96/runner.py"
+      onClick={[Function]}
+      rel="noopener noreferrer"
+      target="_blank"
     >
       runner.py
-    </a>,
-  );
+    </a>
+  `);
 
   // Test git repository with branch
   const gitSourceWithBranch: any = {
@@ -427,11 +506,16 @@ test('renderSourceFromMetadata', () => {
       'mlflow.source.git.branch': 'main',
     },
   };
-  expect(MlflowUtils.renderSourceFromMetadata(gitSourceWithBranch)).toEqual(
-    <a target="_blank" rel="noopener noreferrer" href="https://github.com/username/repo/tree/main/runner.py">
+  expect(MlflowUtils.renderSourceFromMetadata(gitSourceWithBranch)).toMatchInlineSnapshot(`
+    <a
+      href="https://github.com/username/repo/tree/main/runner.py"
+      onClick={[Function]}
+      rel="noopener noreferrer"
+      target="_blank"
+    >
       runner.py
-    </a>,
-  );
+    </a>
+  `);
 
   // Test git repository with GitLab
   const gitSourceGitLab: any = {
@@ -442,15 +526,16 @@ test('renderSourceFromMetadata', () => {
       'mlflow.source.git.commit': 'b2fda8216f2568b62213ee99314f5bf4ce89be96',
     },
   };
-  expect(MlflowUtils.renderSourceFromMetadata(gitSourceGitLab)).toEqual(
+  expect(MlflowUtils.renderSourceFromMetadata(gitSourceGitLab)).toMatchInlineSnapshot(`
     <a
-      target="_blank"
-      rel="noopener noreferrer"
       href="https://gitlab.com/username/repo/-/tree/b2fda8216f2568b62213ee99314f5bf4ce89be96/runner.py"
+      onClick={[Function]}
+      rel="noopener noreferrer"
+      target="_blank"
     >
       runner.py
-    </a>,
-  );
+    </a>
+  `);
 
   // Test notebook source
   const notebookSource: any = {
@@ -462,11 +547,16 @@ test('renderSourceFromMetadata', () => {
       'mlflow.databricks.workspaceID': '0',
     },
   };
-  expect(MlflowUtils.renderSourceFromMetadata(notebookSource)).toEqual(
-    <a title="notebook.py" href="http://localhost/#notebook/123456/revision/987654" target="_top">
+  expect(MlflowUtils.renderSourceFromMetadata(notebookSource)).toMatchInlineSnapshot(`
+    <a
+      href="http://localhost/#notebook/123456/revision/987654"
+      onClick={[Function]}
+      target="_top"
+      title="notebook.py"
+    >
       notebook.py
-    </a>,
-  );
+    </a>
+  `);
 
   // Test job source
   const jobSource: any = {
@@ -478,11 +568,16 @@ test('renderSourceFromMetadata', () => {
       'mlflow.databricks.workspaceID': '0',
     },
   };
-  expect(MlflowUtils.renderSourceFromMetadata(jobSource)).toEqual(
-    <a title="job.py" href="http://localhost/#job/123456/run/987654" target="_top">
+  expect(MlflowUtils.renderSourceFromMetadata(jobSource)).toMatchInlineSnapshot(`
+    <a
+      href="http://localhost/jobs/123456/runs/987654"
+      onClick={[Function]}
+      target="_top"
+      title="job.py"
+    >
       job.py
-    </a>,
-  );
+    </a>
+  `);
 
   // Test source with no type
   const noTypeSource: any = {

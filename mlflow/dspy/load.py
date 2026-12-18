@@ -1,8 +1,17 @@
+import inspect
+import json
 import logging
 import os
 
 import cloudpickle
 
+from mlflow.dspy.save import (
+    _DSPY_SETTINGS_FILE_NAME,
+    _MODEL_CONFIG_FILE_NAME,
+    _MODEL_DATA_PATH,
+)
+from mlflow.dspy.wrapper import DspyChatModelWrapper, DspyModelWrapper
+from mlflow.exceptions import MlflowException
 from mlflow.models import Model
 from mlflow.models.dependencies_schemas import _get_dependencies_schema_from_model
 from mlflow.models.model import _update_active_model_id_based_on_mlflow_model
@@ -10,7 +19,9 @@ from mlflow.tracing.provider import trace_disabled
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _deprecated_pickle_variable_hint,
     _get_flavor_configuration,
+    _is_pickle_loading_allowed,
 )
 
 _DEFAULT_MODEL_PATH = "data/model.pkl"
@@ -33,14 +44,66 @@ def _set_dependency_schema_to_tracer(model_path, callbacks):
 
 
 def _load_model(model_uri, dst_path=None):
+    import dspy
+
     local_model_path = _download_artifact_from_uri(artifact_uri=model_uri, output_path=dst_path)
     mlflow_model = Model.load(local_model_path)
     flavor_conf = _get_flavor_configuration(model_path=local_model_path, flavor_name="dspy")
 
-    _add_code_from_conf_to_system_path(local_model_path, flavor_conf)
     model_path = flavor_conf.get("model_path", _DEFAULT_MODEL_PATH)
-    with open(os.path.join(local_model_path, model_path), "rb") as f:
-        loaded_wrapper = cloudpickle.load(f)
+    task = flavor_conf.get("inference_task")
+
+    allow_pickle = _is_pickle_loading_allowed()
+
+    # Raise BEFORE mutating sys.path so a denied load has no global side effects.
+    if model_path.endswith(".pkl") and not allow_pickle:
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, but this model is saved "
+            "in pickle format. To address this issue, you need to set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true', or save the model with "
+            "'use_dspy_model_save=True' like "
+            "`mlflow.dspy.save_model(model, path, use_dspy_model_save=True)`."
+            + _deprecated_pickle_variable_hint()
+        )
+
+    _add_code_from_conf_to_system_path(local_model_path, flavor_conf)
+
+    if model_path.endswith(".pkl"):
+        with open(os.path.join(local_model_path, model_path), "rb") as f:
+            loaded_wrapper = cloudpickle.load(f)
+    else:
+        try:
+            model = dspy.load(os.path.join(local_model_path, model_path), allow_pickle=allow_pickle)
+        except Exception as e:
+            if not allow_pickle:
+                raise MlflowException(
+                    f"Failed to load DSPy model: {e}. Note: pickle-based deserialization "
+                    "is disallowed. If the failure above "
+                    "is due to disabled pickle deserialization, set "
+                    "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow loading "
+                    "pickle-based models." + _deprecated_pickle_variable_hint()
+                ) from e
+            raise
+
+        settings_path = os.path.join(local_model_path, _MODEL_DATA_PATH, _DSPY_SETTINGS_FILE_NAME)
+        if "allow_pickle" in inspect.signature(dspy.load_settings).parameters:
+            dspy_settings = dspy.load_settings(settings_path, allow_pickle=allow_pickle)
+        else:
+            dspy_settings = dspy.load_settings(settings_path)
+
+        model_config_file = os.path.join(
+            local_model_path, _MODEL_DATA_PATH, _MODEL_CONFIG_FILE_NAME
+        )
+        if os.path.exists(model_config_file):
+            with open(model_config_file) as f:
+                model_config = json.load(f)
+        else:
+            model_config = None
+
+        if task == "llm/v1/chat":
+            loaded_wrapper = DspyChatModelWrapper(model, dspy_settings, model_config)
+        else:
+            loaded_wrapper = DspyModelWrapper(model, dspy_settings, model_config)
 
     _set_dependency_schema_to_tracer(local_model_path, loaded_wrapper.dspy_settings["callbacks"])
     _update_active_model_id_based_on_mlflow_model(mlflow_model)

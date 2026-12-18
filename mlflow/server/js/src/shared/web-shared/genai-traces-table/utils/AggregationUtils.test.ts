@@ -1,12 +1,22 @@
+import { describe, it, expect, jest } from '@jest/globals';
+
 import type { ThemeType } from '@databricks/design-system';
 import { I18nUtils } from '@databricks/i18n';
 
+import { convertFeedbackAssessmentToRunEvalAssessment } from './TraceUtils';
 import {
+  buildAggregatesFromCountMetrics,
+  ERROR_KEY,
   getAssessmentAggregateOverallFraction,
   getAssessmentInfos,
+  getAssessmentNumericAggregates,
   getBarChartData,
   getUniqueValueCountsBySourceId,
 } from './AggregationUtils';
+import {
+  ASSESSMENT_SESSION_METADATA_KEY,
+  INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE,
+} from '../../model-trace-explorer/constants';
 import type {
   AssessmentAggregates,
   AssessmentDType,
@@ -285,6 +295,25 @@ describe('getAssessmentInfos', () => {
     );
   });
 
+  it('should exclude _issue_discovery_judge from assessment infos', () => {
+    const currentEvaluationResults = makeTracesFromAssessments([
+      {
+        responseAssessmentsByName: {
+          [INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE]: [
+            { name: INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE, booleanValue: false },
+          ],
+          quality: [{ name: 'quality', booleanValue: true }],
+        },
+      },
+    ]);
+
+    const result = getAssessmentInfos(intl, currentEvaluationResults, undefined);
+
+    const names = result.map((info) => info.name);
+    expect(names).not.toContain(INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE);
+    expect(names).toContain('quality');
+  });
+
   it('should exclude overall assessment if it has no valid values', () => {
     const currentEvaluationResults = makeTracesFromAssessments([
       { overallAssessments: [{ name: 'overall_assessment', stringValue: null }] },
@@ -341,6 +370,200 @@ describe('getAssessmentInfos', () => {
         }),
       ]),
     );
+  });
+
+  it('should set isSessionLevelAssessment to true when any assessment has session metadata', () => {
+    const currentEvaluationResults = makeTracesFromAssessments([
+      {
+        responseAssessmentsByName: {
+          sessionAssessment: [
+            {
+              name: 'sessionAssessment',
+              stringValue: 'yes',
+              metadata: { [ASSESSMENT_SESSION_METADATA_KEY]: 'session-123' },
+            },
+          ],
+        },
+      },
+      {
+        responseAssessmentsByName: {
+          sessionAssessment: [{ name: 'sessionAssessment', stringValue: 'no' }],
+        },
+      },
+    ]);
+
+    const result = getAssessmentInfos(intl, currentEvaluationResults, undefined);
+    const sessionAssessmentInfo = result.find((info) => info.name === 'sessionAssessment');
+
+    expect(sessionAssessmentInfo?.isSessionLevelAssessment).toBe(true);
+  });
+
+  it('should set isSessionLevelAssessment to false when no assessments have session metadata', () => {
+    const currentEvaluationResults = makeTracesFromAssessments([
+      {
+        responseAssessmentsByName: {
+          regularAssessment: [{ name: 'regularAssessment', stringValue: 'yes' }],
+        },
+      },
+      {
+        responseAssessmentsByName: {
+          regularAssessment: [{ name: 'regularAssessment', stringValue: 'no' }],
+        },
+      },
+    ]);
+
+    const result = getAssessmentInfos(intl, currentEvaluationResults, undefined);
+    const regularAssessmentInfo = result.find((info) => info.name === 'regularAssessment');
+
+    expect(regularAssessmentInfo?.isSessionLevelAssessment).toBe(false);
+  });
+
+  it('should set isSessionLevelAssessment correctly when merging current and other evaluation results', () => {
+    const currentEvaluationResults = makeTracesFromAssessments([
+      {
+        responseAssessmentsByName: {
+          mixedAssessment: [{ name: 'mixedAssessment', stringValue: 'yes' }],
+        },
+      },
+    ]);
+
+    const otherEvaluationResults = makeTracesFromAssessments([
+      {
+        responseAssessmentsByName: {
+          mixedAssessment: [
+            {
+              name: 'mixedAssessment',
+              stringValue: 'no',
+              metadata: { [ASSESSMENT_SESSION_METADATA_KEY]: 'session-456' },
+            },
+          ],
+        },
+      },
+    ]);
+
+    const result = getAssessmentInfos(intl, currentEvaluationResults, otherEvaluationResults);
+    const mixedAssessmentInfo = result.find((info) => info.name === 'mixedAssessment');
+
+    expect(mixedAssessmentInfo?.isSessionLevelAssessment).toBe(true);
+  });
+
+  describe('scorer description in tooltip', () => {
+    const codeSource: RunEvaluationResultAssessmentSource = {
+      sourceType: 'CODE',
+      sourceId: 'my_custom_scorer',
+      metadata: {},
+    };
+
+    it('falls back to generic message when no scorerDescriptionsByName is provided', () => {
+      const currentEvaluationResults = makeTracesFromAssessments([
+        {
+          responseAssessmentsByName: {
+            my_custom_scorer: [{ name: 'my_custom_scorer', booleanValue: true, source: codeSource }],
+          },
+        },
+      ]);
+
+      const result = getAssessmentInfos(intl, currentEvaluationResults, undefined);
+      const info = result.find((r) => r.name === 'my_custom_scorer');
+
+      expect(info?.description).toBe('This assessment is produced by a custom metric.');
+    });
+
+    it('falls back to generic message when scorer is not in scorerDescriptionsByName', () => {
+      const currentEvaluationResults = makeTracesFromAssessments([
+        {
+          responseAssessmentsByName: {
+            my_custom_scorer: [{ name: 'my_custom_scorer', booleanValue: true, source: codeSource }],
+          },
+        },
+      ]);
+
+      const result = getAssessmentInfos(intl, currentEvaluationResults, undefined, { other_scorer: 'Other desc' });
+      const info = result.find((r) => r.name === 'my_custom_scorer');
+
+      expect(info?.description).toBe('This assessment is produced by a custom metric.');
+    });
+
+    it('shows scorer name and description when scorerDescriptionsByName has an entry for the scorer', () => {
+      const currentEvaluationResults = makeTracesFromAssessments([
+        {
+          responseAssessmentsByName: {
+            my_custom_scorer: [{ name: 'my_custom_scorer', booleanValue: true, source: codeSource }],
+          },
+        },
+      ]);
+
+      const scorerDescriptionsByName = { my_custom_scorer: 'Checks whether the response is accurate.' };
+      const result = getAssessmentInfos(intl, currentEvaluationResults, undefined, scorerDescriptionsByName);
+      const info = result.find((r) => r.name === 'my_custom_scorer');
+
+      expect(info?.description).toBe('my_custom_scorer \u2014 Checks whether the response is accurate.');
+    });
+
+    it('prefers a CODE scorer description over a built-in judge when their names collide', () => {
+      // A user can register a custom CODE scorer with a name that matches a built-in judge
+      // (for example "correctness"). The registered description must win over the built-in text.
+      const collidingSource: RunEvaluationResultAssessmentSource = {
+        sourceType: 'CODE',
+        sourceId: 'correctness',
+        metadata: {},
+      };
+      const currentEvaluationResults = makeTracesFromAssessments([
+        {
+          responseAssessmentsByName: {
+            correctness: [{ name: 'correctness', booleanValue: true, source: collidingSource }],
+          },
+        },
+      ]);
+
+      const scorerDescriptionsByName = { correctness: 'My project-specific accuracy check.' };
+      const result = getAssessmentInfos(intl, currentEvaluationResults, undefined, scorerDescriptionsByName);
+      const info = result.find((r) => r.name === 'correctness');
+
+      expect(info?.description).toBe('correctness — My project-specific accuracy check.');
+    });
+
+    it('prefers an AI_JUDGE scorer description over a built-in judge when their names collide', () => {
+      const collidingSource: RunEvaluationResultAssessmentSource = {
+        sourceType: 'AI_JUDGE',
+        sourceId: 'correctness',
+        metadata: {},
+      };
+      const currentEvaluationResults = makeTracesFromAssessments([
+        {
+          responseAssessmentsByName: {
+            correctness: [{ name: 'correctness', booleanValue: true, source: collidingSource }],
+          },
+        },
+      ]);
+
+      const scorerDescriptionsByName = { correctness: 'My registered LLM accuracy judge.' };
+      const result = getAssessmentInfos(intl, currentEvaluationResults, undefined, scorerDescriptionsByName);
+      const info = result.find((r) => r.name === 'correctness');
+
+      expect(info?.description).toBe('correctness — My registered LLM accuracy judge.');
+    });
+
+    it('does not use scorerDescriptionsByName for HUMAN-sourced assessments', () => {
+      const humanSource: RunEvaluationResultAssessmentSource = {
+        sourceType: 'HUMAN',
+        sourceId: 'human_annotator',
+        metadata: {},
+      };
+      const currentEvaluationResults = makeTracesFromAssessments([
+        {
+          responseAssessmentsByName: {
+            human_annotator: [{ name: 'human_annotator', booleanValue: true, source: humanSource }],
+          },
+        },
+      ]);
+
+      const scorerDescriptionsByName = { human_annotator: 'Should not appear' };
+      const result = getAssessmentInfos(intl, currentEvaluationResults, undefined, scorerDescriptionsByName);
+      const info = result.find((r) => r.name === 'human_annotator');
+
+      expect(info?.description).toBe('This assessment is produced by a human judge.');
+    });
   });
 });
 
@@ -994,7 +1217,62 @@ describe('getUniqueValueCountsBySourceId', () => {
     ];
 
     expect(getUniqueValueCountsBySourceId(mockAssessmentInfo, assessments)).toEqual([
-      { value: 'Error', count: 1, latestAssessment: assessments[0] },
+      { value: 'Error', count: 1, latestAssessment: assessments[0], errorMessages: ['Error message'] },
+    ]);
+  });
+
+  it('retains distinct error messages in newest-first order without changing the failure count', () => {
+    const assessments: RunEvaluationResultAssessment[] = [
+      { name: 'test_assessment', errorMessage: 'Timed out', timestamp: 100 },
+      { name: 'other_assessment', errorMessage: 'Unrelated failure', timestamp: 500 },
+      { name: 'test_assessment', errorMessage: 'Rate limited', timestamp: 300 },
+      { name: 'test_assessment', errorMessage: 'Timed out', timestamp: 200 },
+      { name: 'test_assessment', stringValue: 'pass', timestamp: 400 },
+    ];
+
+    expect(getUniqueValueCountsBySourceId(mockAssessmentInfo, assessments)).toEqual([
+      { value: 'pass', count: 1, latestAssessment: assessments[4] },
+      {
+        value: 'Error',
+        count: 3,
+        latestAssessment: assessments[2],
+        errorMessages: ['Rate limited', 'Timed out'],
+      },
+    ]);
+  });
+
+  it('uses the error code when a failed assessment has no message', () => {
+    const assessment: RunEvaluationResultAssessment = { name: 'test_assessment', errorCode: 'INVALID_PARAMETER_VALUE' };
+    expect(getUniqueValueCountsBySourceId(mockAssessmentInfo, [assessment])).toEqual([
+      { value: 'Error', count: 1, latestAssessment: assessment, errorMessages: ['INVALID_PARAMETER_VALUE'] },
+    ]);
+  });
+
+  it('orders converted V3 feedback errors by their last update time', () => {
+    const assessments = [
+      { errorMessage: 'Timed out', lastUpdateTime: '2026-01-01T00:00:01Z' },
+      { errorMessage: 'Rate limited', lastUpdateTime: '2026-01-01T00:00:03Z' },
+      { errorMessage: 'Timed out', lastUpdateTime: '2026-01-01T00:00:02Z' },
+    ].map(({ errorMessage, lastUpdateTime }, index) =>
+      convertFeedbackAssessmentToRunEvalAssessment({
+        assessment_id: `assessment-${index}`,
+        assessment_name: 'test_assessment',
+        trace_id: 'trace-1',
+        source: { source_type: 'LLM_JUDGE', source_id: 'judge-1' },
+        create_time: '2026-01-01T00:00:00Z',
+        last_update_time: lastUpdateTime,
+        feedback: {},
+        error: { error_code: 'INTERNAL_ERROR', error_message: errorMessage },
+      }),
+    );
+
+    expect(getUniqueValueCountsBySourceId(mockAssessmentInfo, assessments)).toEqual([
+      {
+        value: 'Error',
+        count: 3,
+        latestAssessment: assessments[1],
+        errorMessages: ['Rate limited', 'Timed out'],
+      },
     ]);
   });
 
@@ -1080,5 +1358,160 @@ describe('getUniqueValueCountsBySourceId', () => {
       { value: 'true', count: 2, latestAssessment: assessments[0] },
       { value: 'false', count: 2, latestAssessment: assessments[1] },
     ]);
+  });
+});
+
+describe('buildAggregatesFromCountMetrics', () => {
+  function makeAssessmentInfo(overrides: Partial<AssessmentInfo> = {}): AssessmentInfo {
+    return {
+      name: 'test-assessment',
+      displayName: 'Test',
+      isKnown: false,
+      isOverall: false,
+      metricName: 'test',
+      isCustomMetric: false,
+      isEditable: false,
+      isRetrievalAssessment: false,
+      dtype: 'pass-fail',
+      uniqueValues: new Set(),
+      docsLink: '',
+      missingTooltip: '',
+      description: '',
+      ...overrides,
+    };
+  }
+
+  it('builds counts for pass-fail assessments with JSON-encoded string values', () => {
+    const info = makeAssessmentInfo({ name: 'quality', dtype: 'pass-fail' });
+    const metricsData = [
+      { assessmentName: 'quality', assessmentValue: '"yes"', count: 50 },
+      { assessmentName: 'quality', assessmentValue: '"no"', count: 10 },
+    ];
+    const result = buildAggregatesFromCountMetrics(info, metricsData, []);
+    expect(result.currentCounts?.get('yes')).toBe(50);
+    expect(result.currentCounts?.get('no')).toBe(10);
+  });
+
+  it('builds counts for boolean assessments', () => {
+    const info = makeAssessmentInfo({ name: 'correct', dtype: 'boolean' });
+    const metricsData = [
+      { assessmentName: 'correct', assessmentValue: 'true', count: 80 },
+      { assessmentName: 'correct', assessmentValue: 'false', count: 20 },
+    ];
+    const result = buildAggregatesFromCountMetrics(info, metricsData, []);
+    expect(result.currentCounts?.get(true)).toBe(80);
+    expect(result.currentCounts?.get(false)).toBe(20);
+  });
+
+  it('maps null values to ERROR_KEY', () => {
+    const info = makeAssessmentInfo({ name: 'quality', dtype: 'pass-fail' });
+    const metricsData = [
+      { assessmentName: 'quality', assessmentValue: '"yes"', count: 40 },
+      { assessmentName: 'quality', assessmentValue: 'null', count: 5 },
+    ];
+    const result = buildAggregatesFromCountMetrics(info, metricsData, []);
+    expect(result.currentCounts?.get('yes')).toBe(40);
+    expect(result.currentCounts?.get(ERROR_KEY)).toBe(5);
+  });
+
+  it('builds numeric aggregates with histogram', () => {
+    const info = makeAssessmentInfo({ name: 'score', dtype: 'numeric' });
+    const metricsData = [
+      { assessmentName: 'score', assessmentValue: '1.0', count: 10 },
+      { assessmentName: 'score', assessmentValue: '5.0', count: 20 },
+      { assessmentName: 'score', assessmentValue: '10.0', count: 15 },
+    ];
+    const result = buildAggregatesFromCountMetrics(info, metricsData, []);
+    expect(result.currentNumericAverage).toBeCloseTo((1 * 10 + 5 * 20 + 10 * 15) / 45);
+    expect(result.currentNumericAggregate).toBeDefined();
+    expect(result.currentNumericAggregate?.min).toBe(1);
+    expect(result.currentNumericAggregate?.max).toBe(10);
+    expect(result.currentCounts).toBeUndefined();
+  });
+
+  it('filters metrics by assessment name', () => {
+    const info = makeAssessmentInfo({ name: 'quality', dtype: 'pass-fail' });
+    const metricsData = [
+      { assessmentName: 'quality', assessmentValue: '"yes"', count: 50 },
+      { assessmentName: 'other', assessmentValue: '"yes"', count: 100 },
+    ];
+    const result = buildAggregatesFromCountMetrics(info, metricsData, []);
+    expect(result.currentCounts?.get('yes')).toBe(50);
+    expect(result.currentCounts?.size).toBe(1);
+  });
+
+  it('filters assessment filters by name', () => {
+    const info = makeAssessmentInfo({ name: 'quality', dtype: 'pass-fail' });
+    const filters = [
+      { assessmentName: 'quality', filterValue: 'yes', run: 'run1' },
+      { assessmentName: 'other', filterValue: 'no', run: 'run1' },
+    ];
+    const result = buildAggregatesFromCountMetrics(info, [], filters);
+    expect(result.assessmentFilters).toHaveLength(1);
+    expect(result.assessmentFilters[0].assessmentName).toBe('quality');
+  });
+});
+
+describe('excludeErroredValues', () => {
+  const stringInfo: AssessmentInfo = {
+    name: 'test_assessment',
+    displayName: 'Test Assessment',
+    isKnown: true,
+    isOverall: false,
+    metricName: 'test_metric',
+    isCustomMetric: false,
+    isEditable: false,
+    isRetrievalAssessment: false,
+    dtype: 'string',
+    uniqueValues: new Set(['false']),
+    docsLink: '',
+    missingTooltip: '',
+    description: '',
+  };
+  const valid: RunEvaluationResultAssessment = { name: 'test_assessment', stringValue: 'false', timestamp: 2 };
+  const errored: RunEvaluationResultAssessment = {
+    name: 'test_assessment',
+    stringValue: 'false',
+    errorCode: 'FAILED',
+    timestamp: 1,
+  };
+
+  it('counts an errored assessment as a value by default', () => {
+    expect(getUniqueValueCountsBySourceId(stringInfo, [valid, errored])).toEqual([
+      { value: 'false', count: 2, latestAssessment: valid },
+      { value: ERROR_KEY, count: 1, latestAssessment: errored, errorMessages: ['FAILED'] },
+    ]);
+  });
+
+  it('counts an errored assessment only as an error when excluding errored values', () => {
+    expect(getUniqueValueCountsBySourceId(stringInfo, [valid, errored], true)).toEqual([
+      { value: 'false', count: 1, latestAssessment: valid },
+      { value: ERROR_KEY, count: 1, latestAssessment: errored, errorMessages: ['FAILED'] },
+    ]);
+  });
+
+  it('leaves errored scores out of numeric averages only when excluding errored values', () => {
+    const numericInfo: AssessmentInfo = { ...stringInfo, dtype: 'numeric', uniqueValues: new Set([1, 5]) };
+    const evalResults = [
+      {
+        evaluationId: 'eval-1',
+        requestId: 'request-1',
+        inputs: {},
+        inputsId: 'inputs-1',
+        outputs: {},
+        targets: {},
+        overallAssessments: [],
+        responseAssessmentsByName: {
+          test_assessment: [
+            { name: 'test_assessment', numericValue: 5 },
+            { name: 'test_assessment', numericValue: 1, errorMessage: 'Scorer failed' },
+          ],
+        },
+        metrics: {},
+      },
+    ] as RunEvaluationTracesDataEntry[];
+
+    expect(getAssessmentNumericAggregates(numericInfo, evalResults)?.average).toBe(3);
+    expect(getAssessmentNumericAggregates(numericInfo, evalResults, true)?.average).toBe(5);
   });
 });

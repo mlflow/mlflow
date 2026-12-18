@@ -1,6 +1,8 @@
+import { jest, describe, beforeAll, beforeEach, test, expect } from '@jest/globals';
 import { MockedReduxStoreProvider } from '../../../../../common/utils/TestUtils';
 import { EXPERIMENT_RUNS_MOCK_STORE } from '../../fixtures/experiment-runs.fixtures';
-import { ExperimentViewRuns, ExperimentViewRunsProps } from './ExperimentViewRuns';
+import type { ExperimentViewRunsProps } from './ExperimentViewRuns';
+import { ExperimentViewRuns } from './ExperimentViewRuns';
 import { MemoryRouter } from '../../../../../common/utils/RoutingUtils';
 import { createExperimentPageUIState } from '../../models/ExperimentPageUIState';
 import { createExperimentPageSearchFacetsState } from '../../models/ExperimentPageSearchFacetsState';
@@ -14,6 +16,7 @@ import { useFetchedRunsNotification } from '../../hooks/useFetchedRunsNotificati
 import { useExperimentRunRows } from '../../utils/experimentPage.row-utils';
 import { DesignSystemProvider } from '@databricks/design-system';
 
+// eslint-disable-next-line no-restricted-syntax -- TODO(FEINF-4392)
 jest.setTimeout(90000); // Larger timeout for integration testing (table rendering)
 
 // Rendering ag-grid table takes a lot of resources and time, we increase waitFor()'s timeout from default 5000 ms
@@ -51,7 +54,7 @@ const mockTagKeys = Object.keys(EXPERIMENT_RUNS_MOCK_STORE.entities.tagsByRunUui
 describe('ExperimentViewRuns', () => {
   const server = setupServer();
 
-  const loadMoreRunsMockFn = jest.fn();
+  const loadMoreRunsMockFn = jest.fn<ExperimentViewRunsProps['loadMoreRuns']>();
 
   beforeAll(() => {
     jest.setSystemTime(new Date(2022, 0, 1));
@@ -86,6 +89,7 @@ describe('ExperimentViewRuns', () => {
     refreshRuns: jest.fn(),
     requestError: null,
     moreRunsAvailable: false,
+    pageSizeSelect: { options: [100, 250, 500], default: 100, onChange: jest.fn() },
   };
 
   const queryClient = new QueryClient();

@@ -52,6 +52,10 @@ EXAMPLE USAGE:
     mlflow traces set-tag --trace-id tr-abc123 \
         --key environment --value production
 
+    # Evaluate traces
+    mlflow traces evaluate --trace-ids tr-abc123,tr-abc124 \
+        --scorers Correctness,Safety --output json
+
 ASSESSMENT TYPES:
     • Feedback: Evaluation scores, ratings, or judgments
     • Expectations: Ground truth labels or expected outputs
@@ -62,11 +66,15 @@ For detailed help on any command, use:
 """
 
 import json
+import os
+import warnings
+from typing import Literal
 
 import click
 
 from mlflow.entities import AssessmentSource, AssessmentSourceType
 from mlflow.environment_variables import MLFLOW_EXPERIMENT_ID
+from mlflow.mcp.decorator import mlflow_mcp
 from mlflow.tracing.assessment import (
     log_expectation as _log_expectation,
 )
@@ -103,7 +111,7 @@ def commands():
     info.trace_id                           # Unique trace identifier
     info.experiment_id                      # MLflow experiment ID
     info.request_time                       # Request timestamp (milliseconds)
-    info.execution_duration                 # Total execution time (milliseconds)
+    info.execution_duration_ms              # Total execution time (milliseconds)
     info.state                              # Trace status: OK, ERROR, etc.
     info.client_request_id                  # Optional client-provided request ID
     info.request_preview                    # Truncated request preview
@@ -153,11 +161,12 @@ def commands():
       data.spans.*.name                       # Span operation names
       data.spans.*.attributes.mlflow.spanType # Span types
       data.spans.*.events.*.name              # Event names
-      info.trace_id,info.state,info.execution_duration  # Multiple fields
+      info.trace_id,info.state,info.execution_duration_ms  # Multiple fields
     """
 
 
 @commands.command("search")
+@mlflow_mcp(tool_name="search_traces")
 @EXPERIMENT_ID
 @click.option(
     "--filter-string",
@@ -208,6 +217,7 @@ Available fields:
     "--sql-warehouse-id",
     type=click.STRING,
     help=(
+        "DEPRECATED. Use the `MLFLOW_TRACING_SQL_WAREHOUSE_ID` environment variable instead."
         "SQL warehouse ID (only needed when searching for traces by model "
         "stored in Databricks Unity Catalog)"
     ),
@@ -281,10 +291,19 @@ def search_traces(
     mlflow traces search --experiment-id 1 --no-include-spans
     """
     client = TracingClient()
-    order_by_list = order_by.split(",") if order_by else None
+    order_by_list = [o.strip() for o in order_by.split(",")] if order_by else None
+
+    # Set the sql_warehouse_id in the environment variable
+    if sql_warehouse_id is not None:
+        warnings.warn(
+            "The `sql_warehouse_id` parameter is deprecated. Please use the "
+            "`MLFLOW_TRACING_SQL_WAREHOUSE_ID` environment variable instead.",
+            category=FutureWarning,
+        )
+        os.environ["MLFLOW_TRACING_SQL_WAREHOUSE_ID"] = sql_warehouse_id
 
     traces = client.search_traces(
-        experiment_ids=[experiment_id],
+        locations=[experiment_id],
         filter_string=filter_string,
         max_results=max_results,
         order_by=order_by_list,
@@ -292,7 +311,6 @@ def search_traces(
         run_id=run_id,
         include_spans=include_spans,
         model_id=model_id,
-        sql_warehouse_id=sql_warehouse_id,
     )
 
     # Determine which fields to show
@@ -313,7 +331,7 @@ def search_traces(
             "info.trace_id",
             "info.request_time",
             "info.state",
-            "info.execution_duration",
+            "info.execution_duration_ms",
             "info.request_preview",
             "info.response_preview",
         ]
@@ -355,6 +373,7 @@ def search_traces(
 
 
 @commands.command("get")
+@mlflow_mcp(tool_name="get_trace")
 @TRACE_ID
 @click.option(
     "--extract-fields",
@@ -409,6 +428,7 @@ def get_trace(
 
 
 @commands.command("delete")
+@mlflow_mcp(tool_name="delete_traces")
 @EXPERIMENT_ID
 @click.option("--trace-ids", type=click.STRING, help="Comma-separated list of trace IDs to delete")
 @click.option(
@@ -442,7 +462,7 @@ def delete_traces(
     mlflow traces delete --experiment-id 1 --max-timestamp-millis 1700000000000 --max-traces 100
     """
     client = TracingClient()
-    trace_id_list = trace_ids.split(",") if trace_ids else None
+    trace_id_list = [t.strip() for t in trace_ids.split(",")] if trace_ids else None
 
     count = client.delete_traces(
         experiment_id=experiment_id,
@@ -454,6 +474,7 @@ def delete_traces(
 
 
 @commands.command("set-tag")
+@mlflow_mcp(tool_name="set_trace_tag")
 @TRACE_ID
 @click.option("--key", type=click.STRING, required=True, help="Tag key")
 @click.option("--value", type=click.STRING, required=True, help="Tag value")
@@ -471,6 +492,7 @@ def set_trace_tag(trace_id: str, key: str, value: str) -> None:
 
 
 @commands.command("delete-tag")
+@mlflow_mcp(tool_name="delete_trace_tag")
 @TRACE_ID
 @click.option("--key", type=click.STRING, required=True, help="Tag key to delete")
 def delete_trace_tag(trace_id: str, key: str) -> None:
@@ -487,6 +509,7 @@ def delete_trace_tag(trace_id: str, key: str) -> None:
 
 
 @commands.command("log-feedback")
+@mlflow_mcp(tool_name="log_trace_feedback")
 @TRACE_ID
 @click.option("--name", type=click.STRING, required=True, help="Feedback name")
 @click.option(
@@ -496,9 +519,11 @@ def delete_trace_tag(trace_id: str, key: str) -> None:
 )
 @click.option(
     "--source-type",
-    type=click.Choice(
-        [AssessmentSourceType.HUMAN, AssessmentSourceType.LLM_JUDGE, AssessmentSourceType.CODE]
-    ),
+    type=click.Choice([
+        AssessmentSourceType.HUMAN,
+        AssessmentSourceType.LLM_JUDGE,
+        AssessmentSourceType.CODE,
+    ]),
     help="Source type of the feedback",
 )
 @click.option(
@@ -584,6 +609,7 @@ def log_feedback(
 
 
 @commands.command("log-expectation")
+@mlflow_mcp(tool_name="log_trace_expectation")
 @TRACE_ID
 @click.option(
     "--name",
@@ -599,9 +625,11 @@ def log_feedback(
 )
 @click.option(
     "--source-type",
-    type=click.Choice(
-        [AssessmentSourceType.HUMAN, AssessmentSourceType.LLM_JUDGE, AssessmentSourceType.CODE]
-    ),
+    type=click.Choice([
+        AssessmentSourceType.HUMAN,
+        AssessmentSourceType.LLM_JUDGE,
+        AssessmentSourceType.CODE,
+    ]),
     help="Source type of the expectation",
 )
 @click.option("--source-id", type=click.STRING, help="Source identifier")
@@ -672,6 +700,7 @@ def log_expectation(
 
 
 @commands.command("get-assessment")
+@mlflow_mcp(tool_name="get_trace_assessment")
 @TRACE_ID
 @click.option("--assessment-id", type=click.STRING, required=True, help="Assessment ID")
 def get_assessment(trace_id: str, assessment_id: str) -> None:
@@ -689,6 +718,7 @@ def get_assessment(trace_id: str, assessment_id: str) -> None:
 
 
 @commands.command("update-assessment")
+@mlflow_mcp(tool_name="update_trace_assessment")
 @TRACE_ID
 @click.option("--assessment-id", type=click.STRING, required=True, help="Assessment ID to update")
 @click.option("--value", type=click.STRING, help="Updated assessment value (JSON)")
@@ -762,6 +792,7 @@ def update_assessment(
 
 
 @commands.command("delete-assessment")
+@mlflow_mcp(tool_name="delete_trace_assessment")
 @TRACE_ID
 @click.option("--assessment-id", type=click.STRING, required=True, help="Assessment ID to delete")
 def delete_assessment(trace_id: str, assessment_id: str) -> None:
@@ -775,3 +806,76 @@ def delete_assessment(trace_id: str, assessment_id: str) -> None:
     client = TracingClient()
     client.delete_assessment(trace_id, assessment_id)
     click.echo(f"Deleted assessment {assessment_id} from trace {trace_id}.")
+
+
+@commands.command("evaluate")
+@mlflow_mcp(tool_name="evaluate_traces")
+@EXPERIMENT_ID
+@click.option(
+    "--trace-ids",
+    type=click.STRING,
+    required=True,
+    help="Comma-separated list of trace IDs to evaluate.",
+)
+@click.option(
+    "--scorers",
+    type=click.STRING,
+    required=True,
+    help="Comma-separated list of scorer names. Can be built-in scorers "
+    "(e.g., Correctness, Safety, RelevanceToQuery) or registered custom scorers.",
+)
+@click.option(
+    "--output",
+    "output_format",
+    type=click.Choice(["table", "json"]),
+    default="table",
+    help="Output format: 'table' for formatted table (default) or 'json' for JSON format",
+)
+def evaluate_traces(
+    experiment_id: str,
+    trace_ids: str,
+    scorers: str,
+    output_format: Literal["table", "json"] = "table",
+) -> None:
+    """
+    Evaluate one or more traces using specified scorers and display the results.
+
+    This command runs MLflow's genai.evaluate() on specified traces, applying the
+    specified scorers and displaying the evaluation results in table or JSON format.
+
+    \b
+    Examples:
+    # Evaluate a single trace with built-in scorers
+    mlflow traces evaluate --trace-ids tr-abc123 --scorers Correctness,Safety
+
+    \b
+    # Evaluate multiple traces
+    mlflow traces evaluate --trace-ids tr-abc123,tr-def456,tr-ghi789 \\
+        --scorers RelevanceToQuery
+
+    \b
+    # Evaluate with JSON output
+    mlflow traces evaluate --trace-ids tr-abc123 \\
+        --scorers Correctness --output json
+
+    \b
+    # Evaluate with custom registered scorer
+    mlflow traces evaluate --trace-ids tr-abc123,tr-def456 \\
+        --scorers my_custom_scorer,Correctness
+
+    \b
+    Available built-in scorers (use either PascalCase or snake_case):
+    - Correctness / correctness: Ensures responses are correct and accurate
+    - Safety / safety: Ensures responses don't contain harmful/toxic content
+    - RelevanceToQuery / relevance_to_query: Ensures response addresses user input directly
+    - Guidelines / guidelines: Evaluates adherence to specific constraints
+    - ExpectationsGuidelines / expectations_guidelines: Row-specific guidelines evaluation
+    - RetrievalRelevance / retrieval_relevance: Measures chunk relevance to input request
+    - RetrievalSufficiency / retrieval_sufficiency: Evaluates if retrieved docs provide
+      necessary info
+    - RetrievalGroundedness / retrieval_groundedness: Assesses response alignment with
+      retrieved context
+    """
+    from mlflow.cli.eval import evaluate_traces as run_evaluation
+
+    run_evaluation(experiment_id, trace_ids, scorers, output_format)

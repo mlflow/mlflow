@@ -15,13 +15,10 @@ LangChain (native) format
 import logging
 import os
 import tempfile
-import warnings
 from typing import Any, Iterator
 
-import cloudpickle
 import pandas as pd
 import yaml
-from packaging.version import Version
 
 import mlflow
 from mlflow import pyfunc
@@ -29,17 +26,13 @@ from mlflow.entities.model_registry.prompt import Prompt
 from mlflow.exceptions import MlflowException
 from mlflow.langchain.constants import FLAVOR_NAME
 from mlflow.langchain.databricks_dependencies import _detect_databricks_dependencies
-from mlflow.langchain.runnables import _load_runnables, _save_runnables
+from mlflow.langchain.runnables import _load_runnables
 from mlflow.langchain.utils.logging import (
     _BASE_LOAD_KEY,
     _MODEL_LOAD_KEY,
     _RUNNABLE_LOAD_KEY,
     _load_base_lcs,
-    _save_base_lcs,
-    _validate_and_prepare_lc_model_or_path,
-    lc_runnables_types,
     patch_langchain_type_to_cls_dict,
-    register_pydantic_v1_serializer_cm,
 )
 from mlflow.models import Model, ModelInputExample, ModelSignature
 from mlflow.models.dependencies_schemas import (
@@ -57,8 +50,10 @@ from mlflow.models.resources import DatabricksFunction, Resource, _ResourceBuild
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import (
     _convert_llm_input_data,
+    _get_saved_file_basename,
     _load_model_code_path,
     _save_example,
+    _validate_and_get_model_code_path,
 )
 from mlflow.pyfunc import FLAVOR_NAME as PYFUNC_FLAVOR_NAME
 from mlflow.pyfunc.context import Context
@@ -91,7 +86,10 @@ from mlflow.utils.environment import (
 from mlflow.utils.file_utils import get_total_file_size, write_to
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _check_model_code_loading_allowed,
+    _deprecated_pickle_variable_hint,
     _get_flavor_configuration,
+    _is_pickle_loading_allowed,
     _validate_and_copy_code_paths,
     _validate_and_copy_file_to_directory,
     _validate_and_get_model_config_from_file,
@@ -148,17 +146,8 @@ def save_model(
     Save a LangChain model to a path on the local file system.
 
     Args:
-        lc_model: A LangChain model, which could be a
-            `Chain <https://python.langchain.com/docs/modules/chains/>`_,
-            `Agent <https://python.langchain.com/docs/modules/agents/>`_,
-            `retriever <https://python.langchain.com/docs/modules/data_connection/retrievers/>`_,
-            or `RunnableSequence <https://python.langchain.com/docs/modules/chains/foundational/sequential_chains#using-lcel>`_,
-            or a path containing the `LangChain model code <https://github.com/mlflow/mlflow/blob/master/examples/langchain/chain_as_code_driver.py>`
-            for the above types. When using model as path, make sure to set the model
-            by using :func:`mlflow.models.set_model()`.
-
-            .. Note:: Experimental: Using model as path may change or be removed in a future
-                        release without warning.
+        lc_model: Path to a Python file that defines a LangChain model and registers it
+            with :func:`mlflow.models.set_model`.
         path: Local path where the serialized model (as YAML) is to be saved.
         conda_env: {{ conda_env }}
         code_paths: {{ code_paths }}
@@ -189,57 +178,8 @@ def save_model(
         pip_requirements: {{ pip_requirements }}
         extra_pip_requirements: {{ extra_pip_requirements }}
         metadata: {{ metadata }}
-        loader_fn: A function that's required for models containing objects that aren't natively
-            serialized by LangChain.
-            This function takes a string `persist_dir` as an argument and returns the
-            specific object that the model needs. Depending on the model,
-            this could be a retriever, vectorstore, requests_wrapper, embeddings, or
-            database. For RetrievalQA Chain and retriever models, the object is a
-            (`retriever <https://python.langchain.com/docs/modules/data_connection/retrievers/>`_).
-            For APIChain models, it's a
-            (`requests_wrapper <https://python.langchain.com/docs/modules/agents/tools/integrations/requests>`_).
-            For HypotheticalDocumentEmbedder models, it's an
-            (`embeddings <https://python.langchain.com/docs/modules/data_connection/text_embedding/>`_).
-            For SQLDatabaseChain models, it's a
-            (`database <https://python.langchain.com/docs/modules/agents/toolkits/sql_database>`_).
-        persist_dir: The directory where the object is stored. The `loader_fn`
-            takes this string as the argument to load the object.
-            This is optional for models containing objects that aren't natively
-            serialized by LangChain. MLflow logs the content in this directory as
-            artifacts in the subdirectory named `persist_dir_data`.
-
-            Here is the code snippet for logging a RetrievalQA chain with `loader_fn`
-            and `persist_dir`:
-
-            .. Note:: In langchain_community >= 0.0.27, loading pickled data requires providing the
-                ``allow_dangerous_deserialization`` argument.
-
-            .. code-block:: python
-
-                qa = RetrievalQA.from_llm(llm=OpenAI(), retriever=db.as_retriever())
-
-
-                def load_retriever(persist_directory):
-                    embeddings = OpenAIEmbeddings()
-                    vectorstore = FAISS.load_local(
-                        persist_directory,
-                        embeddings,
-                        # you may need to add the line below
-                        # for langchain_community >= 0.0.27
-                        allow_dangerous_deserialization=True,
-                    )
-                    return vectorstore.as_retriever()
-
-
-                with mlflow.start_run() as run:
-                    logged_model = mlflow.langchain.log_model(
-                        qa,
-                        name="retrieval_qa",
-                        loader_fn=load_retriever,
-                        persist_dir=persist_dir,
-                    )
-
-            See a complete example in examples/langchain/retrieval_qa_chain.py.
+        loader_fn: Retained for backward compatibility. Unused for models from code.
+        persist_dir: Retained for backward compatibility. Unused for models from code.
         model_config: The model configuration to apply to the model if saving model from code. This
             configuration is available during model loading.
 
@@ -249,11 +189,23 @@ def save_model(
             True, the model must implement `stream` method. If None, streamable is
             set to True if the model implements `stream` method. Default to `None`.
     """
-    with tempfile.TemporaryDirectory() as temp_dir:
-        import langchain
-        from langchain.schema import BaseRetriever
+    import langchain
 
-        lc_model_or_path = _validate_and_prepare_lc_model_or_path(lc_model, loader_fn, temp_dir)
+    if not isinstance(lc_model, str):
+        raise MlflowException.invalid_parameter_value(
+            "LangChain v1 onward only supports models-from-code, i.e., the 'lc_model' "
+            "argument value must be a path containing the `LangChain` model code. "
+            "You can refer to documentation at "
+            "https://mlflow.org/docs/latest/ml/model/models-from-code/#examples-and-patterns "
+            "for example code."
+        )
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        from mlflow.langchain._compat import import_base_retriever
+
+        BaseRetriever = import_base_retriever()
+
+        model_code_path = _validate_and_get_model_code_path(lc_model, temp_dir)
 
         _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
 
@@ -263,17 +215,8 @@ def save_model(
         if isinstance(model_config, str):
             model_config = _validate_and_get_model_config_from_file(model_config)
 
-        model_code_path = None
-        if isinstance(lc_model_or_path, str):
-            # The LangChain model is defined as Python code located in the file at the path
-            # specified by `lc_model`. Verify that the path exists and, if so, copy it to the
-            # model directory along with any other specified code modules
-            model_code_path = lc_model_or_path
-
-            lc_model = _load_model_code_path(model_code_path, model_config)
-            _validate_and_copy_file_to_directory(model_code_path, path, "code")
-        else:
-            lc_model = lc_model_or_path
+        lc_model = _load_model_code_path(model_code_path, model_config)
+        _validate_and_copy_file_to_directory(model_code_path, path, "code")
 
     code_dir_subpath = _validate_and_copy_code_paths(code_paths, path)
 
@@ -330,15 +273,6 @@ def save_model(
     if streamable is None:
         streamable = hasattr(lc_model, "stream")
 
-    model_data_kwargs = {}
-    flavor_conf = {}
-    if not isinstance(model_code_path, str):
-        model_data_kwargs = _save_model(lc_model, path, loader_fn, persist_dir)
-        flavor_conf = {
-            _MODEL_TYPE_KEY: lc_model.__class__.__name__,
-            **model_data_kwargs,
-        }
-
     pyfunc.add_to_model(
         mlflow_model,
         loader_module="mlflow.langchain",
@@ -349,11 +283,10 @@ def save_model(
         streamable=streamable,
         model_code_path=model_code_path,
         model_config=model_config,
-        **model_data_kwargs,
     )
 
     needs_databricks_auth = False
-    if Version(langchain.__version__) >= Version("0.0.311") and mlflow_model.resources is None:
+    if mlflow_model.resources is None:
         if databricks_resources := _detect_databricks_dependencies(lc_model):
             logger.info(
                 "Attempting to auto-detect Databricks resource dependencies for the "
@@ -375,7 +308,6 @@ def save_model(
         langchain_version=langchain.__version__,
         code=code_dir_subpath,
         streamable=streamable,
-        **flavor_conf,
     )
     if size := get_total_file_size(path):
         mlflow_model.model_size_bytes = size
@@ -445,16 +377,8 @@ def log_model(
     Log a LangChain model as an MLflow artifact for the current run.
 
     Args:
-        lc_model: A LangChain model, which could be a
-            `Chain <https://python.langchain.com/docs/modules/chains/>`_,
-            `Agent <https://python.langchain.com/docs/modules/agents/>`_, or
-            `retriever <https://python.langchain.com/docs/modules/data_connection/retrievers/>`_
-            or a path containing the `LangChain model code <https://github.com/mlflow/mlflow/blob/master/examples/langchain/chain_as_code_driver.py>`
-            for the above types. When using model as path, make sure to set the model
-            by using :func:`mlflow.models.set_model()`.
-
-            .. Note:: Experimental: Using model as path may change or be removed in a future
-                                    release without warning.
+        lc_model: Path to a Python file that defines a LangChain model and registers it
+            with :func:`mlflow.models.set_model`.
         artifact_path: Deprecated. Use `name` instead.
         conda_env: {{ conda_env }}
         code_paths: {{ code_paths }}
@@ -493,57 +417,8 @@ def log_model(
         pip_requirements: {{ pip_requirements }}
         extra_pip_requirements: {{ extra_pip_requirements }}
         metadata: {{ metadata }}
-        loader_fn: A function that's required for models containing objects that aren't natively
-            serialized by LangChain.
-            This function takes a string `persist_dir` as an argument and returns the
-            specific object that the model needs. Depending on the model,
-            this could be a retriever, vectorstore, requests_wrapper, embeddings, or
-            database. For RetrievalQA Chain and retriever models, the object is a
-            (`retriever <https://python.langchain.com/docs/modules/data_connection/retrievers/>`_).
-            For APIChain models, it's a
-            (`requests_wrapper <https://python.langchain.com/docs/modules/agents/tools/integrations/requests>`_).
-            For HypotheticalDocumentEmbedder models, it's an
-            (`embeddings <https://python.langchain.com/docs/modules/data_connection/text_embedding/>`_).
-            For SQLDatabaseChain models, it's a
-            (`database <https://python.langchain.com/docs/modules/agents/toolkits/sql_database>`_).
-        persist_dir: The directory where the object is stored. The `loader_fn`
-            takes this string as the argument to load the object.
-            This is optional for models containing objects that aren't natively
-            serialized by LangChain. MLflow logs the content in this directory as
-            artifacts in the subdirectory named `persist_dir_data`.
-
-            Here is the code snippet for logging a RetrievalQA chain with `loader_fn`
-            and `persist_dir`:
-
-            .. Note:: In langchain_community >= 0.0.27, loading pickled data requires providing the
-                ``allow_dangerous_deserialization`` argument.
-
-            .. code-block:: python
-
-                qa = RetrievalQA.from_llm(llm=OpenAI(), retriever=db.as_retriever())
-
-
-                def load_retriever(persist_directory):
-                    embeddings = OpenAIEmbeddings()
-                    vectorstore = FAISS.load_local(
-                        persist_directory,
-                        embeddings,
-                        # you may need to add the line below
-                        # for langchain_community >= 0.0.27
-                        allow_dangerous_deserialization=True,
-                    )
-                    return vectorstore.as_retriever()
-
-
-                with mlflow.start_run() as run:
-                    logged_model = mlflow.langchain.log_model(
-                        qa,
-                        name="retrieval_qa",
-                        loader_fn=load_retriever,
-                        persist_dir=persist_dir,
-                    )
-
-            See a complete example in examples/langchain/retrieval_qa_chain.py.
+        loader_fn: Retained for backward compatibility. Unused for models from code.
+        persist_dir: Retained for backward compatibility. Unused for models from code.
         run_id: run_id to associate with this model version. If specified, we resume the
                 run and log the model to that run. Otherwise, a new run is created.
                 Default to None.
@@ -602,41 +477,21 @@ def log_model(
     )
 
 
-# patch_langchain_type_to_cls_dict here as we attempt to load model
-# if it's saved by `dict` method
-@patch_langchain_type_to_cls_dict
-def _save_model(model, path, loader_fn, persist_dir):
-    if Version(cloudpickle.__version__) < Version("2.1.0"):
-        warnings.warn(
-            "If you are constructing a custom LangChain model, "
-            "please upgrade cloudpickle to version 2.1.0 or later "
-            "using `pip install cloudpickle>=2.1.0` "
-            "to ensure the model can be loaded correctly."
-        )
-
-    with register_pydantic_v1_serializer_cm():
-        if isinstance(model, lc_runnables_types()):
-            return _save_runnables(model, path, loader_fn=loader_fn, persist_dir=persist_dir)
-        else:
-            return _save_base_lcs(model, path, loader_fn, persist_dir)
-
-
 @patch_langchain_type_to_cls_dict
 def _load_model(local_model_path, flavor_conf):
     # model_type is not accurate as the class can be subclass
     # of supported types, we define _MODEL_LOAD_KEY to ensure
     # which load function to use
     model_load_fn = flavor_conf.get(_MODEL_LOAD_KEY)
-    with register_pydantic_v1_serializer_cm():
-        if model_load_fn == _RUNNABLE_LOAD_KEY:
-            model = _load_runnables(local_model_path, flavor_conf)
-        elif model_load_fn == _BASE_LOAD_KEY:
-            model = _load_base_lcs(local_model_path, flavor_conf)
-        else:
-            raise mlflow.MlflowException(
-                "Failed to load LangChain model. Unknown model type: "
-                f"{flavor_conf.get(_MODEL_TYPE_KEY)}"
-            )
+    if model_load_fn == _RUNNABLE_LOAD_KEY:
+        model = _load_runnables(local_model_path, flavor_conf)
+    elif model_load_fn == _BASE_LOAD_KEY:
+        model = _load_base_lcs(local_model_path, flavor_conf)
+    else:
+        raise mlflow.MlflowException(
+            "Failed to load LangChain model. Unknown model type: "
+            f"{flavor_conf.get(_MODEL_TYPE_KEY)}"
+        )
     return model
 
 
@@ -854,11 +709,12 @@ def _load_model_from_local_fs(local_model_path, model_config_overrides=None):
     # also save them inside the pyfunc flavor. For backwards compatibility of previous models,
     # we need to check both places.
     if MODEL_CODE_PATH in pyfunc_flavor_conf or MODEL_CODE_PATH in flavor_conf:
+        _check_model_code_loading_allowed("a model from code")
         model_config = pyfunc_flavor_conf.get(MODEL_CONFIG, flavor_conf.get(MODEL_CONFIG, None))
         if isinstance(model_config, str):
             config_path = os.path.join(
                 local_model_path,
-                os.path.basename(model_config),
+                _get_saved_file_basename(model_config),
             )
             model_config = _validate_and_get_model_config_from_file(config_path)
 
@@ -867,7 +723,7 @@ def _load_model_from_local_fs(local_model_path, model_config_overrides=None):
         )
         model_code_path = os.path.join(
             local_model_path,
-            os.path.basename(flavor_code_path),
+            _get_saved_file_basename(flavor_code_path),
         )
         try:
             model = _load_model_code_path(
@@ -878,6 +734,15 @@ def _load_model_from_local_fs(local_model_path, model_config_overrides=None):
             # after loading the mode to avoid the schema being used in the next model loading
             _clear_dependencies_schemas()
     else:
+        if not _is_pickle_loading_allowed():
+            raise MlflowException(
+                "Deserializing model using pickle is disallowed, but this model is saved "
+                "in cloudpickle format. To address this issue, you need to set environment "
+                "variable 'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true'; or save the model as "
+                "models-from-code artifacts, you can refer to documentation at "
+                "https://mlflow.org/docs/latest/ml/model/models-from-code/#examples-and-patterns "
+                "for example code." + _deprecated_pickle_variable_hint()
+            )
         model = _load_model(local_model_path, flavor_conf)
     # set active model after model loading since experiment ID might be set
     # in the model loading process

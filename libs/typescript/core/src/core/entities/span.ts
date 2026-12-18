@@ -2,21 +2,31 @@ import {
   HrTime,
   INVALID_SPANID,
   INVALID_TRACEID,
-  SpanStatusCode as OTelSpanStatusCode
+  SpanStatusCode as OTelSpanStatusCode,
+  TraceFlags,
 } from '@opentelemetry/api';
 import type { Span as OTelSpan } from '@opentelemetry/sdk-trace-base';
-import { SpanAttributeKey, SpanType, NO_OP_SPAN_TRACE_ID } from '../constants';
+import {
+  SpanAttributeKey,
+  SpanLogLevel,
+  SpanType,
+  toSpanLogLevel,
+  NO_OP_SPAN_TRACE_ID,
+  TRACE_ID_PREFIX,
+} from '../constants';
+import { defaultLogLevelForSpanType } from '../log_level';
+import { parseTraceIdV4 } from '../utils/trace_id';
 import { SpanEvent } from './span_event';
+import { SpanLink, SerializedSpanLink } from './span_link';
 import { SpanStatus, SpanStatusCode } from './span_status';
 import {
   convertHrTimeToNanoSeconds,
   convertNanoSecondsToHrTime,
   encodeSpanIdToBase64,
   encodeTraceIdToBase64,
-  decodeIdFromBase64
+  decodeIdFromBase64,
 } from '../utils';
 import { safeJsonStringify } from '../utils/json';
-import { InMemoryTraceManager } from '../trace_manager';
 /**
  * MLflow Span interface
  */
@@ -40,6 +50,10 @@ export interface ISpan {
   get spanId(): string;
   get name(): string;
   get spanType(): SpanType;
+  /**
+   * The severity level of the span, or null if it was not classified.
+   */
+  get logLevel(): SpanLogLevel | null;
   get startTime(): HrTime;
   get endTime(): HrTime | null;
   get parentId(): string | null;
@@ -60,6 +74,11 @@ export interface ISpan {
   get events(): SpanEvent[];
 
   /**
+   * Get links from the span
+   */
+  get links(): SpanLink[];
+
+  /**
    * Convert this span to JSON format
    * @returns JSON object representation of the span
    */
@@ -72,6 +91,13 @@ export interface ISpan {
 export class Span implements ISpan {
   readonly _span: OTelSpan;
   readonly _attributesRegistry: SpanAttributesRegistry;
+  _links: SpanLink[] = [];
+
+  // Internal only flag to allow mutating the ended span. This is used to set the custom attributes
+  // from span processor's onEnd hook. The hook is invoked after the span is ended and OpenTelemetry
+  // blocks setting attributes on them by default. Set this flag to true to allow mutating the ended
+  // span.
+  allowMutatingEndedSpan: boolean = false;
 
   /**
    * Create a new MLflowSpan
@@ -84,6 +110,17 @@ export class Span implements ISpan {
       this._attributesRegistry = new SpanAttributesRegistry(span);
     } else {
       this._attributesRegistry = new CachedSpanAttributesRegistry(span);
+    }
+
+    if (span.links?.length) {
+      this._links = span.links.map(
+        (link) =>
+          new SpanLink({
+            traceId: link.context.traceId,
+            spanId: link.context.spanId,
+            attributes: (link.attributes as Record<string, any>) ?? {},
+          }),
+      );
     }
   }
 
@@ -99,11 +136,24 @@ export class Span implements ISpan {
     return this.getAttribute(SpanAttributeKey.SPAN_TYPE) as SpanType;
   }
 
+  get logLevel(): SpanLogLevel | null {
+    const raw = this.getAttribute(SpanAttributeKey.LOG_LEVEL) as number | undefined | null;
+    if (raw == null) {
+      return null;
+    }
+    return raw as SpanLogLevel;
+  }
+
   /**
    * Get the parent span ID
    */
   get parentId(): string | null {
-    return this._span.parentSpanContext?.spanId ?? null;
+    const parent = this._span.parentSpanContext;
+    // A remote parent belongs to the caller's process, so it is not part of this MLflow trace
+    if (!parent?.spanId || parent.isRemote) {
+      return null;
+    }
+    return parent.spanId;
   }
 
   get name(): string {
@@ -146,9 +196,20 @@ export class Span implements ISpan {
       return new SpanEvent({
         name: event.name,
         attributes: event.attributes as Record<string, any>,
-        timestamp: BigInt(seconds) * 1_000_000_000n + BigInt(nanoseconds)
+        timestamp: BigInt(seconds) * 1_000_000_000n + BigInt(nanoseconds),
       });
     });
+  }
+
+  get links(): SpanLink[] {
+    return this._links.map(
+      (link) =>
+        new SpanLink({
+          traceId: link.traceId,
+          spanId: link.spanId,
+          attributes: JSON.parse(JSON.stringify(link.attributes)),
+        }),
+    );
   }
 
   /**
@@ -166,14 +227,15 @@ export class Span implements ISpan {
       end_time_unix_nano: this.endTime ? convertHrTimeToNanoSeconds(this.endTime) : null,
       status: {
         code: this.status?.statusCode || SpanStatusCode.UNSET,
-        message: this.status?.description
+        message: this.status?.description,
       },
       attributes: this.attributes || {},
       events: this.events.map((event) => ({
         name: event.name,
         time_unix_nano: event.timestamp,
-        attributes: event.attributes || {}
-      }))
+        attributes: event.attributes || {},
+      })),
+      links: this._links.map((link) => link.toJson()),
     };
   }
 
@@ -191,7 +253,7 @@ export class Span implements ISpan {
       endTime: json.end_time_unix_nano ? convertNanoSecondsToHrTime(json.end_time_unix_nano) : null,
       status: {
         code: convertStatusCodeToOTel(json.status.code),
-        message: json.status.message
+        message: json.status.message,
       },
       // For fromJson, attributes are already in their final form (not JSON serialized)
       // so we store them directly
@@ -199,7 +261,7 @@ export class Span implements ISpan {
       events: (json.events || []).map((event) => ({
         name: event.name,
         time: convertNanoSecondsToHrTime(event.time_unix_nano),
-        attributes: event.attributes || {}
+        attributes: event.attributes || {},
       })),
       ended: true,
       // Add spanContext() method that returns proper SpanContext
@@ -207,7 +269,7 @@ export class Span implements ISpan {
         traceId: decodeIdFromBase64(json.trace_id),
         spanId: decodeIdFromBase64(json.span_id),
         traceFlags: 1, // Sampled
-        isRemote: false
+        isRemote: false,
       }),
       // Add parentSpanContext for parent span ID
       parentSpanContext: json.parent_span_id
@@ -215,13 +277,19 @@ export class Span implements ISpan {
             traceId: decodeIdFromBase64(json.trace_id),
             spanId: decodeIdFromBase64(json.parent_span_id),
             traceFlags: 1,
-            isRemote: false
+            isRemote: false,
           }
-        : undefined
+        : undefined,
     };
 
     // Create a span that behaves like our Span class but from downloaded data
-    return new Span(otelSpanData as OTelSpan, false); // false = immutable
+    const span = new Span(otelSpanData as OTelSpan, false); // false = immutable
+
+    if (json.links) {
+      span._links = json.links.map((link) => SpanLink.fromJson(link));
+    }
+
+    return span;
   }
 }
 
@@ -256,6 +324,9 @@ function convertStatusCodeToOTel(statusCode?: string): OTelSpanStatusCode {
 }
 
 export class LiveSpan extends Span {
+  // Internal only flag to allow mutating the ended span
+  allowMutatingEndedSpan: boolean = false;
+
   constructor(span: OTelSpan, traceId: string, span_type: SpanType) {
     super(span, true);
     this.setAttribute(SpanAttributeKey.TRACE_ID, traceId);
@@ -263,11 +334,28 @@ export class LiveSpan extends Span {
   }
 
   /**
+   * Set the type of the span
+   * @param spanType The type of the span
+   */
+  setSpanType(spanType: SpanType): void {
+    this.setAttribute(SpanAttributeKey.SPAN_TYPE, spanType);
+  }
+
+  /**
+   * Set the severity level of the span. Accepts a SpanLogLevel enum value or
+   * its name (e.g. "INFO").
+   */
+  setLogLevel(level: SpanLogLevel | string): void {
+    const normalized = toSpanLogLevel(level);
+    this.setAttribute(SpanAttributeKey.LOG_LEVEL, normalized as number);
+  }
+
+  /**
    * Set inputs for the span
    * @param inputs Input data for the span
    */
   setInputs(inputs: any): void {
-    this._attributesRegistry.set(SpanAttributeKey.INPUTS, inputs);
+    this.setAttribute(SpanAttributeKey.INPUTS, inputs);
   }
 
   /**
@@ -275,7 +363,7 @@ export class LiveSpan extends Span {
    * @param outputs Output data for the span
    */
   setOutputs(outputs: any): void {
-    this._attributesRegistry.set(SpanAttributeKey.OUTPUTS, outputs);
+    this.setAttribute(SpanAttributeKey.OUTPUTS, outputs);
   }
 
   /**
@@ -284,7 +372,7 @@ export class LiveSpan extends Span {
    * @param value Attribute value
    */
   setAttribute(key: string, value: any): void {
-    this._attributesRegistry.set(key, value);
+    this._attributesRegistry.set(key, value, this.allowMutatingEndedSpan);
   }
 
   /**
@@ -309,6 +397,47 @@ export class LiveSpan extends Span {
     // Convert BigInt timestamp to HrTime for OpenTelemetry
     const timeInput = convertNanoSecondsToHrTime(event.timestamp);
     this._span.addEvent(event.name, event.attributes, timeInput);
+    // Promote the span to ERROR for exception events. Preserves user-set
+    // CRITICAL. (Inlined rather than extracted to a private method because
+    // TypeScript's structural typing makes adding privates a breaking API
+    // change for NoOpSpan, which sits behind the same union return type.)
+    if (event.name === 'exception') {
+      const current = this.getAttribute(SpanAttributeKey.LOG_LEVEL) as number | null | undefined;
+      if (current == null || current < (SpanLogLevel.ERROR as number)) {
+        this.setAttribute(SpanAttributeKey.LOG_LEVEL, SpanLogLevel.ERROR as number);
+      }
+    }
+  }
+
+  /**
+   * Add a link to another span
+   * @param link SpanLink object describing the linked span
+   */
+  addLink(link: SpanLink): void {
+    if (!this._span.isRecording()) {
+      return;
+    }
+
+    const copiedLink = new SpanLink({
+      traceId: link.traceId,
+      spanId: link.spanId,
+      attributes: JSON.parse(JSON.stringify(link.attributes)),
+    });
+    this._links.push(copiedLink);
+
+    const [, rawId] = parseTraceIdV4(copiedLink.traceId);
+    const hexTraceId = rawId?.startsWith(TRACE_ID_PREFIX)
+      ? rawId.slice(TRACE_ID_PREFIX.length)
+      : (rawId ?? copiedLink.traceId);
+
+    this._span.addLink({
+      context: {
+        traceId: hexTraceId,
+        spanId: copiedLink.spanId,
+        traceFlags: TraceFlags.SAMPLED,
+      },
+      attributes: copiedLink.attributes,
+    });
   }
 
   /**
@@ -317,6 +446,10 @@ export class LiveSpan extends Span {
    */
   recordException(error: Error): void {
     this._span.recordException(error);
+    const current = this.getAttribute(SpanAttributeKey.LOG_LEVEL) as number | null | undefined;
+    if (current == null || current < (SpanLogLevel.ERROR as number)) {
+      this.setAttribute(SpanAttributeKey.LOG_LEVEL, SpanLogLevel.ERROR as number);
+    }
   }
 
   /**
@@ -361,11 +494,21 @@ export class LiveSpan extends Span {
       }
 
       // NB: In OpenTelemetry, status code remains UNSET if not explicitly set
-      // by the user. However, there is not way to set the status when using
+      // by the user. However, there is no way to set the status when using
       // `trace` function wrapper. Therefore, we just automatically set the status
       // to OK if it is not ERROR.
       if (this.status.statusCode !== SpanStatusCode.ERROR) {
         this.setStatus(SpanStatusCode.OK);
+      }
+
+      // Resolve the log level from the final span_type if neither
+      // `setLogLevel` nor an exception bump set it during the span's lifetime.
+      // Mirrors the Python LiveSpan.end() behavior.
+      if (this.getAttribute(SpanAttributeKey.LOG_LEVEL) == null) {
+        this.setAttribute(
+          SpanAttributeKey.LOG_LEVEL,
+          defaultLogLevelForSpanType(this.spanType) as number,
+        );
       }
 
       // OTel SDK default end time to current time if not provided
@@ -373,10 +516,6 @@ export class LiveSpan extends Span {
         ? convertNanoSecondsToHrTime(options.endTimeNs)
         : undefined;
       this._span.end(endTime);
-
-      // Set the last active trace ID
-      const traceManager = InMemoryTraceManager.getInstance();
-      traceManager.lastActiveTraceId = this.traceId;
     } catch (error) {
       console.error(`Failed to end span ${this.spanId}: ${String(error)}.`);
     }
@@ -389,16 +528,19 @@ export class LiveSpan extends Span {
 export class NoOpSpan implements ISpan {
   readonly _span: any; // Use any for NoOp span to avoid type conflicts
   readonly _attributesRegistry: SpanAttributesRegistry;
+  _links: SpanLink[] = [];
+
+  allowMutatingEndedSpan: boolean = false;
 
   constructor(span?: any) {
     // Create a minimal no-op span object
     this._span = span || {
       spanContext: () => ({
         spanId: INVALID_SPANID,
-        traceId: INVALID_TRACEID
+        traceId: INVALID_TRACEID,
       }),
       attributes: {},
-      events: []
+      events: [],
     };
     this._attributesRegistry = new SpanAttributesRegistry(this._span as OTelSpan);
   }
@@ -417,6 +559,9 @@ export class NoOpSpan implements ISpan {
   }
   get spanType(): SpanType {
     return SpanType.UNKNOWN;
+  }
+  get logLevel(): SpanLogLevel | null {
+    return null;
   }
   get startTime(): HrTime {
     return [0, 0];
@@ -442,21 +587,28 @@ export class NoOpSpan implements ISpan {
   }
 
   // Implement all methods to do nothing
+  setSpanType(_spanType: SpanType): void {}
+  setLogLevel(_level: SpanLogLevel | string): void {}
   setInputs(_inputs: any): void {}
   setOutputs(_outputs: any): void {}
   setAttribute(_key: string, _value: any): void {}
   setAttributes(_attributes: Record<string, any>): void {}
   setStatus(_status: SpanStatus | SpanStatusCode | string, _description?: string): void {}
   addEvent(_event: SpanEvent): void {}
+  addLink(_link: SpanLink): void {}
   recordException(_error: Error): void {}
   end(
     _outputs?: any,
     _attributes?: Record<string, any>,
     _status?: SpanStatus | SpanStatusCode,
-    _endTimeNs?: number
+    _endTimeNs?: number,
   ): void {}
 
   get events(): SpanEvent[] {
+    return [];
+  }
+
+  get links(): SpanLink[] {
     return [];
   }
 
@@ -470,7 +622,8 @@ export class NoOpSpan implements ISpan {
       end_time_unix_nano: null,
       status: { code: 'UNSET', message: '' },
       attributes: {},
-      events: []
+      events: [],
+      links: [],
     };
   }
 }
@@ -493,6 +646,28 @@ export interface SerializedSpan {
     time_unix_nano: bigint;
     attributes: Record<string, any>;
   }[];
+  links?: SerializedSpanLink[];
+}
+
+// Keys of the attributes that MLflow JSON-encoded, per OTel span. Spans can also carry raw
+// attributes from plain OTel instrumentation, which must not be JSON-decoded on export.
+const jsonEncodedAttributeKeys = new WeakMap<object, Set<string>>();
+
+function markJsonEncodedAttribute(otelSpan: OTelSpan, key: string): void {
+  let keys = jsonEncodedAttributeKeys.get(otelSpan);
+  if (!keys) {
+    keys = new Set();
+    jsonEncodedAttributeKeys.set(otelSpan, keys);
+  }
+  keys.add(key);
+}
+
+/**
+ * Whether the attribute `key` of `otelSpan` was set through MLflow, which
+ * JSON-encodes every value.
+ */
+export function isJsonEncodedAttribute(otelSpan: object, key: string): boolean {
+  return jsonEncodedAttributeKeys.get(otelSpan)?.has(key) ?? false;
 }
 
 /**
@@ -544,16 +719,28 @@ class SpanAttributesRegistry {
   /**
    * Set a single attribute value
    */
-  set(key: string, value: any): void {
+  set(key: string, value: any, allowMutatingEndedSpan: boolean = false): void {
     if (typeof key !== 'string') {
       console.warn(`Attribute key must be a string, but got ${typeof key}. Skipping.`);
+      return;
+    }
+
+    if (allowMutatingEndedSpan && this._span.ended) {
+      // Directly set the attribute value to bypass the isSpanEnded check.
+      this._span.attributes[key] = safeJsonStringify(value);
+      markJsonEncodedAttribute(this._span, key);
       return;
     }
 
     // NB: OpenTelemetry attribute can store not only string but also a few primitives like
     // int, float, bool, and list of them. However, we serialize all into JSON string here
     // for the simplicity in deserialization process.
-    this._span.setAttribute(key, safeJsonStringify(value));
+    const encoded = safeJsonStringify(value);
+    this._span.setAttribute(key, encoded);
+    // OTel ignores the write on an ended span or past the attribute count limit.
+    if (this._span.attributes?.[key] === encoded) {
+      markJsonEncodedAttribute(this._span, key);
+    }
   }
 }
 
@@ -596,7 +783,7 @@ class CachedSpanAttributesRegistry extends SpanAttributesRegistry {
   /**
    * Set operation is not allowed for cached registry (immutable spans)
    */
-  set(_key: string, _value: any): void {
+  set(_key: string, _value: any, _allowMutatingEndedSpan: boolean = false): void {
     throw new Error('The attributes of the immutable span must not be updated.');
   }
 }
@@ -607,7 +794,7 @@ class CachedSpanAttributesRegistry extends SpanAttributesRegistry {
 export function createMlflowSpan(
   otelSpan: any,
   traceId: string,
-  spanType?: string
+  spanType?: string,
 ): NoOpSpan | Span | LiveSpan {
   // NonRecordingSpan always has a spanId of '0000000000000000'
   // https://github.com/open-telemetry/opentelemetry-js/blob/f2cfd1327a5b131ea795301b10877291aac4e6f5/api/src/trace/invalid-span-constants.ts#L23C32-L23C48

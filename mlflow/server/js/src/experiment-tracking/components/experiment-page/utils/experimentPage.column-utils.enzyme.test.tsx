@@ -1,13 +1,15 @@
+import { jest, describe, beforeEach, test, expect } from '@jest/globals';
 import { mount } from 'enzyme';
 import { ATTRIBUTE_COLUMN_LABELS, COLUMN_TYPES } from '../../../constants';
-import { useRunsColumnDefinitions, UseRunsColumnDefinitionsParams } from './experimentPage.column-utils';
+import type { UseRunsColumnDefinitionsParams } from './experimentPage.column-utils';
+import { getFrameworkComponents, useRunsColumnDefinitions } from './experimentPage.column-utils';
 import {
   EXPERIMENT_FIELD_PREFIX_METRIC,
   EXPERIMENT_FIELD_PREFIX_PARAM,
   EXPERIMENT_FIELD_PREFIX_TAG,
   makeCanonicalSortKey,
 } from './experimentPage.common-utils';
-import { ColDef, ColGroupDef } from '@ag-grid-community/core';
+import type { ColDef, ColGroupDef } from '@ag-grid-community/core';
 import { createExperimentPageUIState } from '../models/ExperimentPageUIState';
 
 const getHookResult = (params: UseRunsColumnDefinitionsParams) => {
@@ -35,24 +37,33 @@ describe('ExperimentViewRuns column utils', () => {
       paramKeyList: MOCK_PARAMS,
       tagKeyList: MOCK_TAGS,
       onExpand: jest.fn(),
-      onSortBy: jest.fn(),
       onTogglePin: jest.fn(),
+      onToggleVisibility: jest.fn(),
       selectedColumns: createExperimentPageUIState().selectedColumns,
     });
   });
 
-  test('it creates proper column definitions with basic attributes', () => {
-    // Add all columns to selected columns to ensure they're all included
-    const allSelectedColumns = [
-      ...MOCK_METRICS.map((key) => makeCanonicalSortKey(COLUMN_TYPES.METRICS, key)),
-      ...MOCK_PARAMS.map((key) => makeCanonicalSortKey(COLUMN_TYPES.PARAMS, key)),
-      ...MOCK_TAGS.map((key) => makeCanonicalSortKey(COLUMN_TYPES.TAGS, key)),
-    ];
+  test('does not forward ag-grid loading overlay params to spinner DOM', () => {
+    const LoadingOverlay = getFrameworkComponents().loadingOverlayComponent;
+    const wrapper = mount(
+      <LoadingOverlay
+        {...({
+          api: {},
+          columnApi: {},
+          context: {},
+          reactContainer: document.createElement('div'),
+          showImmediately: true,
+        } as any)}
+      />,
+    );
 
-    const columnDefinitions = getHookResult({
-      ...MOCK_HOOK_PARAMS,
-      selectedColumns: allSelectedColumns,
-    });
+    expect(wrapper.html()).not.toMatch(
+      /\s(api|columnapi|columnApi|context|reactcontainer|reactContainer|showimmediately|showImmediately)=/,
+    );
+  });
+
+  test('it creates proper column definitions with basic attributes', () => {
+    const columnDefinitions = getHookResult(MOCK_HOOK_PARAMS);
 
     // Assert existence of regular attribute columns
     expect(columnDefinitions).toEqual(
@@ -168,42 +179,37 @@ describe('ExperimentViewRuns column utils', () => {
 
     // ...but has not for the remaining columns
     expect(setColumnVisibleMock).not.toHaveBeenCalledWith(makeCanonicalSortKey(COLUMN_TYPES.METRICS, 'metric_2'), true);
-
     expect(setColumnVisibleMock).not.toHaveBeenCalledWith(makeCanonicalSortKey(COLUMN_TYPES.PARAMS, 'param_1'), true);
   });
 
-  test('it filters metric, param, and tag columns based on selected columns', () => {
-    // Set up selected columns
+  test('it includes all columns', () => {
     const selectedColumns = [
       makeCanonicalSortKey(COLUMN_TYPES.METRICS, 'metric_1'),
       makeCanonicalSortKey(COLUMN_TYPES.PARAMS, 'param_2'),
       makeCanonicalSortKey(COLUMN_TYPES.TAGS, 'tag_1'),
     ];
 
-    // Get column definitions with selected columns
+    // Get column definitions
     const columnDefinitions = getHookResult({
       ...MOCK_HOOK_PARAMS,
       selectedColumns,
       isComparingRuns: false,
     }) as unknown as ColGroupDef[];
 
-    // Find the metrics column group
+    // Find the metrics column group - should include all metrics
     const metricsGroup = columnDefinitions.find((col) => col.groupId === COLUMN_TYPES.METRICS) as ColGroupDef;
     expect(metricsGroup).toBeDefined();
-    expect(metricsGroup.children?.length).toBe(1);
-    expect((metricsGroup.children?.[0] as ColDef).colId).toBe(makeCanonicalSortKey(COLUMN_TYPES.METRICS, 'metric_1'));
+    expect(metricsGroup.children?.length).toBe(2); // All metrics
 
-    // Find the params column group
+    // Find the params column group - should include all params
     const paramsGroup = columnDefinitions.find((col) => col.groupId === COLUMN_TYPES.PARAMS) as ColGroupDef;
     expect(paramsGroup).toBeDefined();
-    expect(paramsGroup.children?.length).toBe(1);
-    expect((paramsGroup.children?.[0] as ColDef).colId).toBe(makeCanonicalSortKey(COLUMN_TYPES.PARAMS, 'param_2'));
+    expect(paramsGroup.children?.length).toBe(2); // All params
 
-    // Find the tags column group - note that in the implementation, tags use colId instead of groupId
+    // Find the tags column group - should include all tags
     const tagsGroup = columnDefinitions.find((col) => (col as any).colId === COLUMN_TYPES.TAGS) as ColGroupDef;
     expect(tagsGroup).toBeDefined();
-    expect(tagsGroup.children?.length).toBe(1);
-    expect((tagsGroup.children?.[0] as ColDef).colId).toBe(makeCanonicalSortKey(COLUMN_TYPES.TAGS, 'tag_1'));
+    expect(tagsGroup.children?.length).toBe(2); // All tags
   });
 
   test('it includes all columns when comparing runs regardless of selection', () => {
@@ -222,14 +228,9 @@ describe('ExperimentViewRuns column utils', () => {
 
   test('remembers metric/param/tag keys even if they are not in the newly fetched set', () => {
     // Let's start with initializing the component with only one known metric key: "metric_1"
-    // and include it in the selected columns
-    const metric1Key = makeCanonicalSortKey(COLUMN_TYPES.METRICS, 'metric_1');
-    const metric2Key = makeCanonicalSortKey(COLUMN_TYPES.METRICS, 'metric_2');
-
     const hookParams: UseRunsColumnDefinitionsParams = {
       ...MOCK_HOOK_PARAMS,
       metricKeyList: ['metric_1'],
-      selectedColumns: [metric1Key],
     };
     let result: ColGroupDef[] = [];
     const Component = (props: { hookParams: UseRunsColumnDefinitionsParams }) => {
@@ -243,13 +244,9 @@ describe('ExperimentViewRuns column utils', () => {
       ['metrics.`metric_1`'],
     );
 
-    // Next, add a new set of two metrics and update selected columns
+    // Next, add a new set of two metrics
     wrapper.setProps({
-      hookParams: {
-        ...hookParams,
-        metricKeyList: ['metric_1', 'metric_2'],
-        selectedColumns: [metric1Key, metric2Key],
-      },
+      hookParams: { ...hookParams, metricKeyList: ['metric_1', 'metric_2'] },
     });
 
     // Assert two metric columns in the result set
@@ -257,13 +254,9 @@ describe('ExperimentViewRuns column utils', () => {
       ['metrics.`metric_1`', 'metrics.`metric_2`'],
     );
 
-    // Finally, retract the first metric and leave "metric_2" only, but keep both in selected columns
+    // Finally, retract the first metric and leave "metric_2" only
     wrapper.setProps({
-      hookParams: {
-        ...hookParams,
-        metricKeyList: ['metric_2'],
-        selectedColumns: [metric1Key, metric2Key],
-      },
+      hookParams: { ...hookParams, metricKeyList: ['metric_2'] },
     });
 
     // We expect previous metric column to still exist - this ensures that columns won't
@@ -271,5 +264,34 @@ describe('ExperimentViewRuns column utils', () => {
     expect(result.find((r) => r.groupId === COLUMN_TYPES.METRICS)?.children?.map(({ colId }: ColDef) => colId)).toEqual(
       ['metrics.`metric_1`', 'metrics.`metric_2`'],
     );
+  });
+
+  test('reuses column definitions across refreshes until a new key appears', () => {
+    let result: ReturnType<typeof useRunsColumnDefinitions>;
+    const Component = ({ params }: { params: UseRunsColumnDefinitionsParams }) => {
+      result = useRunsColumnDefinitions(params);
+      return null;
+    };
+    const wrapper = mount(<Component params={MOCK_HOOK_PARAMS} />);
+    const initialColumns = result!;
+
+    for (const keys of [
+      { metricKeyList: [...MOCK_METRICS], paramKeyList: [...MOCK_PARAMS], tagKeyList: [...MOCK_TAGS] },
+      { metricKeyList: [...MOCK_METRICS].reverse(), paramKeyList: ['param_2'], tagKeyList: [] },
+      { metricKeyList: [], paramKeyList: [], tagKeyList: [] },
+    ]) {
+      wrapper.setProps({ params: { ...MOCK_HOOK_PARAMS, ...keys } });
+      expect(result!).toBe(initialColumns);
+    }
+
+    wrapper.setProps({ params: { ...MOCK_HOOK_PARAMS, metricKeyList: ['new_metric', 'metric_2'] } });
+    expect(result!).not.toBe(initialColumns);
+    const metrics = (result! as ColGroupDef[]).find((column) => column.groupId === COLUMN_TYPES.METRICS);
+    expect(metrics?.children.map((column: ColDef) => column.colId)).toEqual([
+      'metrics.`metric_1`',
+      'metrics.`metric_2`',
+      'metrics.`new_metric`',
+    ]);
+    wrapper.unmount();
   });
 });

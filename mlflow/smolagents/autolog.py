@@ -88,7 +88,7 @@ def _set_span_attributes(span: LiveSpan, instance):
                     span.set_attribute(key, str(value) if isinstance(value, list) else value)
 
     except Exception as e:
-        _logger.warn("An exception happens when saving span attributes. Exception: %s", e)
+        _logger.warning("An exception happens when saving span attributes. Exception: %s", e)
 
 
 def _get_agent_attributes(instance):
@@ -122,17 +122,17 @@ def _get_tool_attributes(instance):
 
 
 def _parse_tools(tools):
-    result = []
-    for tool in tools:
-        res = _inner_get_tool_attributes(tool)
-        result.append(res)
-    return result
+    return [_inner_get_tool_attributes(tool) for tool in tools]
+
+
+# smolagents models keep the provider API key or HF token in `client_kwargs`.
+_CREDENTIAL_ATTRIBUTES = {"api_key", "token", "client_kwargs"}
 
 
 def _get_model_attributes(instance):
     model = {SpanAttributeKey.MESSAGE_FORMAT: "smolagents"}
     for key, value in instance.__dict__.items():
-        if value is None or key == "api_key":
+        if value is None or key in _CREDENTIAL_ATTRIBUTES:
             continue
         model[key] = str(value)
     return model
@@ -143,8 +143,7 @@ def _parse_usage(output: Any) -> dict[str, int] | None:
         if isinstance(output, dict) and "raw" in output:
             output = output["raw"]
 
-        usage = getattr(output, "usage", None)
-        if usage:
+        if usage := getattr(output, "usage", None):
             return {
                 TokenUsageKey.INPUT_TOKENS: usage.prompt_tokens,
                 TokenUsageKey.OUTPUT_TOKENS: usage.completion_tokens,

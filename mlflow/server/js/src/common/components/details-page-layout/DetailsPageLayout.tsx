@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
-import { OverviewLayout, AsideSections } from '@databricks/web-shared/utils';
+import type { AsideSections } from '@databricks/web-shared/utils';
+import { OverviewLayout } from '@databricks/web-shared/utils';
 
 /**
  * A wrapper for the details page layout, conditionally rendering sidebar-enabled layout based on prop.
@@ -9,11 +10,13 @@ export const DetailsPageLayout = ({
   className,
   secondarySections = [],
   usingSidebarLayout,
+  sidebarSize = 'lg',
 }: {
   children: ReactNode;
   className?: string;
   secondarySections?: AsideSections;
   usingSidebarLayout?: boolean;
+  sidebarSize?: 'sm' | 'lg';
 }) => {
   if (usingSidebarLayout) {
     return (
@@ -22,7 +25,7 @@ export const DetailsPageLayout = ({
         <OverviewLayout
           asideSections={secondarySections}
           isTabLayout
-          sidebarSize="lg"
+          sidebarSize={sidebarSize}
           verticalStackOrder="aside-first"
         >
           {children}

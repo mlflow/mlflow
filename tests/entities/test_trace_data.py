@@ -41,19 +41,21 @@ def test_json_deserialization():
         "spans": [
             {
                 "name": "predict",
+                "kind": "SPAN_KIND_INTERNAL",
                 "trace_id": mock.ANY,
                 "span_id": mock.ANY,
-                "parent_span_id": "",
+                "parent_span_id": None,
                 "start_time_unix_nano": trace.data.spans[0].start_time_ns,
                 "end_time_unix_nano": trace.data.spans[0].end_time_ns,
                 "status": {
                     "code": "STATUS_CODE_ERROR",
                     "message": "Exception: Error!",
                 },
-                "trace_state": "",
                 "attributes": {
                     "mlflow.traceRequestId": json.dumps(trace.info.trace_id),
                     "mlflow.spanType": '"UNKNOWN"',
+                    # Bumped to ERROR (40) because the span recorded an exception event.
+                    "mlflow.spanLogLevel": "40",
                     "mlflow.spanFunctionName": '"predict"',
                     "mlflow.spanInputs": '{"x": 2, "y": 5}',
                 },
@@ -65,13 +67,14 @@ def test_json_deserialization():
                             "exception.message": "Error!",
                             "exception.type": "Exception",
                             "exception.stacktrace": mock.ANY,
-                            "exception.escaped": "False",
                         },
                     }
                 ],
+                "links": [],
             },
             {
                 "name": "with_ok_event",
+                "kind": "SPAN_KIND_INTERNAL",
                 "trace_id": mock.ANY,
                 "span_id": mock.ANY,
                 "parent_span_id": mock.ANY,
@@ -81,10 +84,10 @@ def test_json_deserialization():
                     "code": "STATUS_CODE_OK",
                     "message": "",
                 },
-                "trace_state": "",
                 "attributes": {
                     "mlflow.traceRequestId": json.dumps(trace.info.trace_id),
                     "mlflow.spanType": '"UNKNOWN"',
+                    "mlflow.spanLogLevel": "10",
                 },
                 "events": [
                     {
@@ -93,9 +96,11 @@ def test_json_deserialization():
                         "attributes": {"foo": "bar"},
                     }
                 ],
+                "links": [],
             },
             {
                 "name": "always_fail_name",
+                "kind": "SPAN_KIND_INTERNAL",
                 "trace_id": mock.ANY,
                 "span_id": mock.ANY,
                 "parent_span_id": mock.ANY,
@@ -105,11 +110,12 @@ def test_json_deserialization():
                     "code": "STATUS_CODE_ERROR",
                     "message": "Exception: Error!",
                 },
-                "trace_state": "",
                 "attributes": {
                     "delta": "1",
                     "mlflow.traceRequestId": json.dumps(trace.info.trace_id),
                     "mlflow.spanType": '"LLM"',
+                    # Bumped to ERROR (40) because the span recorded an exception event.
+                    "mlflow.spanLogLevel": "40",
                     "mlflow.spanFunctionName": '"always_fail"',
                     "mlflow.spanInputs": "{}",
                 },
@@ -121,10 +127,10 @@ def test_json_deserialization():
                             "exception.message": "Error!",
                             "exception.type": "Exception",
                             "exception.stacktrace": mock.ANY,
-                            "exception.escaped": "False",
                         },
                     }
                 ],
+                "links": [],
             },
         ],
     }

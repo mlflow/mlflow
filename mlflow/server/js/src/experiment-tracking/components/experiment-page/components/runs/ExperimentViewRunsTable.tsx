@@ -1,10 +1,18 @@
-import type { CellClickedEvent, ColumnApi, GridApi, GridReadyEvent } from '@ag-grid-community/core';
-import { type CSSObject, Interpolation, Theme } from '@emotion/react';
+import type {
+  CellClickedEvent,
+  ColumnApi,
+  ColumnMovedEvent,
+  ColumnResizedEvent,
+  GridApi,
+  GridReadyEvent,
+} from '@ag-grid-community/core';
+import type { Theme } from '@emotion/react';
+import { type CSSObject, Interpolation } from '@emotion/react';
 import cx from 'classnames';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MLFlowAgGridLoader } from '../../../../../common/components/ag-grid/AgGridLoader';
 import Utils from '../../../../../common/utils/Utils';
-import {
+import type {
   ExperimentEntity,
   UpdateExperimentViewStateFn,
   RunDatasetWithTags,
@@ -12,7 +20,7 @@ import {
 } from '../../../../types';
 
 import { isSearchFacetsFilterUsed } from '../../utils/experimentPage.fetch-utils';
-import { ExperimentPageViewState } from '../../models/ExperimentPageViewState';
+import type { ExperimentPageViewState } from '../../models/ExperimentPageViewState';
 import {
   EXPERIMENTS_DEFAULT_COLUMN_SETUP,
   getFrameworkComponents,
@@ -21,10 +29,10 @@ import {
   useRunsColumnDefinitions,
   getAdjustableAttributeColumns,
 } from '../../utils/experimentPage.column-utils';
-import { makeCanonicalSortKey } from '../../utils/experimentPage.common-utils';
+import { makeCanonicalSortKey, extractCanonicalSortKey } from '../../utils/experimentPage.common-utils';
 import { EXPERIMENT_RUNS_TABLE_ROW_HEIGHT } from '../../utils/experimentPage.common-utils';
-import { RunRowType } from '../../utils/experimentPage.row-types';
-import { ExperimentRunsSelectorResult } from '../../utils/experimentRuns.selector';
+import type { RunRowType } from '../../utils/experimentPage.row-types';
+import type { ExperimentRunsSelectorResult } from '../../utils/experimentRuns.selector';
 import { createLoadMoreRow } from './cells/LoadMoreRowRenderer';
 import { ExperimentViewRunsEmptyTable } from './ExperimentViewRunsEmptyTable';
 import { ExperimentViewRunsTableAddColumnCTA } from './ExperimentViewRunsTableAddColumnCTA';
@@ -34,21 +42,29 @@ import { getDatasetsCellHeight } from './cells/DatasetsCellRenderer';
 import { PreviewSidebar } from '../../../../../common/components/PreviewSidebar';
 import { ATTRIBUTE_COLUMN_LABELS, COLUMN_TYPES } from '../../../../constants';
 import { Empty, useDesignSystemTheme } from '@databricks/design-system';
+import type { CursorPaginationProps } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
-import { ExperimentPageUIState } from '../../models/ExperimentPageUIState';
+import type { ExperimentPageUIState } from '../../models/ExperimentPageUIState';
 import { useUpdateExperimentViewUIState } from '../../contexts/ExperimentPageUIStateContext';
 import { useUpdateExperimentPageSearchFacets } from '../../hooks/useExperimentPageSearchFacets';
-import {
-  createExperimentPageSearchFacetsState,
-  ExperimentPageSearchFacetsState,
-} from '../../models/ExperimentPageSearchFacetsState';
+import type { ExperimentPageSearchFacetsState } from '../../models/ExperimentPageSearchFacetsState';
+import { createExperimentPageSearchFacetsState } from '../../models/ExperimentPageSearchFacetsState';
 import { useExperimentTableSelectRowHandler } from '../../hooks/useExperimentTableSelectRowHandler';
 import { useToggleRowVisibilityCallback } from '../../hooks/useToggleRowVisibilityCallback';
 import { ExperimentViewRunsTableHeaderContextProvider } from './ExperimentViewRunsTableHeaderContext';
 import { useRunsHighlightTableRow } from '../../../runs-charts/hooks/useRunsHighlightTableRow';
-import { isEmpty } from 'lodash';
+import { debounce, isEmpty, isEqual } from 'lodash';
+import { columnStateToPrefs, getReorderCorrection, prefsToColumnState } from './agGridColumnPrefsAdapter';
 
 const ROW_BUFFER = 101; // How many rows to keep rendered, even ones not visible
+const LARGE_COLUMN_COUNT_THRESHOLD = 1000; // Threshold to determine if we should optimize column rendering
+
+// Pinned-left anchors that must stay leftmost, in restore order: Run Name, then Created
+// (`runDateAndNestInfo` is the Created column's colId).
+const LEADING_ANCHOR_COLUMN_IDS = [
+  makeCanonicalSortKey(COLUMN_TYPES.ATTRIBUTES, ATTRIBUTE_COLUMN_LABELS.RUN_NAME),
+  'runDateAndNestInfo',
+];
 
 export interface ExperimentViewRunsTableProps {
   /**
@@ -69,14 +85,21 @@ export interface ExperimentViewRunsTableProps {
   moreRunsAvailable: boolean;
   onAddColumnClicked: () => void;
   loadMoreRunsFunc: () => void;
+  pageSizeSelect: NonNullable<CursorPaginationProps['pageSizeSelect']>;
   onDatasetSelected?: (dataset: RunDatasetWithTags, run: RunRowType) => void;
   expandRows: boolean;
   uiState: ExperimentPageUIState;
   compareRunsMode: ExperimentViewRunsCompareMode;
+
+  /**
+   * Published on grid-ready so sibling controls (e.g. the column selector's
+   * "Reset to defaults") can imperatively reset ag-grid's column state.
+   */
+  columnApiRef?: React.MutableRefObject<ColumnApi | null>;
 }
 
 export const ExperimentViewRunsTable = React.memo(
-  // eslint-disable-next-line complexity
+  // eslint-disable-next-line react-component-name/react-component-name
   ({
     experiments,
     searchFacetsState,
@@ -87,11 +110,13 @@ export const ExperimentViewRunsTable = React.memo(
     onAddColumnClicked,
     rowsData,
     loadMoreRunsFunc,
+    pageSizeSelect,
     onDatasetSelected,
     expandRows,
     viewState,
     uiState,
     compareRunsMode,
+    columnApiRef,
   }: ExperimentViewRunsTableProps) => {
     const { theme } = useDesignSystemTheme();
     const updateUIState = useUpdateExperimentViewUIState();
@@ -110,44 +135,58 @@ export const ExperimentViewRunsTable = React.memo(
 
     const isComparingRuns = compareRunsMode !== 'TABLE';
 
-    // Performance optimization: Only extract the keys we actually need based on selectedColumns
-    const { paramKeyList, metricKeyList, tagsList } = useMemo(() => {
-      // If we're comparing runs, we don't need to filter the keys
-      if (isComparingRuns) {
-        return runsData;
+    // Determine if we should optimize by filtering columns based on count
+    const shouldOptimize = useMemo(() => {
+      const tagKeysCount = Utils.getVisibleTagKeyList(runsData.tagsList).length;
+      const totalCount = runsData.metricKeyList.length + runsData.paramKeyList.length + tagKeysCount;
+      return totalCount > LARGE_COLUMN_COUNT_THRESHOLD; // Only optimize when there are more than certain number of columns
+    }, [runsData]);
+
+    // Use the original data
+    const { paramKeyList, metricKeyList, tagsList } = runsData;
+
+    // Conditionally filter keys only when there are more than 1000 metrics+params+tags
+    const { filteredMetricKeyList, filteredParamKeyList, filteredTagsList } = useMemo(() => {
+      if (shouldOptimize && !isComparingRuns) {
+        const filteredMetricKeyList: string[] = [];
+        const filteredParamKeyList: string[] = [];
+        const filteredTagsList: any[] = [];
+
+        for (const column of selectedColumns) {
+          if (column.startsWith(COLUMN_TYPES.METRICS)) {
+            filteredMetricKeyList.push(extractCanonicalSortKey(column, COLUMN_TYPES.METRICS));
+          } else if (column.startsWith(COLUMN_TYPES.PARAMS)) {
+            filteredParamKeyList.push(extractCanonicalSortKey(column, COLUMN_TYPES.PARAMS));
+          } else if (column.startsWith(COLUMN_TYPES.TAGS)) {
+            const tagKey = extractCanonicalSortKey(column, COLUMN_TYPES.TAGS);
+            filteredTagsList.push({
+              [tagKey]: {
+                key: tagKey,
+                // value is unused
+                value: null,
+              },
+            });
+          }
+        }
+
+        return {
+          filteredMetricKeyList,
+          filteredParamKeyList,
+          filteredTagsList,
+        };
       }
-
-      // Filter metric keys based on selected columns
-      const filteredMetricKeys = runsData.metricKeyList.filter((key) =>
-        selectedColumns.includes(makeCanonicalSortKey(COLUMN_TYPES.METRICS, key)),
-      );
-
-      // Filter param keys based on selected columns
-      const filteredParamKeys = runsData.paramKeyList.filter((key) =>
-        selectedColumns.includes(makeCanonicalSortKey(COLUMN_TYPES.PARAMS, key)),
-      );
-
-      // Filter tag keys based on selected columns
-      const filteredTags = runsData.tagsList.map((tags) =>
-        Object.fromEntries(
-          Object.entries(tags).filter(([key]) =>
-            selectedColumns.includes(makeCanonicalSortKey(COLUMN_TYPES.TAGS, key)),
-          ),
-        ),
-      );
-
       return {
-        metricKeyList: filteredMetricKeys,
-        paramKeyList: filteredParamKeys,
-        tagsList: filteredTags,
+        filteredMetricKeyList: metricKeyList,
+        filteredParamKeyList: paramKeyList,
+        filteredTagsList: tagsList,
       };
-    }, [runsData, selectedColumns, isComparingRuns]);
+    }, [selectedColumns, shouldOptimize, isComparingRuns, metricKeyList, paramKeyList, tagsList]);
 
     const [gridApi, setGridApi] = useState<GridApi>();
     const [columnApi, setColumnApi] = useState<ColumnApi>();
     const prevSelectRunUuids = useRef<string[]>([]);
 
-    const filteredTagKeys = useMemo(() => Utils.getVisibleTagKeyList(tagsList), [tagsList]);
+    const filteredTagKeys = useMemo(() => Utils.getVisibleTagKeyList(filteredTagsList), [filteredTagsList]);
 
     const containerElement = useRef<HTMLDivElement>(null);
     // Flag indicating if there are any rows that can be expanded
@@ -177,10 +216,16 @@ export const ExperimentViewRunsTable = React.memo(
     // A modern version of row visibility toggle function, supports "show all", "show first n runs" options
     const toggleRowVisibility = useToggleRowVisibilityCallback(rowsData, uiState.useGroupedValuesInCharts);
 
-    const gridReadyHandler = useCallback((params: GridReadyEvent) => {
-      setGridApi(params.api);
-      setColumnApi(params.columnApi);
-    }, []);
+    const gridReadyHandler = useCallback(
+      (params: GridReadyEvent) => {
+        setGridApi(params.api);
+        setColumnApi(params.columnApi);
+        if (columnApiRef) {
+          columnApiRef.current = params.columnApi;
+        }
+      },
+      [columnApiRef],
+    );
 
     const { handleRowSelected, onSelectionChange } = useExperimentTableSelectRowHandler(updateViewState);
 
@@ -200,8 +245,8 @@ export const ExperimentViewRunsTable = React.memo(
       compareExperiments: experiments.length > 1,
       onTogglePin: togglePinnedRow,
       onToggleVisibility: toggleRowVisibility,
-      metricKeyList,
-      paramKeyList,
+      metricKeyList: filteredMetricKeyList,
+      paramKeyList: filteredParamKeyList,
       tagKeyList: filteredTagKeys,
       columnApi,
       isComparingRuns,
@@ -209,6 +254,113 @@ export const ExperimentViewRunsTable = React.memo(
       expandRows,
       runsHiddenMode: uiState.runsHiddenMode,
     });
+
+    // Persistable colIds = the columns currently shown in the grid — the always-on
+    // columns (Run Name, Created, Duration) plus the user's selected columns, in
+    // display order. Excludes the selection checkbox and any hidden columns, so we
+    // only persist what's actually on screen. Re-derived on visibility changes
+    // (selectedColumns) since columnDefs alone doesn't reflect show/hide.
+    const [allColumns, setAllColumns] = useState<string[]>([]);
+    useEffect(() => {
+      if (!columnApi) {
+        return;
+      }
+      const ids = (columnApi.getAllDisplayedColumns() ?? [])
+        .filter((column) => !column.getColDef().checkboxSelection)
+        .map((column) => column.getColId())
+        .filter((id): id is string => Boolean(id));
+      setAllColumns((prev) => (isEqual(prev, ids) ? prev : ids));
+    }, [columnApi, columnDefs, selectedColumns, isComparingRuns]);
+
+    // Column order + width persist via uiState, riding the existing localStorage
+    // and share path. Visibility stays on the separate `selectedColumns` path.
+    //
+    // The debounce owns a live timer, so it must be one stable instance — held in
+    // a ref, built once. allColumns is read through a ref so a column toggle can't
+    // rebuild the debounce and cancel an in-flight drag capture. updateUIState is a
+    // stable setter, so depending on it doesn't cause a rebuild.
+    const allColumnsRef = useRef(allColumns);
+    allColumnsRef.current = allColumns;
+
+    const captureColumnStateRef = useRef<((api: ColumnApi) => void) & { cancel(): void }>();
+    useEffect(() => {
+      const fn = debounce((api: ColumnApi) => {
+        const { columnOrder, columnWidths } = columnStateToPrefs(api.getColumnState(), allColumnsRef.current);
+        updateUIState((state: ExperimentPageUIState) => ({ ...state, columnOrder, columnWidths }));
+      }, 250);
+      captureColumnStateRef.current = fn;
+      // Cancel any pending capture on unmount so we don't write state after the grid is gone.
+      return () => fn.cancel();
+    }, [updateUIState]);
+    const captureColumnState = useCallback((api: ColumnApi) => captureColumnStateRef.current?.(api), []);
+
+    // Only capture genuine user gestures. Allowlisting (rather than excluding
+    // 'api'/'flex'/etc.) keeps initial layout, compare-mode auto-fit, and our
+    // own applyColumnState from being persisted or causing a feedback loop.
+    const handleColumnMoved = useCallback(
+      (event: ColumnMovedEvent) => {
+        if (isComparingRuns || !event.columnApi) {
+          return;
+        }
+        if (event.source === 'uiColumnMoved' || event.source === 'uiColumnDragged') {
+          // Wait for allColumns to populate (one tick after grid-ready) before reasoning about
+          // order — otherwise a very fast first drag would skip the anchor correction and capture
+          // an unvalidated layout.
+          if (allColumnsRef.current.length === 0) {
+            return;
+          }
+          // Snap a column dropped in front of the pinned anchors back (see getReorderCorrection).
+          // The corrective applyColumnState re-fires with source 'api', which is ignored above, so
+          // there's no recursion and the rejected order is never persisted.
+          const currentOrder = event.columnApi.getColumnState().map((column) => column.colId);
+          const corrected = getReorderCorrection(currentOrder, LEADING_ANCHOR_COLUMN_IDS, allColumnsRef.current);
+          if (corrected) {
+            event.columnApi.applyColumnState({ state: corrected.map((colId) => ({ colId })), applyOrder: true });
+            return;
+          }
+          captureColumnState(event.columnApi);
+        }
+      },
+      [captureColumnState, isComparingRuns],
+    );
+
+    const handleColumnResized = useCallback(
+      (event: ColumnResizedEvent) => {
+        if (isComparingRuns || !event.columnApi || event.finished === false) {
+          return;
+        }
+        if (event.source === 'uiColumnDragged' || event.source === 'uiColumnResized') {
+          captureColumnState(event.columnApi);
+        }
+      },
+      [captureColumnState, isComparingRuns],
+    );
+
+    // Read latest persisted layout without re-applying on every capture (which
+    // would fight an in-progress drag and revert the user's move mid-gesture).
+    const columnLayoutRef = useRef({ columnOrder: uiState.columnOrder, columnWidths: uiState.columnWidths });
+    columnLayoutRef.current = { columnOrder: uiState.columnOrder, columnWidths: uiState.columnWidths };
+
+    // Apply persisted order + width only on grid-ready and when the column set
+    // structurally changes — and only once the user has actually customized,
+    // so the grid keeps its natural columnDefs order by default. Visibility
+    // stays on the selectedColumns effect, so only order + width are applied.
+    useEffect(() => {
+      if (!columnApi || isComparingRuns) {
+        return;
+      }
+      const { columnOrder, columnWidths } = columnLayoutRef.current;
+      if (columnOrder.length === 0 && isEmpty(columnWidths)) {
+        return;
+      }
+      const state = prefsToColumnState(columnOrder, columnWidths);
+      if (state.length > 0) {
+        columnApi.applyColumnState({ state, applyOrder: true });
+      }
+      // `allColumns` populates one tick after grid-ready; depending on it ensures
+      // the persisted order is applied once colIds are known. It stays stable
+      // across user drags, so this won't re-run and fight an in-progress gesture.
+    }, [columnApi, columnDefs, isComparingRuns, allColumns]);
 
     const gridSizeHandler = useCallback(
       (api: GridApi) => {
@@ -329,13 +481,24 @@ export const ExperimentViewRunsTable = React.memo(
       [updateViewState],
     );
 
-    const displayAddColumnsCTA = !hasSelectedAllColumns && !isComparingRuns && rowsData.length > 0;
+    const hasSelectedRuns = Object.values(viewState.runsSelected).some(Boolean);
+    const displayAddColumnsCTA = !hasSelectedAllColumns && !isComparingRuns && !hasSelectedRuns && rowsData.length > 0;
     const displayPreviewSidebar = !isComparingRuns && viewState.previewPaneVisible;
     const displayRunsTable = !runListHidden || !isComparingRuns;
     const displayStatusBar = !runListHidden;
     const displayEmptyState = rowsData.length < 1 && !isLoading && displayRunsTable;
 
     const tableContext = useMemo(() => ({ orderByAsc, orderByKey }), [orderByAsc, orderByKey]);
+    const previousSort = useRef(tableContext);
+    useEffect(() => {
+      if (previousSort.current === tableContext) {
+        return;
+      }
+      // Stable column definitions no longer cause ag-grid to reread the sort context.
+      gridApi?.refreshHeader();
+      gridApi?.refreshCells({ force: true });
+      previousSort.current = tableContext;
+    }, [gridApi, tableContext]);
 
     const { cellMouseOverHandler, cellMouseOutHandler } = useRunsHighlightTableRow(containerElement);
 
@@ -378,7 +541,11 @@ export const ExperimentViewRunsTable = React.memo(
                 defaultColDef={EXPERIMENTS_DEFAULT_COLUMN_SETUP}
                 columnDefs={columnDefs}
                 rowSelection="multiple"
+                maintainColumnOrder
+                suppressDragLeaveHidesColumns
                 onGridReady={gridReadyHandler}
+                onColumnMoved={handleColumnMoved}
+                onColumnResized={handleColumnResized}
                 onSelectionChanged={onSelectionChange}
                 getRowHeight={rowHeightGetterFn}
                 headerHeight={EXPERIMENT_RUNS_TABLE_ROW_HEIGHT}
@@ -394,7 +561,6 @@ export const ExperimentViewRunsTable = React.memo(
                 components={getFrameworkComponents()}
                 suppressNoRowsOverlay
                 loadingOverlayComponent="loadingOverlayComponent"
-                loadingOverlayComponentParams={{ showImmediately: true }}
                 getRowId={getRowId}
                 rowBuffer={ROW_BUFFER}
                 onCellClicked={handleCellClicked}
@@ -429,7 +595,13 @@ export const ExperimentViewRunsTable = React.memo(
               isFiltered={isSearchFacetsFilterUsed(searchFacetsState)}
             />
           )}
-          {displayStatusBar && <ExperimentViewRunsTableStatusBar allRunsCount={allRunsCount} isLoading={isLoading} />}
+          {displayStatusBar && (
+            <ExperimentViewRunsTableStatusBar
+              allRunsCount={allRunsCount}
+              isLoading={isLoading}
+              pageSizeSelect={pageSizeSelect}
+            />
+          )}
         </div>
         {displayPreviewSidebar && (
           <PreviewSidebar

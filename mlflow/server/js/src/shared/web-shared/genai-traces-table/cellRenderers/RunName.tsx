@@ -1,17 +1,26 @@
 import { ParagraphSkeleton } from '@databricks/design-system';
-import type { NetworkRequestError } from '@databricks/web-shared/errors';
-import { useQuery } from '@databricks/web-shared/query-client';
+import type { NetworkRequestError } from '../../errors/PredefinedErrors';
+import { useQuery } from '../../query-client/queryClient';
 
 import { ErrorCell } from './ErrorCell';
 import { NullCell } from './NullCell';
-import { makeRequest } from '../utils/FetchUtils';
+import { getAjaxUrl, makeRequest } from '../utils/FetchUtils';
 import MlflowUtils from '../utils/MlflowUtils';
 import { Link } from '../utils/RoutingUtils';
-import { getAjaxUrl } from '@mlflow/mlflow/src/common/utils/FetchUtils';
 
-export const RunName = (props: { experimentId: string; runUuid: string }) => {
+export const RunName = (props: { experimentId?: string; runUuid: string }) => {
   const { experimentId, runUuid } = props;
 
+  // When experimentId is not available, we can't fetch the run name
+  // since the API requires experiment_ids to scope the search.
+  if (!experimentId) {
+    return <NullCell />;
+  }
+
+  return <RunNameInner experimentId={experimentId} runUuid={runUuid} />;
+};
+
+const RunNameInner = ({ experimentId, runUuid }: { experimentId: string; runUuid: string }) => {
   const { data, isLoading, error } = useRunName(experimentId, runUuid);
 
   const runName = data?.runs?.[0]?.info?.run_name;
@@ -30,6 +39,7 @@ export const RunName = (props: { experimentId: string; runUuid: string }) => {
 
   return (
     <Link
+      componentId="mlflow.genai-traces-table.run_name_link"
       css={{
         display: 'flex',
         maxWidth: '100%',
@@ -64,8 +74,9 @@ const useRunName = (experimentId: string, runUuid: string) => {
     refetchOnMount: false,
     queryFn: async () => {
       const filter = `run_id IN ('${runUuid}')`;
+      const url = getAjaxUrl('ajax-api/2.0/mlflow/runs/search');
 
-      const res: RunNameResponse = await makeRequest(getAjaxUrl('ajax-api/2.0/mlflow/runs/search'), 'POST', {
+      const res: RunNameResponse = await makeRequest(url, 'POST', {
         experiment_ids: [experimentId],
         filter,
       });

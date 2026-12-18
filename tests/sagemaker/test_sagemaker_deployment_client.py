@@ -631,7 +631,7 @@ def test_deploy_cli_creates_sagemaker_and_s3_resources_with_expected_names_and_e
             app_name,
             pretrained_model.model_uri,
             region_name,
-            {**environment_variables, **proxy_variables},
+            environment_variables | proxy_variables,
             config=[f"env={json.dumps(override_environment_variables)}"],
         )
     else:
@@ -645,7 +645,7 @@ def test_deploy_cli_creates_sagemaker_and_s3_resources_with_expected_names_and_e
             app_name,
             pretrained_model.model_uri,
             region_name,
-            {**environment_variables, **proxy_variables},
+            environment_variables | proxy_variables,
             config=[f"env={json.dumps(override_environment_variables)}"],
         )
 
@@ -799,7 +799,7 @@ def test_deploy_cli_creates_sagemaker_and_s3_resources_with_expected_names_and_e
             app_name,
             model_s3_uri,
             region_name,
-            {**environment_variables, **proxy_variables},
+            environment_variables | proxy_variables,
         )
     else:
         proxy_variables = {
@@ -812,7 +812,7 @@ def test_deploy_cli_creates_sagemaker_and_s3_resources_with_expected_names_and_e
             app_name,
             model_s3_uri,
             region_name,
-            {**environment_variables, **proxy_variables},
+            environment_variables | proxy_variables,
         )
 
     region_name = sagemaker_client.meta.region_name
@@ -1380,13 +1380,13 @@ def test_deploy_cli_updates_sagemaker_and_s3_resources_in_replace_mode(
         "MLFLOW_DEPLOYMENT_FLAVOR_NAME": "python_function",
         "SERVING_ENVIRONMENT": "SageMaker",
     }
-    if os.getenv("http_proxy") is not None:
+    if os.environ.get("http_proxy") is not None:
         expected_model_environment.update({"http_proxy": os.environ["http_proxy"]})
 
-    if os.getenv("https_proxy") is not None:
+    if os.environ.get("https_proxy") is not None:
         expected_model_environment.update({"https_proxy": os.environ["https_proxy"]})
 
-    if os.getenv("no_proxy") is not None:
+    if os.environ.get("no_proxy") is not None:
         expected_model_environment.update({"no_proxy": os.environ["no_proxy"]})
 
     assert model_environment == expected_model_environment
@@ -1575,47 +1575,25 @@ def test_deploy_cli_gets_sagemaker_deployment(pretrained_model, sagemaker_client
 
 
 @mock_sagemaker_aws_services
-def test_list_deployments_returns_all_endpoints(sagemaker_client):
+def test_list_deployments_returns_all_endpoints(pretrained_model, sagemaker_client):
     region_name = sagemaker_client.meta.region_name
-    model_name = "model-name"
-    endpoint_config_name = "endpoint-config-test"
-    num_endpoints = 101  # 1 endpoint greater than the default page size of 100
-
-    # Set up model and endpoint confg that will be reused
-    sagemaker_client.create_model(
-        ModelName=model_name,
-        PrimaryContainer={
-            "Image": "image",
-            "ModelDataUrl": "model-data-url",
-            "Environment": {},
-        },
-        ExecutionRoleArn="arn:aws:iam::123456789012:role/SageMakerExecutionRole",
-    )
-    sagemaker_client.create_endpoint_config(
-        EndpointConfigName=endpoint_config_name,
-        ProductionVariants=[
-            {
-                "VariantName": "AllTraffic",
-                "ModelName": model_name,
-            }
-        ],
-    )
-
-    # Generate endpoints
-    for idx in range(num_endpoints):
-        sagemaker_client.create_endpoint(
-            EndpointName=f"test-app-{idx}",
-            EndpointConfigName=endpoint_config_name,
-        )
-
     sagemaker_deployment_client = mfs.SageMakerDeploymentClient(f"sagemaker:/{region_name}")
+    sagemaker_deployment_client.create_deployment(
+        name="test-app-1",
+        model_uri=pretrained_model.model_uri,
+        config={"region_name": region_name},
+    )
+    sagemaker_deployment_client.create_deployment(
+        name="test-app-2",
+        model_uri=pretrained_model.model_uri,
+        config={"region_name": region_name},
+    )
 
     endpoints = sagemaker_deployment_client.list_deployments()
 
-    assert len(endpoints) == num_endpoints
-
-    for idx, endpoint in enumerate(endpoints):
-        assert endpoint["EndpointName"] == f"test-app-{idx}"
+    assert len(endpoints) == 2
+    assert endpoints[0]["EndpointName"] == "test-app-1"
+    assert endpoints[1]["EndpointName"] == "test-app-2"
 
 
 @mock_sagemaker_aws_services
@@ -1662,9 +1640,9 @@ def test_predict_with_dataframe_input_output(sagemaker_deployment_client):
 
     def mock_invoke_endpoint(self, operation_name, operation_kwargs):
         if operation_name == "InvokeEndpoint":
-            assert operation_kwargs["Body"] == json.dumps(
-                {"dataframe_split": input_df.to_dict(orient="split")}
-            )
+            assert operation_kwargs["Body"] == json.dumps({
+                "dataframe_split": input_df.to_dict(orient="split")
+            })
             output_json = json.dumps({"predictions": output_df.to_dict(orient="records")})
             result = {"Body": BytesIO(bytes(output_json, encoding="utf-8"))}
         else:

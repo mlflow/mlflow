@@ -1,6 +1,7 @@
 import { isNil, isString } from 'lodash';
 import { useMemo } from 'react';
 
+import type { ThemeType } from '@databricks/design-system';
 import {
   PencilIcon,
   SparkleDoubleIcon,
@@ -17,7 +18,6 @@ import {
   BracketsXIcon,
   DangerIcon,
 } from '@databricks/design-system';
-import type { ThemeType } from '@databricks/design-system';
 import type { IntlShape } from '@databricks/i18n';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
 
@@ -38,12 +38,11 @@ import {
   getEvaluationResultTextColor,
 } from '../utils/Colors';
 import { displayFloat } from '../utils/DisplayUtils';
-import { ASSESSMENT_RATIONAL_HOVER_DETAILS_VIEW } from '../utils/EvaluationLogging';
 import { useMarkdownConverter } from '../utils/MarkdownUtils';
 
 export const isAssessmentPassing = (
   assessmentInfo: AssessmentInfo,
-  assessmentValue?: string | number | boolean | null,
+  assessmentValue?: string | number | boolean | string[] | null,
 ) => {
   if (!isNil(assessmentValue)) {
     if (assessmentInfo.dtype === 'pass-fail') {
@@ -162,7 +161,7 @@ function getAssessmentTagDisplayValue(
 
       if (knownMapping) {
         const messageDescriptor = value
-          ? knownMapping[value.toString()] ?? knownMapping[KnownEvaluationResultAssessmentStringValue.YES]
+          ? (knownMapping[value.toString()] ?? knownMapping[KnownEvaluationResultAssessmentStringValue.YES])
           : knownMapping[KnownEvaluationResultAssessmentStringValue.YES];
         if (messageDescriptor) {
           tagText = <FormattedMessage {...messageDescriptor} values={{ value }} />;
@@ -239,6 +238,7 @@ export const EvaluationsReviewAssessmentTag = ({
   assessmentInfo,
   type,
   count,
+  errorMessages,
 }: {
   assessment?: RunEvaluationResultAssessment;
   onEdit?: () => void;
@@ -253,6 +253,7 @@ export const EvaluationsReviewAssessmentTag = ({
   assessmentInfo: AssessmentInfo;
   type: 'value' | 'assessment-value';
   count?: number;
+  errorMessages?: string[];
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
@@ -272,6 +273,8 @@ export const EvaluationsReviewAssessmentTag = ({
       assessment.errorMessage ||
       intl.formatMessage(KnownEvaluationResultAssessmentValueMissingTooltip[assessment.name]);
   }
+
+  const displayedErrorMessages = errorMessages?.length ? errorMessages : errorMessage ? [errorMessage] : [];
 
   const knownValueLabel = assessment ? KnownEvaluationResultAssessmentValueLabel[assessment.name] : undefined;
   const assessmentTitle = useMemo(
@@ -349,6 +352,8 @@ export const EvaluationsReviewAssessmentTag = ({
             <div
               css={{
                 maxWidth: '25rem',
+                maxHeight: '50vh',
+                overflowY: 'auto',
                 display: 'flex',
                 flexDirection: 'column',
                 overflowWrap: 'break-word',
@@ -445,7 +450,7 @@ export const EvaluationsReviewAssessmentTag = ({
                   </>
                 </div>
               )}
-              {errorMessage && (
+              {displayedErrorMessages.length > 0 && (
                 <div
                   css={{
                     display: 'flex',
@@ -453,14 +458,17 @@ export const EvaluationsReviewAssessmentTag = ({
                     gap: theme.spacing.xs,
                   }}
                 >
-                  <span
-                    css={{
-                      color: theme.colors.textValidationWarning,
-                      fontStyle: 'italic',
-                    }}
-                  >
-                    {errorMessage}
-                  </span>
+                  {displayedErrorMessages.map((message) => (
+                    <span
+                      key={message}
+                      css={{
+                        color: theme.colors.textValidationWarning,
+                        fontStyle: 'italic',
+                      }}
+                    >
+                      {message}
+                    </span>
+                  ))}
                 </div>
               )}
             </div>

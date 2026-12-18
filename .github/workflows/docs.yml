@@ -1,24 +1,26 @@
 name: docs
 
 on:
-  # TODO: Support deploying docs on push
-  # push:
-  #   paths:
-  #     - docs/**
-  #     - .github/workflows/docs.yml
-  #   branches:
-  #     - master
-  #     - branch-[0-9]+.[0-9]+
-  pull_request:
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - ready_for_review
+  push:
     paths:
+      - pyproject.toml
+      - uv.lock
       - mlflow/**
+      - "!mlflow/server/js/**"
       - docs/**
       - .github/workflows/docs.yml
+      - .github/actions/setup-node/**
+    branches:
+      - master
+  pull_request:
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - mlflow/**
+      - "!mlflow/server/js/**"
+      - docs/**
+      - .github/workflows/docs.yml
+      - .github/actions/setup-node/**
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
@@ -26,21 +28,37 @@ concurrency:
 
 defaults:
   run:
+    shell: bash
     working-directory: docs
+
+env:
+  # DeepEval 2.9.3 initializes Sentry with an option removed in sentry-sdk 3.x.
+  DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
+
+permissions: {}
+cache-mode: none
 
 jobs:
   check:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     permissions:
       contents: read
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-node
       - name: Install dependencies
         run: |
           npm ci
+      - name: Check package-lock.json is up-to-date
+        run: |
+          npm install --package-lock-only --no-audit --no-fund
+          git diff --exit-code package-lock.json || {
+            echo "package-lock.json is out of date. Run 'npm install --package-lock-only' locally and commit the result."
+            exit 1
+          }
       - name: Run lint
         run: |
           npm run eslint
@@ -49,44 +67,55 @@ jobs:
           npm run prettier:check
 
   build:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     permissions:
       contents: read
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup-java
       - uses: ./.github/actions/setup-node
       - uses: ./.github/actions/setup-python
-      - run: |
-          uv pip install --system pytest pytest-cov plotly -r ../requirements/doc-requirements.txt
-          uv pip install --system -e '..[gateway]'
+      - name: Install dependencies
+        working-directory: .
+        run: |
+          uv sync --group docs --extra gateway
+          uv pip install -r requirements/torch.txt
       - run: |
           npm ci
       - uses: ./.github/actions/show-versions
       - run: |
           npm run convert-notebooks
+      - name: Set alias
+        id: alias
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            ALIAS="dev"
+          else
+            ALIAS="pr-$PR_NUMBER"
+          fi
+          echo "value=$ALIAS" >> $GITHUB_OUTPUT
       - name: Build docs
         env:
           GTM_ID: "GTM-TEST"
-          API_REFERENCE_PREFIX: https://pr-${{ github.event.pull_request.number }}--mlflow-docs-preview.netlify.app/docs/
+          API_REFERENCE_PREFIX: https://${{ steps.alias.outputs.value }}--mlflow-docs-preview.netlify.app/docs/
         run: |
           npm run build-all -- --no-r --use-npm
       - name: Check API inventory
         run: |
           if [ -n "$(git status --porcelain api_reference/api_inventory.txt)" ]; then
             echo "The API inventory file 'docs/api_reference/api_inventory.txt' is outdated (see the diff below)."
-            echo "Please update it by running 'make rsthtml' in the 'docs/api_reference' directory."
+            echo "Please update it by running 'make rsthtml' in the 'docs/api_reference' directory, or post a comment '/autoformat' on this PR if you're a maintainer/collaborator."
             echo "If the new APIs should be marked as experimental, please decorate them with '@experimental'."
             echo "Diff:"
             git diff api_reference/api_inventory.txt
             exit 1
           fi
-      - name: Test examples
-        working-directory: docs/api_reference
-        run: |
-          make test-examples
       - name: Check sitemap
         run: |
           npm run sitemap -- https://mlflow.org/docs/latest/sitemap.xml ./build/latest/sitemap.xml
@@ -96,39 +125,50 @@ jobs:
           mv build/latest /tmp/docs-build/docs/latest
 
           # Create `docs/versions.json` for the version selector in the API reference
-          VERSION="$(uv run --no-project ../dev/get_version.py)"
+          VERSION="$(uv version | cut -d' ' -f2)"
           echo "{\"versions\": [\"$VERSION\"]}" > /tmp/docs-build/docs/versions.json
       - name: Upload build artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docs-build-${{ github.run_id }}
           path: /tmp/docs-build
           retention-days: 1
           if-no-files-found: error
 
-      # `github.event.workflow_run.pull_requests` is empty when a PR is created from a fork:
-      # https://github.com/orgs/community/discussions/25220#discussioncomment-11001085
-      - name: Save PR number
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          echo $PR_NUMBER > /tmp/pr_number.txt
-          cat /tmp/pr_number.txt
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+  test-examples:
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: docs/api_reference
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: pr_number
-          path: /tmp/pr_number.txt
-          retention-days: 1
-          if-no-files-found: error
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+      - name: Install dependencies
+        working-directory: .
+        run: |
+          uv sync --group docs --extra gateway
+          uv pip install -r requirements/torch.txt
+      - name: Extract examples
+        run: |
+          uv run source/testcode_block.py
+      - name: Run tests
+        run: |
+          uv run pytest .examples
 
   r:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     permissions:
       contents: read
     timeout-minutes: 15
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build docs
         working-directory: docs/api_reference
         run: |

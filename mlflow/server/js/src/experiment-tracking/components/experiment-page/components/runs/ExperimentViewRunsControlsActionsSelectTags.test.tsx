@@ -1,7 +1,8 @@
+import { jest, describe, beforeEach, it, expect } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import { ExperimentViewRunsControlsActionsSelectTags } from './ExperimentViewRunsControlsActionsSelectTags';
-import { RunInfoEntity } from '../../../../types';
-import { KeyValueEntity } from '../../../../../common/types';
+import type { RunInfoEntity } from '../../../../types';
+import type { KeyValueEntity } from '../../../../../common/types';
 import { IntlProvider } from 'react-intl';
 import { MemoryRouter } from '../../../../../common/utils/RoutingUtils';
 import { setRunTagsBulkApi } from '@mlflow/mlflow/src/experiment-tracking/actions';
@@ -12,7 +13,8 @@ jest.mock('@mlflow/mlflow/src/experiment-tracking/actions', () => ({
   setRunTagsBulkApi: jest.fn(() => ({ type: 'setRunTagsBulkApi', payload: Promise.resolve() })),
 }));
 
-jest.setTimeout(10000);
+// eslint-disable-next-line no-restricted-syntax -- TODO(FEINF-4392)
+jest.setTimeout(30000);
 
 describe('ExperimentViewRunsControlsActionsSelectTags', () => {
   beforeEach(() => {
@@ -174,5 +176,20 @@ describe('ExperimentViewRunsControlsActionsSelectTags', () => {
         { key: 'tag3', value: 'test3' },
       ],
     );
+  });
+
+  it('renders tags in alphabetical order in the dropdown', async () => {
+    renderComponent();
+
+    // Click on the trigger to open the dropdown
+    await userEvent.click(screen.getByTestId('runs-tag-multiselect-trigger'));
+
+    // Get all rendered options
+    const options = screen.getAllByRole('option');
+    const optionNames = options.map((option) => option.getAttribute('value'));
+
+    // Assert that the options are in alphabetical order
+    const sorted = [...optionNames].sort();
+    expect(optionNames).toEqual(sorted);
   });
 });

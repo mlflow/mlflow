@@ -1,7 +1,8 @@
-import { NotificationInstance } from '@databricks/design-system';
+import { describe, jest, beforeEach, it, expect } from '@jest/globals';
+import type { NotificationInstance } from '@databricks/design-system';
 import { useEffect } from 'react';
 import { mountWithIntl } from '@mlflow/mlflow/src/common/utils/TestUtils.enzyme';
-import { RunEntity, RunInfoEntity } from '../../../types';
+import type { RunEntity, RunInfoEntity } from '../../../types';
 import { EXPERIMENT_PARENT_ID_TAG } from '../utils/experimentPage.common-utils';
 import { useFetchedRunsNotification } from './useFetchedRunsNotification';
 
@@ -11,7 +12,7 @@ const generateRuns = (n: number, asChildRuns = false): RunEntity[] =>
       ({
         info: { runUuid: asChildRuns ? `run_child${index}` : `run${index}` },
         data: asChildRuns ? { tags: [{ key: EXPERIMENT_PARENT_ID_TAG, value: `parent-id-${index}` }] } : undefined,
-      } as any),
+      }) as any,
   );
 
 describe('useFetchedRunsNotification', () => {

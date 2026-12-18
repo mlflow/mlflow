@@ -11,7 +11,10 @@ from mlflow import MlflowClient
 from mlflow.entities import RunStatus, ViewType
 from mlflow.environment_variables import MLFLOW_EXPERIMENT_ID, MLFLOW_EXPERIMENT_NAME
 from mlflow.exceptions import MlflowException
+from mlflow.mcp.decorator import mlflow_mcp
+from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT
 from mlflow.tracking import _get_store
+from mlflow.utils import get_results_from_paginated_fn
 from mlflow.utils.string_utils import _create_table
 from mlflow.utils.time import conv_longdate_to_str
 
@@ -27,6 +30,7 @@ def commands():
 
 
 @commands.command("list")
+@mlflow_mcp(tool_name="list_runs")
 @click.option(
     "--experiment-id",
     envvar=MLFLOW_EXPERIMENT_ID.name,
@@ -47,7 +51,12 @@ def list_run(experiment_id: str, view: str) -> None:
     """
     store = _get_store()
     view_type = ViewType.from_string(view) if view else ViewType.ACTIVE_ONLY
-    runs = store.search_runs([experiment_id], None, view_type)
+    runs = get_results_from_paginated_fn(
+        lambda max_results, page_token: store.search_runs(
+            [experiment_id], None, view_type, max_results, page_token=page_token
+        ),
+        SEARCH_MAX_RESULTS_DEFAULT,
+    )
     table = []
     for run in runs:
         run_name = run.info.run_name or ""
@@ -56,6 +65,7 @@ def list_run(experiment_id: str, view: str) -> None:
 
 
 @commands.command("delete")
+@mlflow_mcp(tool_name="delete_run")
 @RUN_ID
 def delete_run(run_id: str) -> None:
     """
@@ -69,6 +79,7 @@ def delete_run(run_id: str) -> None:
 
 
 @commands.command("restore")
+@mlflow_mcp(tool_name="restore_run")
 @RUN_ID
 def restore_run(run_id: str) -> None:
     """
@@ -81,6 +92,7 @@ def restore_run(run_id: str) -> None:
 
 
 @commands.command("describe")
+@mlflow_mcp(tool_name="describe_run")
 @RUN_ID
 def describe_run(run_id: str) -> None:
     """
@@ -93,6 +105,7 @@ def describe_run(run_id: str) -> None:
 
 
 @commands.command("create")
+@mlflow_mcp(tool_name="create_run")
 @click.option(
     "--experiment-id",
     envvar=MLFLOW_EXPERIMENT_ID.name,
@@ -210,6 +223,7 @@ def create_run(
 
 
 @commands.command("link-traces")
+@mlflow_mcp(tool_name="link_traces_to_run")
 @click.option(
     "--run-id",
     type=click.STRING,

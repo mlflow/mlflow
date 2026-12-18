@@ -1,3 +1,4 @@
+import argparse
 import os
 import re
 import subprocess
@@ -6,16 +7,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import click
 import requests
 from packaging.version import Version
 
 
-def get_header_for_version(version):
+def get_header_for_version(version: str) -> str:
     return "## {} ({})".format(version, datetime.now().strftime("%Y-%m-%d"))
 
 
-def extract_pr_num_from_git_log_entry(git_log_entry):
+def extract_pr_num_from_git_log_entry(git_log_entry: str) -> int | None:
     m = re.search(r"\(#(\d+)\)$", git_log_entry)
     return int(m.group(1)) if m else None
 
@@ -35,14 +35,14 @@ class PullRequest(NamedTuple):
     labels: list[str]
 
     @property
-    def url(self):
+    def url(self) -> str:
         return f"https://github.com/mlflow/mlflow/pull/{self.number}"
 
     @property
-    def release_note_labels(self):
+    def release_note_labels(self) -> list[str]:
         return [l for l in self.labels if l.startswith("rn/")]
 
-    def __str__(self):
+    def __str__(self) -> str:
         areas = " / ".join(
             sorted(
                 map(
@@ -53,7 +53,7 @@ class PullRequest(NamedTuple):
         )
         return f"[{areas}] {self.title} (#{self.number}, @{self.author})"
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return str(self)
 
 
@@ -61,18 +61,16 @@ class Section(NamedTuple):
     title: str
     items: list[Any]
 
-    def __str__(self):
+    def __str__(self) -> str:
         if not self.items:
             return ""
-        return "\n\n".join(
-            [
-                self.title,
-                "\n".join(f"- {item}" for item in self.items),
-            ]
-        )
+        return "\n\n".join([
+            self.title,
+            "\n".join(f"- {item}" for item in self.items),
+        ])
 
 
-def is_shallow():
+def is_shallow() -> bool:
     return (
         subprocess.check_output(
             [
@@ -135,7 +133,7 @@ def _fetch_pr_chunk_graphql(pr_numbers: list[int]) -> list[PullRequest]:
 
     # Headers with authentication
     headers = {"Content-Type": "application/json"}
-    if token := os.getenv("GITHUB_TOKEN"):
+    if token := os.environ.get("GH_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
     print(f"Batch fetching {len(pr_numbers)} PRs with GraphQL...")
     resp = requests.post(
@@ -149,7 +147,18 @@ def _fetch_pr_chunk_graphql(pr_numbers: list[int]) -> list[PullRequest]:
     resp.raise_for_status()
     data = resp.json()
     if "errors" in data:
-        raise Exception(f"GraphQL errors: {data['errors']}")
+        # A NOT_FOUND error is returned when a referenced number is an issue rather
+        # than a PR (e.g. an issue number in a commit message). GitHub still returns
+        # the remaining PRs in the same response, so skip those with a warning and
+        # only raise on genuinely unexpected errors.
+        if fatal_errors := [e for e in data["errors"] if e.get("type") != "NOT_FOUND"]:
+            raise Exception(f"GraphQL errors: {fatal_errors}")
+        for error in data["errors"]:
+            path = ".".join(str(p) for p in error.get("path", []))
+            print(
+                f"Warning: skipping unresolved reference [{path}]: "
+                f"{error.get('message', 'Unknown error')}"
+            )
 
     # Extract PR data from response and create PullRequest objects
     repository_data = data["data"]["repository"]
@@ -171,20 +180,17 @@ def _fetch_pr_chunk_graphql(pr_numbers: list[int]) -> list[PullRequest]:
     return prs
 
 
-@click.command(help="Update CHANGELOG.md")
-@click.option("--prev-version", required=True, help="Previous version")
-@click.option("--release-version", required=True, help="MLflow version to release.")
-@click.option(
-    "--remote", required=False, default="origin", help="Git remote to use (default: origin). "
-)
-def main(prev_version, release_version, remote):
+def main(prev_version: str, release_version: str, remote: str) -> None:
     if is_shallow():
         print("Unshallowing repository to ensure `git log` works correctly")
         subprocess.check_call(["git", "fetch", "--unshallow"])
         print("Modifying .git/config to fetch remote branches")
-        subprocess.check_call(
-            ["git", "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]
-        )
+        subprocess.check_call([
+            "git",
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/origin/*",
+        ])
     release_tag = f"v{prev_version}"
     ver = Version(release_version)
     branch = f"branch-{ver.major}.{ver.minor}"
@@ -205,10 +211,7 @@ def main(prev_version, release_version, remote):
     logs = [l[2:] for l in git_log_output.splitlines() if l.startswith("> ")]
 
     # Extract all PR numbers first
-    pr_numbers = []
-    for log in logs:
-        if pr_num := extract_pr_num_from_git_log_entry(log):
-            pr_numbers.append(pr_num)
+    pr_numbers = [pr_num for log in logs if (pr_num := extract_pr_num_from_git_log_entry(log))]
 
     prs = batch_fetch_prs_graphql(pr_numbers)
     label_to_prs = defaultdict(list)
@@ -246,40 +249,43 @@ def main(prev_version, release_version, remote):
     features = Section("Features:", label_to_prs.get("rn/feature", []))
     bug_fixes = Section("Bug fixes:", label_to_prs.get("rn/bug-fix", []))
     doc_updates = Section("Documentation updates:", label_to_prs.get("rn/documentation", []))
-    small_updates = [
+    small_updates_items = [
         ", ".join([f"#{pr.number}" for pr in prs] + [f"@{author}"])
         for author, prs in author_to_prs.items()
     ]
-    small_updates = "Small bug fixes and documentation updates:\n\n" + "; ".join(small_updates)
-    sections = filter(
-        str.strip,
-        map(
-            str,
-            [
-                get_header_for_version(release_version),
-                f"MLflow {release_version} includes several major features and improvements",
-                breaking_changes,
-                highlights,
-                features,
-                bug_fixes,
-                doc_updates,
-                small_updates,
-            ],
-        ),
+    small_updates = "Small bug fixes and documentation updates:\n\n" + "; ".join(
+        small_updates_items
     )
+    sections = [
+        s
+        for sec in [
+            get_header_for_version(release_version),
+            f"MLflow {release_version} includes several major features and improvements",
+            breaking_changes,
+            highlights,
+            features,
+            bug_fixes,
+            doc_updates,
+            small_updates,
+        ]
+        if (s := str(sec).strip())
+    ]
     new_changelog = "\n\n".join(sections)
     changelog_header = "# CHANGELOG"
     changelog = Path("CHANGELOG.md")
     old_changelog = changelog.read_text().replace(f"{changelog_header}\n\n", "", 1)
-    new_changelog = "\n\n".join(
-        [
-            changelog_header,
-            new_changelog,
-            old_changelog,
-        ]
-    )
+    new_changelog = "\n\n".join([
+        changelog_header,
+        new_changelog,
+        old_changelog,
+    ])
     changelog.write_text(new_changelog)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Update CHANGELOG.md")
+    parser.add_argument("--prev-version", required=True, help="Previous version")
+    parser.add_argument("--release-version", required=True, help="MLflow version to release")
+    parser.add_argument("--remote", default="origin", help="Git remote to use (default: origin)")
+    args = parser.parse_args()
+    main(args.prev_version, args.release_version, args.remote)

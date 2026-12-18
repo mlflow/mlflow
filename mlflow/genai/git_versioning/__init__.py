@@ -1,9 +1,10 @@
 import logging
-
-from typing_extensions import Self
+from typing import Self
 
 import mlflow
 from mlflow.genai.git_versioning.git_info import GitInfo, GitOperationError
+from mlflow.telemetry.events import GitModelVersioningEvent
+from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking.fluent import _set_active_model
 from mlflow.utils.annotations import experimental
 
@@ -59,7 +60,15 @@ class GitContext:
 _active_context: GitContext | None = None
 
 
-@experimental(version="3.4.0")
+@record_usage_event(GitModelVersioningEvent)
+def _enable_git_model_versioning(remote_name: str) -> None:
+    global _active_context
+    context = GitContext(remote_name=remote_name)
+    _active_context = context
+    return context
+
+
+@experimental(version="3.4.0", skip=True)
 def enable_git_model_versioning(remote_name: str = "origin") -> GitContext:
     """
     Enable automatic Git-based model versioning for MLflow traces.
@@ -107,13 +116,10 @@ def enable_git_model_versioning(remote_name: str = "origin") -> GitContext:
         If Git is not available or the current directory is not a Git repository,
         a warning is issued and versioning is disabled (context.info will be None).
     """
-    global _active_context
-    context = GitContext(remote_name=remote_name)
-    _active_context = context
-    return context
+    return _enable_git_model_versioning(remote_name)
 
 
-@experimental(version="3.4.0")
+@experimental(version="3.4.0", skip=True)
 def disable_git_model_versioning() -> None:
     """
     Disable Git-based model versioning and clear the active model context.

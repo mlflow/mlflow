@@ -1,19 +1,30 @@
+import importlib.metadata
 import json
-from unittest.mock import patch
+from collections.abc import AsyncIterator, Sequence
+from typing import Any
 
+import pytest
+from opentelemetry import trace as otel_trace
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from packaging.version import Version
 from strands import Agent
-from strands.agent.agent import run_tool
-from strands.agent.agent_result import AgentResult
 from strands.models.model import Model
-from strands.telemetry.metrics import EventLoopMetrics, Trace
-from strands.tools.executor import run_tools
 from strands.tools.tools import PythonAgentTool
 
 import mlflow
 from mlflow.entities import SpanType
+from mlflow.environment_variables import MLFLOW_USE_DEFAULT_TRACER_PROVIDER
 from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.tracing.provider import trace_disabled
 
 from tests.tracing.helper import get_traces
+
+
+def _core_token_usage(usage: dict[str, int]) -> dict[str, int]:
+    # strands >= 1.54 also reports (often zero) cache-token counts in the usage metadata.
+    # Restrict to the core keys so these assertions stay robust across strands versions.
+    return {k: usage[k] for k in ("input_tokens", "output_tokens", "total_tokens")}
 
 
 async def sum_tool(tool_use, **_):
@@ -41,8 +52,18 @@ tool = PythonAgentTool(
 )
 
 
-class _DummyModel(Model):
-    def __init__(self):
+class DummyModel(Model):
+    def __init__(
+        self,
+        response_text: str,
+        in_tokens: int = 1,
+        out_tokens: int = 1,
+        extra_usage: dict[str, int] | None = None,
+    ):
+        self.response_text = response_text
+        self.in_tokens = in_tokens
+        self.out_tokens = out_tokens
+        self.extra_usage = extra_usage or {}
         self.config = {}
 
     def update_config(self, **model_config):
@@ -55,171 +76,360 @@ class _DummyModel(Model):
         if False:
             yield {}
 
-    async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
+    async def stream(
+        self,
+        messages: Sequence[dict[str, Any]],
+        tool_specs: Any | None = None,
+        system_prompt: str | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[dict[str, Any]]:
+        yield {"messageStart": {"role": "assistant"}}
+        yield {"contentBlockStart": {"start": {}}}
+        yield {"contentBlockDelta": {"delta": {"text": self.response_text}}}
+        yield {"contentBlockStop": {}}
+        yield {"messageStop": {"stopReason": "end_turn"}}
+        yield {
+            "metadata": {
+                "usage": {
+                    "inputTokens": self.in_tokens,
+                    "outputTokens": self.out_tokens,
+                    "totalTokens": self.in_tokens + self.out_tokens,
+                    **self.extra_usage,
+                },
+                "metrics": {"latencyMs": 0},
+            }
+        }
+
+
+class ToolCallingModel(Model):
+    def __init__(
+        self,
+        response_text: str,
+        tool_input: dict[str, Any] | None = None,
+        tool_name: str = "sum",
+    ):
+        self.response_text = response_text
+        self.tool_input = tool_input or {"a": 1, "b": 2}
+        self.tool_name = tool_name
+        self.config = {}
+        self._call_count = 0
+
+    def update_config(self, **model_config: Any) -> None:
+        self.config.update(model_config)
+
+    def get_config(self) -> dict[str, object]:
+        return self.config
+
+    async def structured_output(
+        self,
+        output_model: Any,
+        prompt: Any,
+        system_prompt: str | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[dict[str, Any]]:
         if False:
             yield {}
 
-
-def _build_agent_result(text: str, in_tokens: int = 1, out_tokens: int = 1):
-    metrics = EventLoopMetrics()
-    metrics.accumulated_usage["inputTokens"] = in_tokens
-    metrics.accumulated_usage["outputTokens"] = out_tokens
-    metrics.accumulated_usage["totalTokens"] = in_tokens + out_tokens
-    message = {"role": "assistant", "content": [{"text": text}]}
-    return AgentResult("end_turn", message, metrics, state={})
+    async def stream(
+        self,
+        messages: Sequence[dict[str, Any]],
+        tool_specs: Any | None = None,
+        system_prompt: str | None = None,
+        **kwargs: Any,
+    ) -> AsyncIterator[dict[str, Any]]:
+        if self._call_count == 0:
+            self._call_count += 1
+            yield {"messageStart": {"role": "assistant"}}
+            yield {
+                "contentBlockStart": {
+                    "start": {
+                        "toolUse": {
+                            "toolUseId": "tool-1",
+                            "name": self.tool_name,
+                        }
+                    }
+                }
+            }
+            yield {
+                "contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(self.tool_input)}}}
+            }
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "tool_use"}}
+            yield {
+                "metadata": {
+                    "usage": {
+                        "inputTokens": 1,
+                        "outputTokens": 1,
+                        "totalTokens": 2,
+                    },
+                    "metrics": {"latencyMs": 0},
+                }
+            }
+        else:
+            yield {"messageStart": {"role": "assistant"}}
+            yield {"contentBlockStart": {"start": {}}}
+            yield {"contentBlockDelta": {"delta": {"text": self.response_text}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "end_turn"}}
+            yield {
+                "metadata": {
+                    "usage": {
+                        "inputTokens": 1,
+                        "outputTokens": 1,
+                        "totalTokens": 2,
+                    },
+                    "metrics": {"latencyMs": 0},
+                }
+            }
 
 
 def test_strands_autolog_single_trace():
     mlflow.strands.autolog()
 
-    agent = Agent(model=_DummyModel(), name="agent")
-    result = _build_agent_result("hi", 1, 2)
-
-    async def new_run_loop(self, message, invocation_state):
-        yield {"stop": (result.stop_reason, result.message, result.metrics, result.state)}
-
-    with patch.object(Agent, "_run_loop", new_run_loop):
-        agent("hello")
+    agent = Agent(model=DummyModel("hi", 1, 2), name="agent")
+    agent("hello")
 
     traces = get_traces()
     assert len(traces) == 1
-    span = traces[0].data.spans[0]
-    assert span.span_type == SpanType.AGENT
-    assert span.inputs == [{"role": "user", "content": [{"text": "hello"}]}]
-    assert span.outputs == "hi\n"
-    assert span.attributes[SpanAttributeKey.CHAT_USAGE] == {
+    spans = traces[0].data.spans
+    agent_span = next(span for span in spans if span.span_type == SpanType.AGENT)
+    assert agent_span.inputs == [{"role": "user", "content": [{"text": "hello"}]}]
+    assert agent_span.outputs.strip() == "hi"
+
+    usage_spans = [span for span in spans if span.attributes.get(SpanAttributeKey.CHAT_USAGE)]
+    assert usage_spans, "expected at least one child span recording token usage"
+    assert _core_token_usage(usage_spans[0].attributes[SpanAttributeKey.CHAT_USAGE]) == {
+        "input_tokens": 1,
+        "output_tokens": 2,
+        "total_tokens": 3,
+    }
+    assert _core_token_usage(traces[0].info.token_usage) == {
         "input_tokens": 1,
         "output_tokens": 2,
         "total_tokens": 3,
     }
 
     mlflow.strands.autolog(disable=True)
-    with patch.object(Agent, "_run_loop", new_run_loop):
-        agent("bye")
-        assert len(get_traces()) == 1
+    agent("bye")
+    assert len(get_traces()) == 1
 
 
 def test_function_calling_creates_single_trace():
     mlflow.strands.autolog()
 
-    agent = Agent(model=_DummyModel(), tools=[tool], name="agent")
-    result = _build_agent_result("3", 1, 1)
-
-    async def new_run_loop(self, message, invocation_state):
-        tool_use = {"toolUseId": "tool-1", "name": "sum", "input": {"a": 1, "b": 2}}
-        tool_events = run_tools(
-            handler=lambda tool_use: run_tool(self, tool_use, invocation_state),
-            tool_uses=[tool_use],
-            event_loop_metrics=self.event_loop_metrics,
-            invalid_tool_use_ids=[],
-            tool_results=[],
-            cycle_trace=Trace("cycle"),
-            parent_span=self.trace_span,
-        )
-        async for _ in tool_events:
-            pass
-        yield {"stop": (result.stop_reason, result.message, result.metrics, result.state)}
-
-    with patch.object(Agent, "_run_loop", new_run_loop):
-        agent("add numbers 1 2 1 2")
+    agent = Agent(model=ToolCallingModel("3"), tools=[tool], name="agent")
+    agent("add numbers 1 2 1 2")
 
     traces = get_traces()
     assert len(traces) == 1
     spans = traces[0].data.spans
-    assert spans[0].span_type == SpanType.AGENT
-    assert spans[1].span_type == SpanType.TOOL
-    assert spans[0].inputs == [{"role": "user", "content": [{"text": "add numbers 1 2 1 2"}]}]
-    assert spans[0].outputs == 3
-    assert spans[1].inputs == [{"role": "tool", "content": {"a": 1, "b": 2}}]
-    assert spans[1].outputs == [{"json": 3}]
+    agent_span = spans[0]
+    assert agent_span.span_type == SpanType.AGENT
+    tool_span = spans[3]
+    assert tool_span.span_type == SpanType.TOOL
+    assert agent_span.inputs == [{"role": "user", "content": [{"text": "add numbers 1 2 1 2"}]}]
+    assert agent_span.outputs == 3
+    assert tool_span.inputs == {"a": 1, "b": 2}
+    assert tool_span.outputs == [{"json": 3}]
 
 
 def test_multiple_agents_single_trace():
     mlflow.strands.autolog()
 
-    agent1 = Agent(model=_DummyModel(), tools=[tool], name="agent1")
-    agent2 = Agent(model=_DummyModel(), name="agent2")
+    agent2 = Agent(model=DummyModel("hi"), name="agent2")
 
-    res1 = _build_agent_result("3", 1, 1)
-    res2 = _build_agent_result("hi", 1, 1)
+    async def sum_and_call_agent2(
+        tool_use: dict[str, Any],
+        **_: Any,
+    ) -> dict[str, Any]:
+        a = tool_use["input"]["a"]
+        b = tool_use["input"]["b"]
+        await agent2.invoke_async("hello")
+        return {
+            "toolUseId": tool_use["toolUseId"],
+            "status": "success",
+            "content": [{"json": a + b}],
+        }
 
-    async def new_run_loop(self, message, invocation_state):
-        if self is agent1:
-            tool_use = {"toolUseId": "tool-1", "name": "sum", "input": {"a": 1, "b": 2}}
-            tool_events = run_tools(
-                handler=lambda tool_use: run_tool(self, tool_use, invocation_state),
-                tool_uses=[tool_use],
-                event_loop_metrics=self.event_loop_metrics,
-                invalid_tool_use_ids=[],
-                tool_results=[],
-                cycle_trace=Trace("cycle"),
-                parent_span=self.trace_span,
-            )
-            async for _ in tool_events:
-                pass
-            await agent2.invoke_async("hello")
-            yield {"stop": (res1.stop_reason, res1.message, res1.metrics, res1.state)}
-        else:
-            yield {"stop": (res2.stop_reason, res2.message, res2.metrics, res2.state)}
+    tool_with_agent2 = PythonAgentTool(
+        "sum",
+        {
+            "name": "sum",
+            "description": "add numbers 1 2",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"a": {"type": "number"}, "b": {"type": "number"}},
+                "required": ["a", "b"],
+            },
+        },
+        sum_and_call_agent2,
+    )
 
-    with patch.object(Agent, "_run_loop", new_run_loop):
-        agent1("add numbers 1 2")
+    agent1 = Agent(model=ToolCallingModel("3"), tools=[tool_with_agent2], name="agent1")
+    agent1("add numbers 1 2")
 
     traces = get_traces()
     assert len(traces) == 1
     spans = traces[0].data.spans
-    assert spans[0].span_type == SpanType.AGENT
-    assert spans[0].inputs == [{"role": "user", "content": [{"text": "add numbers 1 2"}]}]
-    assert spans[0].outputs == 3
-    assert spans[1].span_type == SpanType.TOOL
-    assert spans[1].inputs == [{"role": "tool", "content": {"a": 1, "b": 2}}]
-    assert spans[1].outputs == [{"json": 3}]
-    assert spans[2].span_type == SpanType.AGENT
-    assert spans[2].inputs == [{"role": "user", "content": [{"text": "hello"}]}]
-    assert spans[2].outputs == "hi\n"
+    agent1_span = spans[0]
+    assert agent1_span.name == "invoke_agent agent1"
+    tool_span = spans[3]
+    assert tool_span.span_type == SpanType.TOOL
+    agent2_span = spans[4]
+    assert agent2_span.name == "invoke_agent agent2"
+    assert agent1_span.inputs == [{"role": "user", "content": [{"text": "add numbers 1 2"}]}]
+    assert agent1_span.outputs == 3
+    assert tool_span.inputs == {"a": 1, "b": 2}
+    assert tool_span.outputs == [{"json": 3}]
+    assert agent2_span.inputs == [{"role": "user", "content": [{"text": "hello"}]}]
+    assert agent2_span.outputs.strip() == "hi"
+    # top-level span should contain the sum of both the chat spans. this is set
+    # when we translate the genai semantic conventions into mlflow attributes.
+    assert _core_token_usage(agent1_span.attributes[SpanAttributeKey.CHAT_USAGE]) == {
+        "input_tokens": 2,
+        "output_tokens": 2,
+        "total_tokens": 4,
+    }
+    # agent2 span should contain the token usage for its single chat span
+    assert _core_token_usage(agent2_span.attributes[SpanAttributeKey.CHAT_USAGE]) == {
+        "input_tokens": 1,
+        "output_tokens": 1,
+        "total_tokens": 2,
+    }
 
 
-def test_span_records_multiple_messages():
+@pytest.mark.skipif(
+    Version(importlib.metadata.version("strands-agents")) < Version("1.54.0"),
+    reason="strands-agents < 1.54.0 does not emit semconv cache token attributes",
+)
+@pytest.mark.parametrize(
+    ("total_tokens", "expected_input_tokens"),
+    [
+        # Cache tokens already counted in inputTokens
+        (12, 10),
+        # Cache tokens reported separately (e.g. Bedrock); strands adds them to the input count
+        (20, 18),
+    ],
+)
+def test_strands_autolog_chat_span_records_cache_tokens(total_tokens, expected_input_tokens):
     mlflow.strands.autolog()
 
-    agent = Agent(model=_DummyModel(), name="agent")
-    result = _build_agent_result("hi", 1, 2)
-    second_msg = [{"text": "hi again"}]
-
-    async def new_run_loop(self, message, invocation_state):
-        self.trace_span.add_event("gen_ai.user.message", {"content": json.dumps(second_msg)})
-        yield {"stop": (result.stop_reason, result.message, result.metrics, result.state)}
-
-    with patch.object(Agent, "_run_loop", new_run_loop):
-        agent("hello")
+    model = DummyModel(
+        "hi",
+        10,
+        2,
+        extra_usage={
+            "totalTokens": total_tokens,
+            "cacheReadInputTokens": 5,
+            "cacheWriteInputTokens": 3,
+        },
+    )
+    agent = Agent(model=model, name="agent")
+    agent("hello")
 
     traces = get_traces()
     assert len(traces) == 1
-    span = traces[0].data.spans[0]
-    assert span.inputs == [
-        {"role": "user", "content": [{"text": "hello"}]},
-        {"role": "user", "content": second_msg},
-    ]
+    chat_span = next(span for span in traces[0].data.spans if span.span_type == SpanType.CHAT_MODEL)
+    assert chat_span.attributes[SpanAttributeKey.CHAT_USAGE] == {
+        "input_tokens": expected_input_tokens,
+        "output_tokens": 2,
+        "total_tokens": total_tokens,
+        "cache_read_input_tokens": 5,
+        "cache_creation_input_tokens": 3,
+    }
 
 
 def test_autolog_disable_prevents_new_traces():
     mlflow.strands.autolog()
 
-    agent1 = Agent(model=_DummyModel(), name="agent1")
-    agent2 = Agent(model=_DummyModel(), name="agent2")
+    agent1 = Agent(model=DummyModel("hi"), name="agent1")
+    agent2 = Agent(model=DummyModel("cya"), name="agent2")
 
-    res1 = _build_agent_result("hi", 1, 1)
-    res2 = _build_agent_result("cya", 1, 1)
-
-    async def new_run_loop(self, message, invocation_state):
-        result = res1 if self is agent1 else res2
-        yield {"stop": (result.stop_reason, result.message, result.metrics, result.state)}
-
-    with patch.object(Agent, "_run_loop", new_run_loop):
-        agent1("hello")
-        assert len(get_traces()) == 1
+    agent1("hello")
+    assert len(get_traces()) == 1
 
     mlflow.strands.autolog(disable=True)
-    with patch.object(Agent, "_run_loop", new_run_loop):
-        agent2("bye")
-        assert len(get_traces()) == 1
+    agent2("bye")
+    assert len(get_traces()) == 1
+
+
+def test_autolog_does_not_raise_npe_when_tracing_disabled():
+    mlflow.strands.autolog()
+
+    agent = Agent(model=DummyModel("hi"), name="agent")
+
+    @trace_disabled
+    def run():
+        agent("hello")
+
+    run()
+    assert len(get_traces()) == 0
+
+
+def test_strands_autolog_shared_provider_no_recursion(monkeypatch):
+    # Verify strands.autolog() works with shared tracer provider (no RecursionError)
+    monkeypatch.setenv(MLFLOW_USE_DEFAULT_TRACER_PROVIDER.name, "false")
+
+    mlflow.strands.autolog()
+
+    agent = Agent(model=DummyModel("hi"), name="agent")
+    agent("hello")
+
+    traces = get_traces()
+    assert len(traces) == 1
+    spans = traces[0].data.spans
+    agent_span = next(span for span in spans if span.span_type == SpanType.AGENT)
+    assert agent_span.inputs == [{"role": "user", "content": [{"text": "hello"}]}]
+    assert agent_span.outputs.strip() == "hi"
+
+
+@pytest.mark.parametrize("init_tracing_before_autolog", [False, True])
+def test_strands_autolog_shared_provider_exports_each_span_once(
+    monkeypatch, init_tracing_before_autolog
+):
+    monkeypatch.setenv(MLFLOW_USE_DEFAULT_TRACER_PROVIDER.name, "false")
+
+    if init_tracing_before_autolog:
+        # Registers MLflow's span processor on the shared provider before Strands' processor.
+        with mlflow.start_span(name="warmup"):
+            pass
+
+    mlflow.strands.autolog()
+
+    # Every processor on the shared provider sees what MLflow's processor sees, so an
+    # in-memory exporter there records each span once per dispatch.
+    exporter = InMemorySpanExporter()
+    otel_trace.get_tracer_provider().add_span_processor(SimpleSpanProcessor(exporter))
+
+    agent = Agent(model=DummyModel("hi"), name="agent")
+    agent("hello")
+    with mlflow.start_span(name="manual"):
+        pass
+
+    span_ids = [span.context.span_id for span in exporter.get_finished_spans()]
+    assert len(span_ids) == len(set(span_ids))
+
+    agent_trace = next(t for t in get_traces() if t.data.spans[0].name == "invoke_agent agent")
+    agent_span = next(s for s in agent_trace.data.spans if s.span_type == SpanType.AGENT)
+    assert agent_span.inputs == [{"role": "user", "content": [{"text": "hello"}]}]
+    assert agent_span.outputs.strip() == "hi"
+
+
+def test_strands_autolog_shared_provider_skips_foreign_span(monkeypatch):
+    monkeypatch.setenv(MLFLOW_USE_DEFAULT_TRACER_PROVIDER.name, "false")
+
+    mlflow.strands.autolog()
+
+    parent = otel_trace.SpanContext(
+        trace_id=0x1234567890ABCDEF1234567890ABCDEF,
+        span_id=0x1234567890ABCDEF,
+        is_remote=True,
+        trace_flags=otel_trace.TraceFlags(otel_trace.TraceFlags.SAMPLED),
+    )
+    context = otel_trace.set_span_in_context(otel_trace.NonRecordingSpan(parent))
+
+    tracer = otel_trace.get_tracer("external")
+    with tracer.start_as_current_span("foreign-server-span", context=context):
+        pass
+
+    assert not get_traces()

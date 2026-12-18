@@ -1,9 +1,19 @@
+from __future__ import annotations
+
 import time
 import uuid
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from mlflow.types.schema import AnyType, Array, ColSpec, DataType, Map, Object, Property, Schema
+if TYPE_CHECKING:
+    from mlflow.types._llm_schemas import (  # noqa: F401
+        CHAT_MODEL_INPUT_SCHEMA,
+        CHAT_MODEL_OUTPUT_SCHEMA,
+        COMPLETIONS_MODEL_INPUT_SCHEMA,
+        COMPLETIONS_MODEL_OUTPUT_SCHEMA,
+        EMBEDDING_MODEL_INPUT_SCHEMA,
+        EMBEDDING_MODEL_OUTPUT_SCHEMA,
+    )
 
 # TODO: Switch to pydantic in a future version of MLflow.
 #       For now, to prevent adding pydantic as a core dependency,
@@ -180,7 +190,8 @@ class ChatMessage(_BaseDataclass):
     Args:
         role (str): The role of the entity that sent the message (e.g. ``"user"``,
             ``"system"``, ``"assistant"``, ``"tool"``).
-        content (str): The content of the message.
+        content (str or list of dict): The content of the message. Either a string or a
+            list of multimodal content-part dicts (e.g. text and image_url blocks).
             **Optional** Can be ``None`` if refusal or tool_calls are provided.
         refusal (str): The refusal message content.
             **Optional** Supplied if a refusal response is provided.
@@ -192,7 +203,7 @@ class ChatMessage(_BaseDataclass):
     """
 
     role: str
-    content: str | None = None
+    content: str | list[dict[str, Any]] | None = None
     refusal: str | None = None
     name: str | None = None
     tool_calls: list[ToolCall] | None = None
@@ -201,14 +212,24 @@ class ChatMessage(_BaseDataclass):
     def __post_init__(self):
         self._validate_field("role", str, True)
 
+        # The refusal/content mutual-exclusion invariant applies regardless of whether
+        # content is a str or a multimodal list, so check it before branching on type.
         if self.refusal:
             self._validate_field("refusal", str, True)
             if self.content:
                 raise ValueError("Both `content` and `refusal` cannot be set")
-        elif self.tool_calls:
-            self._validate_field("content", str, False)
-        else:
-            self._validate_field("content", str, True)
+
+        if isinstance(self.content, list):
+            # Multimodal content is a list of content-part dicts (e.g. text and image_url
+            # blocks); validate the shape lightly (each part is a dict) rather than the
+            # str-content check, then validate the remaining fields as usual.
+            if not all(isinstance(part, dict) for part in self.content):
+                raise ValueError("`content` list items must all be dicts (content parts)")
+        elif not self.refusal:
+            if self.tool_calls:
+                self._validate_field("content", str, False)
+            else:
+                self._validate_field("content", str, True)
 
         self._validate_field("name", str, False)
         self._convert_dataclass_list("tool_calls", ToolCall, False)
@@ -280,12 +301,15 @@ class ParamProperty(ParamType):
 
     description: str | None = None
     enum: list[str] | None = None
-    items: ParamType | None = None
+    items: ParamProperty | None = None
 
     def __post_init__(self):
         self._validate_field("description", str, False)
         self._validate_list("enum", str, False)
-        self._convert_dataclass("items", ParamType, False)
+        # Convert recursively so nested arrays (e.g. list[list[str]]) preserve
+        # their inner `items` schema. If converted as `ParamType`, the inner
+        # `items` field would be silently dropped.
+        self._convert_dataclass("items", ParamProperty, False)
         super().__post_init__()
 
 
@@ -732,118 +756,6 @@ class ChatCompletionChunk(_BaseDataclass):
         self._convert_dataclass("usage", TokenUsageStats, False)
 
 
-# turn off formatting for the model signatures to preserve readability
-# fmt: off
-
-_token_usage_stats_col_spec = ColSpec(
-    name="usage",
-    type=Object(
-        [
-            Property("prompt_tokens", DataType.long),
-            Property("completion_tokens", DataType.long),
-            Property("total_tokens", DataType.long),
-        ]
-    ),
-    required=False,
-)
-_custom_inputs_col_spec = ColSpec(name="custom_inputs", type=Map(AnyType()), required=False)
-_custom_outputs_col_spec = ColSpec(name="custom_outputs", type=Map(AnyType()), required=False)
-
-CHAT_MODEL_INPUT_SCHEMA = Schema(
-    [
-        ColSpec(
-            name="messages",
-            type=Array(
-                Object(
-                    [
-                        Property("role", DataType.string),
-                        Property("content", DataType.string, False),
-                        Property("name", DataType.string, False),
-                        Property("refusal", DataType.string, False),
-                        Property("tool_calls", Array(Object([
-                            Property("id", DataType.string),
-                            Property("function", Object([
-                                Property("name", DataType.string),
-                                Property("arguments", DataType.string),
-                            ])),
-                            Property("type", DataType.string),
-                        ])), False),
-                        Property("tool_call_id", DataType.string, False),
-                    ]
-                )
-            ),
-        ),
-        ColSpec(name="temperature", type=DataType.double, required=False),
-        ColSpec(name="max_tokens", type=DataType.long, required=False),
-        ColSpec(name="stop", type=Array(DataType.string), required=False),
-        ColSpec(name="n", type=DataType.long, required=False),
-        ColSpec(name="stream", type=DataType.boolean, required=False),
-        ColSpec(name="top_p", type=DataType.double, required=False),
-        ColSpec(name="top_k", type=DataType.long, required=False),
-        ColSpec(name="frequency_penalty", type=DataType.double, required=False),
-        ColSpec(name="presence_penalty", type=DataType.double, required=False),
-        ColSpec(
-            name="tools",
-            type=Array(
-                Object([
-                    Property("type", DataType.string),
-                    Property("function", Object([
-                        Property("name", DataType.string),
-                        Property("description", DataType.string, False),
-                        Property("parameters", Object([
-                            Property("properties", Map(Object([
-                                Property("type", DataType.string),
-                                Property("description", DataType.string, False),
-                                Property("enum", Array(DataType.string), False),
-                                Property("items", Object([Property("type", DataType.string)]), False), # noqa
-                            ]))),
-                            Property("type", DataType.string, False),
-                            Property("required", Array(DataType.string), False),
-                            Property("additionalProperties", DataType.boolean, False),
-                        ])),
-                        Property("strict", DataType.boolean, False),
-                    ]), False),
-                ]),
-            ),
-            required=False,
-        ),
-        _custom_inputs_col_spec,
-    ]
-)
-
-CHAT_MODEL_OUTPUT_SCHEMA = Schema(
-    [
-        ColSpec(name="id", type=DataType.string),
-        ColSpec(name="object", type=DataType.string),
-        ColSpec(name="created", type=DataType.long),
-        ColSpec(name="model", type=DataType.string),
-        ColSpec(
-            name="choices",
-            type=Array(Object([
-                Property("index", DataType.long),
-                Property("message", Object([
-                    Property("role", DataType.string),
-                    Property("content", DataType.string, False),
-                    Property("name", DataType.string, False),
-                    Property("refusal", DataType.string, False),
-                    Property("tool_calls",Array(Object([
-                        Property("id", DataType.string),
-                        Property("function", Object([
-                            Property("name", DataType.string),
-                            Property("arguments", DataType.string),
-                        ])),
-                        Property("type", DataType.string),
-                    ])), False),
-                    Property("tool_call_id", DataType.string, False),
-                ])),
-                Property("finish_reason", DataType.string),
-            ])),
-        ),
-        _token_usage_stats_col_spec,
-        _custom_outputs_col_spec
-    ]
-)
-
 CHAT_MODEL_INPUT_EXAMPLE = {
     "messages": [
         {"role": "user", "content": "Hello!"},
@@ -855,81 +767,25 @@ CHAT_MODEL_INPUT_EXAMPLE = {
     "stream": False,
 }
 
-COMPLETIONS_MODEL_INPUT_SCHEMA = Schema(
-    [
-        ColSpec(name="prompt", type=DataType.string),
-        ColSpec(name="temperature", type=DataType.double, required=False),
-        ColSpec(name="max_tokens", type=DataType.long, required=False),
-        ColSpec(name="stop", type=Array(DataType.string), required=False),
-        ColSpec(name="n", type=DataType.long, required=False),
-        ColSpec(name="stream", type=DataType.boolean, required=False),
-    ]
-)
+_LAZY_SCHEMAS = frozenset({
+    "CHAT_MODEL_INPUT_SCHEMA",
+    "CHAT_MODEL_OUTPUT_SCHEMA",
+    "COMPLETIONS_MODEL_INPUT_SCHEMA",
+    "COMPLETIONS_MODEL_OUTPUT_SCHEMA",
+    "EMBEDDING_MODEL_INPUT_SCHEMA",
+    "EMBEDDING_MODEL_OUTPUT_SCHEMA",
+    "_custom_inputs_col_spec",
+    "_custom_outputs_col_spec",
+    "_token_usage_stats_col_spec",
+})
 
-COMPLETIONS_MODEL_OUTPUT_SCHEMA = Schema(
-    [
-        ColSpec(name="id", type=DataType.string),
-        ColSpec(name="object", type=DataType.string),
-        ColSpec(name="created", type=DataType.long),
-        ColSpec(name="model", type=DataType.string),
-        ColSpec(
-            name="choices",
-            type=Array(
-                Object(
-                    [
-                        Property("index", DataType.long),
-                        Property(
-                            "text",
-                            DataType.string,
-                        ),
-                        Property("finish_reason", DataType.string),
-                    ]
-                )
-            ),
-        ),
-        ColSpec(
-            name="usage",
-            type=Object(
-                [
-                    Property("prompt_tokens", DataType.long),
-                    Property("completion_tokens", DataType.long),
-                    Property("total_tokens", DataType.long),
-                ]
-            ),
-        ),
-    ]
-)
 
-EMBEDDING_MODEL_INPUT_SCHEMA = Schema(
-    [
-        ColSpec(name="input", type=DataType.string),
-    ]
-)
+def __getattr__(name: str) -> Any:
+    # The model signatures and their column specs are built from `mlflow.types.schema`, which
+    # requires numpy. Loading them on first access keeps the dataclasses in this module importable
+    # on `mlflow-skinny`, which does not install numpy.
+    if name in _LAZY_SCHEMAS:
+        from mlflow.types import _llm_schemas
 
-EMBEDDING_MODEL_OUTPUT_SCHEMA = Schema(
-    [
-        ColSpec(name="object", type=DataType.string),
-        ColSpec(
-            name="data",
-            type=Array(
-                Object(
-                    [
-                        Property("index", DataType.long),
-                        Property("object", DataType.string),
-                        Property("embedding", Array(DataType.double)),
-                    ]
-                )
-            ),
-        ),
-        ColSpec(
-            name="usage",
-            type=Object(
-                [
-                    Property("prompt_tokens", DataType.long),
-                    Property("total_tokens", DataType.long),
-                ]
-            ),
-        ),
-    ]
-)
-# fmt: on
+        return getattr(_llm_schemas, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

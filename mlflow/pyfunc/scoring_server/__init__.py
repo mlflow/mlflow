@@ -20,8 +20,8 @@ import logging
 import os
 import shlex
 import sys
-import traceback
-from functools import wraps
+from decimal import Decimal, InvalidOperation
+from functools import partial, wraps
 from typing import Any, NamedTuple
 
 from mlflow.environment_variables import (
@@ -36,7 +36,7 @@ from mlflow.environment_variables import (
 # ALl of the mlflow dependencies below need to be backwards compatible.
 from mlflow.exceptions import MlflowException
 from mlflow.pyfunc.model import _log_warning_if_params_not_in_predict_signature
-from mlflow.types import ParamSchema, Schema
+from mlflow.types import DataType, ParamSchema, Schema
 from mlflow.utils import reraise
 from mlflow.utils.file_utils import path_to_local_file_uri
 from mlflow.utils.proto_json_utils import (
@@ -52,7 +52,7 @@ try:
     from mlflow.pyfunc import PyFuncModel, load_model
 except ImportError:
     from mlflow.pyfunc import load_pyfunc as load_model
-from io import StringIO
+from io import BytesIO, StringIO
 
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, INVALID_PARAMETER_VALUE
 from mlflow.pyfunc.utils.serving_data_parser import is_unified_llm_input
@@ -62,10 +62,12 @@ SERVING_MODEL_CONFIG = "SERVING_MODEL_CONFIG"
 
 CONTENT_TYPE_CSV = "text/csv"
 CONTENT_TYPE_JSON = "application/json"
+CONTENT_TYPE_PARQUET = "application/vnd.apache.parquet"
 
 CONTENT_TYPES = [
     CONTENT_TYPE_CSV,
     CONTENT_TYPE_JSON,
+    CONTENT_TYPE_PARQUET,
 ]
 
 _logger = logging.getLogger(__name__)
@@ -102,59 +104,6 @@ def load_model_with_mlflow_config(model_uri):
     return load_model(model_uri, **extra_kwargs)
 
 
-# Keep this method to maintain compatibility with MLServer
-# https://github.com/SeldonIO/MLServer/blob/caa173ab099a4ec002a7c252cbcc511646c261a6/runtimes/mlflow/mlserver_mlflow/runtime.py#L13C5-L13C31
-def infer_and_parse_json_input(json_input, schema: Schema = None):
-    """
-    Args:
-        json_input: A JSON-formatted string representation of TF serving input or a Pandas
-                    DataFrame, or a stream containing such a string representation.
-        schema: Optional schema specification to be used during parsing.
-    """
-    if isinstance(json_input, dict):
-        decoded_input = json_input
-    else:
-        try:
-            decoded_input = json.loads(json_input)
-        except json.decoder.JSONDecodeError as ex:
-            raise MlflowException(
-                message=(
-                    "Failed to parse input from JSON. Ensure that input is a valid JSON"
-                    f" formatted string. Error: '{ex}'. Input: \n{json_input}\n"
-                ),
-                error_code=BAD_REQUEST,
-            )
-    if isinstance(decoded_input, dict):
-        format_keys = set(decoded_input.keys()).intersection(SUPPORTED_FORMATS)
-        if len(format_keys) != 1:
-            message = f"Received dictionary with input fields: {list(decoded_input.keys())}"
-            raise MlflowException(
-                message=f"{REQUIRED_INPUT_FORMAT}. {message}. {SCORING_PROTOCOL_CHANGE_INFO}",
-                error_code=BAD_REQUEST,
-            )
-        input_format = format_keys.pop()
-        if input_format in (INSTANCES, INPUTS):
-            return parse_tf_serving_input(decoded_input, schema=schema)
-
-        elif input_format in (DF_SPLIT, DF_RECORDS):
-            # NB: skip the dataframe_ prefix
-            pandas_orient = input_format[10:]
-            return dataframe_from_parsed_json(
-                decoded_input[input_format], pandas_orient=pandas_orient, schema=schema
-            )
-    elif isinstance(decoded_input, list):
-        message = "Received a list"
-        raise MlflowException(
-            message=f"{REQUIRED_INPUT_FORMAT}. {message}. {SCORING_PROTOCOL_CHANGE_INFO}",
-            error_code=BAD_REQUEST,
-        )
-    else:
-        message = f"Received unexpected input type '{type(decoded_input)}'"
-        raise MlflowException(
-            message=f"{REQUIRED_INPUT_FORMAT}. {message}.", error_code=BAD_REQUEST
-        )
-
-
 def _decode_json_input(json_input):
     """
     Args:
@@ -169,7 +118,9 @@ def _decode_json_input(json_input):
 
     try:
         decoded_input = json.loads(json_input)
-    except json.decoder.JSONDecodeError as ex:
+    except (json.decoder.JSONDecodeError, UnicodeDecodeError) as ex:
+        # json.loads() decodes bytes before parsing them, so a payload that is
+        # not valid UTF-8 raises UnicodeDecodeError rather than JSONDecodeError.
         raise MlflowInvalidInputException(
             "Ensure that input is a valid JSON formatted string. "
             f"Error: '{ex!r}'\nInput: \n{json_input}\n"
@@ -235,6 +186,159 @@ def infer_and_parse_data(data, schema: Schema = None):
         )
 
 
+def _parse_csv_bool_value(value):
+    if not isinstance(value, str):
+        # A blank cell, which `read_csv` reads as NaN
+        return value
+    # Match case-insensitively, as `read_csv` with a bool dtype does
+    if value.lower() == "true":
+        return True
+    if value.lower() == "false":
+        return False
+    # `read_csv` with a bool dtype also accepts numeric 1 and 0, such as `1` or `0.0`
+    try:
+        number = float(value)
+    except ValueError:
+        number = None
+    if number in (0, 1):
+        return bool(number)
+    raise ValueError(f"Invalid boolean value {value!r}")
+
+
+def _parse_csv_bool_column(column):
+    values = column.map(_parse_csv_bool_value).astype(object)
+    if values.isna().any():
+        # Keep blanks as missing values in an object column, which schema enforcement passes
+        # through unchanged rather than casting NaN to True
+        return values
+    return values.astype(bool)
+
+
+def _parse_csv_integer(value, dtype):
+    """
+    Parse CSV text exactly as an integer of `dtype`, accepting integral decimals such as `1.0`.
+    """
+    import numpy as np
+
+    if not isinstance(value, str):
+        raise ValueError("Integer columns cannot hold missing values")
+    try:
+        number = Decimal(value)
+    except InvalidOperation:
+        raise ValueError(f"Invalid integer value {value!r}") from None
+    if not number.is_finite():
+        raise ValueError(f"Invalid integer value {value!r}")
+    # Check the range before `int()`, which would expand a short token such as `1e999999999`
+    # into a huge integer
+    info = np.iinfo(dtype)
+    if not info.min <= number <= info.max:
+        raise ValueError(f"Value {value!r} is out of range for {dtype}")
+    if number != number.to_integral_value():
+        raise ValueError(f"Invalid integer value {value!r}")
+    return int(number)
+
+
+def _cast_csv_integers(numbers, dtype):
+    import numpy as np
+
+    info = np.iinfo(dtype)
+    if not numbers.empty and (int(numbers.min()) < info.min or int(numbers.max()) > info.max):
+        raise ValueError(f"Column {numbers.name!r} has values out of range for {dtype}")
+    return numbers.astype(dtype)
+
+
+def _check_csv_float(text, result, dtype):
+    """
+    Check that `result`, the float `dtype` value parsed from the CSV `text`, didn't overflow
+    and didn't round a whole number. A whole number in any notation, such as `9007199254740993`
+    or `9.007199254740993e15`, must be held exactly, unless it is written as a float (with a
+    decimal point or exponent) the way `result` itself prints, as in `DataFrame.to_csv` output
+    like `8.011182072309089e+17`. Fractions such as `0.1` round to the nearest float.
+    """
+    import numpy as np
+
+    if text == str(result):
+        return
+    number = Decimal(text)
+    if not number.is_finite():
+        return
+    if not np.isfinite(result):
+        raise ValueError(f"Value {text!r} is out of range for {dtype}")
+    is_integer_token = text.strip().lstrip("+-").isdecimal()
+    if (
+        number == number.to_integral_value()
+        and Decimal(float(result)) != number
+        and (is_integer_token or Decimal(str(result)) != number)
+    ):
+        raise ValueError(f"Value {text!r} cannot be represented exactly as {dtype}")
+
+
+def _float_exact_integer_limit(dtype):
+    import numpy as np
+
+    # Below 2 ** (mantissa bits + 1), a float dtype holds every whole number exactly and
+    # cannot overflow
+    return 2.0 ** (np.finfo(dtype).nmant + 1)
+
+
+def _convert_csv_numeric_column(column, dtype):
+    """
+    Convert a column as `read_csv` parsed it, with an inferred dtype for an integer `dtype` and
+    float64 for a float `dtype`. Returns None if the column has values `read_csv` may have
+    altered, which must be parsed from their text by `_parse_csv_numeric_text_column`.
+    """
+    if dtype.kind in "iu":
+        if column.dtype.kind == "f" and column.isna().any():
+            # Integer dtypes cannot hold missing values. Return floats, which schema enforcement
+            # rejects with a hint about missing values
+            return column
+        if column.dtype.kind in "iu":
+            return _cast_csv_integers(column, dtype)
+        # Decimals such as `1.0` are parsed as floats, which round large integers
+        return None
+    if column.dtype.kind != "f" or (column.abs() >= _float_exact_integer_limit(dtype)).any():
+        return None
+    return column.astype(dtype)
+
+
+def _parse_csv_numeric_text_column(column, dtype):
+    """Parse a numeric column from its CSV text, checking each value `dtype` may not hold."""
+    import numpy as np
+
+    if dtype.kind in "iu":
+        return column.map(partial(_parse_csv_integer, dtype=dtype)).astype(dtype)
+    # Parse each value from its own text, so `-0` keeps its sign
+    values = column.astype("float64")
+    with np.errstate(over="ignore"):
+        result = values.astype(dtype)
+    texts = column.to_numpy()
+    results = result.to_numpy()
+    for i in np.flatnonzero(values.abs().to_numpy() >= _float_exact_integer_limit(dtype)):
+        _check_csv_float(texts[i], results[i], dtype)
+    return result
+
+
+def _convert_csv_numeric_columns(df, numeric_dtypes, read_csv_text):
+    """
+    Convert numeric columns of `df` to their schema dtypes. Passing those dtypes to `read_csv`
+    silently wraps out-of-range integers and rounds large whole numbers, so `df` holds them as
+    `read_csv` parsed them. Ordinary values are converted directly, and columns with values
+    `read_csv` may have altered are re-read as text with `read_csv_text` and parsed exactly.
+    """
+    text_columns = []
+    for name, dtype in numeric_dtypes.items():
+        converted = _convert_csv_numeric_column(df[name], dtype)
+        if converted is None:
+            text_columns.append(name)
+        else:
+            df[name] = converted
+    if text_columns:
+        texts = read_csv_text()
+        for name in text_columns:
+            df[name] = _parse_csv_numeric_text_column(texts[name], numeric_dtypes[name])
+    return df
+
+
 def parse_csv_input(csv_input, schema: Schema = None):
     """
     Args:
@@ -247,9 +351,94 @@ def parse_csv_input(csv_input, schema: Schema = None):
     try:
         if schema is None:
             return pd.read_csv(csv_input)
+
+        # Numeric columns may need a second read as text, so buffer a stream that can't seek
+        if hasattr(csv_input, "read") and not getattr(csv_input, "seekable", lambda: False)():
+            content = csv_input.read()
+            csv_input = StringIO(content) if isinstance(content, str) else BytesIO(content)
+        start = csv_input.tell() if hasattr(csv_input, "read") else None
+
+        def read_csv_text():
+            if start is not None:
+                csv_input.seek(start)
+            return pd.read_csv(csv_input, dtype=str)
+
+        if schema.is_tensor_spec():
+            # Tensor-based schemas have no pandas dtypes. Schema enforcement casts named inputs
+            # and single columns, but checks a multi-column frame for an unnamed input without
+            # casting, so convert the columns of a `(-1, N)` input with N > 1 to its dtype here.
+            # Numeric columns are parsed as float64 or int64, so float dtypes wider than float64,
+            # such as `longdouble`, are left out rather than losing precision and range
+            tensor_spec = schema.inputs[0]
+            dtype = tensor_spec.type
+            if (
+                schema.has_input_names()
+                or dtype.kind not in "biuf"
+                or dtype.itemsize > 8
+                or len(tensor_spec.shape) != 2
+                or tensor_spec.shape[1] < 2
+            ):
+                return pd.read_csv(csv_input)
+            if dtype.kind == "b":
+                df = pd.read_csv(csv_input, dtype=str)
+                for name in df.columns:
+                    df[name] = _parse_csv_bool_column(df[name])
+                return df
+            df = pd.read_csv(csv_input, dtype="float64" if dtype.kind == "f" else None)
+            return _convert_csv_numeric_columns(df, dict.fromkeys(df.columns, dtype), read_csv_text)
         else:
-            dtypes = dict(zip(schema.input_names(), schema.pandas_types()))
-            return pd.read_csv(csv_input, dtype=dtypes)
+            # Only primitive types map to pandas dtypes. Leave other columns, such as Array,
+            # Object, and AnyType, to pandas inference and schema enforcement
+            dtypes = {
+                name: spec.type.to_pandas()
+                for name, spec in zip(schema.input_names(), schema.inputs)
+                if isinstance(spec.type, DataType)
+            }
+            # Only string columns are read with their dtype. The others are converted
+            # afterwards:
+            # - `read_csv` rejects datetime dtypes, so datetime columns are read as strings and
+            #   converted with `astype`, the conversion schema enforcement applies to string
+            #   columns. Unlike `pd.to_datetime` on the JSON path, it parses each value
+            #   separately, so a column can mix formats such as `2024-01-01 10:00:00` and
+            #   `2024-01-03T00:00:00`.
+            # - `read_csv` with a bool dtype rejects blank cells, so boolean columns are read
+            #   as strings and converted by `_parse_csv_bool_column`.
+            # - Numeric columns are converted by `_convert_csv_numeric_columns`.
+            datetime_dtype = DataType.datetime.to_pandas()
+            bool_dtype = DataType.boolean.to_pandas()
+            read_dtypes = {}
+            converters = {}
+            numeric_dtypes = {}
+            for name, dtype in dtypes.items():
+                if dtype == datetime_dtype:
+                    read_dtypes[name] = str
+                    converters[name] = lambda column: column.astype(datetime_dtype)
+                elif dtype == bool_dtype:
+                    read_dtypes[name] = str
+                    converters[name] = _parse_csv_bool_column
+                elif getattr(dtype, "kind", None) in ("i", "u", "f"):
+                    numeric_dtypes[name] = dtype
+                    if dtype.kind == "f":
+                        read_dtypes[name] = "float64"
+                else:
+                    read_dtypes[name] = dtype
+            df = pd.read_csv(csv_input, dtype=read_dtypes)
+
+            def column_label(name):
+                # Unnamed schemas key `dtypes` by column position, while CSV labels are strings
+                if not schema.has_input_names():
+                    return df.columns[name] if name < len(df.columns) else None
+                return name if name in df.columns else None
+
+            for name, convert in converters.items():
+                if (label := column_label(name)) is not None:
+                    df[label] = convert(df[label])
+            numeric_labels = {
+                label: dtype
+                for name, dtype in numeric_dtypes.items()
+                if (label := column_label(name)) is not None
+            }
+            return _convert_csv_numeric_columns(df, numeric_labels, read_csv_text)
     except Exception as e:
         _handle_serving_error(
             error_message=(
@@ -258,6 +447,29 @@ def parse_csv_input(csv_input, schema: Schema = None):
                 f" `pandas.DataFrame.to_csv()` method. Error: '{e}'"
             ),
             error_code=BAD_REQUEST,
+            log_level=logging.WARNING,
+        )
+
+
+def parse_parquet_input(parquet_input):
+    """
+    Args:
+        parquet_input: A Parquet BinaryIO stream containing a representation of a Pandas DataFrame,
+                       or a Parquet file path containing such a representation.
+    """
+    import pandas as pd
+
+    try:
+        return pd.read_parquet(parquet_input)
+    except Exception as e:
+        _handle_serving_error(
+            error_message=(
+                "Failed to parse input as a Pandas DataFrame. Ensure that the input is"
+                " a valid Parquet Pandas DataFrame produced using the"
+                f" `pandas.DataFrame.to_parquet()` method. Error: '{e}'"
+            ),
+            error_code=BAD_REQUEST,
+            log_level=logging.WARNING,
         )
 
 
@@ -275,26 +487,25 @@ def predictions_to_json(raw_predictions, output, metadata=None):
     return json.dump({"predictions": predictions, **(metadata or {})}, output, cls=NumpyEncoder)
 
 
-def _handle_serving_error(error_message, error_code, include_traceback=True):
+def _handle_serving_error(error_message, error_code, log_level=logging.ERROR):
     """
-    Logs information about an exception thrown by model inference code that is currently being
-    handled and reraises it with the specified error message. The exception stack trace
-    is also included in the reraised error message.
+    Logs the exception that is currently being handled and reraises it with the specified error
+    message. The stack trace is not included in the reraised error, which is returned to the
+    client.
 
     Args:
         error_message: A message for the reraised exception.
         error_code: An appropriate error code for the reraised exception. This should be one of
             the codes listed in the `mlflow.protos.databricks_pb2` proto.
-        include_traceback: Whether to include the current traceback in the returned error.
+        log_level: The level to log the error at. At ``ERROR`` the stack trace is always logged;
+            at lower levels it is logged only when ``DEBUG`` logging is enabled.
     """
-    if include_traceback:
-        traceback_buf = StringIO()
-        traceback.print_exc(file=traceback_buf)
-        traceback_str = traceback_buf.getvalue()
-        e = MlflowException(message=error_message, error_code=error_code, stack_trace=traceback_str)
-    else:
-        e = MlflowException(message=error_message, error_code=error_code)
-    reraise(MlflowException, e)
+    _logger.log(
+        log_level,
+        error_message,
+        exc_info=log_level >= logging.ERROR or _logger.isEnabledFor(logging.DEBUG),
+    )
+    reraise(MlflowException, MlflowException(message=error_message, error_code=error_code))
 
 
 class InvocationsResponse(NamedTuple):
@@ -319,8 +530,7 @@ def invocations(data, content_type, model, input_schema):
             mimetype="text/plain",
         )
 
-    unexpected_content_parameters = set(parameter_values.keys()).difference({"charset"})
-    if unexpected_content_parameters:
+    if unexpected_content_parameters := set(parameter_values.keys()).difference({"charset"}):
         return InvocationsResponse(
             response=(
                 f"Unrecognized content type parameters: "
@@ -339,7 +549,12 @@ def invocations(data, content_type, model, input_schema):
     if mime_type == CONTENT_TYPE_CSV:
         # Convert from CSV to pandas
         if isinstance(data, bytes):
-            data = data.decode("utf-8")
+            try:
+                data = data.decode("utf-8")
+            except UnicodeDecodeError as ex:
+                raise MlflowInvalidInputException(
+                    f"Ensure that input is a valid UTF-8 encoded string. Error: '{ex!r}'"
+                ) from ex
         csv_input = StringIO(data)
         data = parse_csv_input(csv_input=csv_input, schema=input_schema)
         params = None
@@ -348,6 +563,11 @@ def invocations(data, content_type, model, input_schema):
         data = parsed_json_input.data
         params = parsed_json_input.params
         should_parse_as_unified_llm_input = parsed_json_input.is_unified_llm_input
+    elif mime_type == CONTENT_TYPE_PARQUET:
+        # Convert from Parquet to pandas
+        parquet_input = BytesIO(data)
+        data = parse_parquet_input(parquet_input=parquet_input)
+        params = None
     else:
         return InvocationsResponse(
             response=(
@@ -379,15 +599,14 @@ def invocations(data, content_type, model, input_schema):
             )
         e.message = f"Failed to predict data '{data}'. \nError: {e.message}"
         raise e
-    except Exception:
-        raise MlflowException(
-            message=(
-                "Encountered an unexpected error while evaluating the model. Verify"
-                " that the serialized input Dataframe is compatible with the model for"
-                " inference."
+    except Exception as e:
+        _handle_serving_error(
+            error_message=(
+                f"Encountered an unexpected error ({type(e).__name__}) while evaluating the"
+                " model. Verify that the serialized input Dataframe is compatible with the"
+                " model for inference."
             ),
             error_code=BAD_REQUEST,
-            stack_trace=traceback.format_exc(),
         )
     result = StringIO()
 
@@ -464,7 +683,9 @@ def init(model: PyFuncModel):
     from fastapi import FastAPI, Request
     from fastapi.responses import Response
 
-    app = FastAPI()
+    from mlflow.utils.fastapi_utils import fastapi_telemetry_kwargs
+
+    app = FastAPI(**fastapi_telemetry_kwargs(logs=False))
     input_schema = model.metadata.get_input_schema()
     # set the environment variable to indicate that we are in a serving environment
     os.environ[_MLFLOW_IS_IN_SERVING_ENVIRONMENT.name] = "true"
@@ -481,9 +702,7 @@ def init(model: PyFuncModel):
                 media_type="application/json",
             )
 
-    @app.route("/ping", methods=["GET"])
-    @app.route("/health", methods=["GET"])
-    async def ping(request: Request):
+    async def ping():
         """
         Determine if the container is working and healthy.
         We declare it healthy if we can load the model successfully.
@@ -492,14 +711,17 @@ def init(model: PyFuncModel):
         status = 200 if health else 404
         return Response(content="\n", status_code=status, media_type="application/json")
 
-    @app.route("/version", methods=["GET"])
-    async def version(request: Request):
+    app.get("/ping")(ping)
+    app.get("/health")(ping)
+
+    @app.get("/version")
+    async def version():
         """
         Returns the current mlflow version.
         """
         return Response(content=VERSION, status_code=200, media_type="application/json")
 
-    @app.route("/invocations", methods=["POST"])
+    @app.post("/invocations")
     @_async_catch_mlflow_exception
     async def transformation(request: Request):
         """
@@ -542,10 +764,9 @@ def _predict(model_uri, input_path, output_path, content_type):
             params = parsed_json_input.params
             should_parse_as_unified_llm_input = parsed_json_input.is_unified_llm_input
         elif content_type == "csv":
-            df = (
-                parse_csv_input(input_path)
-                if input_path is not None
-                else parse_csv_input(sys.stdin)
+            df = parse_csv_input(
+                input_path if input_path is not None else sys.stdin,
+                schema=pyfunc_model.metadata.get_input_schema(),
             )
             params = None
         else:
@@ -578,7 +799,7 @@ def _serve(model_uri, port, host):
 def get_cmd(
     model_uri: str,
     port: int | None = None,
-    host: int | None = None,
+    host: str | None = None,
     timeout: int | None = None,
     nworkers: int | None = None,
 ) -> tuple[str, dict[str, str]]:

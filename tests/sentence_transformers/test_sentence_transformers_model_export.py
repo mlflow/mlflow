@@ -5,9 +5,8 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import pytest
-import sentence_transformers
+import transformers
 import yaml
-from packaging.version import Version
 from pyspark.sql import SparkSession
 from pyspark.sql.types import ArrayType, DoubleType
 from sentence_transformers import SentenceTransformer
@@ -41,9 +40,65 @@ def basic_model():
     return SentenceTransformer("all-MiniLM-L6-v2")
 
 
+_CUSTOM_CONFIG_CODE = """
+from transformers import PretrainedConfig
+
+
+class CustomEmbeddingConfig(PretrainedConfig):
+    model_type = "mlflow-custom-embedding"
+
+    def __init__(self, vocab_size=8, hidden_size=16, **kwargs):
+        self.vocab_size = vocab_size
+        self.hidden_size = hidden_size
+        super().__init__(**kwargs)
+"""
+
+_CUSTOM_MODEL_CODE = """
+import torch
+from transformers import PreTrainedModel
+from transformers.modeling_outputs import BaseModelOutput
+
+from .configuration_custom import CustomEmbeddingConfig
+
+
+class CustomEmbeddingModel(PreTrainedModel):
+    config_class = CustomEmbeddingConfig
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.embeddings = torch.nn.Embedding(config.vocab_size, config.hidden_size)
+        self.post_init()
+
+    def forward(self, input_ids, attention_mask=None, **kwargs):
+        return BaseModelOutput(last_hidden_state=self.embeddings(input_ids))
+"""
+
+
 @pytest.fixture
-def model_with_remote_code():
-    return SentenceTransformer("Alibaba-NLP/gte-base-en-v1.5", trust_remote_code=True)
+def model_with_remote_code(tmp_path):
+    # Build a tiny model whose architecture is only available as custom code (`auto_map`), so the
+    # test does not depend on a Hub repository that may switch to a native architecture.
+    repo = tmp_path.joinpath("custom_code_model")
+    repo.mkdir()
+    repo.joinpath("configuration_custom.py").write_text(_CUSTOM_CONFIG_CODE)
+    repo.joinpath("modeling_custom.py").write_text(_CUSTOM_MODEL_CODE)
+    repo.joinpath("config.json").write_text(
+        json.dumps({
+            "model_type": "mlflow-custom-embedding",
+            "auto_map": {
+                "AutoConfig": "configuration_custom.CustomEmbeddingConfig",
+                "AutoModel": "modeling_custom.CustomEmbeddingModel",
+            },
+        })
+    )
+    vocab_file = repo.joinpath("vocab.txt")
+    vocab_file.write_text(
+        "\n".join(["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "hello", "world"])
+    )
+    transformers.BertTokenizerFast(vocab_file=str(vocab_file)).save_pretrained(repo)
+    config = transformers.AutoConfig.from_pretrained(repo, trust_remote_code=True)
+    transformers.AutoModel.from_config(config, trust_remote_code=True).save_pretrained(repo)
+    return SentenceTransformer(str(repo), trust_remote_code=True)
 
 
 @pytest.fixture(scope="module")
@@ -67,18 +122,26 @@ def test_model_save_and_load(model_path, basic_model):
     assert all(len(x) == 384 for x in encoded_multi)
 
 
-@pytest.mark.skipif(
-    Version(sentence_transformers.__version__) < Version("2.4.0"),
-    reason="`trust_remote_code` is not supported in Sentence Transformers < 2.3.0 "
-    "and `include_prompt` from gte-base-en-v1.5 requires 2.4.0 or above",
-)
 def test_model_save_and_load_with_custom_code(model_path, model_with_remote_code):
     mlflow.sentence_transformers.save_model(model=model_with_remote_code, path=model_path)
+    model_data_path = model_path.joinpath(
+        mlflow.sentence_transformers.SENTENCE_TRANSFORMERS_DATA_PATH
+    )
+    assert model_data_path.joinpath("modeling_custom.py").exists()
+    assert model_data_path.joinpath("configuration_custom.py").exists()
+
     loaded_model = mlflow.sentence_transformers.load_model(model_path)
 
-    encoded_single = loaded_model.encode("I'm just a simple string; nothing to see here.")
+    encoded_single = loaded_model.encode("hello world")
     assert isinstance(encoded_single, np.ndarray)
-    assert len(encoded_single) == 768
+    assert len(encoded_single) == 16
+
+
+def test_load_kwargs_do_not_trust_remote_code_when_model_code_execution_is_disallowed(
+    monkeypatch,
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    assert not mlflow.sentence_transformers._get_load_kwargs().get("trust_remote_code")
 
 
 def test_dependency_mapping():
@@ -154,14 +217,12 @@ def test_model_logging_and_inference(basic_model):
     encoded_single = model.encode(
         "Encodings provide a fixed width output regardless of input size."
     )
-    encoded_multi = model.encode(
-        [
-            "Just a small town girl",
-            "livin in a lonely world",
-            "she took the midnight train",
-            "going anywhere",
-        ]
-    )
+    encoded_multi = model.encode([
+        "Just a small town girl",
+        "livin' in a lonely world",
+        "she took the midnight train",
+        "going anywhere",
+    ])
 
     assert isinstance(encoded_single, np.ndarray)
     assert len(encoded_single) == 384
@@ -399,27 +460,6 @@ def test_model_pyfunc_predict_with_params(basic_model, tmp_path):
         "schema. This model does not define a params schema. Ignoring provided params: "
         "['batch_size']"
     )
-
-
-@pytest.mark.skipif(
-    Version(sentence_transformers.__version__) >= Version("3.1.0"),
-    reason="This test only passes for Sentence Transformers < 3.1.0",
-)
-def test_model_pyfunc_predict_with_invalid_params(basic_model, tmp_path):
-    sentence = "hello world and hello mlflow"
-    model_path = tmp_path / "model"
-    mlflow.sentence_transformers.save_model(
-        basic_model,
-        model_path,
-        signature=infer_signature(sentence, params={"invalid_param": "value"}),
-    )
-    loaded_pyfunc = pyfunc.load_model(model_uri=model_path)
-
-    loaded_pyfunc = pyfunc.load_model(model_uri=model_path)
-    with pytest.raises(
-        MlflowException, match=r"Received invalid parameter value for `params` argument"
-    ):
-        loaded_pyfunc.predict(sentence, {"invalid_param": "random_value"})
 
 
 def test_spark_udf(basic_model, spark):

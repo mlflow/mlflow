@@ -1,8 +1,10 @@
 -r doc-min-requirements.txt
 tensorflow-cpu<=2.12.0; platform_system!="Darwin" or platform_machine!="arm64"
 tensorflow-macos<=2.12.0; platform_system=="Darwin" and platform_machine=="arm64"
-pyspark
+pyspark<4.1.0
 datasets
+# required to run `log_figure` examples
+plotly
 # nbsphinx and ipython are required for jupyter notebook rendering
 nbsphinx==0.8.8
 # ipython 8.7.0 is an incompatible release
@@ -22,3 +24,13 @@ Flask-WTF<2
 polars>=1
 # required for the genai evaluation example
 openai
+# required for the haystack
+haystack-ai
+# required for haystack >= 3 (`OpenTelemetryTracer` moved out of the core package)
+opentelemetry-haystack
+# required for deepeval scorer documentation
+deepeval
+# required for ragas scorer documentation
+ragas
+instructor
+langchain-community>=0.3.0

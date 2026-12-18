@@ -1,44 +1,41 @@
-import { isObject } from 'lodash';
 import { useState } from 'react';
 
-import { Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { Typography, useDesignSystemTheme, ChevronRightIcon, ChevronDownIcon, Button } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 
 import { AssessmentActionsOverflowMenu } from './AssessmentActionsOverflowMenu';
 import { AssessmentDeleteModal } from './AssessmentDeleteModal';
 import { AssessmentEditForm } from './AssessmentEditForm';
+import { AssessmentSourceName } from './AssessmentSourceName';
 import { getParsedExpectationValue } from './AssessmentsPane.utils';
 import { ExpectationValuePreview } from './ExpectationValuePreview';
 import { SpanNameDetailViewLink } from './SpanNameDetailViewLink';
+import { getSourceIcon } from './utils';
 import type { ExpectationAssessment } from '../ModelTrace.types';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
-
-const getValuePreview = (parsedValue: any) => {
-  if (Array.isArray(parsedValue)) {
-    return parsedValue.map((item, index) => <ExpectationValuePreview value={item} key={index} />);
-  }
-
-  if (isObject(parsedValue)) {
-    return Object.entries(parsedValue).map(([key, value]) => (
-      <ExpectationValuePreview key={key} objectKey={key} value={value} />
-    ));
-  }
-
-  return <ExpectationValuePreview value={parsedValue} />;
-};
+import { ASSESSMENT_SESSION_METADATA_KEY } from '../constants';
+import { isEmpty } from 'lodash';
+import { ModelTraceHeaderSessionIdTag } from '../ModelTraceHeaderSessionIdTag';
+import { useParams } from '../RoutingUtils';
 
 export const ExpectationItem = ({ expectation }: { expectation: ExpectationAssessment }) => {
   const { theme } = useDesignSystemTheme();
   const [isEditing, setIsEditing] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const { nodeMap, activeView } = useModelTraceExplorerViewState();
+  const { experimentId } = useParams();
 
   const associatedSpan = expectation.span_id ? nodeMap[expectation.span_id] : null;
+  // indicate if the assessment is session-level
+  const sessionId = expectation.metadata?.[ASSESSMENT_SESSION_METADATA_KEY];
+  const showSessionTag = activeView === 'summary' && !isEmpty(sessionId);
   // the summary view displays all assessments regardless of span, so
   // we need some way to indicate which span an assessment is associated with.
-  const showAssociatedSpan = activeView === 'summary' && associatedSpan;
+  const showAssociatedSpan = activeView === 'summary' && associatedSpan && !showSessionTag;
 
   const parsedValue = getParsedExpectationValue(expectation.expectation);
+  const SourceIcon = getSourceIcon(expectation.source);
 
   return (
     <div
@@ -74,7 +71,46 @@ export const ExpectationItem = ({ expectation }: { expectation: ExpectationAsses
           onCancel={() => setIsEditing(false)}
         />
       ) : (
-        getValuePreview(parsedValue)
+        <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+          <div css={{ display: 'flex', alignItems: 'center' }}>
+            <SourceIcon
+              size={theme.typography.fontSizeSm}
+              css={{
+                padding: 2,
+                backgroundColor: theme.colors.actionIconBackgroundHover,
+                borderRadius: theme.borders.borderRadiusFull,
+              }}
+            />
+            <AssessmentSourceName source={expectation.source} />
+          </div>
+          <div css={{ display: 'flex', alignItems: isExpanded ? 'flex-start' : 'center', gap: theme.spacing.xs }}>
+            <Button
+              componentId="shared.model-trace-explorer.toggle-expectation-expanded"
+              size="small"
+              icon={isExpanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+              onClick={() => setIsExpanded(!isExpanded)}
+            />
+            <div css={{ flex: 1, minWidth: 0 }}>
+              {isExpanded ? (
+                <div
+                  css={{
+                    backgroundColor: theme.colors.backgroundSecondary,
+                    padding: `${theme.spacing.xs}px ${theme.spacing.sm}px`,
+                    borderRadius: theme.borders.borderRadiusMd,
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  <Typography.Text>
+                    {typeof parsedValue === 'string' ? parsedValue : JSON.stringify(parsedValue, null, 2)}
+                  </Typography.Text>
+                </div>
+              ) : (
+                <ExpectationValuePreview parsedValue={parsedValue} singleLine />
+              )}
+            </div>
+          </div>
+        </div>
       )}
       {showAssociatedSpan && (
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
@@ -82,6 +118,23 @@ export const ExpectationItem = ({ expectation }: { expectation: ExpectationAsses
             <FormattedMessage defaultMessage="Span" description="Label for the associated span of an assessment" />
           </Typography.Text>
           <SpanNameDetailViewLink node={associatedSpan} />
+        </div>
+      )}
+      {showSessionTag && (
+        <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+          <Typography.Text size="sm" color="secondary">
+            <FormattedMessage
+              defaultMessage="Session"
+              description="Label for the session to which an assessment belongs"
+            />
+          </Typography.Text>
+          <ModelTraceHeaderSessionIdTag
+            experimentId={experimentId ?? ''}
+            sessionId={sessionId ?? ''}
+            traceId={expectation.trace_id}
+            handleCopy={() => {}}
+            hideLabel
+          />
         </div>
       )}
     </div>

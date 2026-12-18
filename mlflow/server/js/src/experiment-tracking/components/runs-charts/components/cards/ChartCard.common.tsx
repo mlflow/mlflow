@@ -10,8 +10,9 @@ import {
   Switch,
   Spinner,
 } from '@databricks/design-system';
-import { Theme } from '@emotion/react';
-import React, { PropsWithChildren, ReactNode, memo, useCallback, forwardRef } from 'react';
+import type { Theme } from '@emotion/react';
+import type { PropsWithChildren, ReactNode } from 'react';
+import React, { memo, useCallback, forwardRef } from 'react';
 import { FormattedMessage } from 'react-intl';
 import { RunsChartsRunData } from '../RunsCharts.common';
 import type { RunsChartsCardConfig } from '../../runs-charts.types';
@@ -33,6 +34,10 @@ export interface RunsChartCardReorderProps {
   canMoveDown: boolean;
   previousChartUuid?: string;
   nextChartUuid?: string;
+  canMoveToTop: boolean;
+  canMoveToBottom: boolean;
+  firstChartUuid?: string;
+  lastChartUuid?: string;
 }
 
 export interface RunsChartCardSizeProps {
@@ -64,6 +69,7 @@ export interface ChartCardToggleProps {
 
 export interface ChartCardWrapperProps extends RunsChartCardReorderProps, RunsChartCardSizeProps {
   title: React.ReactNode;
+  titleTooltip?: string;
   subtitle?: React.ReactNode;
   onEdit: () => void;
   onDelete: () => void;
@@ -85,6 +91,7 @@ export interface ChartCardWrapperProps extends RunsChartCardReorderProps, RunsCh
  */
 const RunsChartCardWrapperRaw = ({
   title,
+  titleTooltip,
   subtitle,
   onDelete,
   onEdit,
@@ -95,8 +102,12 @@ const RunsChartCardWrapperRaw = ({
   onReorderWith = noop,
   canMoveDown,
   canMoveUp,
+  canMoveToTop,
+  canMoveToBottom,
   previousChartUuid,
   nextChartUuid,
+  firstChartUuid,
+  lastChartUuid,
   additionalMenuContent,
   toggleFullScreenChart,
   toggles,
@@ -116,6 +127,14 @@ const RunsChartCardWrapperRaw = ({
     () => onReorderWith(uuid || '', nextChartUuid || ''),
     [onReorderWith, uuid, nextChartUuid],
   );
+  const onMoveToTop = useCallback(
+    () => onReorderWith(uuid || '', firstChartUuid || ''),
+    [onReorderWith, uuid, firstChartUuid],
+  );
+  const onMoveToBottom = useCallback(
+    () => onReorderWith(uuid || '', lastChartUuid || ''),
+    [onReorderWith, uuid, lastChartUuid],
+  );
 
   const usingCustomTitle = React.isValidElement(title);
 
@@ -133,7 +152,7 @@ const RunsChartCardWrapperRaw = ({
         // flag is on to accomodate the legend in the charts
         paddingBottom: theme.spacing.sm,
         border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.general.borderRadiusBase,
+        borderRadius: theme.borders.borderRadiusMd,
         transition: 'opacity 0.12s',
         position: 'relative',
       }}
@@ -161,7 +180,7 @@ const RunsChartCardWrapperRaw = ({
         ) : (
           <div css={{ overflow: 'hidden', flex: 1, flexShrink: 1 }}>
             <Typography.Title
-              title={String(title)}
+              title={titleTooltip ?? String(title)}
               level={4}
               withoutMargins
               css={{
@@ -282,6 +301,17 @@ const RunsChartCardWrapperRaw = ({
             <DropdownMenu.Separator />
             <DropdownMenu.Item
               componentId="codegen_mlflow_app_src_experiment-tracking_components_runs-charts_components_cards_chartcard.common.tsx_334"
+              disabled={!canMoveToTop}
+              onClick={onMoveToTop}
+              data-testid="experiment-view-compare-runs-move-to-top"
+            >
+              <FormattedMessage
+                defaultMessage="Move to top"
+                description="Experiment page > compare runs tab > chart header > move to top option"
+              />
+            </DropdownMenu.Item>
+            <DropdownMenu.Item
+              componentId="codegen_mlflow_app_src_experiment-tracking_components_runs-charts_components_cards_chartcard.common.tsx_340"
               disabled={!canMoveUp}
               onClick={onMoveUp}
               data-testid="experiment-view-compare-runs-move-up"
@@ -303,6 +333,17 @@ const RunsChartCardWrapperRaw = ({
               />
             </DropdownMenu.Item>
             {additionalMenuContent}
+            <DropdownMenu.Item
+              componentId="codegen_mlflow_app_src_experiment-tracking_components_runs-charts_components_cards_chartcard.common.tsx_350"
+              disabled={!canMoveToBottom}
+              onClick={onMoveToBottom}
+              data-testid="experiment-view-compare-runs-move-to-bottom"
+            >
+              <FormattedMessage
+                defaultMessage="Move to bottom"
+                description="Experiment page > compare runs tab > chart header > move to bottom option"
+              />
+            </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       </div>
@@ -320,7 +361,7 @@ const styles = {
     backgroundColor: theme.colors.backgroundPrimary,
     padding: theme.spacing.md,
     border: `1px solid ${theme.colors.border}`,
-    borderRadius: theme.general.borderRadiusBase,
+    borderRadius: theme.borders.borderRadiusMd,
   }),
   chartComponentWrapper: () => ({
     overflow: 'hidden',
@@ -341,6 +382,7 @@ export const RunsChartCardLoadingPlaceholder = forwardRef<
     className?: string;
     style?: React.CSSProperties;
   }
+  // eslint-disable-next-line react-component-name/react-component-name -- TODO(FEINF-4716)
 >(({ className, style }, ref) => (
   <div
     css={{ display: 'flex', height: '100%', justifyContent: 'center', alignItems: 'center' }}

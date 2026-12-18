@@ -4,12 +4,19 @@ from functools import cached_property
 from inspect import isclass
 from typing import Any, Final, TypedDict
 
+import numpy as np
 import polars as pl
+from packaging.version import Version
+
+if Version(pl.__version__).major < 1:
+    raise ImportError(f"mlflow.data.polars_dataset requires polars>=1.0.0, found {pl.__version__}")
+
 from polars.datatypes.classes import DataType as PolarsDataType
 from polars.datatypes.classes import DataTypeClass as PolarsDataTypeClass
 
 from mlflow.data.dataset import Dataset
 from mlflow.data.dataset_source import DatasetSource
+from mlflow.data.digest_utils import MAX_ROWS, get_normalized_md5_digest
 from mlflow.data.evaluation_dataset import EvaluationDataset
 from mlflow.data.pyfunc_dataset_mixin import PyFuncConvertibleDatasetMixin, PyFuncInputsOutputs
 from mlflow.exceptions import MlflowException
@@ -20,10 +27,23 @@ _logger = logging.getLogger(__name__)
 
 
 def hash_polars_df(df: pl.DataFrame) -> str:
-    # probably not the best way to hash, also see:
-    # https://github.com/pola-rs/polars/issues/9743
-    # https://stackoverflow.com/q/76678160
-    return str(df.hash_rows().sum())
+    """Compute a digest for a Polars DataFrame.
+
+    The digest covers the row hashes of the first ``MAX_ROWS`` rows (sorted, so
+    the row order does not matter), the total number of rows and the column
+    names. Renaming a column or adding rows therefore changes the digest, while
+    reordering rows does not. Row hashes come from ``DataFrame.hash_rows`` and
+    can change between Polars versions; see
+    https://github.com/pola-rs/polars/issues/9743.
+    """
+    row_hashes = np.sort(df.head(MAX_ROWS).hash_rows().to_numpy())
+    # The column names go in as one JSON list so that their boundaries are part of the
+    # digest: ["ab", "c"] and ["a", "bc"] must not hash alike.
+    return get_normalized_md5_digest([
+        row_hashes,
+        np.int64(df.height),
+        json.dumps(df.columns).encode(),
+    ])
 
 
 ColSpecType = DataType | Array | Object | str
@@ -113,17 +133,15 @@ def infer_dtype(
                 _raise_unknown_type(dtype)
             return Object([])
 
-        return Object(
-            [
-                Property(
-                    name=field.name,
-                    dtype=infer_dtype(
-                        field.dtype, f"{col_name}.{field.name}", allow_unknown=allow_unknown
-                    ),
-                )
-                for field in dtype.fields
-            ]
-        )
+        return Object([
+            Property(
+                name=field.name,
+                dtype=infer_dtype(
+                    field.dtype, f"{col_name}.{field.name}", allow_unknown=allow_unknown
+                ),
+            )
+            for field in dtype.fields
+        ])
 
     return _handle_unknown_dtype(dtype=dtype, col_name=col_name, allow_unknown=allow_unknown)
 
@@ -285,6 +303,8 @@ class PolarsDataset(Dataset, PyFuncConvertibleDatasetMixin):
             path=path,
             feature_names=feature_names,
             predictions=self._predictions,
+            name=self.name,
+            digest=self.digest,
         )
 
 

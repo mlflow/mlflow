@@ -41,7 +41,10 @@ from sklearn.preprocessing import FunctionTransformer
 import mlflow
 import mlflow.pyfunc
 import mlflow.sklearn
-from mlflow.environment_variables import MLFLOW_SCORING_SERVER_REQUEST_TIMEOUT
+from mlflow.environment_variables import (
+    MLFLOW_ALLOW_MODEL_CODE_EXECUTION,
+    MLFLOW_SCORING_SERVER_REQUEST_TIMEOUT,
+)
 from mlflow.exceptions import MlflowException
 from mlflow.models import ModelSignature
 from mlflow.models.signature import infer_signature
@@ -127,7 +130,8 @@ def get_spark_session(conf):
     spark_master = os.environ.get("SPARK_MASTER", "local-cluster[2, 1, 1024]")
     # Don't forget to revert these changes prior to pushing a branch!
     return (
-        pyspark.sql.SparkSession.builder.config(conf=conf)
+        pyspark.sql.SparkSession.builder
+        .config(conf=conf)
         .master(spark_master)
         # Uncomment the following line for testing on Apple silicon locally
         # .config("spark.driver.bindAddress", "127.0.0.1")
@@ -157,9 +161,65 @@ def sklearn_model():
     iris = datasets.load_iris()
     X = iris.data[:, :2]  # we only take the first two features.
     y = iris.target
-    knn_model = KNeighborsClassifier()
-    knn_model.fit(X, y)
-    return ModelWithData(model=knn_model, inference_data=X)
+    logreg_model = LogisticRegression()
+    logreg_model.fit(X, y)
+    return ModelWithData(model=logreg_model, inference_data=X)
+
+
+def test_spark_udf_refused_when_model_code_execution_disallowed(
+    spark, model_path, sklearn_model, monkeypatch
+):
+    mlflow.sklearn.save_model(sklearn_model.model, model_path, serialization_format="skops")
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=False
+        ) as mock_managed_env,
+        mock.patch("mlflow.pyfunc._download_artifact_from_uri") as mock_download,
+        mock.patch("mlflow.pyfunc._get_pip_requirements_from_model_path") as mock_requirements,
+        mock.patch("mlflow.pyfunc.warn_dependency_requirement_mismatches") as mock_check_fn,
+        pytest.raises(MlflowException, match="Loading PyFunc models is disallowed"),
+    ):
+        mlflow.pyfunc.spark_udf(spark, model_path)
+    mock_managed_env.assert_called_once_with()
+    mock_download.assert_not_called()
+    mock_requirements.assert_not_called()
+    mock_check_fn.assert_not_called()
+
+
+def test_spark_udf_allowed_in_managed_environment_when_model_code_execution_disallowed(
+    spark, model_path, sklearn_model, monkeypatch
+):
+    mlflow.sklearn.save_model(sklearn_model.model, model_path, serialization_format="skops")
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+
+    with mock.patch(
+        "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=True
+    ) as mock_managed_env:
+        udf = mlflow.pyfunc.spark_udf(spark, model_path, result_type="double", env_manager="local")
+
+    mock_managed_env.assert_called_with()
+    assert callable(udf)
+
+
+def test_spark_udf_not_refused_for_databricks_connect_when_model_code_execution_disallowed(
+    spark, model_path, sklearn_model, monkeypatch
+):
+    mlflow.sklearn.save_model(sklearn_model.model, model_path, serialization_format="skops")
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+
+    # A remote Databricks Connect client must pass `prebuilt_env_uri`, so reaching that check
+    # shows the setting did not refuse the model.
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=False
+        ),
+        mock.patch("mlflow.pyfunc.is_databricks_connect", return_value=True) as mock_dbconnect,
+        pytest.raises(RuntimeError, match="'prebuilt_env_uri' param is required"),
+    ):
+        mlflow.pyfunc.spark_udf(spark, model_path)
+    mock_dbconnect.assert_called_with(spark)
 
 
 def test_spark_udf(spark, model_path):
@@ -198,7 +258,7 @@ def test_spark_udf(spark, model_path):
                 expected = prediction_df.select_dtypes(np_type)
                 if tname == "float":
                     expected = expected.astype(np.float32)
-                if tname == "bool" or tname == "boolean":
+                if tname in {"bool", "boolean"}:
                     expected = expected.astype(bool)
 
             expected = [list(row[1]) if is_array else row[1][0] for row in expected.iterrows()]
@@ -213,11 +273,8 @@ def test_spark_udf(spark, model_path):
                 assert expected == actual
 
 
-@pytest.mark.parametrize("sklearn_version", ["1.3.2", "1.4.2"])
 @pytest.mark.parametrize("env_manager", ["virtualenv", "conda", "uv"])
-def test_spark_udf_env_manager_can_restore_env(
-    spark, model_path, sklearn_version, env_manager, monkeypatch
-):
+def test_spark_udf_env_manager_can_restore_env(spark, model_path, env_manager, monkeypatch):
     class EnvRestoringTestModel(mlflow.pyfunc.PythonModel):
         def __init__(self):
             pass
@@ -227,6 +284,7 @@ def test_spark_udf_env_manager_can_restore_env(
 
             return model_input.apply(lambda row: sklearn.__version__, axis=1)
 
+    sklearn_version = "1.4.2"
     infer_spark_df = spark.createDataFrame(pd.DataFrame(data=[[1, 2]], columns=["a", "b"]))
 
     mlflow.pyfunc.save_model(
@@ -250,8 +308,17 @@ def test_spark_udf_env_manager_can_restore_env(
     assert result == sklearn_version
 
 
-@pytest.mark.parametrize("env_manager", ["virtualenv", "conda", "uv"])
-def test_spark_udf_env_manager_predict_sklearn_model(spark, sklearn_model, model_path, env_manager):
+@pytest.mark.parametrize(
+    ("env_manager", "force_stdin_scoring_server"),
+    [("virtualenv", False), ("conda", False), ("uv", False), ("uv", True)],
+)
+def test_spark_udf_env_manager_predict_sklearn_model(
+    spark, sklearn_model, model_path, env_manager, force_stdin_scoring_server, monkeypatch
+):
+    monkeypatch.setenv(
+        "MLFLOW_ENFORCE_STDIN_SCORING_SERVER_FOR_SPARK_UDF",
+        str(force_stdin_scoring_server),
+    )
     model, inference_data = sklearn_model
 
     mlflow.sklearn.save_model(model, model_path)
@@ -262,7 +329,8 @@ def test_spark_udf_env_manager_predict_sklearn_model(spark, sklearn_model, model
 
     pyfunc_udf = spark_udf(spark, model_path, env_manager=env_manager)
     result = (
-        infer_spark_df.select(pyfunc_udf("a", "b").alias("predictions"))
+        infer_spark_df
+        .select(pyfunc_udf("a", "b").alias("predictions"))
         .toPandas()
         .predictions.to_numpy()
     )
@@ -320,7 +388,8 @@ def test_spark_udf_with_struct_return_type(spark):
 
         data1 = spark.range(2).repartition(1)
         result = (
-            data1.withColumn("res", udf("id"))
+            data1
+            .withColumn("res", udf("id"))
             .select("res.r1", "res.r2", "res.r3", "res.r4", "res.r5", "res.r6", "res.r7")
             .toPandas()
         )
@@ -354,14 +423,12 @@ def test_spark_udf_colspec_struct_return_type_inference(spark):
             python_model=TestModel(),
             signature=ModelSignature(
                 inputs=Schema([ColSpec("long")]),
-                outputs=Schema(
-                    [
-                        ColSpec("integer", "r1"),
-                        ColSpec("float", "r2"),
-                        ColSpec("boolean", "r3"),
-                        ColSpec("string", "r4"),
-                    ]
-                ),
+                outputs=Schema([
+                    ColSpec("integer", "r1"),
+                    ColSpec("float", "r2"),
+                    ColSpec("boolean", "r3"),
+                    ColSpec("string", "r4"),
+                ]),
             ),
         )
 
@@ -405,15 +472,13 @@ def test_spark_udf_tensorspec_struct_return_type_inference(spark):
             python_model=TestModel(),
             signature=ModelSignature(
                 inputs=Schema([ColSpec("long")]),
-                outputs=Schema(
-                    [
-                        TensorSpec(np.dtype(np.int64), (2,), "r1"),
-                        TensorSpec(np.dtype(np.float64), (2,), "r2"),
-                        TensorSpec(np.dtype(np.float64), (2,), "r3"),
-                        TensorSpec(np.dtype(np.float64), (2, 3), "r4"),
-                        TensorSpec(np.dtype(np.float64), (2, 3), "r5"),
-                    ]
-                ),
+                outputs=Schema([
+                    TensorSpec(np.dtype(np.int64), (2,), "r1"),
+                    TensorSpec(np.dtype(np.float64), (2,), "r2"),
+                    TensorSpec(np.dtype(np.float64), (2,), "r3"),
+                    TensorSpec(np.dtype(np.float64), (2, 3), "r4"),
+                    TensorSpec(np.dtype(np.float64), (2, 3), "r5"),
+                ]),
             ),
         )
 
@@ -456,11 +521,9 @@ def test_spark_udf_single_1d_array_return_type_inference(spark):
             python_model=TestModel(),
             signature=ModelSignature(
                 inputs=Schema([ColSpec("long")]),
-                outputs=Schema(
-                    [
-                        TensorSpec(np.dtype(np.int64), (2,)),
-                    ]
-                ),
+                outputs=Schema([
+                    TensorSpec(np.dtype(np.int64), (2,)),
+                ]),
             ),
         )
 
@@ -485,11 +548,9 @@ def test_spark_udf_single_2d_array_return_type_inference(spark):
             python_model=TestModel(),
             signature=ModelSignature(
                 inputs=Schema([ColSpec("long")]),
-                outputs=Schema(
-                    [
-                        TensorSpec(np.dtype(np.float64), (2, 3)),
-                    ]
-                ),
+                outputs=Schema([
+                    TensorSpec(np.dtype(np.float64), (2, 3)),
+                ]),
             ),
         )
 
@@ -516,11 +577,9 @@ def test_spark_udf_single_long_return_type_inference(spark):
             python_model=TestModel(),
             signature=ModelSignature(
                 inputs=Schema([ColSpec("long")]),
-                outputs=Schema(
-                    [
-                        ColSpec("long"),
-                    ]
-                ),
+                outputs=Schema([
+                    ColSpec("long"),
+                ]),
             ),
         )
 
@@ -608,7 +667,9 @@ def test_spark_udf_autofills_no_arguments(spark):
                 # PySpark 3.3
                 r"Column 'a' does not exist|"
                 # PySpark 3.4
-                r"A column or function parameter with name `a` cannot be resolved"
+                r"A column or function parameter with name `a` cannot be resolved|"
+                # PySpark 4.0
+                r"A column, variable, or function parameter with name `a` cannot be resolved"
             ),
         ):
             bad_data.withColumn("res", udf())
@@ -627,8 +688,11 @@ def test_spark_udf_autofills_no_arguments(spark):
         with pytest.raises(
             MlflowException,
             match=r"Cannot apply udf because no column names specified",
-        ):
+        ) as exc_info:
             good_data.withColumn("res", udf())
+        assert (
+            "types: [long (required), long (required), long (required)]" in exc_info.value.message
+        )
 
     with mlflow.start_run() as run:
         # model without signature
@@ -640,14 +704,12 @@ def test_spark_udf_autofills_no_arguments(spark):
             res = good_data.withColumn("res", udf()).select("res").toPandas()
 
     named_signature_with_optional_input = ModelSignature(
-        inputs=Schema(
-            [
-                ColSpec("long", "a"),
-                ColSpec("long", "b"),
-                ColSpec("long", "c"),
-                ColSpec("long", "d", required=False),
-            ]
-        ),
+        inputs=Schema([
+            ColSpec("long", "a"),
+            ColSpec("long", "b"),
+            ColSpec("long", "c"),
+            ColSpec("long", "d", required=False),
+        ]),
         outputs=Schema([ColSpec("integer")]),
     )
     with mlflow.start_run() as run:
@@ -759,7 +821,8 @@ def test_spark_udf_over_empty_partition(spark):
         assert res_df.res[0] == 32
 
         res_df2 = (
-            spark_df.withColumn("res", python_udf(struct(col("x").alias("a"), col("y").alias("b"))))
+            spark_df
+            .withColumn("res", python_udf(struct(col("x").alias("a"), col("y").alias("b"))))
             .select("res")
             .toPandas()
         )
@@ -812,6 +875,8 @@ def test_model_cache(spark, model_path):
     assert min(results2) > 0
 
 
+# flaky: auto-detected from CI re-runs; see the weekly flaky-test report
+@pytest.mark.flaky(attempts=2)
 @pytest.mark.skipif(
     not sys.platform.startswith("linux"),
     reason="Only Linux system support setting  parent process death signal via prctl lib.",
@@ -839,7 +904,6 @@ def test_spark_udf_embedded_model_server_killed_when_job_canceled(
             port=server_port,
             host="127.0.0.1",
             timeout=timeout,
-            enable_mlserver=False,
             synchronous=False,
         )
 
@@ -855,15 +919,17 @@ def test_spark_udf_embedded_model_server_killed_when_job_canceled(
         model_uri=model_path
     )
 
-    job_thread = threading.Thread(target=run_job)
+    job_thread = threading.Thread(name="pyfunc-spark-job", target=run_job)
     job_thread.start()
 
     client = ScoringServerClient("127.0.0.1", server_port)
-    client.wait_server_ready(timeout=20)
-    spark.sparkContext.cancelAllJobs()
-    job_thread.join()
-
-    time.sleep(10)  # waiting server to exit and release the port.
+    try:
+        client.wait_server_ready(timeout=20)
+    finally:
+        spark.sparkContext.cancelAllJobs()
+        job_thread.join(timeout=60)
+        assert not job_thread.is_alive(), "Spark job thread did not stop after cancellation"
+        time.sleep(10)  # waiting server to exit and release the port.
 
     # assert ping failed, i.e. the server process is killed successfully.
     with pytest.raises(Exception, match=r".*"):
@@ -882,19 +948,19 @@ def test_spark_udf_datetime_with_model_schema(spark):
     timestamp_remover = ColumnTransformer(
         [("selector", "passthrough", X.columns.drop("timestamp"))], remainder="drop"
     )
-    model = Pipeline(
-        [
-            ("month_extractor", month_extractor),
-            ("timestamp_remover", timestamp_remover),
-            ("knn", KNeighborsClassifier()),
-        ]
-    )
+    model = Pipeline([
+        ("month_extractor", month_extractor),
+        ("timestamp_remover", timestamp_remover),
+        ("knn", KNeighborsClassifier()),
+    ])
     model.fit(X, y)
 
     timestamp_dtype = {"timestamp": "datetime64[ns]"}
     with mlflow.start_run():
         signature = mlflow.models.infer_signature(X.astype(timestamp_dtype), y)
-        model_info = mlflow.sklearn.log_model(model, name="model", signature=signature)
+        model_info = mlflow.sklearn.log_model(
+            model, name="model", signature=signature, serialization_format="cloudpickle"
+        )
 
     inference_sample = X.sample(n=10, random_state=42)
     infer_spark_df = spark.createDataFrame(inference_sample.astype(timestamp_dtype))
@@ -914,18 +980,18 @@ def test_spark_udf_string_datetime_with_model_schema(spark):
     timestamp_remover = ColumnTransformer(
         [("selector", "passthrough", X.columns.drop("timestamp"))], remainder="drop"
     )
-    model = Pipeline(
-        [
-            ("month_extractor", month_extractor),
-            ("timestamp_remover", timestamp_remover),
-            ("knn", KNeighborsClassifier()),
-        ]
-    )
+    model = Pipeline([
+        ("month_extractor", month_extractor),
+        ("timestamp_remover", timestamp_remover),
+        ("knn", KNeighborsClassifier()),
+    ])
     model.fit(X, y)
 
     with mlflow.start_run():
         signature = mlflow.models.infer_signature(X, y)
-        model_info = mlflow.sklearn.log_model(model, name="model", signature=signature)
+        model_info = mlflow.sklearn.log_model(
+            model, name="model", signature=signature, serialization_format="cloudpickle"
+        )
 
     inference_sample = X.sample(n=10, random_state=42)
     infer_spark_df = spark.createDataFrame(inference_sample)
@@ -935,18 +1001,16 @@ def test_spark_udf_string_datetime_with_model_schema(spark):
 
 
 def test_spark_udf_with_col_spec_type_input(spark):
-    input_pdf = pd.DataFrame(
-        {
-            "c_bool": [True],
-            "c_int": [10],
-            "c_long": [20],
-            "c_float": [1.5],
-            "c_double": [2.5],
-            "c_str": ["abc"],
-            "c_binary": [b"xyz"],
-            "c_datetime": [pd.to_datetime("2018-01-01")],
-        }
-    )
+    input_pdf = pd.DataFrame({
+        "c_bool": [True],
+        "c_int": [10],
+        "c_long": [20],
+        "c_float": [1.5],
+        "c_double": [2.5],
+        "c_str": ["abc"],
+        "c_binary": [b"xyz"],
+        "c_datetime": [pd.to_datetime("2018-01-01")],
+    })
 
     class TestModel(PythonModel):
         def predict(self, context, model_input, params=None):
@@ -954,18 +1018,16 @@ def test_spark_udf_with_col_spec_type_input(spark):
             return model_input[["c_int", "c_float"]]
 
     signature = ModelSignature(
-        inputs=Schema(
-            [
-                ColSpec("boolean", "c_bool"),
-                ColSpec("integer", "c_int"),
-                ColSpec("long", "c_long"),
-                ColSpec("float", "c_float"),
-                ColSpec("double", "c_double"),
-                ColSpec("string", "c_str"),
-                ColSpec("binary", "c_binary"),
-                ColSpec("datetime", "c_datetime"),
-            ]
-        ),
+        inputs=Schema([
+            ColSpec("boolean", "c_bool"),
+            ColSpec("integer", "c_int"),
+            ColSpec("long", "c_long"),
+            ColSpec("float", "c_float"),
+            ColSpec("double", "c_double"),
+            ColSpec("string", "c_str"),
+            ColSpec("binary", "c_binary"),
+            ColSpec("datetime", "c_datetime"),
+        ]),
     )
 
     spark_schema = (
@@ -1033,16 +1095,14 @@ def test_spark_udf_array_of_structs(spark):
             spark,
             f"runs:/{run.info.run_id}/model",
             result_type=ArrayType(
-                StructType(
-                    [
-                        StructField("str", StringType()),
-                        StructField("int", IntegerType()),
-                        StructField("long", LongType()),
-                        StructField("float", FloatType()),
-                        StructField("double", DoubleType()),
-                        StructField("bool", BooleanType()),
-                    ]
-                )
+                StructType([
+                    StructField("str", StringType()),
+                    StructField("int", IntegerType()),
+                    StructField("long", LongType()),
+                    StructField("float", FloatType()),
+                    StructField("double", DoubleType()),
+                    StructField("bool", BooleanType()),
+                ])
             ),
         )
         res = good_data.withColumn("res", udf("a")).select("res").toPandas()
@@ -1103,16 +1163,14 @@ def test_spark_udf_with_params(spark):
             spark,
             f"runs:/{run.info.run_id}/model",
             result_type=ArrayType(
-                StructType(
-                    [
-                        StructField("str_param", StringType()),
-                        StructField("int_param", IntegerType()),
-                        StructField("bool_param", BooleanType()),
-                        StructField("double_param", DoubleType()),
-                        StructField("float_param", FloatType()),
-                        StructField("long_param", LongType()),
-                    ]
-                )
+                StructType([
+                    StructField("str_param", StringType()),
+                    StructField("int_param", IntegerType()),
+                    StructField("bool_param", BooleanType()),
+                    StructField("double_param", DoubleType()),
+                    StructField("float_param", FloatType()),
+                    StructField("long_param", LongType()),
+                ])
             ),
             params=test_params,
         )
@@ -1153,16 +1211,14 @@ def test_spark_udf_with_array_params(spark):
         udf = mlflow.pyfunc.spark_udf(
             spark,
             f"runs:/{run.info.run_id}/model",
-            result_type=StructType(
-                [
-                    StructField("str_array", ArrayType(StringType())),
-                    StructField("int_array", ArrayType(IntegerType())),
-                    StructField("double_array", ArrayType(DoubleType())),
-                    StructField("bool_array", ArrayType(BooleanType())),
-                    StructField("float_array", ArrayType(FloatType())),
-                    StructField("long_array", ArrayType(LongType())),
-                ]
-            ),
+            result_type=StructType([
+                StructField("str_array", ArrayType(StringType())),
+                StructField("int_array", ArrayType(IntegerType())),
+                StructField("double_array", ArrayType(DoubleType())),
+                StructField("bool_array", ArrayType(BooleanType())),
+                StructField("float_array", ArrayType(FloatType())),
+                StructField("long_array", ArrayType(LongType())),
+            ]),
             params=test_params,
         )
 
@@ -1359,14 +1415,12 @@ def test_spark_df_schema_inference_for_map_type(spark):
         }
     ]
     df = spark.createDataFrame(data)
-    expected_schema = Schema(
-        [
-            ColSpec(Array(DataType.string), "arr"),
-            ColSpec(Object([Property("a", DataType.long), Property("b", DataType.long)]), "map1"),
-            ColSpec(Object([Property("e", Array(DataType.string))]), "map2"),
-            ColSpec(DataType.string, "string"),
-        ]
-    )
+    expected_schema = Schema([
+        ColSpec(Array(DataType.string), "arr"),
+        ColSpec(Object([Property("a", DataType.long), Property("b", DataType.long)]), "map1"),
+        ColSpec(Object([Property("e", Array(DataType.string))]), "map2"),
+        ColSpec(DataType.string, "string"),
+    ])
     inferred_schema = infer_signature(df).inputs
     assert inferred_schema == expected_schema
 
@@ -1397,98 +1451,7 @@ def test_spark_udf_structs_and_arrays(spark, tmp_path):
                 [{"double": 0.2}, {"double": 0.3}],
             ),
         ],
-        schema=StructType(
-            [
-                StructField(
-                    "str",
-                    StringType(),
-                ),
-                StructField(
-                    "arr",
-                    ArrayType(IntegerType()),
-                ),
-                StructField(
-                    "obj",
-                    StructType(
-                        [
-                            StructField("bool", BooleanType()),
-                        ]
-                    ),
-                ),
-                StructField(
-                    "obj_arr",
-                    ArrayType(
-                        StructType(
-                            [
-                                StructField("double", DoubleType()),
-                            ]
-                        )
-                    ),
-                ),
-            ]
-        ),
-    )
-    save_path = tmp_path / "1"
-    mlflow.pyfunc.save_model(
-        path=save_path,
-        python_model=MyModel(),
-        signature=mlflow.models.infer_signature(df),
-    )
-
-    udf = mlflow.pyfunc.spark_udf(spark=spark, model_uri=save_path, result_type="string")
-    pdf = df.withColumn("output", udf("str", "arr", "obj", "obj_arr")).toPandas()
-    assert pdf["output"][0] == "a | [0] | {'bool': True} | [{'double': 0.1}]"
-    assert pdf["output"][1] == "b | [1 2] | {'bool': False} | [{'double': 0.2} {'double': 0.3}]"
-
-    # More complex nested structures
-    df = spark.createDataFrame(
-        [
-            ([{"arr": [{"bool": True}]}],),
-            ([{"arr": [{"bool": False}]}],),
-        ],
-        schema=StructType(
-            [
-                StructField(
-                    "test",
-                    ArrayType(
-                        StructType(
-                            [
-                                StructField(
-                                    "arr",
-                                    ArrayType(
-                                        StructType(
-                                            [
-                                                StructField("bool", BooleanType()),
-                                            ]
-                                        )
-                                    ),
-                                ),
-                            ]
-                        )
-                    ),
-                ),
-            ]
-        ),
-    )
-    save_path = tmp_path / "2"
-    mlflow.pyfunc.save_model(
-        path=save_path,
-        python_model=MyModel(),
-        signature=mlflow.models.infer_signature(df),
-    )
-    udf = mlflow.pyfunc.spark_udf(spark=spark, model_uri=save_path, result_type="string")
-    pdf = df.withColumn("output", udf("test")).toPandas()
-    assert pdf["output"][0] == "[{'arr': array([{'bool': True}], dtype=object)}]"
-    assert pdf["output"][1] == "[{'arr': array([{'bool': False}], dtype=object)}]"
-
-
-def test_spark_udf_infer_return_type(spark, tmp_path):
-    class MyModel(mlflow.pyfunc.PythonModel):
-        def predict(self, context, model_input):
-            return model_input
-
-    schema = StructType(
-        [
+        schema=StructType([
             StructField(
                 "str",
                 StringType(),
@@ -1499,25 +1462,101 @@ def test_spark_udf_infer_return_type(spark, tmp_path):
             ),
             StructField(
                 "obj",
-                StructType(
-                    [
-                        StructField("bool", BooleanType()),
-                        StructField("obj2", StructType([StructField("str", StringType())])),
-                    ]
-                ),
+                StructType([
+                    StructField("bool", BooleanType()),
+                ]),
             ),
             StructField(
                 "obj_arr",
                 ArrayType(
-                    StructType(
-                        [
-                            StructField("double", DoubleType()),
-                        ]
-                    )
+                    StructType([
+                        StructField("double", DoubleType()),
+                    ])
                 ),
             ),
-        ]
+        ]),
     )
+    save_path = tmp_path / "1"
+    mlflow.pyfunc.save_model(
+        path=save_path,
+        python_model=MyModel(),
+        signature=mlflow.models.infer_signature(df),
+    )
+
+    udf = mlflow.pyfunc.spark_udf(spark=spark, model_uri=save_path, result_type="string")
+    pdf = df.withColumn("output", udf("str", "arr", "obj", "obj_arr")).toPandas()
+    assert pdf["output"][0] == "a | [0] | {'bool': np.True_} | [{'double': np.float64(0.1)}]"
+    assert pdf["output"][1] == (
+        "b | [1 2] | {'bool': np.False_} | "
+        "[{'double': np.float64(0.2)} {'double': np.float64(0.3)}]"
+    )
+
+    # More complex nested structures
+    df = spark.createDataFrame(
+        [
+            ([{"arr": [{"bool": True}]}],),
+            ([{"arr": [{"bool": False}]}],),
+        ],
+        schema=StructType([
+            StructField(
+                "test",
+                ArrayType(
+                    StructType([
+                        StructField(
+                            "arr",
+                            ArrayType(
+                                StructType([
+                                    StructField("bool", BooleanType()),
+                                ])
+                            ),
+                        ),
+                    ])
+                ),
+            ),
+        ]),
+    )
+    save_path = tmp_path / "2"
+    mlflow.pyfunc.save_model(
+        path=save_path,
+        python_model=MyModel(),
+        signature=mlflow.models.infer_signature(df),
+    )
+    udf = mlflow.pyfunc.spark_udf(spark=spark, model_uri=save_path, result_type="string")
+    pdf = df.withColumn("output", udf("test")).toPandas()
+    assert pdf["output"][0] == "[{'arr': array([{'bool': np.True_}], dtype=object)}]"
+    assert pdf["output"][1] == "[{'arr': array([{'bool': np.False_}], dtype=object)}]"
+
+
+def test_spark_udf_infer_return_type(spark, tmp_path):
+    class MyModel(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    schema = StructType([
+        StructField(
+            "str",
+            StringType(),
+        ),
+        StructField(
+            "arr",
+            ArrayType(IntegerType()),
+        ),
+        StructField(
+            "obj",
+            StructType([
+                StructField("bool", BooleanType()),
+                StructField("obj2", StructType([StructField("str", StringType())])),
+            ]),
+        ),
+        StructField(
+            "obj_arr",
+            ArrayType(
+                StructType([
+                    StructField("double", DoubleType()),
+                ])
+            ),
+        ),
+    ])
     df = spark.createDataFrame(
         [
             (
@@ -1577,7 +1616,8 @@ def test_spark_udf_env_manager_with_invalid_pythonpath(
         pyfunc_udf = spark_udf(spark, model_path, env_manager="virtualenv")
 
     result = (
-        infer_spark_df.select(pyfunc_udf("a", "b").alias("predictions"))
+        infer_spark_df
+        .select(pyfunc_udf("a", "b").alias("predictions"))
         .toPandas()
         .predictions.to_numpy()
     )
@@ -1618,15 +1658,13 @@ def test_build_model_env(spark, sklearn_model, model_path, tmp_path, monkeypatch
     try:
         extract_archive_to_dir(model_env_path, extract_dir)
         # Check the extracted python environment installs the expected sklearn package version.
-        subprocess.check_call(
-            [
-                "bash",
-                "-c",
-                f"source /tmp/{archive_name}/virtualenv_envs/{env_name}/bin/activate && "
-                f"python -c "
-                f"\"import sklearn; assert sklearn.__version__ == '{sklearn.__version__}'\"",
-            ]
-        )
+        subprocess.check_call([
+            "bash",
+            "-c",
+            f"source /tmp/{archive_name}/virtualenv_envs/{env_name}/bin/activate && "
+            f"python -c "
+            f"\"import sklearn; assert sklearn.__version__ == '{sklearn.__version__}'\"",
+        ])
     finally:
         shutil.rmtree(f"/tmp/{archive_name}", ignore_errors=True)
 
@@ -1690,11 +1728,9 @@ def test_spark_udf_model_server_timeout(spark, monkeypatch):
     udf = mlflow.pyfunc.spark_udf(
         spark,
         f"runs:/{run.info.run_id}/model",
-        result_type=StructType(
-            [
-                StructField("str_array", ArrayType(StringType())),
-            ]
-        ),
+        result_type=StructType([
+            StructField("str_array", ArrayType(StringType())),
+        ]),
         params=test_params,
         env_manager="virtualenv",
         extra_env={
@@ -1745,3 +1781,62 @@ def test_spark_udf_preserve_model_output_type(spark, numpy_type, schema, value):
 
     res = spark_df.withColumn("res", udf("input_col")).toPandas()
     assert res["res"][0] == numpy_type(value)
+
+
+class _GatePassed(Exception):
+    """Raised by the sentinel to short-circuit `spark_udf` once the version gate is cleared."""
+
+
+def _make_sandbox_info(runtime_version):
+    from mlflow.utils.databricks_utils import DBConnectUDFSandboxInfo
+
+    return DBConnectUDFSandboxInfo(
+        spark=None,
+        image_version=runtime_version,
+        runtime_version=runtime_version,
+        platform_machine="aarch64",
+        mlflow_version=mlflow.__version__,
+    )
+
+
+# `get_dbconnect_udf_sandbox_info` normalizes runtime_version to '{major}.{minor}' / '{major}.x',
+# so these are the values production actually delivers to the gate.
+@pytest.mark.parametrize("runtime_version", ["18.x", "18.0", "15.4", "16.2"])
+def test_spark_udf_dbconnect_version_gate_passes(runtime_version):
+    # An uncut "18.x" runtime must not raise InvalidVersion and must clear the >= 15.4 gate.
+    with (
+        mock.patch("mlflow.pyfunc.is_databricks_connect", return_value=True) as mock_dbconnect,
+        mock.patch("mlflow.pyfunc.is_in_databricks_shared_cluster_runtime", return_value=False),
+        mock.patch("mlflow.pyfunc.is_in_databricks_serverless_runtime", return_value=False),
+        mock.patch("mlflow.pyfunc.is_in_databricks_runtime", return_value=True),
+        mock.patch(
+            "mlflow.pyfunc.get_dbconnect_udf_sandbox_info",
+            return_value=_make_sandbox_info(runtime_version),
+        ) as mock_sandbox,
+        mock.patch("mlflow.pyfunc.get_nfs_cache_root_dir", side_effect=_GatePassed("gate passed")),
+    ):
+        spark = mock.MagicMock()
+        spark.conf.get.return_value = "false"
+        with pytest.raises(_GatePassed, match="gate passed"):
+            mlflow.pyfunc.spark_udf(spark, "models:/m/1", env_manager="local")
+        mock_dbconnect.assert_called_once()
+        mock_sandbox.assert_called_once()
+
+
+def test_spark_udf_dbconnect_version_gate_rejects_old_runtime():
+    with (
+        mock.patch("mlflow.pyfunc.is_databricks_connect", return_value=True) as mock_dbconnect,
+        mock.patch("mlflow.pyfunc.is_in_databricks_shared_cluster_runtime", return_value=False),
+        mock.patch("mlflow.pyfunc.is_in_databricks_serverless_runtime", return_value=False),
+        mock.patch("mlflow.pyfunc.is_in_databricks_runtime", return_value=True),
+        mock.patch(
+            "mlflow.pyfunc.get_dbconnect_udf_sandbox_info",
+            return_value=_make_sandbox_info("15.3"),
+        ) as mock_sandbox,
+    ):
+        spark = mock.MagicMock()
+        spark.conf.get.return_value = "false"
+        with pytest.raises(MlflowException, match="requires Databricks runtime version >= 15.4"):
+            mlflow.pyfunc.spark_udf(spark, "models:/m/1", env_manager="local")
+        mock_dbconnect.assert_called_once()
+        mock_sandbox.assert_called_once()

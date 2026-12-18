@@ -1,7 +1,5 @@
 from enum import Enum
-from typing import Literal, TypeAlias
-
-from typing_extensions import Self
+from typing import Literal, Self, TypeAlias
 
 from mlflow.exceptions import MlflowException
 from mlflow.protos.webhooks_pb2 import Webhook as ProtoWebhook
@@ -10,6 +8,7 @@ from mlflow.protos.webhooks_pb2 import WebhookEntity as ProtoWebhookEntity
 from mlflow.protos.webhooks_pb2 import WebhookEvent as ProtoWebhookEvent
 from mlflow.protos.webhooks_pb2 import WebhookStatus as ProtoWebhookStatus
 from mlflow.protos.webhooks_pb2 import WebhookTestResult as ProtoWebhookTestResult
+from mlflow.utils.workspace_utils import resolve_entity_workspace_name
 
 
 class WebhookStatus(str, Enum):
@@ -39,6 +38,12 @@ class WebhookEntity(str, Enum):
     MODEL_VERSION = "model_version"
     MODEL_VERSION_TAG = "model_version_tag"
     MODEL_VERSION_ALIAS = "model_version_alias"
+    PROMPT = "prompt"
+    PROMPT_VERSION = "prompt_version"
+    PROMPT_TAG = "prompt_tag"
+    PROMPT_VERSION_TAG = "prompt_version_tag"
+    PROMPT_ALIAS = "prompt_alias"
+    BUDGET_POLICY = "budget_policy"
 
     def __str__(self) -> str:
         return self.value
@@ -59,6 +64,7 @@ class WebhookAction(str, Enum):
     UPDATED = "updated"
     DELETED = "deleted"
     SET = "set"
+    EXCEEDED = "exceeded"
 
     def __str__(self) -> str:
         return self.value
@@ -86,6 +92,15 @@ WebhookEventStr: TypeAlias = Literal[
     "model_version_tag.deleted",
     "model_version_alias.created",
     "model_version_alias.deleted",
+    "prompt.created",
+    "prompt_version.created",
+    "prompt_tag.set",
+    "prompt_tag.deleted",
+    "prompt_version_tag.set",
+    "prompt_version_tag.deleted",
+    "prompt_alias.created",
+    "prompt_alias.deleted",
+    "budget_policy.exceeded",
 ]
 
 # Valid actions for each entity type
@@ -103,6 +118,27 @@ VALID_ENTITY_ACTIONS: dict[WebhookEntity, set[WebhookAction]] = {
     WebhookEntity.MODEL_VERSION_ALIAS: {
         WebhookAction.CREATED,
         WebhookAction.DELETED,
+    },
+    WebhookEntity.PROMPT: {
+        WebhookAction.CREATED,
+    },
+    WebhookEntity.PROMPT_VERSION: {
+        WebhookAction.CREATED,
+    },
+    WebhookEntity.PROMPT_TAG: {
+        WebhookAction.SET,
+        WebhookAction.DELETED,
+    },
+    WebhookEntity.PROMPT_VERSION_TAG: {
+        WebhookAction.SET,
+        WebhookAction.DELETED,
+    },
+    WebhookEntity.PROMPT_ALIAS: {
+        WebhookAction.CREATED,
+        WebhookAction.DELETED,
+    },
+    WebhookEntity.BUDGET_POLICY: {
+        WebhookAction.EXCEEDED,
     },
 }
 
@@ -232,6 +268,7 @@ class Webhook:
         description: str | None = None,
         status: str | WebhookStatus = WebhookStatus.ACTIVE,
         secret: str | None = None,
+        workspace: str | None = None,
     ):
         """
         Initialize a Webhook entity.
@@ -246,6 +283,7 @@ class Webhook:
             description: Optional webhook description
             status: Webhook status (ACTIVE or DISABLED)
             secret: Optional secret key for HMAC signature verification
+            workspace: Workspace the webhook belongs to
         """
         super().__init__()
         self._webhook_id = webhook_id
@@ -259,6 +297,7 @@ class Webhook:
         self._secret = secret
         self._creation_timestamp = creation_timestamp
         self._last_updated_timestamp = last_updated_timestamp
+        self._workspace = resolve_entity_workspace_name(workspace)
 
     @property
     def webhook_id(self) -> str:
@@ -296,6 +335,10 @@ class Webhook:
     def last_updated_timestamp(self) -> int:
         return self._last_updated_timestamp
 
+    @property
+    def workspace(self) -> str:
+        return self._workspace
+
     @classmethod
     def from_proto(cls, proto: ProtoWebhook) -> Self:
         return cls(
@@ -329,6 +372,7 @@ class Webhook:
             f"name='{self.name}', "
             f"url='{self.url}', "
             f"status='{self.status}', "
+            f"workspace='{self.workspace}', "
             f"events={self.events}, "
             f"creation_timestamp={self.creation_timestamp}, "
             f"last_updated_timestamp={self.last_updated_timestamp}"

@@ -2,6 +2,7 @@ import base64
 import datetime
 import importlib
 import json
+import logging
 import os
 from collections import defaultdict
 from copy import deepcopy
@@ -10,14 +11,14 @@ from json import JSONEncoder
 from typing import Any
 
 import pydantic
+from google.protobuf import json_format
 from google.protobuf.descriptor import FieldDescriptor
 from google.protobuf.duration_pb2 import Duration
-from google.protobuf.json_format import MessageToJson, ParseDict
+from google.protobuf.json_format import MessageToDict, ParseDict
 from google.protobuf.struct_pb2 import NULL_VALUE, Value
 from google.protobuf.timestamp_pb2 import Timestamp
 
 from mlflow.exceptions import MlflowException
-from mlflow.utils import IS_PYDANTIC_V2_OR_NEWER
 
 _PROTOBUF_INT64_FIELDS = [
     FieldDescriptor.TYPE_INT64,
@@ -28,6 +29,9 @@ _PROTOBUF_INT64_FIELDS = [
 ]
 
 from mlflow.protos.databricks_pb2 import BAD_REQUEST
+
+_logger = logging.getLogger(__name__)
+_USE_INT64_NUMBER_JSON_PRINTER = True
 
 
 def _mark_int64_fields_for_proto_maps(proto_map, value_field_type):
@@ -70,11 +74,13 @@ def _mark_int64_fields(proto_message):
             # Skip all non-int64 fields.
             continue
 
-        json_dict[field.name] = (
-            [ftype(v) for v in value]
-            if field.label == FieldDescriptor.LABEL_REPEATED
-            else ftype(value)
-        )
+        # Use is_repeated property (preferred) with fallback to deprecated label
+        try:
+            is_repeated = field.is_repeated
+        except AttributeError:
+            is_repeated = field.label == FieldDescriptor.LABEL_REPEATED
+
+        json_dict[field.name] = [ftype(v) for v in value] if is_repeated else ftype(value)
     return json_dict
 
 
@@ -108,24 +114,88 @@ def _merge_json_dicts(from_dict, to_dict):
     return to_dict
 
 
-def message_to_json(message):
-    """Converts a message to JSON, using snake_case for field names."""
+class _Int64NumberJsonPrinter(json_format._Printer):
+    _convert_int64_to_number = True
 
-    # Google's MessageToJson API converts int64 proto fields to JSON strings.
-    # For more info, see https://github.com/protocolbuffers/protobuf/issues/2954
-    json_dict_with_int64_as_str = json.loads(
-        MessageToJson(message, preserving_proto_field_name=True)
+    def _RegularMessageToJsonObject(self, message, js):
+        js = super()._RegularMessageToJsonObject(message, js)
+        if self._convert_int64_to_number and message.DESCRIPTOR.extension_ranges:
+            for field, _ in message.ListFields():
+                # Older protobuf versions use unbracketed keys for repeated extensions,
+                # allowing the original merge to convert their int64 fields.
+                if field.is_extension and field.name in js:
+                    return _merge_json_dicts(_mark_int64_fields(message), js)
+        return js
+
+    def _FieldToJsonObject(self, field, value):
+        if field.is_extension:
+            # Extension conversion depends on the JSON key used by the protobuf version.
+            convert_int64_to_number = self._convert_int64_to_number
+            self._convert_int64_to_number = False
+            try:
+                return super()._FieldToJsonObject(field, value)
+            finally:
+                self._convert_int64_to_number = convert_int64_to_number
+
+        # Wrappers retained ProtoJSON's string encoding in the previous path.
+        if (
+            self._convert_int64_to_number
+            and field.type in _PROTOBUF_INT64_FIELDS
+            and field.containing_type.file.name != "google/protobuf/wrappers.proto"
+        ):
+            return int(value)
+        return super()._FieldToJsonObject(field, value)
+
+    def _AnyMessageToJsonObject(self, message):
+        # Keep packed Any messages in ProtoJSON's standard int64 representation.
+        convert_int64_to_number = self._convert_int64_to_number
+        self._convert_int64_to_number = False
+        try:
+            return super()._AnyMessageToJsonObject(message)
+        finally:
+            self._convert_int64_to_number = convert_int64_to_number
+
+
+def message_to_dict(message):
+    """Return the same JSON object as the MLflow REST API, including numeric int64 fields."""
+    global _USE_INT64_NUMBER_JSON_PRINTER
+
+    if _USE_INT64_NUMBER_JSON_PRINTER:
+        try:
+            return _Int64NumberJsonPrinter(preserving_proto_field_name=True)._MessageToJsonObject(
+                message
+            )
+        except Exception:
+            _USE_INT64_NUMBER_JSON_PRINTER = False
+            _logger.exception(
+                "Optimized protobuf JSON serialization failed. Switching to public protobuf "
+                "APIs for subsequent calls."
+            )
+
+    # Retain the original two-pass conversion if protobuf's private printer API changes.
+    json_dict = MessageToDict(message, preserving_proto_field_name=True)
+    return _merge_json_dicts(_mark_int64_fields(message), json_dict)
+
+
+def message_to_json(
+    message,
+    *,
+    pretty: bool = True,
+    convert_int64_to_number: bool = True,
+):
+    """Converts a message to JSON, using snake_case for field names.
+
+    If the optimized private protobuf printer fails, subsequent calls use public APIs.
+    """
+    json_dict = (
+        message_to_dict(message)
+        if convert_int64_to_number
+        else MessageToDict(message, preserving_proto_field_name=True)
     )
-    # We convert this proto message into a JSON dict where only int64 proto fields
-    # are preserved, and they are treated as JSON numbers, not strings.
-    json_dict_with_int64_fields_only = _mark_int64_fields(message)
-    # By merging these two JSON dicts, we end up with a JSON dict where int64 proto fields are not
-    # converted to JSON strings. Int64 keys in proto maps will always be converted to JSON strings
-    # because JSON doesn't support non-string keys.
-    json_dict_with_int64_as_numbers = _merge_json_dicts(
-        json_dict_with_int64_fields_only, json_dict_with_int64_as_str
-    )
-    return json.dumps(json_dict_with_int64_as_numbers, indent=2)
+
+    if pretty:
+        return json.dumps(json_dict, indent=2)
+    return json.dumps(json_dict, separators=(",", ":"))
 
 
 def proto_timestamp_to_milliseconds(timestamp: str) -> int:
@@ -164,37 +234,8 @@ def milliseconds_to_proto_duration(milliseconds: int) -> str:
     return d.ToJsonString()
 
 
-def _stringify_all_experiment_ids(x):
-    """Converts experiment_id fields which are defined as ints into strings in the given json.
-    This is necessary for backwards- and forwards-compatibility with MLflow clients/servers
-    running MLflow 0.9.0 and below, as experiment_id was changed from an int to a string.
-    To note, the Python JSON serializer is happy to auto-convert strings into ints (so a
-    server or client that sees the new format is fine), but is unwilling to convert ints
-    to strings. Therefore, we need to manually perform this conversion.
-
-    This code can be removed after MLflow 1.0, after users have given reasonable time to
-    upgrade clients and servers to MLflow 0.9.1+.
-    """
-    if isinstance(x, dict):
-        items = x.items()
-        for k, v in items:
-            if k == "experiment_id":
-                x[k] = str(v)
-            elif k == "experiment_ids":
-                x[k] = [str(w) for w in v]
-            elif k == "info" and isinstance(v, dict) and "experiment_id" in v and "run_uuid" in v:
-                # shortcut for run info
-                v["experiment_id"] = str(v["experiment_id"])
-            elif k not in ("params", "tags", "metrics"):  # skip run data
-                _stringify_all_experiment_ids(v)
-    elif isinstance(x, list):
-        for y in x:
-            _stringify_all_experiment_ids(y)
-
-
 def parse_dict(js_dict, message):
     """Parses a JSON dictionary into a message proto, ignoring unknown fields in the JSON."""
-    _stringify_all_experiment_ids(js_dict)
     ParseDict(js_dict=js_dict, message=message, ignore_unknown_fields=True)
 
 
@@ -208,7 +249,7 @@ def set_pb_value(proto: Value, value: Any):
         for key, val in value.items():
             set_pb_value(proto.struct_value.fields[key], val)
     elif isinstance(value, list):
-        for idx, val in enumerate(value):
+        for val in value:
             pb = Value()
             set_pb_value(pb, val)
             proto.list_value.values.append(pb)
@@ -276,7 +317,7 @@ class NumpyEncoder(JSONEncoder):
         if isinstance(o, (pd.Timestamp, datetime.date, datetime.datetime, datetime.time)):
             return o.isoformat(), True
         if isinstance(o, pydantic.BaseModel):
-            return o.model_dump() if IS_PYDANTIC_V2_OR_NEWER else o.dict(), True
+            return o.model_dump(), True
         return o, False
 
     def default(self, o):
@@ -302,6 +343,7 @@ class MlflowFailedTypeConversion(MlflowInvalidInputException):
 
 def cast_df_types_according_to_schema(pdf, schema):
     import numpy as np
+    import pandas as pd
 
     from mlflow.models.utils import _enforce_array, _enforce_map, _enforce_object
     from mlflow.types.schema import AnyType, Array, DataType, Map, Object
@@ -352,8 +394,42 @@ def cast_df_types_according_to_schema(pdf, schema):
                     )
                 elif isinstance(col_type_spec, AnyType):
                     pass
+                elif (
+                    not required
+                    and schema.has_input_names()
+                    and col_type_spec in (DataType.integer, DataType.long)
+                    and pdf[col_name].dtype == np.float64
+                    and pdf[col_name].hasnans
+                ):
+                    # NumPy integer dtypes cannot hold NaN. Keep the floats so schema
+                    # enforcement can validate the non-missing values before prediction.
+                    continue
+                elif col_type_spec == DataType.boolean and pdf[col_name].isna().any():
+                    # `astype(bool)` turns None into False and NaN into True. Convert
+                    # non-missing values only and keep missing values for schema enforcement.
+                    pdf[col_name] = pdf[col_name].where(
+                        pdf[col_name].isna(), pdf[col_name].astype(bool)
+                    )
+                elif isinstance(col_type_spec, DataType) and col_type_spec == DataType.datetime:
+                    parsed = pd.to_datetime(pdf[col_name])
+                    # pandas 3 parses to microseconds by default, but `DataType.datetime` is
+                    # nanoseconds. `.dt.unit` is absent before pandas 2, which is always
+                    # nanoseconds.
+                    if pd.api.types.is_datetime64_any_dtype(parsed) and (
+                        getattr(parsed.dt, "unit", "ns") != "ns"
+                    ):
+                        parsed = parsed.dt.as_unit("ns")
+                    pdf[col_name] = parsed
                 else:
-                    pdf[col_name] = pdf[col_name].astype(col_type, copy=False)
+                    # In pandas 3.0+, string columns with NaN are inferred as StringDtype
+                    # instead of object. Skip casting StringDtype to object/numpy str as they
+                    # are compatible; casting would downgrade StringDtype back to object.
+                    if (
+                        col_type == object
+                        or (isinstance(col_type, np.dtype) and col_type.kind == "U")
+                    ) and isinstance(pdf[col_name].dtype, pd.StringDtype):
+                        continue
+                    pdf[col_name] = pdf[col_name].astype(col_type)
             except Exception as ex:
                 raise MlflowFailedTypeConversion(col_name, col_type, ex)
     return pdf
@@ -489,6 +565,17 @@ def convert_data_type(data, spec):
             return np.array(data, dtype=spec.type)
         if isinstance(spec, ColSpec):
             if isinstance(spec.type, DataType):
+                # numpy turns None into False for booleans and into "None" for strings and
+                # bytes. Keep missing values as is and let schema enforcement handle them.
+                if spec.type in (DataType.boolean, DataType.string, DataType.binary):
+                    if data is None:
+                        return None
+                    if isinstance(data, list) and any(x is None for x in data):
+                        if all(np.isscalar(x) for x in data if x is not None):
+                            return np.array(
+                                [x if x is None else convert_data_type(x, spec) for x in data],
+                                dtype=object,
+                            )
                 return (
                     np.array(data, spec.type.to_numpy())
                     if isinstance(data, (list, np.ndarray))
@@ -720,7 +807,7 @@ def dump_input_data(data, inputs_key="inputs", params: dict[str, Any] | None = N
     if isinstance(data, pd.DataFrame):
         post_data = {"dataframe_split": data.to_dict(orient="split")}
     elif isinstance(data, dict):
-        post_data = {inputs_key: {k: get_jsonable_input(k, v) for k, v in data}}
+        post_data = {inputs_key: {k: get_jsonable_input(k, v) for k, v in data.items()}}
     elif isinstance(data, np.ndarray):
         post_data = {inputs_key: data.tolist()}
     elif isinstance(data, list):

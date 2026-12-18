@@ -1,12 +1,8 @@
 import { useDesignSystemTheme } from '@databricks/design-system';
-import { TracesView } from '../../traces/TracesView';
-import { ExperimentViewRunsModeSwitch } from './runs/ExperimentViewRunsModeSwitch';
-import {
-  shouldEnableExperimentPageHeaderV2,
-  shouldEnableTracesV3View,
-  isExperimentEvalResultsMonitoringUIEnabled,
-} from '../../../../common/utils/FeatureUtils';
 import { TracesV3View } from './traces-v3/TracesV3View';
+import { TracesV4Tab } from './traces-v4/TracesV4Tab';
+import { useGetExperimentQuery } from '../../../hooks/useExperimentQuery';
+import { shouldUseTracesV4Tab } from '../../../../common/utils/FeatureUtils';
 
 export const ExperimentViewTraces = ({ experimentIds }: { experimentIds: string[] }) => {
   const { theme } = useDesignSystemTheme();
@@ -21,15 +17,19 @@ export const ExperimentViewTraces = ({ experimentIds }: { experimentIds: string[
         overflow: 'hidden',
       }}
     >
-      {shouldEnableExperimentPageHeaderV2() ? null : <ExperimentViewRunsModeSwitch hideBorder={false} />}
       <TracesComponent experimentIds={experimentIds} />
     </div>
   );
 };
 
 const TracesComponent = ({ experimentIds }: { experimentIds: string[] }) => {
-  if (shouldEnableTracesV3View() || isExperimentEvalResultsMonitoringUIEnabled()) {
-    return <TracesV3View experimentIds={experimentIds} />;
+  const { loading: isLoadingExperiment } = useGetExperimentQuery({
+    experimentId: experimentIds[0],
+  });
+
+  if (shouldUseTracesV4Tab()) {
+    return <TracesV4Tab experimentId={experimentIds[0]} isLoadingExperiment={isLoadingExperiment} />;
   }
-  return <TracesView experimentIds={experimentIds} />;
+
+  return <TracesV3View experimentIds={experimentIds} isLoadingExperiment={isLoadingExperiment} />;
 };

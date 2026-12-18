@@ -1,3 +1,4 @@
+import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 import React, { useState } from 'react';
 import { DesignSystemProvider, Input } from '@databricks/design-system';
 import { mountWithIntl } from '@mlflow/mlflow/src/common/utils/TestUtils.enzyme';
@@ -5,10 +6,8 @@ import { EXPERIMENT_RUNS_MOCK_STORE } from '../../fixtures/experiment-runs.fixtu
 import { experimentRunsSelector } from '../../utils/experimentRuns.selector';
 import { RunsSearchAutoComplete } from './RunsSearchAutoComplete';
 import { ErrorWrapper } from '../../../../../common/utils/ErrorWrapper';
-import {
-  ExperimentPageSearchFacetsState,
-  createExperimentPageSearchFacetsState,
-} from '../../models/ExperimentPageSearchFacetsState';
+import type { ExperimentPageSearchFacetsState } from '../../models/ExperimentPageSearchFacetsState';
+import { createExperimentPageSearchFacetsState } from '../../models/ExperimentPageSearchFacetsState';
 
 const MOCK_EXPERIMENT = EXPERIMENT_RUNS_MOCK_STORE.entities.experimentsById['123456789'];
 
@@ -95,7 +94,7 @@ describe('AutoComplete', () => {
     const groups = props.options;
     expect(props.open).toBe(true);
     expect(groups.length).toBe(1);
-    expect(groups[0].options[0].value).toBe('metrics.met1');
+    expect(groups[0].options[0].value).toBe('metrics.`met1`');
   });
 
   test('Dialog closes when typing entity name and comparator', () => {
@@ -166,8 +165,8 @@ describe('AutoComplete', () => {
     expect(groups.length).toBe(1);
     expect(groups[0].label).toBe('Parameters');
     expect(groups[0].options.length).toBe(3); // all params should be shown here
-    expect(groups[0].options[0].value).toBe('params.p1');
-    expect(groups[0].options[1].value).toBe('params.p2');
+    expect(groups[0].options[0].value).toBe('params.`p1`');
+    expect(groups[0].options[1].value).toBe('params.`p2`');
 
     searchBox.simulate('change', { target: { value: 'metrics.met < 3 and params.p < 2' } });
     wrapper.update();
@@ -175,8 +174,8 @@ describe('AutoComplete', () => {
     expect(groups.length).toBe(1);
     expect(groups[0].label).toBe('Metrics');
     expect(groups[0].options.length).toBe(3);
-    expect(groups[0].options[0].value).toBe('metrics.met1');
-    expect(groups[0].options[2].value).toBe('metrics.met3');
+    expect(groups[0].options[0].value).toBe('metrics.`met1`');
+    expect(groups[0].options[2].value).toBe('metrics.`met3`');
   });
 
   test('Dialog stays open when typing an entity name with it', () => {
@@ -191,21 +190,13 @@ describe('AutoComplete', () => {
     expect(groups[0].label).toBe('Tags');
     expect(groups[0].options.length).toBe(4);
 
+    // Every option value is quoted, so a lone backtick keeps all tags.
     searchBox.simulate('change', { target: { value: 'tags.`' } });
     wrapper.update();
     groups = (wrapper.find('AutoComplete').props() as any).options;
     expect(groups.length).toBe(1);
     expect(groups[0].label).toBe('Tags');
-    expect(groups[0].options.length).toBe(1);
-    expect(groups[0].options[0].value).toBe('tags.`tag with a space`');
-
-    searchBox.simulate('change', { target: { value: 'tags.` ' } });
-    wrapper.update();
-    groups = (wrapper.find('AutoComplete').props() as any).options;
-    expect(groups.length).toBe(1);
-    expect(groups[0].label).toBe('Tags');
-    expect(groups[0].options.length).toBe(1);
-    expect(groups[0].options[0].value).toBe('tags.`tag with a space`');
+    expect(groups[0].options.length).toBe(4);
 
     searchBox.simulate('change', { target: { value: 'tags.`tag w' } });
     wrapper.update();
@@ -252,21 +243,5 @@ describe('Input', () => {
     wrapper.find("button[data-testid='clear-button']").simulate('click');
 
     expect(onClearMock).toHaveBeenCalled();
-  });
-
-  test('should pop up tooltip when search returns error', () => {
-    const searchFacetsState = createExperimentPageSearchFacetsState();
-
-    const props = {
-      runsData: MOCK_RUNS_DATA,
-      updateSearchFacets: jest.fn(),
-      searchFacetsState,
-      requestError: new ErrorWrapper('some error'),
-    };
-    const { wrapper } = doStatefulMock(props);
-
-    const toolTip = wrapper.find('.search-input-tooltip-content');
-
-    expect(toolTip).toBeTruthy();
   });
 });

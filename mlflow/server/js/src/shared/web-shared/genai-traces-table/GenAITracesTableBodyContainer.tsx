@@ -1,29 +1,35 @@
-import type { RowSelectionState } from '@tanstack/react-table';
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useMemo, useCallback } from 'react';
 
 import { useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
-import type { ModelTrace, ModelTraceInfo } from '@databricks/web-shared/model-trace-explorer';
+import type { Assessment, ModelTraceInfoV3 } from '../model-trace-explorer/ModelTrace.types';
+import { AssessmentSchemaContextProvider } from '../model-trace-explorer/contexts/AssessmentSchemaContext';
 
 import { computeEvaluationsComparison } from './GenAiTracesTable.utils';
 import { GenAiTracesTableBody } from './GenAiTracesTableBody';
 import { useActiveEvaluation } from './hooks/useActiveEvaluation';
-import { FilterOperator, TracesTableColumnGroup, TracesTableColumnType } from './types';
+import { useGenAiTraceTableRowSelection } from './hooks/useGenAiTraceTableRowSelection';
+import type { GetTraceFunction } from './hooks/useGetTrace';
 import type {
   AssessmentFilter,
+  AssessmentCountMetrics,
   AssessmentInfo,
   TracesTableColumn,
-  TraceInfoV3,
   EvaluationsOverviewTableSort,
   TableFilter,
 } from './types';
+import { FilterOperator, TracesTableColumnGroup, TracesTableColumnType } from './types';
 import { sortAssessmentInfos } from './utils/AggregationUtils';
 import { shouldEnableTagGrouping } from './utils/FeatureUtils';
-import { applyTraceInfoV3ToEvalEntry } from './utils/TraceUtils';
+import {
+  applyTraceInfoV3ToEvalEntry,
+  DEFAULT_RUN_PLACEHOLDER_NAME,
+  REGRESSION_TEST_RUN_TYPE,
+} from './utils/TraceUtils';
 
 interface GenAITracesTableBodyContainerProps {
   // Experiment metadata
-  experimentId: string;
+  experimentId?: string;
   currentRunDisplayName?: string;
   runUuid?: string;
   compareToRunUuid?: string;
@@ -34,9 +40,9 @@ interface GenAITracesTableBodyContainerProps {
   assessmentInfos: AssessmentInfo[];
 
   // Table data
-  currentTraceInfoV3: TraceInfoV3[];
-  compareToTraceInfoV3?: TraceInfoV3[];
-  getTrace: (requestId?: string, traceId?: string) => Promise<ModelTrace | undefined>;
+  currentTraceInfoV3: ModelTraceInfoV3[];
+  compareToTraceInfoV3?: ModelTraceInfoV3[];
+  getTrace: GetTraceFunction;
 
   // Table state
   selectedColumns: TracesTableColumn[];
@@ -46,14 +52,42 @@ interface GenAITracesTableBodyContainerProps {
   setFilters: (filters: TableFilter[]) => void;
 
   // TODO: Remove this in favor of unified tagging modal apis
-  onTraceTagsEdit?: (trace: ModelTraceInfo) => void;
+  onTraceTagsEdit?: (trace: ModelTraceInfoV3) => void;
 
   // Configuration
   enableRowSelection?: boolean;
+
+  /**
+   * Whether to display a loading overlay over the table
+   */
+  isTableLoading?: boolean;
+
+  /**
+   * Whether to group traces by session
+   */
+  isGroupedBySession: boolean;
+
+  /**
+   * Current search query; when set, matching text in the Request column is highlighted.
+   */
+  searchQuery?: string;
+
+  // Infinite scroll props (active when shouldUseInfinitePaginatedTraces is true)
+  fetchNextPage?: () => void;
+  hasNextPage?: boolean;
+  isFetchingNextPage?: boolean;
+
+  // Server-side assessment count data (active when shouldUseInfinitePaginatedTraces is true)
+  assessmentCountMetrics?: AssessmentCountMetrics;
+  compareAssessmentCountMetrics?: AssessmentCountMetrics;
+
+  // Run type (e.g. "test") that switches the table into the regression-test view.
+  runType?: string;
 }
 
-const GenAITracesTableBodyContainerImpl: React.FC<GenAITracesTableBodyContainerProps> = React.memo(
-  (props: GenAITracesTableBodyContainerProps) => {
+const GenAITracesTableBodyContainerImpl: React.FC<React.PropsWithChildren<GenAITracesTableBodyContainerProps>> =
+  // eslint-disable-next-line react-component-name/react-component-name -- TODO(FEINF-4716)
+  React.memo((props: GenAITracesTableBodyContainerProps) => {
     const {
       experimentId,
       currentTraceInfoV3,
@@ -72,7 +106,17 @@ const GenAITracesTableBodyContainerImpl: React.FC<GenAITracesTableBodyContainerP
       allColumns,
       getRunColor,
       enableRowSelection = true,
+      isTableLoading = false,
+      isGroupedBySession,
+      searchQuery,
+      fetchNextPage,
+      hasNextPage,
+      isFetchingNextPage,
+      assessmentCountMetrics,
+      compareAssessmentCountMetrics,
+      runType,
     } = props;
+    const regressionTestMode = runType === REGRESSION_TEST_RUN_TYPE;
     const { theme } = useDesignSystemTheme();
 
     // Convert trace info v3 to the format expected by GenAITracesTableBody
@@ -91,8 +135,9 @@ const GenAITracesTableBodyContainerImpl: React.FC<GenAITracesTableBodyContainerP
             metrics: {},
             traceInfo,
           })),
+          { synthesizeResult: regressionTestMode },
         ),
-      [currentTraceInfoV3],
+      [currentTraceInfoV3, regressionTestMode],
     );
     const compareToEvaluationResults = useMemo(
       () =>
@@ -109,11 +154,12 @@ const GenAITracesTableBodyContainerImpl: React.FC<GenAITracesTableBodyContainerP
             metrics: {},
             traceInfo,
           })),
+          { synthesizeResult: regressionTestMode },
         ),
-      [compareToTraceInfoV3],
+      [compareToTraceInfoV3, regressionTestMode],
     );
 
-    const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+    const { rowSelection, setRowSelection } = useGenAiTraceTableRowSelection();
 
     // Handle assessment filter toggle
     const handleAssessmentFilterToggle = useCallback(
@@ -164,7 +210,7 @@ const GenAITracesTableBodyContainerImpl: React.FC<GenAITracesTableBodyContainerP
         .map((filter) => ({
           assessmentName: filter.key || '',
           filterValue: filter.value,
-          run: currentRunDisplayName || '',
+          run: currentRunDisplayName || DEFAULT_RUN_PLACEHOLDER_NAME,
         }));
     }, [filters, currentRunDisplayName]);
 
@@ -183,6 +229,10 @@ const GenAITracesTableBodyContainerImpl: React.FC<GenAITracesTableBodyContainerP
       [currentEvaluationResults, compareToEvaluationResults],
     );
 
+    const assessments = useMemo(() => {
+      return currentEvaluationResults.flatMap((evalResult) => evalResult?.traceInfo?.assessments ?? []) as Assessment[];
+    }, [currentEvaluationResults]);
+
     return (
       <div
         css={{
@@ -199,45 +249,56 @@ const GenAITracesTableBodyContainerImpl: React.FC<GenAITracesTableBodyContainerP
             gap: theme.spacing.md,
             width: '100%',
             flex: 1,
-            overflowY: 'hidden',
+            overflow: 'hidden',
           }}
         >
           <div
             css={{
               flex: 1,
-              overflowY: 'hidden',
+              overflow: 'hidden',
+              position: 'relative',
             }}
           >
-            <GenAiTracesTableBody
-              experimentId={experimentId}
-              selectedColumns={selectedColumns}
-              allColumns={allColumns}
-              evaluations={evaluationResults}
-              selectedEvaluationId={selectedEvaluationId}
-              selectedAssessmentInfos={selectedAssessmentInfos}
-              assessmentInfos={assessmentInfos}
-              assessmentFilters={assessmentFilters}
-              onChangeEvaluationId={setSelectedEvaluationId}
-              getRunColor={getRunColor}
-              runUuid={runUuid}
-              compareToRunUuid={compareToRunUuid}
-              runDisplayName={currentRunDisplayName}
-              compareToRunDisplayName={compareToRunDisplayName}
-              enableRowSelection={enableRowSelection}
-              rowSelection={rowSelection}
-              setRowSelection={setRowSelection}
-              toggleAssessmentFilter={handleAssessmentFilterToggle}
-              tableSort={tableSort}
-              getTrace={getTrace}
-              onTraceTagsEdit={onTraceTagsEdit}
-              enableGrouping={shouldEnableTagGrouping()}
-            />
+            <AssessmentSchemaContextProvider assessments={assessments}>
+              <GenAiTracesTableBody
+                experimentId={experimentId}
+                selectedColumns={selectedColumns}
+                allColumns={allColumns}
+                evaluations={evaluationResults}
+                selectedEvaluationId={selectedEvaluationId}
+                selectedAssessmentInfos={selectedAssessmentInfos}
+                assessmentInfos={assessmentInfos}
+                assessmentFilters={assessmentFilters}
+                onChangeEvaluationId={setSelectedEvaluationId}
+                getRunColor={getRunColor}
+                runUuid={runUuid}
+                compareToRunUuid={compareToRunUuid}
+                runDisplayName={currentRunDisplayName}
+                compareToRunDisplayName={compareToRunDisplayName}
+                enableRowSelection={enableRowSelection}
+                rowSelection={rowSelection}
+                setRowSelection={setRowSelection}
+                toggleAssessmentFilter={handleAssessmentFilterToggle}
+                tableSort={tableSort}
+                getTrace={getTrace}
+                onTraceTagsEdit={onTraceTagsEdit}
+                enableGrouping={shouldEnableTagGrouping()}
+                isTableLoading={isTableLoading}
+                isGroupedBySession={isGroupedBySession}
+                searchQuery={searchQuery}
+                fetchNextPage={fetchNextPage}
+                hasNextPage={hasNextPage}
+                isFetchingNextPage={isFetchingNextPage}
+                assessmentCountMetrics={assessmentCountMetrics}
+                compareAssessmentCountMetrics={compareAssessmentCountMetrics}
+                regressionTestMode={regressionTestMode}
+              />
+            </AssessmentSchemaContextProvider>
           </div>
         </div>
       </div>
     );
-  },
-);
+  });
 
 // TODO: Add an error boundary to the OSS trace table
 export const GenAITracesTableBodyContainer = GenAITracesTableBodyContainerImpl;

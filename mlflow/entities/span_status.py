@@ -18,25 +18,36 @@ class SpanStatusCode(str, Enum):
     OK = "OK"
     ERROR = "ERROR"
 
-    @staticmethod
-    def from_proto_status_code(status_code: str) -> SpanStatusCode:
+    def to_otel_proto_status_code_name(self) -> str:
         """
-        Convert a string status code to the corresponding SpanStatusCode enum value.
+        Convert the SpanStatusCode to the corresponding OpenTelemetry protobuf enum name.
         """
-        from mlflow.protos.databricks_trace_server_pb2 import Span as ProtoSpan
+        proto_code = OtelStatus.StatusCode
+        # `EnumTypeWrapper.Name` is untyped upstream, hence the explicit value type.
+        mapping: dict[SpanStatusCode, str] = {
+            SpanStatusCode.UNSET: proto_code.Name(proto_code.STATUS_CODE_UNSET),
+            SpanStatusCode.OK: proto_code.Name(proto_code.STATUS_CODE_OK),
+            SpanStatusCode.ERROR: proto_code.Name(proto_code.STATUS_CODE_ERROR),
+        }
+        return mapping[self]
 
-        proto_code = ProtoSpan.Status.StatusCode
-        status_code_mapping = {
+    @staticmethod
+    def from_otel_proto_status_code_name(status_code_name: str) -> SpanStatusCode:
+        """
+        Convert an OpenTelemetry protobuf enum name to the corresponding SpanStatusCode enum value.
+        """
+        proto_code = OtelStatus.StatusCode
+        mapping = {
             proto_code.Name(proto_code.STATUS_CODE_UNSET): SpanStatusCode.UNSET,
             proto_code.Name(proto_code.STATUS_CODE_OK): SpanStatusCode.OK,
             proto_code.Name(proto_code.STATUS_CODE_ERROR): SpanStatusCode.ERROR,
         }
         try:
-            return status_code_mapping[status_code]
+            return mapping[status_code_name]
         except KeyError:
             raise MlflowException(
-                f"Invalid status code: {status_code}. "
-                f"Valid values are: {', '.join(status_code_mapping.keys())}",
+                f"Invalid status code name: {status_code_name}. "
+                f"Valid values are: {', '.join(mapping.keys())}",
                 error_code=INVALID_PARAMETER_VALUE,
             )
 
@@ -57,7 +68,7 @@ class SpanStatus:
     status_code: SpanStatusCode
     description: str = ""
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """
         If user provides a string status code, validate it and convert to
         the corresponding enum value.
@@ -81,8 +92,11 @@ class SpanStatus:
         try:
             status_code = getattr(trace_api.StatusCode, self.status_code.name)
         except AttributeError:
+            # error_code is INVALID_PARAMETER_VALUE but this is an attribute lookup failure
             raise MlflowException(
-                f"Invalid status code: {self.status_code}", error_code=INVALID_PARAMETER_VALUE
+                f"Invalid status code: {self.status_code}",
+                error_code=INVALID_PARAMETER_VALUE,
+                error_class="ATTRIBUTE_NOT_FOUND",
             )
         return trace_api.Status(status_code, self.description)
 
@@ -102,7 +116,7 @@ class SpanStatus:
             )
         return cls(status_code, otel_status.description or "")
 
-    def to_otel_proto_status(self):
+    def to_otel_proto_status(self) -> OtelStatus:
         """
         Convert to OpenTelemetry protobuf Status for OTLP export.
 
@@ -122,7 +136,7 @@ class SpanStatus:
         return status
 
     @classmethod
-    def from_otel_proto_status(cls, otel_proto_status) -> SpanStatus:
+    def from_otel_proto_status(cls, otel_proto_status: OtelStatus) -> SpanStatus:
         """
         Create a SpanStatus from an OpenTelemetry protobuf Status.
 

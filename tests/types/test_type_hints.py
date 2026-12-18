@@ -1,4 +1,7 @@
 import datetime
+import os
+import subprocess
+import sys
 from typing import Any, Dict, List, Optional, Union, get_args
 from unittest import mock
 
@@ -9,7 +12,8 @@ import pytest
 from scipy.sparse import csc_matrix, csr_matrix
 
 from mlflow.exceptions import MlflowException
-from mlflow.models.utils import _enforce_schema
+from mlflow.models.signature import _infer_signature_from_type_hints, _TypeHints
+from mlflow.models.utils import PyFuncOutput, _enforce_schema
 from mlflow.types.schema import AnyType, Array, ColSpec, DataType, Map, Object, Property, Schema
 from mlflow.types.type_hints import (
     InvalidTypeHintException,
@@ -22,7 +26,37 @@ from mlflow.types.type_hints import (
     _validate_data_against_type_hint,
 )
 from mlflow.types.utils import _infer_schema
-from mlflow.utils.pydantic_utils import IS_PYDANTIC_V2_OR_NEWER
+
+
+def test_import_responses_suppresses_expected_schema_inference_warnings():
+    code = """
+import logging
+
+logging.basicConfig(level=logging.WARNING)
+
+import mlflow.types.responses
+from mlflow.types.type_hints import _infer_schema_from_type_hint
+
+_infer_schema_from_type_hint(list[int | str])
+"""
+    env = os.environ.copy()
+    env.pop("MLFLOW_LOGGING_CONFIGURE_LOGGING", None)
+    env["MLFLOW_CONFIGURE_LOGGING"] = "0"
+
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+
+    warning = (
+        "Union type hint is inferred as AnyType, and MLflow doesn't validate the data against "
+        "its element types."
+    )
+    assert result.stderr.count(warning) == 1
+    assert "Union type hint with multiple non-None types" not in result.stderr
 
 
 class CustomModel(pydantic.BaseModel):
@@ -52,77 +86,59 @@ class CustomModel2(pydantic.BaseModel):
     [
         (
             list[CustomModel],
-            Schema(
-                [
-                    ColSpec(
-                        type=Object(
-                            [
-                                Property(name="long_field", dtype=DataType.long),
-                                Property(name="str_field", dtype=DataType.string),
-                                Property(name="bool_field", dtype=DataType.boolean),
-                                Property(name="double_field", dtype=DataType.double),
-                                Property(name="binary_field", dtype=DataType.binary),
-                                Property(name="datetime_field", dtype=DataType.datetime),
-                                Property(name="any_field", dtype=AnyType()),
-                                Property(
-                                    name="optional_str", dtype=DataType.string, required=False
-                                ),
-                            ]
-                        )
-                    )
-                ]
-            ),
+            Schema([
+                ColSpec(
+                    type=Object([
+                        Property(name="long_field", dtype=DataType.long),
+                        Property(name="str_field", dtype=DataType.string),
+                        Property(name="bool_field", dtype=DataType.boolean),
+                        Property(name="double_field", dtype=DataType.double),
+                        Property(name="binary_field", dtype=DataType.binary),
+                        Property(name="datetime_field", dtype=DataType.datetime),
+                        Property(name="any_field", dtype=AnyType()),
+                        Property(name="optional_str", dtype=DataType.string, required=False),
+                    ])
+                )
+            ]),
         ),
         (
             list[list[CustomModel]],
-            Schema(
-                [
-                    ColSpec(
-                        type=Array(
-                            Object(
-                                [
-                                    Property(name="long_field", dtype=DataType.long),
-                                    Property(name="str_field", dtype=DataType.string),
-                                    Property(name="bool_field", dtype=DataType.boolean),
-                                    Property(name="double_field", dtype=DataType.double),
-                                    Property(name="binary_field", dtype=DataType.binary),
-                                    Property(name="datetime_field", dtype=DataType.datetime),
-                                    Property(name="any_field", dtype=AnyType()),
-                                    Property(
-                                        name="optional_str", dtype=DataType.string, required=False
-                                    ),
-                                ]
-                            )
-                        )
+            Schema([
+                ColSpec(
+                    type=Array(
+                        Object([
+                            Property(name="long_field", dtype=DataType.long),
+                            Property(name="str_field", dtype=DataType.string),
+                            Property(name="bool_field", dtype=DataType.boolean),
+                            Property(name="double_field", dtype=DataType.double),
+                            Property(name="binary_field", dtype=DataType.binary),
+                            Property(name="datetime_field", dtype=DataType.datetime),
+                            Property(name="any_field", dtype=AnyType()),
+                            Property(name="optional_str", dtype=DataType.string, required=False),
+                        ])
                     )
-                ]
-            ),
+                )
+            ]),
         ),
         (
             list[CustomModel2],
-            Schema(
-                [
-                    ColSpec(
-                        type=Object(
-                            [
-                                Property(name="custom_field", dtype=Map(AnyType())),
-                                Property(
-                                    name="messages",
-                                    dtype=Array(
-                                        Object(
-                                            [
-                                                Property(name="role", dtype=DataType.string),
-                                                Property(name="content", dtype=DataType.string),
-                                            ]
-                                        )
-                                    ),
-                                ),
-                                Property(name="optional_int", dtype=DataType.long, required=False),
-                            ]
-                        )
-                    )
-                ]
-            ),
+            Schema([
+                ColSpec(
+                    type=Object([
+                        Property(name="custom_field", dtype=Map(AnyType())),
+                        Property(
+                            name="messages",
+                            dtype=Array(
+                                Object([
+                                    Property(name="role", dtype=DataType.string),
+                                    Property(name="content", dtype=DataType.string),
+                                ])
+                            ),
+                        ),
+                        Property(name="optional_int", dtype=DataType.long, required=False),
+                    ])
+                )
+            ]),
         ),
     ],
 )
@@ -192,19 +208,18 @@ def test_infer_schema_from_type_hints_errors():
     class InvalidModel(pydantic.BaseModel):
         bool_field: bool | None
 
-    if IS_PYDANTIC_V2_OR_NEWER:
-        message = (
-            r"Optional field `bool_field` in Pydantic model `InvalidModel` "
-            r"doesn't have a default value. Please set default value to None for this field."
-        )
-        with pytest.raises(
-            MlflowException,
-            match=message,
-        ):
-            _infer_schema_from_list_type_hint(list[InvalidModel])
+    message = (
+        r"Optional field `bool_field` in Pydantic model `InvalidModel` "
+        r"doesn't have a default value. Please set default value to None for this field."
+    )
+    with pytest.raises(
+        MlflowException,
+        match=message,
+    ):
+        _infer_schema_from_list_type_hint(list[InvalidModel])
 
-        with pytest.raises(MlflowException, match=message):
-            _infer_schema_from_list_type_hint(list[list[InvalidModel]])
+    with pytest.raises(MlflowException, match=message):
+        _infer_schema_from_list_type_hint(list[list[InvalidModel]])
 
     message = r"Input cannot be Optional type"
     with pytest.raises(MlflowException, match=message):
@@ -346,7 +361,10 @@ def test_pydantic_model_validation(type_hint, example):
             get_args(type_hint)[0](**item) for item in example
         ]
     else:
-        assert _validate_data_against_type_hint(data=example.dict(), type_hint=type_hint) == example
+        assert (
+            _validate_data_against_type_hint(data=example.model_dump(), type_hint=type_hint)
+            == example
+        )
 
 
 @pytest.mark.parametrize(
@@ -431,6 +449,11 @@ def test_type_hints_validation_errors():
         (None, int | None, None),
         (pd.DataFrame({"a": ["a", "b"]}), list[str], ["a", "b"]),
         (pd.DataFrame({"a": [{"x": "x"}]}), list[dict[str, str]], [{"x": "x"}]),
+        (
+            pd.DataFrame({"a": [1, 3], "b": [2, 4]}),
+            list[dict[str, int]],
+            [{"a": 1, "b": 2}, {"a": 3, "b": 4}],
+        ),
         # This is a temp workaround for evaluate
         (pd.DataFrame({"a": ["x", "y"], "b": ["c", "d"]}), list[str], ["x", "y"]),
     ],
@@ -505,3 +528,32 @@ def test_convert_dataframe_to_example_format(data):
         pd.testing.assert_frame_equal(converted_data, data)
     else:
         assert converted_data == data
+
+
+def test_dict_in_pyfunc_output():
+    """
+    Ensure dict is in PyFuncOutput union.
+
+    ResponsesAgent, ChatAgent, and ChatModel all return dict[str, Any]
+    at runtime via their pyfunc wrappers. PyFuncOutput must include dict
+    to accurately reflect this behavior.
+    """
+    output_types = get_args(PyFuncOutput)
+    # Check if dict is in the union (it could be dict or dict[str, Any])
+    has_dict = any(
+        t is dict or (hasattr(t, "__origin__") and t.__origin__ is dict) for t in output_types
+    )
+    assert has_dict, (
+        f"dict must be in PyFuncOutput for ResponsesAgent/ChatAgent/ChatModel. "
+        f"Current types: {output_types}"
+    )
+
+
+def test_infer_signature_from_type_hints_reports_the_underlying_error():
+    with pytest.raises(
+        MlflowException,
+        match=r"Error: Type hint `list` doesn.t contain a collection element type",
+    ):
+        _infer_signature_from_type_hints(
+            python_model=lambda x: x, context=None, type_hints=_TypeHints(input_=list)
+        )

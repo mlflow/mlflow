@@ -6,6 +6,8 @@ import {
   ChevronRightIcon,
   Tag,
   GavelIcon,
+  LinkIcon,
+  Tooltip,
 } from '@databricks/design-system';
 
 import type { HierarchyBar } from './TimelineTree.types';
@@ -14,7 +16,10 @@ import { TimelineTreeHierarchyBars } from './TimelineTreeHierarchyBars';
 import { TimelineTreeSpanTooltip } from './TimelineTreeSpanTooltip';
 import { type ModelTraceSpanNode } from '../ModelTrace.types';
 import { getSpanExceptionCount } from '../ModelTraceExplorer.utils';
+import { getNonIssueAssessmentCount } from '../IssueAssessmentUtils';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
+import { useGatewayTraceLink } from '../hooks/useGatewayTraceLink';
+import { Link } from '../RoutingUtils';
 
 export const TimelineTreeNode = ({
   node,
@@ -39,6 +44,7 @@ export const TimelineTreeNode = ({
   linesToRender: Array<HierarchyBar>;
 }) => {
   const expanded = expandedKeys.has(node.key);
+  const assessmentCount = getNonIssueAssessmentCount(node.assessments);
   const { theme } = useDesignSystemTheme();
   const hasChildren = (node.children ?? []).length > 0;
   const { setAssessmentsPaneExpanded } = useModelTraceExplorerViewState();
@@ -49,6 +55,7 @@ export const TimelineTreeNode = ({
   const isInActiveChain = activeChildIndex > -1;
 
   const hasException = getSpanExceptionCount(node) > 0;
+  const gatewayTraceHref = useGatewayTraceLink(node.linkedGatewayTraceId);
 
   const backgroundColor = isActive ? theme.colors.actionDefaultBackgroundHover : 'transparent';
 
@@ -141,7 +148,31 @@ export const TimelineTreeNode = ({
               >
                 {node.title}
               </Typography.Text>
-              {node.assessments.length > 0 && (
+              {gatewayTraceHref && (
+                <Tooltip
+                  content="View linked gateway trace"
+                  componentId="shared.model-trace-explorer.gateway-trace-link"
+                >
+                  <Link
+                    componentId="mlflow.model_trace_explorer.timeline.gateway_trace_link"
+                    to={gatewayTraceHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    data-testid={`gateway-trace-link-${node.key}`}
+                    onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                    css={{
+                      flexShrink: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      marginLeft: theme.spacing.xs,
+                      color: theme.colors.actionPrimaryBackgroundDefault,
+                    }}
+                  >
+                    <LinkIcon css={{ fontSize: 14 }} />
+                  </Link>
+                </Tooltip>
+              )}
+              {assessmentCount > 0 && (
                 <Tag
                   color="indigo"
                   data-testid={`assessment-tag-${node.key}`}
@@ -153,7 +184,7 @@ export const TimelineTreeNode = ({
                   onClick={() => setAssessmentsPaneExpanded?.(true)}
                 >
                   <GavelIcon />
-                  <Typography.Text css={{ marginLeft: theme.spacing.xs }}>{node.assessments.length}</Typography.Text>
+                  <Typography.Text css={{ marginLeft: theme.spacing.xs }}>{assessmentCount}</Typography.Text>
                 </Tag>
               )}
             </div>

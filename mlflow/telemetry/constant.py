@@ -7,6 +7,8 @@ MAX_QUEUE_SIZE = 1000
 MAX_WORKERS = 1
 CONFIG_STAGING_URL = "https://config-staging.mlflow-telemetry.io"
 CONFIG_URL = "https://config.mlflow-telemetry.io"
+UI_CONFIG_STAGING_URL = "https://d34z9x6fp23d2z.cloudfront.net"
+UI_CONFIG_URL = "https://d139nb52glx00z.cloudfront.net"
 RETRYABLE_ERRORS = [
     429,  # Throttled
     500,  # Interval Server Error
@@ -24,10 +26,12 @@ GENAI_MODULES = {
     "autogen",
     "chromadb",
     "crewai",
+    "deepeval",
     "dspy",
     "faiss",
     "google.genai",  # gemini
     "groq",
+    "guardrails",
     "haystack",
     "langchain",
     "langgraph",
@@ -38,13 +42,14 @@ GENAI_MODULES = {
     "milvus",
     "mistralai",
     "openai",
+    "phoenix.evals",
     "pinecone",
-    "promptflow",
     "pydantic_ai",
     "qdrant",
     "ragas",
     "semantic_kernel",
     "smolagents",
+    "trulens",
     "vllm",
     "weaviate",
 } | set(GENAI_FLAVOR_TO_MODULE_NAME.values())
@@ -52,7 +57,6 @@ GENAI_MODULES = {
 NON_GENAI_MODULES = {
     # Classic ML
     "catboost",
-    "diviner",
     "h2o",
     "lightgbm",
     "optuna",
@@ -84,3 +88,41 @@ NON_GENAI_MODULES = {
 } | set(NON_GENAI_FLAVOR_TO_MODULE_NAME.values()) - {"pyspark"}
 
 MODULES_TO_CHECK_IMPORT = GENAI_MODULES | NON_GENAI_MODULES
+
+# Built-in MLflow flavors, used to bound the telemetry `flavor` value to a known set.
+# Anything else (a custom or third-party flavor) is reported as "other". Update this
+# when a built-in flavor is added or removed.
+KNOWN_FLAVORS = {
+    "catboost",
+    "diffusers",
+    "dspy",
+    "h2o",
+    "johnsnowlabs",
+    "keras",
+    "langchain",
+    "lightgbm",
+    "llama_index",
+    "onnx",
+    "openai",
+    "paddle",
+    "pmdarima",
+    "prophet",
+    "pyfunc",
+    "pytorch",
+    "sentence_transformers",
+    "shap",
+    "sklearn",
+    "spacy",
+    "spark",
+    "statsmodels",
+    "tensorflow",
+    "transformers",
+    "xgboost",
+}
+
+# fallback config to use for UI telemetry in case fetch fails
+FALLBACK_UI_CONFIG = {
+    "disable_ui_telemetry": True,
+    "disable_ui_events": [],
+    "ui_rollout_percentage": 0,
+}

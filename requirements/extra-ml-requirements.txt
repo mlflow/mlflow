@@ -1,11 +1,11 @@
 ## This file describes extra ML library dependencies that you, as an end user,
 ## must install in order to use various MLflow Python modules.
 # Required by mlflow.spacy
-# TODO: Remove `<3.8` once we bump the minimim supported python version of MLflow to 3.9.
-spacy>=3.3.0,<3.8
+spacy>=3.3.0
 # Required by mlflow.tensorflow
 tensorflow>=2.10.0; platform_system!="Darwin" or platform_machine!="arm64"
 tensorflow-macos>=2.10.0; platform_system=="Darwin" and platform_machine=="arm64"
+tensorboard
 # Required by mlflow.pytorch
 torch>=1.11.0
 torchvision>=0.12.0
@@ -19,13 +19,15 @@ catboost
 # Required by mlflow.statsmodels
 statsmodels
 # Required by mlflow.h2o
-h2o
+# h2o 3.48 refuses to start its server without a license
+h2o<3.48
 # Required by mlflow.onnx
-onnx>=1.11.0
+onnx>=1.17.0
 onnxruntime
+onnxscript
 tf2onnx
 # Required by mlflow.spark and using Delta with MLflow Tracking datasets
-pyspark
+pyspark<4.1.0
 # Required by mlflow.paddle
 paddlepaddle
 # Required by mlflow.prophet
@@ -41,8 +43,6 @@ prophet
 shap>=0.42.1
 # Required by mlflow.pmdarima
 pmdarima
-# Required by mlflow.diviner
-diviner
 # Required for using Hugging Face datasets with MLflow Tracking
 # Avoid datasets < 2.19.1 due to an incompatibility issue https://github.com/huggingface/datasets/issues/6737
 datasets>=2.19.1
@@ -58,19 +58,23 @@ openai
 tiktoken
 tenacity
 # Required by mlflow.llama_index
-llama_index
+# Floor matches the supported minimum in mlflow/ml-package-versions.yml. Without it, a
+# transitive conflict in the combined ML env silently backtracks llama-index to an
+# unsupported 0.10.x (pydantic v1 models), which crashes Settings serialization.
+llama-index>=0.12.38
 # Required for an agent example of mlflow.llama_index
 llama-index-agent-openai
 # Required by mlflow.langchain
 langchain
-# Required by mlflow.promptflow
-promptflow
+langchain-openai
 # Required by mlflow.sentence_transformers
 sentence-transformers
 # Required by mlflow.anthropic
 anthropic
 # Required by mlflow.ag2
-ag2
+# TODO: Consider migrating to ag2 1.x, which renames the `autogen` module to `ag2` and drops
+# `runtime_logging`, and remove this pin.
+ag2<1
 # Required by mlflow.dspy
 # In dspy 2.6.9, `dspy.__name__` is not 'dspy', but 'dspy.__metadata__',
 # which causes auto-logging tests to fail.
@@ -83,6 +87,8 @@ google-genai
 groq
 # Required by mlflow.mistral
 mistralai
+# Required by mlflow.typesafe
+typesafe-sdk
 # Required by mlflow.autogen
 autogen-agentchat
 # Required by mlflow.semantic_kernel
@@ -91,3 +97,7 @@ semantic-kernel
 agno
 # Required by mlflow.strands
 strands-agents
+# Required by mlflow.haystack
+haystack-ai
+# Required for haystack >= 3 (`OpenTelemetryTracer` moved out of the core package)
+opentelemetry-haystack

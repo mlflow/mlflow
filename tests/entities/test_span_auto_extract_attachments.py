@@ -1,0 +1,913 @@
+import base64
+from unittest import mock
+
+import pytest
+from pydantic import BaseModel
+
+from mlflow.entities.span import LiveSpan
+from mlflow.tracing.attachments import Attachment
+from mlflow.tracing.constant import TraceMetadataKey
+from mlflow.tracing.trace_manager import InMemoryTraceManager
+
+from tests.tracing.helper import create_test_trace_info
+
+
+def _make_live_span(trace_id="tr-test123"):
+    from opentelemetry.sdk.trace import TracerProvider
+
+    tracer = TracerProvider().get_tracer("test")
+    otel_span = tracer.start_span("test_span")
+    return LiveSpan(otel_span, trace_id=trace_id)
+
+
+PNG_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwADhQGAWjR9awAAAABJRU5ErkJggg=="
+)
+PNG_DATA_URI = f"data:image/png;base64,{base64.b64encode(PNG_BYTES).decode()}"
+
+WAV_B64 = base64.b64encode(b"RIFF\x00\x00\x00\x00WAVEfmt ").decode()
+
+
+# --- Data URI extraction ---
+
+
+def test_extracts_image_data_uri():
+    span = _make_live_span()
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    inputs = span.inputs
+    assert inputs["image"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "image/png"
+    assert att.content_bytes == PNG_BYTES
+
+
+def test_extracts_nested_data_uri():
+    span = _make_live_span()
+    span.set_inputs({
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "What is this?"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": PNG_DATA_URI},
+                    },
+                ],
+            }
+        ]
+    })
+
+    inputs = span.inputs
+    url = inputs["messages"][0]["content"][1]["image_url"]["url"]
+    assert url.startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+
+
+def test_leaves_http_urls_alone():
+    span = _make_live_span()
+    url = "https://example.com/photo.png"
+    span.set_inputs({"image_url": {"url": url}})
+    assert span.inputs["image_url"]["url"] == url
+    assert len(span._attachments) == 0
+
+
+def test_leaves_plain_strings_alone():
+    span = _make_live_span()
+    span.set_inputs({"text": "hello world"})
+    assert span.inputs["text"] == "hello world"
+    assert len(span._attachments) == 0
+
+
+def test_handles_invalid_base64_gracefully():
+    span = _make_live_span()
+    bad_uri = "data:image/png;base64,!!!not-valid-base64!!!"
+    span.set_inputs({"image": bad_uri})
+    assert span.inputs["image"] == bad_uri
+    assert len(span._attachments) == 0
+
+
+def test_rejects_base64_with_trailing_garbage():
+    # "Zg==!!!" is silently accepted by b64decode without validate=True
+    span = _make_live_span()
+    bad_uri = "data:image/png;base64,Zg==!!!"
+    span.set_inputs({"image": bad_uri})
+    assert span.inputs["image"] == bad_uri
+    assert len(span._attachments) == 0
+
+
+def test_handles_empty_mime_type():
+    span = _make_live_span()
+    bad_uri = "data:;base64,dGVzdA=="
+    span.set_inputs({"val": bad_uri})
+    assert span.inputs["val"] == bad_uri
+    assert len(span._attachments) == 0
+
+
+def test_multiple_data_uris():
+    span = _make_live_span()
+    span.set_inputs({"img1": PNG_DATA_URI, "img2": PNG_DATA_URI})
+    assert span.inputs["img1"].startswith("mlflow-attachment://")
+    assert span.inputs["img2"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 2
+
+
+# --- Structured content extraction ---
+
+
+def test_extracts_input_audio():
+    span = _make_live_span()
+    span.set_inputs({
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "What does this say?"},
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": WAV_B64, "format": "wav"},
+                    },
+                ],
+            }
+        ]
+    })
+
+    audio_part = span.inputs["messages"][0]["content"][1]
+    assert audio_part["type"] == "input_audio"
+    assert audio_part["input_audio"]["data"].startswith("mlflow-attachment://")
+    assert audio_part["input_audio"]["format"] == "wav"
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "audio/wav"
+
+
+def test_extracts_b64_json():
+    span = _make_live_span()
+    img_b64 = base64.b64encode(PNG_BYTES).decode()
+    span.set_outputs({"data": [{"b64_json": img_b64, "revised_prompt": "a sunset"}]})
+
+    output = span.outputs
+    item = output["data"][0]
+    assert item["b64_json"].startswith("mlflow-attachment://")
+    assert item["revised_prompt"] == "a sunset"
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "image/png"
+    assert att.content_bytes == PNG_BYTES
+
+
+def test_input_audio_with_invalid_base64():
+    span = _make_live_span()
+    span.set_inputs({
+        "content": [
+            {
+                "type": "input_audio",
+                "input_audio": {"data": "!!!bad!!!", "format": "wav"},
+            }
+        ]
+    })
+    audio_part = span.inputs["content"][0]
+    assert audio_part["input_audio"]["data"] == "!!!bad!!!"
+    assert len(span._attachments) == 0
+
+
+def test_structured_content_with_sibling_data_uri():
+    span = _make_live_span()
+    span.set_inputs({
+        "content": [
+            {
+                "type": "input_audio",
+                "input_audio": {"data": WAV_B64, "format": "wav"},
+                "extra_image": PNG_DATA_URI,
+            }
+        ]
+    })
+    part = span.inputs["content"][0]
+    assert part["input_audio"]["data"].startswith("mlflow-attachment://")
+    assert part["extra_image"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 2
+
+
+def test_mixed_content_parts():
+    span = _make_live_span()
+    span.set_inputs({
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Describe both"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": PNG_DATA_URI},
+                    },
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": WAV_B64, "format": "mp3"},
+                    },
+                ],
+            }
+        ]
+    })
+    content = span.inputs["messages"][0]["content"]
+    assert content[0] == {"type": "text", "text": "Describe both"}
+    assert content[1]["image_url"]["url"].startswith("mlflow-attachment://")
+    assert content[2]["input_audio"]["data"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 2
+
+
+# --- Anthropic image pattern ---
+
+
+def test_extracts_anthropic_image():
+    span = _make_live_span()
+    span.set_inputs({
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "What is this?"},
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": base64.b64encode(PNG_BYTES).decode(),
+                        },
+                    },
+                ],
+            }
+        ]
+    })
+
+    content = span.inputs["messages"][0]["content"]
+    assert content[1]["type"] == "image"
+    assert content[1]["source"]["data"].startswith("mlflow-attachment://")
+    assert content[1]["source"]["type"] == "base64"
+    assert content[1]["source"]["media_type"] == "image/png"
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "image/png"
+    assert att.content_bytes == PNG_BYTES
+
+
+def test_extracts_multiple_anthropic_images():
+    span = _make_live_span()
+    img2_bytes = b"fake jpeg bytes"
+    span.set_inputs({
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/png",
+                            "data": base64.b64encode(PNG_BYTES).decode(),
+                        },
+                    },
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/jpeg",
+                            "data": base64.b64encode(img2_bytes).decode(),
+                        },
+                    },
+                ],
+            }
+        ]
+    })
+
+    content = span.inputs["messages"][0]["content"]
+    assert content[0]["source"]["data"].startswith("mlflow-attachment://")
+    assert content[1]["source"]["data"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 2
+
+
+# --- Audio output pattern ---
+
+
+def test_extracts_audio_output():
+    span = _make_live_span()
+    audio_b64 = base64.b64encode(b"RIFF\x00\x00\x00\x00WAVEfmt ").decode()
+    span.set_outputs({
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "audio": {
+                        "id": "audio_123",
+                        "data": audio_b64,
+                        "transcript": "Hello world",
+                    },
+                }
+            }
+        ]
+    })
+
+    outputs = span.outputs
+    audio = outputs["choices"][0]["message"]["audio"]
+    assert audio["data"].startswith("mlflow-attachment://")
+    assert audio["transcript"] == "Hello world"
+    assert audio["id"] == "audio_123"
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "audio/wav"
+
+
+def test_extracts_b64_json_multiple():
+    span = _make_live_span()
+    img_b64 = base64.b64encode(PNG_BYTES).decode()
+    span.set_outputs({
+        "data": [
+            {"b64_json": img_b64, "revised_prompt": "a circle"},
+            {"b64_json": img_b64, "revised_prompt": "a triangle"},
+        ]
+    })
+
+    output = span.outputs
+    assert output["data"][0]["b64_json"].startswith("mlflow-attachment://")
+    assert output["data"][1]["b64_json"].startswith("mlflow-attachment://")
+    assert output["data"][0]["revised_prompt"] == "a circle"
+    assert output["data"][1]["revised_prompt"] == "a triangle"
+    assert len(span._attachments) == 2
+
+
+# --- Bedrock image pattern ---
+
+
+def test_extracts_bedrock_image():
+    span = _make_live_span()
+    img_b64 = base64.b64encode(PNG_BYTES).decode()
+    span.set_outputs({
+        "output": {
+            "message": {
+                "content": [
+                    {"text": "Here is the image."},
+                    {
+                        "image": {
+                            "format": "png",
+                            "source": {"bytes": img_b64},
+                        }
+                    },
+                ]
+            }
+        }
+    })
+
+    content = span.outputs["output"]["message"]["content"]
+    assert content[0] == {"text": "Here is the image."}
+    img_block = content[1]
+    assert img_block["image"]["format"] == "png"
+    assert img_block["image"]["source"]["bytes"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "image/png"
+    assert att.content_bytes == PNG_BYTES
+
+
+def test_bedrock_image_with_invalid_base64():
+    span = _make_live_span()
+    span.set_outputs({
+        "content": [
+            {
+                "image": {
+                    "format": "png",
+                    "source": {"bytes": "!!!bad!!!"},
+                }
+            }
+        ]
+    })
+    img_block = span.outputs["content"][0]
+    assert img_block["image"]["source"]["bytes"] == "!!!bad!!!"
+    assert len(span._attachments) == 0
+
+
+# --- Gemini inline_data pattern ---
+
+
+def test_extracts_gemini_inline_data():
+    span = _make_live_span()
+    img_b64 = base64.b64encode(PNG_BYTES).decode()
+    span.set_outputs({
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {"text": "Here is what I see."},
+                        {
+                            "inline_data": {
+                                "mime_type": "image/png",
+                                "data": img_b64,
+                            }
+                        },
+                    ]
+                }
+            }
+        ]
+    })
+
+    parts = span.outputs["candidates"][0]["content"]["parts"]
+    assert parts[0] == {"text": "Here is what I see."}
+    inline = parts[1]
+    assert inline["inline_data"]["mime_type"] == "image/png"
+    assert inline["inline_data"]["data"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "image/png"
+    assert att.content_bytes == PNG_BYTES
+
+
+def test_extracts_gemini_inline_data_bytes_repr():
+    # Gemini SDK Pydantic serialization produces repr(bytes) instead of base64
+    span = _make_live_span()
+    bytes_repr = repr(PNG_BYTES)
+    span.set_outputs({
+        "candidates": [
+            {
+                "content": {
+                    "parts": [
+                        {"text": "A small image."},
+                        {
+                            "inline_data": {
+                                "mime_type": "image/png",
+                                "data": bytes_repr,
+                            }
+                        },
+                    ]
+                }
+            }
+        ]
+    })
+
+    parts = span.outputs["candidates"][0]["content"]["parts"]
+    assert parts[0] == {"text": "A small image."}
+    inline = parts[1]
+    assert inline["inline_data"]["data"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "image/png"
+    assert att.content_bytes == PNG_BYTES
+
+
+def test_gemini_inline_data_with_invalid_base64():
+    span = _make_live_span()
+    span.set_outputs({
+        "parts": [
+            {
+                "inline_data": {
+                    "mime_type": "image/jpeg",
+                    "data": "!!!bad!!!",
+                }
+            }
+        ]
+    })
+    inline = span.outputs["parts"][0]
+    assert inline["inline_data"]["data"] == "!!!bad!!!"
+    assert len(span._attachments) == 0
+
+
+# --- Responses API image_generation_call pattern ---
+
+
+def test_extracts_responses_api_image_generation():
+    span = _make_live_span()
+    img_b64 = base64.b64encode(PNG_BYTES).decode()
+    span.set_outputs({
+        "output": [
+            {
+                "type": "image_generation_call",
+                "result": img_b64,
+                "output_format": "png",
+                "revised_prompt": "a blue square",
+            },
+            {
+                "type": "message",
+                "content": [{"type": "output_text", "text": "Here is the image."}],
+            },
+        ]
+    })
+
+    outputs = span.outputs
+    img_call = outputs["output"][0]
+    assert img_call["type"] == "image_generation_call"
+    assert img_call["result"].startswith("mlflow-attachment://")
+    assert img_call["revised_prompt"] == "a blue square"
+    assert img_call["output_format"] == "png"
+    msg = outputs["output"][1]
+    assert msg["type"] == "message"
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "image/png"
+    assert att.content_bytes == PNG_BYTES
+
+
+def test_responses_api_image_generation_with_invalid_base64():
+    span = _make_live_span()
+    span.set_outputs({
+        "output": [
+            {
+                "type": "image_generation_call",
+                "result": "!!!bad!!!",
+                "output_format": "png",
+            }
+        ]
+    })
+    img_call = span.outputs["output"][0]
+    assert img_call["result"] == "!!!bad!!!"
+    assert len(span._attachments) == 0
+
+
+# --- Two-pass serialization extraction ---
+
+
+def test_extracts_base64_from_pydantic_model():
+    """Pydantic models aren't traversable in the first pass but become
+    plain dicts after JSON serialization. The second pass should extract
+    the base64 data from the serialized form.
+    """
+
+    class AudioOutput(BaseModel):
+        transcript: str
+        audio: dict[str, str]
+
+    audio_b64 = base64.b64encode(b"RIFF\x00\x00\x00\x00WAVEfmt ").decode()
+    output = AudioOutput(
+        transcript="Hello",
+        audio={"data": audio_b64, "id": "audio_123"},
+    )
+
+    span = _make_live_span()
+    span.set_outputs({"result": output})
+
+    outputs = span.outputs
+    assert outputs["result"]["audio"]["data"].startswith("mlflow-attachment://")
+    assert outputs["result"]["transcript"] == "Hello"
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "audio/wav"
+
+
+def test_two_pass_with_explicit_attachment_and_pydantic():
+    """When a span has both an explicit Attachment (first pass) AND a Pydantic
+    model with base64 (second pass), both should be extracted.
+    """
+
+    class ImageResult(BaseModel):
+        b64_json: str
+        revised_prompt: str
+
+    img_b64 = base64.b64encode(PNG_BYTES).decode()
+    pydantic_output = ImageResult(b64_json=img_b64, revised_prompt="a sunset")
+    explicit_att = Attachment(content_type="image/png", content_bytes=PNG_BYTES)
+
+    span = _make_live_span()
+    span.set_outputs({"image": pydantic_output, "thumbnail": explicit_att})
+
+    outputs = span.outputs
+    assert outputs["thumbnail"].startswith("mlflow-attachment://")
+    assert outputs["image"]["b64_json"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 2
+
+
+# --- Opt-out ---
+
+
+def test_opt_out_via_env_var(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_EXTRACT_ATTACHMENTS", "false")
+    span = _make_live_span()
+    span.set_inputs({"image": PNG_DATA_URI})
+    assert span.inputs["image"] == PNG_DATA_URI
+    assert len(span._attachments) == 0
+
+
+def test_explicit_attachment_still_works_when_opted_out(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_EXTRACT_ATTACHMENTS", "false")
+    span = _make_live_span()
+    att = Attachment(content_type="image/png", content_bytes=PNG_BYTES)
+    span.set_inputs({"image": att})
+    assert span.inputs["image"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+
+
+# --- Attachment size limit ---
+
+
+def test_attachment_under_size_limit_is_extracted(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", str(len(PNG_BYTES) + 1))
+    span = _make_live_span()
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    assert span.inputs["image"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+
+
+def test_attachment_over_size_limit_is_discarded(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", str(len(PNG_BYTES) - 1))
+    span = _make_live_span()
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    assert "[Attachment too large:" in span.inputs["image"]
+    assert len(span._attachments) == 0
+
+
+def test_attachment_size_limit_unset_allows_all():
+    # Default is None (unset) — no limit enforced
+    span = _make_live_span()
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    assert span.inputs["image"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+
+
+def test_structured_content_over_size_limit_is_discarded(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", "1")
+    span = _make_live_span()
+    span.set_inputs({
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": WAV_B64, "format": "wav"},
+                    }
+                ],
+            }
+        ]
+    })
+
+    audio_part = span.inputs["messages"][0]["content"][0]
+    assert "[Attachment too large:" in audio_part["input_audio"]["data"]
+    assert len(span._attachments) == 0
+
+
+def test_explicit_attachment_over_size_limit_is_discarded(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", "1")
+    span = _make_live_span()
+    att = Attachment(content_type="image/png", content_bytes=PNG_BYTES)
+    span.set_inputs({"image": att})
+
+    assert "[Attachment too large:" in span.inputs["image"]
+    assert len(span._attachments) == 0
+
+
+def test_attachment_size_limit_negative_treated_as_disabled(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", "-1")
+    span = _make_live_span()
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    assert span.inputs["image"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+
+
+# --- Unity Catalog traces ---
+
+UC_TRACE_ID = "trace:/catalog.schema.prefix/0123456789abcdef0123456789abcdef"
+
+
+def test_uc_trace_keeps_data_uri_inline():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    assert span.inputs["image"] == PNG_DATA_URI
+    assert len(span._attachments) == 0
+
+
+def test_uc_trace_keeps_provider_base64_inline():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    image_block = {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": "image/png",
+            "data": base64.b64encode(PNG_BYTES).decode(),
+        },
+    }
+    span.set_inputs({"messages": [{"role": "user", "content": [image_block]}]})
+
+    assert span.inputs["messages"][0]["content"][0] == image_block
+    assert len(span._attachments) == 0
+
+
+def test_uc_trace_inlines_explicit_attachment():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=PNG_BYTES)})
+
+    assert span.outputs["image"] == PNG_DATA_URI
+    assert len(span._attachments) == 0
+    mock_warning.assert_called_once()
+    assert "Unity Catalog" in mock_warning.call_args[0][0]
+
+
+def test_uc_trace_explicit_attachment_over_size_limit_is_discarded(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", "1")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": Attachment(content_type="image/png", content_bytes=PNG_BYTES)})
+
+    assert "[Attachment too large:" in span.inputs["image"]
+    assert len(span._attachments) == 0
+
+
+# --- Unity Catalog traces: per-span inline media budget ---
+
+
+def _data_uri(num_bytes, content_type="image/png"):
+    return f"data:{content_type};base64,{base64.b64encode(b'x' * num_bytes).decode()}"
+
+
+@pytest.fixture
+def small_inline_budget(monkeypatch):
+    monkeypatch.setattr("mlflow.entities.span._UC_INLINE_MEDIA_BUDGET_BYTES", 400)
+    monkeypatch.setattr("mlflow.entities.span._uc_inline_media_budget_warning_logged", False)
+
+
+@pytest.fixture
+def uc_trace():
+    trace_manager = InMemoryTraceManager.get_instance()
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    trace_manager.register_trace(span._span.context.trace_id, create_test_trace_info(UC_TRACE_ID))
+    yield span
+    InMemoryTraceManager.reset()
+
+
+def _trace_metadata():
+    with InMemoryTraceManager.get_instance().get_trace(UC_TRACE_ID) as trace:
+        return trace.info.trace_metadata
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_replaces_media_that_does_not_fit_and_keeps_going():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    first = _data_uri(200)
+    second = _data_uri(300)
+    third = _data_uri(100)
+    span.set_inputs({"images": [first, second, third]})
+
+    images = span.inputs["images"]
+    assert images[0] == first
+    assert images[1].startswith("[Attachment not stored: image/png, 0.3 KiB doesn't fit")
+    assert images[2] == third
+    assert len(span._attachments) == 0
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_inputs_and_outputs_share_one_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_outputs({"image": _data_uri(200)})
+
+    assert span.inputs["image"] == _data_uri(300)
+    assert span.outputs["image"].startswith("[Attachment not stored:")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_setting_inputs_again_releases_their_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_outputs({"image": _data_uri(50)})
+
+    assert span.inputs["image"] == _data_uri(300)
+    assert span.outputs["image"] == _data_uri(50)
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_keeps_provider_base64_in_its_original_form():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    audio_part = {
+        "type": "input_audio",
+        "input_audio": {"data": base64.b64encode(b"x" * 100).decode(), "format": "wav"},
+    }
+    span.set_inputs({"messages": [{"role": "user", "content": [audio_part]}]})
+
+    assert span.inputs["messages"][0]["content"][0] == audio_part
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_replaces_provider_base64_that_does_not_fit():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    image_block = {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": "image/jpeg",
+            "data": base64.b64encode(b"x" * 500).decode(),
+        },
+    }
+    span.set_inputs({"messages": [{"role": "user", "content": [image_block]}]})
+
+    data = span.inputs["messages"][0]["content"][0]["source"]["data"]
+    assert data.startswith("[Attachment not stored: image/jpeg")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_charges_gemini_bytes_repr_by_its_inline_size():
+    # 150 raw bytes would fit, but their repr is 4 characters per byte.
+    part = {"inline_data": {"mime_type": "audio/wav", "data": repr(b"\x00" * 150)}}
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"contents": [{"parts": [part]}]})
+
+    data = span.inputs["contents"][0]["parts"][0]["inline_data"]["data"]
+    assert data.startswith("[Attachment not stored: audio/wav")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_keeps_gemini_bytes_repr_that_fits():
+    part = {"inline_data": {"mime_type": "audio/wav", "data": repr(b"\x00" * 50)}}
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"contents": [{"parts": [part]}]})
+
+    assert span.inputs["contents"][0]["parts"][0] == part
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_explicit_attachment_warning_mentions_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=b"x" * 500)})
+
+    assert span.outputs["image"].startswith("[Attachment not stored: image/png")
+    first_message = mock_warning.call_args_list[0][0][0]
+    assert "if it fits in the span's 0.4 KiB inline media budget" in first_message
+    assert "is kept inline" not in first_message
+
+
+def test_uc_trace_explicit_attachment_warning_without_extraction(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_EXTRACT_ATTACHMENTS", "false")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=PNG_BYTES)})
+
+    assert span.outputs["image"] == PNG_DATA_URI
+    mock_warning.assert_called_once()
+    assert "is kept inline in the span as base64" in mock_warning.call_args[0][0]
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_explicit_attachment_counts_toward_budget():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": _data_uri(300)})
+    span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=b"x" * 200)})
+
+    assert span.outputs["image"].startswith("[Attachment not stored: image/png")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_extraction_disabled_leaves_payload_untouched(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_EXTRACT_ATTACHMENTS", "false")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"images": [_data_uri(300), _data_uri(300)]})
+
+    assert span.inputs["images"] == [_data_uri(300), _data_uri(300)]
+
+
+def test_uc_trace_max_attachment_size_applies_to_provider_base64(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", "1")
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    assert span.inputs["image"].startswith("[Attachment too large:")
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_budget_warning_is_logged_once():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        span.set_inputs({"images": [_data_uri(500), _data_uri(500)]})
+        span.set_outputs({"image": _data_uri(500)})
+
+    mock_warning.assert_called_once()
+    message = mock_warning.call_args[0][0]
+    assert "Unity Catalog" in message
+    assert "placeholder" in message
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_records_inline_and_dropped_counts_in_trace_metadata(uc_trace):
+    uc_trace.set_inputs({"images": [_data_uri(200), _data_uri(300), _data_uri(100)]})
+    uc_trace.set_outputs({"text": "no media"})
+
+    metadata = _trace_metadata()
+    assert metadata[TraceMetadataKey.INLINE_MEDIA_COUNT] == "2"
+    assert metadata[TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT] == "1"
+
+    uc_trace.set_inputs({"text": "media removed"})
+
+    metadata = _trace_metadata()
+    assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
+    assert TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT not in metadata
+
+
+def test_uc_trace_without_media_records_no_counts(uc_trace):
+    uc_trace.set_inputs({"question": "What is MLflow?"})
+    uc_trace.set_outputs({"answer": "An open-source platform."})
+
+    metadata = _trace_metadata()
+    assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
+    assert TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT not in metadata

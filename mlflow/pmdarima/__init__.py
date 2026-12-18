@@ -64,7 +64,6 @@ from typing import Any
 
 import pandas as pd
 import yaml
-from packaging.version import Version
 
 import mlflow
 from mlflow import pyfunc
@@ -91,7 +90,10 @@ from mlflow.utils.environment import (
 from mlflow.utils.file_utils import get_total_file_size, write_to
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _copy_extra_files,
+    _deprecated_pickle_variable_hint,
     _get_flavor_configuration,
+    _is_pickle_loading_allowed,
     _validate_and_copy_code_paths,
     _validate_and_prepare_target_save_path,
 )
@@ -104,6 +106,12 @@ _MODEL_TYPE_KEY = "model_type"
 
 
 _logger = logging.getLogger(__name__)
+
+warnings.warn(
+    "pmdarima flavor is deprecated and will be removed in a future release",
+    FutureWarning,
+    stacklevel=2,
+)
 
 
 def get_default_pip_requirements():
@@ -139,6 +147,7 @@ def save_model(
     pip_requirements=None,
     extra_pip_requirements=None,
     metadata=None,
+    extra_files=None,
 ):
     """
     Save a pmdarima ``ARIMA`` model or ``Pipeline`` object to a path on the local file system.
@@ -178,6 +187,7 @@ def save_model(
         pip_requirements: {{ pip_requirements }}
         extra_pip_requirements: {{ extra_pip_requirements }}
         metadata: {{ metadata }}
+        extra_files: {{ extra_files }}
 
     .. code-block:: python
         :caption: Example
@@ -234,6 +244,9 @@ def save_model(
     _save_model(pmdarima_model, model_data_path)
 
     model_bin_kwargs = {_MODEL_BINARY_KEY: _MODEL_BINARY_FILE_NAME}
+
+    extra_files_config = _copy_extra_files(extra_files, path)
+
     pyfunc.add_to_model(
         mlflow_model,
         loader_module="mlflow.pmdarima",
@@ -245,6 +258,7 @@ def save_model(
     flavor_conf = {
         _MODEL_TYPE_KEY: pmdarima_model.__class__.__name__,
         **model_bin_kwargs,
+        **extra_files_config,
     }
     mlflow_model.add_flavor(
         FLAVOR_NAME, pmdarima_version=pmdarima.__version__, code=code_dir_subpath, **flavor_conf
@@ -292,6 +306,7 @@ def log_model(
     pip_requirements=None,
     extra_pip_requirements=None,
     metadata=None,
+    extra_files=None,
     name: str | None = None,
     params: dict[str, Any] | None = None,
     tags: dict[str, Any] | None = None,
@@ -345,6 +360,7 @@ def log_model(
         pip_requirements: {{ pip_requirements }}
         extra_pip_requirements: {{ extra_pip_requirements }}
         metadata: {{ metadata }}
+        extra_files: {{ extra_files }}
         name: {{ name }}
         params: {{ params }}
         tags: {{ tags }}
@@ -409,6 +425,7 @@ def log_model(
         pip_requirements=pip_requirements,
         extra_pip_requirements=extra_pip_requirements,
         metadata=metadata,
+        extra_files=extra_files,
         params=params,
         tags=tags,
         model_type=model_type,
@@ -514,6 +531,12 @@ def _save_model(model, path):
 
 
 def _load_model(path):
+    if not _is_pickle_loading_allowed():
+        raise MlflowException(
+            "Deserializing model using pickle is disallowed, but this model is saved "
+            "in pickle format. The workaround is to set environment variable "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true'." + _deprecated_pickle_variable_hint()
+        )
     with open(path, "rb") as pickled_model:
         return pickle.load(pickled_model)
 
@@ -524,10 +547,7 @@ def _load_pyfunc(path):
 
 class _PmdarimaModelWrapper:
     def __init__(self, pmdarima_model):
-        import pmdarima
-
         self.pmdarima_model = pmdarima_model
-        self._pmdarima_version = pmdarima.__version__
 
     def get_raw_model(self):
         """
@@ -575,13 +595,6 @@ class _PmdarimaModelWrapper:
         # `X` entries as a 2D array structure to the predict method.
         exogenous_regressor = attrs.get("X", None)
 
-        if exogenous_regressor and Version(self._pmdarima_version) < Version("1.8.0"):
-            warnings.warn(
-                "An exogenous regressor element was provided in column 'X'. This is "
-                "supported only in pmdarima version >= 1.8.0. Installed version: "
-                f"{self._pmdarima_version}"
-            )
-
         return_conf_int = attrs.get("return_conf_int", False)
         alpha = attrs.get("alpha", 0.05)
 
@@ -592,25 +605,20 @@ class _PmdarimaModelWrapper:
                 error_code=INVALID_PARAMETER_VALUE,
             )
 
-        if Version(self._pmdarima_version) >= Version("1.8.0"):
-            raw_predictions = self.pmdarima_model.predict(
-                n_periods=n_periods,
-                X=exogenous_regressor,
-                return_conf_int=return_conf_int,
-                alpha=alpha,
-            )
-        else:
-            raw_predictions = self.pmdarima_model.predict(
-                n_periods=n_periods,
-                return_conf_int=return_conf_int,
-                alpha=alpha,
-            )
+        raw_predictions = self.pmdarima_model.predict(
+            n_periods=n_periods,
+            X=exogenous_regressor,
+            return_conf_int=return_conf_int,
+            alpha=alpha,
+        )
 
         if return_conf_int:
             ci_low, ci_high = list(zip(*raw_predictions[1]))
-            predictions = pd.DataFrame.from_dict(
-                {"yhat": raw_predictions[0], "yhat_lower": ci_low, "yhat_upper": ci_high}
-            )
+            predictions = pd.DataFrame.from_dict({
+                "yhat": raw_predictions[0],
+                "yhat_lower": ci_low,
+                "yhat_upper": ci_high,
+            })
         else:
             predictions = pd.DataFrame.from_dict({"yhat": raw_predictions})
 

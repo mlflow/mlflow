@@ -1,21 +1,32 @@
 import json
+import sys
 from typing import Any, Literal
-from unittest.mock import patch
+from unittest.mock import MagicMock, Mock, patch
 
+import numpy as np
 import pandas as pd
 import pytest
 
 import mlflow
+from mlflow.entities.assessment import Feedback
 from mlflow.entities.assessment_source import AssessmentSource
 from mlflow.entities.span import SpanType
 from mlflow.entities.trace import Trace
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer
+from mlflow.genai.datasets import EvaluationDataset, create_dataset
 from mlflow.genai.evaluation.utils import (
     _convert_scorer_to_legacy_metric,
     _convert_to_eval_set,
+    _deserialize_trace_column_if_needed,
+    add_scorer_metadata,
+    standardize_scorer_value,
+    validate_tags,
 )
+from mlflow.genai.scorers.base import SCORER_BACKEND_DATABRICKS
 from mlflow.genai.scorers.builtin_scorers import RelevanceToQuery
+from mlflow.genai.scorers.scorer_utils import get_scorer_definition_digest
+from mlflow.tracing.constant import AssessmentMetadataKey
 from mlflow.utils.spark_utils import is_spark_connect_mode
 
 from tests.genai.conftest import databricks_only
@@ -42,7 +53,55 @@ def count_rows(data: Any) -> int:
     except Exception:
         pass
 
+    if isinstance(data, EvaluationDataset):
+        data = data.to_df()
+
     return len(data)
+
+
+def test_add_scorer_metadata_for_registered_scorer():
+    scorer = RelevanceToQuery(name="registered_scorer")
+    scorer._set_registration_metadata(
+        backend=SCORER_BACKEND_DATABRICKS,
+        experiment_id="123",
+        sampling_config=None,
+        scorer_version=3,
+        canonical_resource_name="experiments/123/scorers/cmVnaXN0ZXJlZF9zY29yZXI/versions/3",
+        canonical_resource_name_type="databricks_scorer_version",
+    )
+    feedback = Feedback(value=True, metadata={"user-key": "user-value"})
+
+    add_scorer_metadata(scorer, [feedback])
+
+    assert feedback.metadata == {
+        "user-key": "user-value",
+        AssessmentMetadataKey.SCORER_DIGEST: get_scorer_definition_digest(scorer),
+        AssessmentMetadataKey.SCORER_NAME: "registered_scorer",
+        AssessmentMetadataKey.SCORER_VERSION: "3",
+        AssessmentMetadataKey.SCORER_RESOURCE_NAME: (
+            "experiments/123/scorers/cmVnaXN0ZXJlZF9zY29yZXI/versions/3"
+        ),
+        AssessmentMetadataKey.SCORER_RESOURCE_NAME_TYPE: "databricks_scorer_version",
+    }
+
+
+def test_add_scorer_metadata_adds_only_the_digest_for_unregistered_scorer():
+    scorer = RelevanceToQuery(name="unregistered_scorer")
+    feedback = Feedback(value=True)
+
+    add_scorer_metadata(scorer, [feedback])
+
+    assert feedback.metadata == {
+        AssessmentMetadataKey.SCORER_DIGEST: get_scorer_definition_digest(scorer)
+    }
+
+
+def test_add_scorer_metadata_skips_scorer_without_digest():
+    feedback = Feedback(value=True)
+
+    add_scorer_metadata(object(), [feedback])
+
+    assert feedback.metadata is None
 
 
 @pytest.fixture
@@ -52,6 +111,7 @@ def sample_dict_data_single():
             "inputs": {"question": "What is Spark?"},
             "outputs": "actual response for first question",
             "expectations": {"expected_response": "expected response for first question"},
+            "tags": {"sample_tag": "value"},
         },
     ]
 
@@ -63,17 +123,20 @@ def sample_dict_data_multiple():
             "inputs": {"question": "What is Spark?"},
             "outputs": "actual response for first question",
             "expectations": {"expected_response": "expected response for first question"},
+            "tags": {"category": "spark"},
         },
         {
             "inputs": {"question": "How can you minimize data shuffling in Spark?"},
             "outputs": "actual response for second question",
             "expectations": {"expected_response": "expected response for second question"},
+            "tags": {"category": "spark", "topic": "optimization"},
         },
-        # Some records might not have expectations
+        # Some records might not have expectations or tags
         {
             "inputs": {"question": "What is MLflow?"},
             "outputs": "actual response for third question",
             "expectations": {},
+            "tags": {},
         },
     ]
 
@@ -129,6 +192,13 @@ def sample_spark_data_with_string_columns(sample_pd_data, spark):
     return spark.createDataFrame(df)
 
 
+@pytest.fixture
+def sample_evaluation_dataset(sample_dict_data_single):
+    dataset = create_dataset("test")
+    dataset.merge_records(sample_dict_data_single)
+    return dataset
+
+
 _ALL_DATA_FIXTURES = [
     "sample_dict_data_single",
     "sample_dict_data_multiple",
@@ -136,6 +206,7 @@ _ALL_DATA_FIXTURES = [
     "sample_pd_data",
     "sample_spark_data",
     "sample_spark_data_with_string_columns",
+    "sample_evaluation_dataset",
 ]
 
 
@@ -205,9 +276,9 @@ def test_convert_to_legacy_eval_traces(input_type):
 
     assert "trace" in data.columns
 
-    # "request" column should be derived from the trace
-    assert "request" in data.columns
-    assert list(data["request"]) == [{"question": "What is MLflow?"}]
+    # "inputs" column should be derived from the trace
+    assert "inputs" in data.columns
+    assert list(data["inputs"]) == [{"question": "What is MLflow?"}]
     assert data["expectations"][0] == {
         "expected_response": "expected response for first question",
         "expected_facts": ["fact1", "fact2"],
@@ -218,43 +289,138 @@ def test_convert_to_legacy_eval_traces(input_type):
     assert "feedback" not in data.columns
 
 
+@pytest.mark.parametrize("input_type", ["list", "pandas"])
+def test_convert_to_eval_set_preserves_explicit_expectations(input_type):
+    sample_data = get_test_traces(type=input_type)
+    explicit_expectations = {"expected_response": "updated response"}
+    if input_type == "list":
+        sample_data[0]["expectations"] = explicit_expectations
+    else:
+        sample_data["expectations"] = [explicit_expectations]
+
+    data = _convert_to_eval_set(sample_data)
+
+    assert data["expectations"][0] == explicit_expectations
+
+
 @pytest.mark.parametrize("data_fixture", _ALL_DATA_FIXTURES)
 def test_convert_to_eval_set_has_no_errors(data_fixture, request):
     sample_data = request.getfixturevalue(data_fixture)
 
     transformed_data = _convert_to_eval_set(sample_data)
 
-    assert "request" in transformed_data.columns
-    assert "response" in transformed_data.columns
+    assert "inputs" in transformed_data.columns
+    assert "outputs" in transformed_data.columns
     assert "expectations" in transformed_data.columns
+
+
+def test_convert_to_eval_set_without_request_and_response():
+    for _ in range(3):
+        with mlflow.start_span():
+            pass
+
+    trace_df = mlflow.search_traces()
+    trace_df = trace_df[["trace"]]
+    transformed_data = _convert_to_eval_set(trace_df)
+
+    assert "inputs" in transformed_data.columns
+    assert "outputs" in transformed_data.columns
+    assert transformed_data["inputs"].isna().all()
+
+
+def test_convert_to_eval_set_with_missing_root_span():
+    # Create traces
+    for _ in range(2):
+        with mlflow.start_span():
+            pass
+
+    trace_df = mlflow.search_traces()
+    trace_df = trace_df[["trace"]]
+
+    # Deserialize the trace from JSON string to Trace object
+    trace_df["trace"] = trace_df["trace"].apply(
+        lambda t: Trace.from_json(t) if isinstance(t, str) else t
+    )
+
+    # Mock _get_root_span to return None for the first trace to simulate missing root span
+    with patch.object(trace_df["trace"].iloc[0].data, "_get_root_span", return_value=None):
+        transformed_data = _convert_to_eval_set(trace_df)
+
+    # Verify inputs and outputs columns exist
+    assert "inputs" in transformed_data.columns
+    assert "outputs" in transformed_data.columns
+
+    # Verify first trace has None for inputs/outputs (missing root span)
+    assert transformed_data["inputs"].iloc[0] is None
+    assert transformed_data["outputs"].iloc[0] is None
+
+    # Verify second trace has None for inputs/outputs (normal empty span behavior)
+    assert transformed_data["inputs"].iloc[1] is None
+    assert transformed_data["outputs"].iloc[1] is None
 
 
 def test_convert_to_legacy_eval_raise_for_invalid_json_columns(spark):
     # Data with invalid `inputs` column
-    df = spark.createDataFrame(
-        [
-            {"inputs": "invalid json", "expectations": '{"expected_response": "expected"}'},
-            {"inputs": "invalid json", "expectations": '{"expected_response": "expected"}'},
-        ]
-    )
+    df = spark.createDataFrame([
+        {"inputs": "invalid json", "expectations": '{"expected_response": "expected"}'},
+        {"inputs": "invalid json", "expectations": '{"expected_response": "expected"}'},
+    ])
     with pytest.raises(MlflowException, match="Failed to parse `inputs` column."):
         _convert_to_eval_set(df)
 
     # Data with invalid `expectations` column
-    df = spark.createDataFrame(
-        [
-            {
-                "inputs": '{"question": "What is the capital of France?"}',
-                "expectations": "invalid expectations",
-            },
-            {
-                "inputs": '{"question": "What is the capital of Germany?"}',
-                "expectations": "invalid expectations",
-            },
-        ]
-    )
+    df = spark.createDataFrame([
+        {
+            "inputs": '{"question": "What is the capital of France?"}',
+            "expectations": "invalid expectations",
+        },
+        {
+            "inputs": '{"question": "What is the capital of Germany?"}',
+            "expectations": "invalid expectations",
+        },
+    ])
     with pytest.raises(MlflowException, match="Failed to parse `expectations` column."):
         _convert_to_eval_set(df)
+
+
+def _trace_test_cases():
+    data = {
+        "info": {
+            "trace_id": "test-trace-id",
+            "trace_location": {
+                "type": "MLFLOW_EXPERIMENT",
+                "mlflow_experiment": {"experiment_id": "0"},
+            },
+            "request_time": "2024-01-21T12:00:00Z",
+            "state": "OK",
+            "trace_metadata": {},
+            "tags": {},
+            "assessments": [],
+        },
+        "data": {"spans": []},
+    }
+    return [
+        pytest.param(data, dict, id="dict"),
+        pytest.param(json.dumps(data), str, id="string"),
+        pytest.param(Trace.from_dict(data), Trace, id="trace_object"),
+    ]
+
+
+@pytest.mark.parametrize(("trace_value", "expected_input_type"), _trace_test_cases())
+def test_deserialize_trace_column(trace_value, expected_input_type):
+    df = pd.DataFrame([{"trace": trace_value, "inputs": {"question": "test"}}])
+    assert isinstance(df["trace"].iloc[0], expected_input_type)
+
+    result = _deserialize_trace_column_if_needed(df)
+    assert isinstance(result["trace"].iloc[0], Trace)
+    assert result["trace"].iloc[0].info.trace_id == "test-trace-id"
+
+
+def test_deserialize_trace_column_with_none():
+    df = pd.DataFrame([{"trace": None, "inputs": {"question": "test"}}])
+
+    result = _deserialize_trace_column_if_needed(df)
+    assert result["trace"].iloc[0] is None
 
 
 @pytest.mark.parametrize("data_fixture", _ALL_DATA_FIXTURES)
@@ -265,14 +431,12 @@ def test_scorer_receives_correct_data(data_fixture, request):
 
     @scorer
     def dummy_scorer(inputs, outputs, expectations):
-        received_args.append(
-            (
-                inputs["question"],
-                outputs,
-                expectations.get("expected_response"),
-                expectations.get("my_custom_expectation"),
-            )
-        )
+        received_args.append((
+            inputs["question"],
+            outputs,
+            expectations.get("expected_response"),
+            expectations.get("my_custom_expectation"),
+        ))
         return 0
 
     mlflow.genai.evaluate(
@@ -311,12 +475,8 @@ def test_scorer_receives_correct_data(data_fixture, request):
         assert set(all_custom_expectations) == set(expected_custom_expectations)
 
 
-def test_input_is_required_if_trace_is_not_provided(is_in_databricks):
-    mock_module = (
-        "mlflow.models.evaluate" if is_in_databricks else "mlflow.genai.evaluation.harness.run"
-    )
-
-    with patch(mock_module) as mock_evaluate:
+def test_input_is_required_if_trace_is_not_provided():
+    with patch("mlflow.genai.evaluation.harness.run") as mock_evaluate:
         with pytest.raises(MlflowException, match="inputs.*required"):
             mlflow.genai.evaluate(
                 data=pd.DataFrame({"outputs": ["Paris"]}),
@@ -326,26 +486,23 @@ def test_input_is_required_if_trace_is_not_provided(is_in_databricks):
         mock_evaluate.assert_not_called()
 
         mlflow.genai.evaluate(
-            data=pd.DataFrame(
-                {"inputs": [{"question": "What is the capital of France?"}], "outputs": ["Paris"]}
-            ),
+            data=pd.DataFrame({
+                "inputs": [{"question": "What is the capital of France?"}],
+                "outputs": ["Paris"],
+            }),
             scorers=[RelevanceToQuery()],
         )
         mock_evaluate.assert_called_once()
 
 
-def test_input_is_optional_if_trace_is_provided(is_in_databricks):
-    mock_module = (
-        "mlflow.models.evaluate" if is_in_databricks else "mlflow.genai.evaluation.harness.run"
-    )
-
+def test_input_is_optional_if_trace_is_provided():
     with mlflow.start_span() as span:
         span.set_inputs({"question": "What is the capital of France?"})
         span.set_outputs("Paris")
 
     trace = mlflow.get_trace(span.trace_id)
 
-    with patch(mock_module) as mock_evaluate:
+    with patch("mlflow.genai.evaluation.harness.run") as mock_evaluate:
         mlflow.genai.evaluate(
             data=pd.DataFrame({"trace": [trace]}),
             scorers=[RelevanceToQuery()],
@@ -355,7 +512,7 @@ def test_input_is_optional_if_trace_is_provided(is_in_databricks):
 
 
 @pytest.mark.parametrize("input_type", ["list", "pandas"])
-def test_scorer_receives_correct_data_with_trace_data(input_type):
+def test_scorer_receives_correct_data_with_trace_data(input_type, monkeypatch: pytest.MonkeyPatch):
     sample_data = get_test_traces(type=input_type)
     received_args = []
 
@@ -365,11 +522,11 @@ def test_scorer_receives_correct_data_with_trace_data(input_type):
         return 0
 
     # Disable logging traces to MLflow to avoid calling mlflow APIs which need to be mocked
-    with patch.dict("os.environ", {"AGENT_EVAL_LOG_TRACES_TO_MLFLOW_ENABLED": "false"}):
-        mlflow.genai.evaluate(
-            data=sample_data,
-            scorers=[dummy_scorer],
-        )
+    monkeypatch.setenv("AGENT_EVAL_LOG_TRACES_TO_MLFLOW_ENABLED", "false")
+    mlflow.genai.evaluate(
+        data=sample_data,
+        scorers=[dummy_scorer],
+    )
 
     inputs, outputs, expectations, trace = received_args[0]
     assert inputs == {"question": "What is MLflow?"}
@@ -384,7 +541,7 @@ def test_scorer_receives_correct_data_with_trace_data(input_type):
 
 
 @pytest.mark.parametrize("data_fixture", _ALL_DATA_FIXTURES)
-def test_predict_fn_receives_correct_data(data_fixture, request, is_in_databricks):
+def test_predict_fn_receives_correct_data(data_fixture, request):
     sample_data = request.getfixturevalue(data_fixture)
 
     received_args = []
@@ -415,9 +572,35 @@ def test_predict_fn_receives_correct_data(data_fixture, request, is_in_databrick
     assert set(received_args) == set(expected_contents)
 
 
+def test_convert_scorer_to_legacy_metric_aggregations_attribute(monkeypatch):
+    mock_metric_instance = MagicMock()
+
+    # NB: Mocking the behavior of databricks-agents, which does not have the aggregations
+    # argument for the evaluation interface for a metric.
+    def mock_metric_decorator(**kwargs):
+        if "aggregations" in kwargs:
+            raise TypeError("metric() got an unexpected keyword argument 'aggregations'")
+        assert set(kwargs.keys()) <= {"eval_fn", "name"}
+        return mock_metric_instance
+
+    mock_evals = Mock(metric=mock_metric_decorator)
+    mock_evals.judges = Mock()  # Add the judges submodule to prevent AttributeError
+
+    monkeypatch.setitem(sys.modules, "databricks.agents.evals", mock_evals)
+    monkeypatch.setitem(sys.modules, "databricks.agents.evals.judges", mock_evals.judges)
+
+    mock_scorer = Mock()
+    mock_scorer.name = "test_scorer"
+    mock_scorer.aggregations = ["mean", "max", "p90"]
+    mock_scorer.run = Mock(return_value={"score": 1.0})
+
+    result = _convert_scorer_to_legacy_metric(mock_scorer)
+
+    assert result.aggregations == ["mean", "max", "p90"]
+
+
 @databricks_only
 def test_convert_scorer_to_legacy_metric():
-    """Test that _convert_scorer_to_legacy_metric correctly sets _is_builtin_scorer attribute."""
     # Test with a built-in scorer
     builtin_scorer = RelevanceToQuery()
     legacy_metric = _convert_scorer_to_legacy_metric(builtin_scorer)
@@ -463,3 +646,87 @@ def test_scorer_pass_through_aggregations(aggregations):
     legacy_metric_builtin = _convert_scorer_to_legacy_metric(builtin_scorer)
     assert legacy_metric_builtin.name == "relevance_to_query"
     assert legacy_metric_builtin.aggregations == builtin_scorer.aggregations
+
+
+@pytest.mark.parametrize(
+    "tags",
+    [
+        None,
+        {},
+        {"key": "value"},
+        {"env": "test", "model": "v1.0"},
+        {"key": 123},  # Values can be any type
+        {"key1": "value1", "key2": None},  # Values can be any type
+    ],
+)
+def test_validate_tags_valid(tags):
+    validate_tags(tags)
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected_error"),
+    [
+        ("invalid", "Tags must be a dictionary, got str"),
+        (123, "Tags must be a dictionary, got int"),
+        ([1, 2, 3], "Tags must be a dictionary, got list"),
+        ({123: "value"}, "Invalid tags:\n  - Key 123 has type int; expected str."),
+        (
+            {"key1": "value1", 123: "value2"},
+            "Invalid tags:\n  - Key 123 has type int; expected str.",
+        ),
+        (
+            {123: "value1", 456: "value2"},
+            (
+                "Invalid tags:\n  - Key 123 has type int; expected str."
+                "\n  - Key 456 has type int; expected str."
+            ),
+        ),
+    ],
+)
+def test_validate_tags_invalid(tags, expected_error):
+    with pytest.raises(MlflowException, match=expected_error):
+        validate_tags(tags)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.bool_(True), True),
+        (np.int64(3), 3),
+        (np.float32(0.5), 0.5),
+    ],
+)
+def test_standardize_scorer_value_numpy_scalars(value, expected):
+    [feedback] = standardize_scorer_value("my_scorer", value)
+    assert feedback.name == "my_scorer"
+    assert feedback.value == expected
+    assert type(feedback.value) is type(expected)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        np.float64("nan"),
+        Feedback(value=float("nan"), rationale="judge reply was empty"),
+        [Feedback(name="a", value=float("nan"))],
+        float("inf"),
+        float("-inf"),
+        Feedback(value=float("inf"), rationale="ratio with zero denominator"),
+    ],
+)
+def test_standardize_scorer_value_turns_nan_into_error(value):
+    [feedback] = standardize_scorer_value("my_scorer", value)
+    assert feedback.value is None
+    assert feedback.error.error_code == "INVALID_SCORER_VALUE"
+    assert feedback.feedback.error.error_code == "INVALID_SCORER_VALUE"
+
+
+def test_standardize_scorer_value_keeps_existing_error_and_numbers():
+    errored = Feedback(value=float("nan"), error="judge timed out")
+    [feedback] = standardize_scorer_value("my_scorer", errored)
+    assert feedback.error.error_message == "judge timed out"
+
+    [feedback] = standardize_scorer_value("my_scorer", 0.0)
+    assert feedback.value == 0.0
+    assert feedback.error is None

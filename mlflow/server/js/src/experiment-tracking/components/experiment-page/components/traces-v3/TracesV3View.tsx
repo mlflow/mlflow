@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 
 import { useDesignSystemTheme } from '@databricks/design-system';
-import { TracesV3DateSelector } from './TracesV3DateSelector';
+import { shouldEnableTracesTableStatePersistence } from '@databricks/web-shared/model-trace-explorer';
 import { TracesV3Logs } from './TracesV3Logs';
 import {
   MonitoringConfigProvider,
@@ -9,30 +9,13 @@ import {
 } from '@mlflow/mlflow/src/experiment-tracking/hooks/useMonitoringConfig';
 import { TracesV3PageWrapper } from './TracesV3PageWrapper';
 import { useMonitoringViewState } from '@mlflow/mlflow/src/experiment-tracking/hooks/useMonitoringViewState';
+import { useExperiments } from '../../hooks/useExperiments';
+import { TracesV3Toolbar } from './TracesV3Toolbar';
+import { TracesV3SavedViewsButton, useTraceSavedViews } from './TracesV3SavedViews';
 import {
-  getAbsoluteStartEndTime,
   useMonitoringFilters,
+  useMonitoringFiltersTimeRange,
 } from '@mlflow/mlflow/src/experiment-tracking/hooks/useMonitoringFilters';
-import { isExperimentEvalResultsMonitoringUIEnabled } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
-
-const TracesV3Toolbar = () => {
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  const { theme } = useDesignSystemTheme();
-
-  return (
-    <div
-      css={{
-        display: 'flex',
-        alignItems: 'center',
-        width: '100%',
-        borderBottom: `1px solid ${theme.colors.grey100}`,
-        paddingBottom: `${theme.spacing.sm}px`,
-      }}
-    >
-      <TracesV3DateSelector />
-    </div>
-  );
-};
 
 interface TracesV3ContentProps {
   viewState: string;
@@ -48,35 +31,41 @@ const TracesV3Content = ({
   endpointName,
   timeRange,
 }: TracesV3ContentProps) => {
+  // One useTraceSavedViews instance for both toolbar buttons: a single Apollo subscription and a
+  // single `atCap` source, instead of each button opening its own subscription.
+  const savedViews = useTraceSavedViews({ experimentId: experimentId || '' });
   if (viewState === 'logs') {
     return (
       <TracesV3Logs
-        experimentId={experimentId || ''}
+        experimentIds={[experimentId || '']}
         // TODO: Remove this once the endpointName is not needed
-        endpointName={endpointName || 'dummy-run'}
+        endpointName={endpointName || ''}
         timeRange={timeRange}
+        drawerWidth="80vw"
+        enableSavedViews
+        toolbarCornerAddons={
+          experimentId && <TracesV3SavedViewsButton experimentId={experimentId} savedViews={savedViews} />
+        }
       />
     );
   }
   return null;
 };
 
-const TracesV3ViewImpl = ({ experimentIds }: { experimentIds: string[] }) => {
+const TracesV3ViewImpl = ({
+  experimentIds,
+  isLoadingExperiment,
+}: {
+  experimentIds: string[];
+  isLoadingExperiment?: boolean;
+}) => {
   const { theme } = useDesignSystemTheme();
-  const [monitoringFilters, _setMonitoringFilters] = useMonitoringFilters();
-  const monitoringConfig = useMonitoringConfig();
 
   // Traces view only works with one experiment
   const experimentId = experimentIds[0];
   const [viewState] = useMonitoringViewState();
 
-  const timeRange = useMemo(() => {
-    const { startTime, endTime } = getAbsoluteStartEndTime(monitoringConfig.dateNow, monitoringFilters);
-    return {
-      startTime: startTime ? new Date(startTime).getTime().toString() : undefined,
-      endTime: endTime ? new Date(endTime).getTime().toString() : undefined,
-    };
-  }, [monitoringConfig.dateNow, monitoringFilters]);
+  const timeRange = useMonitoringFiltersTimeRange();
 
   return (
     <div
@@ -88,10 +77,10 @@ const TracesV3ViewImpl = ({ experimentIds }: { experimentIds: string[] }) => {
         overflowY: 'hidden',
       }}
     >
-      {isExperimentEvalResultsMonitoringUIEnabled() && (
-        // comment for copybara formatting
-        <TracesV3Toolbar />
-      )}
+      <TracesV3Toolbar
+        // prettier-ignore
+        viewState={viewState}
+      />
       <TracesV3Content
         // comment for copybara formatting
         viewState={viewState}
@@ -102,10 +91,16 @@ const TracesV3ViewImpl = ({ experimentIds }: { experimentIds: string[] }) => {
   );
 };
 
-export const TracesV3View = ({ experimentIds }: { experimentIds: string[] }) => (
+export const TracesV3View = ({
+  experimentIds,
+  isLoadingExperiment,
+}: {
+  experimentIds: string[];
+  isLoadingExperiment?: boolean;
+}) => (
   <TracesV3PageWrapper>
     <MonitoringConfigProvider>
-      <TracesV3ViewImpl experimentIds={experimentIds} />
+      <TracesV3ViewImpl experimentIds={experimentIds} isLoadingExperiment={isLoadingExperiment} />
     </MonitoringConfigProvider>
   </TracesV3PageWrapper>
 );

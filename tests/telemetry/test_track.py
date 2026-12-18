@@ -1,4 +1,6 @@
 import time
+from asyncio import CancelledError as AsyncCancelledError
+from concurrent.futures import CancelledError as FutureCancelledError
 from unittest import mock
 
 import pytest
@@ -6,12 +8,17 @@ import pytest
 from mlflow.environment_variables import MLFLOW_DISABLE_TELEMETRY
 from mlflow.telemetry.client import (
     TelemetryClient,
+    _fetch_server_info,
     get_telemetry_client,
     set_telemetry_client,
 )
 from mlflow.telemetry.events import CreateLoggedModelEvent, Event
 from mlflow.telemetry.schemas import Status
-from mlflow.telemetry.track import _is_telemetry_disabled_for_event, record_usage_event
+from mlflow.telemetry.track import (
+    _is_telemetry_disabled_for_event,
+    _record_event,
+    record_usage_event,
+)
 from mlflow.telemetry.utils import is_telemetry_disabled
 from mlflow.tracking._tracking_service.utils import _use_tracking_uri
 from mlflow.version import VERSION
@@ -47,14 +54,14 @@ def test_record_usage_event(mock_requests, mock_telemetry_client: TelemetryClien
     ]
     assert len(records) == 2
     succeed_record = records[0]
-    assert succeed_record["schema_version"] == 1
+    assert succeed_record["schema_version"] == 2
     assert succeed_record["event_name"] == TestEvent.name
     assert succeed_record["status"] == Status.SUCCESS.value
     assert succeed_record["params"] is None
     assert succeed_record["duration_ms"] > 0
 
     fail_record = records[1]
-    assert fail_record["schema_version"] == 1
+    assert fail_record["schema_version"] == 2
     assert fail_record["event_name"] == TestEvent.name
     assert fail_record["status"] == Status.FAILURE.value
     assert fail_record["params"] is None
@@ -65,7 +72,64 @@ def test_record_usage_event(mock_requests, mock_telemetry_client: TelemetryClien
     assert telemetry_info.items() <= fail_record.items()
 
 
-def test_backend_store_info(tmp_path, mock_telemetry_client: TelemetryClient):
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (KeyboardInterrupt, Status.CANCELED),
+        (AsyncCancelledError, Status.CANCELED),
+        (FutureCancelledError, Status.CANCELED),
+        (SystemExit, Status.FAILURE),
+        (GeneratorExit, Status.FAILURE),
+    ],
+)
+def test_record_usage_event_interruption_propagates(
+    error, status, mock_requests, mock_telemetry_client
+):
+    @record_usage_event(TestEvent)
+    def cancel_func():
+        raise error("canceled")
+
+    with (
+        mock.patch(
+            "mlflow.telemetry.track.get_telemetry_client", return_value=mock_telemetry_client
+        ) as mock_get_client,
+        pytest.raises(error, match="canceled"),
+    ):
+        cancel_func()
+    mock_get_client.assert_called()
+
+    mock_telemetry_client.flush()
+    records = [
+        record["data"] for record in mock_requests if record["data"]["event_name"] == TestEvent.name
+    ]
+    assert len(records) == 1
+    assert records[0]["status"] == status.value
+
+
+@pytest.mark.parametrize(
+    ("status", "success", "expected"),
+    [
+        (None, True, Status.SUCCESS),
+        (None, False, Status.FAILURE),
+        (Status.CANCELED, True, Status.CANCELED),
+    ],
+)
+def test_record_event_status(status, success, expected, mock_requests, mock_telemetry_client):
+    with mock.patch(
+        "mlflow.telemetry.track.get_telemetry_client", return_value=mock_telemetry_client
+    ) as get_client:
+        _record_event(TestEvent, {}, status=status, success=success, duration_ms=None)
+    get_client.assert_called()
+    mock_telemetry_client.flush()
+    records = [
+        record["data"] for record in mock_requests if record["data"]["event_name"] == TestEvent.name
+    ]
+    assert len(records) == 1
+    assert records[0]["status"] == expected.value
+    assert records[0]["duration_ms"] is None
+
+
+def test_backend_store_info(tmp_path, mock_telemetry_client: TelemetryClient, monkeypatch):
     sqlite_uri = f"sqlite:///{tmp_path.joinpath('test.db')}"
     with _use_tracking_uri(sqlite_uri):
         mock_telemetry_client._update_backend_store()
@@ -75,6 +139,199 @@ def test_backend_store_info(tmp_path, mock_telemetry_client: TelemetryClient):
         mock_telemetry_client._update_backend_store()
     assert mock_telemetry_client.info["tracking_uri_scheme"] == "file"
 
+    # Verify ws_enabled reflects MLFLOW_WORKSPACE env var
+    monkeypatch.delenv("MLFLOW_WORKSPACE", raising=False)
+    mock_telemetry_client._update_backend_store()
+    assert mock_telemetry_client.info["ws_enabled"] is False
+
+    monkeypatch.setenv("MLFLOW_WORKSPACE", "my-workspace")
+    mock_telemetry_client._update_backend_store()
+    assert mock_telemetry_client.info["ws_enabled"] is True
+
+
+@pytest.mark.parametrize(
+    ("scheme", "store_type", "expected_scheme"),
+    [
+        ("http", "FileStore", "http-file"),
+        ("http", "SqlStore", "http-sql"),
+        ("https", "FileStore", "https-file"),
+        ("https", "SqlStore", "https-sql"),
+        ("http", None, "http"),
+        ("https", None, "https"),
+    ],
+)
+def test_backend_store_info_http_scheme_enrichment(
+    mock_telemetry_client: TelemetryClient,
+    scheme: str,
+    store_type: str | None,
+    expected_scheme: str,
+):
+    server_info = {"store_type": store_type} if store_type else None
+    with (
+        mock.patch(
+            "mlflow.telemetry.client._get_tracking_uri_info",
+            return_value=(scheme, True),
+        ) as mock_uri_info,
+        mock.patch(
+            "mlflow.telemetry.client._fetch_server_info",
+            return_value=server_info,
+        ) as mock_fetch,
+    ):
+        mock_telemetry_client._update_backend_store()
+
+    assert mock_telemetry_client.info["tracking_uri_scheme"] == expected_scheme
+    mock_uri_info.assert_called_once()
+    mock_fetch.assert_called_once()
+
+
+def test_backend_store_info_http_scheme_enrichment_cached(
+    mock_telemetry_client: TelemetryClient,
+):
+    mock_response = mock.Mock(
+        status_code=200, json=mock.Mock(return_value={"store_type": "SqlStore"})
+    )
+    with (
+        mock.patch(
+            "mlflow.telemetry.client._get_tracking_uri_info",
+            return_value=("http", True),
+        ) as mock_uri_info,
+        mock.patch(
+            "mlflow.utils.server_info.http_request",
+            return_value=mock_response,
+        ) as mock_req,
+    ):
+        mock_telemetry_client._update_backend_store()
+        mock_telemetry_client._update_backend_store()
+
+    assert mock_telemetry_client.info["tracking_uri_scheme"] == "http-sql"
+    assert mock_uri_info.call_count == 2
+    # Successful responses are shared through the centralized server-info cache.
+    mock_req.assert_called_once()
+
+
+def test_backend_store_info_http_scheme_enrichment_per_uri(
+    mock_telemetry_client: TelemetryClient,
+):
+    uri_to_server_info = {
+        "http://server-a:5000": {"store_type": "FileStore"},
+        "http://server-b:5000": {"store_type": "SqlStore"},
+    }
+
+    with (
+        mock.patch(
+            "mlflow.telemetry.client._get_tracking_uri_info",
+            return_value=("http", True),
+        ) as mock_uri_info,
+        mock.patch(
+            "mlflow.telemetry.client._fetch_server_info",
+            side_effect=uri_to_server_info.get,
+        ) as mock_fetch,
+    ):
+        with _use_tracking_uri("http://server-a:5000"):
+            mock_telemetry_client._update_backend_store()
+        assert mock_telemetry_client.info["tracking_uri_scheme"] == "http-file"
+
+        with _use_tracking_uri("http://server-b:5000"):
+            mock_telemetry_client._update_backend_store()
+        assert mock_telemetry_client.info["tracking_uri_scheme"] == "http-sql"
+
+    assert mock_uri_info.call_count == 2
+    assert mock_fetch.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("status_code", "json_body", "expected"),
+    [
+        (200, {"store_type": "FileStore"}, {"store_type": "FileStore"}),
+        (200, {"store_type": "SqlStore"}, {"store_type": "SqlStore"}),
+        (200, {}, {}),
+        (404, None, None),
+    ],
+)
+def test_fetch_server_info(
+    status_code: int,
+    json_body: dict[str, str | None] | None,
+    expected: dict[str, str | None] | None,
+):
+    mock_response = mock.Mock(status_code=status_code)
+    if json_body is not None:
+        mock_response.json.return_value = json_body
+
+    with mock.patch(
+        "mlflow.utils.server_info.http_request",
+        return_value=mock_response,
+    ) as mock_req:
+        result = _fetch_server_info("http://localhost:5000")
+
+    assert result == expected
+    mock_req.assert_called_once()
+
+
+def test_fetch_server_info_connection_error():
+    with mock.patch(
+        "mlflow.utils.server_info.http_request",
+        side_effect=ConnectionError,
+    ) as mock_req:
+        assert _fetch_server_info("http://localhost:5000") is None
+        assert _fetch_server_info("http://localhost:5000") is None
+
+    mock_req.assert_called_once()
+
+
+def test_fetch_server_info_caches_non_200_response():
+    mock_response = mock.Mock(status_code=404)
+
+    with mock.patch(
+        "mlflow.utils.server_info.http_request",
+        return_value=mock_response,
+    ) as mock_req:
+        assert _fetch_server_info("http://localhost:5000") is None
+        assert _fetch_server_info("http://localhost:5000") is None
+
+    mock_req.assert_called_once()
+
+
+def test_fetch_server_info_caches_invalid_json_failure():
+    mock_response = mock.Mock(status_code=200)
+    mock_response.json.side_effect = ValueError("bad json")
+
+    with mock.patch(
+        "mlflow.utils.server_info.http_request",
+        return_value=mock_response,
+    ) as mock_req:
+        assert _fetch_server_info("http://localhost:5000") is None
+        assert _fetch_server_info("http://localhost:5000") is None
+
+    mock_req.assert_called_once()
+
+
+def test_fetch_server_info_caches_successful_responses():
+    mock_response = mock.Mock(status_code=200)
+    mock_response.json.return_value = {"store_type": "SqlStore"}
+
+    with mock.patch(
+        "mlflow.utils.server_info.http_request",
+        return_value=mock_response,
+    ) as mock_req:
+        assert _fetch_server_info("http://localhost:5000") == {"store_type": "SqlStore"}
+        assert _fetch_server_info("http://localhost:5000") == {"store_type": "SqlStore"}
+
+    mock_req.assert_called_once()
+
+
+def test_fetch_server_info_keeps_distinct_effective_uris_separate():
+    mock_response = mock.Mock(status_code=200)
+    mock_response.json.return_value = {"store_type": "SqlStore"}
+
+    with mock.patch(
+        "mlflow.utils.server_info.http_request",
+        return_value=mock_response,
+    ) as mock_req:
+        _fetch_server_info("http://localhost:5000")
+        _fetch_server_info("http://localhost:5000/mlflow")
+
+    assert mock_req.call_count == 2
+
 
 @pytest.mark.parametrize(
     ("env_var", "value", "expected_result"),
@@ -82,7 +339,9 @@ def test_backend_store_info(tmp_path, mock_telemetry_client: TelemetryClient):
         (MLFLOW_DISABLE_TELEMETRY.name, "true", None),
         (MLFLOW_DISABLE_TELEMETRY.name, "false", TelemetryClient),
         ("DO_NOT_TRACK", "true", None),
+        ("DO_NOT_TRACK", "1", None),
         ("DO_NOT_TRACK", "false", TelemetryClient),
+        ("DO_NOT_TRACK", "0", TelemetryClient),
     ],
 )
 def test_record_usage_event_respect_env_var(
@@ -145,6 +404,7 @@ def test_is_telemetry_disabled_for_event():
     with mock.patch("mlflow.telemetry.client.requests.get", side_effect=mock_requests_get):
         client = TelemetryClient()
         assert client is not None
+        client.activate()
         assert client.config is None
         with mock.patch("mlflow.telemetry.track.get_telemetry_client", return_value=client):
             # do not skip when config is not fetched yet
@@ -168,6 +428,7 @@ def test_is_telemetry_disabled_for_event():
     with mock.patch("mlflow.telemetry.client.requests.get", side_effect=mock_requests_get):
         client = TelemetryClient()
         assert client is not None
+        client.activate()
         assert client.config is None
         with (
             mock.patch("mlflow.telemetry.track.get_telemetry_client", return_value=client),

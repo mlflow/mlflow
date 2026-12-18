@@ -5,19 +5,20 @@ from typing import Callable
 from mlflow.entities.assessment import Feedback
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.genai.judges.builtin import _MODEL_API_DOC
+from mlflow.genai.judges.constants import USE_CASE_CUSTOM_PROMPT_JUDGE
 from mlflow.genai.judges.utils import (
-    format_prompt,
     get_default_model,
     invoke_judge_model,
 )
-from mlflow.utils.annotations import experimental
+from mlflow.genai.prompts.utils import format_prompt
+from mlflow.utils.annotations import deprecated
 from mlflow.utils.docstring_utils import format_docstring
 
 _CHOICE_PATTERN = re.compile(r"\[\[([\w ]+)\]\]")
 
 
 @format_docstring(_MODEL_API_DOC)
-@experimental(version="3.0.0")
+@deprecated(since="3.4.0", alternative="mlflow.genai.make_judge")
 def custom_prompt_judge(
     *,
     name: str,
@@ -130,7 +131,9 @@ def custom_prompt_judge(
             prompt = _add_structured_output_instructions(prompt)
 
             # Call the judge
-            feedback = invoke_judge_model(model, prompt, name)
+            feedback = invoke_judge_model(
+                model, prompt, name, use_case=USE_CASE_CUSTOM_PROMPT_JUDGE
+            )
             feedback.source = source
 
             # Feedback value must be one of the choices
@@ -155,7 +158,7 @@ def _add_structured_output_instructions(prompt: str) -> str:
 Answer ONLY in JSON and NOT in markdown, following the format:
 
 {
-    "rationale": "Reason for the decision. Start each rationale with `Let's think step by step`.",
+    "rationale": "Reason for the decision.",
     "result": "The category chosen."
 }
 """

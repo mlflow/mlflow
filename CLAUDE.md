@@ -2,7 +2,18 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-**For contribution guidelines, code standards, and additional development information not covered here, please refer to [CONTRIBUTING.md](./CONTRIBUTING.md).**
+## Knowledge Cutoff Note
+
+Claude's training data may lag behind current releases. When reviewing docs or code, don't flag unfamiliar names as speculative or non-existent. Assume the authors are referencing newer, valid resources (e.g., model names like GPT-5, GitHub runner types like ubuntu-slim, library versions, etc.).
+
+## Code Style Principles
+
+- Use top-level imports (only use lazy imports when necessary)
+- Only add docstrings in tests when they provide additional context
+- Only add comments that explain non-obvious logic or provide additional context
+- In source files, use full `https://github.com/<owner>/<repo>/issues/<number>` URLs for cross-repository issue references instead of `<owner>/<repo>#<number>`, because the shorthand does not autolink or identify the target type; it remains fine in PR descriptions and issue comments, where GitHub autolinks it.
+- When touching the SQLAlchemy tracking store, keep all workspace-aware paths and validations intact; never drop workspace plumbing even if the change focuses on single-tenant behavior
+- New functionality in the tracking layer should be mirrored by workspace-aware tests (e.g., add workspace variants in `tests/store/tracking/sqlalchemy_store/test_sqlalchemy_workspace_store.py` when applicable)
 
 ## Repository Overview
 
@@ -19,21 +30,21 @@ MLflow is an open-source platform for managing the end-to-end machine learning l
 ### Start the Full Development Environment (Recommended)
 
 ```bash
-# Kill any existing servers
-pkill -f "mlflow server" || true; pkill -f "yarn start" || true
-
 # Start both MLflow backend and React frontend dev servers
-nohup uv run bash dev/run-dev-server.sh > /tmp/mlflow-dev-server.log 2>&1 &
+LOG=$(mktemp) && echo "Logs: $LOG"
+uv run dev/run_dev_server.py > "$LOG" 2>&1 &
 
-# Monitor the logs
-tail -f /tmp/mlflow-dev-server.log
-
-# Servers will be available at:
-# - MLflow backend: http://localhost:5000
-# - React frontend: http://localhost:3000
+# Monitor the logs (server URLs are printed there)
+tail -f "$LOG"
 ```
 
-This uses `uv` (fast Python package manager) to automatically manage dependencies and run the development environment.
+## Debugging
+
+For debugging errors, enable debug logging (must be set before importing mlflow):
+
+```bash
+export MLFLOW_LOGGING_LEVEL=DEBUG
+```
 
 ### Start Development Server with Databricks Backend
 
@@ -47,19 +58,27 @@ export DATABRICKS_TOKEN="your-databricks-token"                # Your Databricks
 export MLFLOW_TRACKING_URI="databricks"                        # Must be set to "databricks"
 export MLFLOW_REGISTRY_URI="databricks-uc"                     # Use "databricks-uc" for Unity Catalog, or "databricks" for workspace model registry
 
-# Start the dev server with these environment variables
-nohup uv run bash dev/run-dev-server.sh > /tmp/mlflow-dev-server.log 2>&1 &
+# Start the dev server with these environment variables (unique log per invocation)
+LOG=$(mktemp) && echo "Logs: $LOG"
+uv run dev/run_dev_server.py > "$LOG" 2>&1 &
 
-# Monitor the logs
-tail -f /tmp/mlflow-dev-server.log
-
-# The MLflow server will now proxy tracking and model registry requests to Databricks
-# Access the UI at http://localhost:3000 to see your Databricks experiments and models
+# Monitor the logs (server URLs are printed there)
+tail -f "$LOG"
 ```
 
 **Note**: The MLflow server acts as a proxy, forwarding API requests to your Databricks workspace while serving the local React frontend. This allows you to develop and test UI changes against real Databricks data.
 
 ## Development Commands
+
+### Package Cooldown Period
+
+7-day cooldown on new package releases to guard against compromised or broken
+versions that get pulled and yanked within a few days. Keep these in sync:
+
+- Python: `exclude-newer = "P7D"` in `pyproject.toml` (`torch`/`torchvision` opted out).
+- JavaScript: `min-release-age=7` in `.npmrc`; `npmMinimalAgeGate: 7d` in `.yarnrc.yml`.
+
+Pass `--min-release-age=7` to any new `npx` invocations.
 
 ### Testing
 
@@ -74,30 +93,12 @@ uv run pytest tests/
 # Run specific test file
 uv run pytest tests/test_version.py
 
-# Run JavaScript tests
-yarn --cwd mlflow/server/js test
-```
+# Run tests with specific package versions
+uv run --with 'abc==1.2.3,xyz==4.5.6' pytest tests/test_version.py
 
-### Code Quality
-
-```bash
-# Python linting and formatting with Ruff
-uv run ruff check . --fix         # Lint with auto-fix
-uv run ruff format .              # Format code
-
-# Check for MLflow spelling typos
-uv run bash dev/mlflow-typo.sh .
-
-# JavaScript linting and formatting
-yarn --cwd mlflow/server/js lint
-yarn --cwd mlflow/server/js prettier:check
-yarn --cwd mlflow/server/js prettier:fix
-
-# Type checking
-yarn --cwd mlflow/server/js type-check
-
-# Run all checks
-yarn --cwd mlflow/server/js check-all
+# Run tests with optional dependencies/extras
+uv run --with transformers pytest tests/transformers
+uv run --extra gateway pytest tests/gateway
 ```
 
 ### Special Testing
@@ -105,9 +106,6 @@ yarn --cwd mlflow/server/js check-all
 ```bash
 # Run tests with minimal dependencies (skinny client)
 uv run bash dev/run-python-skinny-tests.sh
-
-# Test in Docker container
-uv run bash dev/run-test-container.sh
 ```
 
 ### Documentation
@@ -120,13 +118,13 @@ uv run --all-extras bash dev/build-docs.sh --build-api-docs
 uv run --all-extras bash dev/build-docs.sh --build-api-docs --with-r-docs
 
 # Serve documentation locally (after building)
-cd docs && yarn serve --port 8080
+cd docs && npm run serve --port 8080
 ```
 
 ## Important Files
 
 - `pyproject.toml`: Package configuration and tool settings
-- `.python-version`: Minimum Python version (3.10)
+- `.python-version`: Minimum Python version (3.11)
 - `requirements/`: Dependency specifications
 - `mlflow/ml-package-versions.yml`: Supported ML framework versions
 
@@ -134,59 +132,60 @@ cd docs && yarn serve --port 8080
 
 ### Modifying the UI
 
-See `mlflow/server/js/` for frontend development.
+For frontend development (React, TypeScript, UI components), see [mlflow/server/js/CLAUDE.md](./mlflow/server/js/CLAUDE.md) which covers:
 
-## Language-Specific Style Guides
-
-- [Python](/dev/guides/python.md)
+- Development server setup with hot reload
+- Available yarn scripts (testing, linting, formatting, type checking)
+- UI components and design system usage
+- Project structure and best practices
 
 ## Git Workflow
 
 ### Committing Changes
 
-**IMPORTANT**: After making your commits, run pre-commit hooks on your PR changes to ensure code quality:
+When committing changes:
+
+- DCO sign-off: All commits MUST use the `-s` flag (otherwise CI will reject them)
+- Co-Authored-By trailer: Include when Claude Code authors or co-authors changes
+- Pre-commit hooks: Run before committing (see [Pre-commit Hooks](#pre-commit-hooks))
 
 ```bash
-# Make your commit first (with DCO sign-off)
-git commit -s -m "Your commit message"
+# Commit with required DCO sign-off
+git commit -s -m "Your commit message
 
-# Then check all files changed in your PR
-uv run pre-commit run --from-ref origin/master --to-ref HEAD
+Co-Authored-By: Claude <noreply@anthropic.com>"
 
-# Fix any issues and amend your commit if needed
-git add <fixed files>
-git commit --amend -s
-
-# Re-run pre-commit to verify fixes
-uv run pre-commit run --from-ref origin/master --to-ref HEAD
-
-# Only push once all checks pass
+# Push your changes
 git push origin <your-branch>
 ```
 
-This workflow ensures you only check files you've actually modified in your PR, avoiding false positives from unrelated files.
+### Keep Pull Requests to One Concern
 
-**IMPORTANT**: You MUST sign all commits with DCO (Developer Certificate of Origin). Always use the `-s` flag:
+One PR = one concern. Don't bundle unrelated changes. They multiply review
+cost rather than adding to it, and since this repo squash-merges, they land as
+one commit that can't be reverted piece by piece and is hard to reason about
+later. When in doubt, split.
 
-```bash
-# REQUIRED: Always use -s flag when committing
-git commit -s -m "Your commit message"
+### Stacked PRs
 
-# This will NOT work - missing -s flag
-# git commit -m "Your commit message"  ❌
-```
-
-Commits without DCO sign-off will be rejected by CI.
-
-**Frontend Changes**: If your PR touches any code in `mlflow/server/js/`, you MUST run `yarn check-all` before committing:
-
-```bash
-yarn --cwd mlflow/server/js check-all
-```
+Use [gh-stack](https://github.com/github/gh-stack) to manage stacked pull requests.
 
 ### Creating Pull Requests
 
-Follow [the PR template](./.github/pull_request_template.md) when creating pull requests. The template will automatically appear when you create a PR on GitHub.
+- Follow the instructions at the top of [the PR template](./.github/pull_request_template.md) carefully.
+- Inside `gh pr ... --body "$(cat <<'EOF' ... EOF)"`, write backticks plain. The quoted `'EOF'` delimiter already suppresses command substitution, so escaping as `` \` `` is unnecessary and the backslashes get persisted in the PR body, rendering literally instead of as code spans.
+
+  ```bash
+  gh pr create --body "$(cat <<'EOF'
+  Updated \`pyproject.toml\` to bump the version. # BAD
+  Updated `pyproject.toml` to bump the version.   # GOOD
+  EOF
+  )"
+  ```
+
+### Addressing Review Comments
+
+Resolve review threads with a concise reply when no further discussion or action is needed.
 
 ### Checking CI Status
 
@@ -208,42 +207,22 @@ gh run watch
 The repository uses pre-commit for code quality. Install hooks with:
 
 ```bash
-uv run pre-commit install --install-hooks
+uv run --only-group lint pre-commit install --install-hooks
+uv run --only-group lint pre-commit run install-bin -a -v
 ```
 
 Run pre-commit manually:
 
 ```bash
 # Run on all files
-uv run pre-commit run --all-files
-
-# Run on all files, skipping hooks that require external tools
-SKIP=taplo,typos,conftest uv run pre-commit run --all-files
+uv run --only-group lint pre-commit run --all-files
 
 # Run on specific files
-uv run pre-commit run --files path/to/file.py
+uv run --only-group lint pre-commit run --files path/to/file.py
 
 # Run a specific hook
-uv run pre-commit run ruff --all-files
+uv run --only-group lint pre-commit run ruff --all-files
 ```
 
-This runs Ruff, typos checker, and other tools automatically before commits.
-
-**Note about external tools**: Some pre-commit hooks require external tools that aren't Python packages:
-
-- `taplo` - TOML formatter
-- `typos` - Spell checker
-- `conftest` - Policy testing tool
-
-To install these tools:
-
-```bash
-# Install all tools at once (recommended)
-uv run bin/install.py
-```
-
-This automatically downloads and installs the correct versions of all external tools to the `bin/` directory. The tools work on both Linux and ARM Macs.
-
-These tools are optional. Use `SKIP=taplo,typos,conftest` if they're not installed.
-
-**Note**: If the typos hook fails, you only need to fix typos in code that was changed by your PR, not pre-existing typos in the codebase.
+`--only-group lint` keeps uv from syncing the full `dev` environment just to run
+the hooks.

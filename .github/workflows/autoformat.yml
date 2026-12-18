@@ -3,17 +3,27 @@
 name: Autoformat
 on:
   issue_comment:
-    types: [created, edited]
+    types: [created]
+
+concurrency:
+  group: ${{ github.run_id }}
+  cancel-in-progress: false
 
 defaults:
   run:
     shell: bash
 
+env:
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+
+permissions: {}
+cache-mode: none
+
 jobs:
   check-comment:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
-    if: ${{ github.event.issue.pull_request && startsWith(github.event.comment.body, '/autoformat') }}
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/autoformat')
     permissions:
       statuses: write # autoformat.createStatus
       pull-requests: write # autoformat.createReaction on PRs
@@ -27,21 +37,23 @@ jobs:
       base_repo: ${{ fromJSON(steps.judge.outputs.result).base_repo }}
       pull_number: ${{ fromJSON(steps.judge.outputs.result).pull_number }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: |
             .github
-      - uses: ./.github/actions/validate-author
       - name: judge
         id: judge
-        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
+          retries: 3
           script: |
             core.debug(JSON.stringify(context, null, 2));
             const autoformat = require('./.github/workflows/autoformat.js');
             const { comment } = context.payload;
             const shouldAutoformat = autoformat.shouldAutoformat(comment);
             if (shouldAutoformat) {
+              await autoformat.validatePermissions(context, github);
               await autoformat.createReaction(context, github);
               await autoformat.createStatus(context, github, core);
             }
@@ -49,71 +61,86 @@ jobs:
             return { ...pullInfo, shouldAutoformat };
 
       - name: Check maintainer access
-        if: ${{ fromJSON(steps.judge.outputs.result).shouldAutoformat }}
-        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        if: fromJSON(steps.judge.outputs.result).shouldAutoformat
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
+          retries: 3
           script: |
             const autoformat = require('./.github/workflows/autoformat.js');
             await autoformat.checkMaintainerAccess(context, github);
 
   format:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: check-comment
-    if: ${{ needs.check-comment.outputs.should_autoformat == 'true' }}
+    if: needs.check-comment.outputs.should_autoformat == 'true'
     permissions:
       pull-requests: read # view files modified in PR
     outputs:
       reformatted: ${{ steps.patch.outputs.reformatted }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: ${{ needs.check-comment.outputs.repository }}
           ref: ${{ needs.check-comment.outputs.head_ref }}
           # Set fetch-depth to merge the base branch
-          fetch-depth: 300
+          fetch-depth: 100
+      - name: Verify head SHA
+        env:
+          EXPECTED_SHA: ${{ needs.check-comment.outputs.head_sha }}
+        run: |
+          actual_sha="$(git rev-parse HEAD)"
+          if [[ "$actual_sha" != "$EXPECTED_SHA" ]]; then
+            echo "::error::HEAD has changed since the /autoformat comment (expected $EXPECTED_SHA, got $actual_sha). Please re-comment /autoformat."
+            exit 1
+          fi
       - name: Check diff
         id: diff
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PULL_NUMBER: ${{ needs.check-comment.outputs.pull_number }}
         run: |
-          changed_files="$(gh pr view --repo ${{ github.repository }} ${{ needs.check-comment.outputs.pull_number }} --json files --jq '.files.[].path')"
+          changed_files="$(gh pr view --repo $REPO $PULL_NUMBER --json files --jq '.files.[].path')"
           protos=$([[ -z $(echo "$changed_files" | grep '^\(mlflow/protos\|tests/protos\)') ]] && echo "false" || echo "true")
           js=$([[ -z $(echo "$changed_files" | grep '^mlflow/server/js') ]] && echo "false" || echo "true")
           docs=$([[ -z $(echo "$changed_files" | grep '^docs/') ]] && echo "false" || echo "true")
           r=$([[ -z $(echo "$changed_files" | grep '^mlflow/R/mlflow') ]] && echo "false" || echo "true")
           db=$([[ -z $(echo "$changed_files" | grep '^mlflow/store/db_migrations/') ]] && echo "false" || echo "true")
+          api=$([[ -z $(echo "$changed_files" | grep -E '(^mlflow/.*\.py$|^docs/api_reference/.*\.rst$)') ]] && echo "false" || echo "true")
           echo "protos=$protos" >> $GITHUB_OUTPUT
           echo "js=$js" >> $GITHUB_OUTPUT
+          echo "docs=$docs" >> $GITHUB_OUTPUT
           echo "r=$r" >> $GITHUB_OUTPUT
           echo "db=$db" >> $GITHUB_OUTPUT
+          echo "api=$api" >> $GITHUB_OUTPUT
       # Merge the base branch (which is usually master) to apply formatting using the latest configurations.
       - name: Merge base branch
+        env:
+          BASE_REPO: ${{ needs.check-comment.outputs.base_repo }}
+          BASE_REF: ${{ needs.check-comment.outputs.base_ref }}
         run: |
-          git config user.name 'mlflow-app[bot]'
-          git config user.email 'mlflow-app[bot]@users.noreply.github.com'
-          git remote add base https://github.com/${{ needs.check-comment.outputs.base_repo }}.git
-          git fetch base ${{ needs.check-comment.outputs.base_ref }}
-          git merge base/${{ needs.check-comment.outputs.base_ref }}
+          # This identity is only used for the temporary merge commit and is not pushed.
+          git config user.name 'name'
+          git config user.email 'email'
+          git remote add base https://github.com/$BASE_REPO.git
+          git fetch base $BASE_REF
+          git merge base/$BASE_REF
       - uses: ./.github/actions/setup-python
       # ************************************************************************
       # pre-commit
       # ************************************************************************
       - run: |
-          pip install -r requirements/lint-requirements.txt
-          pre-commit install --install-hooks
-          pre-commit run install-bin -a -v
-          pre-commit run --all-files --color=always || true
+          uv run --only-group lint pre-commit install --install-hooks
+          uv run --only-group lint pre-commit run install-bin -a -v
+          uv run --only-group lint pre-commit run --all-files --color=always || true
       # ************************************************************************
       # protos
       # ************************************************************************
       - if: steps.diff.outputs.protos == 'true'
         env:
           DOCKER_BUILDKIT: 1
-        run: |
-          pip install --upgrade pip
-          pip install .
-      - if: steps.diff.outputs.protos == 'true'
         run: |
           # Run the script multiple times. The changes generated by the first run
           # may trigger additional changes, which need to be applied in subsequent runs.
@@ -125,7 +152,6 @@ jobs:
       # ************************************************************************
       - if: steps.diff.outputs.db == 'true'
         run: |
-          pip install .
           tests/db/update_schemas.sh
       # ************************************************************************
       # js
@@ -135,7 +161,7 @@ jobs:
       - if: steps.diff.outputs.js == 'true'
         working-directory: mlflow/server/js
         run: |
-          yarn install
+          yarn install --immutable
       - if: steps.diff.outputs.js == 'true'
         working-directory: mlflow/server/js
         run: |
@@ -161,63 +187,107 @@ jobs:
         run: |
           ./build-rdoc.sh
       # ************************************************************************
+      # API Reference
+      # ************************************************************************
+      - name: Build API reference
+        if: steps.diff.outputs.api == 'true'
+        env:
+          # DeepEval 2.9.3 initializes Sentry with an option removed in sentry-sdk 3.x.
+          DEEPEVAL_TELEMETRY_OPT_OUT: "YES"
+        run: |
+          uv sync --group docs --extra gateway
+          uv pip install -r requirements/torch.txt
+          uv run --directory docs/api_reference make dummy
+      # ************************************************************************
       # Upload patch
       # ************************************************************************
       - name: Create patch
         id: patch
+        env:
+          RUN_ID: ${{ github.run_id }}
         run: |
           git add -N .
-          git diff > ${{ github.run_id }}.diff
-          reformatted=$([[ -s ${{ github.run_id }}.diff ]] && echo "true" || echo "false")
+          git diff > $RUN_ID.diff
+          reformatted=$([[ -s $RUN_ID.diff ]] && echo "true" || echo "false")
           echo "reformatted=$reformatted" >> $GITHUB_OUTPUT
 
       - name: Upload patch
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ github.run_id }}.diff
           path: ${{ github.run_id }}.diff
+          retention-days: 1
+          if-no-files-found: ignore
 
   push:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: [check-comment, format]
-    if: ${{ needs.format.outputs.reformatted == 'true' }}
+    if: needs.format.outputs.reformatted == 'true'
     permissions:
       contents: read
     outputs:
       head_sha: ${{ steps.push.outputs.head_sha }}
     steps:
-      - uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token
         with:
-          app-id: ${{ secrets.APP_ID }}
+          client-id: ${{ secrets.APP_CLIENT_ID }}
           # See https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps
           # for how to rotate the private key
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+          owner: mlflow
+          repositories: mlflow
+          permission-contents: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: true
           repository: ${{ needs.check-comment.outputs.repository }}
           ref: ${{ needs.check-comment.outputs.head_ref }}
           # Set fetch-depth to merge the base branch
-          fetch-depth: 300
+          fetch-depth: 100
           # As reported in https://github.com/orgs/community/discussions/25702, if an action pushes
           # code using `GITHUB_TOKEN`, that won't trigger new workflow runs on the PR.
           # A personal access token is required to trigger new workflow runs.
           token: ${{ steps.app-token.outputs.token }}
+
+      - name: Verify head SHA
+        env:
+          EXPECTED_SHA: ${{ needs.check-comment.outputs.head_sha }}
+        run: |
+          actual_sha="$(git rev-parse HEAD)"
+          if [[ "$actual_sha" != "$EXPECTED_SHA" ]]; then
+            echo "::error::HEAD has changed since the /autoformat comment (expected $EXPECTED_SHA, got $actual_sha). Please re-comment /autoformat."
+            exit 1
+          fi
+
+      - name: Configure git
+        env:
+          AUTHOR_LOGIN: ${{ github.event.issue.user.login }}
+          AUTHOR_ID: ${{ github.event.issue.user.id }}
+          AUTHOR_TYPE: ${{ github.event.issue.user.type }}
+        run: |
+          if [ "$AUTHOR_TYPE" = "Bot" ]; then
+            LOGIN="mlflow-app[bot]"
+            ID=191841109
+          else
+            LOGIN="$AUTHOR_LOGIN"
+            ID="$AUTHOR_ID"
+          fi
+          git config user.name "$LOGIN"
+          git config user.email "${ID}+${LOGIN}@users.noreply.github.com"
 
       - name: Merge base branch
         env:
           BASE_REPO: ${{ needs.check-comment.outputs.base_repo }}
           BASE_REF: ${{ needs.check-comment.outputs.base_ref }}
         run: |
-          git config user.name 'mlflow-app[bot]'
-          git config user.email 'mlflow-app[bot]@users.noreply.github.com'
           git remote add base https://github.com/${BASE_REPO}.git
           git fetch base $BASE_REF
           git merge base/${BASE_REF}
 
       - name: Download patch
-        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ github.run_id }}.diff
           path: /tmp
@@ -226,16 +296,15 @@ jobs:
         id: push
         env:
           RUN_ID: ${{ github.run_id }}
-          REPOSITORY: ${{ github.repository }}
         run: |
           git apply /tmp/${RUN_ID}.diff
           git add .
-          git commit -sm "Autoformat: https://github.com/${REPOSITORY}/actions/runs/${RUN_ID}"
+          git commit -sm "Autoformat: $RUN_URL"
           echo "head_sha=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
           git push
 
   update-status:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     needs: [check-comment, format, push]
     if: always() && needs.check-comment.outputs.should_autoformat == 'true'
@@ -243,18 +312,24 @@ jobs:
       statuses: write # To update check statuses
       actions: write # To approve workflow runs
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: |
             .github
       - name: Update status
-        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          NEEDS_JSON: ${{ toJson(needs) }}
+          HEAD_SHA: ${{ needs.check-comment.outputs.head_sha }}
+          PUSH_HEAD_SHA: ${{ needs.push.outputs.head_sha }}
         with:
+          retries: 3
           script: |
-            const needs = ${{ toJson(needs) }};
-            const head_sha = '${{ needs.check-comment.outputs.head_sha }}'
+            const needs = JSON.parse(process.env.NEEDS_JSON);
+            const head_sha = process.env.HEAD_SHA;
             const autoformat = require('./.github/workflows/autoformat.js');
-            const push_head_sha = '${{ needs.push.outputs.head_sha }}';
+            const push_head_sha = process.env.PUSH_HEAD_SHA;
             if (push_head_sha) {
               await autoformat.approveWorkflowRuns(context, github, push_head_sha);
             }

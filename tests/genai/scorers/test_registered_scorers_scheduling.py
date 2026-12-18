@@ -1,5 +1,3 @@
-"""Tests for registered scorer functionality."""
-
 from unittest.mock import patch
 
 import pytest
@@ -7,6 +5,37 @@ import pytest
 from mlflow.exceptions import MlflowException
 from mlflow.genai.scorers import Guidelines, scorer
 from mlflow.genai.scorers.base import Scorer, ScorerSamplingConfig
+
+
+@pytest.fixture(autouse=True)
+def mock_databricks_runtime():
+    from mlflow.genai.scorers.registry import DatabricksStore
+
+    with (
+        patch("mlflow.tracking.get_tracking_uri", return_value="databricks"),
+        patch(
+            "mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks"
+        ),
+        patch("mlflow.genai.scorers.base.is_databricks_uri", return_value=True),
+        patch("mlflow.genai.scorers.registry._get_scorer_store") as mock_get_store,
+    ):
+        mock_store = DatabricksStore()
+        mock_get_store.return_value = mock_store
+        yield
+
+
+@pytest.fixture
+def mock_register_scorer():
+    def register_scorer(experiment_id, scorer):
+        scorer._experiment_id = experiment_id
+        scorer._sampling_config = ScorerSamplingConfig(sample_rate=0.0, filter_string=None)
+        return 1
+
+    with patch(
+        "mlflow.genai.scorers.registry.DatabricksStore.register_scorer",
+        side_effect=register_scorer,
+    ) as mock_register:
+        yield mock_register
 
 
 @scorer
@@ -21,15 +50,9 @@ def serialization_scorer(outputs) -> bool:
     return len(outputs) > 5
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-@patch("mlflow.genai.scorers.registry.DatabricksStore.add_registered_scorer")
-def test_scorer_register(mock_add, mock_get_tracking_uri):
-    """Test registering a scorer."""
-    # Test decorator scorer
+def test_scorer_register(mock_register_scorer):
     my_scorer = length_check
     registered = my_scorer.register(name="my_length_check")
-
-    mock_get_tracking_uri.assert_called_once()
 
     # Check immutability - returns new instance
     assert registered is not my_scorer
@@ -41,47 +64,40 @@ def test_scorer_register(mock_add, mock_get_tracking_uri):
     assert my_scorer.name == "length_check"
     assert my_scorer._sampling_config is None
 
-    # Check the mock was called correctly
-    mock_add.assert_called_once()
-    call_args = mock_add.call_args.kwargs
-    assert call_args["name"] == "my_length_check"
-    assert call_args["sample_rate"] == 0.0
-    assert call_args["filter_string"] is None
+    mock_register_scorer.assert_called_once()
+    assert mock_register_scorer.call_args.args[1].name == "my_length_check"
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-@patch("mlflow.genai.scorers.registry.DatabricksStore.add_registered_scorer")
-def test_scorer_register_default_name(mock_add, _):
-    """Test registering with default name."""
+def test_scorer_register_default_name(mock_register_scorer):
     my_scorer = length_check
     registered = my_scorer.register()
 
     assert registered.name == "length_check"  # Uses scorer's name
-    mock_add.assert_called_once()
-    assert mock_add.call_args.kwargs["name"] == "length_check"
+    mock_register_scorer.assert_called_once()
+    assert mock_register_scorer.call_args.args[1].name == "length_check"
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-@patch("mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer")
-def test_scorer_start(mock_update, mock_get_tracking_uri):
-    """Test starting a scorer."""
+def test_scorer_start():
     my_scorer = length_check
     my_scorer = my_scorer._create_copy()
     my_scorer.name = "my_length_check"
     my_scorer._sampling_config = ScorerSamplingConfig(sample_rate=0.0)
 
-    # Mock the return value
-    mock_update.return_value = my_scorer._create_copy()
-    mock_update.return_value.name = "my_length_check"
-    mock_update.return_value._sampling_config = ScorerSamplingConfig(
-        sample_rate=0.5, filter_string="trace.status = 'OK'"
-    )
+    with patch(
+        "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+    ) as mock_update:
+        # Mock the return value
+        mock_update.return_value = my_scorer._create_copy()
+        mock_update.return_value.name = "my_length_check"
+        mock_update.return_value._sampling_config = ScorerSamplingConfig(
+            sample_rate=0.5, filter_string="trace.status = 'OK'"
+        )
 
-    started = my_scorer.start(
-        sampling_config=ScorerSamplingConfig(sample_rate=0.5, filter_string="trace.status = 'OK'")
-    )
-
-    mock_get_tracking_uri.assert_called_once()
+        started = my_scorer.start(
+            sampling_config=ScorerSamplingConfig(
+                sample_rate=0.5, filter_string="trace.status = 'OK'"
+            )
+        )
 
     # Check immutability
     assert started is not my_scorer
@@ -100,16 +116,26 @@ def test_scorer_start(mock_update, mock_get_tracking_uri):
     assert call_args["filter_string"] == "trace.status = 'OK'"
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
 @pytest.mark.parametrize("sample_rate", [0, -0.1])
-def test_scorer_start_with_zero_sample_rate_raises_error(_, sample_rate):
+def test_scorer_start_with_zero_sample_rate_raises_error(sample_rate):
     with pytest.raises(MlflowException, match="sample rate must be greater than 0"):
         length_check.start(sampling_config=ScorerSamplingConfig(sample_rate=sample_rate))
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-def test_scorer_start_not_registered(_):
-    """Test starting a scorer that isn't registered."""
+@pytest.mark.parametrize("sample_rate", [None, "0.5"])
+def test_scorer_start_requires_numeric_sample_rate(sample_rate):
+    with (
+        patch(
+            "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+        ) as mock_update,
+        pytest.raises(MlflowException, match="sample rate must be a number"),
+    ):
+        length_check.start(sampling_config=ScorerSamplingConfig(sample_rate=sample_rate))
+
+    mock_update.assert_not_called()
+
+
+def test_scorer_start_not_registered():
     my_scorer = length_check
 
     # Should work fine - start doesn't require pre-registration
@@ -118,30 +144,29 @@ def test_scorer_start_not_registered(_):
     ) as mock_update:
         mock_update.return_value = my_scorer._create_copy()
         my_scorer.start(sampling_config=ScorerSamplingConfig(sample_rate=0.5))
-        assert mock_update.called
+
+    assert mock_update.called
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-@patch("mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer")
-def test_scorer_update(mock_update, mock_get_tracking_uri):
-    """Test updating a scorer."""
+def test_scorer_update():
     my_scorer = length_check
     my_scorer = my_scorer._create_copy()
     my_scorer.name = "my_length_check"
     my_scorer._sampling_config = ScorerSamplingConfig(sample_rate=0.5, filter_string="old filter")
 
-    # Mock the return value
-    mock_update.return_value = my_scorer._create_copy()
-    mock_update.return_value._sampling_config = ScorerSamplingConfig(
-        sample_rate=0.4, filter_string="old filter"
-    )
+    with patch(
+        "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+    ) as mock_update:
+        # Mock the return value
+        mock_update.return_value = my_scorer._create_copy()
+        mock_update.return_value._sampling_config = ScorerSamplingConfig(
+            sample_rate=0.4, filter_string="old filter"
+        )
 
-    # Update with new config
-    updated = my_scorer.update(
-        sampling_config=ScorerSamplingConfig(sample_rate=0.4, filter_string="old filter")
-    )
-
-    mock_get_tracking_uri.assert_called_once()
+        # Update with new config
+        updated = my_scorer.update(
+            sampling_config=ScorerSamplingConfig(sample_rate=0.4, filter_string="old filter")
+        )
 
     assert updated._sampling_config.sample_rate == 0.4
     assert updated._sampling_config.filter_string == "old filter"
@@ -154,53 +179,95 @@ def test_scorer_update(mock_update, mock_get_tracking_uri):
     assert call_args["filter_string"] == "old filter"
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-@patch("mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer")
-def test_scorer_stop(mock_update, _):
-    """Test stopping a scorer."""
+def test_scorer_update_rejects_nonnumeric_sample_rate():
+    with (
+        patch(
+            "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+        ) as mock_update,
+        pytest.raises(MlflowException, match="sample rate must be a number"),
+    ):
+        length_check.update(sampling_config=ScorerSamplingConfig(sample_rate="0.5"))
+
+    mock_update.assert_not_called()
+
+
+def test_scorer_update_allows_omitted_sample_rate():
+    with patch(
+        "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+    ) as mock_update:
+        mock_update.return_value = length_check._create_copy()
+        length_check.update(
+            sampling_config=ScorerSamplingConfig(filter_string="trace.status = 'OK'")
+        )
+
+    mock_update.assert_called_once()
+    assert mock_update.call_args.kwargs["sample_rate"] is None
+
+
+def test_scorer_stop():
     my_scorer = length_check
     my_scorer = my_scorer._create_copy()
     my_scorer.name = "my_length_check"
     my_scorer._sampling_config = ScorerSamplingConfig(sample_rate=0.5)
 
-    # Mock the return value
-    mock_update.return_value = my_scorer._create_copy()
-    mock_update.return_value._sampling_config = ScorerSamplingConfig(sample_rate=0.0)
+    with patch(
+        "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+    ) as mock_update:
+        # Mock the return value
+        mock_update.return_value = my_scorer._create_copy()
+        mock_update.return_value._sampling_config = ScorerSamplingConfig(sample_rate=0.0)
 
-    stopped = my_scorer.stop()
+        stopped = my_scorer.stop()
 
     assert stopped._sampling_config.sample_rate == 0.0
     mock_update.assert_called_once()
     assert mock_update.call_args.kwargs["sample_rate"] == 0.0
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-@patch("mlflow.genai.scorers.registry.DatabricksStore.add_registered_scorer")
-def test_scorer_register_with_experiment_id(mock_add, _):
-    """Test registering a scorer with experiment_id."""
+@pytest.mark.parametrize(("method", "hinted"), [("start", True), ("update", False)])
+def test_only_start_hints_agent_about_monitoring_wait(method, hinted):
+    with (
+        patch(
+            "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+        ) as mock_update,
+        patch("mlflow.agent.hint.maybe_warn_agent") as warn,
+    ):
+        mock_update.return_value = length_check._create_copy()
+        getattr(length_check, method)(sampling_config=ScorerSamplingConfig(sample_rate=0.5))
+
+    mock_update.assert_called_once()
+    if hinted:
+        warn.assert_called_once()
+        issue_id, message = warn.call_args.args
+        assert issue_id == "databricks-monitoring-started"
+        assert "\n" not in message
+    else:
+        warn.assert_not_called()
+
+
+def test_scorer_register_with_experiment_id(mock_register_scorer):
     my_scorer = length_check
     my_scorer.register(name="test_scorer", experiment_id="exp123")
 
-    mock_add.assert_called_once()
-    call_args = mock_add.call_args.kwargs
-    assert call_args["experiment_id"] == "exp123"
-    assert call_args["name"] == "test_scorer"
+    mock_register_scorer.assert_called_once()
+    assert mock_register_scorer.call_args.args[0] == "exp123"
+    assert mock_register_scorer.call_args.args[1].name == "test_scorer"
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-@patch("mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer")
-def test_scorer_start_with_name_param(mock_update, _):
-    """Test starting a scorer using name parameter."""
+def test_scorer_start_with_name_param():
     my_scorer = length_check
     # Scorer doesn't need name modification
 
-    mock_update.return_value = my_scorer._create_copy()
-    mock_update.return_value.name = "different_name"
-    mock_update.return_value._sampling_config = ScorerSamplingConfig(sample_rate=0.7)
+    with patch(
+        "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+    ) as mock_update:
+        mock_update.return_value = my_scorer._create_copy()
+        mock_update.return_value.name = "different_name"
+        mock_update.return_value._sampling_config = ScorerSamplingConfig(sample_rate=0.7)
 
-    started = my_scorer.start(
-        name="different_name", sampling_config=ScorerSamplingConfig(sample_rate=0.7)
-    )
+        started = my_scorer.start(
+            name="different_name", sampling_config=ScorerSamplingConfig(sample_rate=0.7)
+        )
 
     assert started.name == "different_name"
     assert started._sampling_config.sample_rate == 0.7
@@ -210,44 +277,39 @@ def test_scorer_start_with_name_param(mock_update, _):
     assert call_args["name"] == "different_name"
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-@patch("mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer")
-def test_scorer_update_with_all_params(mock_update, _):
-    """Test updating with all parameters."""
+def test_scorer_update_with_all_params():
     my_scorer = length_check
     my_scorer = my_scorer._create_copy()
     my_scorer.name = "original_name"
 
-    mock_update.return_value = my_scorer._create_copy()
-    mock_update.return_value._sampling_config = ScorerSamplingConfig(
-        sample_rate=0.9, filter_string="new_filter"
-    )
+    with patch(
+        "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+    ) as mock_update:
+        mock_update.return_value = my_scorer._create_copy()
+        mock_update.return_value._sampling_config = ScorerSamplingConfig(
+            sample_rate=0.9, filter_string="new_filter"
+        )
 
-    my_scorer.update(
-        name="override_name",
-        experiment_id="exp456",
-        sampling_config=ScorerSamplingConfig(sample_rate=0.9, filter_string="new_filter"),
-    )
+        my_scorer.update(
+            name="override_name",
+            sampling_config=ScorerSamplingConfig(sample_rate=0.9, filter_string="new_filter"),
+        )
 
     mock_update.assert_called_once()
     call_args = mock_update.call_args.kwargs
     assert call_args["name"] == "override_name"
-    assert call_args["experiment_id"] == "exp456"
+    assert call_args["experiment_id"] is None
     assert call_args["sample_rate"] == 0.9
     assert call_args["filter_string"] == "new_filter"
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-@patch("mlflow.genai.scorers.registry.DatabricksStore.add_registered_scorer")
-def test_builtin_scorer_register(mock_add, _):
-    """Test registering a builtin scorer with custom name."""
+def test_builtin_scorer_register(mock_register_scorer):
     guidelines_scorer = Guidelines(guidelines="Be helpful")
 
     # Verify original serialization
     original_dump = guidelines_scorer.model_dump()
     assert original_dump["name"] == "guidelines"
 
-    # Register with custom name
     registered = guidelines_scorer.register(name="my_guidelines")
 
     assert registered is not guidelines_scorer
@@ -267,28 +329,26 @@ def test_builtin_scorer_register(mock_add, _):
     assert original_dump_after["name"] == "guidelines"
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-@patch("mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer")
-def test_builtin_scorer_update(mock_update, _):
-    """Test updating a builtin scorer."""
+def test_builtin_scorer_update():
     guidelines_scorer = Guidelines(guidelines="Be helpful")
     guidelines_scorer = guidelines_scorer._create_copy()
     guidelines_scorer.name = "my_guidelines"
     guidelines_scorer._sampling_config = ScorerSamplingConfig(sample_rate=0.5)
 
-    # Mock the return value
-    mock_update.return_value = guidelines_scorer._create_copy()
-    mock_update.return_value._sampling_config = ScorerSamplingConfig(sample_rate=0.3)
+    with patch(
+        "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
+    ) as mock_update:
+        # Mock the return value
+        mock_update.return_value = guidelines_scorer._create_copy()
+        mock_update.return_value._sampling_config = ScorerSamplingConfig(sample_rate=0.3)
 
-    updated = guidelines_scorer.update(sampling_config=ScorerSamplingConfig(sample_rate=0.3))
+        updated = guidelines_scorer.update(sampling_config=ScorerSamplingConfig(sample_rate=0.3))
 
     assert updated._sampling_config.sample_rate == 0.3
     assert updated.guidelines == "Be helpful"  # Original field preserved
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-def test_all_methods_are_immutable(_):
-    """Test that all methods return new instances and don't modify the original."""
+def test_all_methods_are_immutable(mock_register_scorer):
     original = length_check
 
     # Set up some state
@@ -297,10 +357,9 @@ def test_all_methods_are_immutable(_):
     original._sampling_config = ScorerSamplingConfig(sample_rate=0.1, filter_string="original")
 
     # Test each method
-    with patch("mlflow.genai.scorers.registry.DatabricksStore.add_registered_scorer"):
-        registered = original.register(name="new_name")
-        assert registered is not original
-        assert original.name == "original_name"  # Unchanged
+    registered = original.register(name="new_name")
+    assert registered is not original
+    assert original.name == "original_name"  # Unchanged
 
     with patch(
         "mlflow.genai.scorers.registry.DatabricksStore.update_registered_scorer"
@@ -332,10 +391,7 @@ def test_all_methods_are_immutable(_):
         assert original._sampling_config.sample_rate == 0.1  # Unchanged
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-def test_class_scorer_cannot_be_registered(_):
-    """Test that class-based scorers cannot be registered."""
-
+def test_class_scorer_cannot_be_registered():
     class CustomScorer(Scorer):
         name: str = "custom"
 
@@ -358,9 +414,7 @@ def test_class_scorer_cannot_be_registered(_):
         custom_scorer.stop()
 
 
-@patch("mlflow.tracking._tracking_service.utils.get_tracking_uri", return_value="databricks")
-def test_register_with_custom_name_updates_serialization(_):
-    """Test that registering with a custom name properly updates serialization data."""
+def test_register_with_custom_name_updates_serialization(mock_register_scorer):
     # Use the pre-defined scorer to avoid source extraction issues
     test_scorer = serialization_scorer
 
@@ -368,9 +422,7 @@ def test_register_with_custom_name_updates_serialization(_):
     original_dump = test_scorer.model_dump()
     assert original_dump["name"] == "serialization_scorer"
 
-    # Register with custom name
-    with patch("mlflow.genai.scorers.registry.DatabricksStore.add_registered_scorer") as mock_add:
-        registered = test_scorer.register(name="custom_test_name")
+    registered = test_scorer.register(name="custom_test_name")
 
     # Verify the registered scorer has the correct name
     assert registered.name == "custom_test_name"
@@ -383,5 +435,5 @@ def test_register_with_custom_name_updates_serialization(_):
     assert test_scorer.name == "serialization_scorer"
 
     # Verify the server was called with the correct name
-    mock_add.assert_called_once()
-    assert mock_add.call_args.kwargs["name"] == "custom_test_name"
+    mock_register_scorer.assert_called_once()
+    assert mock_register_scorer.call_args.args[1].name == "custom_test_name"

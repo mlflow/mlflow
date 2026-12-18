@@ -1,20 +1,28 @@
+---
+title: LLM and Agent Evaluation
+description: Systematically measure, improve, and monitor the quality of your agent and LLM applications with MLflow's built-in and custom scorers.
+---
+
 import Tabs from "@theme/Tabs"
 import TabItem from "@theme/TabItem"
-import { CardGroup, TitleCard } from "@site/src/components/Card";
-import FeatureHighlights from "@site/src/components/FeatureHighlights";
 import ImageBox from "@site/src/components/ImageBox";
 import TabsWrapper from "@site/src/components/TabsWrapper";
 import TilesGrid from "@site/src/components/TilesGrid";
 import TileCard from "@site/src/components/TileCard";
-import { Rocket, Target, MessageSquare, Scale } from "lucide-react";
+import { Rocket, Scale } from "lucide-react";
+import useBaseUrl from '@docusaurus/useBaseUrl';
+import GenAIDemoCard from "@site/src/content/genai_demo_card.mdx";
 
-# Evaluating LLMs/Agents with MLflow
+# Evaluating LLMs and Agents with MLflow
 
-MLflow's evaluation and monitoring capabilities help you systematically measure, improve, and maintain the quality of your GenAI applications throughout their lifecycle from development through production.
+MLflow's evaluation and monitoring capabilities help you systematically measure, improve, and maintain the quality of your LLM applications and AI agents throughout their lifecycle from development through production.
 
-<ImageBox src="/images/mlflow-3/eval-monitor/evaluation-result-video.gif" alt="Prompt Evaluation" />
+<video src={useBaseUrl("/images/mlflow-3/eval-monitor/evaluation-result-video.mp4")} controls loop autoPlay muted aria-label="Prompt Evaluation" />
 
-A core tenet of MLflow's evaluation capabilities is **Evaluation-Driven Development**. This is an emerging practice to tackle the challenge of building high-quality LLM/Agentic applications. MLflow is an **end-to-end** platform that is designed to support this practice and help you deploy AI applications with confidence.
+<br/>
+<GenAIDemoCard />
+
+A core tenet of MLflow's evaluation capabilities is **Evaluation-Driven Development**. This is an emerging practice to tackle the challenge of building high-quality LLM/Agentic applications. MLflow is an open source AI engineering platform that is designed to support this practice and help you quickly build production-quality AI agents and LLM applications.
 
 <ImageBox src="/images/mlflow-3/eval-monitor/evaluation-driven-development.png" alt="Evaluation Driven Development" width="90%"/>
 
@@ -22,23 +30,23 @@ A core tenet of MLflow's evaluation capabilities is **Evaluation-Driven Developm
 
 <TabsWrapper>
   <Tabs>
-  <TabItem value="evaluation" label="Systematic Evaluation">
+  <TabItem value="dataset" label="Dataset Management">
     <div class="flex-column">
       <div class="flex-row">
         <div class="flex-item">
 
-        #### Evaluate and Enhance quality
+        #### Create and maintain a High-Quality Dataset
 
-        Systematically assessing and improving the quality of GenAI applications is a challenge. MLflow provides a comprehensive set of tools to help you evaluate and enhance the quality of your applications.
+        Before you can evaluate your LLM application or AI agent, you need test data. **Evaluation Datasets** provide a centralized repository for managing test cases, ground truth expectations, and evaluation data at scale.
 
-        Being the industry's most-trusted experiment tracking platform, MLflow provides a strong foundation for tracking your evaluation results and effectively collaborating with your team.
+        Think of Evaluation Datasets as your "test database" - a single source of truth for all the data needed to evaluate your AI systems. They transform ad-hoc testing into systematic quality assurance.
 
-        [Learn more →](/genai/eval-monitor/quickstart)
+        [Learn more →](/genai/datasets)
 
         </div>
 
         <div class="flex-item padding-md">
-          ![Trace Evaluation](/images/llms/tracing/genai-evaluation-compare.png)
+          ![Trace Dataset](/images/llms/tracing/genai-trace-dataset.png)
         </div>
       </div>
     </div>
@@ -51,11 +59,11 @@ A core tenet of MLflow's evaluation capabilities is **Evaluation-Driven Developm
 
         #### Track Annotation and Human Feedbacks
 
-        Human feedback is essential for building high-quality GenAI applications that meet user expectations. MLflow supports collecting, managing, and utilizing feedback from end-users and domain experts.
+        Human feedback is essential for building high-quality LLM applications and AI agents that meet user expectations. MLflow supports collecting, managing, and utilizing feedback from end-users and domain experts.
 
         Feedbacks are attached to traces and recorded with metadata, including user, timestamp, revisions, etc.
 
-        [Learn more →](/genai/tracing/collect-user-feedback)
+        [Learn more →](/genai/assessments/feedback)
 
         </div>
 
@@ -73,9 +81,9 @@ A core tenet of MLflow's evaluation capabilities is **Evaluation-Driven Developm
 
         #### Scale Quality Assessment with Automation
 
-        Quality assessment is a critical part of building high-quality GenAI applications, however, it is often time-consuming and requires human expertise. LLMs are powerful tools to automate quality assessment.
+        Quality assessment is a critical part of building high-quality LLM applications and AI agents, however, it is often time-consuming and requires human expertise. LLMs are powerful tools to automate quality assessment.
 
-        MLflow offers various built-in LLM-as-a-Judge scorers to help automate the process, as well as a flexible toolset to build your own LLM judges with ease.
+        MLflow offers various built-in [LLM-as-a-Judge](https://mlflow.org/llm-evaluation) scorers to help automate the process, as well as a flexible toolset to build your own LLM judges with ease.
 
         [Learn more →](/genai/eval-monitor)
 
@@ -88,7 +96,28 @@ A core tenet of MLflow's evaluation capabilities is **Evaluation-Driven Developm
     </div>
 
   </TabItem>
+  <TabItem value="evaluation" label="Systematic Evaluation">
+    <div class="flex-column">
+      <div class="flex-row">
+        <div class="flex-item">
 
+        #### Evaluate and Enhance quality
+
+        Systematically assessing and improving the quality of LLM applications and AI agents is a challenge. MLflow provides a comprehensive set of tools to help you evaluate and enhance the quality of your applications.
+
+        Being the industry's most-trusted open source [AI engineering platform](https://mlflow.org/genai) for agents and LLM applications, MLflow provides a strong foundation for tracking your evaluation results and effectively collaborating with your team.
+
+        [Learn more →](/genai/eval-monitor/quickstart)
+
+        </div>
+
+        <div class="flex-item padding-md">
+          ![Trace Evaluation](/images/llms/tracing/genai-evaluation-compare.png)
+        </div>
+      </div>
+    </div>
+
+  </TabItem>
   <TabItem value="production-monitoring" label="Production Monitoring">
     <div class="flex-column">
       <div class="flex-row">
@@ -96,7 +125,7 @@ A core tenet of MLflow's evaluation capabilities is **Evaluation-Driven Developm
 
         #### Monitor Applications in Production
 
-        Understanding and optimizing GenAI application performance is crucial for efficient operations. MLflow Tracing captures key metrics like latency and token usage at each step, as well as various quality metrics, helping you identify bottlenecks, monitor efficiency, and find optimization opportunities.
+        Understanding and optimizing LLM application and AI agent performance is crucial for efficient operations. [MLflow Tracing](https://mlflow.org/llm-tracing) captures key metrics like latency and token usage at each step, as well as various quality metrics, helping you identify bottlenecks, monitor efficiency, and find optimization opportunities.
 
         [Learn more →](/genai/tracing/prod-tracing)
 
@@ -104,28 +133,6 @@ A core tenet of MLflow's evaluation capabilities is **Evaluation-Driven Developm
 
         <div class="flex-item padding-md">
           ![Monitoring](/images/llms/tracing/genai-monitoring.png)
-        </div>
-      </div>
-    </div>
-
-  </TabItem>
-  <TabItem value="dataset" label="Dataset Collection">
-    <div class="flex-column">
-      <div class="flex-row">
-        <div class="flex-item">
-
-        #### Create a High-Quality Dataset from Real World Traffic
-
-        Evaluating the performance of your GenAI application is crucial, but creating a reliable evaluation dataset is challenging.
-
-        Traces from production systems capture perfect data for building high-quality datasets with precise details for internal components like retrievers and tools.
-
-        [Learn more →](/genai/tracing/search-traces/#creating-evaluation-datasets)
-
-        </div>
-
-        <div class="flex-item padding-md">
-          ![Trace Dataset](/images/llms/tracing/genai-trace-dataset.png)
         </div>
       </div>
     </div>
@@ -185,9 +192,7 @@ dataset = [
     },
     {
         "inputs": {"question": "Can MLflow create a taco for my lunch?"},
-        "expectations": {
-            "expected_response": "No, unfortunately, MLflow is not a taco maker."
-        },
+        "expectations": {"expected_response": "No, unfortunately, MLflow is not a taco maker."},
     },
 ]
 
@@ -215,13 +220,13 @@ results = mlflow.genai.evaluate(
 
 ## Review the results
 
-Open the MLflow UI to review the evaluation results. If you are using OSS MLflow, you can use the following command to start the UI:
+Open the MLflow UI to review the evaluation results. You can use the following command to start the UI:
 
 ```bash
-mlflow ui --port 5000
+mlflow server --port 5000
 ```
 
-If you are using cloud-based MLflow, open the experiment page in the platform. You should see a new evaluation run is created under the "Runs" tab. Click on the run name to view the evaluation results.
+You should see a new evaluation run is created under the "Runs" tab. Click on the run name to view the evaluation results.
 
 <ImageBox src="/images/mlflow-3/eval-monitor/quickstart-eval-hero.png" alt="Evaluation Results" />
 

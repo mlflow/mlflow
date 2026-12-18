@@ -47,7 +47,7 @@ def test_context_get_run_id_explicitly_set():
             nonlocal run_id
             run_id = get_context().get_mlflow_run_id()
 
-        thread = threading.Thread(target=_target)
+        thread = threading.Thread(name="test-evaluate-context", target=_target)
         thread.start()
         assert run_id == "test-run-id"
 
@@ -64,10 +64,13 @@ def test_context_get_user_name(monkeypatch):
     _test()
 
 
-@mock.patch("mlflow.tracking.context.default_context.DefaultRunContext.tags", return_value={})
-def test_context_get_user_name_no_user_set(mock_default_tags):
-    @eval_context
-    def _test():
-        assert get_context().get_user_name() == "unknown"
+def test_context_get_user_name_no_user_set():
+    with mock.patch(
+        "mlflow.tracking.context.default_context.DefaultRunContext.tags", return_value={}
+    ):
 
-    _test()
+        @eval_context
+        def _test():
+            assert get_context().get_user_name() == "unknown"
+
+        _test()

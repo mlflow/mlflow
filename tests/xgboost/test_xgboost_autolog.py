@@ -1,4 +1,3 @@
-import functools
 import json
 import os
 import pickle
@@ -10,7 +9,6 @@ import pandas as pd
 import pytest
 import xgboost as xgb
 import yaml
-from packaging.version import Version
 from sklearn import datasets
 
 import mlflow
@@ -19,8 +17,9 @@ from mlflow import MlflowClient
 from mlflow.models import Model
 from mlflow.models.utils import _read_example
 from mlflow.types.utils import _infer_schema
-from mlflow.utils.autologging_utils import BatchMetricsLogger, picklable_exception_safe_function
-from mlflow.xgboost._autolog import IS_TRAINING_CALLBACK_SUPPORTED, autolog_callback
+from mlflow.utils.autologging_utils import BatchMetricsLogger
+from mlflow.utils.file_utils import local_file_uri_to_path
+from mlflow.xgboost._autolog import AutologCallback
 
 mpl.use("Agg")
 
@@ -77,17 +76,7 @@ def test_xgb_autolog_logs_default_params(bst_params, dtrain):
 
     expected_params = {
         "num_boost_round": 10,
-        # In xgboost >= 1.3.0, the default value for `maximize` in `xgboost.train` is None:
-        #   https://xgboost.readthedocs.io/en/latest/python/python_api.html#xgboost.train
-        # In < 1.3.0, it's False:
-        #   https://xgboost.readthedocs.io/en/release_1.2.0/python/python_api.html#xgboost.train
-        # TODO: Remove `replace("SNAPSHOT", "dev")` once the following issue is addressed:
-        #       https://github.com/dmlc/xgboost/issues/6984
-        "maximize": (
-            None
-            if Version(xgb.__version__.replace("SNAPSHOT", "dev")) >= Version("1.3.0")
-            else False
-        ),
+        "maximize": None,
         "early_stopping_rounds": None,
         "verbose_eval": True,
     }
@@ -243,15 +232,13 @@ def test_xgb_autolog_with_sklearn_outputs_do_not_reflect_training_dataset_mutati
 
         mlflow.xgboost.autolog(log_models=True, log_model_signatures=True, log_input_examples=True)
 
-        X = pd.DataFrame(
-            {
-                "Total Volume": [64236.62, 54876.98, 118220.22],
-                "Total Bags": [8696.87, 9505.56, 8145.35],
-                "Small Bags": [8603.62, 9408.07, 8042.21],
-                "Large Bags": [93.25, 97.49, 103.14],
-                "XLarge Bags": [0.0, 0.0, 0.0],
-            }
-        )
+        X = pd.DataFrame({
+            "Total Volume": [64236.62, 54876.98, 118220.22],
+            "Total Bags": [8696.87, 9505.56, 8145.35],
+            "Small Bags": [8603.62, 9408.07, 8042.21],
+            "Large Bags": [93.25, 97.49, 103.14],
+            "XLarge Bags": [0.0, 0.0, 0.0],
+        })
         y = pd.Series([1.33, 1.35, 0.93])
 
         params = {"n_estimators": 10, "reg_lambda": 1}
@@ -260,8 +247,9 @@ def test_xgb_autolog_with_sklearn_outputs_do_not_reflect_training_dataset_mutati
 
         logged_model = mlflow.last_logged_model()
         model_conf = Model.load(logged_model.model_uri)
+        artifact_path = local_file_uri_to_path(logged_model.artifact_location)
         input_example = pd.read_json(
-            os.path.join(logged_model.artifact_location, "input_example.json"), orient="split"
+            os.path.join(artifact_path, "input_example.json"), orient="split"
         )
         model_signature_input_names = [inp.name for inp in model_conf.signature.inputs.inputs]
         assert "XLarge Bags" in model_signature_input_names
@@ -291,6 +279,29 @@ def test_xgb_autolog_logs_metrics_with_validation_data(bst_params, dtrain, log_m
         assert run.data.metrics == {m.key: m.value for m in logged_model.metrics}
     else:
         assert logged_model is None
+
+
+def test_xgb_autolog_does_not_mutate_callbacks_across_runs(bst_params, dtrain):
+    mlflow.xgboost.autolog()
+    callbacks = [xgb.callback.EvaluationMonitor(period=100)]
+    original_callbacks = list(callbacks)
+    run_ids = []
+    for _ in range(2):
+        with mlflow.start_run() as run:
+            xgb.train(
+                bst_params,
+                dtrain,
+                num_boost_round=5,
+                evals=[(dtrain, "train")],
+                callbacks=callbacks,
+                verbose_eval=False,
+            )
+        run_ids.append(run.info.run_id)
+
+    assert callbacks == original_callbacks
+    client = MlflowClient()
+    for run_id in run_ids:
+        assert len(client.get_metric_history(run_id, "train-mlogloss")) == 5
 
 
 def test_xgb_autolog_logs_metrics_with_multi_validation_data(bst_params, dtrain):
@@ -387,7 +398,7 @@ def test_xgb_autolog_logs_feature_importance(bst_params, dtrain):
     model = xgb.train(bst_params, dtrain)
     run = get_latest_run()
     run_id = run.info.run_id
-    artifacts_dir = run.info.artifact_uri.replace("file://", "")
+    artifacts_dir = local_file_uri_to_path(run.info.artifact_uri)
     client = MlflowClient()
     artifacts = [x.path for x in client.list_artifacts(run_id)]
 
@@ -411,7 +422,7 @@ def test_xgb_autolog_logs_specified_feature_importance(bst_params, dtrain):
     model = xgb.train(bst_params, dtrain)
     run = get_latest_run()
     run_id = run.info.run_id
-    artifacts_dir = run.info.artifact_uri.replace("file://", "")
+    artifacts_dir = local_file_uri_to_path(run.info.artifact_uri)
     client = MlflowClient()
     artifacts = [x.path for x in client.list_artifacts(run_id)]
 
@@ -429,13 +440,6 @@ def test_xgb_autolog_logs_specified_feature_importance(bst_params, dtrain):
         assert loaded_imp == model.get_score(importance_type=imp_type)
 
 
-@pytest.mark.skipif(
-    Version(xgb.__version__) <= Version("1.4.2"),
-    reason=(
-        "In XGBoost <= 1.4.2, linear boosters do not support `get_score()` for importance value"
-        " creation."
-    ),
-)
 def test_xgb_autolog_logs_feature_importance_for_linear_boosters(dtrain):
     mlflow.xgboost.autolog()
 
@@ -444,7 +448,7 @@ def test_xgb_autolog_logs_feature_importance_for_linear_boosters(dtrain):
 
     run = get_latest_run()
     run_id = run.info.run_id
-    artifacts_dir = run.info.artifact_uri.replace("file://", "")
+    artifacts_dir = local_file_uri_to_path(run.info.artifact_uri)
     client = MlflowClient()
     artifacts = [x.path for x in client.list_artifacts(run_id)]
 
@@ -476,28 +480,6 @@ def test_xgb_autolog_loads_model_from_artifact(bst_params, dtrain):
 
     loaded_model = mlflow.xgboost.load_model(f"runs:/{run_id}/model")
     np.testing.assert_array_almost_equal(model.predict(dtrain), loaded_model.predict(dtrain))
-
-
-@pytest.mark.skipif(
-    Version(xgb.__version__) > Version("1.4.2"),
-    reason=(
-        "In XGBoost <= 1.4.2, linear boosters do not support `get_score()` for importance value"
-        " creation. In XGBoost > 1.4.2, all boosters support `get_score()`."
-    ),
-)
-def test_xgb_autolog_does_not_throw_if_importance_values_not_supported(dtrain):
-    # the gblinear booster does not support calling get_score on it,
-    #   where get_score is used to create the importance values plot.
-    bst_params = {"objective": "multi:softprob", "num_class": 3, "booster": "gblinear"}
-
-    mlflow.xgboost.autolog()
-
-    # we make sure here that we do not throw while attempting to plot
-    #   importance values on a model with a linear booster.
-    model = xgb.train(bst_params, dtrain)
-
-    with pytest.raises(ValueError, match="Feature importance is not defined"):
-        model.get_score(importance_type="weight")
 
 
 def test_xgb_autolog_gets_input_example(bst_params):
@@ -537,11 +519,12 @@ def test_xgb_autolog_infers_model_signature_correctly(bst_params):
     xgb.train(bst_params, dataset)
     logged_model = mlflow.last_logged_model()
 
-    ml_model_path = os.path.join(logged_model.artifact_location, "MLmodel")
+    artifact_path = local_file_uri_to_path(logged_model.artifact_location)
+    ml_model_path = os.path.join(artifact_path, "MLmodel")
 
     data = None
     with open(ml_model_path) as f:
-        data = yaml.load(f, Loader=yaml.FullLoader)
+        data = yaml.safe_load(f)
 
     assert data is not None
     assert "signature" in data
@@ -594,11 +577,12 @@ def test_xgb_autolog_continues_logging_even_if_signature_inference_fails(bst_par
     xgb.train(bst_params, dataset)
     logged_model = mlflow.last_logged_model()
 
-    ml_model_path = os.path.join(logged_model.artifact_location, "MLmodel")
+    artifact_path = local_file_uri_to_path(logged_model.artifact_location)
+    ml_model_path = os.path.join(artifact_path, "MLmodel")
 
     data = None
     with open(ml_model_path) as f:
-        data = yaml.load(f, Loader=yaml.FullLoader)
+        data = yaml.safe_load(f)
 
     assert data is not None
     assert "run_id" in data
@@ -654,34 +638,7 @@ def test_xgb_autolog_log_models_configuration(bst_params, log_models):
     assert (mlflow.last_logged_model() is not None) == log_models
 
 
-@pytest.mark.skipif(
-    Version(xgb.__version__) > Version("2.0.3"),
-    reason="XGBoost > 2.0.3 does not support `None` data",
-)
-def test_xgb_autolog_does_not_break_dmatrix_instantiation_with_data_none():
-    """
-    This test verifies that `xgboost.DMatrix(None)` doesn't fail after patching.
-    XGBoost internally calls `xgboost.DMatrix(None)` to create a blank `DMatrix` object.
-    Example: https://github.com/dmlc/xgboost/blob/v1.2.1/python-package/xgboost/core.py#L701
-    """
-    mlflow.xgboost.autolog()
-    xgb.DMatrix(None)
-
-
-def test_callback_func_is_pickable():
-    cb = picklable_exception_safe_function(
-        functools.partial(autolog_callback, BatchMetricsLogger(run_id="1234"), eval_results={})
-    )
-    pickle.dumps(cb)
-
-
-@pytest.mark.skipif(
-    not IS_TRAINING_CALLBACK_SUPPORTED,
-    reason="`xgboost.callback.TrainingCallback` is not supported",
-)
 def test_callback_class_is_pickable():
-    from mlflow.xgboost._autolog import AutologCallback
-
     cb = AutologCallback(BatchMetricsLogger(run_id="1234"), eval_results={})
     pickle.dumps(cb)
 
@@ -723,10 +680,6 @@ def test_xgb_autolog_with_model_format(bst_params, dtrain, model_format):
     assert f"model.{model_format}" in artifacts
 
 
-@pytest.mark.skipif(
-    Version(xgb.__version__) < Version("1.7"),
-    reason=("In XGBoost < 1.7, you cannot get the underlying numpy data from DMatrix. "),
-)
 @pytest.mark.parametrize("log_datasets", [True, False])
 def test_xgb_log_datasets(bst_params, dtrain, log_datasets):
     with mlflow.start_run() as run:
@@ -739,22 +692,16 @@ def test_xgb_log_datasets(bst_params, dtrain, log_datasets):
     if log_datasets:
         assert len(dataset_inputs) == 1
         feature_schema = _infer_schema(dtrain.get_data().toarray())
-        assert dataset_inputs[0].dataset.schema == json.dumps(
-            {
-                "mlflow_tensorspec": {
-                    "features": feature_schema.to_json(),
-                    "targets": None,
-                }
+        assert dataset_inputs[0].dataset.schema == json.dumps({
+            "mlflow_tensorspec": {
+                "features": feature_schema.to_json(),
+                "targets": None,
             }
-        )
+        })
     else:
         assert len(dataset_inputs) == 0
 
 
-@pytest.mark.skipif(
-    Version(xgb.__version__) < Version("1.7"),
-    reason=("In XGBoost < 1.7, you cannot get the underlying numpy data from DMatrix. "),
-)
 def test_xgb_log_datasets_with_evals(bst_params, dtrain):
     iris = datasets.load_iris()
     X = pd.DataFrame(iris.data[:, :2] * 2, columns=iris.feature_names[:2])
@@ -770,21 +717,17 @@ def test_xgb_log_datasets_with_evals(bst_params, dtrain):
     assert len(dataset_inputs) == 2
     assert dataset_inputs[0].tags[0].value == "train"
     dtrain_feature_schema = _infer_schema(dtrain.get_data().toarray())
-    assert dataset_inputs[0].dataset.schema == json.dumps(
-        {
-            "mlflow_tensorspec": {
-                "features": dtrain_feature_schema.to_json(),
-                "targets": None,
-            }
+    assert dataset_inputs[0].dataset.schema == json.dumps({
+        "mlflow_tensorspec": {
+            "features": dtrain_feature_schema.to_json(),
+            "targets": None,
         }
-    )
+    })
     assert dataset_inputs[1].tags[0].value == "eval"
     deval_feature_schema = _infer_schema(deval.get_data().toarray())
-    assert dataset_inputs[0].dataset.schema == json.dumps(
-        {
-            "mlflow_tensorspec": {
-                "features": deval_feature_schema.to_json(),
-                "targets": None,
-            }
+    assert dataset_inputs[0].dataset.schema == json.dumps({
+        "mlflow_tensorspec": {
+            "features": deval_feature_schema.to_json(),
+            "targets": None,
         }
-    )
+    })

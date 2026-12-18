@@ -1,10 +1,10 @@
 import importlib
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any, Callable
 
 from mlflow.exceptions import MlflowException
-from mlflow.genai.scorers.base import Scorer
+from mlflow.genai.scorers.base import AggregationFunc, Scorer
 from mlflow.genai.scorers.builtin_scorers import (
     BuiltInScorer,
     MissingColumnsException,
@@ -33,13 +33,15 @@ def validate_scorers(scorers: list[Any]) -> list[Scorer]:
     Returns:
         A list of valid scorers.
     """
-    if not isinstance(scorers, list) or len(scorers) == 0:
+    if not isinstance(scorers, list):
         raise MlflowException.invalid_parameter_value(
-            "The `scorers` argument must be a list of scorers with at least one scorer. "
-            "If you are unsure about which scorer to use, you can specify "
-            "`scorers=mlflow.genai.scorers.get_all_scorers()` to jump start with all "
-            "available built-in scorers."
+            "The `scorers` argument must be a list of scorers. If you are unsure about which "
+            "scorer to use, you can specify `scorers=mlflow.genai.scorers.get_all_scorers()` "
+            "to jump start with all available built-in scorers."
         )
+
+    if len(scorers) == 0:
+        return []
 
     valid_scorers = []
     legacy_metrics = []
@@ -85,6 +87,8 @@ def validate_scorers(scorers: list[Any]) -> list[Scorer]:
                 f"{hint}"
             )
 
+    _validate_unique_scorer_names(valid_scorers)
+
     if legacy_metrics:
         legacy_metric_names = [metric.name for metric in legacy_metrics]
         _logger.warning(
@@ -94,6 +98,28 @@ def validate_scorers(scorers: list[Any]) -> list[Scorer]:
         )
 
     return valid_scorers
+
+
+def _validate_unique_scorer_names(scorers: list[Any]) -> None:
+    # A scorer's name becomes the assessment name, which is used as the column key in the
+    # results table and as the metric key in the aggregated metrics. Scorers that share a name
+    # at the same session level are therefore merged into one column and one metric, so reject
+    # the configuration before the run starts rather than logging misleading results.
+    # Same-named scorers at different session levels stay supported, since their counts are
+    # reported per level.
+    counts = Counter(
+        (scorer.name, scorer.session_level) for scorer in scorers if isinstance(scorer, Scorer)
+    )
+    duplicates = sorted({name for (name, _), count in counts.items() if count > 1})
+    if not duplicates:
+        return
+
+    names = ", ".join(f"`{name}`" for name in duplicates)
+    raise MlflowException.invalid_parameter_value(
+        f"Duplicate scorer names found in `scorers`: {names}. Scorer names must be unique "
+        "in the single evaluation run. Give each scorer a unique name, "
+        'e.g. `Correctness(name="correctness_gpt4o")` or `@scorer(name="my_scorer")`.'
+    )
 
 
 def valid_data_for_builtin_scorers(
@@ -170,3 +196,32 @@ def valid_data_for_builtin_scorers(
             else:
                 msg += f"\n - `{col}` column is required by [{', '.join(scorers)}]."
         _logger.info(msg)
+
+
+def validate_aggregations(aggregations: list[str | AggregationFunc] | None) -> None:
+    """
+    Validate that aggregations are either valid string names or callable functions.
+
+    Args:
+        aggregations: List of aggregation functions to validate. Can be strings from
+                     the standard set or callable functions.
+    """
+    if not aggregations:
+        return
+
+    from mlflow.genai.scorers.aggregation import _AGGREGATE_FUNCTIONS
+
+    valid_aggregation_names = set(_AGGREGATE_FUNCTIONS.keys())
+
+    for agg in aggregations:
+        if isinstance(agg, str):
+            if agg not in valid_aggregation_names:
+                raise MlflowException.invalid_parameter_value(
+                    f"Invalid aggregation '{agg}'. Valid aggregations are: "
+                    f"{sorted(valid_aggregation_names)}"
+                )
+        elif not callable(agg):
+            raise MlflowException.invalid_parameter_value(
+                f"Aggregation must be either a string from {sorted(valid_aggregation_names)} "
+                f"or a callable function, got {type(agg).__name__}"
+            )

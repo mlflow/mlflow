@@ -1,21 +1,19 @@
 import { useMemo, useState } from 'react';
-import { useGetExperimentQuery } from '../../../hooks/useExperimentQuery';
-import { ExperimentViewHeader, ExperimentViewHeaderSkeleton } from './header/ExperimentViewHeader';
-import { ExperimentEntity } from '../../../types';
-import { ExperimentViewDescriptionNotes } from './ExperimentViewDescriptionNotes';
+import type { useGetExperimentQuery } from '../../../hooks/useExperimentQuery';
+import type { ExperimentEntity } from '../../../types';
+import { ExperimentViewMetadataEditor } from './ExperimentViewMetadataEditor';
 import { NOTE_CONTENT_TAG } from '../../../utils/NoteUtils';
-import { ApolloError } from '@mlflow/mlflow/src/common/utils/graphQLHooks';
+import type { ApolloError } from '@mlflow/mlflow/src/common/utils/graphQLHooks';
 import { getGraphQLErrorMessage } from '../../../../graphql/get-graphql-error';
 import { Alert, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
-import { ExperimentViewHeaderV2, ExperimentViewHeaderV2Skeleton } from './header/ExperimentViewHeaderV2';
-import { shouldEnableExperimentPageHeaderV2 } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
-import { ExperimentKind } from '../../../constants';
+import { ExperimentViewHeader, ExperimentViewHeaderSkeleton } from './header/ExperimentViewHeader';
+import type { ExperimentKind } from '../../../constants';
 
 type GetExperimentReturnType = ReturnType<typeof useGetExperimentQuery>['data'];
 
 /**
- * Renders experiment page header with description and notes editor.
+ * Renders experiment page header with the experiment metadata editor.
  */
 export const ExperimentPageHeaderWithDescription = ({
   experiment,
@@ -23,6 +21,7 @@ export const ExperimentPageHeaderWithDescription = ({
   onNoteUpdated,
   error,
   experimentKindSelector,
+  savedViewsSlot,
   inferredExperimentKind,
 }: {
   experiment: GetExperimentReturnType;
@@ -30,13 +29,13 @@ export const ExperimentPageHeaderWithDescription = ({
   onNoteUpdated?: () => void;
   error: ApolloError | ReturnType<typeof useGetExperimentQuery>['apiError'];
   experimentKindSelector?: React.ReactNode;
+  // Forwarded to the header's saved-views slot (see ExperimentViewHeader).
+  savedViewsSlot?: React.ReactNode;
   inferredExperimentKind?: ExperimentKind;
 }) => {
   const { theme } = useDesignSystemTheme();
-  const [showAddDescriptionButton, setShowAddDescriptionButton] = useState(true);
   const [editing, setEditing] = useState(false);
 
-  // Coerce experiment from the query result into the shape expected by <ExperimentViewHeader />
   const experimentEntity = useMemo(() => {
     const experimentResponse = experiment as GetExperimentReturnType;
     if (!experimentResponse) return null;
@@ -51,7 +50,7 @@ export const ExperimentPageHeaderWithDescription = ({
   const errorMessage = getGraphQLErrorMessage(error);
 
   if (loading) {
-    return shouldEnableExperimentPageHeaderV2() ? <ExperimentViewHeaderV2Skeleton /> : <ExperimentViewHeaderSkeleton />;
+    return <ExperimentViewHeaderSkeleton />;
   }
 
   if (errorMessage) {
@@ -76,23 +75,15 @@ export const ExperimentPageHeaderWithDescription = ({
   if (experimentEntity) {
     return (
       <>
-        {shouldEnableExperimentPageHeaderV2() ? (
-          <ExperimentViewHeaderV2
-            experiment={experimentEntity}
-            inferredExperimentKind={inferredExperimentKind}
-            setEditing={setEditing}
-            experimentKindSelector={experimentKindSelector}
-          />
-        ) : (
-          <ExperimentViewHeader
-            experiment={experimentEntity}
-            showAddDescriptionButton={showAddDescriptionButton}
-            setEditing={setEditing}
-          />
-        )}
-        <ExperimentViewDescriptionNotes
+        <ExperimentViewHeader
           experiment={experimentEntity}
-          setShowAddDescriptionButton={setShowAddDescriptionButton}
+          inferredExperimentKind={inferredExperimentKind}
+          setEditing={setEditing}
+          experimentKindSelector={experimentKindSelector}
+          savedViewsSlot={savedViewsSlot}
+        />
+        <ExperimentViewMetadataEditor
+          experiment={experimentEntity}
           editing={editing}
           setEditing={setEditing}
           onNoteUpdated={onNoteUpdated}

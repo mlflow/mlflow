@@ -3,7 +3,6 @@ from unittest.mock import MagicMock
 import pytest
 import transformers
 import yaml
-from packaging.version import Version
 
 import mlflow
 from mlflow.exceptions import MlflowException
@@ -41,10 +40,8 @@ UNSUPPORTED_PIPELINES = [
     "depth-estimation",
     "video-classification",
     "mask-generation",
+    "image-to-image",
 ]
-
-if Version(transformers.__version__) >= Version("4.34.1"):
-    UNSUPPORTED_PIPELINES.append("image-to-image")
 
 
 @pytest.fixture(scope="session")
@@ -172,19 +169,12 @@ def test_prompt_formatting(saved_transformers_model_path):
     [
         ("feature-extraction", "feature_extraction_pipeline", None),
         ("fill-mask", "fill_mask_pipeline", "token_str"),
-        ("summarization", "summarizer_pipeline", "summary_text"),
         ("text2text-generation", "text2text_generation_pipeline", "generated_text"),
         ("text-generation", "text_generation_pipeline", "generated_text"),
     ],
 )
 def test_prompt_used_in_predict(task, pipeline_fixture, output_key, request, tmp_path):
     pipeline = request.getfixturevalue(pipeline_fixture)
-
-    if task == "summarization" and Version(transformers.__version__) > Version("4.44.2"):
-        pytest.skip(
-            reason="Multi-task pipeline has a loading issue with Transformers 4.45.x. "
-            "See https://github.com/huggingface/transformers/issues/33398 for more details."
-        )
 
     model_path = tmp_path / "model"
     mlflow.transformers.save_model(

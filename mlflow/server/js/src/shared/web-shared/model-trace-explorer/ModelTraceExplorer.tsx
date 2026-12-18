@@ -1,147 +1,91 @@
 import { useEffect, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 
-import { Tabs, useDesignSystemTheme } from '@databricks/design-system';
-import { FormattedMessage } from '@databricks/i18n';
-
-import { shouldEnableSummaryView } from './FeatureUtils';
+import { getLargeTraceDisplaySizeThreshold, shouldBlockLargeTraceDisplay } from './FeatureUtils';
 import type { ModelTrace } from './ModelTrace.types';
-import { getModelTraceId } from './ModelTraceExplorer.utils';
-import { ModelTraceExplorerDetailView } from './ModelTraceExplorerDetailView';
+import { getModelTraceId, getModelTraceSize } from './ModelTraceExplorer.utils';
+import { ModelTraceExplorerContent } from './ModelTraceExplorerContent';
 import { ModelTraceExplorerErrorState } from './ModelTraceExplorerErrorState';
+import { ModelTraceExplorerGenericErrorState } from './ModelTraceExplorerGenericErrorState';
 import { ModelTraceExplorerSkeleton } from './ModelTraceExplorerSkeleton';
-import {
-  ModelTraceExplorerViewStateProvider,
-  useModelTraceExplorerViewState,
-} from './ModelTraceExplorerViewStateContext';
-import { useGetModelTraceInfoV3 } from './hooks/useGetModelTraceInfoV3';
-import { ModelTraceExplorerSummaryView } from './summary-view/ModelTraceExplorerSummaryView';
+import { ModelTraceExplorerTraceTooLargeView } from './ModelTraceExplorerTraceTooLargeView';
+import { ModelTraceExplorerViewStateProvider } from './ModelTraceExplorerViewStateContext';
 import { ModelTraceHeaderDetails } from './ModelTraceHeaderDetails';
-
-const ModelTraceExplorerImpl = ({
-  modelTrace,
-  className,
-  selectedSpanId,
-  onSelectSpan,
-}: {
-  modelTrace: ModelTrace;
-  className?: string;
-  selectedSpanId?: string;
-  onSelectSpan?: (selectedSpanId?: string) => void;
-}) => {
-  const { theme } = useDesignSystemTheme();
-  const enableSummaryView = shouldEnableSummaryView();
-  const { activeView, setActiveView } = useModelTraceExplorerViewState();
-
-  if (!enableSummaryView) {
-    return (
-      <div css={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-        <ModelTraceExplorerDetailView
-          modelTrace={modelTrace}
-          className={className}
-          selectedSpanId={selectedSpanId}
-          onSelectSpan={onSelectSpan}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <Tabs.Root
-      componentId="model-trace-explorer"
-      value={activeView}
-      onValueChange={(value) => setActiveView(value as 'summary' | 'detail')}
-      css={{
-        '& > div:first-of-type': {
-          marginBottom: 0,
-          flexShrink: 0,
-        },
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        overflow: 'hidden',
-      }}
-    >
-      <div css={{ paddingLeft: theme.spacing.md, paddingBottom: theme.spacing.md }}>
-        <ModelTraceHeaderDetails modelTrace={modelTrace} />
-      </div>
-      <Tabs.List css={{ paddingLeft: theme.spacing.md, flexShrink: 0 }}>
-        <Tabs.Trigger value="summary">
-          <FormattedMessage
-            defaultMessage="Summary"
-            description="Label for the summary view tab in the model trace explorer"
-          />
-        </Tabs.Trigger>
-        <Tabs.Trigger value="detail">
-          <FormattedMessage
-            defaultMessage="Details & Timeline"
-            description="Label for the details & timeline view tab in the model trace explorer"
-          />
-        </Tabs.Trigger>
-      </Tabs.List>
-      <Tabs.Content
-        value="summary"
-        css={{
-          display: 'flex',
-          flexDirection: 'column',
-          flex: 1,
-          minHeight: 0,
-        }}
-      >
-        <ModelTraceExplorerSummaryView modelTrace={modelTrace} />
-      </Tabs.Content>
-      <Tabs.Content
-        value="detail"
-        css={{
-          display: 'flex',
-          flexDirection: 'column',
-          flex: 1,
-          minHeight: 0,
-        }}
-      >
-        <ModelTraceExplorerDetailView
-          modelTrace={modelTrace}
-          className={className}
-          selectedSpanId={selectedSpanId}
-          onSelectSpan={onSelectSpan}
-        />
-      </Tabs.Content>
-    </Tabs.Root>
-  );
-};
+import { useGetModelTraceInfo } from './hooks/useGetModelTraceInfo';
+import { useTraceCachedActions } from './hooks/useTraceCachedActions';
 
 const ContextProviders = ({ children }: { traceId: string; children: React.ReactNode }) => {
   return <ErrorBoundary fallbackRender={ModelTraceExplorerErrorState}>{children}</ErrorBoundary>;
 };
 
-export const ModelTraceExplorer = ({
+export const ModelTraceExplorerImpl = ({
   modelTrace: initialModelTrace,
   className,
-  initialActiveView = 'summary',
+  initialActiveView,
   selectedSpanId,
   onSelectSpan,
+  collapseAssessmentPane,
+  showLoadingState,
 }: {
   modelTrace: ModelTrace;
   className?: string;
   initialActiveView?: 'summary' | 'detail';
   selectedSpanId?: string;
   onSelectSpan?: (selectedSpanId?: string) => void;
+  /**
+   * If set to `false`, the assessments pane will be expanded if there are any assessments.
+   * If set to `'force-open'`, the assessments pane will be expanded regardless of whether there are any assessments.
+   */
+  collapseAssessmentPane?: boolean | 'force-open';
+  showLoadingState?: boolean;
+  // Accepted for prop-shape parity with the redesigned (v2) explorer so the shared entrypoint can
+  // forward one prop set to either implementation; the legacy explorer does not use these.
+  initialShowTimelineTreeGantt?: boolean;
+  enableGraphView?: boolean;
 }) => {
   const [modelTrace, setModelTrace] = useState(initialModelTrace);
-  const [assessmentsPaneEnabled, setAssessmentsPaneEnabled] = useState(true);
+  const [forceDisplay, setForceDisplay] = useState(false);
   const traceId = getModelTraceId(initialModelTrace);
+  // older traces don't have a size, so we default to 0 to always display them
+  const size = getModelTraceSize(initialModelTrace) ?? 0;
+  // always displayable if the feature flag is disabled
+  const isDisplayable = shouldBlockLargeTraceDisplay() ? size < getLargeTraceDisplaySizeThreshold() : true;
+  const spanLength = initialModelTrace.data?.spans?.length ?? 0;
+  const [assessmentsPaneEnabled, setAssessmentsPaneEnabled] = useState(traceId.startsWith('tr-'));
+  const [isMountingTrace, setIsMountingTrace] = useState(true);
 
-  useGetModelTraceInfoV3({
+  const { isFetching } = useGetModelTraceInfo({
     traceId,
     setModelTrace,
     setAssessmentsPaneEnabled,
+    enabled: isDisplayable,
   });
+
+  const isTraceInitialLoading = isMountingTrace && isFetching;
 
   useEffect(() => {
     setModelTrace(initialModelTrace);
+    setIsMountingTrace(true);
     // reset the model trace when the traceId changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [traceId]);
+  }, [traceId, spanLength]);
+
+  useEffect(() => {
+    if (isMountingTrace && !isFetching) {
+      setIsMountingTrace(false);
+    }
+  }, [isMountingTrace, isFetching]);
+
+  const resetActionCache = useTraceCachedActions((state) => state.resetCache);
+
+  // Reset the cache each time a trace explorer is mounted
+  useEffect(() => {
+    resetActionCache();
+  }, [resetActionCache]);
+
+  if (!isDisplayable && !forceDisplay) {
+    return <ModelTraceExplorerTraceTooLargeView traceId={traceId} setForceDisplay={setForceDisplay} />;
+  }
 
   return (
     <ContextProviders traceId={traceId}>
@@ -150,16 +94,25 @@ export const ModelTraceExplorer = ({
         initialActiveView={initialActiveView}
         selectedSpanIdOnRender={selectedSpanId}
         assessmentsPaneEnabled={assessmentsPaneEnabled}
+        initialAssessmentsPaneCollapsed={collapseAssessmentPane}
+        isTraceInitialLoading={isTraceInitialLoading}
       >
-        <ModelTraceExplorerImpl
-          modelTrace={modelTrace}
-          className={className}
-          selectedSpanId={selectedSpanId}
-          onSelectSpan={onSelectSpan}
-        />
+        {showLoadingState ? (
+          <ModelTraceExplorerSkeleton />
+        ) : (
+          <>
+            <ModelTraceHeaderDetails modelTraceInfo={modelTrace.info} />
+            <ModelTraceExplorerContent
+              modelTraceInfo={modelTrace.info}
+              className={className}
+              selectedSpanId={selectedSpanId}
+              onSelectSpan={onSelectSpan}
+            />
+          </>
+        )}
       </ModelTraceExplorerViewStateProvider>
     </ContextProviders>
   );
 };
 
-ModelTraceExplorer.Skeleton = ModelTraceExplorerSkeleton;
+export const ModelTraceExplorer = ModelTraceExplorerImpl;

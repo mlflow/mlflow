@@ -1,7 +1,19 @@
+import time
+
 import pytest
 
 from mlflow.entities import SpanEvent
 from mlflow.exceptions import MlflowException
+
+
+def test_default_timestamp_is_in_nanoseconds():
+    # Record the time before and after creating the event
+    before_ns = int(time.time() * 1e9)
+    event = SpanEvent(name="test_event")
+    after_ns = int(time.time() * 1e9)
+
+    # The event's timestamp should be between before and after in nanoseconds
+    assert before_ns <= event.timestamp <= after_ns
 
 
 def test_from_exception():
@@ -23,7 +35,6 @@ def test_from_exception():
     ],
 )
 def test_span_event_to_otel_proto_conversion(event_attrs):
-    """Test SpanEvent to OTel proto conversion."""
     # Create span event
     event = SpanEvent(
         name="test_event",
@@ -32,7 +43,7 @@ def test_span_event_to_otel_proto_conversion(event_attrs):
     )
 
     # Convert to OTel proto
-    otel_proto_event = event._to_otel_proto()
+    otel_proto_event = event.to_otel_proto()
 
     # Verify fields
     assert otel_proto_event.name == "test_event"

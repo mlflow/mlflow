@@ -118,6 +118,83 @@ def test_search_command_with_fields(runner):
         assert "OK" in result.output
 
 
+def test_search_command_default_table_shows_execution_duration(runner):
+    trace_location = TraceLocation(
+        type=TraceLocationType.MLFLOW_EXPERIMENT,
+        mlflow_experiment=MlflowExperimentLocation(experiment_id="1"),
+    )
+    trace = Trace(
+        info=TraceInfo(
+            trace_id="tr-123",
+            state=TraceState.OK,
+            request_time=1700000000000,
+            execution_duration=1234,
+            request_preview="test request",
+            response_preview="test response",
+            trace_location=trace_location,
+        ),
+        data=TraceData(spans=[]),
+    )
+
+    with mock.patch("mlflow.cli.traces.TracingClient") as mock_client:
+        mock_client.return_value.search_traces.return_value = PagedList([trace], None)
+        result = runner.invoke(commands, ["search", "--experiment-id", "1"])
+        mock_client.return_value.search_traces.assert_called_once()
+
+    assert result.exit_code == 0
+    assert "info.execution_duration_ms" in result.output
+    assert "1.2s" in result.output
+    assert "N/A" not in result.output
+
+
+def test_search_command_accepts_documented_multiple_fields_example(runner):
+    trace_location = TraceLocation(
+        type=TraceLocationType.MLFLOW_EXPERIMENT,
+        mlflow_experiment=MlflowExperimentLocation(experiment_id="1"),
+    )
+    trace = Trace(
+        info=TraceInfo(
+            trace_id="tr-123",
+            state=TraceState.OK,
+            request_time=1700000000000,
+            execution_duration=1234,
+            trace_location=trace_location,
+        ),
+        data=TraceData(spans=[]),
+    )
+
+    with mock.patch("mlflow.cli.traces.TracingClient") as mock_client:
+        mock_client.return_value.search_traces.return_value = PagedList([trace], None)
+        result = runner.invoke(
+            commands,
+            [
+                "search",
+                "--experiment-id",
+                "1",
+                "--extract-fields",
+                "info.trace_id,info.state,info.execution_duration_ms",
+            ],
+        )
+        mock_client.return_value.search_traces.assert_called_once()
+
+    assert result.exit_code == 0
+    assert "info.trace_id,info.state,info.execution_duration_ms" in commands.help
+    assert "1.2s" in result.output
+
+
+def test_search_command_strips_spaces_in_order_by(runner):
+    with mock.patch("mlflow.cli.traces.TracingClient") as mock_client:
+        mock_client.return_value.search_traces.return_value = PagedList([], None)
+        result = runner.invoke(
+            commands,
+            ["search", "--experiment-id", "1", "--order-by", "timestamp_ms DESC, status"],
+        )
+
+    assert result.exit_code == 0
+    _, kwargs = mock_client.return_value.search_traces.call_args
+    assert kwargs["order_by"] == ["timestamp_ms DESC", "status"]
+
+
 def test_get_command_with_fields(runner):
     trace_location = TraceLocation(
         type=TraceLocationType.MLFLOW_EXPERIMENT,
@@ -156,6 +233,19 @@ def test_delete_command(runner):
 
         assert result.exit_code == 0
         assert "Deleted 5 trace(s)" in result.output
+
+
+def test_delete_command_strips_spaces_in_trace_ids(runner):
+    with mock.patch("mlflow.cli.traces.TracingClient") as mock_client:
+        mock_client.return_value.delete_traces.return_value = 2
+        result = runner.invoke(
+            commands,
+            ["delete", "--experiment-id", "1", "--trace-ids", "tr-1, tr-2"],
+        )
+
+    assert result.exit_code == 0
+    _, kwargs = mock_client.return_value.delete_traces.call_args
+    assert kwargs["trace_ids"] == ["tr-1", "tr-2"]
 
 
 def test_field_validation_error(runner):

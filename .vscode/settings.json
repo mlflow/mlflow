@@ -82,8 +82,20 @@
     "editor.formatOnSave": true
   },
 
+  // GitHub Actions workflow formatting
+  "[github-actions-workflow]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true
+  },
+
   // Markdown formatting
   "[markdown]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.formatOnSave": true
+  },
+
+  // `.prompt.md` files in `.github/prompts`
+  "[prompt]": {
     "editor.defaultFormatter": "esbenp.prettier-vscode",
     "editor.formatOnSave": true
   },
@@ -95,9 +107,7 @@
     "**/*.pyc": true,
     "**/.mypy_cache": true,
     "**/.ruff_cache": true,
-    "**/node_modules": true,
-    "**/build": true,
-    "**/dist": true
+    "**/node_modules": true
   },
 
   // Search exclusions
@@ -110,15 +120,22 @@
     "mlflow/server/js/build": true
   },
 
+  // Prevent VS Code from following symlinks during searches
+  // This avoids duplicate results from symlinks in libs/ directory
+  "search.followSymlinks": false,
+
   // Editor settings
   "editor.rulers": [100], // Show ruler at 100 chars for Python
 
   // Python specific settings
-  "python.terminal.activateEnvironment": true,
+  "python.terminal.activateEnvironment": false,
 
   // File associations
   "files.associations": {
     "*.mdx": "markdown",
     "*.ipynb": "jupyter"
-  }
+  },
+  "python.testing.pytestArgs": ["tests"],
+  "python.testing.unittestEnabled": false,
+  "python.testing.pytestEnabled": true
 }

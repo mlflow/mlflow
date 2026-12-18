@@ -11,17 +11,21 @@ import lzma
 import os
 import shutil
 from abc import ABCMeta, abstractmethod
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Generator
+from typing import Any, Generator, Iterator
 
 import cloudpickle
 import pandas as pd
 import yaml
 
 import mlflow.pyfunc
-import mlflow.utils
 from mlflow.entities.span import SpanType
-from mlflow.environment_variables import MLFLOW_LOG_MODEL_COMPRESSION
+from mlflow.environment_variables import (
+    MLFLOW_LOG_MODEL_COMPRESSION,
+    MLFLOW_UV_AUTO_DETECT,
+)
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model
 from mlflow.models.model import MLMODEL_FILE_NAME, MODEL_CODE_PATH
@@ -31,7 +35,7 @@ from mlflow.models.signature import (
     _is_context_in_predict_function_signature,
     _TypeHints,
 )
-from mlflow.models.utils import _load_model_code_path
+from mlflow.models.utils import _get_saved_file_basename, _load_model_code_path
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.pyfunc.utils import pyfunc
 from mlflow.pyfunc.utils.data_validation import (
@@ -55,8 +59,25 @@ from mlflow.types.llm import (
     ChatMessage,
     ChatParams,
 )
+from mlflow.types.responses import (
+    Message,
+    OutputItem,
+    ResponsesAgentRequest,
+    ResponsesAgentResponse,
+    ResponsesAgentStreamEvent,
+    create_annotation_added,
+    create_function_call_item,
+    create_function_call_output_item,
+    create_reasoning_item,
+    create_text_delta,
+    create_text_output_item,
+    output_to_responses_items_stream,
+    responses_agent_output_reducer,
+    responses_to_cc,
+    to_chat_completions_input,
+)
 from mlflow.types.utils import _is_list_dict_str, _is_list_str
-from mlflow.utils.annotations import deprecated, experimental
+from mlflow.utils.annotations import deprecated
 from mlflow.utils.databricks_utils import (
     _get_databricks_serverless_env_vars,
     is_in_databricks_serverless_runtime,
@@ -72,9 +93,16 @@ from mlflow.utils.environment import (
     _PythonEnv,
 )
 from mlflow.utils.file_utils import TempDir, get_total_file_size, write_to
-from mlflow.utils.model_utils import _get_flavor_configuration, _validate_infer_and_copy_code_paths
-from mlflow.utils.pydantic_utils import IS_PYDANTIC_V2_OR_NEWER
+from mlflow.utils.model_utils import (
+    _check_model_code_loading_allowed,
+    _deprecated_pickle_variable_hint,
+    _get_flavor_configuration,
+    _is_pickle_loading_allowed,
+    _validate_infer_and_copy_code_paths,
+)
 from mlflow.utils.requirements_utils import _get_pinned_requirement
+from mlflow.utils.uri import validate_path_within_directory
+from mlflow.utils.uv_utils import copy_uv_project_files
 
 CONFIG_KEY_ARTIFACTS = "artifacts"
 CONFIG_KEY_ARTIFACT_RELATIVE_PATH = "path"
@@ -93,6 +121,115 @@ _COMPRESSION_INFO = {
 _DEFAULT_RESPONSES_AGENT_METADATA_TASK = "agent/v1/responses"
 
 _logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _DownloadedArtifact:
+    names: list[str]
+    uri: str
+    source_root: Path
+    flat_root: Path
+    final_root: Path | None = None
+
+
+def _artifact_roots_overlap(left: Path, right: Path) -> bool:
+    left_parts = tuple(map(str.casefold, left.parts))
+    right_parts = tuple(map(str.casefold, right.parts))
+    shared_length = min(len(left_parts), len(right_parts))
+    return left_parts[:shared_length] == right_parts[:shared_length]
+
+
+def _resolve_artifact_path_collisions(
+    artifacts: list[_DownloadedArtifact], reserved_roots: Sequence[Path] = ()
+) -> None:
+    colliding = set()
+    for index, artifact in enumerate(artifacts):
+        if any(_artifact_roots_overlap(artifact.flat_root, root) for root in reserved_roots):
+            colliding.add(index)
+        for other_index in range(index):
+            if _artifact_roots_overlap(artifact.flat_root, artifacts[other_index].flat_root):
+                colliding.update((index, other_index))
+
+    occupied_top_levels = {
+        artifact.flat_root.parts[0]
+        for index, artifact in enumerate(artifacts)
+        if index not in colliding and artifact.flat_root.parts
+    }
+    occupied_top_levels.update(root.parts[0] for root in reserved_roots if root.parts)
+    next_namespace = 0
+    for index, artifact in enumerate(artifacts):
+        if index not in colliding:
+            artifact.final_root = artifact.flat_root
+            continue
+
+        while str(next_namespace) in occupied_top_levels:
+            next_namespace += 1
+        namespace = str(next_namespace)
+        occupied_top_levels.add(namespace)
+        next_namespace += 1
+        artifact.final_root = (
+            Path(namespace) if not artifact.flat_root.parts else Path(namespace, artifact.flat_root)
+        )
+
+
+def _validate_downloaded_artifact(staging_dir: Path, source_root: Path, artifact_name: str) -> Path:
+    # Artifact repositories must return a path within ``dst_path``. Collision detection compares
+    # ``flat_root.parts``, so reject non-normalized paths before planning destinations.
+    try:
+        validate_path_within_directory(str(staging_dir), str(source_root))
+        flat_root = source_root.relative_to(staging_dir)
+    except (MlflowException, ValueError) as e:
+        raise MlflowException.invalid_parameter_value(
+            "The artifact repository returned a path outside the download directory for "
+            f"artifact {artifact_name!r}."
+        ) from e
+
+    if source_root.is_symlink():
+        raise MlflowException.invalid_parameter_value(
+            f"The artifact repository returned a symbolic link for artifact {artifact_name!r}; "
+            "expected a materialized file or directory."
+        )
+    if not source_root.exists():
+        raise MlflowException.invalid_parameter_value(
+            f"The artifact repository returned a missing path for artifact {artifact_name!r}."
+        )
+    if ".." in flat_root.parts:
+        raise MlflowException.invalid_parameter_value(
+            "The artifact repository returned a non-normalized path containing '..' for "
+            f"artifact {artifact_name!r}."
+        )
+    return flat_root
+
+
+def _move_downloaded_artifacts(
+    model_path: Path, artifacts: list[_DownloadedArtifact]
+) -> dict[str, dict[str, str]]:
+    artifacts_dir = model_path / "artifacts"
+    saved_artifacts_config = {}
+    for artifact in artifacts:
+        if artifact.final_root is None:
+            raise MlflowException(
+                f"Artifact destination was not resolved for artifact {artifact.names[0]!r}."
+            )
+        destination = artifacts_dir / artifact.final_root
+        validate_path_within_directory(str(artifacts_dir), str(destination))
+
+        if artifact.final_root.parts:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(destination):
+            raise MlflowException.invalid_parameter_value(
+                f"Cannot save artifact {artifact.names[0]!r} because destination "
+                f"{destination.relative_to(model_path).as_posix()!r} already exists."
+            )
+        shutil.move(str(artifact.source_root), str(destination))
+
+        saved_artifact_subpath = destination.relative_to(model_path).as_posix()
+        for artifact_name in artifact.names:
+            saved_artifacts_config[artifact_name] = {
+                CONFIG_KEY_ARTIFACT_RELATIVE_PATH: saved_artifact_subpath,
+                CONFIG_KEY_ARTIFACT_URI: artifact.uri,
+            }
+    return saved_artifacts_config
 
 
 def get_default_pip_requirements():
@@ -531,12 +668,10 @@ class ChatAgent(PythonModel, metaclass=ABCMeta):
     .. code-block:: python
 
         chat_agent = MyChatAgent()
-        chat_agent.predict(
-            {
-                "messages": [{"role": "user", "content": "What is 10 + 10?"}],
-                "context": {"conversation_id": "123", "user_id": "456"},
-            }
-        )
+        chat_agent.predict({
+            "messages": [{"role": "user", "content": "What is 10 + 10?"}],
+            "context": {"conversation_id": "123", "user_id": "456"},
+        })
 
     See an example implementation of ``predict`` and ``predict_stream`` for a LangGraph agent in
     the :py:class:`ChatAgentState <mlflow.langchain.chat_agent_langgraph.ChatAgentState>`
@@ -546,7 +681,7 @@ class ChatAgent(PythonModel, metaclass=ABCMeta):
 
     Since the landscape of LLM frameworks is constantly evolving and not every flavor can be
     natively supported by MLflow, we recommend the
-    `Models-from-Code <https://mlflow.org/docs/latest/model/models-from-code.html>`_ logging
+    `Models-from-Code <https://mlflow.org/docs/latest/ml/model/models-from-code.html>`_ logging
     approach.
 
     .. code-block:: python
@@ -567,12 +702,10 @@ class ChatAgent(PythonModel, metaclass=ABCMeta):
     .. code-block:: python
 
         loaded_model = mlflow.pyfunc.load_model(tmp_path)
-        loaded_model.predict(
-            {
-                "messages": [{"role": "user", "content": "What is 10 + 10?"}],
-                "context": {"conversation_id": "123", "user_id": "456"},
-            }
-        )
+        loaded_model.predict({
+            "messages": [{"role": "user", "content": "What is 10 + 10?"}],
+            "context": {"conversation_id": "123", "user_id": "456"},
+        })
 
     To make logging ChatAgent models as easy as possible, MLflow has built in the following
     features:
@@ -608,8 +741,8 @@ class ChatAgent(PythonModel, metaclass=ABCMeta):
     - Subclass ``ChatAgent`` instead of ``ChatModel``
     - Move any functionality from your ``ChatModel``'s ``load_context`` implementation into the
       ``__init__`` method of your new ``ChatAgent``.
-    - Use ``.model_dump_compat()`` instead of ``.to_dict()`` when converting your model's inputs to
-      dictionaries. Ex. ``[msg.model_dump_compat() for msg in messages]`` instead of
+    - Use ``.model_dump()`` instead of ``.to_dict()`` when converting your model's inputs to
+      dictionaries. Ex. ``[msg.model_dump() for msg in messages]`` instead of
       ``[msg.to_dict() for msg in messages]``
     - Return a :py:class:`ChatAgentResponse <mlflow.types.agent.ChatAgentResponse>` instead of a
       :py:class:`ChatCompletionResponse <mlflow.types.llm.ChatCompletionResponse>`
@@ -685,7 +818,7 @@ class ChatAgent(PythonModel, metaclass=ABCMeta):
                 )
 
     def _convert_messages_to_dict(self, messages: list[ChatAgentMessage]):
-        return [m.model_dump_compat(exclude_none=True) for m in messages]
+        return [m.model_dump(exclude_none=True) for m in messages]
 
     # nb: We use `messages` instead of `model_input` so that the trace generated by default is
     # compatible with mlflow evaluate. We also want `custom_inputs` to be a top level key for
@@ -706,12 +839,10 @@ class ChatAgent(PythonModel, metaclass=ABCMeta):
         .. code-block:: python
 
             chat_agent = ChatAgent()
-            chat_agent.predict(
-                {
-                    "messages": [{"role": "user", "content": "What is 10 + 10?"}],
-                    "context": {"conversation_id": "123", "user_id": "456"},
-                }
-            )
+            chat_agent.predict({
+                "messages": [{"role": "user", "content": "What is 10 + 10?"}],
+                "context": {"conversation_id": "123", "user_id": "456"},
+            })
 
         Args:
             messages (List[:py:class:`ChatAgentMessage <mlflow.types.agent.ChatAgentMessage>`]):
@@ -749,12 +880,10 @@ class ChatAgent(PythonModel, metaclass=ABCMeta):
         .. code-block:: python
 
             chat_agent = ChatAgent()
-            for event in chat_agent.predict_stream(
-                {
-                    "messages": [{"role": "user", "content": "What is 10 + 10?"}],
-                    "context": {"conversation_id": "123", "user_id": "456"},
-                }
-            ):
+            for event in chat_agent.predict_stream({
+                "messages": [{"role": "user", "content": "What is 10 + 10?"}],
+                "context": {"conversation_id": "123", "user_id": "456"},
+            }):
                 print(event)
 
         To support streaming the output of your agent, override this method in your subclass of
@@ -825,173 +954,178 @@ def _maybe_decompress_cloudpickle_load(path, compression):
         return cloudpickle.load(f)
 
 
-if IS_PYDANTIC_V2_OR_NEWER:
-    from mlflow.types.responses import (
-        ResponsesAgentRequest,
-        ResponsesAgentResponse,
-        ResponsesAgentStreamEvent,
-    )
+class ResponsesAgent(PythonModel, metaclass=ABCMeta):
+    """
+    A base class for creating ResponsesAgent models. It can be used as a wrapper around any
+    agent framework to create an agent model that can be deployed to MLflow. Has a few helper
+    methods to help create output items that can be a part of a ResponsesAgentResponse or
+    ResponsesAgentStreamEvent.
 
-    @experimental(version="3.0.0")
-    class ResponsesAgent(PythonModel, metaclass=ABCMeta):
-        """
-        A base class for creating ResponsesAgent models. It can be used as a wrapper around any
-        agent framework to create an agent model that can be deployed to MLflow. Has a few helper
-        methods to help create output items that can be a part of a ResponsesAgentResponse or
-        ResponsesAgentStreamEvent.
+    See https://mlflow.org/docs/latest/genai/flavors/responses-agent-intro for more details.
+    """
 
-        See https://www.mlflow.org/docs/latest/llms/responses-agent-intro/ for more details.
-        """
+    _skip_type_hint_validation = True
 
-        _skip_type_hint_validation = True
+    @staticmethod
+    def responses_agent_output_reducer(
+        chunks: list[ResponsesAgentStreamEvent | dict[str, Any]],
+    ):
+        return responses_agent_output_reducer(chunks)
 
-        @staticmethod
-        def responses_agent_output_reducer(
-            chunks: list[ResponsesAgentStreamEvent | dict[str, Any]],
-        ):
-            output_items = []
-            for chunk in chunks:
-                # Handle both dict and pydantic object formats
-                if isinstance(chunk, dict):
-                    chunk_type = chunk.get("type")
-                    if chunk_type == "response.output_item.done":
-                        output_items.append(chunk.get("item"))
-                else:
-                    # Pydantic object (ResponsesAgentStreamEvent)
-                    if hasattr(chunk, "type") and chunk.type == "response.output_item.done":
-                        output_items.append(chunk.item)
-
-            return ResponsesAgentResponse(output=output_items).model_dump(exclude_none=True)
-
-        def __init_subclass__(cls, **kwargs) -> None:
-            super().__init_subclass__(**kwargs)
-            for attr_name in ("predict", "predict_stream"):
-                attr = cls.__dict__.get(attr_name)
-                if callable(attr):
-                    # Only apply trace decorator if it is not already traced with mlflow.trace
-                    if getattr(attr, "__mlflow_traced__", False):
-                        mlflow.pyfunc._logger.warning(
-                            f"You have manually traced {attr_name} with @mlflow.trace, but this is "
-                            "unnecessary with ResponsesAgent subclasses. You can remove the "
-                            "@mlflow.trace decorator and it will be automatically traced."
-                        )
-                        traced_attr = attr
-                    else:
-                        # Apply trace decorator first
-                        if attr_name == "predict_stream":
-                            traced_attr = mlflow.trace(
-                                span_type=SpanType.AGENT,
-                                output_reducer=cls.responses_agent_output_reducer,
-                            )(attr)
-                        else:
-                            traced_attr = mlflow.trace(span_type=SpanType.AGENT)(attr)
-
-                    # Then wrap with pydantic wrapper
-                    wrapped_attr = wrap_non_list_predict_pydantic(
-                        traced_attr,
-                        ResponsesAgentRequest,
-                        "Invalid dictionary input for a ResponsesAgent. "
-                        "Expected a dictionary with the ResponsesRequest schema.",
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        for attr_name in ("predict", "predict_stream"):
+            attr = cls.__dict__.get(attr_name)
+            if callable(attr):
+                # Only apply trace decorator if it is not already traced with mlflow.trace
+                if getattr(attr, "__mlflow_traced__", False):
+                    mlflow.pyfunc._logger.warning(
+                        f"You have manually traced {attr_name} with @mlflow.trace, but this is "
+                        "unnecessary with ResponsesAgent subclasses. You can remove the "
+                        "@mlflow.trace decorator and it will be automatically traced."
                     )
-                    setattr(cls, attr_name, wrapped_attr)
+                    traced_attr = attr
+                else:
+                    # Apply trace decorator first
+                    if attr_name == "predict_stream":
+                        traced_attr = mlflow.trace(
+                            span_type=SpanType.AGENT,
+                            output_reducer=cls.responses_agent_output_reducer,
+                        )(attr)
+                    else:
+                        traced_attr = mlflow.trace(span_type=SpanType.AGENT)(attr)
 
-        @abstractmethod
-        def predict(self, request: ResponsesAgentRequest) -> ResponsesAgentResponse:
-            """
-            Given a ResponsesAgentRequest, returns a ResponsesAgentResponse.
+                # Then wrap with pydantic wrapper
+                wrapped_attr = wrap_non_list_predict_pydantic(
+                    traced_attr,
+                    ResponsesAgentRequest,
+                    "Invalid dictionary input for a ResponsesAgent. "
+                    "Expected a dictionary with the ResponsesRequest schema.",
+                )
+                setattr(cls, attr_name, wrapped_attr)
 
-            You can see example implementations at
-            https://www.mlflow.org/docs/latest/llms/responses-agent-intro#simple-chat-example and
-            https://www.mlflow.org/docs/latest/llms/responses-agent-intro#tool-calling-example.
-            """
+    @abstractmethod
+    def predict(self, request: ResponsesAgentRequest) -> ResponsesAgentResponse:
+        """
+        Given a ResponsesAgentRequest, returns a ResponsesAgentResponse.
 
-        def predict_stream(
-            self, request: ResponsesAgentRequest
-        ) -> Generator[ResponsesAgentStreamEvent, None, None]:
-            """
-            Given a ResponsesAgentRequest, returns a generator of ResponsesAgentStreamEvent objects.
+        You can see example implementations at
+        https://mlflow.org/docs/latest/genai/flavors/responses-agent-intro#simple-chat-example
+        and
+        https://mlflow.org/docs/latest/genai/flavors/responses-agent-intro#tool-calling-example.
+        """
 
-            See more details at
-            https://www.mlflow.org/docs/latest/llms/responses-agent-intro#streaming-agent-output.
+    def predict_stream(
+        self, request: ResponsesAgentRequest
+    ) -> Generator[ResponsesAgentStreamEvent, None, None]:
+        """
+        Given a ResponsesAgentRequest, returns a generator of ResponsesAgentStreamEvent objects.
 
-            You can see example implementations at
-            https://www.mlflow.org/docs/latest/llms/responses-agent-intro#simple-chat-example and
-            https://www.mlflow.org/docs/latest/llms/responses-agent-intro#tool-calling-example.
-            """
-            raise NotImplementedError(
-                "Streaming implementation not provided. Please override the "
-                "`predict_stream` method on your model to generate streaming predictions"
-            )
+        See more details at
+        https://mlflow.org/docs/latest/genai/flavors/responses-agent-intro#streaming-agent-output.
 
-        def create_text_delta(self, delta: str, item_id: str) -> dict[str, Any]:
-            """Helper method to create a dictionary conforming to the text delta schema for
-            streaming.
+        You can see example implementations at
+        https://mlflow.org/docs/latest/genai/flavors/responses-agent-intro#simple-chat-example
+        and
+        https://mlflow.org/docs/latest/genai/flavors/responses-agent-intro#tool-calling-example.
+        """
+        raise NotImplementedError(
+            "Streaming implementation not provided. Please override the "
+            "`predict_stream` method on your model to generate streaming predictions"
+        )
 
-            Read more at https://www.mlflow.org/docs/latest/llms/responses-agent-intro/#streaming-agent-output.
-            """
-            return {
-                "type": "response.output_text.delta",
-                "item_id": item_id,
-                "delta": delta,
-            }
+    @staticmethod
+    def create_text_delta(delta: str, item_id: str) -> dict[str, Any]:
+        """Helper method to create a dictionary conforming to the text delta schema for
+        streaming.
 
-        def create_text_output_item(self, text: str, id: str) -> dict[str, Any]:
-            """Helper method to create a dictionary conforming to the text output item schema.
+        Read more at https://mlflow.org/docs/latest/genai/flavors/responses-agent-intro#streaming-agent-output.
+        """
+        return create_text_delta(delta, item_id)
 
-            Read more at https://www.mlflow.org/docs/latest/llms/responses-agent-intro/#creating-agent-output.
+    @staticmethod
+    def create_annotation_added(
+        item_id: str, annotation: dict[str, Any], annotation_index: int | None = 0
+    ) -> dict[str, Any]:
+        return create_annotation_added(item_id, annotation, annotation_index)
 
-            Args:
-                text (str): The text to be outputted.
-                id (str): The id of the output item.
-            """
-            return {
-                "id": id,
-                "content": [
-                    {
-                        "text": text,
-                        "type": "output_text",
-                    }
-                ],
-                "role": "assistant",
-                "type": "message",
-            }
+    @staticmethod
+    def create_text_output_item(
+        text: str, id: str, annotations: list[dict[str, Any]] | None = None
+    ) -> dict[str, Any]:
+        """Helper method to create a dictionary conforming to the text output item schema.
 
-        def create_function_call_item(
-            self, id: str, call_id: str, name: str, arguments: str
-        ) -> dict[str, Any]:
-            """Helper method to create a dictionary conforming to the function call item schema.
+        Read more at https://mlflow.org/docs/latest/genai/flavors/responses-agent-intro#creating-agent-output.
 
-            Read more at https://www.mlflow.org/docs/latest/llms/responses-agent-intro/#creating-agent-output.
+        Args:
+            text (str): The text to be outputted.
+            id (str): The id of the output item.
+            annotations (Optional[list[dict]]): The annotations of the output item.
+        """
+        return create_text_output_item(text, id, annotations)
 
-            Args:
-                id (str): The id of the output item.
-                call_id (str): The id of the function call.
-                name (str): The name of the function to be called.
-                arguments (str): The arguments to be passed to the function.
-            """
-            return {
-                "type": "function_call",
-                "id": id,
-                "call_id": call_id,
-                "name": name,
-                "arguments": arguments,
-            }
+    @staticmethod
+    def create_reasoning_item(id: str, reasoning_text: str) -> dict[str, Any]:
+        """Helper method to create a dictionary conforming to the reasoning item schema.
 
-        def create_function_call_output_item(self, call_id: str, output: str) -> dict[str, Any]:
-            """Helper method to create a dictionary conforming to the function call output item
-            schema.
+        Read more at https://www.mlflow.org/docs/latest/llms/responses-agent-intro/#creating-agent-output.
+        """
+        return create_reasoning_item(id, reasoning_text)
 
-            Read more at https://www.mlflow.org/docs/latest/llms/responses-agent-intro/#creating-agent-output.
+    @staticmethod
+    def create_function_call_item(
+        id: str, call_id: str, name: str, arguments: str
+    ) -> dict[str, Any]:
+        """Helper method to create a dictionary conforming to the function call item schema.
 
-            Args:
-                call_id (str): The id of the function call.
-                output (str): The output of the function call.
-            """
-            return {
-                "type": "function_call_output",
-                "call_id": call_id,
-                "output": output,
-            }
+        Read more at https://mlflow.org/docs/latest/genai/flavors/responses-agent-intro#creating-agent-output.
+
+        Args:
+            id (str): The id of the output item.
+            call_id (str): The id of the function call.
+            name (str): The name of the function to be called.
+            arguments (str): The arguments to be passed to the function.
+        """
+        return create_function_call_item(id, call_id, name, arguments)
+
+    @staticmethod
+    def create_function_call_output_item(call_id: str, output: str) -> dict[str, Any]:
+        """Helper method to create a dictionary conforming to the function call output item
+        schema.
+
+        Read more at https://mlflow.org/docs/latest/genai/flavors/responses-agent-intro#creating-agent-output.
+
+        Args:
+            call_id (str): The id of the function call.
+            output (str): The output of the function call.
+        """
+        return create_function_call_output_item(call_id, output)
+
+    @staticmethod
+    def _responses_to_cc(message: dict[str, Any]) -> list[dict[str, Any]]:
+        """Convert from a Responses API output item to  a list of ChatCompletion messages."""
+        return responses_to_cc(message)
+
+    @staticmethod
+    def prep_msgs_for_cc_llm(
+        responses_input: Sequence[dict[str, Any] | Message | OutputItem],
+    ) -> list[dict[str, Any]]:
+        "Convert from Responses input items to ChatCompletion dictionaries"
+        return to_chat_completions_input(responses_input)
+
+    @staticmethod
+    def output_to_responses_items_stream(
+        chunks: Iterator[dict[str, Any]], aggregator: list[dict[str, Any]] | None = None
+    ) -> Generator[ResponsesAgentStreamEvent, None, None]:
+        """
+        For streaming, convert from various message format dicts to Responses output items,
+        returning a generator of ResponsesAgentStreamEvent objects.
+
+        If `aggregator` is provided, it will be extended with the aggregated output item dicts.
+
+        For now, only handle a stream of Chat Completion chunks.
+        """
+        yield from output_to_responses_items_stream(chunks, aggregator)
 
 
 def _save_model_with_class_artifacts_params(
@@ -1008,6 +1142,9 @@ def _save_model_with_class_artifacts_params(
     streamable=None,
     model_code_path=None,
     infer_code_paths=False,
+    uv_project_path=None,
+    uv_groups=None,
+    uv_extras=None,
 ):
     """
     Args:
@@ -1023,7 +1160,7 @@ def _save_model_with_class_artifacts_params(
             fetched from huggingface hub using repo_id `prajjwal1/bert-tiny` directly. If ``None``,
             no artifacts are added to the model.
         conda_env: Either a dictionary representation of a Conda environment or the path to a Conda
-            environment yaml file. If provided, this decsribes the environment this model should be
+            environment yaml file. If provided, this describes the environment this model should be
             run in. At minimum, it should specify the dependencies contained in
             :func:`get_default_conda_env()`. If ``None``, the default
             :func:`get_default_conda_env()` environment is added to the model.
@@ -1047,6 +1184,10 @@ def _save_model_with_class_artifacts_params(
                     If None, MLflow will try to inspect if the model supports streaming
                     by checking if `predict_stream` method exists. Default None.
     """
+    # Capture original working directory for uv project detection
+    # This must be done before any operations that might change cwd
+    original_cwd = Path.cwd()
+
     if mlflow_model is None:
         mlflow_model = Model()
 
@@ -1074,10 +1215,13 @@ def _save_model_with_class_artifacts_params(
                 python_model, os.path.join(path, saved_python_model_subpath), compression
             )
         except Exception as e:
+            # error_code is INVALID_PARAMETER_VALUE but this is a model serialization failure
             raise MlflowException(
                 "Failed to serialize Python model. Please save the model into a python file "
                 "and use code-based logging method instead. See"
-                "https://mlflow.org/docs/latest/models.html#models-from-code for more information."
+                "https://mlflow.org/docs/latest/models.html#models-from-code for more information.",
+                error_code=INVALID_PARAMETER_VALUE,
+                error_class="MODEL_SERIALIZATION_FAILED",
             ) from e
 
         custom_model_config_kwargs[CONFIG_KEY_PYTHON_MODEL] = saved_python_model_subpath
@@ -1087,6 +1231,8 @@ def _save_model_with_class_artifacts_params(
         with TempDir() as tmp_artifacts_dir:
             saved_artifacts_dir_subpath = "artifacts"
             hf_prefix = "hf:/"
+            hf_artifact_roots = []
+            downloaded_artifacts = {}
             for artifact_name, artifact_uri in artifacts.items():
                 if artifact_uri.startswith(hf_prefix):
                     try:
@@ -1114,27 +1260,36 @@ def _save_model_with_class_artifacts_params(
                     saved_artifact_subpath = (
                         Path(snapshot_location).relative_to(Path(os.path.realpath(path))).as_posix()
                     )
+                    saved_artifacts_config[artifact_name] = {
+                        CONFIG_KEY_ARTIFACT_RELATIVE_PATH: saved_artifact_subpath,
+                        CONFIG_KEY_ARTIFACT_URI: artifact_uri,
+                    }
+                    hf_artifact_roots.append(Path(artifact_name))
                 else:
-                    tmp_artifact_path = _download_artifact_from_uri(
-                        artifact_uri=artifact_uri, output_path=tmp_artifacts_dir.path()
+                    if artifact := downloaded_artifacts.get(artifact_uri):
+                        artifact.names.append(artifact_name)
+                        continue
+
+                    staging_dir = Path(tmp_artifacts_dir.path(str(len(downloaded_artifacts))))
+                    staging_dir.mkdir()
+                    source_root = Path(
+                        _download_artifact_from_uri(
+                            artifact_uri=artifact_uri, output_path=str(staging_dir)
+                        )
+                    )
+                    flat_root = _validate_downloaded_artifact(
+                        staging_dir, source_root, artifact_name
+                    )
+                    downloaded_artifacts[artifact_uri] = _DownloadedArtifact(
+                        names=[artifact_name],
+                        uri=artifact_uri,
+                        source_root=source_root,
+                        flat_root=flat_root,
                     )
 
-                    relative_path = (
-                        Path(tmp_artifact_path)
-                        .relative_to(Path(tmp_artifacts_dir.path()))
-                        .as_posix()
-                    )
-
-                    saved_artifact_subpath = os.path.join(
-                        saved_artifacts_dir_subpath, relative_path
-                    )
-
-                saved_artifacts_config[artifact_name] = {
-                    CONFIG_KEY_ARTIFACT_RELATIVE_PATH: saved_artifact_subpath,
-                    CONFIG_KEY_ARTIFACT_URI: artifact_uri,
-                }
-
-            shutil.move(tmp_artifacts_dir.path(), os.path.join(path, saved_artifacts_dir_subpath))
+            non_hf_artifacts = list(downloaded_artifacts.values())
+            _resolve_artifact_path_collisions(non_hf_artifacts, reserved_roots=hf_artifact_roots)
+            saved_artifacts_config.update(_move_downloaded_artifacts(Path(path), non_hf_artifacts))
         custom_model_config_kwargs[CONFIG_KEY_ARTIFACTS] = saved_artifacts_config
 
     if streamable is None:
@@ -1178,6 +1333,13 @@ def _save_model_with_class_artifacts_params(
     # `mlflow_model.code` is updated, re-generate `MLmodel` file.
     mlflow_model.save(os.path.join(path, MLMODEL_FILE_NAME))
 
+    if uv_project_path is not None:
+        uv_source_dir = uv_project_path
+    elif MLFLOW_UV_AUTO_DETECT.get():
+        uv_source_dir = original_cwd
+    else:
+        uv_source_dir = None
+
     if conda_env is None:
         if pip_requirements is None:
             default_reqs = get_default_pip_requirements()
@@ -1193,6 +1355,9 @@ def _save_model_with_class_artifacts_params(
                 mlflow.pyfunc.FLAVOR_NAME,
                 fallback=default_reqs,
                 extra_env_vars=extra_env_vars,
+                uv_project_dir=uv_source_dir,
+                uv_groups=uv_groups,
+                uv_extras=uv_extras,
             )
             default_reqs = sorted(set(inferred_reqs).union(default_reqs))
         else:
@@ -1215,6 +1380,10 @@ def _save_model_with_class_artifacts_params(
     # Save `requirements.txt`
     write_to(os.path.join(path, _REQUIREMENTS_FILE_NAME), "\n".join(pip_requirements))
 
+    # Copy uv project files (uv.lock and pyproject.toml) if detected
+    if uv_source_dir is not None:
+        copy_uv_project_files(dest_dir=path, source_dir=uv_source_dir)
+
     _PythonEnv.current().to_yaml(os.path.join(path, _PYTHON_ENV_FILE_NAME))
 
 
@@ -1225,13 +1394,25 @@ def _load_context_model_and_signature(model_path: str, model_config: dict[str, A
     signature = mlflow.models.Model.load(model_path).signature
 
     if MODEL_CODE_PATH in pyfunc_config:
+        # Pip requirement inference skips the PyFunc load check, so check model code here too.
+        _check_model_code_loading_allowed("a model from code")
         conf_model_code_path = pyfunc_config.get(MODEL_CODE_PATH)
-        model_code_path = os.path.join(model_path, os.path.basename(conf_model_code_path))
+        model_code_path = os.path.join(model_path, _get_saved_file_basename(conf_model_code_path))
         python_model = _load_model_code_path(model_code_path, model_config)
 
         if callable(python_model):
             python_model = _FunctionPythonModel(python_model, signature=signature)
     else:
+        if not _is_pickle_loading_allowed():
+            raise MlflowException(
+                "Deserializing model using pickle is disallowed, but this model is saved "
+                "in cloudpickle format. The recommended way is to save the model as "
+                "models-from-code artifacts, see "
+                "https://mlflow.org/docs/latest/ml/model/models-from-code/ for details. "
+                "Another workaround is to set environment "
+                "variable 'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow "
+                "deserializing model using pickle." + _deprecated_pickle_variable_hint()
+            )
         python_model_cloudpickle_version = pyfunc_config.get(CONFIG_KEY_CLOUDPICKLE_VERSION, None)
         if python_model_cloudpickle_version is None:
             mlflow.pyfunc._logger.warning(
@@ -1390,7 +1571,7 @@ def _get_pyfunc_loader_module(python_model):
         return mlflow.pyfunc.loaders.chat_model.__name__
     elif isinstance(python_model, ChatAgent):
         return mlflow.pyfunc.loaders.chat_agent.__name__
-    elif IS_PYDANTIC_V2_OR_NEWER and isinstance(python_model, ResponsesAgent):
+    elif isinstance(python_model, ResponsesAgent):
         return mlflow.pyfunc.loaders.responses_agent.__name__
     return __name__
 

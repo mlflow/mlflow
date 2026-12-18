@@ -1,51 +1,71 @@
-import React, { useEffect } from 'react';
-import { Button, PageWrapper, Spacer, ParagraphSkeleton, useDesignSystemTheme } from '@databricks/design-system';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Button,
+  GenericSkeleton,
+  PageWrapper,
+  ParagraphSkeleton,
+  useDesignSystemTheme,
+} from '@databricks/design-system';
 import { PredefinedError } from '@databricks/web-shared/errors';
 import invariant from 'invariant';
-import { useNavigate, useParams, Outlet, matchPath, useLocation } from '../../../common/utils/RoutingUtils';
-import { ExperimentViewRunsModeSwitchV2 } from '../../components/experiment-page/components/runs/ExperimentViewRunsModeSwitchV2';
+import { useNavigate, useParams, Outlet, useLocation, matchPath } from '../../../common/utils/RoutingUtils';
 import { useGetExperimentQuery } from '../../hooks/useExperimentQuery';
 import { useExperimentReduxStoreCompat } from '../../hooks/useExperimentReduxStoreCompat';
 import { ExperimentPageHeaderWithDescription } from '../../components/experiment-page/components/ExperimentPageHeaderWithDescription';
 import { coerceToEnum } from '@databricks/web-shared/utils';
-import { ExperimentKind, ExperimentPageTabName } from '../../constants';
+import { ExperimentKind, ExperimentPageTabName, MLFLOW_EXPERIMENT_TRACE_STORAGE_UC_SCHEMA_TAG } from '../../constants';
 import {
-  shouldEnableExperimentKindInference,
-  shouldEnableExperimentPageChildRoutes,
-  shouldEnableExperimentPageHeaderV2,
+  shouldEnableExperimentOverviewTab,
+  shouldEnableNewEvalRunsUi,
+  shouldEnableWorkflowBasedNavigation,
 } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
+import {
+  createTraceLocationForDestinationPath,
+  createTraceLocationForExperiment,
+  isV4TraceLocation,
+  shouldUseTracesV4API,
+} from '@databricks/web-shared/genai-traces-table';
+import { useIsFileStore } from '../../hooks/useServerInfo';
 import { useUpdateExperimentKind } from '../../components/experiment-page/hooks/useUpdateExperimentKind';
 import { ExperimentViewHeaderKindSelector } from '../../components/experiment-page/components/header/ExperimentViewHeaderKindSelector';
-import { getExperimentKindFromTags } from '../../utils/ExperimentKindUtils';
+import { isGenAIExperimentKind, useExperimentKind } from '../../utils/ExperimentKindUtils';
 import { useInferExperimentKind } from '../../components/experiment-page/hooks/useInferExperimentKind';
 import { ExperimentViewInferredKindModal } from '../../components/experiment-page/components/header/ExperimentViewInferredKindModal';
 import Routes, { RoutePaths } from '../../routes';
-import { EvaluationSubTabSelector } from './EvaluationSubTabSelector';
-import { LabelingSubTabSelector } from './LabelingSubTabSelector';
 import { useGetExperimentPageActiveTabByRoute } from '../../components/experiment-page/hooks/useGetExperimentPageActiveTabByRoute';
 import { useNavigateToExperimentPageTab } from '../../components/experiment-page/hooks/useNavigateToExperimentPageTab';
 
-const ExperimentRunsPage = React.lazy(() => import('../experiment-runs/ExperimentRunsPage'));
-const ExperimentTracesPage = React.lazy(() => import('../experiment-traces/ExperimentTracesPage'));
+import { ExperimentPageSideNav, ExperimentPageSideNavSkeleton } from './side-nav/ExperimentPageSideNav';
+import { HeaderVisibilityProvider, useHeaderVisibility } from './ExperimentPageHeaderVisibilityContext';
+import { ExperimentViewSavedViewsButton } from '../../components/experiment-page/components/header/ExperimentViewSavedViewsButton';
+import { SharedViewActionsBridgeProvider } from '../../components/experiment-page/hooks/useSharedViewActionsBridge';
+import type { ExperimentEntity } from '../../types';
+import { ExperimentPageBreadcrumbs } from './ExperimentPageBreadcrumbs';
+import { ExperimentPageMainContent } from './ExperimentPageMainContent';
+import { ExperimentPageRevampProvider } from './ExperimentPageRevampContext';
+import {
+  ExperimentPageShellExperimentActions,
+  ExperimentPageShellExperimentDescription,
+} from './ExperimentPageShellExperimentActions';
+import { ExperimentPageLayoutProvider } from './ExperimentPageLayout';
 
-const ExperimentLoggedModelListPage = React.lazy(
-  () => import('../experiment-logged-models/ExperimentLoggedModelListPage'),
+// Lazy so experiment tabs other than evaluation runs don't load the evaluation flow's modules.
+const RunEvaluationButton = React.lazy(() =>
+  import('../experiment-evaluation-runs/RunEvaluationButton').then((module) => ({
+    default: module.RunEvaluationButton,
+  })),
 );
 
 const ExperimentPageTabsImpl = () => {
   const { experimentId, tabName } = useParams();
   const { theme } = useDesignSystemTheme();
   const navigate = useNavigate();
+  const isFileStore = useIsFileStore();
 
   const { tabName: activeTabByRoute } = useGetExperimentPageActiveTabByRoute();
   const activeTab = activeTabByRoute ?? coerceToEnum(ExperimentPageTabName, tabName, ExperimentPageTabName.Models);
 
   invariant(experimentId, 'Experiment ID must be defined');
-  if (!shouldEnableExperimentPageChildRoutes()) {
-    // When child routes mode are not enabled, we expect the `tabName` to be defined.
-    // Otherwise, this component is just an outlet for the experiment page child routes.
-    invariant(tabName, 'Tab name must be defined');
-  }
 
   const {
     data: experiment,
@@ -65,6 +85,10 @@ const ExperimentPageTabsImpl = () => {
   // Put the experiment in the redux store so that the logged models page can transition smoothly
   useExperimentReduxStoreCompat(experiment);
 
+  const { headerHidden } = useHeaderVisibility();
+  // Shared by the breadcrumb row's Edit experiment item and the description under it.
+  const [editingExperiment, setEditingExperiment] = useState(false);
+
   // For showstopper experiment fetch errors, we want it to hit the error boundary
   // so that the user can see the error message
   if (experimentError instanceof PredefinedError) {
@@ -74,7 +98,27 @@ const ExperimentPageTabsImpl = () => {
   const experimentTags = experiment && 'tags' in experiment ? experiment?.tags : [];
   const canUpdateExperimentKind = true;
 
-  const experimentKind = getExperimentKindFromTags(experimentTags);
+  const experimentKind = useExperimentKind(experimentTags);
+  const destinationPath = experimentTags?.find(
+    (tag) => tag.key === MLFLOW_EXPERIMENT_TRACE_STORAGE_UC_SCHEMA_TAG,
+  )?.value;
+  const traceSearchLocations = useMemo(() => {
+    if (!experimentId) {
+      return [];
+    }
+
+    // Resolve experiment-level destination path in one place and pass it through
+    // SqlWarehouseContext so trace consumers don't need to re-run flag/tag logic.
+    if (destinationPath && shouldUseTracesV4API()) {
+      return [createTraceLocationForDestinationPath(destinationPath)];
+    }
+
+    return [createTraceLocationForExperiment(experimentId)];
+  }, [destinationPath, experimentId]);
+  const hasV4Location = traceSearchLocations.some(isV4TraceLocation);
+  // We won't try to infer the experiment kind if it's already set, but we also wait for experiment to load
+  const isExperimentKindInferenceEnabled = Boolean(experiment && !experimentKind);
+  const enableWorkflowBasedNavigation = shouldEnableWorkflowBasedNavigation();
 
   const {
     inferredExperimentKind,
@@ -84,17 +128,34 @@ const ExperimentPageTabsImpl = () => {
   } = useInferExperimentKind({
     experimentId,
     isLoadingExperiment: loadingExperiment,
-    enabled: shouldEnableExperimentKindInference() && !experimentKind,
+    enabled: isExperimentKindInferenceEnabled,
     experimentTags,
     updateExperimentKind,
+    hasV4Location,
   });
+
+  const displayExperimentKind =
+    (experimentKind && experimentKind !== ExperimentKind.NO_INFERRED_TYPE ? experimentKind : undefined) ??
+    (inferredExperimentKind && inferredExperimentKind !== ExperimentKind.NO_INFERRED_TYPE
+      ? inferredExperimentKind
+      : undefined) ??
+    ExperimentKind.GENAI_DEVELOPMENT;
+  const revampFlagEnabled = shouldEnableNewEvalRunsUi();
+  const [experimentPageLayoutContainer, setExperimentPageLayoutContainer] = useState<HTMLElement | null>(null);
+  const showRevamp =
+    Boolean(experiment && !inferringExperimentType) &&
+    revampFlagEnabled &&
+    isGenAIExperimentKind(displayExperimentKind);
 
   // Check if the user landed on the experiment page without a specific tab (sub-route)...
   const { pathname } = useLocation();
+  // With query param-based workspace routing, pathname no longer contains workspace prefix
   const matchedExperimentPageWithoutTab = Boolean(matchPath(RoutePaths.experimentPage, pathname));
-  // ...if true, we want to navigate to the appropriate tab based on the experiment kind
+  // ...if true, we want to navigate to the appropriate tab based on the experiment kind.
+  // However, if experiment kind inference is enabled (no kind tag exists), we should
+  // let the inference process handle navigation instead to avoid race conditions.
   useNavigateToExperimentPageTab({
-    enabled: shouldEnableExperimentPageChildRoutes() && matchedExperimentPageWithoutTab,
+    enabled: matchedExperimentPageWithoutTab && !isExperimentKindInferenceEnabled,
     experimentId,
   });
 
@@ -104,12 +165,16 @@ const ExperimentPageTabsImpl = () => {
     if (inferredExperimentPageTab) {
       navigate(Routes.getExperimentPageTabRoute(experimentId, inferredExperimentPageTab), { replace: true });
     }
-  }, [experimentId, navigate, inferredExperimentPageTab]);
+    // `navigate` reference changes whenever navigate is called, causing the
+    // use to be unable to visit any tab until confirming the experiment type
+    // if it is included in the deps array
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [experimentId, inferredExperimentPageTab]);
 
   if (
+    !enableWorkflowBasedNavigation &&
     inferredExperimentKind === ExperimentKind.NO_INFERRED_TYPE &&
-    canUpdateExperimentKind &&
-    shouldEnableExperimentKindInference()
+    canUpdateExperimentKind
   ) {
     return (
       <ExperimentViewInferredKindModal
@@ -119,9 +184,14 @@ const ExperimentPageTabsImpl = () => {
             {
               onSettled: () => {
                 dismiss();
-                if (shouldEnableExperimentPageChildRoutes() && kind === ExperimentKind.GENAI_DEVELOPMENT) {
-                  // If the experiment kind is GENAI_DEVELOPMENT, we want to navigate to the Traces tab
-                  navigate(Routes.getExperimentPageTabRoute(experimentId, ExperimentPageTabName.Traces), {
+                if (kind === ExperimentKind.GENAI_DEVELOPMENT) {
+                  // If the experiment kind is GENAI_DEVELOPMENT, navigate to Overview tab if enabled
+                  // and not using FileStore backend, otherwise Traces
+                  const targetTab =
+                    shouldEnableExperimentOverviewTab(hasV4Location) && isFileStore === false
+                      ? ExperimentPageTabName.Overview
+                      : ExperimentPageTabName.Traces;
+                  navigate(Routes.getExperimentPageTabRoute(experimentId, targetTab), {
                     replace: true,
                   });
                 }
@@ -134,63 +204,142 @@ const ExperimentPageTabsImpl = () => {
     );
   }
 
-  return (
-    <>
-      <ExperimentPageHeaderWithDescription
-        experiment={experiment}
-        loading={loadingExperiment || inferringExperimentType}
-        onNoteUpdated={refetchExperiment}
-        error={experimentError}
-        inferredExperimentKind={inferredExperimentKind}
-        experimentKindSelector={
-          <ExperimentViewHeaderKindSelector
-            value={experimentKind}
-            inferredExperimentKind={inferredExperimentKind}
-            onChange={(kind) => updateExperimentKind({ experimentId, kind })}
-            isUpdating={updatingExperimentKind || inferringExperimentType}
-            key={inferredExperimentKind}
-            readOnly={!canUpdateExperimentKind}
-          />
-        }
-      />
-      {shouldEnableExperimentPageHeaderV2() ? (
-        activeTab === ExperimentPageTabName.EvaluationRuns || activeTab === ExperimentPageTabName.Datasets ? (
-          <EvaluationSubTabSelector experimentId={experimentId} activeTab={activeTab} />
-        ) : activeTab === ExperimentPageTabName.LabelingSessions ||
-          activeTab === ExperimentPageTabName.LabelingSchemas ? (
-          <LabelingSubTabSelector experimentId={experimentId} activeTab={activeTab} />
-        ) : (
-          <>
-            <Spacer size="sm" shrinks={false} />
-            <div css={{ width: '100%', borderTop: `1px solid ${theme.colors.border}` }} />
-          </>
-        )
-      ) : (
+  const outletComponent = (
+    <React.Suspense
+      fallback={
         <>
-          <ExperimentViewRunsModeSwitchV2 experimentId={experimentId} activeTab={activeTab} />
+          {[...Array(8).keys()].map((i) => (
+            <ParagraphSkeleton label="Loading..." key={i} seed={`s-${i}`} />
+          ))}
         </>
-      )}
-      <Spacer size="sm" shrinks={false} />
-      <React.Suspense
-        fallback={
-          <>
-            {[...Array(8).keys()].map((i) => (
-              <ParagraphSkeleton label="Loading..." key={i} seed={`s-${i}`} />
-            ))}
-          </>
-        }
-      >
-        {shouldEnableExperimentPageChildRoutes() ? (
-          <Outlet />
+      }
+    >
+      <Outlet />
+    </React.Suspense>
+  );
+
+  // Saved-views controls live in the header (the page-level action cluster) rather than the runs
+  // toolbar, since a view is a container over the toolbar's column/filter/sort selectors. The Views
+  // dropdown reads saved-view tags and the active-view URL param only, and the Save modal
+  // reconstructs the current view from its localStorage persistKey — so no live uiState needs to be
+  // plumbed up here. Sharing lives inside the Views dropdown's "Save & share current view…" entry
+  // rather than a separate button. Runs-only for now; traces parity fills the same slot separately.
+  const headerSavedViewsSlot =
+    activeTab === ExperimentPageTabName.Runs && experiment ? (
+      <ExperimentViewSavedViewsButton experiment={experiment as unknown as ExperimentEntity} />
+    ) : undefined;
+
+  const isEvaluationRunsListRoute = Boolean(matchPath(RoutePaths.experimentPageTabEvaluationRuns, pathname));
+  const pageActions = (
+    <ExperimentPageShellExperimentActions
+      experiment={experiment}
+      setEditing={setEditingExperiment}
+      pageAction={
+        isEvaluationRunsListRoute ? (
+          <React.Suspense fallback={<GenericSkeleton css={{ width: 124, height: theme.general.heightSm }} loading />}>
+            <RunEvaluationButton experimentId={experimentId} isPageAction />
+          </React.Suspense>
         ) : (
-          <>
-            {activeTab === ExperimentPageTabName.Traces && <ExperimentTracesPage />}
-            {activeTab === ExperimentPageTabName.Runs && <ExperimentRunsPage />}
-            {activeTab === ExperimentPageTabName.Models && <ExperimentLoggedModelListPage />}
-          </>
-        )}
-      </React.Suspense>
-    </>
+          headerSavedViewsSlot
+        )
+      }
+    />
+  );
+  // Review queue focus mode hides the page header; with the shell that is the breadcrumb row.
+  // Keep routed tab state when experiment metadata switches the page layout.
+  const mainContent = (
+    <ExperimentPageMainContent
+      revamped={showRevamp}
+      breadcrumbs={
+        headerHidden ? undefined : <ExperimentPageBreadcrumbs experiment={experiment as unknown as ExperimentEntity} />
+      }
+      pageActions={headerHidden ? undefined : pageActions}
+      headerDescription={
+        headerHidden ? undefined : (
+          <ExperimentPageShellExperimentDescription
+            experiment={experiment}
+            editing={editingExperiment}
+            setEditing={setEditingExperiment}
+            onNoteUpdated={refetchExperiment}
+          />
+        )
+      }
+    >
+      {outletComponent}
+    </ExperimentPageMainContent>
+  );
+
+  const pageContents = (
+    // Bridges the runs shared-view Override/Discard actions (published from ExperimentView, rendered
+    // via the outlet below) up to the header Views dropdown, which lives above the outlet.
+    <SharedViewActionsBridgeProvider>
+      {!headerHidden && !showRevamp && (
+        <ExperimentPageHeaderWithDescription
+          experiment={experiment}
+          loading={loadingExperiment || inferringExperimentType}
+          onNoteUpdated={refetchExperiment}
+          error={experimentError}
+          inferredExperimentKind={inferredExperimentKind}
+          savedViewsSlot={headerSavedViewsSlot}
+          experimentKindSelector={
+            !enableWorkflowBasedNavigation ? (
+              <ExperimentViewHeaderKindSelector
+                value={experimentKind}
+                inferredExperimentKind={inferredExperimentKind}
+                onChange={(kind) => updateExperimentKind({ experimentId, kind })}
+                isUpdating={updatingExperimentKind || inferringExperimentType}
+                key={inferredExperimentKind}
+                readOnly={!canUpdateExperimentKind}
+              />
+            ) : null
+          }
+        />
+      )}
+      {!enableWorkflowBasedNavigation ? (
+        <div css={{ display: 'flex', flex: 1, minWidth: 0, minHeight: 0 }}>
+          {loadingExperiment || inferringExperimentType ? (
+            <ExperimentPageSideNavSkeleton />
+          ) : (
+            <ExperimentPageSideNav
+              experimentKind={experimentKind ?? inferredExperimentKind ?? ExperimentKind.CUSTOM_MODEL_DEVELOPMENT}
+              activeTab={activeTab}
+            />
+          )}
+          {mainContent}
+        </div>
+      ) : (
+        mainContent
+      )}
+    </SharedViewActionsBridgeProvider>
+  );
+
+  return (
+    <ExperimentPageRevampProvider enabled={showRevamp}>
+      {revampFlagEnabled ? (
+        // The shell has its own vertical padding, so the page keeps it only outside the shell. The wrapper
+        // stays mounted either way, so switching in and out of the shell does not remount the page.
+        // It is also the layout container the traces drawer is scoped to while the Assistant is open.
+        <ExperimentPageLayoutProvider value={experimentPageLayoutContainer}>
+          <div
+            ref={setExperimentPageLayoutContainer}
+            data-testid="experiment-page-layout"
+            data-experiment-page-layout="true"
+            css={{
+              display: 'flex',
+              flexDirection: 'column',
+              flex: 1,
+              minHeight: 0,
+              paddingTop: showRevamp ? 0 : theme.spacing.md,
+              paddingBottom: showRevamp ? 0 : theme.spacing.md,
+            }}
+          >
+            {pageContents}
+          </div>
+        </ExperimentPageLayoutProvider>
+      ) : (
+        pageContents
+      )}
+    </ExperimentPageRevampProvider>
   );
 };
 
@@ -198,18 +347,22 @@ const ExperimentPageTabs = () => {
   const { theme } = useDesignSystemTheme();
 
   return (
-    <div
-      css={{
-        flex: 1,
-        overflow: 'hidden',
-        display: 'flex',
-        flexDirection: 'column',
-        padding: theme.spacing.md,
-        height: '100%',
-      }}
-    >
-      <ExperimentPageTabsImpl />
-    </div>
+    <HeaderVisibilityProvider>
+      <div
+        css={{
+          flex: 1,
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+          ...(shouldEnableNewEvalRunsUi()
+            ? { paddingLeft: theme.spacing.md, paddingRight: theme.spacing.md }
+            : { padding: theme.spacing.md }),
+          height: '100%',
+        }}
+      >
+        <ExperimentPageTabsImpl />
+      </div>
+    </HeaderVisibilityProvider>
   );
 };
 

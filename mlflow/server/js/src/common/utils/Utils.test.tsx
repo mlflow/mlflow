@@ -5,10 +5,13 @@
  * annotations are already looking good, please remove this comment.
  */
 
+import { test, expect, jest, describe, beforeEach, afterEach } from '@jest/globals';
 import Utils from './Utils';
 import React from 'react';
 import { X_AXIS_RELATIVE, X_AXIS_STEP, X_AXIS_WALL } from '../../experiment-tracking/components/MetricsPlotControls';
 import { RunTag } from '../../experiment-tracking/sdk/MlflowMessages';
+import { PermissionError, UnauthorizedError } from '@databricks/web-shared/errors';
+import { ErrorWrapper } from './ErrorWrapper';
 
 test('formatMetric', () => {
   expect(Utils.formatMetric(0)).toEqual('0');
@@ -150,16 +153,7 @@ test('renderNotebookSource', () => {
     </a>,
   );
   expect(
-    Utils.renderNotebookSource(
-      queryParams,
-      notebookId,
-      revisionId,
-      runUuid,
-      sourceName,
-      // @ts-expect-error TS(2345): Argument of type '"http://databricks"' is not assi... Remove this comment to see the full error message
-      'http://databricks',
-      null,
-    ),
+    Utils.renderNotebookSource(queryParams, notebookId, revisionId, runUuid, sourceName, 'http://databricks', null),
   ).toEqual(
     <a
       title={sourceName}
@@ -213,10 +207,7 @@ test('renderJobSource', () => {
       {jobName}
     </a>,
   );
-  expect(
-    // @ts-expect-error TS(2345): Argument of type '"https://databricks"' is not ass... Remove this comment to see the full error message
-    Utils.renderJobSource(queryParams, jobId, jobRunId, jobName, 'https://databricks', null),
-  ).toEqual(
+  expect(Utils.renderJobSource(queryParams, jobId, jobRunId, jobName, 'https://databricks', null)).toEqual(
     <a title={jobName} href={`https://databricks/${queryParams}#job/${jobId}/run/${jobRunId}`} target="_top">
       {jobName}
     </a>,
@@ -851,7 +842,6 @@ test('mergeLoggedAndRegisteredModels should output registered models in order', 
   modelVersions[1].version = '2';
   modelVersions[1].creation_timestamp = 1000;
   models = Utils.mergeLoggedAndRegisteredModels(loggedModels, modelVersions);
-  // @ts-expect-error TODO: fix this
   expect(models[0].registeredModelVersion).toEqual('3');
   // Only one registered
   modelVersions = [modelVersions[0]];
@@ -956,4 +946,117 @@ test('isValidHttpUrl', () => {
   // disable no-script-url rule to test that javascript protocol is not seen as valid url
   /* eslint-disable no-script-url*/
   expect(Utils.isValidHttpUrl('javascript:void(0)')).toEqual(false);
+});
+
+test('getJobSourceUrl rejects dangerous workspaceUrl', () => {
+  expect(Utils.getJobSourceUrl(null, '123', '456', 'https://databricks.com')).toEqual(
+    'https://databricks.com/#job/123/run/456',
+  );
+
+  /* eslint-disable no-script-url */
+  expect(Utils.getJobSourceUrl(null, '123', '456', 'javascript://evil.com')).toEqual('');
+  /* eslint-enable no-script-url */
+});
+
+test('getNotebookSourceUrl rejects dangerous workspaceUrl', () => {
+  expect(Utils.getNotebookSourceUrl(null, '789', 'rev1', 'run1', 'https://databricks.com')).toEqual(
+    'https://databricks.com/#notebook/789/revision/rev1/mlflow/run/run1',
+  );
+
+  /* eslint-disable no-script-url */
+  expect(Utils.getNotebookSourceUrl(null, '789', 'rev1', null, 'javascript://evil.com')).toEqual('');
+  /* eslint-enable no-script-url */
+});
+
+test('getGitRepoUrl and getGitCommitUrl reject non-http(s) URLs', () => {
+  expect(Utils.getGitRepoUrl('https://git.custom.in/repo/dir#file/dir')).toEqual(
+    'https://git.custom.in/repo/dir/tree/master/file/dir',
+  );
+  expect(Utils.getGitCommitUrl('https://git.custom.in/repo/dir#file/dir', 'abc123')).toEqual(
+    'https://git.custom.in/repo/dir/tree/abc123/file/dir',
+  );
+
+  /* eslint-disable no-script-url */
+  expect(Utils.getGitRepoUrl('javascript:alert(1)//git/a')).toBeNull();
+  expect(Utils.getGitRepoUrl('JavaScript:alert(1)//git/a')).toBeNull();
+  expect(Utils.getGitCommitUrl('javascript:alert(1)//git/a', 'abc123')).toBeNull();
+  /* eslint-enable no-script-url */
+});
+
+test('renderSource and renderSourceVersion render plain text for non-http(s) git URLs', () => {
+  /* eslint-disable no-script-url */
+  const tags = {
+    'mlflow.source.name': { value: 'javascript:alert(1)//git/a' },
+    'mlflow.source.type': { value: 'PROJECT' },
+  };
+  // @ts-expect-error TS(2554): Expected 3 arguments, but got 1.
+  expect(Utils.renderSource(tags)).toEqual('a');
+  expect(Utils.renderSourceVersion('abc123', 'javascript:alert(1)//git/a', 'PROJECT')).toEqual('abc123');
+  /* eslint-enable no-script-url */
+});
+
+test('renderJobSource renders plain text for dangerous workspaceUrl', () => {
+  expect(Utils.renderJobSource(null, '123', '456', 'my job', null)).toEqual(
+    <a title="my job" href="http://localhost/#job/123/run/456" target="_top">
+      my job
+    </a>,
+  );
+
+  /* eslint-disable no-script-url */
+  expect(Utils.renderJobSource(null, '123', '456', 'my job', 'javascript://evil.com', null)).toEqual('my job');
+  /* eslint-enable no-script-url */
+});
+
+test('renderNotebookSource renders plain text for dangerous workspaceUrl', () => {
+  expect(Utils.renderNotebookSource(null, '789', 'rev1', null, '/Users/test/iris', null)).toEqual(
+    <a title="/Users/test/iris" href="http://localhost/#notebook/789/revision/rev1" target="_top">
+      iris
+    </a>,
+  );
+
+  /* eslint-disable no-script-url */
+  expect(
+    Utils.renderNotebookSource(null, '789', 'rev1', null, '/Users/test/iris', 'javascript://evil.com', null),
+  ).toEqual('iris');
+  /* eslint-enable no-script-url */
+});
+
+describe('logErrorAndNotifyUser', () => {
+  let mockNotificationsApi: { error: ReturnType<typeof jest.fn> };
+
+  beforeEach(() => {
+    mockNotificationsApi = { error: jest.fn() };
+    Utils.registerNotificationsApi(mockNotificationsApi);
+  });
+
+  afterEach(() => {
+    Utils.registerNotificationsApi(null);
+  });
+
+  test('shows toast for plain string errors', () => {
+    Utils.logErrorAndNotifyUser('something went wrong');
+    expect(mockNotificationsApi.error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'something went wrong' }),
+    );
+  });
+
+  test('shows toast for ErrorWrapper errors', () => {
+    const wrapper = new ErrorWrapper('{"error_code":"PERMISSION_DENIED","message":"not allowed"}', 403);
+    Utils.logErrorAndNotifyUser(wrapper);
+    expect(mockNotificationsApi.error).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'PERMISSION_DENIED: not allowed' }),
+    );
+  });
+
+  test('shows toast for PermissionError (PredefinedError) instead of silently dropping it', () => {
+    const error = new PermissionError({});
+    Utils.logErrorAndNotifyUser(error);
+    expect(mockNotificationsApi.error).toHaveBeenCalledWith(expect.objectContaining({ message: error.displayMessage }));
+  });
+
+  test('shows toast for UnauthorizedError (PredefinedError)', () => {
+    const error = new UnauthorizedError({});
+    Utils.logErrorAndNotifyUser(error);
+    expect(mockNotificationsApi.error).toHaveBeenCalledWith(expect.objectContaining({ message: error.displayMessage }));
+  });
 });

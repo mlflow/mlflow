@@ -1,4 +1,5 @@
 import filecmp
+import io
 import json
 import os
 import pathlib
@@ -47,6 +48,7 @@ from mlflow.utils.validation import (
 class MockExperiment(NamedTuple):
     experiment_id: str
     lifecycle_stage: str
+    tags: dict[str, str] = {}
 
 
 def test_create_experiment():
@@ -56,7 +58,7 @@ def test_create_experiment():
     with pytest.raises(MlflowException, match="Invalid experiment name"):
         mlflow.create_experiment("")
 
-    exp_id = mlflow.create_experiment(f"Some random experiment name {random.randint(1, 1e6)}")
+    exp_id = mlflow.create_experiment(f"Some random experiment name {random.randint(1, int(1e6))}")
     assert exp_id is not None
 
 
@@ -382,6 +384,17 @@ def test_log_metrics_uses_millisecond_timestamp_resolution_client():
 
     metric_history_name2 = mlflow_client.get_metric_history(run_id, "name_2")
     assert {(m.value, m.timestamp) for m in metric_history_name2} == {(-3, 123 * 1000)}
+
+
+def test_log_metric_and_log_metrics_preserve_zero_timestamp():
+    with start_run() as active_run:
+        run_id = active_run.info.run_id
+        mlflow.log_metric("single", 1, timestamp=0)
+        mlflow.log_metrics({"batch": 2}, timestamp=0)
+
+    client = tracking.MlflowClient()
+    assert [m.timestamp for m in client.get_metric_history(run_id, "single")] == [0]
+    assert [m.timestamp for m in client.get_metric_history(run_id, "batch")] == [0]
 
 
 @pytest.mark.parametrize("step_kwarg", [None, -10, 5])
@@ -715,6 +728,45 @@ def test_log_dict(subdir, extension):
                 else json.load(f)
             )
             assert loaded == dictionary
+
+
+@pytest.mark.parametrize("subdir", [None, ".", "dir", "dir1/dir2", "dir/.."])
+def test_log_stream_bytes(subdir):
+    filename = "file.bin"
+    content = b"binary content"
+    artifact_file = filename if subdir is None else posixpath.join(subdir, filename)
+
+    with mlflow.start_run():
+        stream = io.BytesIO(content)
+        mlflow.log_stream(stream, artifact_file)
+
+        artifact_path = None if subdir is None else posixpath.normpath(subdir)
+        artifact_uri = mlflow.get_artifact_uri(artifact_path)
+        run_artifact_dir = pathlib.Path(local_file_uri_to_path(artifact_uri))
+        assert list(run_artifact_dir.iterdir()) == [run_artifact_dir / filename]
+        assert (run_artifact_dir / filename).read_bytes() == content
+
+
+def test_log_stream_empty():
+    with mlflow.start_run():
+        artifact_uri = mlflow.get_artifact_uri()
+        run_artifact_dir = pathlib.Path(local_file_uri_to_path(artifact_uri))
+
+        stream = io.BytesIO(b"")
+        mlflow.log_stream(stream, "empty.bin")
+        assert (run_artifact_dir / "empty.bin").read_bytes() == b""
+
+
+def test_log_stream_large_content():
+    with mlflow.start_run():
+        # Large binary content (larger than chunk size of 8192)
+        large_content = b"x" * 100000
+        stream = io.BytesIO(large_content)
+        mlflow.log_stream(stream, "large.bin")
+
+        artifact_uri = mlflow.get_artifact_uri()
+        run_artifact_dir = pathlib.Path(local_file_uri_to_path(artifact_uri))
+        assert (run_artifact_dir / "large.bin").read_bytes() == large_content
 
 
 def test_with_startrun():
@@ -1158,6 +1210,52 @@ def test_load_table(file_type):
     reason="Skinny client does not support the np or pandas dependencies",
 )
 @pytest.mark.parametrize("file_type", ["json", "parquet"])
+def test_client_load_table_uses_client_tracking_uri(tmp_path, file_type):
+    mlflow.set_tracking_uri(f"sqlite:///{tmp_path / 'global.db'}")
+    client = MlflowClient(tracking_uri=f"sqlite:///{tmp_path / 'client.db'}")
+    experiment_id = client.create_experiment(
+        "table", artifact_location=(tmp_path / "artifacts").as_uri()
+    )
+    run_id = client.create_run(experiment_id).info.run_id
+    artifact_file = f"predictions.{file_type}"
+    client.log_table(run_id, {"prediction": ["hello"]}, artifact_file)
+
+    output_df = client.load_table(experiment_id, artifact_file, extra_columns=["run_id"])
+    assert output_df.to_dict("list") == {"prediction": ["hello"], "run_id": [run_id]}
+
+    output_df = client.load_table(experiment_id, artifact_file, run_ids=[run_id])
+    assert output_df.to_dict("list") == {"prediction": ["hello"]}
+
+
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Skinny client does not support the np or pandas dependencies",
+)
+@pytest.mark.parametrize("file_type", ["json", "parquet"])
+def test_client_load_table_extra_columns_do_not_overwrite_existing_columns(
+    tmp_path, db_uri, file_type
+):
+    client = MlflowClient(tracking_uri=db_uri)
+    experiment_id = client.create_experiment(
+        "table", artifact_location=(tmp_path / "artifacts").as_uri()
+    )
+    run_id = client.create_run(experiment_id).info.run_id
+    artifact_file = f"summary.{file_type}"
+    client.log_table(run_id, {"run_id": ["upstream"], "run_id_": ["previous"]}, artifact_file)
+
+    output_df = client.load_table(experiment_id, artifact_file, extra_columns=["run_id"])
+    assert output_df.to_dict("list") == {
+        "run_id": ["upstream"],
+        "run_id_": ["previous"],
+        "run_id__": [run_id],
+    }
+
+
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Skinny client does not support the np or pandas dependencies",
+)
+@pytest.mark.parametrize("file_type", ["json", "parquet"])
 def test_log_table_with_datetime_columns(file_type):
     import pandas as pd
 
@@ -1189,6 +1287,34 @@ def test_log_table_with_datetime_columns(file_type):
     else:
         df = pd.read_json(artifact_path, orient="split", convert_dates=False)
     assert df["start_time"][2] == start_time
+
+
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Skinny client does not support the np or pandas dependencies",
+)
+def test_log_table_append_preserves_existing_json_values():
+    start_time = str(datetime.now(timezone.utc))
+    artifact_file = "results.json"
+    batches = [
+        {"zip_code": ["02108"], "id": ["12345678901234567890"], "start_time": [start_time]},
+        {"zip_code": ["10001"], "id": ["12345678901234567891"], "start_time": [start_time]},
+        {"zip_code": ["00501"], "id": ["12345678901234567892"], "start_time": [start_time]},
+    ]
+    with mlflow.start_run() as run:
+        for batch in batches:
+            mlflow.log_table(data=batch, artifact_file=artifact_file)
+
+    artifact_path = mlflow.artifacts.download_artifacts(
+        run_id=run.info.run_id, artifact_path=artifact_file
+    )
+    with open(artifact_path) as f:
+        saved = json.load(f)
+    assert saved["data"] == [
+        ["02108", "12345678901234567890", start_time],
+        ["10001", "12345678901234567891", start_time],
+        ["00501", "12345678901234567892", start_time],
+    ]
 
 
 @pytest.mark.skipif(
@@ -1267,6 +1393,41 @@ def test_log_table_with_pil_image_columns(file_type):
     artifact_path = mlflow.artifacts.download_artifacts(run_id=run_id, artifact_path=artifact_file)
     df = read_data(artifact_path)
     assert df["image"][2]["type"] == "image"
+
+
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Skinny client does not support the np or pandas dependencies",
+)
+@pytest.mark.parametrize("file_type", ["json", "parquet"])
+@pytest.mark.parametrize("image_type", ["mlflow", "pil"])
+def test_log_table_with_image_dataframe_reused_across_runs(file_type, image_type):
+    import numpy as np
+    import pandas as pd
+    from PIL import Image
+
+    pixels = np.array([[[255, 0, 0], [0, 255, 0]]], dtype=np.uint8)
+    image = mlflow.Image(pixels) if image_type == "mlflow" else Image.fromarray(pixels)
+    data = pd.DataFrame({"inputs": ["prompt"], "image": [image]})
+    original_data = data.copy()
+    artifact_file = f"images.{file_type}"
+    client = MlflowClient()
+
+    for _ in range(2):
+        with mlflow.start_run() as run:
+            client.log_table(run.info.run_id, data, artifact_file)
+            artifact_path = client.download_artifacts(run.info.run_id, artifact_file)
+            logged_image = read_data(artifact_path)["image"][0]
+            assert logged_image["type"] == "image"
+            for key in ("filepath", "compressed_filepath"):
+                image_path = client.download_artifacts(run.info.run_id, logged_image[key])
+                with Image.open(image_path) as logged:
+                    logged.load()
+                    if key == "filepath":
+                        np.testing.assert_array_equal(np.array(logged), pixels)
+
+    pd.testing.assert_frame_equal(data, original_data)
+    assert data["image"][0] is image
 
 
 @pytest.mark.skipif(

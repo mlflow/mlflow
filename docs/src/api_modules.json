@@ -1,5 +1,6 @@
 {
   "mlflow.ag2": "api_reference/python_api/mlflow.ag2.html",
+  "mlflow.agno": "api_reference/python_api/mlflow.agno.html",
   "mlflow.anthropic": "api_reference/python_api/mlflow.anthropic.html",
   "mlflow.artifacts": "api_reference/python_api/mlflow.artifacts.html",
   "mlflow.autogen": "api_reference/python_api/mlflow.autogen.html",
@@ -33,7 +34,6 @@
   "mlflow.paddle": "api_reference/python_api/mlflow.paddle.html",
   "mlflow.pmdarima": "api_reference/python_api/mlflow.pmdarima.html",
   "mlflow.projects": "api_reference/python_api/mlflow.projects.html",
-  "mlflow.promptflow": "api_reference/python_api/mlflow.promptflow.html",
   "mlflow.prophet": "api_reference/python_api/mlflow.prophet.html",
   "mlflow.pydantic_ai": "api_reference/python_api/mlflow.pydantic_ai.html",
   "mlflow.pyfunc": "api_reference/python_api/mlflow.pyfunc.html",
@@ -54,7 +54,9 @@
   "mlflow.tracing": "api_reference/python_api/mlflow.tracing.html",
   "mlflow.transformers": "api_reference/python_api/mlflow.transformers.html",
   "mlflow.types": "api_reference/python_api/mlflow.types.html",
+  "mlflow.typesafe": "api_reference/python_api/mlflow.typesafe.html",
   "mlflow.utils": "api_reference/python_api/mlflow.utils.html",
+  "mlflow.webhooks": "api_reference/python_api/mlflow.webhooks.html",
   "mlflow.xgboost": "api_reference/python_api/mlflow.xgboost.html",
   "mlflow.server.auth": "api_reference/auth/python-api.html",
   "mlflow.server.cli": "api_reference/cli.html",
@@ -62,5 +64,7 @@
   "mlflow.java": "api_reference/java_api/index.html",
   "mlflow.python": "api_reference/python_api/index.html",
   "mlflow.rest": "api_reference/rest-api.html",
-  "mlflow.llms.deployments.api": "api_reference/llms/deployments/api.html"
+  "mlflow.typescript": "api_reference/typescript_api/index.html",
+  "mlflow.llms.deployments.api": "api_reference/llms/deployments/api.html",
+  "mlflow.genai.mcp_server_registry.api": "api_reference/genai/mcp-server-registry/api.html"
 }

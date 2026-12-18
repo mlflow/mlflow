@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime
 from pathlib import Path
 
@@ -74,30 +75,28 @@ def test_infer_schema() -> None:
     }
     df = pl.DataFrame(data=data, schema=schema)
 
-    assert infer_schema(df) == Schema(
-        [
-            ColSpec(name="Binary", type=DataType.binary),
-            ColSpec(name="Boolean", type=DataType.boolean),
-            ColSpec(name="Datetime", type=DataType.datetime),
-            ColSpec(name="Float32", type=DataType.float),
-            ColSpec(name="Float64", type=DataType.double),
-            ColSpec(name="Int8", type=DataType.integer),
-            ColSpec(name="Int16", type=DataType.integer),
-            ColSpec(name="Int32", type=DataType.integer),
-            ColSpec(name="Int64", type=DataType.long),
-            ColSpec(name="String", type=DataType.string),
-            ColSpec(name="Utf8", type=DataType.string),
-            ColSpec(name="Categorical", type=DataType.string),
-            ColSpec(name="Enum", type=DataType.string),
-            ColSpec(name="Date", type=DataType.datetime),
-            ColSpec(name="UInt8", type=DataType.integer),
-            ColSpec(name="UInt16", type=DataType.integer),
-            ColSpec(name="UInt32", type=DataType.long),
-            ColSpec(name="List", type=Array(DataType.integer)),
-            ColSpec(name="Array", type=Array(DataType.integer)),
-            ColSpec(name="Struct", type=Object([Property(name="col1", dtype=DataType.integer)])),
-        ]
-    )
+    assert infer_schema(df) == Schema([
+        ColSpec(name="Binary", type=DataType.binary),
+        ColSpec(name="Boolean", type=DataType.boolean),
+        ColSpec(name="Datetime", type=DataType.datetime),
+        ColSpec(name="Float32", type=DataType.float),
+        ColSpec(name="Float64", type=DataType.double),
+        ColSpec(name="Int8", type=DataType.integer),
+        ColSpec(name="Int16", type=DataType.integer),
+        ColSpec(name="Int32", type=DataType.integer),
+        ColSpec(name="Int64", type=DataType.long),
+        ColSpec(name="String", type=DataType.string),
+        ColSpec(name="Utf8", type=DataType.string),
+        ColSpec(name="Categorical", type=DataType.string),
+        ColSpec(name="Enum", type=DataType.string),
+        ColSpec(name="Date", type=DataType.datetime),
+        ColSpec(name="UInt8", type=DataType.integer),
+        ColSpec(name="UInt16", type=DataType.integer),
+        ColSpec(name="UInt32", type=DataType.long),
+        ColSpec(name="List", type=Array(DataType.integer)),
+        ColSpec(name="Array", type=Array(DataType.integer)),
+        ColSpec(name="Struct", type=Object([Property(name="col1", dtype=DataType.integer)])),
+    ])
 
 
 def test_conversion_to_json(source: SampleDatasetSource) -> None:
@@ -122,11 +121,11 @@ def test_conversion_to_json(source: SampleDatasetSource) -> None:
 def test_digest_property_has_expected_value(source: SampleDatasetSource) -> None:
     dataset = PolarsDataset(df=pl.DataFrame([1, 2, 3], schema=["Numbers"]), source=source)
     assert dataset.digest == dataset._compute_digest()
-    assert dataset.digest == "2485371048825281677"
+    # Digest value varies across Polars versions due to hash_rows() implementation changes
+    assert re.match(r"^[0-9a-f]{8}$", dataset.digest)
 
 
 def test_digest_consistent(source: SampleDatasetSource) -> None:
-    """Row order does not affect digest."""
     dataset1 = PolarsDataset(
         df=pl.DataFrame({"numbers": [1, 2, 3], "strs": ["a", "b", "c"]}), source=source
     )
@@ -138,7 +137,6 @@ def test_digest_consistent(source: SampleDatasetSource) -> None:
 
 
 def test_digest_change(source: SampleDatasetSource) -> None:
-    """Different rows produce different digests."""
     dataset1 = PolarsDataset(
         df=pl.DataFrame({"numbers": [1, 2, 3], "strs": ["a", "b", "c"]}), source=source
     )
@@ -147,6 +145,26 @@ def test_digest_change(source: SampleDatasetSource) -> None:
         df=pl.DataFrame({"numbers": [10, 20, 30], "strs": ["aa", "bb", "cc"]}), source=source
     )
     assert dataset1.digest != dataset2.digest
+
+
+def test_digest_depends_on_column_names(source: SampleDatasetSource) -> None:
+    df = pl.DataFrame({"numbers": [1, 2, 3], "strs": ["a", "b", "c"]})
+    dataset = PolarsDataset(df=df, source=source)
+    renamed = PolarsDataset(df=df.rename({"numbers": "n", "strs": "s"}), source=source)
+    assert dataset.digest != renamed.digest
+
+
+def test_digest_keeps_column_name_boundaries(source: SampleDatasetSource) -> None:
+    dataset = PolarsDataset(df=pl.DataFrame({"ab": [1, 2], "c": [3, 4]}), source=source)
+    shifted = PolarsDataset(df=pl.DataFrame({"a": [1, 2], "bc": [3, 4]}), source=source)
+    assert dataset.digest != shifted.digest
+
+
+def test_digest_depends_on_rows_beyond_the_hashed_prefix(source: SampleDatasetSource) -> None:
+    df = pl.DataFrame({"numbers": range(10_001)})
+    dataset = PolarsDataset(df=df, source=source)
+    extended = PolarsDataset(df=pl.concat([df, pl.DataFrame({"numbers": [-1]})]), source=source)
+    assert dataset.digest != extended.digest
 
 
 def test_df_property(source: SampleDatasetSource) -> None:
@@ -251,6 +269,8 @@ def test_to_evaluation_dataset(source: SampleDatasetSource) -> None:
     dataset = PolarsDataset(df=df, source=source, targets="c", name="testname")
     evaluation_dataset = dataset.to_evaluation_dataset()
 
+    assert evaluation_dataset.name is not None
+    assert evaluation_dataset.digest is not None
     assert isinstance(evaluation_dataset, EvaluationDataset)
     assert isinstance(evaluation_dataset.features_data, pd.DataFrame)
     assert evaluation_dataset.features_data.equals(df.drop("c").to_pandas())

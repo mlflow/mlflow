@@ -32,17 +32,48 @@ def test_validate_scorers_valid():
     def custom_scorer(inputs, outputs):
         return 1.0
 
-    scorers = validate_scorers(
-        [
-            RelevanceToQuery(),
-            Correctness(),
-            Guidelines(guidelines=["Be polite", "Be kind"]),
-            custom_scorer,
-        ]
-    )
+    scorers = validate_scorers([
+        RelevanceToQuery(),
+        Correctness(),
+        Guidelines(guidelines=["Be polite", "Be kind"]),
+        custom_scorer,
+    ])
 
     assert len(scorers) == 4
     assert all(isinstance(scorer, Scorer) for scorer in scorers)
+
+
+def test_validate_scorers_empty_list():
+    assert validate_scorers([]) == []
+
+
+def test_validate_scorers_rejects_duplicate_builtin_scorer_names():
+    with pytest.raises(MlflowException, match="Duplicate scorer names found"):
+        validate_scorers([Correctness(), Correctness()])
+
+
+def test_validate_scorers_rejects_duplicate_custom_scorer_names():
+    @scorer
+    def first(outputs):
+        return 1.0
+
+    @scorer(name=first.name)
+    def second(outputs):
+        return 2.0
+
+    with pytest.raises(MlflowException, match="Duplicate scorer names found"):
+        validate_scorers([first, second])
+
+
+def test_validate_scorers_error_lists_duplicate_names():
+    with pytest.raises(MlflowException, match="`correctness`"):
+        validate_scorers([Correctness(), Correctness()])
+
+
+def test_validate_scorers_allows_scorers_with_distinct_names():
+    scorers = validate_scorers([Correctness(), Correctness(name="correctness_gpt4o")])
+
+    assert [scorer.name for scorer in scorers] == ["correctness", "correctness_gpt4o"]
 
 
 @databricks_only
@@ -92,13 +123,11 @@ def test_validate_scorers_invalid_all_scorers():
 
 
 def test_validate_data(mock_logger, sample_rag_trace):
-    data = pd.DataFrame(
-        {
-            "inputs": [{"question": "input1"}, {"question": "input2"}],
-            "outputs": ["output1", "output2"],
-            "trace": [sample_rag_trace, sample_rag_trace],
-        }
-    )
+    data = pd.DataFrame({
+        "inputs": [{"question": "input1"}, {"question": "input2"}],
+        "outputs": ["output1", "output2"],
+        "trace": [sample_rag_trace, sample_rag_trace],
+    })
 
     converted_date = _convert_to_eval_set(data)
     valid_data_for_builtin_scorers(
@@ -113,18 +142,15 @@ def test_validate_data(mock_logger, sample_rag_trace):
 
 
 def test_validate_data_with_expectations(mock_logger, sample_rag_trace):
-    """Test that expectations are unwrapped and validated properly"""
-    data = pd.DataFrame(
-        {
-            "inputs": [{"question": "input1"}, {"question": "input2"}],
-            "outputs": ["output1", "output2"],
-            "trace": [sample_rag_trace, sample_rag_trace],
-            "expectations": [
-                {"expected_response": "response1", "guidelines": ["Be polite", "Be kind"]},
-                {"expected_response": "response2", "guidelines": ["Be nice", "Be strong"]},
-            ],
-        }
-    )
+    data = pd.DataFrame({
+        "inputs": [{"question": "input1"}, {"question": "input2"}],
+        "outputs": ["output1", "output2"],
+        "trace": [sample_rag_trace, sample_rag_trace],
+        "expectations": [
+            {"expected_response": "response1", "guidelines": ["Be polite", "Be kind"]},
+            {"expected_response": "response2", "guidelines": ["Be nice", "Be strong"]},
+        ],
+    })
 
     converted_date = _convert_to_eval_set(data)
     valid_data_for_builtin_scorers(
@@ -139,13 +165,10 @@ def test_validate_data_with_expectations(mock_logger, sample_rag_trace):
 
 
 def test_global_guidelines_do_not_require_expectations(mock_logger):
-    """Test that expectations are unwrapped and validated properly"""
-    data = pd.DataFrame(
-        {
-            "inputs": [{"question": "input1"}, {"question": "input2"}],
-            "outputs": ["output1", "output2"],
-        }
-    )
+    data = pd.DataFrame({
+        "inputs": [{"question": "input1"}, {"question": "input2"}],
+        "outputs": ["output1", "output2"],
+    })
     converted_date = _convert_to_eval_set(data)
     valid_data_for_builtin_scorers(
         data=converted_date,
@@ -162,14 +185,11 @@ def test_global_guidelines_do_not_require_expectations(mock_logger):
     ],
 )
 def test_validate_data_with_correctness(expectations, mock_logger):
-    """Correctness scorer requires one of expected_facts or expected_response"""
-    data = pd.DataFrame(
-        {
-            "inputs": [{"question": "input1"}, {"question": "input2"}],
-            "outputs": ["output1", "output2"],
-            "expectations": [expectations, expectations],
-        }
-    )
+    data = pd.DataFrame({
+        "inputs": [{"question": "input1"}, {"question": "input2"}],
+        "outputs": ["output1", "output2"],
+        "expectations": [expectations, expectations],
+    })
 
     converted_date = _convert_to_eval_set(data)
     valid_data_for_builtin_scorers(

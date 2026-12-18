@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useGetLoggedModelsQuery } from '../../../hooks/logged-models/useGetLoggedModelsQuery';
-import { UseGetRunQueryResponseInputs, UseGetRunQueryResponseOutputs } from '../../run-page/hooks/useGetRunQuery';
+import type { UseGetRunQueryResponseInputs, UseGetRunQueryResponseOutputs } from '../../run-page/hooks/useGetRunQuery';
 import { compact, isEmpty, uniq } from 'lodash';
 
 export const useLoggedModelsForExperimentRunV2 = ({
@@ -37,6 +37,7 @@ export const useLoggedModelsForExperimentRunV2 = ({
     },
     {
       enabled: isHookEnabled,
+      refetchOnWindowFocus: false,
     },
   );
 

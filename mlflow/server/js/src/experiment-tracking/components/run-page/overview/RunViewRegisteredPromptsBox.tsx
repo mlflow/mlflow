@@ -25,7 +25,7 @@ export const RunViewRegisteredPromptsBox = ({
   }
 
   if (error || !promptVersions || promptVersions.length === 0) {
-    return <Typography.Hint>—</Typography.Hint>;
+    return <Typography.Hint css={{ padding: `${theme.spacing.xs}px 0px` }}>—</Typography.Hint>;
   }
 
   return (
@@ -35,7 +35,7 @@ export const RunViewRegisteredPromptsBox = ({
         flexDirection: 'row',
         gap: theme.spacing.sm,
         flexWrap: 'wrap',
-        padding: `${theme.spacing.sm}px 0px`,
+        padding: `${theme.spacing.xs}px 0px`,
       }}
     >
       {promptVersions.map((promptVersion, index) => {
@@ -43,7 +43,9 @@ export const RunViewRegisteredPromptsBox = ({
         const displayText = `${promptVersion.name} (v${promptVersion.version})`;
         return (
           <Typography.Text key={displayText} css={{ whiteSpace: 'nowrap' }}>
-            <Link to={to}>{displayText}</Link>
+            <Link componentId="mlflow.run_page.overview.registered_prompt_link" to={to}>
+              {displayText}
+            </Link>
             {index < promptVersions.length - 1 && ','}
           </Typography.Text>
         );

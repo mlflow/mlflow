@@ -1,6 +1,7 @@
 import logging
 import re
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 from mlflow.entities import FileInfo
 from mlflow.exceptions import MlflowException
@@ -27,8 +28,10 @@ class DatabricksTrackingArtifactRepository(ArtifactRepository, ABC):
     repositories (e.g., for runs, logged models, etc.).
     """
 
-    def __init__(self, artifact_uri: str, tracking_uri: str | None = None) -> None:
-        super().__init__(artifact_uri, tracking_uri)
+    def __init__(
+        self, artifact_uri: str, tracking_uri: str | None = None, registry_uri: str | None = None
+    ) -> None:
+        super().__init__(artifact_uri, tracking_uri, registry_uri)
         m = self._get_uri_regex().search(artifact_uri)
         if not m:
             raise MlflowException.invalid_parameter_value(
@@ -82,6 +85,20 @@ class DatabricksTrackingArtifactRepository(ArtifactRepository, ABC):
                 exc_info=True,
             )
             return self.databricks_artifact_repo.list_artifacts(path)
+
+    def download_trace_attachment_to_file(self, path: str, dst_path: Path) -> Path:
+        # Bypass the SDK repo — attachment operations require path-scoped credentials
+        # which are only supported by DatabricksArtifactRepository.get_credentials.
+        return self.databricks_artifact_repo.download_trace_attachment_to_file(path, dst_path)
+
+    def download_trace_attachment(self, path: str) -> bytes:
+        # Bypass the SDK repo — attachment operations require path-scoped credentials
+        # which are only supported by DatabricksArtifactRepository.get_credentials.
+        return self.databricks_artifact_repo.download_trace_attachment(path)
+
+    def upload_attachment(self, attachment_id: str, content_bytes: bytes) -> None:
+        # Bypass the SDK repo — see download_trace_attachment above.
+        self.databricks_artifact_repo.upload_attachment(attachment_id, content_bytes)
 
     def _download_file(self, remote_file_path: str, local_path: str) -> None:
         try:

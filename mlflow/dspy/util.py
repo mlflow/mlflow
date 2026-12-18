@@ -1,14 +1,27 @@
+import json
 import logging
 import tempfile
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+import dspy
 from dspy import Example
 
 import mlflow
+from mlflow.entities import LoggedModelOutput
 
 _logger = logging.getLogger(__name__)
+
+EXCLUDE_LM_PARAMS = {
+    "api_key",
+    "api_base",
+    "azure_ad_token",
+    "client_secret",
+    "azure_password",
+    "extra_headers",
+    "headers",
+}
 
 
 def save_dspy_module_state(program, file_name: str = "model.json"):
@@ -40,9 +53,9 @@ def log_dspy_module_params(program):
         flat_state_dict = _flatten_dspy_module_state(
             states, exclude_keys=("metadata", "lm", "traces", "train")
         )
-        mlflow.log_params(
-            {f"{program.__class__.__name__}.{k}": v for k, v in flat_state_dict.items()}
-        )
+        mlflow.log_params({
+            f"{program.__class__.__name__}.{k}": v for k, v in flat_state_dict.items()
+        })
     except Exception as e:
         _logger.warning(f"Failed to log dspy module params: {e}")
 
@@ -63,6 +76,31 @@ def log_dspy_dataset(dataset: list["Example"], file_name: str):
         mlflow.log_table(result, file_name)
     except Exception as e:
         _logger.warning(f"Failed to log dataset: {e}")
+
+
+def log_dspy_lm_state():
+    """
+    Log the current DSPy LM state as run parameters.
+    This logs the language model configuration from dspy.settings.lm as a JSON string.
+    """
+    try:
+        if dspy.settings.lm is None:
+            return
+
+        lm = dspy.settings.lm
+
+        lm_attributes = sanitize_params(getattr(lm, "kwargs", {}))
+
+        for attr in ["model", "model_type", "cache", "temperature", "max_tokens"]:
+            value = getattr(lm, attr, None)
+            if value is not None:
+                lm_attributes[attr] = value
+
+        if lm_attributes:
+            mlflow.log_param("lm_params", json.dumps(lm_attributes, sort_keys=True))
+
+    except Exception as e:
+        _logger.warning(f"Failed to log DSPy LM state: {e}")
 
 
 def _flatten_dspy_module_state(
@@ -107,3 +145,22 @@ def _flatten_dspy_module_state(
             items[parent_key] = d
 
     return items
+
+
+def log_dummy_model_outputs():
+    try:
+        from mlflow.dspy.autolog import FLAVOR_NAME
+        from mlflow.tracking.fluent import _create_logged_model
+
+        run_id = mlflow.active_run().info.run_id
+        logged_model = _create_logged_model(name="dspy", source_run_id=run_id, flavor=FLAVOR_NAME)
+        mlflow.log_outputs(models=[LoggedModelOutput(model_id=logged_model.model_id, step=0)])
+    except Exception as e:
+        _logger.debug(f"Failed to log a dummy DSPy model outputs: {e}")
+
+
+def sanitize_params(params: dict[str, Any]) -> dict[str, Any]:
+    """
+    Sanitize the parameters by removing the sensitive parameters.
+    """
+    return {k: v for k, v in params.items() if k not in EXCLUDE_LM_PARAMS}

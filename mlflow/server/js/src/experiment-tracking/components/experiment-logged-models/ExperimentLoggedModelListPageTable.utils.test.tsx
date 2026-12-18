@@ -1,3 +1,4 @@
+import { describe, test, expect } from '@jest/globals';
 import { renderHook } from '@testing-library/react';
 import {
   isLoggedModelDataGroupDataRow,
@@ -7,11 +8,6 @@ import {
 } from './ExperimentLoggedModelListPageTable.utils';
 import type { LoggedModelDataWithSourceRun } from './ExperimentLoggedModelListPageTable.utils';
 import type { RunEntity } from '../../types';
-import { shouldEnableLoggedModelsGrouping } from '../../../common/utils/FeatureUtils';
-
-jest.mock('../../../common/utils/FeatureUtils', () => ({
-  shouldEnableLoggedModelsGrouping: jest.fn(() => true),
-}));
 
 describe('ExperimentLoggedModelListPageTable.utils', () => {
   describe('useLoggedModelTableDataRows', () => {

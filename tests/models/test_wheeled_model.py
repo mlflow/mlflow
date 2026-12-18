@@ -1,21 +1,23 @@
 import os
 import random
 import re
+from io import BytesIO
 from typing import Any, NamedTuple
 from unittest import mock
 
 import numpy as np
 import pandas as pd
 import pytest
-import sklearn.neighbors as knn
+import sklearn.linear_model as logreg_module
 import yaml
 from sklearn import datasets
 
 import mlflow
 import mlflow.pyfunc.scoring_server as pyfunc_scoring_server
+from mlflow.environment_variables import MLFLOW_ALLOW_MODEL_CODE_EXECUTION
 from mlflow.exceptions import MlflowException
 from mlflow.models.model import METADATA_FILES
-from mlflow.models.utils import load_serving_example
+from mlflow.models.utils import add_libraries_to_model, load_serving_example
 from mlflow.models.wheeled_model import _ORIGINAL_REQ_FILE_NAME, _WHEELS_FOLDER_NAME, WheeledModel
 from mlflow.pyfunc.model import MLMODEL_FILE_NAME, Model
 from mlflow.store.artifact.utils.models import _improper_model_uri_msg
@@ -48,13 +50,13 @@ def sklearn_knn_model():
     iris = datasets.load_iris()
     X = iris.data[:, :2]  # we only take the first two features.
     y = iris.target
-    knn_model = knn.KNeighborsClassifier()
-    knn_model.fit(X, y)
-    return ModelWithData(model=knn_model, inference_data=X)
+    logreg_model = logreg_module.LogisticRegression()
+    logreg_model.fit(X, y)
+    return ModelWithData(model=logreg_model, inference_data=X)
 
 
 def random_int(lo=1, hi=1000000000):
-    return random.randint(lo, hi)
+    return random.randint(int(lo), int(hi))
 
 
 def _get_list_from_file(path):
@@ -247,6 +249,95 @@ def test_logging_and_saving_wheeled_model_throws(tmp_path, sklearn_knn_model):
             WheeledModel(wheeled_model_uri).save_model(saved_model_path)
 
 
+def test_save_model_refuses_when_model_code_execution_is_disallowed(
+    tmp_path, sklearn_knn_model, monkeypatch
+):
+    model_name = f"wheels-test-{random_int()}"
+    with mlflow.start_run():
+        mlflow.sklearn.log_model(
+            sklearn_knn_model.model,
+            name="model",
+            registered_model_name=model_name,
+        )
+
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=False
+        ) as mock_managed_environment,
+        mock.patch(
+            "mlflow.models.wheeled_model._download_artifact_from_uri"
+        ) as mock_download_artifact,
+        mock.patch.object(WheeledModel, "_download_wheels") as mock_download_wheels,
+        pytest.raises(MlflowException, match=MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name),
+    ):
+        WheeledModel(f"models:/{model_name}/1").save_model(tmp_path / "model")
+
+    mock_managed_environment.assert_called_once_with()
+    mock_download_artifact.assert_not_called()
+    mock_download_wheels.assert_not_called()
+
+
+def test_log_model_refuses_when_model_code_execution_is_disallowed(monkeypatch):
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=False
+        ) as mock_managed_environment,
+        mock.patch.object(Model, "log") as mock_model_log,
+        pytest.raises(MlflowException, match=MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name),
+    ):
+        WheeledModel.log_model("models:/test-model/1")
+
+    mock_managed_environment.assert_called_once_with()
+    mock_model_log.assert_not_called()
+
+
+def test_adding_libraries_is_allowed_in_databricks_managed_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=True
+        ) as mock_managed_environment,
+        mock.patch.object(Model, "log") as mock_model_log,
+        mock.patch(
+            "mlflow.models.wheeled_model._download_artifact_from_uri",
+            side_effect=RuntimeError("download started"),
+        ) as mock_download_artifact,
+    ):
+        WheeledModel.log_model("models:/test-model/1")
+        with pytest.raises(RuntimeError, match="download started"):
+            WheeledModel("models:/test-model/1").save_model(tmp_path / "model")
+
+    assert mock_managed_environment.call_count == 2
+    mock_model_log.assert_called_once()
+    mock_download_artifact.assert_called_once()
+
+
+def test_add_libraries_to_model_refusal_leaves_source_run_untouched(sklearn_knn_model, monkeypatch):
+    model_name = f"wheels-test-{random_int()}"
+    with mlflow.start_run() as run:
+        mlflow.sklearn.log_model(
+            sklearn_knn_model.model,
+            name="model",
+            registered_model_name=model_name,
+        )
+
+    monkeypatch.setenv(MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name, "false")
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils._is_in_databricks_managed_environment", return_value=False
+        ) as mock_managed_environment,
+        mock.patch.object(Model, "log") as mock_model_log,
+        pytest.raises(MlflowException, match=MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name),
+    ):
+        add_libraries_to_model(f"models:/{model_name}/1")
+
+    mock_managed_environment.assert_called_once_with()
+    mock_model_log.assert_not_called()
+    assert mlflow.get_run(run.info.run_id).info.status == "FINISHED"
+
+
 def test_log_model_with_non_model_uri():
     model_uri = "runs:/beefe0b6b5bd4acf9938244cdc006b64/model"
 
@@ -278,7 +369,7 @@ def test_create_pip_requirement(tmp_path):
     )
     wm._create_pip_requirement(conda_env_path, pip_reqs_path)
     with open(pip_reqs_path) as f:
-        pip_reqs = [x.strip() for x in f.readlines()]
+        pip_reqs = [x.strip() for x in f]
     assert expected_pip_deps.sort() == pip_reqs.sort()
 
 
@@ -346,7 +437,7 @@ def test_serving_wheeled_model(sklearn_knn_model):
         content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
         extra_args=EXTRA_PYFUNC_SERVING_TEST_ARGS,
     )
-    scores = pd.read_json(resp.content.decode("utf-8"), orient="records").values.squeeze()
+    scores = pd.read_json(BytesIO(resp.content), orient="records").values.squeeze()
     np.testing.assert_array_almost_equal(scores, model.predict(inference_data))
 
 

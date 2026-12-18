@@ -33,9 +33,33 @@ from mlflow.protos.model_registry_pb2 import (
 )
 from mlflow.store.model_registry.rest_store import RestStore
 from mlflow.utils.proto_json_utils import message_to_json
-from mlflow.utils.rest_utils import MlflowHostCreds
+from mlflow.utils.rest_utils import _UNPROCESSED_REQUEST_RESPONSE_CODES, MlflowHostCreds
+from mlflow.utils.server_info import SERVER_FEATURES_ENDPOINT, SERVER_INFO_ENDPOINT
+from mlflow.utils.workspace_context import WorkspaceContext
+from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 from tests.helper_functions import mock_http_request_200, mock_http_request_403_200
+
+
+@pytest.fixture(autouse=True, params=[False, True], ids=["workspace-disabled", "workspace-enabled"])
+def workspaces_enabled(request):
+    """
+    Run every test in this module with workspaces disabled and enabled to cover both code paths.
+    """
+
+    enabled = request.param
+    if enabled:
+        with (
+            WorkspaceContext(DEFAULT_WORKSPACE_NAME),
+            mock.patch(
+                "mlflow.store.workspace_rest_store_mixin.WorkspaceRestStoreMixin.supports_workspaces",
+                new_callable=mock.PropertyMock,
+                return_value=True,
+            ),
+        ):
+            yield enabled
+    else:
+        yield enabled
 
 
 @pytest.fixture
@@ -48,8 +72,35 @@ def store(creds):
     return RestStore(lambda: creds)
 
 
-def _args(host_creds, endpoint, method, json_body):
-    res = {"host_creds": host_creds, "endpoint": f"/api/2.0/mlflow/{endpoint}", "method": method}
+def test_workspace_support_error_uses_store_neutral_uri_guidance(store):
+    not_found_response = mock.MagicMock(status_code=404, text="not found")
+
+    with mock.patch(
+        "mlflow.utils.server_info.http_request",
+        side_effect=[not_found_response, not_found_response],
+    ) as mock_http:
+        with pytest.raises(MlflowException, match="Verify that the configured MLflow URI"):
+            store._probe_workspace_support()
+
+    assert [call.kwargs["endpoint"] for call in mock_http.call_args_list] == [
+        SERVER_INFO_ENDPOINT,
+        SERVER_FEATURES_ENDPOINT,
+    ]
+
+
+def _args(host_creds, endpoint, method, json_body, retries_unprocessed_only=False):
+    res = {
+        "host_creds": host_creds,
+        "endpoint": f"/api/2.0/mlflow/{endpoint}",
+        "method": method,
+        "raise_on_status": False,
+    }
+    if retries_unprocessed_only:
+        res |= {
+            "retry_codes": _UNPROCESSED_REQUEST_RESPONSE_CODES,
+            "retry_read_errors": False,
+            "retry_on_retry_after": False,
+        }
     if method == "GET":
         res["params"] = json.loads(json_body)
     else:
@@ -57,16 +108,20 @@ def _args(host_creds, endpoint, method, json_body):
     return res
 
 
-def _verify_requests(http_request, creds, endpoint, method, proto_message):
+def _verify_requests(
+    http_request, creds, endpoint, method, proto_message, retries_unprocessed_only=False
+):
     json_body = message_to_json(proto_message)
-    http_request.assert_any_call(**(_args(creds, endpoint, method, json_body)))
+    http_request.assert_any_call(
+        **_args(creds, endpoint, method, json_body, retries_unprocessed_only)
+    )
 
 
 def _verify_all_requests(http_request, creds, endpoints, proto_message):
     json_body = message_to_json(proto_message)
-    http_request.assert_has_calls(
-        [mock.call(**(_args(creds, endpoint, method, json_body))) for endpoint, method in endpoints]
-    )
+    http_request.assert_has_calls([
+        mock.call(**(_args(creds, endpoint, method, json_body))) for endpoint, method in endpoints
+    ])
 
 
 def test_create_registered_model(store, creds):
@@ -85,6 +140,7 @@ def test_create_registered_model(store, creds):
         CreateRegisteredModel(
             name="model_1", tags=[tag.to_proto() for tag in tags], description=description
         ),
+        retries_unprocessed_only=True,
     )
 
 
@@ -99,6 +155,7 @@ def test_update_registered_model_name(store, creds):
         "registered-models/rename",
         "POST",
         RenameRegisteredModel(name=name, new_name=new_name),
+        retries_unprocessed_only=True,
     )
 
 
@@ -223,6 +280,7 @@ def test_create_model_version(store, creds):
         "model-versions/create",
         "POST",
         CreateModelVersion(name="model_1", source="path/to/source"),
+        retries_unprocessed_only=True,
     )
     # test optional fields
     run_id = uuid.uuid4().hex
@@ -254,6 +312,7 @@ def test_create_model_version(store, creds):
             tags=[tag.to_proto() for tag in tags],
             description=description,
         ),
+        retries_unprocessed_only=True,
     )
 
 
@@ -272,6 +331,7 @@ def test_transition_model_version_stage(store, creds):
         TransitionModelVersionStage(
             name=name, version=version, stage="prod", archive_existing_versions=True
         ),
+        retries_unprocessed_only=True,
     )
 
 
@@ -427,10 +487,6 @@ def test_get_model_version_by_alias(store, creds):
     )
 
 
-@mock.patch(
-    "mlflow.store.model_registry.abstract_store.AWAIT_MODEL_VERSION_CREATE_SLEEP_INTERVAL_SECONDS",
-    1,
-)
 def test_await_model_version_creation_pending(store):
     pending_mv = ModelVersion(
         name="Model 1",
@@ -439,6 +495,10 @@ def test_await_model_version_creation_pending(store):
         status=ModelVersionStatus.to_string(ModelVersionStatus.PENDING_REGISTRATION),
     )
     with (
+        mock.patch(
+            "mlflow.store.model_registry.abstract_store.AWAIT_MODEL_VERSION_CREATE_SLEEP_INTERVAL_SECONDS",
+            1,
+        ),
         mock.patch.object(store, "get_model_version", return_value=pending_mv),
         pytest.raises(MlflowException, match="Exceeded max wait time"),
     ):

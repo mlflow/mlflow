@@ -1,20 +1,29 @@
+import importlib
 import logging
 import os
+import sys
 from collections import OrderedDict
 from contextlib import contextmanager
 from functools import lru_cache, partial
 from pathlib import Path
 from typing import Generator
 
-from mlflow.environment_variables import MLFLOW_TRACKING_URI
+from mlflow.environment_variables import (
+    _MLFLOW_SERVER_BOOT_ID,
+    _MLFLOW_SERVER_FILE_STORE,
+    MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_TRACE_STORE_URI,
+    MLFLOW_TRACKING_URI,
+)
 from mlflow.store.db.db_types import DATABASE_ENGINES
-from mlflow.store.tracking import DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH
+from mlflow.store.tracking import DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH, DEFAULT_TRACKING_URI
+from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
 from mlflow.store.tracking.rest_store import RestStore
 from mlflow.tracing.provider import reset
 from mlflow.tracking._tracking_service.registry import TrackingStoreRegistry
 from mlflow.utils.credentials import get_default_host_creds
 from mlflow.utils.databricks_utils import get_databricks_host_creds
-from mlflow.utils.file_utils import path_to_local_file_uri
+from mlflow.utils.file_utils import path_to_local_file_uri, path_to_local_sqlite_uri
 from mlflow.utils.uri import (
     _DATABRICKS_UNITY_CATALOG_SCHEME,
     _OSS_UNITY_CATALOG_SCHEME,
@@ -23,6 +32,38 @@ from mlflow.utils.uri import (
 
 _logger = logging.getLogger(__name__)
 _tracking_uri = None
+_SERVER_ARTIFACT_ROOT_ENV_VAR = "_MLFLOW_SERVER_ARTIFACT_ROOT"
+
+
+def _has_existing_mlruns_data() -> bool:
+    """
+    Returns True if mlruns contains experiment data (meta.yaml files).
+
+    This check is used to maintain backward compatibility when switching the default
+    tracking URI from file-based storage to SQLite. If existing mlruns data is detected,
+    the default remains as file-based storage to avoid breaking existing workflows.
+    """
+    from mlflow.store.tracking.file_store import FileStore
+
+    try:
+        with os.scandir(DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH) as entries:
+            for entry in entries:
+                if entry.is_dir() and entry.name.isdigit():
+                    metadata_path = os.path.join(entry.path, FileStore.META_DATA_FILE_NAME)
+                    if os.path.lexists(metadata_path):
+                        return True
+    except OSError:
+        return False
+
+    return False
+
+
+def _get_default_tracking_uri() -> str:
+    return (
+        DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH
+        if _has_existing_mlruns_data()
+        else DEFAULT_TRACKING_URI
+    )
 
 
 def is_tracking_uri_set():
@@ -123,14 +164,21 @@ def get_tracking_uri() -> str:
 
     .. code-block:: text
 
-        Current tracking uri: file:///.../mlruns
+        Current tracking uri: sqlite:///mlflow.db
     """
     if _tracking_uri is not None:
         return _tracking_uri
     elif uri := MLFLOW_TRACKING_URI.get():
         return uri
     else:
-        return path_to_local_file_uri(os.path.abspath(DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH))
+        default_uri = _get_default_tracking_uri()
+        if default_uri == DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH:
+            return path_to_local_file_uri(os.path.abspath(default_uri))
+        if default_uri.startswith("sqlite:///"):
+            sqlite_path = default_uri[len("sqlite:///") :]
+            db_path = os.path.abspath(sqlite_path)
+            return path_to_local_sqlite_uri(db_path)
+        return default_uri
 
 
 def _get_file_store(store_uri, **_):
@@ -141,10 +189,19 @@ def _get_file_store(store_uri, **_):
 
 def _get_sqlalchemy_store(store_uri, artifact_uri):
     from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+    from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 
+    # When running inside the server process (e.g., Model.log() triggered by a job/API),
+    # inherit the server's configured artifact root from the environment rather than
+    # falling back to the local default. This ensures artifacts are stored in the
+    # correct location (e.g., S3) regardless of which code path creates the store.
     if artifact_uri is None:
-        artifact_uri = DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH
-    return SqlAlchemyStore(store_uri, artifact_uri)
+        artifact_uri = os.environ.get(
+            _SERVER_ARTIFACT_ROOT_ENV_VAR, DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH
+        )
+
+    store_cls = WorkspaceAwareSqlAlchemyStore if MLFLOW_ENABLE_WORKSPACES.get() else SqlAlchemyStore
+    return store_cls(store_uri, artifact_uri)
 
 
 def _get_rest_store(store_uri, **_):
@@ -152,7 +209,7 @@ def _get_rest_store(store_uri, **_):
 
 
 def _get_databricks_rest_store(store_uri, **_):
-    return RestStore(partial(get_databricks_host_creds, store_uri))
+    return DatabricksTracingRestStore(partial(get_databricks_host_creds, store_uri))
 
 
 def _get_databricks_uc_rest_store(store_uri, **_):
@@ -198,8 +255,9 @@ def _register_tracking_stores():
     for scheme in ["http", "https"]:
         _tracking_store_registry.register(scheme, _get_rest_store)
 
-    for scheme in DATABASE_ENGINES:
-        _tracking_store_registry.register(scheme, _get_sqlalchemy_store)
+    if importlib.util.find_spec("sqlalchemy"):
+        for scheme in DATABASE_ENGINES:
+            _tracking_store_registry.register(scheme, _get_sqlalchemy_store)
 
     _tracking_store_registry.register_entrypoints()
 
@@ -211,8 +269,35 @@ def _register(scheme, builder):
 _register_tracking_stores()
 
 
-def _get_store(store_uri=None, artifact_uri=None):
+def _get_store(store_uri=None, artifact_uri=None, *, trace_store_uri=None):
+    if trace_store_uri is None and MLFLOW_TRACE_STORE_URI.get():
+        # A client's own URI takes precedence over server-only trace configuration.
+        trace_store_uri = (
+            MLFLOW_TRACE_STORE_URI.get()
+            if _should_configure_trace_store(store_uri)
+            else _resolve_tracking_uri(store_uri)
+        )
+    if trace_store_uri is not None:
+        return _tracking_store_registry.get_store(
+            store_uri, artifact_uri, trace_store_uri=trace_store_uri
+        )
     return _tracking_store_registry.get_store(store_uri, artifact_uri)
+
+
+def _should_configure_trace_store(store_uri: str | None = None) -> bool:
+    """Route server-owned clients to the trace store only for the server's own database URI."""
+    worker_uri = _MLFLOW_SERVER_FILE_STORE.get()
+    return bool(
+        MLFLOW_TRACE_STORE_URI.get()
+        and (
+            worker_uri
+            or os.environ.get("_MLFLOW_SERVER_JOB_ID")
+            or _MLFLOW_SERVER_BOOT_ID.get() is not None
+            or getattr(sys.modules.get("mlflow.server"), "is_running_as_server", False)
+        )
+        and (backend_uri := worker_uri or os.environ.get("MLFLOW_BACKEND_STORE_URI"))
+        and _resolve_tracking_uri(store_uri) == backend_uri
+    )
 
 
 def _get_tracking_scheme(store_uri=None) -> str:
@@ -231,8 +316,16 @@ def _get_tracking_scheme_with_resolved_uri(resolved_store_uri: str) -> str:
     if builder is None:
         return "None"
     if builder.__module__.split(".", 1)[0] != "mlflow":
-        return "custom_scheme"
+        return _resolve_custom_scheme(scheme, resolved_store_uri)
     return scheme
+
+
+def _resolve_custom_scheme(scheme: str, resolved_store_uri: str) -> str:
+    if scheme == "arn" or resolved_store_uri.startswith("arn:aws:"):
+        return "aws"
+    if scheme == "azureml":
+        return "azure"
+    return "custom_scheme"
 
 
 _artifact_repos_cache = OrderedDict()

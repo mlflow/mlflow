@@ -5,14 +5,19 @@
  * annotations are already looking good, please remove this comment.
  */
 
-import React, { Component } from 'react';
-import { Alert, Button, LegacyTooltip, useDesignSystemTheme } from '@databricks/design-system';
+import React, { Component, lazy } from 'react';
+import { Alert, Button, Spinner } from '@databricks/design-system';
 import { Prompt } from './Prompt';
-import 'react-mde/lib/styles/css/react-mde-all.css';
-import ReactMde, { SvgIcon } from 'react-mde';
+import { SectionErrorBoundary } from './error-boundaries/SectionErrorBoundary';
 import { forceAnchorTagNewTab, getMarkdownConverter, sanitizeConvertedHtml } from '../utils/MarkdownUtils';
 import './EditableNote.css';
-import { FormattedMessage, IntlShape, injectIntl } from 'react-intl';
+import type { IntlShape } from 'react-intl';
+import { FormattedMessage, injectIntl } from 'react-intl';
+
+// A rejected chunk load requires a page reload, as with other lazy-loaded routes.
+const ThemeAwareReactMde = lazy(() =>
+  import('./ThemeAwareReactMde').then((module) => ({ default: module.ThemeAwareReactMde })),
+);
 
 type EditableNoteImplProps = {
   defaultMarkdown?: string;
@@ -29,8 +34,6 @@ type EditableNoteImplProps = {
 };
 
 type EditableNoteImplState = any;
-
-const getReactMdeIcon = (name: string) => <TooltipIcon name={name} />;
 
 export class EditableNoteImpl extends Component<EditableNoteImplProps, EditableNoteImplState> {
   static defaultProps = {
@@ -58,6 +61,18 @@ export class EditableNoteImpl extends Component<EditableNoteImplProps, EditableN
   };
 
   converter = getMarkdownConverter();
+
+  componentDidUpdate(prevProps: EditableNoteImplProps) {
+    if (
+      prevProps.defaultMarkdown !== this.props.defaultMarkdown ||
+      prevProps.defaultSelectedTab !== this.props.defaultSelectedTab
+    ) {
+      this.setState({
+        markdown: this.props.defaultMarkdown,
+        selectedTab: this.props.defaultSelectedTab,
+      });
+    }
+  }
 
   handleMdeValueChange = (markdown: any) => {
     this.setState({ markdown });
@@ -160,21 +175,29 @@ export class EditableNoteImpl extends Component<EditableNoteImplProps, EditableN
         {showEditor ? (
           <React.Fragment>
             <div className="note-view-text-area">
-              <ReactMde
-                value={markdown}
-                minEditorHeight={this.props.minEditorHeight}
-                maxEditorHeight={this.props.maxEditorHeight}
-                minPreviewHeight={50}
-                childProps={this.props.childProps}
-                toolbarCommands={this.props.toolbarCommands}
-                onChange={this.handleMdeValueChange}
-                // @ts-expect-error TS(2322): Type 'string' is not assignable to type '"write" |... Remove this comment to see the full error message
-                selectedTab={selectedTab}
-                onTabChange={this.handleTabChange}
-                // @ts-expect-error TS(2554): Expected 0 arguments, but got 1.
-                generateMarkdownPreview={(md) => Promise.resolve(this.getSanitizedHtmlContent(md))}
-                getIcon={getReactMdeIcon}
-              />
+              <SectionErrorBoundary>
+                <React.Suspense
+                  fallback={
+                    <div css={{ minHeight: this.props.minEditorHeight }}>
+                      <Spinner />
+                    </div>
+                  }
+                >
+                  <ThemeAwareReactMde
+                    value={markdown || ''}
+                    minEditorHeight={this.props.minEditorHeight}
+                    maxEditorHeight={this.props.maxEditorHeight}
+                    minPreviewHeight={50}
+                    childProps={this.props.childProps}
+                    toolbarCommands={this.props.toolbarCommands}
+                    onChange={this.handleMdeValueChange}
+                    // @ts-expect-error TS(2322): Type 'string' is not assignable to type '"write" |... Remove this comment to see the full error message
+                    selectedTab={selectedTab}
+                    onTabChange={this.handleTabChange}
+                    generateMarkdownPreview={() => Promise.resolve(this.getSanitizedHtmlContent())}
+                  />
+                </React.Suspense>
+              </SectionErrorBoundary>
             </div>
             {error && (
               <Alert
@@ -203,24 +226,6 @@ export class EditableNoteImpl extends Component<EditableNoteImplProps, EditableN
       </div>
     );
   }
-}
-
-type TooltipIconProps = {
-  name?: string;
-};
-
-function TooltipIcon(props: TooltipIconProps) {
-  const { theme } = useDesignSystemTheme();
-  const { name } = props;
-  return (
-    // @ts-expect-error TS(2322): Type '{ children: Element; position: string; title... Remove this comment to see the full error message
-    <LegacyTooltip position="top" title={name}>
-      <span css={{ color: theme.colors.textPrimary }}>
-        {/* @ts-expect-error TS(2322): Type 'string | undefined' is not assignable to typ... Remove this comment to see the full error message */}
-        <SvgIcon icon={name} />
-      </span>
-    </LegacyTooltip>
-  );
 }
 
 type HTMLNoteContentProps = {

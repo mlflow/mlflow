@@ -1,13 +1,9 @@
 {
   "extends": [],
   "compilerOptions": {
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "jsx": "preserve",
     "types": [
-      "jest",
       "node",
-      "@testing-library/jest-dom"
+      "@testing-library/jest-dom/jest-globals"
     ],
     "noPropertyAccessFromIndexSignature": true,
     "jsxImportSource": "@emotion/react",
@@ -18,18 +14,18 @@
       "@databricks/i18n": [
         "./src/i18n/i18n"
       ],
-      "@databricks/web-shared/query-client": [
-        "./src/common/utils/reactQueryHooks"
-      ],
       "@databricks/web-shared/*": [
         "./src/shared/web-shared/*"
       ]
     },
     "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
     "lib": [
       "ESNext",
       "DOM",
-      "DOM.Iterable"
+      "DOM.Iterable",
+      "WebWorker"
     ],
     "strict": true,
     "rootDir": ".",
@@ -44,10 +40,17 @@
     "declaration": false,
     "sourceMap": false,
     "declarationMap": false,
+    "jsx": "preserve",
     "isolatedModules": true
   },
   "references": [],
   "include": [
     "./src/**/*"
+  ],
+  "ts-node": {
+    "swc": true
+  },
+  "exclude": [
+    "./src/shared/web-shared/**/*"
   ]
 }

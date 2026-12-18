@@ -5,7 +5,6 @@ import logging
 import os
 import pathlib
 import signal
-import urllib
 import urllib.parse
 from abc import ABCMeta, abstractmethod
 from contextlib import contextmanager, nullcontext
@@ -23,6 +22,7 @@ from mlflow.data.evaluation_dataset import (
 from mlflow.entities.dataset_input import DatasetInput
 from mlflow.entities.input_tag import InputTag
 from mlflow.entities.logged_model_input import LoggedModelInput
+from mlflow.entities.metric import Metric
 from mlflow.exceptions import MlflowException
 from mlflow.models.evaluation.utils.trace import configure_autologging_for_evaluation
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
@@ -38,6 +38,7 @@ from mlflow.utils.class_utils import _get_class_from_string
 from mlflow.utils.file_utils import TempDir
 from mlflow.utils.mlflow_tags import MLFLOW_DATASET_CONTEXT
 from mlflow.utils.proto_json_utils import NumpyEncoder
+from mlflow.utils.time import get_current_time_millis
 
 try:
     # `pandas` is not required for `mlflow-skinny`.
@@ -772,7 +773,7 @@ def list_evaluators():
 def _start_run_or_reuse_active_run():
     """
     A manager context return:
-     - If there's an active run, return the active run id.
+     - If there's an active run, return the active run.
      - otherwise start a mflow run with the specified run_id,
        if specified run_id is None, start a new run.
     """
@@ -780,9 +781,9 @@ def _start_run_or_reuse_active_run():
     if not active_run:
         # Note `mlflow.start_run` throws if `run_id` is not found.
         with mlflow.start_run() as run:
-            yield run.info.run_id
+            yield run
     else:
-        yield active_run.info.run_id
+        yield active_run
 
 
 # NB: We often pass around evaluator name, config, and its instance together. Ideally, the
@@ -1011,6 +1012,9 @@ def _evaluate(
     The public API "evaluate" will verify argument first, and then pass normalized arguments
     to the _evaluate method.
     """
+    # Lazy import to avoid a circular import (default_evaluator imports this module)
+    from mlflow.models.evaluation.default_evaluator import BuiltInEvaluator
+
     global _last_failed_evaluator
     _last_failed_evaluator = None
 
@@ -1043,6 +1047,25 @@ def _evaluate(
 
             if eval_result is not None:
                 eval_results.append(eval_result)
+                # Built-in evaluators already log their metrics linked to the model and dataset
+                if model_id is not None and not isinstance(eval_.evaluator, BuiltInEvaluator):
+                    timestamp = get_current_time_millis()
+                    client.log_batch(
+                        run_id,
+                        metrics=[
+                            Metric(
+                                key=key,
+                                value=value,
+                                timestamp=timestamp,
+                                step=0,
+                                model_id=model_id,
+                                dataset_name=dataset.name,
+                                dataset_digest=dataset.digest,
+                                run_id=run_id,
+                            )
+                            for key, value in eval_result.metrics.items()
+                        ],
+                    )
 
     _last_failed_evaluator = None
 
@@ -1081,7 +1104,7 @@ def _is_model_deployment_endpoint_uri(model: Any) -> bool:
 
     try:
         schema, path = _parse_model_uri(model)
-        return schema == "endpoints"
+        return schema in ["endpoints", "apps"]
     except MlflowException:
         return False
 
@@ -1394,7 +1417,7 @@ def evaluate(
             - ``'text'``
             - ``'retriever'``
 
-            If no ``model_type`` is specified, then you must provide a a list of
+            If no ``model_type`` is specified, then you must provide a list of
             metrics to compute via the ``extra_metrics`` param.
 
             .. note::
@@ -1497,7 +1520,7 @@ def evaluate(
 
                 def custom_artifact(
                     eval_df: Union[pandas.Dataframe, pyspark.sql.DataFrame],
-                    builtin_metrics: Dict[str, float],
+                    builtin_metrics: Dict[str, MetricValue],
                     artifacts_dir: str,
                 ) -> Dict[str, Any]:
                     """
@@ -1509,10 +1532,11 @@ def evaluate(
                             predictions made on that row.
                         builtin_metrics:
                             A dictionary containing the metrics calculated by the default evaluator.
-                            The keys are the names of the metrics and the values are the scalar
-                            values of the metrics. Refer to the DefaultEvaluator behavior section
-                            for what metrics will be returned based on the type of model (i.e.
-                            classifier or regressor).
+                            The keys are the names of the metrics and the values are
+                            ``MetricValue`` objects. The scalar value of metric ``name`` is
+                            ``builtin_metrics[name].aggregate_results[name]``. Refer to the
+                            DefaultEvaluator behavior section for what metrics will be returned
+                            based on the type of model (i.e. classifier or regressor).
                         artifacts_dir:
                             A temporary directory path that can be used by the custom artifacts
                             function to temporarily store produced artifacts. The directory will be
@@ -1741,7 +1765,7 @@ def evaluate(
     evaluator_name_list = [evaluator.name for evaluator in evaluators]
     evaluator_name_to_conf_map = {evaluator.name: evaluator.config for evaluator in evaluators}
 
-    with _start_run_or_reuse_active_run() as run_id:
+    with _start_run_or_reuse_active_run() as run:
         if not isinstance(data, Dataset):
             # Convert data to `mlflow.data.dataset.Dataset`.
             if model is None:
@@ -1760,7 +1784,7 @@ def evaluate(
             ):
                 dataset = data.to_evaluation_dataset(dataset_path, feature_names)
 
-                # Use metrix_prefix configured for builtin evaluators as a dataset tag
+                # Use metric_prefix configured for builtin evaluators as a dataset tag
                 context = None
                 for e in evaluators:
                     if _model_evaluation_registry.is_builtin(e.name) and e.config.get(
@@ -1773,7 +1797,7 @@ def evaluate(
                 tags = [InputTag(key=MLFLOW_DATASET_CONTEXT, value=context)] if context else []
                 dataset_input = DatasetInput(dataset=data._to_mlflow_entity(), tags=tags)
                 client.log_inputs(
-                    run_id,
+                    run.info.run_id,
                     [dataset_input],
                     models=[LoggedModelInput(model_id)] if model_id else None,
                 )
@@ -1793,7 +1817,7 @@ def evaluate(
                     model_type=model_type,
                     model_id=model_id,
                     dataset=dataset,
-                    run_id=run_id,
+                    run_id=run.info.run_id,
                     evaluator_name_list=evaluator_name_list,
                     evaluator_name_to_conf_map=evaluator_name_to_conf_map,
                     extra_metrics=extra_metrics,
@@ -1804,9 +1828,5 @@ def evaluate(
             finally:
                 if isinstance(model, _ServedPyFuncModel):
                     os.kill(model.pid, signal.SIGTERM)
-
-            # if model_id is specified log metrics to the eval run and logged model
-            if model_id is not None:
-                mlflow.log_metrics(metrics=evaluate_result.metrics, dataset=data, model_id=model_id)
 
     return evaluate_result

@@ -1,14 +1,13 @@
 from pathlib import Path
 
 from clint.config import Config
-from clint.linter import Location, lint_file
+from clint.index import SymbolIndex
+from clint.linter import Position, Range, lint_file
 from clint.rules.invalid_experimental_decorator import InvalidExperimentalDecorator
 
 
-def test_invalid_experimental_decorator(index_path: Path, tmp_path: Path) -> None:
-    tmp_file = tmp_path / "test.py"
-    tmp_file.write_text(
-        """
+def test_invalid_experimental_decorator(index: SymbolIndex) -> None:
+    code = """
 from mlflow.utils.annotations import experimental
 
 # Bad - no arguments
@@ -46,14 +45,12 @@ def good_function1():
 def good_function2():
     pass
 """
-    )
-
     config = Config(select={InvalidExperimentalDecorator.name})
-    violations = lint_file(tmp_file, config, index_path)
+    violations = lint_file(Path("test.py"), code, config, index)
     assert len(violations) == 5
     assert all(isinstance(v.rule, InvalidExperimentalDecorator) for v in violations)
-    assert violations[0].loc == Location(4, 1)  # @experimental without args
-    assert violations[1].loc == Location(9, 1)  # @experimental() without version
-    assert violations[2].loc == Location(14, 1)  # invalid version format
-    assert violations[3].loc == Location(19, 1)  # pre-release version
-    assert violations[4].loc == Location(24, 1)  # non-string version
+    assert violations[0].range == Range(Position(4, 1))  # @experimental without args
+    assert violations[1].range == Range(Position(9, 1))  # @experimental() without version
+    assert violations[2].range == Range(Position(14, 1))  # invalid version format
+    assert violations[3].range == Range(Position(19, 1))  # pre-release version
+    assert violations[4].range == Range(Position(24, 1))  # non-string version

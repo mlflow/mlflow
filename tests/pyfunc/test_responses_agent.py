@@ -2,35 +2,31 @@ import functools
 import pathlib
 import pickle
 from typing import Generator
+from uuid import uuid4
 
 import pytest
 
-from mlflow.entities.span import SpanType
-from mlflow.utils.pydantic_utils import IS_PYDANTIC_V2_OR_NEWER
-
-from tests.tracing.helper import get_traces, purge_traces
-
-if not IS_PYDANTIC_V2_OR_NEWER:
-    pytest.skip(
-        "ResponsesAgent and its pydantic classes are not supported in pydantic v1. Skipping test.",
-        allow_module_level=True,
-    )
-
-from uuid import uuid4
-
 import mlflow
+from mlflow.entities.span import SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.models.signature import ModelSignature
 from mlflow.pyfunc.loaders.responses_agent import _ResponsesAgentPyfuncWrapper
 from mlflow.pyfunc.model import _DEFAULT_RESPONSES_AGENT_METADATA_TASK, ResponsesAgent
 from mlflow.types.responses import (
+    _HAS_LANGCHAIN_BASE_MESSAGE,
     RESPONSES_AGENT_INPUT_EXAMPLE,
     RESPONSES_AGENT_INPUT_SCHEMA,
     RESPONSES_AGENT_OUTPUT_SCHEMA,
     ResponsesAgentRequest,
     ResponsesAgentResponse,
     ResponsesAgentStreamEvent,
+    output_to_responses_items_stream,
 )
+
+from tests.tracing.helper import get_traces, purge_traces
+
+if _HAS_LANGCHAIN_BASE_MESSAGE:
+    pass
 from mlflow.types.schema import ColSpec, DataType, Schema
 
 
@@ -257,9 +253,10 @@ def test_responses_agent_custom_inputs(tmp_path):
     response = loaded_model.predict(payload)
     assert response["custom_outputs"] == {"asdf": "asdf"}
     responses = list(
-        loaded_model.predict_stream(
-            {**RESPONSES_AGENT_INPUT_EXAMPLE, "custom_inputs": {"asdf": "asdf"}}
-        )
+        loaded_model.predict_stream({
+            **RESPONSES_AGENT_INPUT_EXAMPLE,
+            "custom_inputs": {"asdf": "asdf"},
+        })
     )
     for r in responses:
         assert r["custom_outputs"] == {"asdf": "asdf"}
@@ -416,8 +413,6 @@ def test_responses_agent_trace(input, outputs):
 
 
 def test_responses_agent_custom_trace_configurations():
-    """Test that custom trace configurations are preserved when functions are already traced."""
-
     # Agent with custom span names and attributes
     class CustomTracedAgent(ResponsesAgent):
         @mlflow.trace(
@@ -463,8 +458,6 @@ def test_responses_agent_custom_trace_configurations():
 
 
 def test_responses_agent_non_mlflow_decorators():
-    """Test that the implementation correctly distinguishes MLflow tracing from other decorators."""
-
     # Create a custom decorator to test with
     def custom_decorator(func):
         @functools.wraps(func)
@@ -504,3 +497,1001 @@ def test_responses_agent_non_mlflow_decorators():
     assert len(spans_mixed_stream) == 1
     assert spans_mixed_stream[0].name == "predict_stream"
     assert spans_mixed_stream[0].span_type == SpanType.AGENT
+
+
+@pytest.mark.parametrize(
+    ("chunks", "expected_output"),
+    [
+        (
+            [
+                {
+                    "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    "choices": [{"delta": {"content": "", "role": "assistant"}, "index": 0}],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": [
+                                    {
+                                        "type": "reasoning",
+                                        "summary": [{"type": "summary_text", "text": "We"}],
+                                    }
+                                ]
+                            },
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": [
+                                    {
+                                        "type": "reasoning",
+                                        "summary": [{"type": "summary_text", "text": " need"}],
+                                    }
+                                ]
+                            },
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    "choices": [{"delta": {"content": ""}, "index": 0}],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    "choices": [{"delta": {"content": "Hello"}, "index": 0}],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    "choices": [{"delta": {"content": "!"}, "index": 0}],
+                    "object": "chat.completion.chunk",
+                },
+            ],
+            [
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    delta="",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    custom_outputs=None,
+                    item={
+                        "type": "reasoning",
+                        "summary": [{"type": "summary_text", "text": "We need"}],
+                        "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    },
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    delta="",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    delta="Hello",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    delta="!",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    custom_outputs=None,
+                    item={
+                        "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                        "content": [{"text": "Hello!", "type": "output_text", "annotations": []}],
+                        "role": "assistant",
+                        "type": "message",
+                    },
+                ),
+            ],
+        ),
+        (
+            [
+                {
+                    "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    "choices": [
+                        {
+                            "delta": {"content": "", "role": "assistant"},
+                            "finish_reason": None,
+                            "index": 0,
+                            "logprobs": None,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": [
+                                    {
+                                        "type": "reasoning",
+                                        "summary": [
+                                            {
+                                                "type": "summary_text",
+                                                "text": "We need to respond. The user just says "
+                                                '"hi". We can reply friendly.',
+                                            }
+                                        ],
+                                    },
+                                    {"type": "text", "text": "Hello! How can I help you today?"},
+                                ]
+                            },
+                            "finish_reason": None,
+                            "index": 0,
+                            "logprobs": None,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    "choices": [
+                        {
+                            "delta": {"content": ""},
+                            "finish_reason": "stop",
+                            "index": 0,
+                            "logprobs": None,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+            ],
+            [
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    delta="",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    delta="Hello! How can I help you today?",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    custom_outputs=None,
+                    item={
+                        "type": "reasoning",
+                        "summary": [
+                            {
+                                "type": "summary_text",
+                                "text": 'We need to respond. The user just says "hi". '
+                                "We can reply friendly.",
+                            }
+                        ],
+                        "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    },
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                    delta="",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    custom_outputs=None,
+                    item={
+                        "id": "chatcmpl_fd04a20f-f348-45e1-af37-68cf3bb08bdb",
+                        "content": [
+                            {
+                                "text": "Hello! How can I help you today?",
+                                "type": "output_text",
+                                "annotations": [],
+                            }
+                        ],
+                        "role": "assistant",
+                        "type": "message",
+                    },
+                ),
+            ],
+        ),
+        (
+            [
+                {
+                    "id": "msg_bdrk_016AC1ojH743YLHDfgnf4B7Y",
+                    "choices": [
+                        {
+                            "delta": {"content": "Hello", "role": "assistant"},
+                            "finish_reason": None,
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg_bdrk_016AC1ojH743YLHDfgnf4B7Y",
+                    "choices": [
+                        {
+                            "delta": {"content": " there! I'", "role": "assistant"},
+                            "finish_reason": None,
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+            ],
+            [
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="msg_bdrk_016AC1ojH743YLHDfgnf4B7Y",
+                    delta="Hello",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="msg_bdrk_016AC1ojH743YLHDfgnf4B7Y",
+                    delta=" there! I'",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    custom_outputs=None,
+                    item={
+                        "id": "msg_bdrk_016AC1ojH743YLHDfgnf4B7Y",
+                        "content": [
+                            {"text": "Hello there! I'", "type": "output_text", "annotations": []}
+                        ],
+                        "role": "assistant",
+                        "type": "message",
+                    },
+                ),
+            ],
+        ),
+        (
+            [
+                {
+                    "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    "choices": [
+                        {
+                            "delta": {"content": "I", "role": "assistant"},
+                            "finish_reason": None,
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    "choices": [
+                        {
+                            "delta": {"content": " can help you calculate 4*", "role": "assistant"},
+                            "finish_reason": None,
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": None,
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "toolu_bdrk_01XKD5j3Ru1dk3jnm69xkXUL",
+                                        "function": {
+                                            "arguments": "",
+                                            "name": "system__ai__python_exec",
+                                        },
+                                        "type": "function",
+                                    }
+                                ],
+                            },
+                            "finish_reason": None,
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": None,
+                                "role": "assistant",
+                                "tool_calls": [{"index": 0, "function": {"arguments": ""}}],
+                            },
+                            "finish_reason": None,
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": None,
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {"index": 0, "function": {"arguments": '{"code": "#'}}
+                                ],
+                            },
+                            "finish_reason": None,
+                            "index": 0,
+                        }
+                    ],
+                    "created": 1757977465,
+                    "model": "us.anthropic.claude-3-7-sonnet-20250219-v1:0",
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": None,
+                                "role": "assistant",
+                                "tool_calls": [{"index": 0, "function": {"arguments": " Calc"}}],
+                            },
+                            "finish_reason": None,
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": None,
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {"index": 0, "function": {"arguments": "ulate 4*3"}}
+                                ],
+                            },
+                            "finish_reason": None,
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    "choices": [
+                        {
+                            "delta": {"content": "", "role": "assistant"},
+                            "finish_reason": "tool_calls",
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+            ],
+            [
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    delta="I",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    delta=" can help you calculate 4*",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta",
+                    custom_outputs=None,
+                    item_id="msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    delta="",
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    custom_outputs=None,
+                    item={
+                        "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                        "content": [
+                            {
+                                "text": "I can help you calculate 4*",
+                                "type": "output_text",
+                                "annotations": [],
+                            }
+                        ],
+                        "role": "assistant",
+                        "type": "message",
+                    },
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    custom_outputs=None,
+                    item={
+                        "type": "function_call",
+                        "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                        "call_id": "toolu_bdrk_01XKD5j3Ru1dk3jnm69xkXUL",
+                        "name": "system__ai__python_exec",
+                        "arguments": '{"code": "# Calculate 4*3',
+                    },
+                ),
+            ],
+        ),
+        (
+            [
+                {
+                    "id": "chatcmpl_56a443d8-bf71-4f71-aff5-082191c4db1e",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": None,
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "call_39565342-e7d7-4ed5-a3e3-ea115a7f9fc6",
+                                        "function": {
+                                            "arguments": "",
+                                            "name": "system__ai__python_exec",
+                                        },
+                                        "type": "function",
+                                    }
+                                ],
+                            },
+                            "finish_reason": None,
+                            "index": 0,
+                            "logprobs": None,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "chatcmpl_56a443d8-bf71-4f71-aff5-082191c4db1e",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": None,
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "function": {
+                                            "arguments": '{\n  "code": "result = 4 * 3\\n'
+                                            'print(result)"\n}'
+                                        },
+                                    }
+                                ],
+                            },
+                            "finish_reason": None,
+                            "index": 0,
+                            "logprobs": None,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "chatcmpl_56a443d8-bf71-4f71-aff5-082191c4db1e",
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": None,
+                                "tool_calls": [{"index": 0, "function": {"arguments": ""}}],
+                            },
+                            "finish_reason": "tool_calls",
+                            "index": 0,
+                            "logprobs": None,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+            ],
+            [
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    custom_outputs=None,
+                    item={
+                        "type": "function_call",
+                        "id": "chatcmpl_56a443d8-bf71-4f71-aff5-082191c4db1e",
+                        "call_id": "call_39565342-e7d7-4ed5-a3e3-ea115a7f9fc6",
+                        "name": "system__ai__python_exec",
+                        "arguments": '{\n  "code": "result = 4 * 3\\nprint(result)"\n}',
+                    },
+                )
+            ],
+        ),
+        # Parallel tool calls: verifies arguments are assembled per tool call index
+        # Before fix, all arguments were concatenated into first tool call, causing JSON errors
+        (
+            [
+                # Text content
+                {
+                    "id": "msg1",
+                    "choices": [{"delta": {"content": "Calling tools."}, "index": 0}],
+                    "object": "chat.completion.chunk",
+                },
+                # Tool 0: search - init + args
+                {
+                    "id": "msg1",
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "id": "call_0",
+                                        "function": {"name": "search", "arguments": ""},
+                                    }
+                                ]
+                            },
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg1",
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "function": {"arguments": '{"query": "ML best practices"}'},
+                                    }
+                                ]
+                            },
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                # Tool 1: weather - init + args
+                {
+                    "id": "msg1",
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 1,
+                                        "id": "call_1",
+                                        "function": {"name": "weather", "arguments": ""},
+                                    }
+                                ]
+                            },
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg1",
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 1,
+                                        "function": {"arguments": '{"location": "Seattle"}'},
+                                    }
+                                ]
+                            },
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                # Tool 2: calculate - init + args
+                {
+                    "id": "msg1",
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 2,
+                                        "id": "call_2",
+                                        "function": {"name": "calc", "arguments": ""},
+                                    }
+                                ]
+                            },
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                {
+                    "id": "msg1",
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {"index": 2, "function": {"arguments": '{"expr": "42*17"}'}}
+                                ]
+                            },
+                            "index": 0,
+                        }
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+                # Final chunk
+                {
+                    "id": "msg1",
+                    "choices": [
+                        {"delta": {"content": ""}, "finish_reason": "tool_calls", "index": 0}
+                    ],
+                    "object": "chat.completion.chunk",
+                },
+            ],
+            [
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta", item_id="msg1", delta="Calling tools."
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_text.delta", item_id="msg1", delta=""
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    item={
+                        "id": "msg1",
+                        "content": [
+                            {"text": "Calling tools.", "type": "output_text", "annotations": []}
+                        ],
+                        "role": "assistant",
+                        "type": "message",
+                    },
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    item={
+                        "type": "function_call",
+                        "id": "msg1",
+                        "call_id": "call_0",
+                        "name": "search",
+                        "arguments": '{"query": "ML best practices"}',
+                    },
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    item={
+                        "type": "function_call",
+                        "id": "msg1",
+                        "call_id": "call_1",
+                        "name": "weather",
+                        "arguments": '{"location": "Seattle"}',
+                    },
+                ),
+                ResponsesAgentStreamEvent(
+                    type="response.output_item.done",
+                    item={
+                        "type": "function_call",
+                        "id": "msg1",
+                        "call_id": "call_2",
+                        "name": "calc",
+                        "arguments": '{"expr": "42*17"}',
+                    },
+                ),
+            ],
+        ),
+    ],
+)
+def test_responses_agent_output_to_responses_items_stream(chunks, expected_output):
+    """
+    In order of the parameters:
+    1. gpt oss with no tools streaming
+        - other models don't differentiate between w/ and w/o tools streaming
+    2. gpt oss with tools streaming
+    3. claude no tool call streaming
+    4. claude tool call streaming
+    """
+    aggregator = []
+    converted_output = list(ResponsesAgent.output_to_responses_items_stream(chunks, aggregator))
+    assert converted_output == expected_output
+    expected_aggregator = [
+        event.item for event in expected_output if event.type == "response.output_item.done"
+    ]
+    assert aggregator == expected_aggregator
+
+
+def test_output_to_responses_items_stream_empty_input():
+    aggregator = []
+
+    assert list(output_to_responses_items_stream([], aggregator)) == []
+    assert aggregator == []
+
+
+def test_create_text_delta():
+    result = ResponsesAgent.create_text_delta("Hello", "test-id")
+    expected = {
+        "type": "response.output_text.delta",
+        "item_id": "test-id",
+        "delta": "Hello",
+    }
+    assert result == expected
+
+
+def test_create_annotation_added():
+    annotation = {"type": "citation", "text": "Reference"}
+    result = ResponsesAgent.create_annotation_added("test-id", annotation, 1)
+    expected = {
+        "type": "response.output_text.annotation.added",
+        "item_id": "test-id",
+        "annotation_index": 1,
+        "annotation": annotation,
+    }
+    assert result == expected
+
+    # Test with default annotation_index
+    result_default = ResponsesAgent.create_annotation_added("test-id", annotation)
+    expected_default = {
+        "type": "response.output_text.annotation.added",
+        "item_id": "test-id",
+        "annotation_index": 0,
+        "annotation": annotation,
+    }
+    assert result_default == expected_default
+
+
+def test_create_text_output_item():
+    # Test without annotations
+    result = ResponsesAgent.create_text_output_item("Hello world", "test-id")
+    expected = {
+        "id": "test-id",
+        "content": [
+            {
+                "text": "Hello world",
+                "type": "output_text",
+                "annotations": [],
+            }
+        ],
+        "role": "assistant",
+        "type": "message",
+    }
+    assert result == expected
+
+    # Test with annotations
+    annotations = [{"type": "citation", "text": "Reference"}]
+    result_with_annotations = ResponsesAgent.create_text_output_item(
+        "Hello world", "test-id", annotations
+    )
+    expected_with_annotations = {
+        "id": "test-id",
+        "content": [
+            {
+                "text": "Hello world",
+                "type": "output_text",
+                "annotations": annotations,
+            }
+        ],
+        "role": "assistant",
+        "type": "message",
+    }
+    assert result_with_annotations == expected_with_annotations
+
+
+def test_create_reasoning_item():
+    result = ResponsesAgent.create_reasoning_item("test-id", "This is my reasoning")
+    expected = {
+        "type": "reasoning",
+        "summary": [
+            {
+                "type": "summary_text",
+                "text": "This is my reasoning",
+            }
+        ],
+        "id": "test-id",
+    }
+    assert result == expected
+
+
+def test_create_function_call_item():
+    result = ResponsesAgent.create_function_call_item(
+        "test-id", "call-123", "get_weather", '{"location": "Boston"}'
+    )
+    expected = {
+        "type": "function_call",
+        "id": "test-id",
+        "call_id": "call-123",
+        "name": "get_weather",
+        "arguments": '{"location": "Boston"}',
+    }
+    assert result == expected
+
+
+def test_create_function_call_output_item():
+    result = ResponsesAgent.create_function_call_output_item("call-123", "Sunny, 75°F")
+    expected = {
+        "type": "function_call_output",
+        "call_id": "call-123",
+        "output": "Sunny, 75°F",
+    }
+    assert result == expected
+
+
+@pytest.mark.parametrize(
+    ("responses_input", "cc_msgs"),
+    [
+        (
+            [
+                {"type": "user", "content": "what is 4*3 in python"},
+                {"type": "reasoning", "summary": "I can help you calculate 4*3"},
+                {
+                    "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    "content": [{"text": "I can help you calculate 4*", "type": "output_text"}],
+                    "role": "assistant",
+                    "type": "message",
+                },
+                {
+                    "type": "mcp_approval_request",
+                    "id": "mcp_approval_request_123",
+                    "arguments": "{}",
+                    "name": "system__ai__python_exec",
+                    "server_label": "python_exec",
+                },
+                {
+                    "type": "mcp_approval_response",
+                    "id": "mcp_approval_response_123",
+                    "approval_request_id": "mcp_approval_request_123",
+                    "approve": True,
+                    "reason": "The request was approved",
+                },
+                {
+                    "type": "function_call",
+                    "id": "chatcmpl_56a443d8-bf71-4f71-aff5-082191c4db1e",
+                    "call_id": "call_39565342-e7d7-4ed5-a3e3-ea115a7f9fc6",
+                    "name": "system__ai__python_exec",
+                    "arguments": '{\n  "code": "result = 4 * 3\\nprint(result)"\n}',
+                },
+                {
+                    "type": "function_call_output",
+                    "call_id": "call_39565342-e7d7-4ed5-a3e3-ea115a7f9fc6",
+                    "output": "12\n",
+                },
+            ],
+            [
+                {"content": "what is 4*3 in python"},
+                {"role": "assistant", "content": '"I can help you calculate 4*3"'},
+                {"role": "assistant", "content": "I can help you calculate 4*"},
+                {
+                    "role": "assistant",
+                    "content": "mcp approval request",
+                    "tool_calls": [
+                        {
+                            "id": "mcp_approval_request_123",
+                            "type": "function",
+                            "function": {
+                                "arguments": "{}",
+                                "name": "system__ai__python_exec",
+                            },
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "content": "True",
+                    "tool_call_id": "mcp_approval_request_123",
+                },
+                {
+                    "role": "assistant",
+                    "content": "tool call",
+                    "tool_calls": [
+                        {
+                            "id": "call_39565342-e7d7-4ed5-a3e3-ea115a7f9fc6",
+                            "type": "function",
+                            "function": {
+                                "arguments": '{\n  "code": "result = 4 * 3\\nprint(result)"\n}',
+                                "name": "system__ai__python_exec",
+                            },
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "content": "12\n",
+                    "tool_call_id": "call_39565342-e7d7-4ed5-a3e3-ea115a7f9fc6",
+                },
+            ],
+        )
+    ],
+)
+def test_prep_msgs_for_cc_llm(responses_input, cc_msgs):
+    result = ResponsesAgent.prep_msgs_for_cc_llm(responses_input)
+    assert result == cc_msgs
+
+
+@pytest.mark.parametrize(
+    ("responses_input", "cc_msgs"),
+    [
+        (
+            [
+                {"type": "user", "content": "what is 4*3 in python"},
+                {"type": "reasoning", "summary": "I can help you calculate 4*3"},
+                {
+                    "id": "msg_bdrk_015YdA8hjVSHWxpAdecgHqj3",
+                    "content": [{"text": "I can help you calculate 4*", "type": "output_text"}],
+                    "role": "assistant",
+                    "type": "message",
+                },
+                {
+                    "type": "function_call",
+                    "id": "chatcmpl_56a443d8-bf71-4f71-aff5-082191c4db1e",
+                    "call_id": "call_39565342-e7d7-4ed5-a3e3-ea115a7f9fc6",
+                    "name": "system__ai__python_exec",
+                    "arguments": "",
+                },
+                {
+                    "type": "function_call_output",
+                    "call_id": "call_39565342-e7d7-4ed5-a3e3-ea115a7f9fc6",
+                    "output": "12\n",
+                },
+            ],
+            [
+                {"content": "what is 4*3 in python"},
+                {"role": "assistant", "content": '"I can help you calculate 4*3"'},
+                {"role": "assistant", "content": "I can help you calculate 4*"},
+                {
+                    "role": "assistant",
+                    "content": "tool call",
+                    "tool_calls": [
+                        {
+                            "id": "call_39565342-e7d7-4ed5-a3e3-ea115a7f9fc6",
+                            "type": "function",
+                            "function": {
+                                "arguments": "{}",
+                                "name": "system__ai__python_exec",
+                            },
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "content": "12\n",
+                    "tool_call_id": "call_39565342-e7d7-4ed5-a3e3-ea115a7f9fc6",
+                },
+            ],
+        )
+    ],
+)
+def test_prep_msgs_for_cc_llm_empty_arguments(responses_input, cc_msgs):
+    result = ResponsesAgent.prep_msgs_for_cc_llm(responses_input)
+    assert result == cc_msgs
+
+
+def test_cc_stream_to_responses_stream_handles_multiple_invalid_chunks():
+    chunks_with_mixed_validity = [
+        {"choices": None, "id": "msg-1"},
+        {"choices": [], "id": "msg-2"},
+        {"choices": [{"delta": {"content": "valid"}}], "id": "msg-3"},
+        {"choices": None, "id": "msg-4"},
+        {"choices": [{"delta": {"content": " content"}}], "id": "msg-5"},
+    ]
+
+    events = list(output_to_responses_items_stream(iter(chunks_with_mixed_validity)))
+
+    # Should only process chunks with valid choices
+    # Expected: 2 delta events + 1 done event (content gets aggregated)
+    assert len(events) == 3
+    assert events[0].type == "response.output_text.delta"
+    assert events[0].delta == "valid"
+    assert events[1].type == "response.output_text.delta"
+    assert events[1].delta == " content"
+    assert events[2].type == "response.output_item.done"

@@ -28,7 +28,6 @@ from functools import partial
 from typing import Any
 
 import yaml
-from packaging.version import Version
 
 import mlflow
 from mlflow import pyfunc
@@ -57,7 +56,6 @@ from mlflow.utils.autologging_utils import (
     batch_metrics_logger,
     get_autologging_config,
     get_mlflow_run_params_for_fn_args,
-    picklable_exception_safe_function,
     resolve_input_example_and_signature,
     safe_patch,
 )
@@ -80,6 +78,7 @@ from mlflow.utils.mlflow_tags import (
 )
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _copy_extra_files,
     _get_flavor_configuration,
     _validate_and_copy_code_paths,
     _validate_and_prepare_target_save_path,
@@ -121,8 +120,10 @@ def save_model(
     input_example: ModelInputExample = None,
     pip_requirements=None,
     extra_pip_requirements=None,
-    model_format="xgb",
+    model_format="ubj",
     metadata=None,
+    extra_files=None,
+    **kwargs,
 ):
     """Save an XGBoost model to a path on the local file system.
 
@@ -137,8 +138,12 @@ def save_model(
         input_example: {{ input_example }}
         pip_requirements: {{ pip_requirements }}
         extra_pip_requirements: {{ extra_pip_requirements }}
-        model_format: File format in which the model is to be saved.
+        model_format: File format in which the model is to be saved. Defaults to "ubj" (UBJSON),
+            which is the recommended format for optimal performance and cross-platform
+            compatibility. Also supports "json" and "xgb" formats.
         metadata: {{ metadata }}
+        extra_files: {{ extra_files }}
+        kwargs: {{ kwargs }}
     """
     import xgboost as xgb
 
@@ -166,8 +171,11 @@ def save_model(
     model_data_path = os.path.join(path, model_data_subpath)
 
     # Save an XGBoost model
-    xgb_model.save_model(model_data_path)
+    xgb_model.save_model(model_data_path, **kwargs)
     xgb_model_class = _get_fully_qualified_class_name(xgb_model)
+
+    extra_files_config = _copy_extra_files(extra_files, path)
+
     pyfunc.add_to_model(
         mlflow_model,
         loader_module="mlflow.xgboost",
@@ -183,6 +191,7 @@ def save_model(
         model_class=xgb_model_class,
         model_format=model_format,
         code=code_dir_subpath,
+        **extra_files_config,
     )
     if size := get_total_file_size(path):
         mlflow_model.model_size_bytes = size
@@ -234,8 +243,9 @@ def log_model(
     await_registration_for=DEFAULT_AWAIT_MAX_SLEEP_SECONDS,
     pip_requirements=None,
     extra_pip_requirements=None,
-    model_format="xgb",
+    model_format="ubj",
     metadata=None,
+    extra_files=None,
     name: str | None = None,
     params: dict[str, Any] | None = None,
     tags: dict[str, Any] | None = None,
@@ -262,8 +272,11 @@ def log_model(
             waits for five minutes. Specify 0 or None to skip waiting.
         pip_requirements: {{ pip_requirements }}
         extra_pip_requirements: {{ extra_pip_requirements }}
-        model_format: File format in which the model is to be saved.
+        model_format: File format in which the model is to be saved. Defaults to "ubj" (UBJSON),
+            which is the recommended format for optimal performance and cross-platform
+            compatibility. Also supports "json" and "xgb" formats.
         metadata: {{ metadata }}
+        extra_files: {{ extra_files }}
         name: {{ name }}
         params: {{ params }}
         tags: {{ tags }}
@@ -290,6 +303,7 @@ def log_model(
         await_registration_for=await_registration_for,
         pip_requirements=pip_requirements,
         extra_pip_requirements=extra_pip_requirements,
+        extra_files=extra_files,
         metadata=metadata,
         params=params,
         tags=tags,
@@ -399,7 +413,7 @@ def _exclude_unrecognized_kwargs(predict_fn, kwargs):
     filtered_kwargs = {}
     allowed_params = inspect.signature(predict_fn).parameters
     # avoid excluding kwargs when predict function uses args or kwargs
-    if any(p.kind == p.VAR_POSITIONAL or p.kind == p.VAR_KEYWORD for p in allowed_params.values()):
+    if any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in allowed_params.values()):
         return kwargs
     invalid_params = set()
     for key, value in kwargs.items():
@@ -457,7 +471,7 @@ def autolog(
     disable_for_unsupported_versions=False,
     silent=False,
     registered_model_name=None,
-    model_format="xgb",
+    model_format="ubj",
     extra_tags=None,
 ):
     """
@@ -506,18 +520,22 @@ def autolog(
         registered_model_name: If given, each time a model is trained, it is registered as a
             new model version of the registered model with this name.
             The registered model is created if it does not already exist.
-        model_format: File format in which the model is to be saved.
+        model_format: File format in which the model is to be saved. Defaults to "ubj" (UBJSON),
+            which is the recommended format for optimal performance and cross-platform
+            compatibility. Also supports "json" and "xgb" formats.
         extra_tags: A dictionary of extra tags to set on each managed run created by autologging.
     """
     import numpy as np
     import xgboost
+
+    from mlflow.xgboost._autolog import AutologCallback
 
     if importance_types is None:
         importance_types = ["weight"]
 
     # Patching this function so we can get a copy of the data given to DMatrix.__init__
     #   to use as an input example and for inferring the model signature.
-    #   (there is no way to get the data back from a DMatrix object)
+    #   DMatrix.get_data() returns a sparse matrix rather than the original input format.
     # We store it on the DMatrix object so the train function is able to read it.
     def __init__(original, self, *args, **kwargs):
         data = args[0] if len(args) > 0 else kwargs.get("data")
@@ -540,30 +558,6 @@ def autolog(
         original(self, *args, **kwargs)
 
     def train_impl(_log_models, _log_datasets, original, *args, **kwargs):
-        def record_eval_results(eval_results, metrics_logger):
-            """
-            Create a callback function that records evaluation results.
-            """
-            # TODO: Remove `replace("SNAPSHOT", "dev")` once the following issue is addressed:
-            #       https://github.com/dmlc/xgboost/issues/6984
-            from mlflow.xgboost._autolog import IS_TRAINING_CALLBACK_SUPPORTED
-
-            if IS_TRAINING_CALLBACK_SUPPORTED:
-                from mlflow.xgboost._autolog import AutologCallback
-
-                # In xgboost >= 1.3.0, user-defined callbacks should inherit
-                # `xgboost.callback.TrainingCallback`:
-                # https://xgboost.readthedocs.io/en/latest/python/callbacks.html#defining-your-own-callback
-                return AutologCallback(metrics_logger, eval_results)
-            else:
-                from mlflow.xgboost._autolog import autolog_callback
-
-                return picklable_exception_safe_function(
-                    functools.partial(
-                        autolog_callback, metrics_logger=metrics_logger, eval_results=eval_results
-                    )
-                )
-
         def log_feature_importance_plot(features, importance, importance_type):
             """
             Log feature importance plot.
@@ -584,9 +578,9 @@ def autolog(
                 # Sort features and importance values by magnitude during transformation to a
                 # `num_features`-by-`num_classes` matrix
                 features = features[indices]
-                importances_per_class_by_feature = np.array(
-                    [[importance] for importance in importances_per_class_by_feature[indices]]
-                )
+                importances_per_class_by_feature = np.array([
+                    [importance] for importance in importances_per_class_by_feature[indices]
+                ])
                 # In this case, do not include class labels on the feature importance plot because
                 # only one importance value has been provided per feature, rather than an
                 # one importance value for each class per feature
@@ -717,13 +711,13 @@ def autolog(
         if _log_models:
             model_id = _initialize_logged_model("model", flavor=FLAVOR_NAME).model_id
         with batch_metrics_logger(run_id, model_id=model_id) as metrics_logger:
-            callback = record_eval_results(eval_results, metrics_logger)
+            callback = AutologCallback(metrics_logger, eval_results)
             if num_pos_args >= callbacks_index + 1:
                 tmp_list = list(args)
-                tmp_list[callbacks_index] += [callback]
+                tmp_list[callbacks_index] = [*tmp_list[callbacks_index], callback]
                 args = tuple(tmp_list)
             elif "callbacks" in kwargs and kwargs["callbacks"] is not None:
-                kwargs["callbacks"] += [callback]
+                kwargs["callbacks"] = [*kwargs["callbacks"], callback]
             else:
                 kwargs["callbacks"] = [callback]
 
@@ -875,31 +869,21 @@ def autolog(
 def _log_xgboost_dataset(xgb_dataset, source, context, autologging_client, name=None):
     import numpy as np
     import pandas as pd
-    import xgboost as xgb
     from scipy.sparse import issparse
 
-    # dmatrix has a get_data method added in 1.7. skip for earlier versions.
-    if Version(xgb.__version__) >= Version("1.7.0"):
-        data = xgb_dataset.get_data()
-        if isinstance(xgb_dataset, pd.DataFrame):
-            dataset = from_pandas(df=data, source=source, name=name)
-        elif issparse(data):
-            arr_data = data.toarray() if issparse(data) else data
-            dataset = from_numpy(features=arr_data, source=source, name=name)
-        elif isinstance(data, np.ndarray):
-            dataset = from_numpy(features=data, source=source, name=name)
-        else:
-            _logger.warning("Unrecognized dataset type %s. Dataset logging skipped.", type(data))
-            return
-
-        tags = [InputTag(key=MLFLOW_DATASET_CONTEXT, value=context)]
-        dataset_input = DatasetInput(dataset=dataset._to_mlflow_entity(), tags=tags)
-
-        autologging_client.log_inputs(
-            run_id=mlflow.active_run().info.run_id, datasets=[dataset_input]
-        )
-        return dataset
+    data = xgb_dataset.get_data()
+    if isinstance(data, pd.DataFrame):
+        dataset = from_pandas(df=data, source=source, name=name)
+    elif issparse(data):
+        dataset = from_numpy(features=data.toarray(), source=source, name=name)
+    elif isinstance(data, np.ndarray):
+        dataset = from_numpy(features=data, source=source, name=name)
     else:
-        _logger.warning(
-            "Unable to log dataset information to MLflow Tracking.XGBoost version must be >= 1.7.0"
-        )
+        _logger.warning("Unrecognized dataset type %s. Dataset logging skipped.", type(data))
+        return
+
+    tags = [InputTag(key=MLFLOW_DATASET_CONTEXT, value=context)]
+    dataset_input = DatasetInput(dataset=dataset._to_mlflow_entity(), tags=tags)
+
+    autologging_client.log_inputs(run_id=mlflow.active_run().info.run_id, datasets=[dataset_input])
+    return dataset

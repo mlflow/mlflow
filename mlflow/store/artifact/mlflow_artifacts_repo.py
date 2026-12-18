@@ -2,7 +2,10 @@ import re
 from urllib.parse import urlparse, urlunparse
 
 from mlflow.exceptions import MlflowException
-from mlflow.store.artifact.http_artifact_repo import HttpArtifactRepository
+from mlflow.store.artifact.http_artifact_repo import (
+    _ARTIFACTS_SERVICE_ROOT,
+    HttpArtifactRepository,
+)
 from mlflow.tracking._tracking_service.utils import get_tracking_uri
 
 
@@ -32,9 +35,17 @@ def _validate_port_mapped_to_hostname(uri_parse):
 def _validate_uri_scheme(parsed_uri):
     allowable_schemes = {"http", "https"}
     if parsed_uri.scheme not in allowable_schemes:
+        # The offending tracking URI may be a credentialed database URI (e.g. the tracking
+        # server's own backend store URI), and callers log this message. Credentials can live
+        # in the userinfo or in the query string (e.g. `?odbc_connect=...PWD=...`), so keep
+        # only the scheme, host, and path.
+        _, _, host_port = parsed_uri.netloc.rpartition("@")
+        redacted_uri = parsed_uri._replace(
+            netloc=host_port, params="", query="", fragment=""
+        ).geturl()
         raise MlflowException(
             "When an mlflow-artifacts URI was supplied, the tracking URI must be a valid "
-            f"http or https URI, but it was currently set to {parsed_uri.geturl()}. "
+            f"http or https URI, but it was currently set to {redacted_uri}. "
             "Perhaps you forgot to set the tracking URI to the running MLflow server. "
             "To set the tracking URI, use either of the following methods:\n"
             "1. Set the MLFLOW_TRACKING_URI environment variable to the desired tracking URI. "
@@ -47,13 +58,19 @@ def _validate_uri_scheme(parsed_uri):
 class MlflowArtifactsRepository(HttpArtifactRepository):
     """Scheme wrapper around HttpArtifactRepository for mlflow-artifacts server functionality"""
 
-    def __init__(self, artifact_uri: str, tracking_uri: str | None = None) -> None:
+    def __init__(
+        self, artifact_uri: str, tracking_uri: str | None = None, registry_uri: str | None = None
+    ) -> None:
         effective_tracking_uri = tracking_uri or get_tracking_uri()
-        super().__init__(self.resolve_uri(artifact_uri, effective_tracking_uri), tracking_uri)
+        super().__init__(
+            self.resolve_uri(artifact_uri, effective_tracking_uri),
+            tracking_uri=effective_tracking_uri,
+            registry_uri=registry_uri,
+        )
 
     @classmethod
     def resolve_uri(cls, artifact_uri, tracking_uri):
-        base_url = "/api/2.0/mlflow-artifacts/artifacts"
+        base_url = _ARTIFACTS_SERVICE_ROOT
 
         track_parse = urlparse(tracking_uri)
 
@@ -71,23 +88,21 @@ class MlflowArtifactsRepository(HttpArtifactRepository):
             resolved = base_url
         else:
             resolved = f"{track_parse.path}/{base_url}/{uri_parse.path}"
-        resolved = re.sub("//+", "/", resolved)
+        resolved = re.sub(r"//+", "/", resolved)
 
-        resolved_artifacts_uri = urlunparse(
-            (
-                # scheme
-                track_parse.scheme,
-                # netloc
-                uri_parse.netloc if uri_parse.netloc else track_parse.netloc,
-                # path
-                resolved,
-                # params
-                "",
-                # query
-                "",
-                # fragment
-                "",
-            )
-        )
+        resolved_artifacts_uri = urlunparse((
+            # scheme
+            track_parse.scheme,
+            # netloc
+            uri_parse.netloc or track_parse.netloc,
+            # path
+            resolved,
+            # params
+            "",
+            # query
+            "",
+            # fragment
+            "",
+        ))
 
         return resolved_artifacts_uri.replace("///", "/").rstrip("/")

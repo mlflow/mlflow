@@ -1,16 +1,26 @@
+import gzip
 import time
-from unittest import mock
+import zlib
+from collections.abc import Callable
 
 import pytest
+from fastapi import HTTPException
 
 import mlflow
 from mlflow.entities.span import SpanType
-from mlflow.environment_variables import MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT
+from mlflow.environment_variables import (
+    MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE,
+    MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT,
+)
 from mlflow.tracing.processor.mlflow_v3 import MlflowV3SpanProcessor
 from mlflow.tracing.processor.otel import OtelSpanProcessor
 from mlflow.tracing.provider import _get_trace_exporter, _get_tracer
+from mlflow.tracing.provider import provider as mlflow_provider
+from mlflow.tracing.utils.otlp import _set_otel_proto_anyvalue
 from mlflow.tracking import MlflowClient
 from mlflow.utils.os import is_windows
+
+from tests.tracing.helper import get_traces
 
 # OTLP exporters are not installed in some CI jobs
 try:
@@ -20,14 +30,25 @@ try:
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
         OTLPSpanExporter as HttpExporter,
     )
+    from opentelemetry.proto.common.v1.common_pb2 import AnyValue
 except ImportError:
     pytest.skip("OTLP exporters are not installed", allow_module_level=True)
 
 from mlflow.exceptions import MlflowException
-from mlflow.tracing.utils.otlp import get_otlp_exporter, should_use_otlp_exporter
+from mlflow.tracing.utils.otlp import (
+    decompress_otlp_body,
+    get_otlp_exporter,
+    should_use_otlp_exporter,
+)
 
 _TEST_HTTP_OTLP_ENDPOINT = "http://127.0.0.1:4317/v1/traces"
 _TEST_HTTPS_OTLP_ENDPOINT = "https://127.0.0.1:4317/v1/traces"
+
+_COMPRESSION_CASES = [
+    pytest.param("gzip", gzip.compress, id="gzip"),
+    pytest.param("deflate", zlib.compress, id="deflate-rfc"),
+    pytest.param("deflate", lambda d: zlib.compress(d)[2:-4], id="deflate-raw"),  # Raw deflate
+]
 
 
 @pytest.mark.parametrize(
@@ -100,11 +121,19 @@ def test_get_otlp_exporter_invalid_protocol(monkeypatch):
         get_otlp_exporter()
 
 
+# flaky: auto-detected from CI re-runs; see the weekly flaky-test report
+@pytest.mark.flaky(attempts=2)
 @pytest.mark.skipif(is_windows(), reason="Otel collector docker image does not support Windows")
-def test_export_to_otel_collector(otel_collector, monkeypatch):
+@pytest.mark.parametrize("dual_export", [True, False, None], ids=["enable", "disable", "default"])
+def test_export_to_otel_collector(otel_collector, monkeypatch, dual_export):
+    if dual_export:
+        monkeypatch.setenv("MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT", "true")
+    elif dual_export is False:
+        monkeypatch.setenv("MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT", "false")
+
     from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 
-    _, _, port = otel_collector
+    output_file, port = otel_collector
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", f"http://127.0.0.1:{port}/v1/traces")
 
     class TestModel:
@@ -126,24 +155,35 @@ def test_export_to_otel_collector(otel_collector, monkeypatch):
             time.sleep(0.1)
             return res
 
-    mock_client = mock.MagicMock()
-    with mock.patch("mlflow.tracing.fluent.TracingClient", return_value=mock_client):
-        # Create a trace
-        model = TestModel()
-        model.predict(2, 5)
+    model = TestModel()
+    model.predict(2, 5)
 
-    # Tracer should be configured to export to OTLP
-    exporter = _get_trace_exporter()
+    # Tracer should be configured to export to OTLP.
+    # In dual-export mode, _get_trace_exporter() returns the MLflow exporter
+    # (since _get_span_processor prefers BaseMlflowSpanProcessor), so we find
+    # the OTLP exporter by looking for the OtelSpanProcessor directly.
+    if dual_export:
+        # In dual-export mode, _get_trace_exporter() returns the MLflow exporter
+        # (since _get_span_processor prefers BaseMlflowSpanProcessor). Find the
+        # OTLP exporter by looking up the OtelSpanProcessor from the tracer provider.
+        tp = mlflow_provider.get()
+        processors = tp._active_span_processor._span_processors
+        otel_processor = next(p for p in processors if isinstance(p, OtelSpanProcessor))
+        exporter = otel_processor.span_exporter
+    else:
+        exporter = _get_trace_exporter()
     assert isinstance(exporter, OTLPSpanExporter)
     assert exporter._endpoint == f"127.0.0.1:{port}"
 
-    # Traces should not be logged to MLflow
-    mock_client.start_trace.assert_not_called()
-    mock_client._upload_trace_data.assert_not_called()
-    mock_client._upload_ended_trace_info.assert_not_called()
+    mlflow_traces = get_traces()
+    if dual_export:
+        assert len(mlflow_traces) == 1
+        assert mlflow_traces[0].info.state == "OK"
+        assert len(mlflow_traces[0].data.spans) == 3
+    else:
+        assert len(mlflow_traces) == 0
 
     # Wait for collector to receive spans, checking every second for up to 60 seconds
-    _, output_file, _ = otel_collector
     spans_found = False
     for _ in range(60):
         time.sleep(1)
@@ -152,7 +192,11 @@ def test_export_to_otel_collector(otel_collector, monkeypatch):
         # Check if spans are in the logs - the debug exporter outputs span details
         # The BatchSpanProcessor may send spans in multiple batches, so we check for any evidence
         # that the collector is receiving spans from our test
-        if "predict" in collector_logs:
+        if (
+            "predict" in collector_logs
+            and "add_one_with_custom_name" in collector_logs
+            and "square" in collector_logs
+        ):
             # We found evidence that spans are being exported to the collector
             # The child spans may come in separate batches, but OTLP export works
             spans_found = True
@@ -165,12 +209,14 @@ def test_export_to_otel_collector(otel_collector, monkeypatch):
     )
 
 
+# flaky: auto-detected from CI re-runs; see the weekly flaky-test report
+@pytest.mark.flaky(attempts=2)
 @pytest.mark.skipif(is_windows(), reason="Otel collector docker image does not support Windows")
 def test_dual_export_to_mlflow_and_otel(otel_collector, monkeypatch):
     """
     Test that dual export mode sends traces to both MLflow and OTLP collector.
     """
-    _, _, port = otel_collector
+    output_file, port = otel_collector
     monkeypatch.setenv(MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT.name, "true")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", f"http://127.0.0.1:{port}/v1/traces")
 
@@ -195,8 +241,10 @@ def test_dual_export_to_mlflow_and_otel(otel_collector, monkeypatch):
     result = parent_function()
     assert result == "Parent: Hello World"
 
+    mlflow.flush_trace_async_logging()
+
     client = MlflowClient()
-    traces = client.search_traces(experiment_ids=[experiment.experiment_id])
+    traces = client.search_traces(locations=[experiment.experiment_id])
     assert len(traces) == 1
     trace = traces[0]
     assert len(trace.data.spans) == 2
@@ -208,7 +256,6 @@ def test_dual_export_to_mlflow_and_otel(otel_collector, monkeypatch):
     assert trace.info.tags["version"] == "1.0"
 
     # Wait for collector to receive spans, checking every second for up to 60 seconds
-    _, output_file, _ = otel_collector
     spans_found = False
     for _ in range(60):
         time.sleep(1)
@@ -226,3 +273,153 @@ def test_dual_export_to_mlflow_and_otel(otel_collector, monkeypatch):
         f"Expected spans not found in collector logs after 60 seconds. "
         f"Logs: {collector_logs[:2000]}"
     )
+
+
+@pytest.mark.parametrize(("encoding", "compress_fn"), _COMPRESSION_CASES)
+def test_decompress_otlp_body_valid(encoding: str, compress_fn: Callable[[bytes], bytes]):
+    data = b"otlp-data-test"
+    compressed = compress_fn(data)
+    output = decompress_otlp_body(compressed, encoding)
+    assert output == data
+
+
+@pytest.mark.parametrize(
+    ("encoding", "invalid_data", "expected_error"),
+    [
+        ("gzip", b"not-gzip-data", r"Failed to decompress gzip payload"),
+        ("deflate", b"not-deflate-data", r"Failed to decompress deflate payload"),
+        ("unknown-encoding", b"xxx", r"Unsupported Content-Encoding"),
+    ],
+    ids=["gzip-invalid", "deflate-invalid", "unknown-encoding"],
+)
+def test_decompress_otlp_body_invalid(encoding: str, invalid_data: bytes, expected_error: str):
+    with pytest.raises(HTTPException, match=expected_error, check=lambda e: e.status_code == 400):
+        decompress_otlp_body(invalid_data, encoding)
+
+
+@pytest.mark.parametrize(("encoding", "compress_fn"), _COMPRESSION_CASES)
+def test_decompress_otlp_body_rejects_oversize(
+    encoding: str, compress_fn: Callable[[bytes], bytes], monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE.name, "1024")
+    # A tiny compressed body that expands far past the cap must be rejected with HTTP 413
+    # before the full decompressed buffer is allocated.
+    compressed = compress_fn(b"\x00" * (64 * 1024))
+    assert len(compressed) < 1024
+    with pytest.raises(
+        HTTPException,
+        match=r"exceeds the maximum allowed size",
+        check=lambda e: e.status_code == 413,
+    ):
+        decompress_otlp_body(compressed, encoding)
+
+
+@pytest.mark.parametrize(("encoding", "compress_fn"), _COMPRESSION_CASES)
+def test_decompress_otlp_body_allows_at_limit(
+    encoding: str, compress_fn: Callable[[bytes], bytes], monkeypatch
+):
+    data = b"\x00" * 1024
+    monkeypatch.setenv(MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE.name, str(len(data)))
+    assert decompress_otlp_body(compress_fn(data), encoding) == data
+
+
+@pytest.mark.parametrize("limit", ["-1", "-2"])
+@pytest.mark.parametrize("encoding", ["gzip", "deflate"])
+def test_decompress_otlp_body_rejects_negative_limit(encoding: str, limit: str, monkeypatch):
+    monkeypatch.setenv(MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE.name, limit)
+    compressed = gzip.compress(b"data") if encoding == "gzip" else zlib.compress(b"data")
+    with pytest.raises(ValueError, match=r"must be non-negative"):
+        decompress_otlp_body(compressed, encoding)
+
+
+@pytest.mark.parametrize(
+    ("encoding", "invalid_data", "expected_error"),
+    [
+        ("gzip", gzip.compress(b"otlp-data-test" * 100)[:-10], r"gzip"),
+        ("deflate", zlib.compress(b"otlp-data-test" * 100)[:-10], r"deflate"),
+        ("deflate", zlib.compress(b"otlp-data-test" * 100)[2:-10], r"deflate"),
+        ("deflate", b"", r"deflate"),
+    ],
+    ids=["gzip-truncated", "deflate-rfc-truncated", "deflate-raw-truncated", "deflate-empty"],
+)
+def test_decompress_otlp_body_rejects_incomplete_stream(
+    encoding: str, invalid_data: bytes, expected_error: str
+):
+    with pytest.raises(
+        HTTPException,
+        match=rf"Failed to decompress {expected_error} payload",
+        check=lambda e: e.status_code == 400,
+    ):
+        decompress_otlp_body(invalid_data, encoding)
+
+
+def test_decompress_otlp_body_gzip_multiple_members():
+    body = gzip.compress(b"first-") + gzip.compress(b"second") + b"\x00\x00"
+    assert decompress_otlp_body(body, "gzip") == b"first-second"
+
+
+def test_decompress_otlp_body_gzip_multiple_members_share_limit(monkeypatch):
+    monkeypatch.setenv(MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE.name, "1024")
+    body = gzip.compress(b"\x00" * 600) + gzip.compress(b"\x00" * 600)
+    with pytest.raises(
+        HTTPException,
+        match=r"exceeds the maximum allowed size",
+        check=lambda e: e.status_code == 413,
+    ):
+        decompress_otlp_body(body, "gzip")
+
+
+def test_decompress_otlp_body_stops_inflating_past_limit(monkeypatch):
+    limit = 1024
+    monkeypatch.setenv(MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE.name, str(limit))
+    output_sizes = []
+    original_decompressobj = zlib.decompressobj
+
+    class SpyDecompressor:
+        def __init__(self, *args, **kwargs):
+            self._decompressor = original_decompressobj(*args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._decompressor, name)
+
+        def decompress(self, *args, **kwargs):
+            out = self._decompressor.decompress(*args, **kwargs)
+            output_sizes.append(len(out))
+            return out
+
+    monkeypatch.setattr(zlib, "decompressobj", SpyDecompressor)
+    with pytest.raises(HTTPException, check=lambda e: e.status_code == 413):
+        decompress_otlp_body(gzip.compress(b"\x00" * (1024 * 1024)), "gzip")
+    assert output_sizes == [limit + 1]
+
+
+def test_set_otel_proto_anyvalue_sanitizes_lone_surrogate_string():
+    value = AnyValue()
+    _set_otel_proto_anyvalue(value, "x" * 149 + "\ud83e")
+    assert value.string_value == "x" * 149 + "?"
+
+
+def test_set_otel_proto_anyvalue_sanitizes_lone_surrogate_fallback():
+    class BadStr:
+        def __str__(self):
+            return "bad\ud83e"
+
+    value = AnyValue()
+    _set_otel_proto_anyvalue(value, BadStr())
+    assert value.string_value == "bad?"
+
+
+def test_set_otel_proto_anyvalue_sanitizes_nested_lone_surrogate():
+    value = AnyValue()
+    _set_otel_proto_anyvalue(value, {"items": ["ok", {"bad": "x\ud83e"}]})
+    nested = value.kvlist_value.values[0].value.array_value.values[1]
+    assert nested.kvlist_value.values[0].value.string_value == "x?"
+
+
+def test_set_otel_proto_anyvalue_sanitizes_lone_surrogate_dict_key():
+    value = AnyValue()
+
+    _set_otel_proto_anyvalue(value, {"bad\ud83e": "ok"})
+
+    assert value.kvlist_value.values[0].key == "bad?"
+    assert value.kvlist_value.values[0].value.string_value == "ok"

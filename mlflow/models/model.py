@@ -1,3 +1,4 @@
+import copy
 import json
 import logging
 import os
@@ -15,12 +16,14 @@ from packaging.requirements import InvalidRequirement, Requirement
 import mlflow
 from mlflow.entities import LoggedModel, LoggedModelOutput, Metric
 from mlflow.entities.model_registry.prompt_version import PromptVersion
+from mlflow.entities.run_outputs import RunOutputs
 from mlflow.environment_variables import (
     MLFLOW_PRINT_MODEL_URLS_ON_CREATION,
     MLFLOW_RECORD_ENV_VARS_IN_MODEL_LOGGING,
 )
 from mlflow.exceptions import MlflowException
 from mlflow.models.auth_policy import AuthPolicy
+from mlflow.models.inference import _build_inference_section, _validate_inference_section
 from mlflow.models.resources import Resource, ResourceType, _ResourceBuilder
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
@@ -28,6 +31,8 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.artifact.models_artifact_repo import ModelsArtifactRepository
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
+from mlflow.telemetry.events import LogModelEvent
+from mlflow.telemetry.track import record_usage_event
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
 from mlflow.tracking._tracking_service.utils import _resolve_tracking_uri
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri, _upload_artifact_to_uri
@@ -38,7 +43,6 @@ from mlflow.tracking.fluent import (
     _set_active_model_id,
     _use_logged_model,
 )
-from mlflow.utils.annotations import experimental
 from mlflow.utils.databricks_utils import (
     _construct_databricks_logged_model_url,
     get_databricks_runtime_version,
@@ -61,11 +65,18 @@ from mlflow.utils.logging_utils import eprint
 from mlflow.utils.mlflow_tags import MLFLOW_MODEL_IS_EXTERNAL
 from mlflow.utils.uri import (
     append_to_uri_path,
-    get_uri_scheme,
     is_databricks_uri,
 )
 
 _logger = logging.getLogger(__name__)
+
+
+def _is_uv_auto_detected() -> bool:
+    from mlflow.environment_variables import MLFLOW_UV_AUTO_DETECT
+    from mlflow.utils.uv_utils import detect_uv_project
+
+    return MLFLOW_UV_AUTO_DETECT.get() and detect_uv_project() is not None
+
 
 # NOTE: The MLMODEL_FILE_NAME constant is considered @developer_stable
 MLMODEL_FILE_NAME = "MLmodel"
@@ -77,15 +88,13 @@ _LOG_MODEL_METADATA_WARNING_TEMPLATE = (
 )
 _LOG_MODEL_MISSING_SIGNATURE_WARNING = (
     "Model logged without a signature. Signatures are required for Databricks UC model registry "
-    "as they validate model inputs and denote the expected schema of model outputs. "
-    f"Please visit https://www.mlflow.org/docs/{mlflow.__version__.replace('.dev0', '')}/"
-    "model/signatures.html#how-to-set-signatures-on-models for instructions on setting "
-    "signature on models."
+    "as they validate model inputs and denote the expected schema of model outputs. Please set "
+    "`input_example` parameter when logging the model to auto infer the model signature. To "
+    "manually set the signature, please visit https://www.mlflow.org/docs/"
+    f"{mlflow.__version__.replace('.dev0', '')}/ml/model/signatures.html for "
+    "instructions on setting signature on models."
 )
-_LOG_MODEL_MISSING_INPUT_EXAMPLE_WARNING = (
-    "Model logged without a signature and input example. Please set `input_example` parameter "
-    "when logging the model to auto infer the model signature."
-)
+
 # NOTE: The _MLFLOW_VERSION_KEY constant is considered @developer_stable
 _MLFLOW_VERSION_KEY = "mlflow_version"
 METADATA_FILES = [
@@ -105,6 +114,24 @@ ENV_VAR_FILE_HEADER = (
     "# They might need to be set when creating a serving endpoint from this model.\n"
     "# Note: it is not guaranteed that all environment variables listed here are required\n"
 )
+
+
+def _load_inference_section(section: Any) -> Any:
+    """
+    The ``inference`` section read from an MLmodel file, as it is. The section is advisory, so a
+    section this version can't validate (written by a newer MLflow, or by other tooling under the
+    same key) must not make the model unloadable: it is logged as a warning and kept as it is, so
+    that saving the model again writes it back unchanged.
+    """
+    try:
+        return _validate_inference_section(section)
+    except MlflowException as e:
+        _logger.warning(
+            "The `inference` section of the MLmodel file doesn't validate with this MLflow "
+            "version and is kept as it is: %s",
+            e.message,
+        )
+        return copy.deepcopy(section)
 
 
 class ModelInfo:
@@ -128,6 +155,7 @@ class ModelInfo:
         env_vars: list[str] | None = None,
         prompts: list[str] | None = None,
         logged_model: LoggedModel | None = None,
+        inference: dict[str, Any] | None = None,
     ):
         self._artifact_path = artifact_path
         self._flavors = flavors
@@ -143,6 +171,7 @@ class ModelInfo:
         self._registered_model_version = registered_model_version
         self._env_vars = env_vars
         self._logged_model = logged_model
+        self._inference = inference
 
     @property
     def artifact_path(self) -> str:
@@ -274,6 +303,20 @@ class ModelInfo:
         if value and not (isinstance(value, list) and all(isinstance(x, str) for x in value)):
             raise TypeError(f"env_vars must be a list of strings. Got: {value}")
         self._env_vars = value
+
+    @property
+    def inference(self) -> dict[str, Any] | None:
+        """
+        Facts about the model artifact that MLflow recorded for serving systems, from the
+        ``inference`` section of the MLmodel file. For example,
+        ``{"batchable": {"value": True, "source": "user"}}``. ``None`` if the model was logged
+        without the ``inference`` argument. See :py:attr:`Model.inference
+        <mlflow.models.Model.inference>`.
+
+        :getter: Gets a copy of the ``inference`` section of the logged model
+        :type: Optional[Dict[str, Any]]
+        """
+        return copy.deepcopy(self._inference)
 
     @property
     def metadata(self) -> dict[str, Any] | None:
@@ -415,6 +458,7 @@ class Model:
         auth_policy: AuthPolicy | None = None,
         model_id: str | None = None,
         prompts: list[str] | None = None,
+        inference: dict[str, Any] | None = None,
         **kwargs,
     ):
         # store model id instead of run_id and path to avoid confusion when model gets exported
@@ -437,7 +481,10 @@ class Model:
         self.env_vars = env_vars
         self.auth_policy = auth_policy
         self.model_id = model_id
-        self.__dict__.update(kwargs)
+        self.inference = inference
+        # Attributes like `_inference` are private; setting them from keyword arguments, for
+        # example from an MLmodel file's keys, would bypass their validation.
+        self.__dict__.update({k: v for k, v in kwargs.items() if not k.startswith("_")})
 
     def __eq__(self, other):
         if not isinstance(other, Model):
@@ -644,7 +691,6 @@ class Model:
             serialized_resource = value
         self._resources = serialized_resource
 
-    @experimental(version="2.21.0")
     @property
     def auth_policy(self) -> dict[str, dict[str, Any]]:
         """
@@ -656,7 +702,6 @@ class Model:
         """
         return self._auth_policy
 
-    @experimental(version="2.21.0")
     @auth_policy.setter
     def auth_policy(self, value: dict[str, Any] | AuthPolicy | None) -> None:
         self._auth_policy = value.to_dict() if isinstance(value, AuthPolicy) else value
@@ -670,6 +715,51 @@ class Model:
         if value and not (isinstance(value, list) and all(isinstance(x, str) for x in value)):
             raise TypeError(f"env_vars must be a list of strings. Got: {value}")
         self._env_vars = value
+
+    @property
+    def inference(self) -> dict[str, Any] | None:
+        """
+        The ``inference`` section of the MLmodel file: facts about the saved model artifact that
+        MLflow records and that the serving system, not the model, reads. It is currently used
+        only by Databricks Model Serving.
+
+        Today it has one entry, ``batchable``, which says whether each row's outputs depend only
+        on that row, so that a serving system may group several requests into one batch:
+
+        .. code-block:: yaml
+
+            inference:
+              batchable:
+                value: true     # true | false | unknown
+                source: user    # user | detected
+
+        A model may be batched only if ``inference["batchable"]["value"]`` is ``True``. Anything
+        else, including ``None`` for models logged without it, means "do not batch".
+
+        This is different from ``model_config``, which holds settings that the model itself reads
+        at runtime and that can be overridden when the model is loaded, and from ``metadata``,
+        which is free-form user data. To record it, pass ``inference={"batchable": True}`` (or
+        ``False``) to ``log_model``. ``mlflow.pyfunc``, ``mlflow.pytorch``, ``mlflow.sklearn``,
+        ``mlflow.onnx``, ``mlflow.tensorflow`` and ``mlflow.keras`` document the argument. To
+        record it with ``save_model``, pass the section itself:
+        ``mlflow_model=Model(inference={"batchable": {"value": True, "source": "user"}})``.
+
+        :getter: Gets a copy of the ``inference`` section, or ``None`` if the model doesn't have
+            one. When a model is loaded, a section that doesn't validate (for example, one written
+            by a newer MLflow version) never makes the model unloadable: it is logged as a warning
+            and kept as it is, so it may not have the format above. Consumers must treat anything
+            other than ``inference["batchable"]["value"] is True`` as "do not batch".
+        :setter: Validates and sets the ``inference`` section. Unknown keys are kept as they are.
+        :type: Optional[Dict[str, Any]]
+
+        .. Note:: Experimental: This property may change or be removed in a future release
+            without warning.
+        """
+        return copy.deepcopy(self._inference)
+
+    @inference.setter
+    def inference(self, value: dict[str, Any] | None) -> None:
+        self._inference = _validate_inference_section(value)
 
     def _is_signature_from_type_hint(self):
         return self.signature._is_signature_from_type_hint if self.signature is not None else False
@@ -702,6 +792,7 @@ class Model:
             prompts=self.prompts,
             env_vars=self.env_vars,
             logged_model=logged_model,
+            inference=self.inference,
         )
 
     def get_tags_dict(self) -> dict[str, Any]:
@@ -727,8 +818,7 @@ class Model:
     def to_dict(self) -> dict[str, Any]:
         """Serialize the model to a dictionary."""
         res = {k: v for k, v in self.__dict__.items() if not k.startswith("_")}
-        databricks_runtime = get_databricks_runtime_version()
-        if databricks_runtime:
+        if databricks_runtime := get_databricks_runtime_version():
             res["databricks_runtime"] = databricks_runtime
         if self.signature is not None:
             res["signature"] = self.signature.to_dict()
@@ -756,6 +846,8 @@ class Model:
             res.pop("run_id", None)
         if self.env_vars is not None:
             res["env_vars"] = self.env_vars
+        if self._inference is not None:
+            res["inference"] = copy.deepcopy(self._inference)
         return res
 
     def to_yaml(self, stream=None) -> str:
@@ -841,7 +933,13 @@ class Model:
 
         if _MLFLOW_VERSION_KEY not in model_dict:
             model_dict[_MLFLOW_VERSION_KEY] = None
-        return cls(**model_dict)
+
+        # Private attributes can't be set from the MLmodel file.
+        model_dict = {k: v for k, v in model_dict.items() if not k.startswith("_")}
+        inference = model_dict.pop("inference", None)
+        model = cls(**model_dict)
+        model._inference = _load_inference_section(inference)
+        return model
 
     # MLflow 2.x log_model API. Only spark flavors uses this API.
     # https://github.com/mlflow/mlflow/blob/fd2d9861fa52eeca178825c871d5d29fbb3b95c4/mlflow/models/model.py#L773-L982
@@ -913,10 +1011,6 @@ class Model:
                 prompts=prompts,
             )
             flavor.save_model(path=local_path, mlflow_model=mlflow_model, **kwargs)
-            # `save_model` calls `load_model` to infer the model requirements, which may result in
-            # __pycache__ directories being created in the model directory.
-            for pycache in Path(local_path).rglob("__pycache__"):
-                shutil.rmtree(pycache, ignore_errors=True)
 
             if is_in_databricks_runtime():
                 _copy_model_metadata_for_uc_sharing(local_path, flavor)
@@ -925,23 +1019,18 @@ class Model:
             serving_input = mlflow_model.get_serving_input(local_path)
             # We check signature presence here as some flavors have a default signature as a
             # fallback when not provided by user, which is set during flavor's save_model() call.
-            if mlflow_model.signature is None:
-                if serving_input is None:
-                    _logger.warning(
-                        _LOG_MODEL_MISSING_INPUT_EXAMPLE_WARNING, extra={"color": "red"}
-                    )
-                elif tracking_uri == "databricks" or get_uri_scheme(tracking_uri) == "databricks":
-                    _logger.warning(_LOG_MODEL_MISSING_SIGNATURE_WARNING, extra={"color": "red"})
+            if mlflow_model.signature is None and is_databricks_uri(tracking_uri):
+                _logger.info(_LOG_MODEL_MISSING_SIGNATURE_WARNING)
 
             env_vars = None
             # validate input example works for serving when logging the model
             if serving_input and kwargs.get("validate_serving_input", True):
-                from mlflow.models import validate_serving_input
+                from mlflow.models.utils import _validate_serving_input
                 from mlflow.utils.model_utils import RECORD_ENV_VAR_ALLOWLIST, env_var_tracker
 
                 with env_var_tracker() as tracked_env_names:
                     try:
-                        validate_serving_input(
+                        _validate_serving_input(
                             model_uri=local_path,
                             serving_input=serving_input,
                         )
@@ -954,10 +1043,11 @@ class Model:
                             "Alternatively, you can avoid passing input example and pass model "
                             "signature instead when logging the model. To ensure the input example "
                             "is valid prior to serving, please try calling "
-                            "`mlflow.models.validate_serving_input` on the model uri and serving "
-                            "input example. A serving input example can be generated from model "
-                            "input example using "
-                            "`mlflow.models.convert_input_example_to_serving_input` function.\n"
+                            "`mlflow.models.predict(model_uri=..., input_data=serving_input, "
+                            'env_manager="uv")` on the model uri and serving input example. '
+                            "A serving input example can be generated from model input example "
+                            "using `mlflow.models.convert_input_example_to_serving_input` "
+                            "function.\n"
                             f"Got error: {e}",
                             exc_info=_logger.isEnabledFor(logging.DEBUG),
                         )
@@ -996,6 +1086,11 @@ class Model:
                 for prompt in prompts:
                     client.link_prompt_version_to_run(run_id, prompt)
 
+            # `save_model` and the serving input validation load the model, which may result in
+            # __pycache__ directories being created in the model directory.
+            for pycache in Path(local_path).rglob("__pycache__"):
+                shutil.rmtree(pycache, ignore_errors=True)
+
             mlflow.tracking.fluent.log_artifacts(local_path, mlflow_model.artifact_path, run_id)
 
             # if the model_config kwarg is passed in, then log the model config as an params
@@ -1004,7 +1099,7 @@ class Model:
                     try:
                         file_extension = os.path.splitext(model_config)[1].lower()
                         if file_extension == ".json":
-                            with open(model_config) as f:
+                            with open(model_config, encoding="utf-8") as f:
                                 model_config = json.load(f)
                         elif file_extension in [".yaml", ".yml"]:
                             model_config = _validate_and_get_model_config_from_file(model_config)
@@ -1061,6 +1156,7 @@ class Model:
 
     @format_docstring(LOG_MODEL_PARAM_DOCS)
     @classmethod
+    @record_usage_event(LogModelEvent)
     def log(
         cls,
         artifact_path,
@@ -1078,6 +1174,7 @@ class Model:
         tags: dict[str, Any] | None = None,
         step: int = 0,
         model_id: str | None = None,
+        inference: dict[str, Any] | None = None,
         **kwargs,
     ) -> ModelInfo:
         """
@@ -1107,6 +1204,7 @@ class Model:
             tags: {{ tags }}
             step: {{ step }}
             model_id: {{ model_id }}
+            inference: {{ inference }}
             kwargs: Extra args passed to the model flavor.
 
         Returns:
@@ -1128,28 +1226,29 @@ class Model:
             metrics_for_step = []
             for metric_name in metric_names:
                 history = client.get_metric_history(run_id, metric_name)
-                metrics_for_step.extend(
-                    [
-                        Metric(
-                            key=metric.key,
-                            value=metric.value,
-                            timestamp=metric.timestamp,
-                            step=metric.step,
-                            dataset_name=metric.dataset_name,
-                            dataset_digest=metric.dataset_digest,
-                            run_id=metric.run_id,
-                            model_id=model_id,
-                        )
-                        for metric in history
-                        if metric.step == step and metric.model_id is None
-                    ]
-                )
+                metrics_for_step.extend([
+                    Metric(
+                        key=metric.key,
+                        value=metric.value,
+                        timestamp=metric.timestamp,
+                        step=metric.step,
+                        dataset_name=metric.dataset_name,
+                        dataset_digest=metric.dataset_digest,
+                        run_id=metric.run_id,
+                        model_id=model_id,
+                    )
+                    for metric in history
+                    if metric.step == step and metric.model_id is None
+                ])
             client.log_batch(run_id=run_id, metrics=metrics_for_step)
 
         # Only one of Auth policy and resources should be defined
 
         if resources is not None and auth_policy is not None:
             raise ValueError("Only one of `resources`, and `auth_policy` can be specified.")
+
+        # Validate before creating the logged model so that a bad argument leaves nothing behind.
+        inference_section = _build_inference_section(inference)
 
         registered_model = None
         with TempDir() as tmp:
@@ -1180,6 +1279,8 @@ class Model:
                     if tags is not None
                     else None,
                     flavor=flavor_name,
+                    serialization_format=kwargs.get("serialization_format"),
+                    uses_uv=kwargs.get("uv_project_path") is not None or _is_uv_auto_detected(),
                 )
                 _last_logged_model_id.set(model.model_id)
                 if (
@@ -1197,9 +1298,15 @@ class Model:
 
             with _use_logged_model(model=model):
                 if run_id is not None:
-                    client.log_outputs(
-                        run_id=run_id, models=[LoggedModelOutput(model.model_id, step=step)]
-                    )
+                    model_output = LoggedModelOutput(model.model_id, step=step)
+                    client.log_outputs(run_id=run_id, models=[model_output])
+                    # Update in-memory active run outputs to keep cached state in sync
+                    active_run = mlflow.active_run()
+                    if active_run is not None and active_run.info.run_id == run_id:
+                        if active_run.outputs is None:
+                            active_run._outputs = RunOutputs(model_outputs=[model_output])
+                        else:
+                            active_run.outputs.model_outputs.append(model_output)
                     log_model_metrics_for_step(
                         client=client, model_id=model.model_id, run_id=run_id, step=step
                     )
@@ -1217,12 +1324,9 @@ class Model:
                     auth_policy=auth_policy,
                     prompts=prompts,
                     model_id=model.model_id,
+                    inference=inference_section,
                 )
                 flavor.save_model(path=local_path, mlflow_model=mlflow_model, **kwargs)
-                # `save_model` calls `load_model` to infer the model requirements, which may result
-                # in __pycache__ directories being created in the model directory.
-                for pycache in Path(local_path).rglob("__pycache__"):
-                    shutil.rmtree(pycache, ignore_errors=True)
 
                 if is_in_databricks_runtime():
                     _copy_model_metadata_for_uc_sharing(local_path, flavor)
@@ -1231,27 +1335,22 @@ class Model:
                 # We check signature presence here as some flavors have a default signature as a
                 # fallback when not provided by user, which is set during flavor's save_model()
                 # call.
-                if mlflow_model.signature is None:
-                    if serving_input is None:
-                        _logger.warning(
-                            _LOG_MODEL_MISSING_INPUT_EXAMPLE_WARNING, extra={"color": "red"}
-                        )
-                    elif (
-                        tracking_uri == "databricks" or get_uri_scheme(tracking_uri) == "databricks"
-                    ):
-                        _logger.warning(
-                            _LOG_MODEL_MISSING_SIGNATURE_WARNING, extra={"color": "red"}
-                        )
+                if (
+                    mlflow_model.signature is None
+                    and serving_input is None
+                    and is_databricks_uri(tracking_uri)
+                ):
+                    _logger.info(_LOG_MODEL_MISSING_SIGNATURE_WARNING)
 
                 env_vars = None
                 # validate input example works for serving when logging the model
                 if serving_input and kwargs.get("validate_serving_input", True):
-                    from mlflow.models import validate_serving_input
+                    from mlflow.models.utils import _validate_serving_input
                     from mlflow.utils.model_utils import RECORD_ENV_VAR_ALLOWLIST, env_var_tracker
 
                     with env_var_tracker() as tracked_env_names:
                         try:
-                            validate_serving_input(
+                            _validate_serving_input(
                                 model_uri=local_path,
                                 serving_input=serving_input,
                             )
@@ -1266,9 +1365,10 @@ class Model:
                                 "Alternatively, you can avoid passing input example and pass model "
                                 "signature instead when logging the model. To ensure the input "
                                 "example is valid prior to serving, please try calling "
-                                "`mlflow.models.validate_serving_input` on the model uri and "
-                                "serving input example. A serving input example can be generated "
-                                "from model input example using "
+                                "`mlflow.models.predict(model_uri=..., input_data=serving_input, "
+                                'env_manager="uv")` on the model uri and serving input example. '
+                                "A serving input example can be generated from model input "
+                                "example using "
                                 "`mlflow.models.convert_input_example_to_serving_input` function.\n"
                                 f"Got error: {e}",
                                 exc_info=_logger.isEnabledFor(logging.DEBUG),
@@ -1302,6 +1402,11 @@ class Model:
                     # mlflow_model is updated, rewrite the MLmodel file
                     mlflow_model.save(os.path.join(local_path, MLMODEL_FILE_NAME))
 
+                # `save_model` and the serving input validation load the model, which may result
+                # in __pycache__ directories being created in the model directory.
+                for pycache in Path(local_path).rglob("__pycache__"):
+                    shutil.rmtree(pycache, ignore_errors=True)
+
                 client.log_model_artifacts(model.model_id, local_path)
                 # If the model was previously identified as external, delete the tag because
                 # the model now has artifacts in MLflow Model format
@@ -1309,11 +1414,21 @@ class Model:
                     client.delete_logged_model_tag(model.model_id, MLFLOW_MODEL_IS_EXTERNAL)
                 # client.finalize_logged_model(model.model_id, status=LoggedModelStatus.READY)
 
-                # Associate prompts to the model Run
-                if prompts and run_id:
+                # Associate prompts to the model Run and LoggedModel
+                if prompts:
                     client = mlflow.MlflowClient()
-                    for prompt in prompts:
-                        client.link_prompt_version_to_run(run_id, prompt)
+                    for prompt_uri in prompts:
+                        # Link to run (handles both URIs and PromptVersion objects)
+                        if run_id:
+                            client.link_prompt_version_to_run(run_id, prompt_uri)
+
+                        # Link to LoggedModel - load prompt to get name/version
+                        prompt_obj = client.load_prompt(prompt_uri)
+                        client.link_prompt_version_to_model(
+                            name=prompt_obj.name,
+                            version=prompt_obj.version,
+                            model_id=model.model_id,
+                        )
 
                 # if the model_config kwarg is passed in, then log the model config as an params
                 if model_config := kwargs.get("model_config"):
@@ -1321,7 +1436,7 @@ class Model:
                         try:
                             file_extension = os.path.splitext(model_config)[1].lower()
                             if file_extension == ".json":
-                                with open(model_config) as f:
+                                with open(model_config, encoding="utf-8") as f:
                                     model_config = json.load(f)
                             elif file_extension in [".yaml", ".yml"]:
                                 from mlflow.utils.model_utils import (
@@ -1366,6 +1481,7 @@ class Model:
                     registered_model_name,
                     await_registration_for=await_registration_for,
                     local_model_path=local_path,
+                    tags=tags,
                 )
             model_info = mlflow_model.get_model_info(model)
             if registered_model is not None:

@@ -1,13 +1,14 @@
+import { jest, describe, beforeEach, test, expect } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react';
 import { useEvaluateAllRows } from './useEvaluateAllRows';
 import { Provider } from 'react-redux';
 import thunk from 'redux-thunk';
 import promiseMiddleware from 'redux-promise-middleware';
 import configureStore from 'redux-mock-store';
-import { RunRowType } from '../../experiment-page/utils/experimentPage.row-types';
+import type { RunRowType } from '../../experiment-page/utils/experimentPage.row-types';
 import { evaluatePromptTableValue } from '../../../actions/PromptEngineeringActions';
 import { cloneDeep } from 'lodash';
-import { UseEvaluationArtifactTableDataResult } from './useEvaluationArtifactTableData';
+import type { UseEvaluationArtifactTableDataResult } from './useEvaluationArtifactTableData';
 import { IntlProvider } from 'react-intl';
 
 // Mock the evaluation action, it simulates taking 1000 ms to evaluate a single value
@@ -53,7 +54,7 @@ const createMockRun = (name: string): RunRowType =>
       { key: 'max_tokens', value: '100' },
       { key: 'temperature', value: '0.5' },
     ],
-  } as any);
+  }) as any;
 
 // Create three mocked runs
 const mockRun1 = createMockRun('run_1');

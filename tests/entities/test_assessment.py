@@ -3,6 +3,8 @@ import time
 from unittest.mock import patch
 
 import pytest
+from google.protobuf.json_format import MessageToDict, ParseDict, ParseError
+from google.protobuf.struct_pb2 import Value
 
 from mlflow.entities.assessment import (
     Assessment,
@@ -12,12 +14,17 @@ from mlflow.entities.assessment import (
     ExpectationValue,
     Feedback,
     FeedbackValue,
+    IssueReference,
+    IssueReferenceValue,
 )
 from mlflow.entities.assessment_error import _STACK_TRACE_TRUNCATION_LENGTH
 from mlflow.exceptions import MlflowException
 from mlflow.protos.assessments_pb2 import Assessment as ProtoAssessment
 from mlflow.protos.assessments_pb2 import Expectation as ProtoExpectation
 from mlflow.protos.assessments_pb2 import Feedback as ProtoFeedback
+from mlflow.protos.assessments_pb2 import IssueReference as ProtoIssueReference
+from mlflow.protos.databricks_tracing_pb2 import Assessment as ProtoAssessmentV4
+from mlflow.protos.databricks_tracing_pb2 import TraceLocation, UCSchemaLocation
 from mlflow.tracing.constant import AssessmentMetadataKey
 from mlflow.utils.proto_json_utils import proto_timestamp_to_milliseconds
 
@@ -41,36 +48,30 @@ def test_assessment_creation():
     for key, value in default_params.items():
         assert getattr(assessment, key) == value
 
-    assessment_with_error = Assessment(
-        **{
-            **default_params,
-            "feedback": FeedbackValue(
-                None, AssessmentError(error_code="E001", error_message="An error occurred.")
-            ),
-        }
-    )
+    assessment_with_error = Assessment(**{
+        **default_params,
+        "feedback": FeedbackValue(
+            None, AssessmentError(error_code="E001", error_message="An error occurred.")
+        ),
+    })
     assert assessment_with_error.feedback.error.error_code == "E001"
     assert assessment_with_error.feedback.error.error_message == "An error occurred."
 
     # Both feedback value and error can be set. For example, a default fallback value can
     # be set when LLM judge fails to provide a value.
-    assessment_with_value_and_error = Assessment(
-        **{
-            **default_params,
-            "feedback": FeedbackValue(value=1, error=AssessmentError(error_code="E001")),
-        }
-    )
+    assessment_with_value_and_error = Assessment(**{
+        **default_params,
+        "feedback": FeedbackValue(value=1, error=AssessmentError(error_code="E001")),
+    })
     assert assessment_with_value_and_error.feedback.value == 1
     assert assessment_with_value_and_error.feedback.error.error_code == "E001"
 
     # Backward compatibility. "error" was previously in the Assessment class.
-    assessment_legacy_error = Assessment(
-        **{
-            **default_params,
-            "error": AssessmentError(error_code="E001", error_message="An error occurred."),
-            "feedback": FeedbackValue(None),
-        }
-    )
+    assessment_legacy_error = Assessment(**{
+        **default_params,
+        "error": AssessmentError(error_code="E001", error_message="An error occurred."),
+        "feedback": FeedbackValue(None),
+    })
     assert assessment_legacy_error.feedback.error.error_code == "E001"
     assert assessment_legacy_error.feedback.error.error_message == "An error occurred."
 
@@ -158,6 +159,7 @@ def test_assessment_value_validation():
         feedback=FeedbackValue("This is correct.", AssessmentError(error_code="E001")),
         **common_args,
     )
+    Assessment(issue=IssueReferenceValue(issue_name="test_issue"), **common_args)
 
     # Invalid case: no value specified
     with pytest.raises(MlflowException, match=r"Exactly one of"):
@@ -171,11 +173,28 @@ def test_assessment_value_validation():
             **common_args,
         )
 
-    # Invalid case: All three are set
+    # Invalid case: both feedback and issue specified
+    with pytest.raises(MlflowException, match=r"Exactly one of"):
+        Assessment(
+            feedback=FeedbackValue(1.0),
+            issue=IssueReferenceValue(issue_name="test_issue"),
+            **common_args,
+        )
+
+    # Invalid case: both expectation and issue specified
+    with pytest.raises(MlflowException, match=r"Exactly one of"):
+        Assessment(
+            expectation=ExpectationValue("test"),
+            issue=IssueReferenceValue(issue_name="test_issue"),
+            **common_args,
+        )
+
+    # Invalid case: all three specified
     with pytest.raises(MlflowException, match=r"Exactly one of"):
         Assessment(
             expectation=ExpectationValue("MLflow"),
             feedback=FeedbackValue("This is correct.", AssessmentError(error_code="E001")),
+            issue=IssueReferenceValue(issue_name="test_issue"),
             **common_args,
         )
 
@@ -293,7 +312,7 @@ def test_expectation_proto_dict_conversion(value):
 
     expectation_dict = expectation.to_dictionary()
     result = ExpectationValue.from_dictionary(expectation_dict)
-    assert result.value == result.value
+    assert result.value == expectation.value
 
 
 @pytest.mark.parametrize(
@@ -318,7 +337,7 @@ def test_expectation_value_serialization(value):
 
     expectation_dict = expectation.to_dictionary()
     result = ExpectationValue.from_dictionary(expectation_dict)
-    assert result.value == result.value
+    assert result.value == expectation.value
 
 
 def test_expectation_invalid_values():
@@ -354,13 +373,112 @@ def test_feedback_value_proto_dict_conversion(value, error):
     assert isinstance(proto, ProtoFeedback)
 
     result = FeedbackValue.from_proto(proto)
-    assert result.value == result.value
-    assert result.error == result.error
+    assert result.value == feedback.value
+    assert result.error == feedback.error
 
     feedback_dict = feedback.to_dictionary()
     result = FeedbackValue.from_dictionary(feedback_dict)
-    assert result.value == result.value
-    assert result.error == result.error
+    assert result.value == feedback.value
+    assert result.error == feedback.error
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        4,
+        0,
+        -7,
+        2**53 + 1,
+        {"rating": 4, "ids": [1, 2]},
+        [1, 2.5, "a", True, {"n": 3}],
+    ],
+)
+def test_feedback_int_keeps_its_value_and_type(value):
+    feedback = FeedbackValue(value)
+    proto = feedback.to_proto()
+    # A protobuf `Value` holds every number as a double, so the exact value is also sent as JSON
+    # text. `value` is still set, for a reader that does not know `serialized_value`.
+    assert proto.HasField("value")
+    assert proto.serialized_value.serialization_format == "JSON_FORMAT"
+    assert proto.serialized_value.value == json.dumps(value)
+
+    for result in (
+        FeedbackValue.from_proto(proto),
+        FeedbackValue.from_dictionary(feedback.to_dictionary()),
+    ):
+        # `json.dumps` tells `4` from `4.0`, at any depth
+        assert json.dumps(result.value, sort_keys=True) == json.dumps(value, sort_keys=True)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, False, 4.5, 4.0, "4", ["a", "b"], {"score": 0.5, "pass": True}, None],
+)
+def test_feedback_without_an_int_is_not_serialized(value):
+    feedback = FeedbackValue(value)
+    proto = feedback.to_proto()
+    assert not proto.HasField("serialized_value")
+    assert "serialized_value" not in feedback.to_dictionary()
+
+    for result in (
+        FeedbackValue.from_proto(proto),
+        FeedbackValue.from_dictionary(feedback.to_dictionary()),
+    ):
+        assert json.dumps(result.value, sort_keys=True) == json.dumps(value, sort_keys=True)
+
+
+@pytest.mark.parametrize(
+    ("value", "is_serialized"),
+    [((1, 2), True), ({"ids": (1, 2)}, True), (("a", "b"), False)],
+)
+def test_feedback_tuple_is_serialized_when_it_has_an_int(value, is_serialized):
+    try:
+        ParseDict(value, Value())
+    except ParseError:
+        pytest.skip("This protobuf version does not accept a tuple in a `Value`")
+
+    feedback = FeedbackValue(value)
+    proto = feedback.to_proto()
+    assert proto.HasField("serialized_value") == is_serialized
+
+    for result in (
+        FeedbackValue.from_proto(proto),
+        FeedbackValue.from_dictionary(feedback.to_dictionary()),
+    ):
+        # A tuple reads back as a list, and `json.dumps` writes both the same way
+        assert json.dumps(result.value) == json.dumps(value)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_feedback_nan_and_infinity_are_not_serialized(value):
+    proto = FeedbackValue(value).to_proto()
+    assert proto.HasField("value")
+    assert not proto.HasField("serialized_value")
+
+
+@pytest.mark.parametrize(
+    ("value", "serialization_format", "serialized"),
+    [
+        # A client changed `value` and sent back the `serialized_value` it had read
+        (5, "JSON_FORMAT", "4"),
+        (5, "JSON_FORMAT", '{"rating": 5}'),
+        (True, "JSON_FORMAT", "1"),
+        ([True, 2], "JSON_FORMAT", "[1, 2]"),
+        (5, "JSON_FORMAT", "not json"),
+        (5, "OTHER_FORMAT", "5"),
+    ],
+)
+def test_feedback_ignores_serialized_value_that_does_not_match_value(
+    value, serialization_format, serialized
+):
+    proto = ProtoFeedback(value=ParseDict(value, Value()))
+    proto.serialized_value.serialization_format = serialization_format
+    proto.serialized_value.value = serialized
+
+    expected = json.dumps(MessageToDict(proto.value))
+    assert json.dumps(FeedbackValue.from_proto(proto).value) == expected
+    feedback_dict = MessageToDict(proto, preserving_proto_field_name=True)
+    assert json.dumps(FeedbackValue.from_dictionary(feedback_dict).value) == expected
 
 
 @pytest.mark.parametrize("stack_trace_length", [500, 2000])
@@ -432,3 +550,308 @@ def test_run_id_handling(metadata, explicit_run_id, expected_run_id):
     if expected_run_id and not explicit_run_id:
         recovered = Feedback.from_proto(feedback.to_proto())
         assert recovered.run_id == expected_run_id
+
+
+def test_feedback_from_proto_v4():
+    # Create v4 proto with all fields
+    proto_v4 = ProtoAssessmentV4()
+    proto_v4.assessment_id = "feedback123"
+    proto_v4.assessment_name = "accuracy"
+
+    proto_v4.trace_location.CopyFrom(
+        TraceLocation(
+            type=TraceLocation.TraceLocationType.UC_SCHEMA,
+            uc_schema=UCSchemaLocation(catalog_name="prod", schema_name="ml_data"),
+        )
+    )
+    proto_v4.trace_id = "123456"
+
+    proto_v4.span_id = "span789"
+    proto_v4.rationale = "Model output matches ground truth"
+    proto_v4.overrides = "prev_assessment"
+    proto_v4.valid = True
+
+    # Set source
+    source = AssessmentSource(source_type="CODE", source_id="scorer.py")
+    proto_v4.source.CopyFrom(source.to_proto())
+
+    # Set timestamps
+    proto_v4.create_time.FromMilliseconds(1700000000000)
+    proto_v4.last_update_time.FromMilliseconds(1700000001000)
+
+    # Set metadata
+    proto_v4.metadata["key1"] = "value1"
+    proto_v4.metadata["key2"] = "value2"
+
+    # Set feedback value with error
+    feedback_value = FeedbackValue(
+        value=0.85, error=AssessmentError(error_code="TIMEOUT", error_message="Request timed out")
+    )
+    proto_v4.feedback.CopyFrom(feedback_value.to_proto())
+
+    # Convert from proto
+    feedback = Feedback.from_proto(proto_v4)
+
+    # Validate all fields
+    assert feedback.assessment_id == "feedback123"
+    assert feedback.name == "accuracy"
+    assert feedback.trace_id == "trace:/prod.ml_data/123456"
+    assert feedback.span_id == "span789"
+    assert feedback.rationale == "Model output matches ground truth"
+    assert feedback.overrides == "prev_assessment"
+    assert feedback.valid is True
+    assert feedback.value == 0.85
+    assert feedback.error.error_code == "TIMEOUT"
+    assert feedback.error.error_message == "Request timed out"
+    assert feedback.source.source_type == "CODE"
+    assert feedback.source.source_id == "scorer.py"
+    assert feedback.create_time_ms == 1700000000000
+    assert feedback.last_update_time_ms == 1700000001000
+    assert feedback.metadata == {"key1": "value1", "key2": "value2"}
+
+
+def test_expectation_from_proto_v4():
+    # Create v4 proto with all fields
+    proto_v4 = ProtoAssessmentV4()
+    proto_v4.assessment_id = "exp123"
+    proto_v4.assessment_name = "expected_output"
+
+    # Set TraceIdentifier with UC schema location
+    proto_v4.trace_location.CopyFrom(
+        TraceLocation(
+            type=TraceLocation.TraceLocationType.UC_SCHEMA,
+            uc_schema=UCSchemaLocation(catalog_name="dev", schema_name="experiments"),
+        )
+    )
+    proto_v4.trace_id = "123456"
+
+    proto_v4.span_id = "exp_span789"
+
+    # Set source
+    source = AssessmentSource(source_type="HUMAN", source_id="expert@company.com")
+    proto_v4.source.CopyFrom(source.to_proto())
+
+    # Set timestamps
+    proto_v4.create_time.FromMilliseconds(1700000002000)
+    proto_v4.last_update_time.FromMilliseconds(1700000003000)
+
+    # Set metadata
+    proto_v4.metadata["dataset"] = "test_set_v1"
+    proto_v4.metadata["version"] = "1.0"
+
+    # Set expectation value (complex structure)
+    expectation_value = ExpectationValue(
+        value={"expected_response": "The capital is Paris", "alternatives": ["Paris, France"]}
+    )
+    proto_v4.expectation.CopyFrom(expectation_value.to_proto())
+
+    # Convert from proto
+    expectation = Expectation.from_proto(proto_v4)
+
+    # Validate all fields
+    assert expectation.assessment_id == "exp123"
+    assert expectation.name == "expected_output"
+    assert expectation.trace_id == "trace:/dev.experiments/123456"
+    assert expectation.span_id == "exp_span789"
+    assert expectation.value == {
+        "expected_response": "The capital is Paris",
+        "alternatives": ["Paris, France"],
+    }
+    assert expectation.source.source_type == "HUMAN"
+    assert expectation.source.source_id == "expert@company.com"
+    assert expectation.create_time_ms == 1700000002000
+    assert expectation.last_update_time_ms == 1700000003000
+    assert expectation.metadata == {"dataset": "test_set_v1", "version": "1.0"}
+
+
+def test_feedback_converts_string_error_to_assessment_error():
+    feedback = Feedback(
+        name="test_feedback",
+        error="This is a string error message",
+    )
+
+    # Verify error was converted to AssessmentError
+    assert isinstance(feedback.error, AssessmentError)
+    assert feedback.error.error_message == "This is a string error message"
+    assert feedback.error.error_code == "ASSESSMENT_ERROR"
+
+    # Verify it can be serialized to proto
+    proto = feedback.to_proto()
+    assert proto.feedback.HasField("error")
+    assert proto.feedback.error.error_message == "This is a string error message"
+    assert proto.feedback.error.error_code == "ASSESSMENT_ERROR"
+
+
+def test_feedback_converts_exception_error_to_assessment_error():
+    feedback = Feedback(name="test_feedback", error=ValueError("Test exception message"))
+
+    # Verify error was converted to AssessmentError
+    assert isinstance(feedback.error, AssessmentError)
+    assert "Test exception message" in feedback.error.error_message
+    assert feedback.error.error_code == "ValueError"
+    assert feedback.error.stack_trace is not None
+    assert len(feedback.error.stack_trace) > 0
+
+    # Verify it can be serialized
+    proto = feedback.to_proto()
+    assert proto.feedback.HasField("error")
+    assert proto.feedback.error.error_code == "ValueError"
+
+
+def test_feedback_passes_through_assessment_error():
+    error = AssessmentError(
+        error_message="Custom error message",
+        error_code="CUSTOM_ERROR_CODE",
+        stack_trace="Custom stack trace",
+    )
+
+    feedback = Feedback(
+        name="test_feedback",
+        error=error,
+    )
+
+    # Verify error was not modified
+    assert feedback.error is error
+    assert feedback.error.error_message == "Custom error message"
+    assert feedback.error.error_code == "CUSTOM_ERROR_CODE"
+    assert feedback.error.stack_trace == "Custom stack trace"
+
+    # Verify it can be serialized
+    proto = feedback.to_proto()
+    assert proto.feedback.HasField("error")
+    assert proto.feedback.error.error_message == "Custom error message"
+    assert proto.feedback.error.error_code == "CUSTOM_ERROR_CODE"
+
+
+@pytest.mark.parametrize(
+    "invalid_error",
+    [123, ["error"], {"error": "message"}],
+    ids=["int", "list", "dict"],
+)
+def test_feedback_rejects_invalid_error_types(invalid_error):
+    with pytest.raises(
+        MlflowException, match="'error' must be an Exception, AssessmentError, or string"
+    ):
+        Feedback(name="test", error=invalid_error)
+
+
+def test_issue_reference_creation():
+    timestamp_ms = int(time.time() * 1000)
+    source = AssessmentSource(source_type="CODE", source_id="issue_detector.py")
+
+    issue_ref = IssueReference(
+        issue_id="iss-12345",
+        issue_name="timeout_error",
+        source=source,
+        trace_id="trace_123",
+        run_id="run_456",
+        metadata={"severity": "high"},
+        span_id="span_789",
+        create_time_ms=timestamp_ms,
+        last_update_time_ms=timestamp_ms,
+    )
+
+    assert issue_ref.name == "iss-12345"
+    assert issue_ref.issue_id == "iss-12345"
+    assert issue_ref.issue_name == "timeout_error"
+    assert issue_ref.source == source
+    assert issue_ref.trace_id == "trace_123"
+    assert issue_ref.run_id == "run_456"
+    assert issue_ref.metadata == {"severity": "high"}
+    assert issue_ref.span_id == "span_789"
+    assert issue_ref.create_time_ms == timestamp_ms
+    assert issue_ref.last_update_time_ms == timestamp_ms
+
+    # Test default source is LLM_JUDGE
+    issue_ref_default = IssueReference(issue_id="iss-999", issue_name="test_issue")
+    assert issue_ref_default.source.source_type == "LLM_JUDGE"
+
+
+def test_issue_reference_requires_issue_id():
+    with pytest.raises(MlflowException, match="The `issue_id` field must be specified"):
+        IssueReference(issue_id=None, issue_name="test_issue")
+
+    with pytest.raises(MlflowException, match="The `issue_name` field must be specified"):
+        IssueReference(issue_id="iss-123", issue_name=None)
+
+
+def test_issue_reference_value_assignment():
+    issue_ref = IssueReference(issue_id="iss-111", issue_name="test_issue")
+    assert issue_ref.issue_id == "iss-111"
+    assert issue_ref.issue_name == "test_issue"
+
+    issue_ref.issue_id = "iss-222"
+    assert issue_ref.issue_id == "iss-222"
+
+    issue_ref.issue_name = "updated_issue"
+    assert issue_ref.issue_name == "updated_issue"
+
+
+def test_issue_reference_value_proto_dict_conversion():
+    issue_value = IssueReferenceValue(issue_name="timeout_error")
+
+    # Test proto conversion
+    proto = issue_value.to_proto()
+    assert isinstance(proto, ProtoIssueReference)
+    assert proto.issue_name == "timeout_error"
+
+    result = IssueReferenceValue.from_proto(proto)
+    assert result.issue_name == issue_value.issue_name
+
+    # Test dictionary conversion
+    issue_dict = issue_value.to_dictionary()
+    assert issue_dict == {"issue_name": "timeout_error"}
+
+    result = IssueReferenceValue.from_dictionary(issue_dict)
+    assert result.issue_name == issue_value.issue_name
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        AssessmentSource(source_type="CODE", source_id="detector.py"),
+        AssessmentSource(source_type="LLM_JUDGE", source_id="gpt-4"),
+    ],
+)
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"severity": "high", "category": "timeout"},
+        None,
+    ],
+)
+def test_issue_reference_conversion(source, metadata):
+    timestamp_ms = int(time.time() * 1000)
+
+    issue_ref = IssueReference(
+        issue_id="iss-12345",
+        issue_name="timeout_error",
+        source=source,
+        trace_id="trace_123",
+        metadata=metadata,
+        span_id="span_789",
+        create_time_ms=timestamp_ms,
+        last_update_time_ms=timestamp_ms,
+    )
+
+    # Test proto conversion
+    proto = issue_ref.to_proto()
+    assert isinstance(proto, ProtoAssessment)
+    assert proto.WhichOneof("value") == "issue"
+    assert proto.issue.issue_name == "timeout_error"
+
+    result = Assessment.from_proto(proto)
+    assert isinstance(result, IssueReference)
+    assert result == issue_ref
+
+    # Test dictionary conversion
+    dict_repr = issue_ref.to_dictionary()
+    assert dict_repr.get("assessment_id") == issue_ref.assessment_id
+    assert dict_repr["trace_id"] == issue_ref.trace_id
+    assert dict_repr["assessment_name"] == "iss-12345"
+    assert dict_repr["source"].get("source_type") == source.source_type
+    assert dict_repr["source"].get("source_id") == source.source_id
+    assert proto_timestamp_to_milliseconds(dict_repr["create_time"]) == timestamp_ms
+    assert proto_timestamp_to_milliseconds(dict_repr["last_update_time"]) == timestamp_ms
+    assert dict_repr["issue"] == {"issue_name": "timeout_error"}
+    assert dict_repr.get("metadata") == metadata

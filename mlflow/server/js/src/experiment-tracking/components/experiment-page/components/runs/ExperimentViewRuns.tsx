@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ColumnApi } from '@ag-grid-community/core';
 import { useDispatch, useSelector } from 'react-redux';
 import { useLegacyNotification } from '@databricks/design-system';
-import {
+import type { CursorPaginationProps } from '@databricks/design-system';
+import type {
   DatasetSummary,
   ExperimentEntity,
   LIFECYCLE_FILTER,
@@ -9,29 +11,30 @@ import {
   RunDatasetWithTags,
   UpdateExperimentViewStateFn,
 } from '../../../../types';
-import { ExperimentRunsSelectorResult } from '../../utils/experimentRuns.selector';
+import type { ExperimentRunsSelectorResult } from '../../utils/experimentRuns.selector';
 import { ExperimentViewRunsControls } from './ExperimentViewRunsControls';
 import { ExperimentViewRunsTable } from './ExperimentViewRunsTable';
 import { ExperimentPageViewState } from '../../models/ExperimentPageViewState';
 import Utils from '../../../../../common/utils/Utils';
 import { ATTRIBUTE_COLUMN_SORT_KEY, MLFLOW_LOGGED_IMAGE_ARTIFACTS_PATH } from '../../../../constants';
-import { RunRowType } from '../../utils/experimentPage.row-types';
+import type { RunRowType } from '../../utils/experimentPage.row-types';
 import { useExperimentRunRows } from '../../utils/experimentPage.row-utils';
 import { useFetchedRunsNotification } from '../../hooks/useFetchedRunsNotification';
-import { DatasetWithRunType, ExperimentViewDatasetDrawer } from './ExperimentViewDatasetDrawer';
+import type { DatasetWithRunType } from './ExperimentViewDatasetDrawer';
+import { ExperimentViewDatasetDrawer } from './ExperimentViewDatasetDrawer';
 import { useExperimentViewLocalStore } from '../../hooks/useExperimentViewLocalStore';
 import { EvaluationArtifactCompareView } from '../../../evaluation-artifacts-compare/EvaluationArtifactCompareView';
-import {
-  shouldEnableExperimentPageAutoRefresh,
-  shouldUseGetLoggedModelsBatchAPI,
-} from '../../../../../common/utils/FeatureUtils';
+import { shouldUseGetLoggedModelsBatchAPI } from '../../../../../common/utils/FeatureUtils';
 import { CreateNewRunContextProvider } from '../../hooks/useCreateNewRun';
 import { useExperimentPageViewMode } from '../../hooks/useExperimentPageViewMode';
-import { ExperimentPageUIState } from '../../models/ExperimentPageUIState';
+import type { ExperimentPageUIState } from '../../models/ExperimentPageUIState';
+import { getDefaultSelectedColumns } from '../../models/ExperimentPageUIState';
+import { useUpdateExperimentViewUIState } from '../../contexts/ExperimentPageUIStateContext';
 import { RunsCompare } from '../../../runs-compare/RunsCompare';
-import { ErrorWrapper } from '../../../../../common/utils/ErrorWrapper';
-import { ReduxState, ThunkDispatch } from '../../../../../redux-types';
-import { ExperimentPageSearchFacetsState } from '../../models/ExperimentPageSearchFacetsState';
+import type { ErrorWrapper } from '../../../../../common/utils/ErrorWrapper';
+import type { ReduxState } from '../../../../../redux-types';
+import { ThunkDispatch } from '../../../../../redux-types';
+import type { ExperimentPageSearchFacetsState } from '../../models/ExperimentPageSearchFacetsState';
 import { useIsTabActive } from '../../../../../common/hooks/useIsTabActive';
 import { ExperimentViewRunsTableResizer } from './ExperimentViewRunsTableResizer';
 import { RunsChartsSetHighlightContextProvider } from '../../../runs-charts/hooks/useRunsChartTraceHighlight';
@@ -59,6 +62,7 @@ export interface ExperimentViewRunsProps extends ExperimentViewRunsOwnProps {
   moreRunsAvailable: boolean;
   requestError: ErrorWrapper | Error | null;
   refreshRuns: () => void;
+  pageSizeSelect: NonNullable<CursorPaginationProps['pageSizeSelect']>;
 }
 
 /**
@@ -74,6 +78,7 @@ const createCurrentTime = () => {
 const INITIAL_RUN_COLUMN_SIZE = 295;
 const CHARTS_MIN_WIDTH = 350;
 
+// eslint-disable-next-line react-component-name/react-component-name -- TODO(FEINF-4716)
 export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) => {
   const [compareRunsMode] = useExperimentPageViewMode();
   const {
@@ -86,6 +91,7 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
     moreRunsAvailable,
     requestError,
     refreshRuns,
+    pageSizeSelect,
   } = props;
 
   const isComparingExperiments = experiments.length > 1;
@@ -235,8 +241,22 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
   }, []);
 
   const isTabActive = useIsTabActive();
-  const autoRefreshEnabled = uiState.autoRefreshEnabled && shouldEnableExperimentPageAutoRefresh() && isTabActive;
+  const autoRefreshEnabled = uiState.autoRefreshEnabled && isTabActive;
   const usingGroupedValuesInCharts = uiState.useGroupedValuesInCharts ?? true;
+
+  // Published by the runs table on grid-ready so the column selector's
+  // "Reset to defaults" can imperatively reset ag-grid's column state.
+  const columnApiRef = useRef<ColumnApi | null>(null);
+  const updateUIState = useUpdateExperimentViewUIState();
+  const resetColumns = useCallback(() => {
+    updateUIState((state) => ({
+      ...state,
+      selectedColumns: getDefaultSelectedColumns(),
+      columnOrder: [],
+      columnWidths: {},
+    }));
+    columnApiRef.current?.resetColumnState();
+  }, [updateUIState]);
 
   const tableElement =
     requestError instanceof Error && !isLoadingRuns ? (
@@ -244,6 +264,7 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
     ) : (
       <ExperimentViewRunsTable
         experiments={experiments}
+        columnApiRef={columnApiRef}
         runsData={runsData}
         searchFacetsState={searchFacetsState}
         viewState={viewState}
@@ -253,6 +274,7 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
         rowsData={visibleRuns}
         loadMoreRunsFunc={loadMoreRunsCallback}
         moreRunsAvailable={moreRunsAvailable}
+        pageSizeSelect={pageSizeSelect}
         onDatasetSelected={datasetSelected}
         expandRows={expandRows}
         uiState={uiState}
@@ -288,6 +310,7 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
           uiState={uiState}
           isLoading={isLoadingRuns}
           isComparingExperiments={isComparingExperiments}
+          onResetColumns={resetColumns}
         />
         <div
           ref={ref}

@@ -5,9 +5,7 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from inspect import Parameter, Signature
 from tempfile import TemporaryDirectory
-from typing import Any
-
-import pandas as pd
+from typing import TYPE_CHECKING, Any
 
 import mlflow
 from mlflow.exceptions import MlflowException
@@ -15,7 +13,11 @@ from mlflow.metrics.base import MetricValue
 from mlflow.metrics.genai import model_utils
 from mlflow.metrics.genai.base import EvaluationExample
 from mlflow.metrics.genai.prompt_template import PromptTemplate
-from mlflow.metrics.genai.utils import _get_default_model, _get_latest_metric_version
+from mlflow.metrics.genai.utils import (
+    _MIGRATION_GUIDE,
+    _get_default_model,
+    _get_latest_metric_version,
+)
 from mlflow.models import EvaluationMetric, make_metric
 from mlflow.models.evaluation.base import _make_metric
 from mlflow.protos.databricks_pb2 import (
@@ -25,8 +27,12 @@ from mlflow.protos.databricks_pb2 import (
     UNAUTHENTICATED,
     ErrorCode,
 )
+from mlflow.utils.annotations import deprecated
 from mlflow.utils.class_utils import _get_class_from_string
 from mlflow.version import VERSION
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 _logger = logging.getLogger(__name__)
 
@@ -53,7 +59,8 @@ def _format_args_string(grading_context_columns: list[str] | None, eval_values, 
             )
         else:
             raise MlflowException(
-                f"{arg} does not exist in the eval function {list(eval_values.keys())}."
+                f"{arg} does not exist in the eval function {list(eval_values.keys())}.",
+                error_code=INVALID_PARAMETER_VALUE,
             )
 
     return (
@@ -61,9 +68,9 @@ def _format_args_string(grading_context_columns: list[str] | None, eval_values, 
         if args_dict is None or len(args_dict) == 0
         else (
             "Additional information used by the model:\n"
-            + "\n".join(
-                [f"key: {arg}\nvalue:\n{arg_value}" for arg, arg_value in args_dict.items()]
-            )
+            + "\n".join([
+                f"key: {arg}\nvalue:\n{arg_value}" for arg, arg_value in args_dict.items()
+            ])
         )
     )
 
@@ -194,6 +201,7 @@ def _get_aggregate_results(scores, aggregations):
     )
 
 
+@deprecated(since="3.4.0", impact=_MIGRATION_GUIDE)
 def make_genai_metric_from_prompt(
     name: str,
     judge_prompt: str | None = None,
@@ -246,9 +254,12 @@ def make_genai_metric_from_prompt(
         :test:
         :caption: Example for creating a genai metric
 
+        import os
         import pandas as pd
         import mlflow
         from mlflow.metrics.genai import make_genai_metric_from_prompt
+
+        os.environ.setdefault("OPENAI_API_KEY", "your-api-key-here")
 
         metric = make_genai_metric_from_prompt(
             name="ease_of_understanding",
@@ -264,13 +275,11 @@ def make_genai_metric_from_prompt(
             greater_is_better=True,
         )
 
-        data = pd.DataFrame(
-            {
-                "input": ["Where is the capital of France."],
-                "ground_truth": ["Paris"],
-                "output": ["The capital of France is Paris."],
-            }
-        )
+        data = pd.DataFrame({
+            "input": ["Where is the capital of France."],
+            "ground_truth": ["Paris"],
+            "output": ["The capital of France is Paris."],
+        })
 
         mlflow.evaluate(
             data=data,
@@ -281,6 +290,7 @@ def make_genai_metric_from_prompt(
         )
     """
     import numpy as np
+    import pandas as pd
 
     prompt_template = PromptTemplate([judge_prompt, _PROMPT_FORMATTING_WRAPPER])
     allowed_variables = prompt_template.variables
@@ -353,6 +363,7 @@ def make_genai_metric_from_prompt(
     )
 
 
+@deprecated(since="3.4.0", impact=_MIGRATION_GUIDE)
 def make_genai_metric(
     name: str,
     definition: str,
@@ -554,6 +565,7 @@ def make_genai_metric(
         examples,
         model,
         *(parameters,) if parameters is not None else (),
+        include_input=include_input,
     ).to_dict()
 
     def eval_fn(
@@ -598,7 +610,8 @@ def make_genai_metric(
                     "- predictions and targets (if required) are provided correctly\n"
                     "- grading_context_columns are mapped correctly using the evaluator_config "
                     "parameter\n"
-                    "- input and output data are formatted correctly."
+                    "- input and output data are formatted correctly.",
+                    error_code=INVALID_PARAMETER_VALUE,
                 )
             grading_payloads.append(
                 evaluation_context["eval_prompt"].format(
@@ -650,8 +663,9 @@ def make_genai_metric(
     ]
 
     # Add grading_context_columns to signature list
-    for var in grading_context_columns:
-        signature_parameters.append(Parameter(var, Parameter.POSITIONAL_OR_KEYWORD))
+    signature_parameters.extend(
+        Parameter(var, Parameter.POSITIONAL_OR_KEYWORD) for var in grading_context_columns
+    )
 
     # Note: this doesn't change how python allows calling the function
     # extra params in grading_context_columns can only be passed as positional args
@@ -734,12 +748,10 @@ def retrieve_custom_metrics(
             retrieve_custom_metrics,
         )
 
-        eval_df = pd.DataFrame(
-            {
-                "inputs": ["foo"],
-                "ground_truth": ["bar"],
-            }
-        )
+        eval_df = pd.DataFrame({
+            "inputs": ["foo"],
+            "ground_truth": ["bar"],
+        })
         with mlflow.start_run() as run:
             system_prompt = "Answer the following question in two sentences"
             basic_qa_model = mlflow.openai.log_model(

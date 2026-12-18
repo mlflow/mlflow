@@ -3,16 +3,13 @@ import { useState } from 'react';
 
 import type { TimelineTreeNode } from './TimelineTree.types';
 import type { ModelTraceSpanNode } from '../ModelTrace.types';
+import { ModelSpanType } from '../ModelTrace.types';
+import { getSpanExceptionCount } from '../ModelTraceExplorer.utils';
 
 // expand all nodes by default
 export const DEFAULT_EXPAND_DEPTH = Infinity;
-export const SPAN_INDENT_WIDTH = 16;
 export const SPAN_ROW_HEIGHT = 32;
-export const TimelineTreeZIndex = {
-  HIGH: 5,
-  NORMAL: 3,
-  LOW: 1,
-};
+export { SPAN_INDENT_WIDTH, TimelineTreeZIndex } from '../hierarchyLineStyles';
 
 // Gets the min and max start and end times of the tree
 export const getTimelineTreeSpanConstraints = (
@@ -149,9 +146,16 @@ export const getModelTraceSpanNodeDepth = (node: ModelTraceSpanNode): number => 
     return 0;
   }
 
-  const childDepths = node.children.map(getModelTraceSpanNodeDepth);
-  return Math.max(...childDepths) + 1;
+  return getMaxModelTraceSpanNodeDepth(node.children) + 1;
 };
+
+export function getMaxModelTraceSpanNodeDepth(nodes: ModelTraceSpanNode[]): number {
+  let depth = -Infinity;
+  for (const node of nodes) {
+    depth = Math.max(depth, getModelTraceSpanNodeDepth(node));
+  }
+  return depth;
+}
 
 export const getSpanNodeParentIds = (node: ModelTraceSpanNode, nodeMap: { [nodeId: string]: ModelTraceSpanNode }) => {
   const parents = new Set<string | number>();
@@ -163,4 +167,22 @@ export const getSpanNodeParentIds = (node: ModelTraceSpanNode, nodeMap: { [nodeI
   }
 
   return parents;
+};
+
+export const isNodeImportant = (node: ModelTraceSpanNode) => {
+  // root node is shown at top level, so we don't need to
+  // show it in the intermediate nodes list
+  if (!node.parentId) {
+    return false;
+  }
+
+  return (
+    [
+      ModelSpanType.AGENT,
+      ModelSpanType.RETRIEVER,
+      ModelSpanType.CHAT_MODEL,
+      ModelSpanType.TOOL,
+      ModelSpanType.LLM,
+    ].includes(node.type ?? ModelSpanType.UNKNOWN) || getSpanExceptionCount(node) > 0
+  );
 };

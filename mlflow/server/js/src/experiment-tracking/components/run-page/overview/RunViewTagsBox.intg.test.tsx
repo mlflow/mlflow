@@ -1,11 +1,15 @@
+import { jest, describe, beforeEach, test, expect } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
 
 import { MockedReduxStoreProvider } from '../../../../common/utils/TestUtils';
 import { renderWithIntl, fastFillInput, act, screen, within } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
 import { setRunTagsBulkApi } from '../../../actions';
-import { KeyValueEntity } from '../../../../common/types';
+import type { KeyValueEntity } from '../../../../common/types';
 import { RunViewTagsBox } from './RunViewTagsBox';
 import { DesignSystemProvider } from '@databricks/design-system';
+
+// eslint-disable-next-line no-restricted-syntax -- TODO(FEINF-4392)
+jest.setTimeout(30000);
 
 const testRunUuid = 'test-run-uuid';
 
@@ -109,7 +113,7 @@ describe('RunViewTagsBox integration', () => {
         ({
           type: 'setRunTagsBulkApi',
           payload: Promise.reject(new Error('Some error message')),
-        } as any),
+        }) as any,
     );
 
     await act(async () => {

@@ -1,45 +1,47 @@
 from __future__ import annotations
 
-import importlib.metadata
 import json
 from typing import Annotated, Any, TypedDict
 from uuid import uuid4
-
-from packaging.version import Version
 
 try:
     from langchain_core.messages import AnyMessage, BaseMessage, convert_to_messages
     from langchain_core.runnables import RunnableConfig
     from langchain_core.runnables.utils import Input
-
-    try:
-        # LangGraph >= 0.3
-        from langgraph.prebuilt import ToolNode
-    except ImportError as e:
-        # If LangGraph 0.3.x is installed but langgraph_prebuilt is not,
-        # show a friendlier error message
-        if Version(importlib.metadata.version("langgraph")) >= Version("0.3.0"):
-            raise ImportError(
-                "Please install `langgraph-prebuilt>=0.1.2` to use MLflow LangGraph ChatAgent "
-                "helpers with LangGraph 0.3.x.\n"
-                "If you already have the proper versions installed, please try running "
-                "`pip install --force-reinstall langgraph`. This is a known issue. See: "
-                "https://github.com/langchain-ai/langgraph/issues/3662"
-            ) from e
-
-        # LangGraph < 0.3
-        from langgraph.prebuilt.tool_node import ToolNode
-
+    from langgraph.prebuilt import ToolNode
 except ImportError as e:
     raise ImportError(
-        "Please install `langchain>=0.2.17` and `langgraph>=0.2.0` to use LangGraph ChatAgent"
-        "helpers."
+        "Please install `langchain`, `langgraph`, and `langgraph-prebuilt` to use LangGraph "
+        "ChatAgent helpers."
     ) from e
 
 
 from mlflow.langchain.utils.chat import convert_lc_message_to_chat_message
 from mlflow.types.agent import ChatAgentMessage
-from mlflow.utils.annotations import experimental
+
+
+def _normalize_content_for_chat_agent(content: Any) -> str | None:
+    """
+    Coerce ChatMessage content into the string schema required by ChatAgentMessage.
+
+    ``ChatMessage`` (post-#24176) may carry multimodal / reasoning content parts, but
+    ``ChatAgentMessage.content`` is ``str | None``. For list content we keep only
+    ``type="text"`` parts (joined with newlines) and drop reasoning / other parts so
+    LangGraph ChatAgent serving stays compatible with FMAPI reasoning models.
+    """
+    if content is None or isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        texts: list[str] = []
+        for part in content:
+            if isinstance(part, str):
+                texts.append(part)
+            elif isinstance(part, dict) and part.get("type") == "text":
+                text = part.get("text")
+                if isinstance(text, str):
+                    texts.append(text)
+        return "\n".join(texts)
+    return str(content)
 
 
 def _add_agent_messages(
@@ -74,7 +76,6 @@ def _add_agent_messages(
     return merged
 
 
-@experimental(version="2.21.0")
 class ChatAgentState(TypedDict):
     """
     Helper class that enables building a LangGraph agent that produces ChatAgent-compatible
@@ -85,7 +86,7 @@ class ChatAgentState(TypedDict):
 
     **LangGraph ChatAgent Example**
 
-    This example has been tested to work with LangGraph 0.2.70.
+    This example targets LangGraph 1.0.6 and later.
 
     Step 1: Create the LangGraph Agent
 
@@ -130,9 +131,7 @@ class ChatAgentState(TypedDict):
 
             if agent_prompt:
                 system_message = {"role": "system", "content": agent_prompt}
-                preprocessor = RunnableLambda(
-                    lambda state: [system_message] + state["messages"]
-                )
+                preprocessor = RunnableLambda(lambda state: [system_message] + state["messages"])
             else:
                 preprocessor = RunnableLambda(lambda state: state["messages"])
             model_runnable = preprocessor | model
@@ -260,9 +259,9 @@ class ChatAgentState(TypedDict):
 
         chat_agent.predict({"messages": [{"role": "user", "content": "What is 10 + 10?"}]})
 
-        for event in chat_agent.predict_stream(
-            {"messages": [{"role": "user", "content": "Generate me a few random nums"}]}
-        ):
+        for event in chat_agent.predict_stream({
+            "messages": [{"role": "user", "content": "Generate me a few random nums"}]
+        }):
             print(event)
 
     This LangGraph ChatAgent can be logged with the logging code described in the "Logging a
@@ -281,19 +280,23 @@ def parse_message(
     """
     Parse different LangChain message types into their ChatAgentMessage schema dict equivalents
     """
-    chat_message_dict = convert_lc_message_to_chat_message(msg).model_dump_compat()
+    chat_message_dict = convert_lc_message_to_chat_message(msg).model_dump()
     chat_message_dict["attachments"] = attachments
     chat_message_dict["name"] = msg.name or name
     chat_message_dict["id"] = msg.id
+    # ChatAgentMessage requires string content; ChatMessage may return content parts
+    # (e.g. reasoning + text from FMAPI models). Normalize at this boundary only.
+    chat_message_dict["content"] = _normalize_content_for_chat_agent(
+        chat_message_dict.get("content")
+    )
     # _convert_to_message from langchain_core.messages.utils expects an empty string instead of None
     if not chat_message_dict.get("content"):
         chat_message_dict["content"] = ""
 
     chat_agent_msg = ChatAgentMessage(**chat_message_dict)
-    return chat_agent_msg.model_dump_compat(exclude_none=True)
+    return chat_agent_msg.model_dump(exclude_none=True)
 
 
-@experimental(version="2.21.0")
 class ChatAgentToolNode(ToolNode):
     """
     Helper class to make ToolNodes be compatible with

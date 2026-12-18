@@ -1,5 +1,6 @@
 import logging
 import os
+import posixpath
 import urllib.parse
 from typing import Iterator
 
@@ -29,12 +30,16 @@ class RunsArtifactRepository(ArtifactRepository):
     users should take special care when constructing the URI.
     """
 
-    def __init__(self, artifact_uri: str, tracking_uri: str | None = None) -> None:
+    def __init__(
+        self, artifact_uri: str, tracking_uri: str | None = None, registry_uri: str | None = None
+    ) -> None:
         from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
 
-        super().__init__(artifact_uri, tracking_uri)
+        super().__init__(artifact_uri, tracking_uri, registry_uri)
         uri = RunsArtifactRepository.get_underlying_uri(artifact_uri, tracking_uri)
-        self.repo = get_artifact_repository(uri, tracking_uri=self.tracking_uri)
+        self.repo = get_artifact_repository(
+            uri, tracking_uri=self.tracking_uri, registry_uri=self.registry_uri
+        )
 
     @staticmethod
     def is_runs_uri(uri):
@@ -157,7 +162,9 @@ class RunsArtifactRepository(ArtifactRepository):
 
         if matched := next((m for m in iter_models() if m.source_run_id == run_id), None):
             return get_artifact_repository(
-                matched.artifact_location, tracking_uri=self.tracking_uri
+                f"models:/{matched.model_id}",
+                tracking_uri=self.tracking_uri,
+                registry_uri=self.registry_uri,
             )
 
         return None
@@ -202,10 +209,12 @@ class RunsArtifactRepository(ArtifactRepository):
         """
         dst_path = dst_path or create_tmp_dir()
         run_out_path: str | None = None
+        run_error: Exception | None = None
         try:
             # This fails when the run has no artifacts, so we catch the exception
             run_out_path = self.repo.download_artifacts(artifact_path, dst_path)
-        except Exception:
+        except Exception as e:
+            run_error = e
             _logger.debug(
                 f"Failed to download artifacts from {self.artifact_uri}/{artifact_path}.",
                 exc_info=True,
@@ -227,22 +236,24 @@ class RunsArtifactRepository(ArtifactRepository):
                 f"Failed to download artifacts from path {artifact_path!r}, "
                 "please ensure that the path is correct.",
                 error_code=RESOURCE_DOES_NOT_EXIST,
-            )
+            ) from run_error
         return path
 
     def _download_model_artifacts(self, artifact_path: str, dst_path: str) -> str | None:
         """
         A run can have an associated model. If so, this method downloads the artifacts of the model.
         """
-        full_path = f"{self.artifact_uri}/{artifact_path}" if artifact_path else self.artifact_uri
-        run_id, rel_path = RunsArtifactRepository.parse_runs_uri(full_path)
+        run_id, rel_path = RunsArtifactRepository.parse_runs_uri(self.artifact_uri)
+        if artifact_path:
+            # Join outside the URI so characters like `?` stay part of the path
+            rel_path = posixpath.join(rel_path or "", artifact_path)
         if not rel_path:
             # At least one part of the path must be present (e.g. "runs:/<run_id>/<name>")
             return None
         [model_name, *rest] = rel_path.split("/", 1)
         rel_path = rest[0] if rest else ""
         if repo := self._get_logged_model_artifact_repo(run_id=run_id, name=model_name):
-            dst = os.path.join(dst_path, model_name)
+            dst = self._create_download_destination(model_name, dst_path)
             os.makedirs(dst, exist_ok=True)
             return repo.download_artifacts(artifact_path=rel_path, dst_path=dst)
 

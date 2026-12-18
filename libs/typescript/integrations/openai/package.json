@@ -1,6 +1,6 @@
 {
-  "name": "mlflow-openai",
-  "version": "0.1.0",
+  "name": "@mlflow/openai",
+  "version": "0.5.0",
   "description": "OpenAI integration package for MLflow Tracing",
   "repository": {
     "type": "git",
@@ -29,22 +29,23 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
+    "prepublishOnly": "npm run build",
     "test": "jest",
-    "lint": "eslint . --ext .ts",
+    "lint": "eslint . --ext .ts --max-warnings 0",
     "lint:fix": "eslint . --ext .ts --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
   "peerDependencies": {
-    "mlflow-tracing": "^0.1.0-rc.0",
-    "openai": "^4.0.0"
+    "@mlflow/core": "^0.5.0",
+    "openai": ">=4.0.0"
   },
   "devDependencies": {
     "jest": "^29.6.2",
     "typescript": "^5.8.3"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "files": [
     "dist/"

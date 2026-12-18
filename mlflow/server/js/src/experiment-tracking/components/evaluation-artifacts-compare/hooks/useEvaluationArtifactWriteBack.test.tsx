@@ -1,3 +1,4 @@
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { Provider } from 'react-redux';
 import configureStore from 'redux-mock-store';
 import userEvent from '@testing-library/user-event';
@@ -5,7 +6,7 @@ import promiseMiddleware from 'redux-promise-middleware';
 import thunk from 'redux-thunk';
 
 import { renderWithIntl, act, screen } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
-import { EvaluationDataReduxState } from '../../../reducers/EvaluationDataReducer';
+import type { EvaluationDataReduxState } from '../../../reducers/EvaluationDataReducer';
 import { useEvaluationArtifactWriteBack } from './useEvaluationArtifactWriteBack';
 import {
   WRITE_BACK_EVALUATION_ARTIFACTS,
@@ -87,7 +88,8 @@ describe('useEvaluationArtifactWriteBack + writeBackEvaluationArtifacts action',
   });
 
   beforeEach(() => {
-    Utils.logErrorAndNotifyUser = jest.fn();
+    // @ts-expect-error -- TODO(FEINF-4162)
+    jest.spyOn(Utils, 'logErrorAndNotifyUser').mockImplementation();
   });
 
   afterEach(() => {

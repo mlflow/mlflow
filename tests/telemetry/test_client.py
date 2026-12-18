@@ -1,3 +1,4 @@
+import json
 import logging
 import threading
 import time
@@ -7,16 +8,27 @@ from unittest import mock
 import pytest
 
 import mlflow
-from mlflow.environment_variables import _MLFLOW_TELEMETRY_SESSION_ID
+from mlflow.environment_variables import (
+    _MLFLOW_TELEMETRY_PRE_WARM_DATABRICKS_SDK,
+    _MLFLOW_TELEMETRY_SESSION_ID,
+    MLFLOW_ENABLE_DB_SDK,
+)
 from mlflow.telemetry.client import (
+    _DATABRICKS_RUNTIME_WARM_UP_MODULES,
+    _DATABRICKS_SDK_WARM_UP_MODULES,
     BATCH_SIZE,
     BATCH_TIME_INTERVAL_SECONDS,
     MAX_QUEUE_SIZE,
     MAX_WORKERS,
+    RETRYABLE_ERRORS,
+    UNRECOVERABLE_ERRORS,
     TelemetryClient,
+    _is_localhost_uri,
+    _warm_up_databricks_sdk,
     get_telemetry_client,
+    set_telemetry_client,
 )
-from mlflow.telemetry.events import CreateLoggedModelEvent, CreateRunEvent, ImportMlflowEvent
+from mlflow.telemetry.events import CreateLoggedModelEvent, CreateRunEvent
 from mlflow.telemetry.schemas import Record, SourceSDK, Status
 from mlflow.utils.os import is_windows
 from mlflow.version import IS_TRACING_SDK_ONLY, VERSION
@@ -28,7 +40,6 @@ if not IS_TRACING_SDK_ONLY:
 
 
 def test_telemetry_client_initialization(mock_telemetry_client: TelemetryClient, mock_requests):
-    """Test that TelemetryClient initializes correctly."""
     assert mock_telemetry_client.info is not None
     assert mock_telemetry_client._queue.maxsize == MAX_QUEUE_SIZE
     assert mock_telemetry_client._max_workers == MAX_WORKERS
@@ -47,8 +58,13 @@ def test_telemetry_client_session_id(
         assert telemetry_client.info["session_id"] != "test_session_id"
 
 
+def test_telemetry_client_coding_agent(clear_os_environ):
+    clear_os_environ.setenv("CLAUDECODE", "1")
+    with TelemetryClient() as telemetry_client:
+        assert telemetry_client.info["coding_agent"] == "claude-code"
+
+
 def test_add_record_and_send(mock_telemetry_client: TelemetryClient, mock_requests):
-    """Test adding a record and sending it to the mock server."""
     # Create a test record
     record = Record(
         event_name="test_event",
@@ -59,7 +75,9 @@ def test_add_record_and_send(mock_telemetry_client: TelemetryClient, mock_reques
     # Add record and wait for processing
     mock_telemetry_client.add_record(record)
     mock_telemetry_client.flush()
-    received_record = [req for req in mock_requests if req["data"]["event_name"] == "test_event"][0]
+    received_record = next(
+        req for req in mock_requests if req["data"]["event_name"] == "test_event"
+    )
 
     assert "data" in received_record
     assert "partition-key" in received_record
@@ -69,8 +87,82 @@ def test_add_record_and_send(mock_telemetry_client: TelemetryClient, mock_reques
     assert data["status"] == "success"
 
 
+def test_add_records_and_send(mock_telemetry_client: TelemetryClient, mock_requests):
+    # Pre-populate pending_records with 200 records
+    initial_records = [
+        Record(
+            event_name=f"initial_{i}",
+            timestamp_ns=time.time_ns(),
+            status=Status.SUCCESS,
+        )
+        for i in range(200)
+    ]
+    mock_telemetry_client.add_records(initial_records)
+
+    # We haven't hit the batch size limit yet, so expect no records to be sent
+    assert len(mock_telemetry_client._pending_records) == 200
+    assert len(mock_requests) == 0
+
+    # Add 1000 more records
+    # Expected behavior:
+    # - First 300 records fill to 500 -> send batch (200 + 300) to queue
+    # - Next 500 records -> send batch to queue
+    # - Last 200 records remain in pending (200 < 500)
+    additional_records = [
+        Record(
+            event_name=f"additional_{i}",
+            timestamp_ns=time.time_ns(),
+            status=Status.SUCCESS,
+        )
+        for i in range(1000)
+    ]
+    mock_telemetry_client.add_records(additional_records)
+
+    # Verify batching logic:
+    # - 2 batches should be in the queue
+    # - 200 records should remain in pending
+    assert mock_telemetry_client._queue.qsize() == 2
+    assert len(mock_telemetry_client._pending_records) == 200
+
+    # Flush to process queue and send the remaining partial batch
+    mock_telemetry_client.flush()
+
+    # Verify all 1200 records were sent
+    assert len(mock_requests) == 1200
+    event_names = {req["data"]["event_name"] for req in mock_requests}
+    assert all(f"initial_{i}" in event_names for i in range(200))
+    assert all(f"additional_{i}" in event_names for i in range(1000))
+
+
+def test_record_with_session_and_installation_id(
+    mock_telemetry_client: TelemetryClient, mock_requests
+):
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+        session_id="session_id_override",
+        installation_id="installation_id_override",
+    )
+    mock_telemetry_client.add_record(record)
+    mock_telemetry_client.flush()
+    assert mock_requests[0]["data"]["session_id"] == "session_id_override"
+    assert mock_requests[0]["data"]["installation_id"] == "installation_id_override"
+
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+    )
+    mock_telemetry_client.add_record(record)
+    mock_telemetry_client.flush()
+    assert mock_requests[1]["data"]["session_id"] == mock_telemetry_client.info["session_id"]
+    assert (
+        mock_requests[1]["data"]["installation_id"] == mock_telemetry_client.info["installation_id"]
+    )
+
+
 def test_batch_processing(mock_telemetry_client: TelemetryClient, mock_requests):
-    """Test that multiple records are batched correctly."""
     mock_telemetry_client._batch_size = 3  # Set small batch size for testing
 
     # Add multiple records
@@ -88,7 +180,6 @@ def test_batch_processing(mock_telemetry_client: TelemetryClient, mock_requests)
 
 
 def test_flush_functionality(mock_telemetry_client: TelemetryClient, mock_requests):
-    """Test that flush properly sends pending records."""
     record = Record(
         event_name="test_event",
         timestamp_ns=time.time_ns(),
@@ -101,17 +192,43 @@ def test_flush_functionality(mock_telemetry_client: TelemetryClient, mock_reques
     assert record.event_name in events
 
 
-def test_first_record_sent(mock_telemetry_client: TelemetryClient, mock_requests):
-    record = Record(
-        event_name="test_event",
+def test_record_sent(mock_telemetry_client: TelemetryClient, mock_requests):
+    record_1 = Record(
+        event_name="test_event_1",
         timestamp_ns=time.time_ns(),
         status=Status.SUCCESS,
-        duration_ms=0,
     )
-    mock_telemetry_client.add_record(record)
+    mock_telemetry_client.add_record(record_1)
     mock_telemetry_client.flush()
-    events = {req["data"]["event_name"] for req in mock_requests}
-    assert record.event_name in events
+
+    assert len(mock_requests) == 1
+    data = mock_requests[0]["data"]
+    assert data["event_name"] == record_1.event_name
+    assert data["status"] == "success"
+
+    session_id = data.get("session_id")
+    installation_id = data.get("installation_id")
+    assert session_id is not None
+    assert installation_id is not None
+
+    record_2 = Record(
+        event_name="test_event_2",
+        timestamp_ns=time.time_ns(),
+        status=Status.FAILURE,
+    )
+    record_3 = Record(
+        event_name="test_event_3",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+    )
+    mock_telemetry_client.add_record(record_2)
+    mock_telemetry_client.add_record(record_3)
+    mock_telemetry_client.flush()
+    assert len(mock_requests) == 3
+
+    # all record should have the same session id and installation id
+    assert {req["data"].get("session_id") for req in mock_requests} == {session_id}
+    assert {req["data"].get("installation_id") for req in mock_requests} == {installation_id}
 
 
 def test_client_shutdown(mock_telemetry_client: TelemetryClient, mock_requests):
@@ -253,7 +370,6 @@ def test_telemetry_retry_on_request_error(error_type, terminate):
 
 
 def test_stop_event(mock_telemetry_client: TelemetryClient, mock_requests):
-    """Test that records are not added when telemetry client is stopped."""
     mock_telemetry_client._is_stopped = True
 
     record = Record(
@@ -272,8 +388,6 @@ def test_stop_event(mock_telemetry_client: TelemetryClient, mock_requests):
 
 
 def test_concurrent_record_addition(mock_telemetry_client: TelemetryClient, mock_requests):
-    """Test adding records from multiple threads."""
-
     def add_records(thread_id):
         for i in range(5):
             record = Record(
@@ -287,7 +401,7 @@ def test_concurrent_record_addition(mock_telemetry_client: TelemetryClient, mock
     # Start multiple threads
     threads = []
     for i in range(3):
-        thread = threading.Thread(target=add_records, args=(i,))
+        thread = threading.Thread(name=f"telemetry-client-{i}", target=add_records, args=(i,))
         threads.append(thread)
         thread.start()
 
@@ -308,7 +422,6 @@ def test_concurrent_record_addition(mock_telemetry_client: TelemetryClient, mock
 
 
 def test_telemetry_info_inclusion(mock_telemetry_client: TelemetryClient, mock_requests):
-    """Test that telemetry info is included in records."""
     record = Record(
         event_name="test_event",
         timestamp_ns=time.time_ns(),
@@ -319,10 +432,11 @@ def test_telemetry_info_inclusion(mock_telemetry_client: TelemetryClient, mock_r
     mock_telemetry_client.flush()
 
     # Verify telemetry info is included
-    data = [req["data"] for req in mock_requests if req["data"]["event_name"] == "test_event"][0]
+    data = next(req["data"] for req in mock_requests if req["data"]["event_name"] == "test_event")
 
     # Check that telemetry info fields are present
     assert mock_telemetry_client.info.items() <= data.items()
+    assert "coding_agent" in data
 
     # Check that record fields are present
     assert data["event_name"] == "test_event"
@@ -330,7 +444,6 @@ def test_telemetry_info_inclusion(mock_telemetry_client: TelemetryClient, mock_r
 
 
 def test_partition_key(mock_telemetry_client: TelemetryClient, mock_requests):
-    """Test that partition key is set correctly."""
     record = Record(
         event_name="test_event",
         timestamp_ns=time.time_ns(),
@@ -360,7 +473,6 @@ def test_max_workers_setup(monkeypatch):
 
 
 def test_log_suppression_in_consumer_thread(mock_requests, capsys, mock_telemetry_client):
-    """Test that logs are suppressed in the consumer thread but not in main thread."""
     # Clear any existing captured output
     capsys.readouterr()
 
@@ -395,7 +507,6 @@ def test_log_suppression_in_consumer_thread(mock_requests, capsys, mock_telemetr
 
 
 def test_consumer_thread_no_stderr_output(mock_requests, capsys, mock_telemetry_client):
-    """Test that consumer thread produces no stderr output at all."""
     # Clear any existing captured output
     capsys.readouterr()
 
@@ -433,7 +544,6 @@ def test_consumer_thread_no_stderr_output(mock_requests, capsys, mock_telemetry_
 
 
 def test_batch_time_interval(mock_requests, monkeypatch):
-    """Test that batching respects time interval configuration."""
     monkeypatch.setattr("mlflow.telemetry.client.BATCH_TIME_INTERVAL_SECONDS", 1)
     telemetry_client = TelemetryClient()
 
@@ -724,6 +834,7 @@ def test_client_set_to_none_if_config_none():
         )
         with TelemetryClient() as telemetry_client:
             assert telemetry_client is not None
+            telemetry_client.activate()
             telemetry_client._config_thread.join(timeout=3)
             assert not telemetry_client._config_thread.is_alive()
             assert telemetry_client.config is None
@@ -752,6 +863,7 @@ def test_records_not_dropped_when_fetching_config(mock_requests):
             ),
         )
         with TelemetryClient() as telemetry_client:
+            telemetry_client.activate()
             # wait for config to be fetched
             telemetry_client._config_thread.join(timeout=3)
             telemetry_client.add_record(record)
@@ -794,9 +906,9 @@ def test_warning_suppression_in_shutdown(recwarn, mock_telemetry_client: Telemet
         assert len(recwarn) == 0
 
 
+@pytest.mark.skipif(IS_TRACING_SDK_ONLY, reason="Requires full tracking SDK")
 @pytest.mark.parametrize("tracking_uri_scheme", ["databricks", "databricks-uc", "uc"])
-@pytest.mark.parametrize("terminate", [True, False])
-def test_databricks_tracking_uri_scheme(mock_requests, tracking_uri_scheme, terminate):
+def test_databricks_tracking_uri_scheme_does_not_use_oss_path(mock_requests, tracking_uri_scheme):
     record = Record(
         event_name="test_event",
         timestamp_ns=time.time_ns(),
@@ -805,12 +917,439 @@ def test_databricks_tracking_uri_scheme(mock_requests, tracking_uri_scheme, term
 
     with (
         _use_tracking_uri(f"{tracking_uri_scheme}://profile_name"),
+        mock.patch(
+            "mlflow.telemetry.client.http_request",
+            return_value=mock.Mock(status_code=200),
+        ),
+        mock.patch("mlflow.utils.databricks_utils.get_databricks_host_creds"),
+        mock.patch("mlflow.telemetry.client._IS_MLFLOW_DEV_VERSION", False),
         TelemetryClient() as telemetry_client,
     ):
         telemetry_client.add_record(record)
-        telemetry_client.flush(terminate=terminate)
+        telemetry_client.flush(terminate=True)
+        # OSS ingestion path should not receive records
         assert len(mock_requests) == 0
-        assert get_telemetry_client() is None
+
+
+@pytest.mark.skipif(IS_TRACING_SDK_ONLY, reason="Requires full tracking SDK")
+@pytest.mark.parametrize("tracking_uri_scheme", ["databricks", "databricks-uc", "uc"])
+def test_databricks_end_to_end_forwarding(tracking_uri_scheme):
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+        duration_ms=42,
+        params={"key": "value"},
+    )
+
+    with (
+        _use_tracking_uri(f"{tracking_uri_scheme}://profile_name"),
+        mock.patch(
+            "mlflow.telemetry.client.http_request",
+            return_value=mock.Mock(status_code=200),
+        ) as mock_http,
+        mock.patch("mlflow.utils.databricks_utils.get_databricks_host_creds"),
+        mock.patch("mlflow.telemetry.client._IS_MLFLOW_DEV_VERSION", False),
+        TelemetryClient() as telemetry_client,
+    ):
+        telemetry_client.add_record(record)
+        telemetry_client.flush()
+
+        mock_http.assert_called_once()
+        payload = mock_http.call_args.kwargs["json"]
+        assert len(payload["events"]) == 1
+        event = payload["events"][0]
+        assert event["event_name"] == "test_event"
+        assert event["tracking_uri_scheme"] == tracking_uri_scheme
+        assert "params_json" in event
+        assert "params" not in event
+
+
+def test_oss_ingestion_skipped_when_running_inside_databricks(mock_requests):
+    # When in DBR with a non-Databricks tracking URI, the OSS ingestion
+    # endpoint must not be hit. The Databricks-forwarding path is the only
+    # allowed outbound from inside DBR.
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+    )
+
+    with TelemetryClient() as client:
+        client.info["tracking_uri_scheme"] = "http"
+
+        with mock.patch("mlflow.telemetry.client._IS_IN_DATABRICKS", True):
+            client._process_records([record])
+
+        assert len(mock_requests) == 0
+
+
+@pytest.mark.skipif(IS_TRACING_SDK_ONLY, reason="Requires full tracking SDK")
+@pytest.mark.no_mock_requests_get
+@pytest.mark.parametrize("tracking_uri_scheme", ["databricks", "databricks-uc", "uc"])
+def test_databricks_forwarding_does_not_fetch_remote_config(tracking_uri_scheme):
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+    )
+
+    with (
+        _use_tracking_uri(f"{tracking_uri_scheme}://profile_name"),
+        # The config host is unreachable from workspaces that restrict outbound network access.
+        mock.patch("mlflow.telemetry.client.requests.get", side_effect=ConnectionError) as mock_get,
+        mock.patch(
+            "mlflow.telemetry.client.http_request",
+            return_value=mock.Mock(status_code=200),
+        ) as mock_http,
+        mock.patch("mlflow.utils.databricks_utils.get_databricks_host_creds") as mock_creds,
+        mock.patch("mlflow.telemetry.client._IS_MLFLOW_DEV_VERSION", False),
+        TelemetryClient() as telemetry_client,
+    ):
+        telemetry_client.add_record(record)
+        telemetry_client.flush()
+
+        mock_get.assert_not_called()
+        mock_creds.assert_called_once()
+        mock_http.assert_called_once()
+        assert mock_http.call_args.kwargs["endpoint"] == "/api/2.0/mlflow/client-telemetry/ingest"
+
+
+@pytest.mark.no_mock_requests_get
+def test_remote_config_not_fetched_inside_databricks():
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+    )
+
+    with (
+        mock.patch("mlflow.telemetry.client._IS_IN_DATABRICKS", True),
+        mock.patch("mlflow.telemetry.client.requests.get", side_effect=ConnectionError) as mock_get,
+        mock.patch("mlflow.telemetry.client.requests.post") as mock_post,
+        TelemetryClient() as telemetry_client,
+    ):
+        telemetry_client.add_record(record)
+        telemetry_client.flush()
+
+        mock_get.assert_not_called()
+        mock_post.assert_not_called()
+        assert not telemetry_client._is_stopped
+
+
+@pytest.mark.skipif(IS_TRACING_SDK_ONLY, reason="Requires full tracking SDK")
+def test_oss_records_dropped_when_tracking_uri_moves_off_databricks():
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+    )
+
+    with TelemetryClient() as client:
+        with _use_tracking_uri("databricks://profile_name"):
+            client.activate()
+            client._config_thread.join(timeout=3)
+        assert client.config.ingestion_url is None
+
+        with mock.patch("mlflow.telemetry.client.requests.post") as mock_post:
+            client._process_records([record])
+
+        mock_post.assert_not_called()
+        assert not client._is_stopped
+
+
+def test_databricks_forwarding_disabled_for_dev_versions():
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+    )
+
+    with TelemetryClient() as client:
+        client.info["tracking_uri_scheme"] = "databricks"
+
+        with (
+            mock.patch(
+                "mlflow.telemetry.client.http_request",
+                return_value=mock.Mock(status_code=200),
+            ) as mock_http,
+            mock.patch("mlflow.telemetry.client._IS_MLFLOW_DEV_VERSION", True),
+        ):
+            client._process_records([record])
+
+        mock_http.assert_not_called()
+
+
+def test_forward_to_databricks_params_json_serialization():
+    with TelemetryClient() as client:
+        client.info["tracking_uri_scheme"] = "databricks"
+        record = Record(
+            event_name="genai_evaluate",
+            timestamp_ns=1700000000000000000,
+            status=Status.SUCCESS,
+            params={"predict_fn_provided": True},
+        )
+
+        with (
+            mock.patch(
+                "mlflow.telemetry.client.http_request",
+                return_value=mock.Mock(status_code=200),
+            ) as mock_http,
+            mock.patch("mlflow.utils.databricks_utils.get_databricks_host_creds"),
+            mock.patch(
+                "mlflow.tracking._tracking_service.utils.get_tracking_uri",
+                return_value="databricks",
+            ),
+        ):
+            client._forward_to_databricks([record])
+
+        event = mock_http.call_args.kwargs["json"]["events"][0]
+        assert "params" not in event
+        assert "params_json" in event
+        assert json.loads(event["params_json"]) == {"predict_fn_provided": True}
+
+
+def test_forward_to_databricks_no_params_json_when_params_none():
+    with TelemetryClient() as client:
+        client.info["tracking_uri_scheme"] = "databricks"
+        record = Record(
+            event_name="test_event",
+            timestamp_ns=time.time_ns(),
+            status=Status.SUCCESS,
+        )
+
+        with (
+            mock.patch(
+                "mlflow.telemetry.client.http_request",
+                return_value=mock.Mock(status_code=200),
+            ) as mock_http,
+            mock.patch("mlflow.utils.databricks_utils.get_databricks_host_creds"),
+            mock.patch(
+                "mlflow.tracking._tracking_service.utils.get_tracking_uri",
+                return_value="databricks",
+            ),
+        ):
+            client._forward_to_databricks([record])
+
+        event = mock_http.call_args.kwargs["json"]["events"][0]
+        assert "params" not in event
+        assert "params_json" not in event
+
+
+@pytest.mark.parametrize("status_code", list(UNRECOVERABLE_ERRORS))
+def test_forward_to_databricks_stops_on_unrecoverable_error(status_code):
+    with TelemetryClient() as client:
+        client.info["tracking_uri_scheme"] = "databricks"
+        record = Record(
+            event_name="test_event",
+            timestamp_ns=time.time_ns(),
+            status=Status.SUCCESS,
+        )
+
+        with (
+            mock.patch(
+                "mlflow.telemetry.client.http_request",
+                return_value=mock.Mock(status_code=status_code),
+            ),
+            mock.patch("mlflow.utils.databricks_utils.get_databricks_host_creds"),
+            mock.patch(
+                "mlflow.tracking._tracking_service.utils.get_tracking_uri",
+                return_value="databricks",
+            ),
+        ):
+            client._forward_to_databricks([record])
+
+        assert client._is_stopped
+        assert not client.is_active
+
+
+def test_forward_to_databricks_credential_failure_non_fatal():
+    with TelemetryClient() as client:
+        client.info["tracking_uri_scheme"] = "databricks"
+        record = Record(
+            event_name="test_event",
+            timestamp_ns=time.time_ns(),
+            status=Status.SUCCESS,
+        )
+
+        with (
+            mock.patch(
+                "mlflow.utils.databricks_utils.get_databricks_host_creds",
+                side_effect=Exception("no creds"),
+            ),
+            mock.patch(
+                "mlflow.tracking._tracking_service.utils.get_tracking_uri",
+                return_value="databricks",
+            ),
+        ):
+            client._forward_to_databricks([record])
+
+        assert not client._is_stopped
+
+
+@pytest.mark.parametrize("error_code", RETRYABLE_ERRORS)
+def test_forward_to_databricks_retries_on_retryable_error(error_code):
+    with TelemetryClient() as client:
+        client.info["tracking_uri_scheme"] = "databricks"
+        record = Record(
+            event_name="test_event",
+            timestamp_ns=time.time_ns(),
+            status=Status.SUCCESS,
+        )
+
+        with (
+            mock.patch(
+                "mlflow.telemetry.client.http_request",
+                side_effect=[
+                    mock.Mock(status_code=error_code),
+                    mock.Mock(status_code=error_code),
+                    mock.Mock(status_code=200),
+                ],
+            ) as mock_http,
+            mock.patch("mlflow.utils.databricks_utils.get_databricks_host_creds"),
+            mock.patch(
+                "mlflow.tracking._tracking_service.utils.get_tracking_uri",
+                return_value="databricks",
+            ),
+            mock.patch("mlflow.telemetry.client.time.sleep"),
+        ):
+            client._forward_to_databricks([record])
+
+        assert mock_http.call_count == 3
+
+
+def test_set_telemetry_client_warms_databricks_sdk_before_creating_client():
+    """
+    The warm-up must land before a client exists, since the client is what later spawns the
+    consumer threads that would otherwise drive a first-time `databricks.sdk` import.
+    """
+    calls = []
+
+    def _make_client():
+        calls.append("TelemetryClient")
+        return mock.MagicMock(info={"session_id": "test_session_id"})
+
+    with (
+        mock.patch(
+            "mlflow.telemetry.client._warm_up_databricks_sdk",
+            side_effect=lambda: calls.append("warm_up"),
+        ),
+        mock.patch("mlflow.telemetry.client.TelemetryClient", side_effect=_make_client),
+    ):
+        set_telemetry_client()
+
+    assert calls == ["warm_up", "TelemetryClient"]
+
+
+@pytest.fixture
+def in_databricks_runtime(monkeypatch):
+    monkeypatch.setenv("DATABRICKS_RUNTIME_VERSION", "17.0")
+    with (
+        mock.patch("mlflow.telemetry.client._IS_MLFLOW_DEV_VERSION", False),
+        mock.patch("mlflow.telemetry.client._IS_IN_DATABRICKS", True),
+    ):
+        yield
+
+
+def test_databricks_sdk_not_warmed_up_when_flag_disabled(in_databricks_runtime, monkeypatch):
+    monkeypatch.setenv(_MLFLOW_TELEMETRY_PRE_WARM_DATABRICKS_SDK.name, "false")
+
+    with mock.patch("mlflow.telemetry.client.importlib.import_module") as mock_import:
+        _warm_up_databricks_sdk()
+
+    mock_import.assert_not_called()
+
+
+def test_databricks_sdk_warmed_up_by_default(monkeypatch):
+    monkeypatch.delenv(_MLFLOW_TELEMETRY_PRE_WARM_DATABRICKS_SDK.name, raising=False)
+    monkeypatch.setenv("DATABRICKS_RUNTIME_VERSION", "17.0")
+
+    with (
+        mock.patch("mlflow.telemetry.client._IS_MLFLOW_DEV_VERSION", False),
+        mock.patch("mlflow.telemetry.client._IS_IN_DATABRICKS", True),
+        mock.patch("mlflow.telemetry.client.importlib.import_module") as mock_import,
+    ):
+        _warm_up_databricks_sdk()
+
+    assert [c.args[0] for c in mock_import.call_args_list] == [
+        *_DATABRICKS_SDK_WARM_UP_MODULES,
+        *_DATABRICKS_RUNTIME_WARM_UP_MODULES,
+    ]
+
+
+def test_databricks_sdk_warmed_up_in_databricks_runtime(in_databricks_runtime):
+    with mock.patch("mlflow.telemetry.client.importlib.import_module") as mock_import:
+        _warm_up_databricks_sdk()
+
+    assert [c.args[0] for c in mock_import.call_args_list] == [
+        *_DATABRICKS_SDK_WARM_UP_MODULES,
+        *_DATABRICKS_RUNTIME_WARM_UP_MODULES,
+    ]
+
+
+def test_databricks_sdk_runtime_not_warmed_up_without_runtime_version(monkeypatch):
+    """
+    In Databricks environments that are not DBR (e.g. model serving), `runtime_native_auth`
+    bails before its deferred import, and `databricks.sdk.runtime` would instead fall into
+    an OSS branch that starts a Databricks Connect session and resolves credentials.
+    """
+    monkeypatch.delenv("DATABRICKS_RUNTIME_VERSION", raising=False)
+    monkeypatch.setenv(_MLFLOW_TELEMETRY_PRE_WARM_DATABRICKS_SDK.name, "true")
+
+    with (
+        mock.patch("mlflow.telemetry.client._IS_MLFLOW_DEV_VERSION", False),
+        mock.patch("mlflow.telemetry.client._IS_IN_DATABRICKS", True),
+        mock.patch("mlflow.telemetry.client.importlib.import_module") as mock_import,
+    ):
+        _warm_up_databricks_sdk()
+
+    imported = [c.args[0] for c in mock_import.call_args_list]
+    assert imported == list(_DATABRICKS_SDK_WARM_UP_MODULES)
+    assert "databricks.sdk.runtime" not in imported
+
+
+def test_databricks_sdk_not_warmed_up_outside_databricks(monkeypatch):
+    monkeypatch.setenv(_MLFLOW_TELEMETRY_PRE_WARM_DATABRICKS_SDK.name, "true")
+
+    with (
+        mock.patch("mlflow.telemetry.client._IS_MLFLOW_DEV_VERSION", False),
+        mock.patch("mlflow.telemetry.client._IS_IN_DATABRICKS", False),
+        mock.patch("mlflow.telemetry.client.importlib.import_module") as mock_import,
+    ):
+        _warm_up_databricks_sdk()
+
+    mock_import.assert_not_called()
+
+
+def test_databricks_sdk_not_warmed_up_when_db_sdk_disabled(in_databricks_runtime, monkeypatch):
+    monkeypatch.setenv(MLFLOW_ENABLE_DB_SDK.name, "false")
+
+    with mock.patch("mlflow.telemetry.client.importlib.import_module") as mock_import:
+        _warm_up_databricks_sdk()
+
+    mock_import.assert_not_called()
+
+
+def test_databricks_sdk_not_warmed_up_for_dev_versions(in_databricks_runtime):
+    with (
+        mock.patch("mlflow.telemetry.client._IS_MLFLOW_DEV_VERSION", True),
+        mock.patch("mlflow.telemetry.client.importlib.import_module") as mock_import,
+    ):
+        _warm_up_databricks_sdk()
+
+    mock_import.assert_not_called()
+
+
+def test_databricks_sdk_warm_up_continues_past_import_errors(in_databricks_runtime):
+    with mock.patch(
+        "mlflow.telemetry.client.importlib.import_module",
+        side_effect=ImportError("no databricks-sdk installed"),
+    ) as mock_import:
+        _warm_up_databricks_sdk()
+
+    assert mock_import.call_count == len(_DATABRICKS_SDK_WARM_UP_MODULES) + len(
+        _DATABRICKS_RUNTIME_WARM_UP_MODULES
+    )
 
 
 @pytest.mark.no_mock_requests_get
@@ -835,15 +1374,116 @@ def test_disable_events(mock_requests):
                 "mlflow.telemetry.track.get_telemetry_client", return_value=telemetry_client
             ),
         ):
+            telemetry_client.activate()
+            telemetry_client._config_thread.join(timeout=1)
             mlflow.initialize_logged_model(name="model", tags={"key": "value"})
             telemetry_client.flush()
-            assert len(mock_requests) == 1
-            validate_telemetry_record(
-                telemetry_client, mock_requests, ImportMlflowEvent.name, check_params=False
-            )
+            assert len(mock_requests) == 0
 
             with mlflow.start_run():
                 pass
             validate_telemetry_record(
                 telemetry_client, mock_requests, CreateRunEvent.name, check_params=False
             )
+
+
+@pytest.mark.no_mock_requests_get
+def test_fetch_config_after_first_record():
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+        duration_ms=0,
+    )
+
+    mock_response = mock.Mock(
+        status_code=200,
+        json=mock.Mock(
+            return_value={
+                "mlflow_version": VERSION,
+                "disable_telemetry": False,
+                "ingestion_url": "http://localhost:9999",
+                "rollout_percentage": 70,
+            }
+        ),
+    )
+    with mock.patch(
+        "mlflow.telemetry.client.requests.get", return_value=mock_response
+    ) as mock_requests_get:
+        with TelemetryClient() as telemetry_client:
+            assert telemetry_client._is_config_fetched is False
+            telemetry_client.add_record(record)
+            telemetry_client._config_thread.join(timeout=1)
+            assert telemetry_client._is_config_fetched is True
+        mock_requests_get.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "http://localhost",
+        "http://localhost:5000",
+        "http://127.0.0.1",
+        "http://127.0.0.1:5000/api/2.0/mlflow",
+        "http://[::1]",
+    ],
+)
+def test_is_localhost_uri_returns_true_for_localhost(uri):
+    assert _is_localhost_uri(uri)
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "http://example.com",
+        "http://example.com:5000",
+        "https://mlflow.example.com",
+        "http://192.168.1.1",
+        "http://192.168.1.1:5000",
+        "http://10.0.0.1:5000",
+        "https://my-tracking-server.com/api/2.0/mlflow",
+    ],
+)
+def test_is_localhost_uri_returns_false_for_remote(uri):
+    assert _is_localhost_uri(uri) is False
+
+
+def test_is_localhost_uri_returns_none_for_empty_hostname():
+    assert _is_localhost_uri("file:///tmp/mlruns") is None
+
+
+def test_is_localhost_uri_returns_none_on_parse_error():
+    # urlparse doesn't raise on most inputs, but we test the fallback behavior
+    # by mocking urlparse to raise
+    with mock.patch("urllib.parse.urlparse", side_effect=ValueError("Invalid URI")):
+        assert _is_localhost_uri("http://localhost") is None
+
+
+def test_is_workspace_enabled_included_in_telemetry_info(
+    mock_telemetry_client: TelemetryClient, mock_requests, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_WORKSPACE", "my-workspace")
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+    )
+    mock_telemetry_client.add_record(record)
+    mock_telemetry_client.flush()
+    data = next(req["data"] for req in mock_requests if req["data"]["event_name"] == "test_event")
+    assert data["ws_enabled"] is True
+
+
+def test_is_workspace_disabled_included_in_telemetry_info(
+    mock_telemetry_client: TelemetryClient, mock_requests, monkeypatch
+):
+    monkeypatch.delenv("MLFLOW_WORKSPACE", raising=False)
+    record = Record(
+        event_name="test_event",
+        timestamp_ns=time.time_ns(),
+        status=Status.SUCCESS,
+    )
+    mock_telemetry_client.add_record(record)
+    mock_telemetry_client.flush()
+    data = next(req["data"] for req in mock_requests if req["data"]["event_name"] == "test_event")
+    assert data["ws_enabled"] is False

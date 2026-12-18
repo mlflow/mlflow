@@ -1,7 +1,5 @@
-"""
-This file contains unit tests for the legacy Gemini Python SDK
-https://github.com/google-gemini/generative-ai-python
-"""
+# Tests for the legacy Gemini Python SDK:
+# https://github.com/google-gemini/generative-ai-python
 
 import base64
 from unittest.mock import patch
@@ -12,6 +10,7 @@ from packaging.version import Version
 
 import mlflow
 from mlflow.entities.span import SpanType
+from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 
 from tests.tracing.helper import get_traces
 
@@ -124,6 +123,12 @@ def test_generate_content_enable_disable_autolog():
         assert span.span_type == SpanType.LLM
         assert span.inputs == {"contents": "test content"}
         assert span.outputs == _GENERATE_CONTENT_RESPONSE
+        assert span.get_attribute(SpanAttributeKey.CHAT_USAGE) == {
+            TokenUsageKey.INPUT_TOKENS: 6,
+            TokenUsageKey.OUTPUT_TOKENS: 6,
+            TokenUsageKey.TOTAL_TOKENS: 6,
+            TokenUsageKey.CACHE_READ_INPUT_TOKENS: 0,
+        }
 
         mlflow.gemini.autolog(disable=True)
         model = genai.GenerativeModel("gemini-1.5-flash")
@@ -215,52 +220,44 @@ def test_generate_content_tool_calling_autolog():
 
 
 def test_generate_content_tool_calling_chat_history_autolog():
-    question_content = genai.protos.Content(
-        {
-            "parts": [
-                {
-                    "text": "I have 57 cats, each owns 44 mittens, how many mittens in total?",
-                }
-            ],
-            "role": "user",
-        }
-    )
+    question_content = genai.protos.Content({
+        "parts": [
+            {
+                "text": "I have 57 cats, each owns 44 mittens, how many mittens in total?",
+            }
+        ],
+        "role": "user",
+    })
 
-    tool_call_content = genai.protos.Content(
-        {
+    tool_call_content = genai.protos.Content({
+        "parts": [
+            {
+                "function_call": {
+                    "name": "multiply",
+                    "args": {
+                        "a": 57.0,
+                        "b": 44.0,
+                    },
+                }
+            }
+        ],
+        "role": "model",
+    })
+
+    tool_response_content = genai.protos.Content({
+        "parts": [{"function_response": {"name": "multiply", "response": {"result": 2508.0}}}],
+        "role": "user",
+    })
+
+    raw_response = _generate_content_response(
+        genai.protos.Content({
             "parts": [
                 {
-                    "function_call": {
-                        "name": "multiply",
-                        "args": {
-                            "a": 57.0,
-                            "b": 44.0,
-                        },
-                    }
+                    "text": "57 cats * 44 mittens/cat = 2508 mittens in total.",
                 }
             ],
             "role": "model",
-        }
-    )
-
-    tool_response_content = genai.protos.Content(
-        {
-            "parts": [{"function_response": {"name": "multiply", "response": {"result": 2508.0}}}],
-            "role": "user",
-        }
-    )
-
-    raw_response = _generate_content_response(
-        genai.protos.Content(
-            {
-                "parts": [
-                    {
-                        "text": "57 cats * 44 mittens/cat = 2508 mittens in total.",
-                    }
-                ],
-                "role": "model",
-            }
-        )
+        })
     )
 
     response = genai.types.GenerateContentResponse.from_response(

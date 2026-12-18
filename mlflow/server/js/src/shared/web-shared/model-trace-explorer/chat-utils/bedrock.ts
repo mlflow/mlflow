@@ -1,8 +1,8 @@
-import { compact, get, has, isArray, isNil, isObject, isString } from 'lodash';
-import { ModelTraceChatMessage, ModelTraceContentParts } from '../ModelTrace.types';
-import { prettyPrintChatMessage, prettyPrintToolCall } from '../ModelTraceExplorer.utils';
+import { compact, has, isArray, isNil, isObject, isString } from 'lodash';
 
-// Type definitions for Bedrock messages
+import type { ModelTraceChatMessage, ModelTraceContentParts } from '../ModelTrace.types';
+import { prettyPrintToolCall } from '../ModelTraceExplorer.utils';
+
 interface BedrockToolUse {
   toolUseId: string;
   name: string;
@@ -55,9 +55,11 @@ const parseBedrockContent = (content: BedrockContentBlock): ModelTraceContentPar
     }
 
     const imageFormat = `image/${format}`;
+    // If data is an mlflow-attachment:// URI (from auto-extraction), use it directly
+    const url = data.startsWith('mlflow-attachment://') ? data : `data:${imageFormat};base64,${data}`;
     return {
       type: 'image_url',
-      image_url: { url: `data:${imageFormat};base64,${data}` },
+      image_url: { url },
     };
   }
 

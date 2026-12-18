@@ -20,7 +20,7 @@ def _get_active_spark_session():
         return SparkSession._instantiatedSession
 
 
-# Suppose we have a parent process already initiate a spark session that connected to a spark
+# Suppose we have a parent process already initiated a spark session that connected to a spark
 # cluster, then the parent process spawns a child process, if child process directly creates
 # a local spark session, it does not work correctly, because of PYSPARK_GATEWAY_PORT and
 # PYSPARK_GATEWAY_SECRET are inherited from parent process and child process pyspark session
@@ -82,7 +82,8 @@ def _create_local_spark_session_for_loading_spark_model():
     from pyspark.sql import SparkSession
 
     return (
-        SparkSession.builder.config("spark.python.worker.reuse", "true")
+        SparkSession.builder
+        .config("spark.python.worker.reuse", "true")
         # The config is a workaround for avoiding databricks delta cache issue when loading
         # some specific model such as ALSModel.
         .config("spark.databricks.io.cache.enabled", "false")

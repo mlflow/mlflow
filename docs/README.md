@@ -7,7 +7,7 @@ This README covers information about the main MLflow documentation. The API refe
 **Necessary**
 
 - NodeJS >= 18.0 (see the [NodeJS documentation](https://nodejs.org/en/download) for installation instructions)
-- (For building MDX files from `.ipynb` files) Python 3.9+, [nbconvert](https://pypi.org/project/nbconvert/), [nbformat](https://pypi.org/project/nbformat/) and [pyyml](https://pypi.org/project/pyyml/)
+- (For building MDX files from `.ipynb` files) Python 3.11+, [nbconvert](https://pypi.org/project/nbconvert/), [nbformat](https://pypi.org/project/nbformat/) and [pyyml](https://pypi.org/project/pyyml/)
 
 **Optional**
 
@@ -15,8 +15,8 @@ This README covers information about the main MLflow documentation. The API refe
 
 ## Installation
 
-```
-$ npm install
+```shell
+npm install
 ```
 
 ## Local Development
@@ -25,8 +25,8 @@ $ npm install
 
 2. Run the development server:
 
-```
-$ npm start
+```shell
+npm start
 ```
 
 This command starts a local development server and opens up a browser window. Most changes are reflected live without having to restart the server.

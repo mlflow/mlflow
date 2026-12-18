@@ -8,8 +8,11 @@ class ErrorUtils {
   static mlflowServices = {
     MODEL_REGISTRY: 'Model Registry',
     EXPERIMENTS: 'Experiments',
+    CHAT_SESSIONS: 'Chat Sessions',
     MODEL_SERVING: 'Model Serving',
     RUN_TRACKING: 'Run Tracking',
+    MCP_REGISTRY: 'MCP Registry',
+    SKILL_REGISTRY: 'Skill Registry',
   };
 }
 

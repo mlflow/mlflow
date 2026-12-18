@@ -1,14 +1,22 @@
-import json
+import copy
+import logging
 
+from opentelemetry.attributes import BoundedAttributes
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 
+from mlflow.entities.span import create_mlflow_span
 from mlflow.entities.trace_info import TraceInfo, TraceLocation, TraceState
-from mlflow.environment_variables import MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT
+from mlflow.environment_variables import (
+    MLFLOW_ENABLE_OTEL_GENAI_SEMCONV,
+    MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT,
+)
 from mlflow.tracing.constant import TRACE_SCHEMA_VERSION, TRACE_SCHEMA_VERSION_KEY, SpanAttributeKey
 from mlflow.tracing.processor.otel_metrics_mixin import OtelMetricsMixin
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils import generate_trace_id_v3
+
+_logger = logging.getLogger(__name__)
 
 
 class OtelSpanProcessor(OtelMetricsMixin, BatchSpanProcessor):
@@ -42,10 +50,16 @@ class OtelSpanProcessor(OtelMetricsMixin, BatchSpanProcessor):
             self._trace_manager = InMemoryTraceManager.get_instance()
 
     def on_start(self, span: OTelReadableSpan, parent_context=None):
-        if self._should_register_traces and not span.parent:
-            trace_info = self._create_trace_info(span)
-            span.set_attribute(SpanAttributeKey.REQUEST_ID, json.dumps(trace_info.trace_id))
-            self._trace_manager.register_trace(trace_info.trace_id, trace_info)
+        if self._should_register_traces:
+            if not span.parent:
+                trace_info = self._create_trace_info(span)
+                trace_id = trace_info.trace_id
+                self._trace_manager.register_trace(span.context.trace_id, trace_info)
+            else:
+                trace_id = self._trace_manager.get_mlflow_trace_id_from_otel_id(
+                    span.context.trace_id
+                )
+            self._trace_manager.register_span(create_mlflow_span(span, trace_id))
 
         super().on_start(span, parent_context)
 
@@ -54,9 +68,53 @@ class OtelSpanProcessor(OtelMetricsMixin, BatchSpanProcessor):
             self.record_metrics_for_span(span)
 
         if self._should_register_traces and not span.parent:
-            self._trace_manager.pop_trace(span.context.trace_id)
+            manager_trace = self._trace_manager.pop_trace(span.context.trace_id)
+            # Emit user-defined tags as individual span attributes so they survive OTLP export
+            # and can be restored to trace tag rows on the server side.
+            if manager_trace is not None:
+                try:
+                    span = self._with_trace_tag_attributes(span, manager_trace.trace.info.tags)
+                except Exception:
+                    _logger.debug("Failed to emit trace tags as span attributes", exc_info=True)
+
+        if MLFLOW_ENABLE_OTEL_GENAI_SEMCONV.get():
+            span = self._translate_span(span)
 
         super().on_end(span)
+
+    def _with_trace_tag_attributes(
+        self, span: OTelReadableSpan, tags: dict[str, str]
+    ) -> OTelReadableSpan:
+        tag_attributes = {
+            SpanAttributeKey.TRACE_TAG_PREFIX + key: value
+            for key, value in tags.items()
+            if not key.startswith("mlflow.")
+        }
+        if not tag_attributes:
+            return span
+        # The attributes object is shared with the live span and with every other span
+        # processor, and opentelemetry-sdk >= 1.43 freezes it before `on_end`. Export a copy
+        # carrying the tags instead of writing to the shared object. Keep the original limits
+        # and dropped count so the copy matches what an in-place write would have produced.
+        original = span._attributes
+        attributes = BoundedAttributes(
+            maxlen=getattr(original, "maxlen", None),
+            attributes={**(span.attributes or {}), **tag_attributes},
+            max_value_len=getattr(original, "max_value_len", None),
+        )
+        attributes.dropped += getattr(original, "dropped", 0)
+        span = copy.copy(span)
+        span._attributes = attributes
+        return span
+
+    def _translate_span(self, span: OTelReadableSpan) -> OTelReadableSpan:
+        try:
+            from mlflow.tracing.export.genai_semconv.translator import translate_span_to_genai
+
+            return translate_span_to_genai(span)
+        except Exception:
+            _logger.debug("Failed to translate span to GenAI semconv", exc_info=True)
+            return span
 
     def _create_trace_info(self, span: OTelReadableSpan) -> TraceInfo:
         """Create a TraceInfo object from an OpenTelemetry span."""

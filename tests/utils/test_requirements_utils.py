@@ -1,11 +1,11 @@
 import importlib
+import importlib.metadata
 import os
 import sys
 from importlib.metadata import version
 from unittest import mock
 
 import cloudpickle
-import importlib_metadata
 import pytest
 
 import mlflow
@@ -15,6 +15,7 @@ from mlflow.utils.environment import infer_pip_requirements
 from mlflow.utils.os import is_windows
 from mlflow.utils.requirements_utils import (
     _capture_imported_modules,
+    _check_requirement_satisfied,
     _get_installed_version,
     _get_pinned_requirement,
     _infer_requirements,
@@ -81,14 +82,6 @@ def test_join_continued_lines():
 
 
 def test_parse_requirements(tmp_path, monkeypatch):
-    """
-    Ensures `_parse_requirements` returns the same result as `pip._internal.req.parse_requirements`
-    """
-    from pip._internal.network.session import PipSession  # noqa: TID251
-    from pip._internal.req import (  # noqa: TID251
-        parse_requirements as pip_parse_requirements,
-    )
-
     root_req_src = """
 # No version specifier
 noverspec
@@ -160,11 +153,13 @@ line-cont-eof\
     rel_con.write_text("rel-con-xxx\nrel-con-yyy")
     abs_con.write_text("abs-con-zzz")
 
-    expected_cons = [
-        "rel-con-xxx",
-        "rel-con-yyy",
-        "abs-con-zzz",
-    ]
+    # Uncomment this to get the expected output from pip's internal parser
+    # from pip._internal.network.session import PipSession
+    # from pip._internal.req import parse_requirements as pip_parse_requirements
+    #
+    # pip_reqs = list(pip_parse_requirements(root_req.name, session=PipSession()))
+    # print(f"expected_reqs = {[r.requirement for r in pip_reqs if not r.constraint]}")
+    # print(f"expected_cons = {[r.requirement for r in pip_reqs if r.constraint]}")
 
     expected_reqs = [
         "noverspec",
@@ -184,15 +179,15 @@ line-cont-eof\
         "line-cont-blank",
         "line-cont-eof",
     ]
+    expected_cons = [
+        "rel-con-xxx",
+        "rel-con-yyy",
+        "abs-con-zzz",
+    ]
 
     parsed_reqs = list(_parse_requirements(root_req.name, is_constraint=False))
-    pip_reqs = list(pip_parse_requirements(root_req.name, session=PipSession()))
-    # Requirements
     assert [r.req_str for r in parsed_reqs if not r.is_constraint] == expected_reqs
-    assert [r.requirement for r in pip_reqs if not r.constraint] == expected_reqs
-    # Constraints
     assert [r.req_str for r in parsed_reqs if r.is_constraint] == expected_cons
-    assert [r.requirement for r in pip_reqs if r.constraint] == expected_cons
 
 
 def test_normalize_package_name():
@@ -214,7 +209,7 @@ def test_capture_imported_modules():
     from mlflow.utils._capture_modules import _CaptureImportedModules
 
     with _CaptureImportedModules() as cap:
-        import math  # clint: disable=lazy-builtin-import  # noqa: F401
+        import math  # clint: disable=lazy-import  # noqa: F401
 
         __import__("pandas")
         importlib.import_module("numpy")
@@ -242,8 +237,8 @@ def test_get_installed_version(tmp_path, monkeypatch):
     not_found_package = tmp_path.joinpath("not_found.py")
     not_found_package.write_text("__version__ = '1.2.3'")
     monkeypatch.syspath_prepend(str(tmp_path))
-    with pytest.raises(importlib_metadata.PackageNotFoundError, match=r".+"):
-        importlib_metadata.version("not_found")
+    with pytest.raises(importlib.metadata.PackageNotFoundError, match=r".+"):
+        importlib.metadata.version("not_found")
     assert _get_installed_version("not_found") == "1.2.3"
 
 
@@ -263,8 +258,8 @@ def test_get_pinned_requirement(tmp_path, monkeypatch):
     not_found_package = tmp_path.joinpath("not_found.py")
     not_found_package.write_text("__version__ = '1.2.3'")
     monkeypatch.syspath_prepend(str(tmp_path))
-    with pytest.raises(importlib_metadata.PackageNotFoundError, match=r".+"):
-        importlib_metadata.version("not_found")
+    with pytest.raises(importlib.metadata.PackageNotFoundError, match=r".+"):
+        importlib.metadata.version("not_found")
     assert _get_pinned_requirement("not_found") == "not_found==1.2.3"
 
 
@@ -290,7 +285,7 @@ def test_infer_requirements_excludes_mlflow():
         return_value=["mlflow", "pytest"],
     ):
         mlflow_package = "mlflow-skinny" if "MLFLOW_SKINNY" in os.environ else "mlflow"
-        assert mlflow_package in importlib_metadata.packages_distributions()["mlflow"]
+        assert mlflow_package in importlib.metadata.packages_distributions()["mlflow"]
         assert _infer_requirements("path/to/model", "sklearn") == [f"pytest=={pytest.__version__}"]
 
 
@@ -313,10 +308,18 @@ def test_capture_imported_modules_scopes_databricks_imports(monkeypatch, tmp_pat
         with open(os.path.join(databricks_dir, file_name), "w"):
             pass
 
+    for module_name in [
+        "databricks",
+        "databricks.automl",
+        "databricks.automl_foo",
+        "databricks.automl_runtime",
+        "databricks.model_monitoring",
+        "databricks.other",
+    ]:
+        # Ensure the dummy modules are loaded during the test and restored afterward.
+        monkeypatch.delitem(sys.modules, module_name, raising=False)
+
     with _CaptureImportedModules() as cap:
-        # Delete `databricks` from the cache to ensure we load from the dummy module created above.
-        if "databricks" in sys.modules:
-            del sys.modules["databricks"]
         import databricks
         import databricks.automl
         import databricks.automl_foo
@@ -359,7 +362,7 @@ def test_infer_pip_requirements_scopes_databricks_imports():
             return_value="1.0",
         ),
         mock.patch(
-            "importlib_metadata.packages_distributions",
+            "importlib.metadata.packages_distributions",
             return_value={
                 "databricks": [
                     "databricks-automl-runtime",
@@ -411,7 +414,12 @@ def test_capture_imported_modules_include_deps_by_params():
         ("mlflow.deployments", False),
     ],
 )
-def test_capture_imported_modules_includes_gateway_extra(module_to_import, should_capture_extra):
+def test_capture_imported_modules_includes_gateway_extra(
+    module_to_import, should_capture_extra, monkeypatch
+):
+    # Disable UV auto-detect to ensure model-based inference is used
+    monkeypatch.setenv("MLFLOW_UV_AUTO_DETECT", "false")
+
     class MyModel(mlflow.pyfunc.PythonModel):
         def predict(self, context, inputs, params=None):
             importlib.import_module(module_to_import)
@@ -432,7 +440,10 @@ def test_capture_imported_modules_includes_gateway_extra(module_to_import, shoul
     assert (f"mlflow[gateway]=={mlflow.__version__}" in pip_requirements) == should_capture_extra
 
 
-def test_gateway_extra_not_captured_when_importing_deployment_client_only():
+def test_gateway_extra_not_captured_when_importing_deployment_client_only(monkeypatch):
+    # Disable UV auto-detect to ensure model-based inference is used
+    monkeypatch.setenv("MLFLOW_UV_AUTO_DETECT", "false")
+
     class MyModel(mlflow.pyfunc.PythonModel):
         def predict(self, context, model_input, params=None):
             from mlflow.deployments import get_deploy_client  # noqa: F401
@@ -481,12 +492,10 @@ def test_warn_dependency_requirement_mismatches():
         # Test case: multiple mismatched packages
         with mock.patch(
             "mlflow.utils.requirements_utils._get_installed_version",
-            gen_mock_get_installed_version_fn(
-                {
-                    "scikit-learn": "999.99.11",
-                    "cloudpickle": "999.99.22",
-                }
-            ),
+            gen_mock_get_installed_version_fn({
+                "scikit-learn": "999.99.11",
+                "cloudpickle": "999.99.22",
+            }),
         ):
             warn_dependency_requirement_mismatches(
                 model_requirements=[
@@ -559,6 +568,16 @@ model's environment and install dependencies using the resulting environment fil
         mock_warning.assert_not_called()
 
 
+def test_check_requirement_satisfied_skips_non_matching_marker():
+    result = _check_requirement_satisfied("numpy==999.0.0 ; python_full_version < '3.0'")
+    assert result is None
+
+
+def test_check_requirement_satisfied_checks_matching_marker():
+    result = _check_requirement_satisfied("numpy==999.0.0 ; python_full_version >= '3.0'")
+    assert result is not None
+
+
 @pytest.mark.parametrize(
     "ignore_package_name",
     [
@@ -584,12 +603,10 @@ def test_suppress_warn_dependency_requirement_mismatches_ignore_some_packages(ig
         # Test case: multiple mismatched packages
         with mock.patch(
             "mlflow.utils.requirements_utils._get_installed_version",
-            gen_mock_get_installed_version_fn(
-                {
-                    ignore_package_name: "9.99.11",
-                    "cloudpickle": "999.99.22",
-                }
-            ),
+            gen_mock_get_installed_version_fn({
+                ignore_package_name: "9.99.11",
+                "cloudpickle": "999.99.22",
+            }),
         ):
             warn_dependency_requirement_mismatches(
                 model_requirements=[
@@ -721,3 +738,41 @@ def test_infer_pip_requirements_on_databricks_agents(tmp_path):
     assert "databricks-connect" in packages
     # pyspark should not exist because it conflicts with databricks-connect
     assert "pyspark" not in packages
+
+
+def test_capture_imported_modules_excludes_pyspark_gateway_env_vars(monkeypatch, tmp_path):
+    """
+    Test that PYSPARK_GATEWAY_PORT and PYSPARK_GATEWAY_SECRET are excluded from the
+    subprocess environment when capturing imported modules.
+
+    These env vars, if inherited by a subprocess, can cause the subprocess to connect
+    to the parent's py4j gateway. Libraries like databricks-sdk may then corrupt the
+    parent's gateway state, causing delayed py4j errors like
+    "Error while obtaining a new communication channel".
+    """
+    monkeypatch.setenv("PYSPARK_GATEWAY_PORT", "12345")
+    monkeypatch.setenv("PYSPARK_GATEWAY_SECRET", "secret123")
+
+    captured_env = {}
+
+    def mock_run_command(cmd, timeout_seconds, env):
+        captured_env.update(env)
+        raise MlflowException("Mocked - stopping before actual subprocess execution")
+
+    with (
+        mock.patch(
+            "mlflow.utils.requirements_utils._run_command",
+            side_effect=mock_run_command,
+        ) as mock_run,
+        mock.patch(
+            "mlflow.utils.requirements_utils._download_artifact_from_uri",
+            return_value=str(tmp_path),
+        ) as mock_download,
+    ):
+        with pytest.raises(MlflowException, match="Mocked"):
+            _capture_imported_modules("fake/model/path", "pyfunc")
+
+    mock_download.assert_called_once()
+    mock_run.assert_called_once()
+    assert "PYSPARK_GATEWAY_PORT" not in captured_env
+    assert "PYSPARK_GATEWAY_SECRET" not in captured_env

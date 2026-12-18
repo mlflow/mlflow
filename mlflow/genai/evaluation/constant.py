@@ -31,7 +31,9 @@ class InputDatasetColumn:
     RESPONSE = "response"
     OUTPUTS = "outputs"
     EXPECTATIONS = "expectations"
+    TAGS = "tags"
     TRACE = "trace"
+    SOURCE = "source"
 
 
 # Result Dataframe column names
@@ -40,5 +42,13 @@ class ResultDataFrameColumn:
     INPUTS = "inputs"
     OUTPUTS = "outputs"
     EXPECTATIONS = "expectations"
+    TAGS = "tags"
     TRACE = "trace"
     ERROR_MESSAGE = "error_message"
+
+
+# Run metric counting the rows whose predict_fn raised. These rows are not scored.
+PREDICT_ERROR_COUNT_METRIC = "predict_error_count"
+
+# Run metric counting the rows whose assessments were computed but not logged to a trace.
+ASSESSMENT_LOGGING_ERROR_COUNT_METRIC = "assessment_logging_error_count"

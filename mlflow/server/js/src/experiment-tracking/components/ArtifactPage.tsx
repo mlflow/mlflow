@@ -5,10 +5,11 @@
  * annotations are already looking good, please remove this comment.
  */
 
-import _, { first, isEmpty } from 'lodash';
+import { first, isEmpty, isUndefined } from 'lodash';
 import React, { Component } from 'react';
 import { FormattedMessage } from 'react-intl';
-import { WithRouterNextProps, withRouterNext } from '../../common/utils/withRouterNext';
+import type { WithRouterNextProps } from '../../common/utils/withRouterNext';
+import { withRouterNext } from '../../common/utils/withRouterNext';
 import { ArtifactView } from './ArtifactView';
 import { Spinner } from '../../common/components/Spinner';
 import { listArtifactsApi, listArtifactsLoggedModelApi } from '../actions';
@@ -25,12 +26,13 @@ import { DangerIcon, Empty } from '@databricks/design-system';
 import { ArtifactViewErrorState } from './artifact-view-components/ArtifactViewErrorState';
 import type { LoggedModelArtifactViewerProps } from './artifact-view-components/ArtifactViewComponents.types';
 import { ErrorWrapper } from '../../common/utils/ErrorWrapper';
-import { UseGetRunQueryResponseOutputs } from './run-page/hooks/useGetRunQuery';
-import { ReduxState } from '../../redux-types';
+import type { UseGetRunQueryResponseOutputs } from './run-page/hooks/useGetRunQuery';
+import type { ReduxState } from '../../redux-types';
 import { asyncGetLoggedModel } from '../hooks/logged-models/useGetLoggedModelQuery';
-import { KeyValueEntity } from '../../common/types';
+import type { KeyValueEntity } from '../../common/types';
 
 type ArtifactPageImplProps = {
+  experimentId: string;
   runUuid?: string;
   initialSelectedArtifactPath?: string;
   artifactRootUri?: string;
@@ -52,6 +54,8 @@ type ArtifactPageImplState = {
   errorThrown: boolean;
   activeNodeIsDirectory: boolean;
   fallbackEntityTags?: Partial<KeyValueEntity>[];
+  fallbackArtifactRootUri?: string;
+  fallbackLoggedModelId?: string;
 };
 
 export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactPageImplState> {
@@ -61,9 +65,7 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
     return (
       <span>
         <FormattedMessage
-          // eslint-disable-next-line max-len
           defaultMessage="Unable to list artifacts stored under {artifactUri} for the current run. Please contact your tracking server administrator to notify them of this error, which can happen when the tracking server lacks permission to list artifacts under the current run's root artifact directory."
-          // eslint-disable-next-line max-len
           description="Error message when the artifact is unable to load. This message is displayed in the open source ML flow only"
           values={{ artifactUri: this.props.artifactRootUri }}
         />
@@ -123,9 +125,12 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
       // in order to correctly resolve artifact storage path.
       if (isFallbackToLoggedModelArtifacts) {
         const loggedModelData = await asyncGetLoggedModel(loggedModelId, true);
+        if (this.props.loggedModelId !== loggedModelId || !this.props.isFallbackToLoggedModelArtifacts) return;
         fallbackEntityTags = loggedModelData?.model?.info?.tags;
         this.setState({
           fallbackEntityTags,
+          fallbackArtifactRootUri: loggedModelData?.model?.info?.artifact_uri,
+          fallbackLoggedModelId: loggedModelId,
         });
       }
       await this.props.listArtifactsLoggedModelApi(
@@ -136,7 +141,13 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
         fallbackEntityTags ?? this.props.entityTags,
       );
     } else {
-      await this.props.listArtifactsApi(runUuid, undefined, this.listArtifactRequestIds[0]);
+      await this.props.listArtifactsApi(
+        runUuid,
+        undefined,
+        this.listArtifactRequestIds[0],
+        this.props.experimentId,
+        this.props.entityTags,
+      );
     }
     if (this.props.initialSelectedArtifactPath) {
       const parts = this.props.initialSelectedArtifactPath.split('/');
@@ -159,7 +170,13 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
             fallbackEntityTags ?? this.props.entityTags,
           );
         } else {
-          await this.props.listArtifactsApi(runUuid, pathSoFar, this.listArtifactRequestIds[i + 1]);
+          await this.props.listArtifactsApi(
+            runUuid,
+            pathSoFar,
+            this.listArtifactRequestIds[i + 1],
+            this.props.experimentId,
+            this.props.entityTags,
+          );
         }
         pathSoFar += '/';
       }
@@ -167,7 +184,7 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
   };
 
   componentDidMount() {
-    if (Utils.isModelRegistryEnabled()) {
+    if (this.props.runUuid && this.isWorkspaceModelRegistryEnabled) {
       this.pollModelVersionsForCurrentRun();
       this.pollIntervalId = setInterval(this.pollModelVersionsForCurrentRun, POLL_INTERVAL);
     }
@@ -181,13 +198,20 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
       });
     }
     // If the component eventually falls back to logged model artifacts, poll artifacts for the current run
-    if (!prevProps.isFallbackToLoggedModelArtifacts && this.props.isFallbackToLoggedModelArtifacts) {
+    if (
+      this.props.isFallbackToLoggedModelArtifacts &&
+      (!prevProps.isFallbackToLoggedModelArtifacts || prevProps.loggedModelId !== this.props.loggedModelId)
+    ) {
       this.pollArtifactsForCurrentRun();
     }
   }
 
+  get isWorkspaceModelRegistryEnabled() {
+    return Utils.isModelRegistryEnabled();
+  }
+
   componentWillUnmount() {
-    if (Utils.isModelRegistryEnabled()) {
+    if (this.isWorkspaceModelRegistryEnabled && !isUndefined(this.pollIntervalId)) {
       clearInterval(this.pollIntervalId);
     }
   }
@@ -203,8 +227,7 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
     if (this.renderErrorCondition(shouldRenderError)) {
       const failedReq = requests[0];
       if (failedReq && failedReq.error) {
-        // eslint-disable-next-line no-console -- TODO(FEINF-3587)
-        console.error(failedReq.error);
+        // error is handled by the component below
       }
       const errorDescription = (() => {
         const error = failedReq?.error;
@@ -218,6 +241,7 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
         <ArtifactViewErrorState
           css={{ flex: this.props.useAutoHeight ? 1 : 'unset', height: this.props.useAutoHeight ? 'auto' : undefined }}
           data-testid="artifact-view-error"
+          error={failedReq?.error}
           description={errorDescription}
         />
       );
@@ -225,6 +249,13 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
     return (
       <ArtifactView
         {...this.props}
+        artifactRootUri={
+          this.props.isFallbackToLoggedModelArtifacts
+            ? this.state.fallbackLoggedModelId === this.props.loggedModelId
+              ? this.state.fallbackArtifactRootUri
+              : undefined
+            : this.props.artifactRootUri
+        }
         entityTags={this.state.fallbackEntityTags ?? this.props.entityTags}
         handleActiveNodeChange={this.handleActiveNodeChange}
         useAutoHeight={this.props.useAutoHeight}
@@ -235,8 +266,8 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
   render() {
     return (
       <RequestStateWrapper
+        // prettier-ignore
         requestIds={this.listArtifactRequestIds}
-        // eslint-disable-next-line no-trailing-spaces
       >
         {this.renderArtifactView}
       </RequestStateWrapper>
@@ -311,14 +342,16 @@ const mapStateToProps = (state: any, ownProps: ArtifactPageOwnProps & WithRouter
   const initialSelectedArtifactPath = initialSelectedArtifactPathMatch?.[1] || undefined;
 
   const { apis } = state;
-  const artifactRootUri = ownProps.artifactRootUri ?? getArtifactRootUri(runUuid, state);
+  const artifactRootUri = isFallbackToLoggedModelArtifacts
+    ? undefined
+    : (ownProps.artifactRootUri ?? (ownProps.isLoggedModelsMode ? undefined : getArtifactRootUri(runUuid, state)));
 
   // Autoselect most recently created logged model
   let selectedPath = initialSelectedArtifactPath;
   if (!selectedPath) {
     const loggedModelPaths = getLoggedModelPathsFromTags(ownProps.runTags ?? {});
     if (loggedModelPaths.length > 0) {
-      selectedPath = _.first(loggedModelPaths);
+      selectedPath = first(loggedModelPaths);
     }
   }
   return {

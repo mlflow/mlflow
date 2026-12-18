@@ -1,11 +1,58 @@
 import re
+import tomllib
+import typing
 from dataclasses import dataclass, field
-from pathlib import Path
-
-import tomli
-from typing_extensions import Self
+from typing import Self
 
 from clint.rules import ALL_RULES
+from clint.utils import get_repo_root
+
+
+def _validate_exclude_paths(exclude_paths: list[str]) -> None:
+    """Validate that all paths in the exclude list exist.
+
+    Args:
+        exclude_paths: List of file/directory paths to validate (relative to repo root)
+
+    Raises:
+        ValueError: If any path in the exclude list does not exist
+    """
+    if not exclude_paths:
+        return
+
+    repo_root = get_repo_root()
+    if non_existing_paths := [path for path in exclude_paths if not (repo_root / path).exists()]:
+        raise ValueError(
+            f"Non-existing paths found in exclude field: {non_existing_paths}. "
+            f"All paths in the exclude list must exist."
+        )
+
+
+def _validate_typing_extensions_allowlist(allowlist: list[str]) -> None:
+    """Validate that the typing-extensions-allowlist doesn't contain stdlib items.
+
+    Args:
+        allowlist: List of typing_extensions items to validate
+
+    Raises:
+        ValueError: If any item in the allowlist is available in stdlib typing
+    """
+    if not allowlist:
+        return
+
+    # Extract the item name from full paths like "typing_extensions.overload"
+    # and check if it's available in stdlib typing
+    stdlib_items = []
+    for item in allowlist:
+        name = item.rsplit(".", 1)[-1]
+        if hasattr(typing, name):
+            stdlib_items.append(item)
+
+    if stdlib_items:
+        raise ValueError(
+            f"Items in typing-extensions-allowlist are available in stdlib `typing`: "
+            f"{stdlib_items}. Use `from typing import ...` instead."
+        )
 
 
 @dataclass
@@ -21,12 +68,13 @@ class Config:
 
     @classmethod
     def load(cls) -> Self:
-        pyproject = Path("pyproject.toml")
+        repo_root = get_repo_root()
+        pyproject = repo_root / "pyproject.toml"
         if not pyproject.exists():
             return cls()
 
         with pyproject.open("rb") as f:
-            data = tomli.load(f)
+            data = tomllib.load(f)
 
         clint = data.get("tool", {}).get("clint", {})
         if not clint:
@@ -45,11 +93,17 @@ class Config:
                 raise ValueError(f"Unknown rules in 'select': {unknown_rules}")
             select = set(select)
 
+        exclude_paths = clint.get("exclude", [])
+        _validate_exclude_paths(exclude_paths)
+
+        typing_extensions_allowlist = clint.get("typing-extensions-allowlist", [])
+        _validate_typing_extensions_allowlist(typing_extensions_allowlist)
+
         return cls(
             select=select,
-            exclude=clint.get("exclude", []),
+            exclude=exclude_paths,
             forbidden_top_level_imports=clint.get("forbidden-top-level-imports", {}),
-            typing_extensions_allowlist=clint.get("typing-extensions-allowlist", []),
+            typing_extensions_allowlist=typing_extensions_allowlist,
             example_rules=clint.get("example-rules", []),
             per_file_ignores=per_file_ignores,
         )

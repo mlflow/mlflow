@@ -27,6 +27,45 @@ from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.utils.os import is_windows
 
 AWS_METADATA_IP = "169.254.169.254"  # Used to fetch AWS Instance and User metadata.
+
+
+def kill_process_tree(pid: int) -> None:
+    """
+    Gracefully terminate or kill a process tree (children first, then parent).
+    """
+    import psutil
+
+    try:
+        parent = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return
+
+    # Kill children first to prevent the parent from spawning new processes
+    children = parent.children(recursive=True)
+    for child in children:
+        try:
+            child.terminate()
+        except psutil.NoSuchProcess:
+            pass
+
+    # Wait for children to terminate, then force-kill any that remain
+    _, still_alive = psutil.wait_procs(children, timeout=5)
+    for p in still_alive:
+        try:
+            p.kill()
+        except psutil.NoSuchProcess:
+            pass
+
+    # Finally, kill the parent
+    try:
+        parent.terminate()
+        parent.wait(timeout=5)
+    except psutil.NoSuchProcess:
+        pass
+    except psutil.TimeoutExpired:
+        parent.kill()
+
+
 LOCALHOST = "127.0.0.1"
 PROTOBUF_REQUIREMENT = "protobuf<4.0.0"
 
@@ -43,7 +82,7 @@ def get_safe_port():
 
 
 def random_int(lo=1, hi=1e10):
-    return random.randint(lo, hi)
+    return random.randint(int(lo), int(hi))
 
 
 def random_str(size=12):
@@ -120,8 +159,7 @@ def pyfunc_generate_dockerfile(output_directory, model_uri=None, extra_args=None
         "-d",
         output_directory,
     ]
-    mlflow_home = os.environ.get("MLFLOW_HOME")
-    if mlflow_home:
+    if mlflow_home := os.environ.get("MLFLOW_HOME"):
         cmd += ["--mlflow-home", mlflow_home]
     if extra_args:
         cmd += extra_args
@@ -250,11 +288,8 @@ def pyfunc_scoring_endpoint(
     ] + (extra_args or [])
 
     with _start_scoring_proc(cmd=scoring_cmd, env=env, stdout=stdout, stderr=stdout) as proc:
-        validate_version = "--enable-mlserver" not in (extra_args or [])
         try:
-            with RestEndpoint(
-                proc, port, activity_polling_timeout_seconds, validate_version=validate_version
-            ) as endpoint:
+            with RestEndpoint(proc, port, activity_polling_timeout_seconds) as endpoint:
                 yield endpoint
         finally:
             proc.terminate()
@@ -685,9 +720,14 @@ def start_mock_openai_server():
     """
     port = get_safe_port()
     script_path = Path(__file__).parent / "openai" / "mock_openai.py"
-    with subprocess.Popen(
-        [sys.executable, script_path, "--host", "localhost", "--port", str(port)]
-    ) as proc:
+    with subprocess.Popen([
+        sys.executable,
+        script_path,
+        "--host",
+        "localhost",
+        "--port",
+        str(port),
+    ]) as proc:
         try:
             base_url = f"http://localhost:{port}"
             for _ in range(10):
@@ -750,7 +790,7 @@ def _iter_pr_files() -> Iterator[str]:
     repo = pr_data["repository"]["full_name"]
     page = 1
     per_page = 100
-    headers = {"Authorization": token} if (token := os.environ.get("GITHUB_TOKEN")) else None
+    headers = {"Authorization": token} if (token := os.environ.get("GH_TOKEN")) else None
     while True:
         resp = requests.get(
             f"https://api.github.com/repos/{repo}/pulls/{pull_number}/files",
@@ -811,3 +851,18 @@ def get_logged_model_by_name(name: str) -> LoggedModel | None:
         filter_string=f"name='{name}'", output_format="list", max_results=1
     )
     return logged_models[0] if len(logged_models) >= 1 else None
+
+
+def service_account_key(**overrides):
+    """Return a Google Cloud service account key JSON with Google-hosted URLs."""
+    return json.dumps({
+        "type": "service_account",
+        "project_id": "my-project",
+        "private_key": "-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n",
+        "client_email": "sa@my-project.iam.gserviceaccount.com",
+        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+        "token_uri": "https://oauth2.googleapis.com/token",
+        "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+        "client_x509_cert_url": "https://www.googleapis.com/robot/v1/metadata/x509/sa",
+        **overrides,
+    })

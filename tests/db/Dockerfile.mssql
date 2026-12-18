@@ -1,10 +1,13 @@
-FROM amd64/python:3.10
+# MSSQL tools are only available for amd64 architecture
+# GitHub Actions runners use amd64, but local development might use ARM (Apple Silicon)
+# The --platform flag ensures consistent behavior across environments
+FROM --platform=linux/amd64 python:3.11
 
-ARG DEPENDENCIES
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 # apt-get and system utilities
 RUN apt-get update && apt-get install -y \
-    curl apt-transport-https debconf-utils \
+    curl apt-transport-https debconf-utils gnupg \
     && rm -rf /var/lib/apt/lists/*
 
 # adding custom MS repository
@@ -14,7 +17,3 @@ RUN curl https://packages.microsoft.com/config/ubuntu/20.04/prod.list > /etc/apt
 
 # install SQL Server drivers and tools
 RUN apt-get update && ACCEPT_EULA=Y apt-get install -y mssql-tools unixodbc-dev
-
-RUN pip install pyodbc pytest pytest-cov pytest-asyncio
-RUN echo "${DEPENDENCIES}" > /tmp/requirements.txt && pip install -r /tmp/requirements.txt
-RUN pip list

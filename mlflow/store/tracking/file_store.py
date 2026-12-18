@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import hashlib
 import json
 import logging
@@ -8,7 +10,7 @@ import time
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any, NamedTuple, TypedDict
+from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict
 
 from mlflow.entities import (
     Assessment,
@@ -43,7 +45,7 @@ from mlflow.entities.lifecycle_stage import LifecycleStage
 from mlflow.entities.run_info import check_run_is_active
 from mlflow.entities.trace_info_v2 import TraceInfoV2
 from mlflow.entities.trace_status import TraceStatus
-from mlflow.environment_variables import MLFLOW_TRACKING_DIR
+from mlflow.environment_variables import MLFLOW_ALLOW_FILE_STORE, MLFLOW_TRACKING_DIR
 from mlflow.exceptions import MissingConfigException, MlflowException
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import (
@@ -61,6 +63,7 @@ from mlflow.store.tracking import (
     SEARCH_MAX_RESULTS_THRESHOLD,
     SEARCH_TRACES_DEFAULT_MAX_RESULTS,
 )
+from mlflow.store.tracking._sql_backend_utils import filestore_not_supported
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.tracing.utils import (
     generate_assessment_id,
@@ -105,11 +108,14 @@ from mlflow.utils.uri import (
     resolve_uri_if_local,
 )
 from mlflow.utils.validation import (
+    _resolve_experiment_ids_and_locations,
     _validate_batch_log_data,
     _validate_batch_log_limits,
     _validate_experiment_artifact_location_length,
     _validate_experiment_id,
     _validate_experiment_name,
+    _validate_experiment_tag,
+    _validate_file_store_key,
     _validate_logged_model_name,
     _validate_metric,
     _validate_metric_name,
@@ -118,14 +124,47 @@ from mlflow.utils.validation import (
     _validate_param_name,
     _validate_run_id,
     _validate_tag_name,
+    invalid_value,
+    validate_delete_traces_parameters,
 )
 from mlflow.utils.yaml_utils import overwrite_yaml, read_yaml, write_yaml
+
+if TYPE_CHECKING:
+    from mlflow.entities.model_registry.prompt_version import PromptVersion
 
 _logger = logging.getLogger(__name__)
 
 
 def _default_root_dir():
     return MLFLOW_TRACKING_DIR.get() or os.path.abspath(DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH)
+
+
+def _validate_path_component(value: str, field_name: str) -> None:
+    # Ids such as trace and model ids name a directory directly under a store folder, so anything
+    # that resolves elsewhere (an absolute path, a path separator, "." or "..") must be rejected
+    # before it reaches `mkdir` or `shutil.rmtree`. Windows strips trailing spaces and periods from
+    # path components, which turns ids such as ".. " back into "..", so ids that normalization
+    # would alter are rejected too.
+    if not value or value.rstrip(" .") != value or os.path.basename(value) != value:
+        raise MlflowException(
+            invalid_value(field_name, value, "must be a single path component"),
+            error_code=INVALID_PARAMETER_VALUE,
+        )
+
+
+def _validate_new_trace_id(trace_id: str) -> None:
+    _validate_path_component(trace_id, "trace_id")
+    # New trace ids are also embedded in the trace artifact URI, where "%", "?" and "#" change how
+    # the path is decoded and URL parsing drops tabs and newlines, so those and other control
+    # characters are rejected. Only trace creation applies this, so traces created before it can
+    # still be deleted by id.
+    if any(c in "%?#" or ord(c) < 32 or ord(c) == 127 for c in trace_id):
+        raise MlflowException(
+            invalid_value(
+                "trace_id", trace_id, "must not contain '%', '?', '#' or control characters"
+            ),
+            error_code=INVALID_PARAMETER_VALUE,
+        )
 
 
 def _read_persisted_experiment_dict(experiment_dict):
@@ -213,6 +252,18 @@ class FileStore(AbstractStore):
         Create a new FileStore with the given root directory and a given default artifact root URI.
         """
         super().__init__()
+        if not MLFLOW_ALLOW_FILE_STORE.get():
+            raise MlflowException(
+                "The filesystem tracking backend (e.g., './mlruns') is in maintenance mode "
+                "and will not receive further updates. Please migrate to a "
+                "database backend (e.g., 'sqlite:///mlflow.db') to access the latest MLflow "
+                "features. The `mlflow migrate-filestore` tool migrates your existing data "
+                "losslessly. See "
+                "https://mlflow.org/docs/latest/self-hosting/migrate-from-file-store "
+                "for migration guidance. If the filesystem backend is required for your "
+                "workflow, set `MLFLOW_ALLOW_FILE_STORE=true` to opt out of this exception.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
         self.root_directory = local_file_uri_to_path(root_directory or _default_root_dir())
         if not artifact_root_uri:
             self.artifact_root_uri = path_to_local_file_uri(self.root_directory)
@@ -246,9 +297,9 @@ class FileStore(AbstractStore):
 
     def _get_experiment_path(self, experiment_id, view_type=ViewType.ALL, assert_exists=False):
         parents = []
-        if view_type == ViewType.ACTIVE_ONLY or view_type == ViewType.ALL:
+        if view_type in (ViewType.ACTIVE_ONLY, ViewType.ALL):
             parents.append(self.root_directory)
-        if view_type == ViewType.DELETED_ONLY or view_type == ViewType.ALL:
+        if view_type in (ViewType.DELETED_ONLY, ViewType.ALL):
             parents.append(self.trash_folder)
         for parent in parents:
             exp_list = find(parent, experiment_id, full_path=True)
@@ -270,6 +321,7 @@ class FileStore(AbstractStore):
     def _get_metric_path(self, experiment_id, run_uuid, metric_key):
         _validate_run_id(run_uuid)
         _validate_metric_name(metric_key, "name")
+        _validate_file_store_key(metric_key, "name")
         return os.path.join(
             self._get_run_dir(experiment_id, run_uuid),
             FileStore.METRICS_FOLDER_NAME,
@@ -278,6 +330,7 @@ class FileStore(AbstractStore):
 
     def _get_model_metric_path(self, experiment_id: str, model_id: str, metric_key: str) -> str:
         _validate_metric_name(metric_key)
+        _validate_file_store_key(metric_key, "name")
         return os.path.join(
             self._get_model_dir(experiment_id, model_id), FileStore.METRICS_FOLDER_NAME, metric_key
         )
@@ -285,6 +338,7 @@ class FileStore(AbstractStore):
     def _get_param_path(self, experiment_id, run_uuid, param_name):
         _validate_run_id(run_uuid)
         _validate_param_name(param_name)
+        _validate_file_store_key(param_name)
         return os.path.join(
             self._get_run_dir(experiment_id, run_uuid),
             FileStore.PARAMS_FOLDER_NAME,
@@ -294,6 +348,7 @@ class FileStore(AbstractStore):
     def _get_experiment_tag_path(self, experiment_id, tag_name):
         _validate_experiment_id(experiment_id)
         _validate_tag_name(tag_name)
+        _validate_file_store_key(tag_name)
         if not self._has_experiment(experiment_id):
             return None
         return os.path.join(
@@ -305,6 +360,7 @@ class FileStore(AbstractStore):
     def _get_tag_path(self, experiment_id, run_uuid, tag_name):
         _validate_run_id(run_uuid)
         _validate_tag_name(tag_name)
+        _validate_file_store_key(tag_name)
         return os.path.join(
             self._get_run_dir(experiment_id, run_uuid),
             FileStore.TAGS_FOLDER_NAME,
@@ -354,9 +410,9 @@ class FileStore(AbstractStore):
 
         self._check_root_dir()
         experiment_ids = []
-        if view_type == ViewType.ACTIVE_ONLY or view_type == ViewType.ALL:
+        if view_type in (ViewType.ACTIVE_ONLY, ViewType.ALL):
             experiment_ids += self._get_active_experiments(full_path=False)
-        if view_type == ViewType.DELETED_ONLY or view_type == ViewType.ALL:
+        if view_type in (ViewType.DELETED_ONLY, ViewType.ALL):
             experiment_ids += self._get_deleted_experiments(full_path=False)
 
         experiments = []
@@ -444,6 +500,9 @@ class FileStore(AbstractStore):
 
         if artifact_location:
             _validate_experiment_artifact_location_length(artifact_location)
+        if tags:
+            for tag in tags:
+                _validate_experiment_tag(tag.key, tag.value)
 
         self._validate_experiment_does_not_exist(name)
         experiment_id = _generate_unique_integer_id()
@@ -612,7 +671,10 @@ class FileStore(AbstractStore):
         Permanently delete a run (metadata and metrics, tags, parameters).
         This is used by the ``mlflow gc`` command line and is not intended to be used elsewhere.
         """
-        _, run_dir = self._find_run_root(run_id)
+        # NB: Skip validation here since artifacts may have already been deleted
+        # by gc before calling this method. The run_id was already validated
+        # by search_runs/get_run before reaching this point.
+        _, run_dir = self._find_run_root(run_id, validate_structure=False)
         shutil.rmtree(run_dir)
 
     def _get_deleted_runs(self, older_than=0):
@@ -658,7 +720,20 @@ class FileStore(AbstractStore):
             return get_parent_dir(parent)
         return parent
 
-    def _find_run_root(self, run_uuid):
+    def _is_valid_run_directory(self, run_dir):
+        # Defense in depth: ensure we're not inside an artifacts folder
+        path_parts = os.path.normpath(run_dir).split(os.sep)
+        if FileStore.ARTIFACTS_FOLDER_NAME in path_parts[:-1]:
+            return False
+
+        required_subdirs = [
+            FileStore.METRICS_FOLDER_NAME,
+            FileStore.PARAMS_FOLDER_NAME,
+            FileStore.ARTIFACTS_FOLDER_NAME,
+        ]
+        return all(is_directory(os.path.join(run_dir, subdir)) for subdir in required_subdirs)
+
+    def _find_run_root(self, run_uuid, validate_structure=True):
         _validate_run_id(run_uuid)
         self._check_root_dir()
         all_experiments = self._get_active_experiments(True) + self._get_deleted_experiments(True)
@@ -666,7 +741,12 @@ class FileStore(AbstractStore):
             runs = find(experiment_dir, run_uuid, full_path=True)
             if len(runs) == 0:
                 continue
-            return os.path.basename(os.path.abspath(experiment_dir)), runs[0]
+            run_dir = runs[0]
+            # NB: Validate run directory structure to prevent path traversal via malicious
+            # meta.yaml in artifact folders (ZDI-CAN-26649)
+            if validate_structure and not self._is_valid_run_directory(run_dir):
+                continue
+            return os.path.basename(os.path.abspath(experiment_dir)), run_dir
         return None, None
 
     def update_run_info(self, run_id, run_status, end_time, run_name):
@@ -753,8 +833,7 @@ class FileStore(AbstractStore):
         inputs: RunInputs = self._get_all_inputs(run_info)
         outputs: RunOutputs = self._get_all_outputs(run_info)
         if not run_info.run_name:
-            run_name = _get_run_name_from_tags(tags)
-            if run_name:
+            if run_name := _get_run_name_from_tags(tags):
                 run_info._set_run_name(run_name)
         return Run(run_info, RunData(metrics, params, tags), inputs, outputs)
 
@@ -769,6 +848,12 @@ class FileStore(AbstractStore):
             )
         run_info = self._get_run_info_from_dir(run_dir)
         if run_info.experiment_id != exp_id:
+            raise MlflowException(
+                f"Run '{run_uuid}' metadata is in invalid state.",
+                databricks_pb2.INVALID_STATE,
+            )
+        # Defense in depth: verify run_id in meta.yaml matches the directory name
+        if run_info.run_id != os.path.basename(run_dir):
             raise MlflowException(
                 f"Run '{run_uuid}' metadata is in invalid state.",
                 databricks_pb2.INVALID_STATE,
@@ -840,14 +925,12 @@ class FileStore(AbstractStore):
 
     def _get_all_metrics(self, run_info):
         parent_path, metric_files = self._get_run_files(run_info, "metric")
-        metrics = []
-        for metric_file in metric_files:
-            metrics.append(
-                self._get_metric_from_file(
-                    parent_path, metric_file, run_info.run_id, run_info.experiment_id
-                )
+        return [
+            self._get_metric_from_file(
+                parent_path, metric_file, run_info.run_id, run_info.experiment_id
             )
-        return metrics
+            for metric_file in metric_files
+        ]
 
     @staticmethod
     def _get_metric_from_line(
@@ -930,10 +1013,7 @@ class FileStore(AbstractStore):
 
     def _get_all_params(self, run_info):
         parent_path, param_files = self._get_run_files(run_info, "param")
-        params = []
-        for param_file in param_files:
-            params.append(self._get_param_from_file(parent_path, param_file))
-        return params
+        return [self._get_param_from_file(parent_path, param_file) for param_file in param_files]
 
     @staticmethod
     def _get_experiment_tag_from_file(parent_path, tag_name):
@@ -943,10 +1023,7 @@ class FileStore(AbstractStore):
 
     def get_all_experiment_tags(self, exp_id):
         parent_path, tag_files = self._get_experiment_files(exp_id)
-        tags = []
-        for tag_file in tag_files:
-            tags.append(self._get_experiment_tag_from_file(parent_path, tag_file))
-        return tags
+        return [self._get_experiment_tag_from_file(parent_path, tag_file) for tag_file in tag_files]
 
     @staticmethod
     def _get_tag_from_file(parent_path, tag_name):
@@ -961,10 +1038,7 @@ class FileStore(AbstractStore):
 
     def _get_all_tags(self, run_info):
         parent_path, tag_files = self._get_run_files(run_info, "tag")
-        tags = []
-        for tag_file in tag_files:
-            tags.append(self._get_tag_from_file(parent_path, tag_file))
-        return tags
+        return [self._get_tag_from_file(parent_path, tag_file) for tag_file in tag_files]
 
     def _list_run_infos(self, experiment_id, view_type):
         self._check_root_dir()
@@ -973,11 +1047,13 @@ class FileStore(AbstractStore):
         experiment_dir = self._get_experiment_path(experiment_id, assert_exists=True)
         run_dirs = list_all(
             experiment_dir,
-            filter_func=lambda x: all(
-                os.path.basename(os.path.normpath(x)) != reservedFolderName
-                for reservedFolderName in FileStore.RESERVED_EXPERIMENT_FOLDERS
-            )
-            and os.path.isdir(x),
+            filter_func=lambda x: (
+                all(
+                    os.path.basename(os.path.normpath(x)) != reservedFolderName
+                    for reservedFolderName in FileStore.RESERVED_EXPERIMENT_FOLDERS
+                )
+                and os.path.isdir(x)
+            ),
             full_path=True,
         )
         run_infos = []
@@ -1074,7 +1150,7 @@ class FileStore(AbstractStore):
         else:
             append_to(metric_path, f"{metric.timestamp} {metric.value} {metric.step} {run_id}\n")
 
-    def _writeable_value(self, tag_value):
+    def _writable_value(self, tag_value):
         if tag_value is None:
             return ""
         elif is_string_type(tag_value):
@@ -1091,16 +1167,16 @@ class FileStore(AbstractStore):
 
     def _log_run_param(self, run_info, param):
         param_path = self._get_param_path(run_info.experiment_id, run_info.run_id, param.key)
-        writeable_param_value = self._writeable_value(param.value)
+        writable_param_value = self._writable_value(param.value)
         if os.path.exists(param_path):
             self._validate_new_param_value(
                 param_path=param_path,
                 param_key=param.key,
                 run_id=run_info.run_id,
-                new_value=writeable_param_value,
+                new_value=writable_param_value,
             )
         make_containing_dirs(param_path)
-        write_to(param_path, writeable_param_value)
+        write_to(param_path, writable_param_value)
 
     def _validate_new_param_value(self, param_path, param_key, run_id, new_value):
         """
@@ -1128,7 +1204,7 @@ class FileStore(AbstractStore):
             experiment_id: String ID of the experiment
             tag: ExperimentRunTag instance to log
         """
-        _validate_tag_name(tag.key)
+        _validate_experiment_tag(tag.key, tag.value)
         experiment = self.get_experiment(experiment_id)
         if experiment.lifecycle_stage != LifecycleStage.ACTIVE:
             raise MlflowException(
@@ -1138,7 +1214,7 @@ class FileStore(AbstractStore):
             )
         tag_path = self._get_experiment_tag_path(experiment_id, tag.key)
         make_containing_dirs(tag_path)
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
 
     def delete_experiment_tag(self, experiment_id, key):
         """
@@ -1177,7 +1253,7 @@ class FileStore(AbstractStore):
         tag_path = self._get_tag_path(run_info.experiment_id, run_info.run_id, tag.key)
         make_containing_dirs(tag_path)
         # Don't add trailing newline
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
 
     def delete_tag(self, run_id, key):
         """
@@ -1210,6 +1286,11 @@ class FileStore(AbstractStore):
         metrics, params, tags = _validate_batch_log_data(metrics, params, tags)
         _validate_batch_log_limits(metrics, params, tags)
         _validate_param_keys_unique(params)
+        # Check every key before writing anything: the write loop below reports any error as
+        # INTERNAL_ERROR, and by then the earlier items in the batch are already written.
+        for name, entities in (("metrics", metrics), ("params", params), ("tags", tags)):
+            for idx, entity in enumerate(entities):
+                _validate_file_store_key(entity.key, f"{name}[{idx}]")
         run_info = self._get_run_info(run_id)
         check_run_is_active(run_info)
         try:
@@ -1349,6 +1430,7 @@ class FileStore(AbstractStore):
 
         for model_output in models:
             model_id = model_output.model_id
+            _validate_path_component(model_id, "model_id")
             output_dir = os.path.join(run_dir, FileStore.OUTPUTS_FOLDER_NAME, model_id)
             if not os.path.exists(output_dir):
                 os.makedirs(output_dir, exist_ok=True)
@@ -1558,11 +1640,13 @@ class FileStore(AbstractStore):
             experiment_dir = self._get_experiment_path(experiment_id, assert_exists=True)
             run_dirs = list_all(
                 experiment_dir,
-                filter_func=lambda x: all(
-                    os.path.basename(os.path.normpath(x)) != reservedFolderName
-                    for reservedFolderName in FileStore.RESERVED_EXPERIMENT_FOLDERS
-                )
-                and os.path.isdir(x),
+                filter_func=lambda x: (
+                    all(
+                        os.path.basename(os.path.normpath(x)) != reservedFolderName
+                        for reservedFolderName in FileStore.RESERVED_EXPERIMENT_FOLDERS
+                    )
+                    and os.path.isdir(x)
+                ),
                 full_path=True,
             )
             for run_dir in run_dirs:
@@ -1678,9 +1762,6 @@ class FileStore(AbstractStore):
         self._write_dict_to_trace_sub_folder(
             trace_dir, FileStore.TRACE_TAGS_FOLDER_NAME, trace_info.tags
         )
-        # Save assessments to its own folder
-        for assessment in trace_info.assessments:
-            self.create_assessment(assessment)
 
     def _convert_trace_info_to_dict(self, trace_info: TraceInfo):
         """
@@ -1697,9 +1778,10 @@ class FileStore(AbstractStore):
         for key, value in dictionary.items():
             # always validate as tag name to make sure the file name is valid
             _validate_tag_name(key)
+            _validate_file_store_key(key)
             tag_path = os.path.join(trace_dir, sub_folder, key)
             # value are written as strings
-            write_to(tag_path, self._writeable_value(value))
+            write_to(tag_path, self._writable_value(value))
 
     def _get_dict_from_trace_sub_folder(self, trace_dir, sub_folder):
         parent_path, files = self._get_resource_files(trace_dir, sub_folder)
@@ -1721,6 +1803,7 @@ class FileStore(AbstractStore):
             The created TraceInfo object from the backend.
         """
         _validate_experiment_id(trace_info.experiment_id)
+        _validate_new_trace_id(trace_info.trace_id)
         experiment_dir = self._get_experiment_path(
             trace_info.experiment_id, view_type=ViewType.ACTIVE_ONLY, assert_exists=True
         )
@@ -1739,6 +1822,11 @@ class FileStore(AbstractStore):
         # Create updated TraceInfo with artifact location tag
         trace_info.tags.update(tags)
         self._save_trace_info(trace_info, trace_dir)
+        # Save assessments to its own folder. They belong to the trace being saved, so
+        # override any trace id they carry, like SqlAlchemyStore.start_trace does.
+        for assessment in trace_info.assessments:
+            assessment.trace_id = trace_info.trace_id
+            self.create_assessment(assessment)
         return trace_info
 
     def get_trace_info(self, trace_id: str) -> TraceInfo:
@@ -1814,6 +1902,7 @@ class FileStore(AbstractStore):
             key: The string key of the tag.
         """
         _validate_tag_name(key)
+        _validate_file_store_key(key)
         trace_dir = self._find_trace_dir(trace_id, assert_exists=True)
         tag_path = os.path.join(trace_dir, FileStore.TRACE_TAGS_FOLDER_NAME, key)
         if not exists(tag_path):
@@ -1828,6 +1917,7 @@ class FileStore(AbstractStore):
         return os.path.join(trace_dir, FileStore.ASSESSMENTS_FOLDER_NAME)
 
     def _get_assessment_path(self, trace_id: str, assessment_id: str) -> str:
+        _validate_path_component(assessment_id, "assessment_id")
         assessments_dir = self._get_assessments_dir(trace_id)
         return os.path.join(assessments_dir, f"{assessment_id}.yaml")
 
@@ -2083,7 +2173,7 @@ class FileStore(AbstractStore):
             except MlflowException:
                 pass
 
-    def _delete_traces(
+    def delete_traces(
         self,
         experiment_id: str,
         max_timestamp_millis: int | None = None,
@@ -2108,10 +2198,11 @@ class FileStore(AbstractStore):
         Returns:
             The number of traces deleted.
         """
+        validate_delete_traces_parameters(max_timestamp_millis, max_traces, trace_ids)
         experiment_path = self._get_experiment_path(experiment_id, assert_exists=True)
         traces_path = os.path.join(experiment_path, FileStore.TRACES_FOLDER_NAME)
         deleted_traces = 0
-        if max_timestamp_millis:
+        if max_timestamp_millis is not None:
             trace_paths = list_all(traces_path, lambda x: os.path.isdir(x), full_path=True)
             trace_info_and_paths = []
             for trace_path in trace_paths:
@@ -2135,6 +2226,8 @@ class FileStore(AbstractStore):
             return deleted_traces
         if trace_ids:
             for trace_id in trace_ids:
+                _validate_path_component(trace_id, "trace_id")
+            for trace_id in trace_ids:
                 trace_path = os.path.join(traces_path, trace_id)
                 # Do not throw if the trace doesn't exist
                 if exists(trace_path):
@@ -2144,13 +2237,13 @@ class FileStore(AbstractStore):
 
     def search_traces(
         self,
-        experiment_ids: list[str],
+        experiment_ids: list[str] | None = None,
         filter_string: str | None = None,
         max_results: int = SEARCH_TRACES_DEFAULT_MAX_RESULTS,
         order_by: list[str] | None = None,
         page_token: str | None = None,
         model_id: str | None = None,
-        sql_warehouse_id: str | None = None,
+        locations: list[str] | None = None,
     ) -> tuple[list[TraceInfo], str | None]:
         """
         Return traces that match the given list of search expressions within the experiments.
@@ -2165,8 +2258,8 @@ class FileStore(AbstractStore):
             page_token: Token specifying the next page of results. It should be obtained from
                 a ``search_traces`` call.
             model_id: If specified, return traces associated with the model ID.
-            sql_warehouse_id: Only used in Databricks. The ID of the SQL warehouse to use for
-                searching traces in inference tables.
+            locations: A list of locations to search over. To search over experiments, provide
+                a list of experiment IDs.
 
         Returns:
             A tuple of a list of :py:class:`TraceInfo <mlflow.entities.TraceInfo>` objects that
@@ -2176,6 +2269,7 @@ class FileStore(AbstractStore):
             some store implementations may not support pagination and thus the returned token would
             not be meaningful in such cases.
         """
+        locations = _resolve_experiment_ids_and_locations(experiment_ids, locations)
         if max_results > SEARCH_MAX_RESULTS_THRESHOLD:
             raise MlflowException(
                 "Invalid value for request parameter max_results. It must be at "
@@ -2183,7 +2277,7 @@ class FileStore(AbstractStore):
                 INVALID_PARAMETER_VALUE,
             )
         traces = []
-        for experiment_id in experiment_ids:
+        for experiment_id in locations:
             trace_infos = self._list_trace_infos(experiment_id)
             traces.extend(trace_infos)
         filtered = SearchTraceUtils.filter(traces, filter_string)
@@ -2249,6 +2343,7 @@ class FileStore(AbstractStore):
             )
         for param in params or []:
             _validate_param(param.key, param.value)
+            _validate_file_store_key(param.key)
 
         name = name or _generate_random_name()
         model_id = f"m-{str(uuid.uuid4()).replace('-', '')}"
@@ -2294,6 +2389,7 @@ class FileStore(AbstractStore):
         """
         for param in params or []:
             _validate_param(param.key, param.value)
+            _validate_file_store_key(param.key)
 
         model = self.get_logged_model(model_id)
         for param in params:
@@ -2304,7 +2400,7 @@ class FileStore(AbstractStore):
             )
             make_containing_dirs(param_path)
             # Don't add trailing newline
-            write_to(param_path, self._writeable_value(param.value))
+            write_to(param_path, self._writable_value(param.value))
 
     def finalize_logged_model(self, model_id: str, status: LoggedModelStatus) -> LoggedModel:
         """
@@ -2340,6 +2436,7 @@ class FileStore(AbstractStore):
         model = self.get_logged_model(model_id)
         for tag in tags:
             _validate_tag_name(tag.key)
+            _validate_file_store_key(tag.key)
             tag_path = os.path.join(
                 self._get_model_dir(model.experiment_id, model.model_id),
                 FileStore.TAGS_FOLDER_NAME,
@@ -2347,7 +2444,7 @@ class FileStore(AbstractStore):
             )
             make_containing_dirs(tag_path)
             # Don't add trailing newline
-            write_to(tag_path, self._writeable_value(tag.value))
+            write_to(tag_path, self._writable_value(tag.value))
 
     def delete_logged_model_tag(self, model_id: str, key: str) -> None:
         """
@@ -2361,6 +2458,7 @@ class FileStore(AbstractStore):
             None
         """
         _validate_tag_name(key)
+        _validate_file_store_key(key)
         model = self.get_logged_model(model_id)
         tag_path = os.path.join(
             self._get_model_dir(model.experiment_id, model.model_id),
@@ -2374,20 +2472,37 @@ class FileStore(AbstractStore):
             )
         os.remove(tag_path)
 
-    def get_logged_model(self, model_id: str) -> LoggedModel:
+    def get_logged_model(self, model_id: str, allow_deleted: bool = False) -> LoggedModel:
         """
         Fetch the logged model with the specified ID.
 
         Args:
             model_id: ID of the model to fetch.
+            allow_deleted: If ``True``, allow fetching logged models in the deleted lifecycle
+                stage. Defaults to ``False``.
 
         Returns:
             The fetched model.
         """
-        return LoggedModel.from_dictionary(self._get_model_dict(model_id))
+        if not allow_deleted:
+            return LoggedModel.from_dictionary(self._get_model_dict(model_id))
+
+        exp_id, model_dir = self._find_model_root(model_id)
+        if model_dir is None:
+            raise MlflowException(
+                f"Model '{model_id}' not found", databricks_pb2.RESOURCE_DOES_NOT_EXIST
+            )
+
+        model = self._get_model_from_dir(model_dir)
+        if model.experiment_id != exp_id:
+            raise MlflowException(
+                f"Model '{model_id}' metadata is in invalid state.", databricks_pb2.INVALID_STATE
+            )
+        return model
 
     def delete_logged_model(self, model_id: str) -> None:
         model = self.get_logged_model(model_id)
+        model.last_updated_timestamp = get_current_time_millis()
         model_dict = self._make_persisted_model_dict(model)
         model_dict["lifecycle_stage"] = LifecycleStage.DELETED
         model_dir = self._get_model_dir(model.experiment_id, model.model_id)
@@ -2397,6 +2512,43 @@ class FileStore(AbstractStore):
             model_dict,
             overwrite=True,
         )
+
+    def _hard_delete_logged_model(self, model_id: str) -> None:
+        model = self.get_logged_model(model_id, allow_deleted=True)
+        model_dir = self._get_model_dir(model.experiment_id, model.model_id)
+        shutil.rmtree(model_dir)
+
+    def _get_deleted_logged_models(self, older_than=0) -> list[str]:
+        current_time = get_current_time_millis()
+        experiment_ids = self._get_active_experiments(False) + self._get_deleted_experiments(False)
+        deleted_models = []
+        for exp_id in experiment_ids:
+            experiment_dir = self._get_experiment_path(exp_id, assert_exists=True)
+            models_folder = os.path.join(experiment_dir, FileStore.MODELS_FOLDER_NAME)
+            if not exists(models_folder):
+                continue
+            model_dirs = list_all(
+                models_folder,
+                filter_func=lambda path: (
+                    all(
+                        os.path.basename(os.path.normpath(path)) != reservedFolderName
+                        for reservedFolderName in FileStore.RESERVED_EXPERIMENT_FOLDERS
+                    )
+                    and os.path.isdir(path)
+                ),
+                full_path=True,
+            )
+            for m_dir in model_dirs:
+                try:
+                    m_dict = self._get_model_info_from_dir(m_dir)
+                except MissingConfigException:
+                    continue
+                if (
+                    m_dict.get("lifecycle_stage") == LifecycleStage.DELETED
+                    and m_dict.get("last_updated_timestamp", 0) <= current_time - older_than
+                ):
+                    deleted_models.append(m_dict["model_id"])
+        return deleted_models
 
     def _get_model_artifact_dir(self, experiment_id: str, model_id: str) -> str:
         return append_to_uri_path(
@@ -2431,6 +2583,7 @@ class FileStore(AbstractStore):
         return model_dict
 
     def _get_model_dir(self, experiment_id: str, model_id: str) -> str:
+        _validate_path_component(model_id, "model_id")
         if not self._has_experiment(experiment_id):
             return None
         return os.path.join(
@@ -2468,10 +2621,7 @@ class FileStore(AbstractStore):
 
     def _get_all_model_tags(self, model_dir: str) -> list[LoggedModelTag]:
         parent_path, tag_files = self._get_resource_files(model_dir, FileStore.TAGS_FOLDER_NAME)
-        tags = []
-        for tag_file in tag_files:
-            tags.append(self._get_tag_from_file(parent_path, tag_file))
-        return tags
+        return [self._get_tag_from_file(parent_path, tag_file) for tag_file in tag_files]
 
     def _get_all_model_params(self, model_dir: str) -> list[LoggedModelParameter]:
         parent_path, param_files = self._get_resource_files(model_dir, FileStore.PARAMS_FOLDER_NAME)
@@ -2608,11 +2758,13 @@ class FileStore(AbstractStore):
             return []
         model_dirs = list_all(
             models_folder,
-            filter_func=lambda x: all(
-                os.path.basename(os.path.normpath(x)) != reservedFolderName
-                for reservedFolderName in FileStore.RESERVED_EXPERIMENT_FOLDERS
-            )
-            and os.path.isdir(x),
+            filter_func=lambda x: (
+                all(
+                    os.path.basename(os.path.normpath(x)) != reservedFolderName
+                    for reservedFolderName in FileStore.RESERVED_EXPERIMENT_FOLDERS
+                )
+                and os.path.isdir(x)
+            ),
             full_path=True,
         )
         models = []
@@ -2725,6 +2877,60 @@ class FileStore(AbstractStore):
         self._save_trace_info(trace_info, trace_dir, overwrite=True)
         return TraceInfoV2.from_v3(trace_info)
 
+    # Evaluation Dataset APIs - Not supported in FileStore
+
+    @filestore_not_supported
+    def create_dataset(
+        self,
+        name: str,
+        tags: dict[str, Any] | None = None,
+        experiment_ids: list[str] | None = None,
+    ):
+        pass
+
+    @filestore_not_supported
+    def get_dataset(self, dataset_id):
+        pass
+
+    @filestore_not_supported
+    def delete_dataset(self, dataset_id):
+        pass
+
+    @filestore_not_supported
+    def search_datasets(
+        self,
+        experiment_ids=None,
+        filter_string=None,
+        max_results=1000,
+        order_by=None,
+        page_token=None,
+    ):
+        pass
+
+    @filestore_not_supported
+    def upsert_dataset_records(self, dataset_id, records):
+        pass
+
+    @filestore_not_supported
+    def set_dataset_tags(self, dataset_id, tags):
+        pass
+
+    @filestore_not_supported
+    def get_dataset_experiment_ids(self, dataset_id):
+        pass
+
+    @filestore_not_supported
+    def delete_dataset_tag(self, dataset_id, key):
+        pass
+
+    @filestore_not_supported
+    def add_dataset_to_experiments(self, dataset_id, experiment_ids):
+        pass
+
+    @filestore_not_supported
+    def remove_dataset_from_experiments(self, dataset_id, experiment_ids):
+        pass
+
     def link_traces_to_run(self, trace_ids: list[str], run_id: str) -> None:
         """
         Link multiple traces to a run by creating entity associations.
@@ -2743,3 +2949,24 @@ class FileStore(AbstractStore):
             "Please use a database-backed store (e.g., SQLAlchemy store) for this feature.",
             error_code=databricks_pb2.INVALID_PARAMETER_VALUE,
         )
+
+    def link_prompts_to_trace(self, trace_id: str, prompt_versions: list[PromptVersion]) -> None:
+        """
+        Link multiple prompt versions to a trace by creating entity associations.
+
+        Args:
+            trace_id: ID of the trace to link prompt versions to.
+            prompt_versions: List of PromptVersion objects to link.
+        """
+        raise MlflowException(
+            "Linking prompts to traces is not supported in FileStore. "
+            "Please use a database-backed store (e.g., SQLAlchemy store) for this feature.",
+            error_code=databricks_pb2.INVALID_PARAMETER_VALUE,
+        )
+
+    # Trace metrics API is not supported in FileStore, override the
+    # abstract method to raise an explicit error.
+
+    @filestore_not_supported
+    def query_trace_metrics(self, *args, **kwargs):
+        pass

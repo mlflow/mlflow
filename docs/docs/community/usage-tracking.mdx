@@ -31,7 +31,7 @@ MLflow complies with GDPR in the following ways:
 - **No Personal Data Collected**: The telemetry data collected is fully anonymized and does not include any personal or sensitive information (e.g., usernames, IP addresses, file names, parameters, or model content). MLflow generates a random UUID for each session for aggregating usage events, which cannot be used to identify or track individual users.
 - **Purpose Limitation**: Data is only used to improve the MLflow project based on aggregate feature usage patterns.
 - **Data Minimization**: Only the minimum necessary metadata is collected to inform project priorities (e.g., feature toggle state, SDK/platform used, version info).
-- **User Control**: Users can opt out of telemetry at any time by setting the environment variable **MLFLOW_DISABLE_TELEMETRY=true** or **DO_NOT_TRACK=true**. MLflow respects these settings immediately without requiring a restart.
+- **User Control**: Users can opt out of telemetry at any time by setting the environment variable **MLFLOW_DISABLE_TELEMETRY=true** or **DO_NOT_TRACK=true** (`1` is also accepted for either). MLflow respects these settings immediately without requiring a restart.
 - **Transparency**: Telemetry endpoints and behavior are documented publicly, and MLflow users can inspect or block the relevant network calls.
 
 For further inquiries or data protection questions, users can file an issue on the [MLflow GitHub repository](https://github.com/mlflow/mlflow/issues).
@@ -58,6 +58,12 @@ The below section outlines the data currently collected in this version of MLflo
       <td>A randomly generated, non-personally identifiable UUID is created for each session—defined as each time MLflow is imported</td>
       <td>45e2751243e84c7e87aca6ac25d75a0d</td>
       <td>As an identifier for the data in current MLflow session</td>
+    </tr>
+    <tr>
+      <td>Unique installation ID</td>
+      <td>A randomly generated, non-personally identifiable UUID is created for each installation—defined as each time MLflow is imported. Added in MLflow 3.7.0.</td>
+      <td>45e2751243e84c7e87aca6ac25d75a0d</td>
+      <td>As an identifier for the data in current MLflow installation</td>
     </tr>
     <tr>
       <td>Source SDK</td>
@@ -126,6 +132,7 @@ The below section outlines the data currently collected in this version of MLflo
 
 **No details about the specific model, code, or weights are collected.** Only the parameters listed under the `Tracked Parameters` column are recorded alongside the event;
 For events with None in the `Tracked Parameters` column, only the event name is recorded. If "MLFLOW_EXPERIMENT_ID" environment variable exists, it is tracked as a param.
+For a comprehensive list of tracked events, please refer to the [source code](https://github.com/mlflow/mlflow/blob/005f8b18186d254286a7d258a564b414f0ee0f75/mlflow/telemetry/events.py).
 
 <Table>
   <thead>
@@ -137,18 +144,13 @@ For events with None in the `Tracked Parameters` column, only the event name is 
   </thead>
   <tbody>
     <tr>
-      <td>import_mlflow</td>
-      <td>None</td>
-      <td>None</td>
-    </tr>
-    <tr>
       <td>create_experiment</td>
       <td>Created Experiment ID (random uuid or integer)</td>
       <td>`{"experiment_id": "0"}`</td>
     </tr>
     <tr>
       <td>create_run</td>
-      <td>Whether the packages in [MODULES_TO_CHECK_IMPORT](https://github.com/mlflow/mlflow/blob/c71fd0d677c1806ba2d5928398435c4de2c25c0e/mlflow/telemetry/constant.py#L19) are imported or not; experiment ID used when creating the run</td>
+      <td>Imported packages among [MODULES_TO_CHECK_IMPORT](https://github.com/mlflow/mlflow/blob/c71fd0d677c1806ba2d5928398435c4de2c25c0e/mlflow/telemetry/constant.py#L19) are imported or not; experiment ID used when creating the run</td>
       <td>`{"imports": ["sklearn"], "experiment_id": "0"}`</td>
     </tr>
     <tr>
@@ -158,8 +160,8 @@ For events with None in the `Tracked Parameters` column, only the event name is 
     </tr>
     <tr>
       <td>get_logged_model</td>
-      <td>None</td>
-      <td>None</td>
+      <td>Imported packages among [MODULES_TO_CHECK_IMPORT](https://github.com/mlflow/mlflow/blob/c71fd0d677c1806ba2d5928398435c4de2c25c0e/mlflow/telemetry/constant.py#L19) are imported or not</td>
+      <td>`{"imports": ["sklearn"]}`</td>
     </tr>
     <tr>
       <td>create_registered_model</td>
@@ -172,9 +174,29 @@ For events with None in the `Tracked Parameters` column, only the event name is 
       <td>None</td>
     </tr>
     <tr>
+      <td>log_model</td>
+      <td>End-to-end log_model call: model flavor and whether it also registered the model</td>
+      <td>`{"flavor": "sklearn", "registered": False}`</td>
+    </tr>
+    <tr>
+      <td>register_model</td>
+      <td>End-to-end register_model call: env_pack type (if any) and the model source scheme</td>
+      <td>`{"env_pack": None, "source_scheme": "models"}`</td>
+    </tr>
+    <tr>
+      <td>env_pack</td>
+      <td>Whether model dependencies were installed while packing the environment for Databricks Model Serving</td>
+      <td>`{"install_dependencies": True}`</td>
+    </tr>
+    <tr>
       <td>create_prompt</td>
       <td>None</td>
       <td>None</td>
+    </tr>
+    <tr>
+      <td>load_prompt</td>
+      <td>Whether alias is used</td>
+      <td>`{"uses_alias": True}`</td>
     </tr>
     <tr>
       <td>start_trace</td>
@@ -182,9 +204,14 @@ For events with None in the `Tracked Parameters` column, only the event name is 
       <td>None</td>
     </tr>
     <tr>
+      <td>traces_received_by_server</td>
+      <td>Type of client (sanitized) that submitted the traces and number of completed traces received</td>
+      <td>`{"source": "MLFLOW_PYTHON_CLIENT", "count": 3}`</td>
+    </tr>
+    <tr>
       <td>log_assessment</td>
-      <td>None</td>
-      <td>None</td>
+      <td>Type of the assessment and source</td>
+      <td>`{"type": "feedback", "source_type": "CODE"}`</td>
     </tr>
     <tr>
       <td>evaluate</td>
@@ -203,8 +230,8 @@ For events with None in the `Tracked Parameters` column, only the event name is 
     </tr>
     <tr>
       <td>prompt_optimization</td>
-      <td>None</td>
-      <td>None</td>
+      <td>Optimizer type, number of prompts, and number of scorers</td>
+      <td>`{"optimizer_type": True, "prompt_count": 5, "scorer_count": 1}`</td>
     </tr>
     <tr>
       <td>log_dataset</td>
@@ -225,6 +252,157 @@ For events with None in the `Tracked Parameters` column, only the event name is 
       <td>log_batch</td>
       <td>Information on whether metrics, parameters, or tags are logged, and the logging mode</td>
       <td>`{"metrics": False, "params": True, "tags": False, "synchronous": False}`</td>
+    </tr>
+    <tr>
+      <td>invoke_custom_judge_model</td>
+      <td>Judge model provider</td>
+      <td>`{"model_provider": "databricks"}`</td>
+    </tr>
+    <tr>
+      <td>make_judge</td>
+      <td>Model provider (extracted from model string if format is provider:model)</td>
+      <td>`{"model_provider": "openai"}`</td>
+    </tr>
+    <tr>
+      <td>align_judge</td>
+      <td>Number of traces provided and optimizer type</td>
+      <td>`{"trace_count": 100, "optimizer_type": "AlignmentOptimizer"}`</td>
+    </tr>
+    <tr>
+      <td>autologging</td>
+      <td>Flavor and metadata</td>
+      <td>`{"flavor": "openai", "log_traces": True, "disable": False}`</td>
+    </tr>
+    <tr>
+      <td>ai_command_run</td>
+      <td>Command key and invocation context (cli or mcp)</td>
+      <td>`{"command_key": "genai/analyze_experiment", "context": "cli"}`</td>
+    </tr>
+    <tr>
+      <td>gateway_start</td>
+      <td>None</td>
+      <td>None</td>
+    </tr>
+    <tr>
+      <td>gateway_create_endpoint</td>
+      <td>Whether fallback config is set, routing strategy, and number of model configs</td>
+      <td>`{"has_fallback_config": true, "routing_strategy": "REQUEST_BASED_TRAFFIC_SPLIT", "num_model_configs": 2}`</td>
+    </tr>
+    <tr>
+      <td>gateway_update_endpoint</td>
+      <td>Whether fallback config is set, routing strategy, and number of model configs (null if not provided)</td>
+      <td>`{"has_fallback_config": false, "routing_strategy": "ROUND_ROBIN", "num_model_configs": 1}`</td>
+    </tr>
+    <tr>
+      <td>gateway_delete_endpoint</td>
+      <td>None</td>
+      <td>None</td>
+    </tr>
+    <tr>
+      <td>gateway_get_endpoint</td>
+      <td>None</td>
+      <td>None</td>
+    </tr>
+    <tr>
+      <td>gateway_list_endpoints</td>
+      <td>Whether filtering by provider</td>
+      <td>`{"filter_by_provider": true}`</td>
+    </tr>
+    <tr>
+      <td>gateway_create_secret</td>
+      <td>Provider name</td>
+      <td>`{"provider": "openai"}`</td>
+    </tr>
+    <tr>
+      <td>gateway_update_secret</td>
+      <td>None</td>
+      <td>None</td>
+    </tr>
+    <tr>
+      <td>gateway_delete_secret</td>
+      <td>None</td>
+      <td>None</td>
+    </tr>
+    <tr>
+      <td>gateway_list_secrets</td>
+      <td>Whether filtering by provider</td>
+      <td>`{"filter_by_provider": false}`</td>
+    </tr>
+    <tr>
+      <td>gateway_invocation</td>
+      <td>Whether streaming is enabled and the invocation type</td>
+      <td>`{"is_streaming": true, "invocation_type": "mlflow_chat_completions"}`</td>
+    </tr>
+    <tr>
+      <td>skill_registry_create_skill_version</td>
+      <td>Source type and version status</td>
+      <td>`{"source_type": "git", "status": "active"}`</td>
+    </tr>
+    <tr>
+      <td>skill_registry_bulk_register_skills</td>
+      <td>Number of requested skills</td>
+      <td>`{"num_skills": 3}`</td>
+    </tr>
+    <tr>
+      <td>skill_registry_register_skill</td>
+      <td>Source type</td>
+      <td>`{"source_type": "local"}`</td>
+    </tr>
+    <tr>
+      <td>skill_registry_import_skills</td>
+      <td>Whether filtering by skill names and number of returned versions on success</td>
+      <td>`{"filters_by_name": true, "num_returned": 3}`</td>
+    </tr>
+    <tr>
+      <td>skill_registry_pull</td>
+      <td>Skill reference type</td>
+      <td>`{"reference_type": "alias"}`</td>
+    </tr>
+    <tr>
+      <td>ui_event</td>
+      <td>A UI interaction event. See the [below table](#ui-interaction-metadata) for a description of the various metadata elements</td>
+      <td>`{ "eventType": "onClick", "componentViewId": "88fc9edd-5e9e-4a17-abd2-c543f505b8eb", "componentId": "mlflow.prompts.list.create", "componentType": "button", timestamp_ns: 1765784028467000000 }`</td>
+    </tr>
+  </tbody>
+</Table>
+
+#### UI Interaction Metadata
+
+This table describes a list of metadata that may be collected together with a given UI interaction log.
+
+<Table>
+  <thead>
+    <tr>
+      <th style={{ width: "20%" }}>Metadata Element</th>
+      <th style={{ width: "40%" }}>Explanation</th>
+      <th style={{ width: "40%" }}>Example</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Component ID of interactive UI elements</td>
+      <td>An ID string of an interactive element (e.g. button, switch, link, input field) in the UI. A log is generated upon clicking, typing, or otherwise interacting with such elements. A comprehensive list of component ID values can be found by [this search query](https://github.com/search?q=repo%3Amlflow%2Fmlflow%20componentId%3D&type=code).</td>
+      <td>`mlflow.prompts.list.create` (identifier for the "Create prompt" button on the prompts page)</td>
+    </tr>
+    <tr>
+      <td>Event type</td>
+      <td>An enumerated categorical value describing the nature of the interaction</td>
+      <td>`onView`, `onClick`, `onValueChange`</td>
+    </tr>
+    <tr>
+      <td>Component type</td>
+      <td>An enumerated categorical value describing the type of component that the interaction happened with</td>
+      <td>`button`, `alert`, `banner`, `radio`, `input`, ...</td>
+    </tr>
+    <tr>
+      <td>Component View ID</td>
+      <td>A randomly generated UUID that is regenerated whenever the UI element rerenders</td>
+      <td>`774db636-5cfa-4ce8-8f56-7e7126dc3439`</td>
+    </tr>
+    <tr>
+      <td>Timestamp</td>
+      <td>The client-side timestamp of when the interaction occurred</td>
+      <td>`1765789548484000`.</td>
     </tr>
   </tbody>
 </Table>
@@ -247,12 +425,12 @@ This approach helps us make MLflow better for everyone, while giving you full co
 MLflow supports opt-out telemetry through either of the following environment variables:
 
 - **MLFLOW_DISABLE_TELEMETRY=true**
-- **DO_NOT_TRACK=true**
+- **DO_NOT_TRACK=true** (or `DO_NOT_TRACK=1`, following the [Console Do Not Track](https://donottrack.sh/) convention)
 
 Setting either of these will **immediately disable telemetry**, no need to re-import MLflow or restart your session.
 
 :::note
-MLflow automatically disables telemetry in the following CI environments.
+MLflow automatically disables telemetry in [**some CI environments**](https://github.com/mlflow/mlflow/blob/de6c11193ce6a68ffec4b33650f75bd163143178/mlflow/telemetry/utils.py#L22).
 If you'd like support for additional CI environments, please [open an issue on our GitHub repository](https://github.com/mlflow/mlflow/issues).
 
 - CI
@@ -265,12 +443,14 @@ If you'd like support for additional CI environments, please [open an issue on o
 - BitBucket
 - AWS CodeBuild
 - BuildKite
+- ...
   :::
 
 ### Scope of the setting
 
 - The environment variable only takes effect in processes where it is explicitly set or inherited.
 - If you spawn subprocesses from a clean environment, those subprocesses may not inherit your shell's environment, and telemetry could remain enabled. e.g. `subprocess.run([...], env={})`
+- Setting this environment variable before running `mlflow server` also disables all UI telemetry
 
 Recommendations to ensure telemetry is consistently disabled across all environments:
 
@@ -289,7 +469,17 @@ assert get_telemetry_client() is None, "Telemetry is enabled"
 
 ### How to opt-out for your organization?
 
-Organizations can disable telemetry by blocking network access to `https://config.mlflow-telemetry.io`. When this endpoint is unreachable, MLflow automatically disables telemetry.
+Aside from setting the environment variables described above, organizations can additionally opt out of telemetry by blocking network access to the `mlflow-telemetry.io` domain. When this domain is unreachable, telemetry will be disabled.
+
+### Opting out of UI telemetry
+
+As described above, the admin of an MLflow server can set the `MLFLOW_DISABLE_TELEMETRY` or `DO_NOT_TRACK`
+environment variables to disable UI telemetry globally for the server. However, if you are not
+an admin (i.e. you have no ability to set environment variables), you can still personally opt
+out from UI telemetry by visiting the "Settings" page in the MLflow UI (introduced in MLflow 3.8.0).
+
+Setting the toggle to "Off" will disable UI telemetry from your device, even if the admin has not
+opted out server-side.
 
 ## What are we doing with this data?
 
