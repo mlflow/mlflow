@@ -2,6 +2,7 @@ from unittest import mock
 
 import mlflow
 from mlflow.tracing.attachments import Attachment
+from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION
 from mlflow.version import IS_TRACING_SDK_ONLY
 
@@ -85,3 +86,72 @@ def test_attachment_upload_inside_server_with_proxied_artifact_root(tmp_path, mo
     attachment_id = Attachment.parse_ref(trace.data.spans[0].inputs["image"])["attachment_id"]
     artifact_repo = handlers._get_trace_artifact_repo(trace.info)
     assert artifact_repo.download_trace_attachment(attachment_id) == image_bytes
+
+
+def _volume_ref(volume_path, owner="mlflow"):
+    attachment = Attachment(content_type="image/png", content_bytes=b"img")
+    return attachment.ref("tr-123", volume_path=volume_path, owner=owner)
+
+
+def _logged_referenced_volumes(trace_id):
+    mlflow.flush_trace_async_logging()
+    metadata = mlflow.get_trace(trace_id).info.trace_metadata
+    prefix = TraceMetadataKey.REFERENCED_VOLUME_PREFIX
+    keys = [key for key in metadata if key.startswith(prefix)]
+    assert all(metadata[key] == "1" for key in keys)
+    return sorted(key.removeprefix(prefix) for key in keys)
+
+
+def test_trace_records_volumes_its_references_point_to():
+    with mlflow.start_span(name="root") as root:
+        root.set_inputs({"photo": _volume_ref("/Volumes/main/claims/photos/a.png", "customer")})
+        with mlflow.start_span(name="model") as child:
+            child.set_inputs({
+                "messages": [{"content": [_volume_ref("/Volumes/main/agents/media/tr/b.png")]}]
+            })
+            child.set_outputs({
+                "image": _volume_ref("/Volumes/main/claims/photos/c.png", "customer")
+            })
+
+    assert _logged_referenced_volumes(root.trace_id) == ["main.agents.media", "main.claims.photos"]
+
+
+def test_setting_inputs_again_drops_volumes_no_longer_referenced():
+    with mlflow.start_span(name="root") as root:
+        root.set_inputs({"photo": _volume_ref("/Volumes/main/claims/photos/a.png", "customer")})
+        with mlflow.start_span(name="model") as child:
+            child.set_inputs({"image": _volume_ref("/Volumes/main/agents/media/tr/b.png")})
+            child.set_inputs({
+                "image": _volume_ref("/Volumes/main/claims/photos/a.png", "customer")
+            })
+
+    assert _logged_referenced_volumes(root.trace_id) == ["main.claims.photos"]
+
+
+def test_trace_without_volume_references_records_no_volumes():
+    with mlflow.start_span(name="root") as span:
+        span.set_inputs({
+            "image": Attachment(content_type="image/png", content_bytes=b"img"),
+            "note": "see /Volumes/main/claims/photos/a.png",
+        })
+
+    assert _logged_referenced_volumes(span.trace_id) == []
+
+
+def test_volume_name_too_long_for_its_metadata_key_is_skipped(monkeypatch):
+    monkeypatch.setattr("mlflow.entities.span._referenced_volume_name_warning_logged", False)
+    long_volume = "v" * 220
+    with (
+        mock.patch("mlflow.entities.span._logger.warning") as mock_warning,
+        mlflow.start_span(name="root") as span,
+    ):
+        span.set_inputs({
+            "photos": [
+                _volume_ref(f"/Volumes/main/claims/{long_volume}/a.png", "customer"),
+                _volume_ref("/Volumes/main/claims/photos/b.png", "customer"),
+            ]
+        })
+
+    assert _logged_referenced_volumes(span.trace_id) == ["main.claims.photos"]
+    mock_warning.assert_called_once()
+    assert f"main.claims.{long_volume}" in mock_warning.call_args[0][0]
