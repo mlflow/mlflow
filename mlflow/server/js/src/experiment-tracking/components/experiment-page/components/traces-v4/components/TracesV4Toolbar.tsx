@@ -13,6 +13,7 @@ import {
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { DetectIssuesButton, shouldEnableSessionGrouping } from '@databricks/web-shared/genai-traces-table';
 import {
+  isClauseComplete,
   TraceFilterButton,
   type TraceFilterButtonProps,
   type ColumnSelectorOption,
@@ -32,7 +33,7 @@ import { TracesV4DateSelector, TracesV4RefreshButton } from './TracesV4DateSelec
 import { TracesV4DisplayButton, type TracesV4ColumnGroup } from './TracesV4DisplayButton';
 import { TracesV4ActionsButton } from './TracesV4ActionsButton';
 import { type TracesV4TraceActions } from '../hooks/useTracesV4TraceActions';
-import { useMlflowTraceFilterFields } from '../utils/filterModel';
+import { isAssessmentRangeOperator, parseAssessmentNumber, useMlflowTraceFilterFields } from '../utils/filterModel';
 
 export interface TracesV4ToolbarParams {
   filterModel: TraceFilterModel;
@@ -225,6 +226,22 @@ export const useTracesV4ToolbarSlots = ({
   });
   const defaultFilterFields = useMlflowTraceFilterFields(assessmentColumns.candidateNames, traces);
   const filterFields = filterFieldsOverride ?? defaultFilterFields;
+  const effectiveValidateFilters = (next: TraceFilterModel): string | undefined => {
+    const hasInvalidAssessmentRange = next.some(
+      (clause) =>
+        (clause.field === 'assessment' || clause.field === 'expectation') &&
+        isClauseComplete(clause) &&
+        isAssessmentRangeOperator(clause.operator) &&
+        parseAssessmentNumber(clause.value) === undefined,
+    );
+    if (hasInvalidAssessmentRange) {
+      return intl.formatMessage({
+        defaultMessage: 'Enter a valid number for numeric comparison operators.',
+        description: 'Validation error when a non-numeric value is used with a numeric assessment filter operator',
+      });
+    }
+    return validateFilters?.(next);
+  };
 
   // While grouped by session the table force-shows the Session column, so lock its column-selector
   // toggle (checked + disabled) rather than letting an unchecking click silently no-op.
@@ -428,7 +445,7 @@ export const useTracesV4ToolbarSlots = ({
         activeCount={activeFilterCount}
         renderTrigger={renderTrigger}
         description={filterDescription}
-        validateFilters={validateFilters}
+        validateFilters={effectiveValidateFilters}
       />
     ),
     rightControls: (
@@ -441,7 +458,7 @@ export const useTracesV4ToolbarSlots = ({
             onClearAll={onClearFilters}
             activeCount={activeFilterCount}
             description={filterDescription}
-            validateFilters={validateFilters}
+            validateFilters={effectiveValidateFilters}
           />
         )}
         {showSessionGrouping && shouldEnableSessionGrouping() && !showSessionViewSwitch && (
