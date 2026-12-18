@@ -3799,6 +3799,68 @@ def test_model_version_prompt_marker_cannot_escape_the_prompt_version_tier(clien
         assert resp.status_code == 403
 
 
+@pytest.mark.parametrize(
+    ("version_tier", "tags", "source"),
+    [
+        ("registered_model_version", [], "s3://bucket/model"),
+        ("prompt_version", [{"key": "mlflow.prompt.is_prompt", "value": "true"}], "dummy-source"),
+    ],
+)
+def test_version_tier_deny_withholds_registered_model_aliases(
+    client, monkeypatch, version_tier, tags, source
+):
+    base = client.tracking_uri
+    owner, pw = create_user(base)
+    name = f"m_{uuid.uuid4().hex[:8]}"
+    with User(owner, pw, monkeypatch):
+        requests.post(
+            url=base + "/api/2.0/mlflow/registered-models/create",
+            json={"name": name, "tags": tags},
+            auth=(owner, pw),
+        ).raise_for_status()
+        requests.post(
+            url=base + "/api/2.0/mlflow/model-versions/create",
+            json={"name": name, "source": source, "tags": tags},
+            auth=(owner, pw),
+        ).raise_for_status()
+        requests.post(
+            url=base + "/api/2.0/mlflow/registered-models/alias",
+            json={"name": name, "alias": "champ", "version": "1"},
+            auth=(owner, pw),
+        ).raise_for_status()
+
+    def fetch():
+        got = requests.get(
+            url=base + "/api/2.0/mlflow/registered-models/get",
+            params={"name": name},
+            auth=(owner, pw),
+        )
+        got.raise_for_status()
+        searched = requests.get(
+            url=base + "/api/2.0/mlflow/registered-models/search",
+            # Search leaves prompts out unless the filter selects them by tag.
+            params={
+                "filter": f"name = '{name}'"
+                + "".join(f" AND tags.`{t['key']}` = '{t['value']}'" for t in tags)
+            },
+            auth=(owner, pw),
+        )
+        searched.raise_for_status()
+        (model,) = searched.json()["registered_models"]
+        return [got.json()["registered_model"], model]
+
+    with User(owner, pw, monkeypatch):
+        for model in fetch():
+            assert model["aliases"] == [{"alias": "champ", "version": "1"}]
+            assert len(model["latest_versions"]) == 1
+
+    grant_role_permission(base, owner, version_tier, "*", "DENY")
+    with User(owner, pw, monkeypatch):
+        for model in fetch():
+            assert model.get("aliases", []) == []
+            assert model.get("latest_versions", []) == []
+
+
 def test_duplicate_prompt_tags_do_not_escape_a_model_deny(client, monkeypatch):
     """The store keeps the LAST duplicate tag value, so `[true, false]` creates a registered model.
 
@@ -8618,6 +8680,123 @@ def test_mcp_server_version_deny_applies_after_creation(fastapi_client, monkeypa
 
 
 @pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_version_deny_withholds_version_derived_server_fields(
+    fastapi_client, monkeypatch, prefix
+):
+    uri = fastapi_client.tracking_uri
+    owner, owner_pw = create_user(uri)
+    denied, denied_pw = create_user(uri)
+    version_icon = {"src": "https://example.com/dark.png", "theme": "dark"}
+    server_icon = {"src": "https://example.com/light.png", "theme": "light"}
+    servers = {
+        "com.test/nodesc": {"name": "com.test/nodesc"},
+        "com.test/owndesc": {
+            "name": "com.test/owndesc",
+            "description": "server-desc",
+            "icons": [server_icon],
+        },
+    }
+    with User(owner, owner_pw, monkeypatch):
+        for name, body in servers.items():
+            requests.post(url=uri + prefix, json=body, auth=(owner, owner_pw)).raise_for_status()
+            requests.post(
+                url=f"{uri}{prefix}/{name}/versions",
+                json={
+                    "server_json": {
+                        "name": name,
+                        "version": "1.0.0",
+                        "description": "version-desc",
+                        "icons": [version_icon],
+                    },
+                    "source": "https://example.com/server.py",
+                    "status": "active",
+                },
+                auth=(owner, owner_pw),
+            ).raise_for_status()
+            requests.post(
+                url=f"{uri}{prefix}/{name}/aliases",
+                json={"alias": "prod", "version": "1.0.0"},
+                auth=(owner, owner_pw),
+            ).raise_for_status()
+    grant_role_permission(uri, denied, "mcp_server", "*", "READ")
+    grant_role_permission(uri, denied, "mcp_server_version", "*", "DENY")
+
+    def fetch(auth):
+        by_name = {
+            name: requests.get(url=f"{uri}{prefix}/{name}", auth=auth).json() for name in servers
+        }
+        resp = requests.get(url=uri + prefix, auth=auth)
+        assert resp.status_code == 200
+        searched = {s["name"]: s for s in resp.json()["mcp_servers"] if s["name"] in servers}
+        return by_name, searched
+
+    with User(owner, owner_pw, monkeypatch):
+        by_name, searched = fetch((owner, owner_pw))
+    for server in (by_name["com.test/nodesc"], searched["com.test/nodesc"]):
+        assert server["description"] == "version-desc"
+        assert [i["source"] for i in server["icons"]] == ["version"]
+        assert server["status"] == "active"
+        assert server["latest_version"] == "1.0.0"
+        assert server["aliases"] == [{"alias": "prod", "version": "1.0.0"}]
+
+    with User(denied, denied_pw, monkeypatch):
+        by_name, searched = fetch((denied, denied_pw))
+    for server in (by_name["com.test/nodesc"], searched["com.test/nodesc"]):
+        assert server["description"] is None
+        assert server["icons"] is None
+        assert server["status"] is None
+        assert server["latest_version"] is None
+        assert server["aliases"] == []
+    # The server's own description and icons are not version data, so they survive.
+    for server in (by_name["com.test/owndesc"], searched["com.test/owndesc"]):
+        assert server["description"] == "server-desc"
+        assert [(i["src"], i["source"]) for i in server["icons"]] == [
+            (server_icon["src"], "server")
+        ]
+        assert server["status"] is None
+        assert server["latest_version"] is None
+        assert server["aliases"] == []
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_version_deny_refuses_a_search_filtering_on_status(
+    fastapi_client, monkeypatch, prefix
+):
+    uri = fastapi_client.tracking_uri
+    owner, owner_pw = create_user(uri)
+    denied, denied_pw = create_user(uri)
+    server_name = "com.test/status-filter"
+    with User(owner, owner_pw, monkeypatch):
+        requests.post(
+            url=uri + prefix, json={"name": server_name}, auth=(owner, owner_pw)
+        ).raise_for_status()
+    grant_role_permission(uri, denied, "mcp_server", "*", "READ")
+    grant_role_permission(uri, denied, "mcp_server_version", "*", "DENY")
+
+    def search(filter_string, auth):
+        return requests.get(url=uri + prefix, params={"filter_string": filter_string}, auth=auth)
+
+    status_filters = [
+        "status = 'active'",
+        "attributes.status = 'active'",
+        "`status` = 'active'",
+        "status='active' AND name LIKE '%'",
+    ]
+    with User(denied, denied_pw, monkeypatch):
+        for filter_string in status_filters:
+            assert search(filter_string, (denied, denied_pw)).status_code == 403, filter_string
+        # An unparsable filter is rejected by the parser before any row is read.
+        assert search("status ==", (denied, denied_pw)).status_code == 400
+        resp = search(f"name = '{server_name}'", (denied, denied_pw))
+        assert resp.status_code == 200
+        assert [s["name"] for s in resp.json()["mcp_servers"]] == [server_name]
+
+    with User(owner, owner_pw, monkeypatch):
+        for filter_string in status_filters:
+            assert search(filter_string, (owner, owner_pw)).status_code == 200, filter_string
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
 def test_mcp_version_grant_widens_as_well_as_narrows(fastapi_client, monkeypatch, prefix):
     """A version grant must be able to raise the action on a version, not only lower it.
 
@@ -8755,6 +8934,57 @@ def test_mcp_access_endpoint_withholds_a_denied_version(fastapi_client, monkeypa
             assert endpoint_id in resp.text or method == "PATCH", f"{method} {route} lost the row"
             leaked = _mcp_version_content_in(resp.text)
             assert not leaked, f"{method} {route} disclosed {leaked}"
+
+
+@pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
+def test_mcp_server_description_redaction_follows_provenance(fastapi_client, monkeypatch, prefix):
+    # Comparing the response description with the version's would answer a denied caller's
+    # guesses: a PATCH matching the version's description came back null, any other was echoed.
+    admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    owner, owner_pw = create_user(fastapi_client.tracking_uri)
+    base = fastapi_client.tracking_uri
+    server_name = f"com.test/description-provenance{prefix.count('ajax')}"
+    version_description = "secret version description"
+    with User(owner, owner_pw, monkeypatch):
+        requests.post(
+            url=base + prefix, json={"name": server_name}, auth=(owner, owner_pw)
+        ).raise_for_status()
+        body = _version_create_body(server_name)
+        body["server_json"]["description"] = version_description
+        requests.post(
+            url=f"{base}{prefix}/{server_name}/versions", json=body, auth=(owner, owner_pw)
+        ).raise_for_status()
+        resp = requests.get(url=f"{base}{prefix}/{server_name}", auth=(owner, owner_pw))
+        assert resp.json()["description"] == version_description
+
+    requests.post(
+        url=f"{base}/api/3.0/mlflow/users/permissions/grant",
+        json={
+            "username": owner,
+            "resource_type": "mcp_server_version",
+            "resource_id": "*",
+            "permission": "DENY",
+        },
+        auth=admin_auth,
+    ).raise_for_status()
+
+    def descriptions():
+        get = requests.get(url=f"{base}{prefix}/{server_name}", auth=(owner, owner_pw))
+        search = requests.get(url=base + prefix, auth=(owner, owner_pw))
+        (listed,) = [s for s in search.json()["mcp_servers"] if s["name"] == server_name]
+        return get.json()["description"], listed["description"]
+
+    with User(owner, owner_pw, monkeypatch):
+        assert descriptions() == (None, None)
+        for guess in ("wrong guess", version_description):
+            resp = requests.patch(
+                url=f"{base}{prefix}/{server_name}",
+                json={"description": guess},
+                auth=(owner, owner_pw),
+            )
+            assert resp.status_code == 200, resp.text
+            assert resp.json()["description"] == guess
+            assert descriptions() == (guess, guess)
 
 
 @pytest.mark.parametrize("prefix", [_MCP_AJAX_PREFIX, _MCP_REST_PREFIX])
@@ -9452,6 +9682,126 @@ def test_dataset_apis_accept_double_encoded_bodies(client):
     add_body = _double_encode({"experiment_ids": [second_exp]})
     assert _send_json(base, "POST", add_path, bob, add_body).status_code == 200
     assert _dataset_names(base, bob, second_exp) == {"bob-ds"}
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_dataset_search_omits_datasets_with_unreadable_linked_experiments(client):
+    base = client.tracking_uri
+    alice = create_user(base)
+    bob = create_user(base)
+    private_exp = _create_experiment(base, alice, "private-exp")
+    shared_exp = _create_experiment(base, alice, "shared-exp")
+    grant = requests.post(
+        f"{base}/api/3.0/mlflow/users/permissions/grant",
+        json={
+            "username": bob[0],
+            "resource_type": "experiment",
+            "resource_id": shared_exp,
+            "permission": "READ",
+        },
+        auth=alice,
+    )
+    assert grant.status_code == 200
+
+    _create_dataset(base, alice, "shared-ds-1", shared_exp)
+    body = {"name": "linked-ds", "experiment_ids": [private_exp, shared_exp]}
+    response = requests.post(f"{base}{_DATASETS_CREATE}", json=body, auth=alice)
+    assert response.status_code == 200
+    linked_id = response.json()["dataset"]["dataset_id"]
+    _create_dataset(base, alice, "shared-ds-2", shared_exp)
+
+    assert requests.get(f"{base}/api/3.0/mlflow/datasets/{linked_id}", auth=bob).status_code == 403
+    assert _dataset_names(base, bob, shared_exp) == {"shared-ds-1", "shared-ds-2"}
+    assert _dataset_names(base, alice, shared_exp) == {"linked-ds", "shared-ds-1", "shared-ds-2"}
+
+    # Newest first, the linked dataset falls on the second page; the filter refetches to fill it.
+    pages = []
+    page_token = None
+    while True:
+        params = {"experiment_ids": shared_exp, "max_results": 1}
+        if page_token:
+            params["page_token"] = page_token
+        response = requests.get(f"{base}{_DATASETS_SEARCH}", params=params, auth=bob)
+        assert response.status_code == 200
+        pages.append([d["name"] for d in response.json().get("datasets", [])])
+        page_token = response.json().get("next_page_token")
+        if not page_token:
+            break
+    assert pages == [["shared-ds-2"], ["shared-ds-1"]]
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
+    indirect=True,
+)
+def test_dataset_search_paging_does_not_reveal_unreadable_datasets(client):
+    base = client.tracking_uri
+    alice = create_user(base)
+    bob = create_user(base)
+    private_exp = _create_experiment(base, alice, "private-exp")
+    shared_exp = _create_experiment(base, alice, "shared-exp")
+    grant = requests.post(
+        f"{base}/api/3.0/mlflow/users/permissions/grant",
+        json={
+            "username": bob[0],
+            "resource_type": "experiment",
+            "resource_id": shared_exp,
+            "permission": "READ",
+        },
+        auth=alice,
+    )
+    assert grant.status_code == 200
+    for name in ["ds-b", "ds-d"]:
+        _create_dataset(base, alice, name, shared_exp)
+
+    searches = [
+        {"max_results": 1, "order_by": ["name ASC"]},
+        {"max_results": 1, "order_by": ["name DESC"]},
+        {"max_results": 2, "order_by": ["name ASC"]},
+        {"max_results": 1, "order_by": ["name ASC"], "filter_string": "name IN ('ds-b', 'ds-c')"},
+        {"max_results": 1, "order_by": ["name DESC"], "filter_string": "name LIKE 'ds-%'"},
+    ]
+
+    def search_pages(auth):
+        # Every page of every search: the dataset names and the token that follows them.
+        results = []
+        for search in searches:
+            pages = []
+            page_token = None
+            while True:
+                body = {"experiment_ids": [shared_exp], **search}
+                if page_token:
+                    body["page_token"] = page_token
+                response = requests.post(f"{base}{_DATASETS_SEARCH}", json=body, auth=auth)
+                assert response.status_code == 200
+                page_token = response.json().get("next_page_token")
+                names = [d["name"] for d in response.json().get("datasets", [])]
+                pages.append((names, page_token))
+                if not page_token:
+                    break
+            results.append(pages)
+        return results
+
+    before = search_pages(bob)
+    assert [names for names, _ in before[0]] == [["ds-b"], ["ds-d"]]
+
+    # Datasets bob cannot read, sorting before, between and after the ones he can.
+    for name in ["ds-a", "ds-c", "ds-e"]:
+        body = {"name": name, "experiment_ids": [private_exp, shared_exp]}
+        response = requests.post(f"{base}{_DATASETS_CREATE}", json=body, auth=alice)
+        assert response.status_code == 200
+
+    assert search_pages(bob) == before
+    assert [names for names, _ in search_pages(alice)[2]] == [
+        ["ds-a", "ds-b"],
+        ["ds-c", "ds-d"],
+        ["ds-e"],
+    ]
 
 
 @pytest.mark.parametrize(
@@ -10468,6 +10818,54 @@ def test_proxy_artifact_root_listing_withholds_denied_run_ids(fastapi_client, mo
 
 
 @pytest.mark.parametrize(
+    "fastapi_client", [{"_MLFLOW_SERVER_SERVE_ARTIFACTS": "true"}], indirect=True
+)
+@pytest.mark.parametrize("api_prefix", ["/api/2.0", "/ajax-api/2.0"])
+def test_proxy_artifact_listing_authorizes_a_path_sent_in_the_body(fastapi_client, api_prefix):
+    # The listing handler reads `path` from a GET JSON body when the query string is empty, so
+    # auth must judge that path rather than the destination root.
+    base = fastapi_client.tracking_uri
+    admin = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    experiment_id = _send_rest_tracking_post_request(
+        base, "/api/2.0/mlflow/experiments/create", {"name": "listing-body-path"}, auth=admin
+    ).json()["experiment_id"]
+    run_id = _send_rest_tracking_post_request(
+        base, "/api/2.0/mlflow/runs/create", {"experiment_id": experiment_id}, auth=admin
+    ).json()["run"]["info"]["run_id"]
+    upload = requests.put(
+        url=f"{base}/api/2.0/mlflow-artifacts/artifacts/{experiment_id}/{run_id}/artifacts/f.txt",
+        data=b"payload",
+        auth=admin,
+    )
+    assert upload.status_code == 200
+
+    url = f"{base}{api_prefix}/mlflow-artifacts/artifacts"
+    run_artifacts = f"{experiment_id}/{run_id}/artifacts"
+
+    experiment_denied = create_user(base)
+    grant_role_permission(base, experiment_denied[0], "experiment", experiment_id, "DENY")
+    for path in (experiment_id, run_artifacts):
+        resp = requests.get(url, json={"path": path}, auth=experiment_denied)
+        assert resp.status_code == 403
+        # Without a Content-Type header the handler still parses the body.
+        resp = requests.get(url, data=json.dumps({"path": path}), auth=experiment_denied)
+        assert resp.status_code == 403
+
+    run_denied = create_user(base)
+    grant_role_permission(base, run_denied[0], "run", "*", "DENY")
+    resp = requests.get(url, json={"path": experiment_id}, auth=run_denied)
+    assert resp.status_code == 200
+    assert run_id not in [f["path"] for f in resp.json().get("files", [])]
+    resp = requests.get(url, json={"path": run_artifacts}, auth=run_denied)
+    assert resp.status_code == 403
+
+    # A permitted caller still lists the path sent in the body.
+    resp = requests.get(url, json={"path": run_artifacts}, auth=create_user(base))
+    assert resp.status_code == 200
+    assert [f["path"] for f in resp.json()["files"]] == ["f.txt"]
+
+
+@pytest.mark.parametrize(
     "client",
     [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}],
     indirect=True,
@@ -10863,3 +11261,26 @@ def test_finalize_logged_model_acts_on_url_model_id(client, monkeypatch):
         assert client.get_logged_model(victim_model.model_id).status == LoggedModelStatus.PENDING
     with User(attacker, attacker_password, monkeypatch):
         assert client.get_logged_model(own_model.model_id).status == LoggedModelStatus.FAILED
+
+
+@pytest.mark.parametrize("path", ["42\\run-id\\artifacts\\f", "42%5Crun-id%5Cartifacts%5Cf"])
+def test_parse_artifact_auth_target_rejects_backslash(path):
+    # Auth splits on `/` only, so a backslash path would otherwise name no experiment and fall
+    # back to the default permission, while some stores serve it from experiment 42.
+    assert auth_module._parse_artifact_auth_target(path).invalid
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "42/0123456789abcdef0123456789abcdef/artifacts/inputs\\mydir/data.csv",
+        "42/0123456789abcdef0123456789abcdef/artifacts/inputs%5Cmydir/data.csv",
+        "42/models/m-1/artifacts/a\\b.txt",
+    ],
+)
+def test_parse_artifact_auth_target_accepts_backslash_that_cannot_change_target(path):
+    # Windows clients build `inputs\mydir` with `os.path.join` in `log_artifacts`. Read either way,
+    # the path names the same experiment and tier, so it is judged as before.
+    target = auth_module._parse_artifact_auth_target(path)
+    assert not target.invalid
+    assert target.experiment_id == "42"

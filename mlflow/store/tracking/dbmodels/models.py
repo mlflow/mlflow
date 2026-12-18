@@ -3089,23 +3089,26 @@ class SqlGatewayEndpoint(Base):
     def __repr__(self):
         return f"<SqlGatewayEndpoint ({self.endpoint_id}, {self.name})>"
 
+    def get_routing_strategy(self) -> RoutingStrategy | None:
+        return RoutingStrategy(self.routing_strategy) if self.routing_strategy else None
+
+    def get_fallback_config(self) -> FallbackConfig | None:
+        if not self.fallback_config_json:
+            return None
+        try:
+            fallback_config_dict = json.loads(self.fallback_config_json)
+
+            return FallbackConfig(
+                strategy=FallbackStrategy(fallback_config_dict.get("strategy"))
+                if fallback_config_dict.get("strategy")
+                else None,
+                max_attempts=fallback_config_dict.get("max_attempts"),
+            )
+        except (json.JSONDecodeError, TypeError):
+            return None
+
     def to_mlflow_entity(self):
-        fallback_config = None
         model_mappings = [m.to_mlflow_entity() for m in self.model_mappings]
-        if self.fallback_config_json:
-            try:
-                fallback_config_dict = json.loads(self.fallback_config_json)
-
-                fallback_config = FallbackConfig(
-                    strategy=FallbackStrategy(fallback_config_dict.get("strategy"))
-                    if fallback_config_dict.get("strategy")
-                    else None,
-                    max_attempts=fallback_config_dict.get("max_attempts"),
-                )
-            except (json.JSONDecodeError, TypeError):
-                pass
-
-        routing_strategy = RoutingStrategy(self.routing_strategy) if self.routing_strategy else None
 
         return GatewayEndpoint(
             endpoint_id=self.endpoint_id,
@@ -3116,8 +3119,8 @@ class SqlGatewayEndpoint(Base):
             last_updated_at=self.last_updated_at,
             created_by=self.created_by,
             last_updated_by=self.last_updated_by,
-            routing_strategy=routing_strategy,
-            fallback_config=fallback_config,
+            routing_strategy=self.get_routing_strategy(),
+            fallback_config=self.get_fallback_config(),
             experiment_id=str(self.experiment_id) if self.experiment_id is not None else None,
             usage_tracking=self.usage_tracking,
             exclude_content=self.exclude_content,
@@ -4430,8 +4433,10 @@ class SqlMCPServer(Base):
             if not isinstance(parent_server_json, dict):
                 parent_server_json = json.loads(parent_server_json)
         description = self.description
+        description_source = "server" if description is not None else None
         if description is None and parent_server_json is not None:
             description = parent_server_json.get("description")
+            description_source = "version" if description is not None else None
         icons = _resolve_mcp_server_icons(
             self.icons,
             parent_server_json.get("icons") if parent_server_json is not None else None,
@@ -4452,6 +4457,7 @@ class SqlMCPServer(Base):
             last_updated_by=self.last_updated_by,
             creation_timestamp=self.created_at,
             last_updated_timestamp=self.last_updated_at,
+            description_source=description_source,
         )
 
 

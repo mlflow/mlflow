@@ -713,6 +713,54 @@ def test_evaluate_passed_ignores_dataset_expectations(server_config, scorer_valu
     assert result.result_df["expected_response/value"].tolist() == ["hello"]
 
 
+def test_evaluate_result_df_includes_list_and_dict_expectations(server_config):
+    @scorer
+    def judged(outputs):
+        return "yes"
+
+    result = mlflow.genai.evaluate(
+        data=[
+            {
+                "inputs": {"q": "x"},
+                "outputs": "hello",
+                "expectations": {
+                    "expected_facts": ["fact 1", "fact 2"],
+                    "expected_schema": {"type": "object"},
+                },
+            }
+        ],
+        scorers=[judged],
+    )
+    assert result.result_df["expected_facts/value"].tolist() == [["fact 1", "fact 2"]]
+    assert result.result_df["expected_schema/value"].tolist() == [{"type": "object"}]
+    # Expectations are not scorer results, so they don't count toward `passed`
+    assert result.passed
+
+
+def test_evaluate_passed_uses_feedback_when_expectation_shares_scorer_name(server_config):
+    @scorer(name="refund_saved")
+    def grade_refund(outputs, expectations):
+        return outputs["refund_saved"] == expectations["refund_saved"]
+
+    result = mlflow.genai.evaluate(
+        data=[
+            {
+                "inputs": {"ticket": "A"},
+                "outputs": {"refund_saved": True},
+                "expectations": {"refund_saved": True},
+            },
+            {
+                "inputs": {"ticket": "B"},
+                "outputs": {"refund_saved": False},
+                "expectations": {"refund_saved": True},
+            },
+        ],
+        scorers=[grade_refund],
+    )
+    assert result.result_df["refund_saved/value"].tolist() == [True, False]
+    assert not result.passed
+
+
 def test_evaluate_passed_ignores_feedback_logged_outside_the_run(server_config):
     @mlflow.trace
     def app(q):
@@ -2456,10 +2504,114 @@ def test_evaluate_with_simulator_creates_single_run(tmp_path):
         "mlflow.genai.simulators.simulator.invoke_model_without_tracing",
         return_value='{"rationale": "Goal achieved!", "result": "yes"}',
     ):
-        mlflow.genai.evaluate(data=simulator, predict_fn=mock_predict_fn, scorers=[])
+        result = mlflow.genai.evaluate(data=simulator, predict_fn=mock_predict_fn, scorers=[])
 
     runs = mlflow.search_runs()
     assert len(runs) == 1
+
+    run = mlflow.get_run(result.run_id)
+    assert len(run.inputs.dataset_inputs) == 1
+    dataset_input = run.inputs.dataset_inputs[0].dataset
+    assert dataset_input.name == "conversational_dataset"
+    assert dataset_input.source_type == "code"
+
+
+def test_evaluate_with_simulator_preserves_managed_dataset_identity(db_uri):
+    mlflow.set_tracking_uri(db_uri)
+    experiment = mlflow.set_experiment("test-experiment")
+    dataset = create_dataset(
+        name="conversation-test-cases",
+        experiment_id=experiment.experiment_id,
+    )
+    dataset.merge_records([{"inputs": {"goal": "get help"}}])
+
+    simulator = ConversationSimulator(
+        test_cases=dataset,
+        max_turns=2,
+        user_agent_class=MockUserAgent,
+    )
+
+    def mock_predict_fn(input: list[dict[str, Any]], **kwargs):
+        return {"content": "Response"}
+
+    model = mlflow.create_external_model(name="simulator-model")
+
+    with mock.patch(
+        "mlflow.genai.simulators.simulator.invoke_model_without_tracing",
+        return_value='{"rationale": "Goal achieved!", "result": "yes"}',
+    ) as mock_invoke:
+        result = mlflow.genai.evaluate(
+            data=simulator,
+            predict_fn=mock_predict_fn,
+            scorers=[has_trace],
+            model_id=model.model_id,
+        )
+
+    mock_invoke.assert_called()
+
+    run = mlflow.get_run(result.run_id)
+    assert result.metrics["has_trace/mean"] == 1.0
+    assert len(run.inputs.dataset_inputs) == 1
+    dataset_input = run.inputs.dataset_inputs[0].dataset
+    assert dataset_input.name == dataset.name
+    assert dataset_input.digest == dataset.digest
+    assert dataset_input.source_type == "mlflow_evaluation_dataset"
+    assert json.loads(dataset_input.source)["dataset_id"] == dataset.dataset_id
+
+    metric = next(
+        m for m in mlflow.get_logged_model(model.model_id).metrics if m.key == "has_trace/mean"
+    )
+    assert metric.dataset_name == dataset.name
+    assert metric.dataset_digest == dataset.digest
+
+
+def test_evaluate_with_simulator_logs_dataset_digest_at_construction(db_uri):
+    mlflow.set_tracking_uri(db_uri)
+    experiment = mlflow.set_experiment("test-experiment")
+    dataset = create_dataset(
+        name="conversation-test-cases",
+        experiment_id=experiment.experiment_id,
+    )
+    dataset.merge_records([{"inputs": {"goal": "get help"}}])
+    simulated_digest = dataset.digest
+
+    simulator = ConversationSimulator(
+        test_cases=dataset,
+        max_turns=2,
+        user_agent_class=MockUserAgent,
+    )
+    dataset.merge_records([{"inputs": {"goal": "never simulated"}}])
+    assert dataset.digest != simulated_digest
+
+    def mock_predict_fn(input: list[dict[str, Any]], **kwargs):
+        return {"content": "Response"}
+
+    model = mlflow.create_external_model(name="simulator-model")
+
+    with mock.patch(
+        "mlflow.genai.simulators.simulator.invoke_model_without_tracing",
+        return_value='{"rationale": "Goal achieved!", "result": "yes"}',
+    ) as mock_invoke:
+        result = mlflow.genai.evaluate(
+            data=simulator,
+            predict_fn=mock_predict_fn,
+            scorers=[has_trace],
+            model_id=model.model_id,
+        )
+
+    mock_invoke.assert_called()
+
+    run = mlflow.get_run(result.run_id)
+    assert len(run.inputs.dataset_inputs) == 1
+    dataset_input = run.inputs.dataset_inputs[0].dataset
+    assert dataset_input.name == dataset.name
+    assert dataset_input.digest == simulated_digest
+    assert json.loads(dataset_input.source)["dataset_id"] == dataset.dataset_id
+
+    metric = next(
+        m for m in mlflow.get_logged_model(model.model_id).metrics if m.key == "has_trace/mean"
+    )
+    assert metric.dataset_digest == simulated_digest
 
 
 def test_evaluate_with_simulator_within_parent_run(tmp_path):

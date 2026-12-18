@@ -158,7 +158,7 @@ def _add_structured_output_instructions(prompt: str) -> str:
 Answer ONLY in JSON and NOT in markdown, following the format:
 
 {
-    "rationale": "Reason for the decision. Start each rationale with `Let's think step by step`.",
+    "rationale": "Reason for the decision.",
     "result": "The category chosen."
 }
 """

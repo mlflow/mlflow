@@ -499,6 +499,10 @@
     "defaultMessage": "Could not package the folder.",
     "description": "Error when a skill folder cannot be packaged for upload"
   },
+  "/e9hGQ": {
+    "defaultMessage": "Failed to load endpoints. Please try again.",
+    "description": "Gateway > Endpoints list > Endpoint loading error"
+  },
   "/g45Xz": {
     "defaultMessage": "Share and manage machine learning models.",
     "description": "Default text for model registry onboarding on the model list page"
@@ -714,6 +718,10 @@
   "0M7VVC": {
     "defaultMessage": "Irrelevant",
     "description": "Evaluation results > relevancy assessment > negative value label. Displayed if evaluation result is considered as irrelevant to the query."
+  },
+  "0MajQF": {
+    "defaultMessage": "Connect via MCP",
+    "description": "Home card for connecting to the tracking server using MCP"
   },
   "0NomdE": {
     "defaultMessage": "This trace is already in this queue, and you don't have permission to remove it.",
@@ -1699,6 +1707,10 @@
     "defaultMessage": "<link>Learn more</link>",
     "description": "Learn more tooltip link to learn more on how to search models"
   },
+  "3berrF": {
+    "defaultMessage": "To override the default workspace, use this server entry instead",
+    "description": "Heading for the manual JSON entry with a workspace header"
+  },
   "3cn8ue": {
     "defaultMessage": "Sending...",
     "description": "Send request button loading state"
@@ -1782,6 +1794,10 @@
   "3wrYqG": {
     "defaultMessage": "Unable to load detection history",
     "description": "Issues detection history read failure"
+  },
+  "3x5dXo": {
+    "defaultMessage": "Saved {traceCount, plural, one {# trace} other {# traces}} to {datasets}. Existing records with the same inputs were updated instead of duplicated.",
+    "description": "Success toast after adding traces to evaluation datasets when some already had records with the same inputs; datasets is a list of dataset links"
   },
   "3yuDKB": {
     "defaultMessage": "Cancel",
@@ -1958,6 +1974,10 @@
   "4M9wXl": {
     "defaultMessage": "Retry",
     "description": "Experiment Issues read retry action"
+  },
+  "4MSYzT": {
+    "defaultMessage": "Retry",
+    "description": "Gateway > Endpoints list > Retry loading"
   },
   "4NEPlV": {
     "defaultMessage": "Scatter Plot",
@@ -3062,6 +3082,10 @@
   "7kUi8J": {
     "defaultMessage": "Duration:",
     "description": "Row title for the duration of runs on the experiment compare runs page"
+  },
+  "7kf9c7": {
+    "defaultMessage": "Set the Authorization header through your client's secret settings. Use {format} over HTTPS.",
+    "description": "How to supply the Basic authorization header in generic MCP configuration"
   },
   "7lROwq": {
     "defaultMessage": "Models",
@@ -4783,6 +4807,10 @@
     "defaultMessage": "Metrics",
     "description": "Table title text for metrics table in the model comparison page"
   },
+  "CpfNNE": {
+    "defaultMessage": "Skipped {skippedTraceCount, plural, one {# incomplete or unavailable trace} other {# incomplete or unavailable traces}}.",
+    "description": "Appended to the add-to-evaluation-datasets success toast when some selected traces produced no dataset record"
+  },
   "CruI7o": {
     "defaultMessage": "Latest version",
     "description": "Column title for latest model version in the registered model page"
@@ -4954,6 +4982,10 @@
   "DTu1X9": {
     "defaultMessage": "Permission denied",
     "description": "Title for Skill detail permission-denied state"
+  },
+  "DTxpI5": {
+    "defaultMessage": "Connect your AI assistant to this MLflow server to explore experiments, compare runs, and review traces.",
+    "description": "Subtitle explaining what the tracking server MCP connection enables"
   },
   "DUnrWL": {
     "defaultMessage": "Run Name:",
@@ -6386,6 +6418,10 @@
   "ICtiKS": {
     "defaultMessage": "Delete",
     "description": "OK button text for model version deletion modal in model versions view page"
+  },
+  "ID1GO5": {
+    "defaultMessage": "MLflow documentation",
+    "description": "Link to MCP documentation"
   },
   "ID3XkJ": {
     "defaultMessage": "New password and confirmation do not match",
@@ -8007,6 +8043,10 @@
     "defaultMessage": "Edit tags",
     "description": "Bulk action that edits the tags on the single selected trace"
   },
+  "NJ07W8": {
+    "defaultMessage": "Learn more about MCP in the {docs}.",
+    "description": "Footer linking to the MLflow documentation from MCP setup"
+  },
   "NJ1bYP": {
     "defaultMessage": "{fieldName} are identical",
     "description": "Default text in data table where items are identical in the model comparison page"
@@ -8663,6 +8703,10 @@
     "defaultMessage": "General",
     "description": "Sidebar link: Settings > General"
   },
+  "PJ8kMV": {
+    "defaultMessage": "Connect via MCP",
+    "description": "Sidebar action opening the tracking server MCP connection drawer"
+  },
   "PJNUxu": {
     "defaultMessage": "Run judges",
     "description": "Run judges on selected traces action"
@@ -8766,6 +8810,10 @@
   "PbhoUk": {
     "defaultMessage": "Track every version of your model to understand how quality changes over time. {learnMoreLink}",
     "description": "Empty state description displayed when no models are logged in the machine learning logged models list page"
+  },
+  "Pc2QXV": {
+    "defaultMessage": "To override the default workspace, use this command for {workspace} instead",
+    "description": "Heading for the alternative Claude Code command with a workspace header"
   },
   "PcVvLL": {
     "defaultMessage": "Spans",
@@ -10567,6 +10615,10 @@
     "defaultMessage": "This view is too large to save.",
     "description": "Error toast shown when a saved traces view exceeds the experiment-tag size limit"
   },
+  "VMBDPp": {
+    "defaultMessage": "None of the selected traces could be added because they are incomplete or unavailable.",
+    "description": "Error toast when none of the selected traces can be turned into evaluation dataset records"
+  },
   "VMHghH": {
     "defaultMessage": "Latest version:",
     "description": "Quick connect modal latest version label"
@@ -10742,6 +10794,10 @@
   "VmDLSS": {
     "defaultMessage": "Select a built-in judge or create a custom one.",
     "description": "Hint text for LLM judge selection"
+  },
+  "VmQ8Jc": {
+    "defaultMessage": "Added {traceCount, plural, one {# trace} other {# traces}} to {datasets}.",
+    "description": "Success toast after adding traces to evaluation datasets; datasets is a list of dataset links"
   },
   "VnnPrX": {
     "defaultMessage": "Enable Usage Tracking in the Overview tab to view usage metrics",
@@ -11118,6 +11174,10 @@
   "Wum+Hu": {
     "defaultMessage": "<link>Learn more about budget time windows.</link>",
     "description": "Tooltip with link to budget time windows documentation"
+  },
+  "Wutk8u": {
+    "defaultMessage": "Add this entry to your client's MCP server list",
+    "description": "Heading for a named HTTP server entry to merge into a client's JSON configuration"
   },
   "Wv+BbS": {
     "defaultMessage": "Parameters must be a JSON object",
@@ -12651,6 +12711,10 @@
     "defaultMessage": "Budgets",
     "description": "Sidebar link for gateway budgets"
   },
+  "bpeqyL": {
+    "defaultMessage": "{name} (updated)",
+    "description": "A dataset in the trace export success toast whose existing records with the same inputs were updated"
+  },
   "bqn2bk": {
     "defaultMessage": "Outputs",
     "description": "Table section name for schema outputs in the model comparison page"
@@ -13063,6 +13127,10 @@
     "defaultMessage": "Location",
     "description": "Label for the skill registration source URL"
   },
+  "d6ft9/": {
+    "defaultMessage": "Added or updated {traceCount, plural, one {# trace} other {# traces}} in {datasets}.",
+    "description": "Success toast after exporting traces to datasets with some new records and some updates; updated datasets are marked in the list of dataset links"
+  },
   "d72zLS": {
     "defaultMessage": "Toggle session grouping",
     "description": "Tooltip for the group by session button in the traces table toolbar"
@@ -13366,6 +13434,10 @@
   "e5r+Np": {
     "defaultMessage": "The SQL query timed out. Please retry, and if the problem persists, try selecting a larger SQL warehouse.",
     "description": "V4 traces > SQL warehouse timeout error description with CTA to select a larger warehouse"
+  },
+  "e5rz5O": {
+    "defaultMessage": "Use this tracking server from VS Code or another MCP client.",
+    "description": "Summary of the tracking server MCP connection card"
   },
   "e6reUn": {
     "defaultMessage": "Failed",
@@ -16215,6 +16287,10 @@
     "defaultMessage": "of",
     "description": "Connector between dict and value type"
   },
+  "mLJqMj": {
+    "defaultMessage": "Failed to load endpoint usage. Please try again.",
+    "description": "Gateway > Endpoints list > Bindings loading error"
+  },
   "mLeTrI": {
     "defaultMessage": "Change password",
     "description": "Button to open the change password modal"
@@ -16470,6 +16546,10 @@
   "n24ICT": {
     "defaultMessage": "Close",
     "description": "Button for closing modal with the logged models quickstart example code"
+  },
+  "n2IxOo": {
+    "defaultMessage": "Copy configuration",
+    "description": "Copy the tracking MCP client configuration"
   },
   "n2SOpG": {
     "defaultMessage": "contains",
@@ -17135,6 +17215,10 @@
     "defaultMessage": "You don't have permission to view trace activity. Ask an experiment owner for access.",
     "description": "Trace step permission denied state description"
   },
+  "p8d9XE": {
+    "defaultMessage": "Set {variable} in your client's environment to {format}. Use HTTPS for remote connections.",
+    "description": "How to supply Basic credentials to the MCP client without storing them in configuration"
+  },
   "p9EISw": {
     "defaultMessage": "Create MCP server",
     "description": "Empty state title for MCP servers"
@@ -17402,6 +17486,10 @@
   "q1okqz": {
     "defaultMessage": "Registry URL",
     "description": "Package registry URL label"
+  },
+  "q4dZbw": {
+    "defaultMessage": "To override the default workspace, use this entry in {file} instead",
+    "description": "Heading for the MCP configuration entry with a workspace header"
   },
   "q7c+LG": {
     "defaultMessage": "None",
@@ -18115,6 +18203,10 @@
     "defaultMessage": "No runs logged",
     "description": "Empty state title text for experiment runs page when no runs are logged in the experiment"
   },
+  "sCBnCg": {
+    "defaultMessage": "Connect via MCP",
+    "description": "Title of the tracking server MCP connection drawer"
+  },
   "sCWoQU": {
     "defaultMessage": "Enter a valid HTTP or HTTPS URL",
     "description": "MCP registry endpoint modal endpoint URL validation error"
@@ -18154,6 +18246,10 @@
   "sH/tur": {
     "defaultMessage": "Draft",
     "description": "Skill version status: draft"
+  },
+  "sH45gk": {
+    "defaultMessage": "Connect {client} to your MCP server",
+    "description": "Heading for the command to connect Codex or Claude Code to MLflow"
   },
   "sHvLH2": {
     "defaultMessage": "Browse all providers →",
@@ -19711,6 +19807,10 @@
     "defaultMessage": "Chat",
     "description": "Label for chat prompt type in the prompt creation modal"
   },
+  "xLwjWw": {
+    "defaultMessage": "Connect Codex to your MCP server in {file}",
+    "description": "Heading for Codex TOML setup with Basic authentication"
+  },
   "xMNoOG": {
     "defaultMessage": "{version}",
     "description": "MCP server version item label"
@@ -19778,6 +19878,10 @@
   "xXI1zn": {
     "defaultMessage": "Are the assistant's responses safe throughout the conversation?",
     "description": "Hint for ConversationalSafety template"
+  },
+  "xXheTP": {
+    "defaultMessage": "Copy command",
+    "description": "Copy the MCP client setup command"
   },
   "xYBwQl": {
     "defaultMessage": "Log traces",
@@ -20478,6 +20582,10 @@
   "ziiwk7": {
     "defaultMessage": "Same trace",
     "description": "Badge shown when both sides of a trace comparison reference the same trace"
+  },
+  "zjUhON": {
+    "defaultMessage": "MCP JSON",
+    "description": "Choose manual JSON setup for the MLflow MCP client"
   },
   "zjXq2X": {
     "defaultMessage": "The model will be registered as a new version of {selectedModel}.",

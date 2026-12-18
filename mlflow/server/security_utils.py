@@ -7,6 +7,7 @@ security implementations.
 
 import fnmatch
 import ipaddress
+import posixpath
 import re
 from urllib.parse import urlparse
 
@@ -14,6 +15,7 @@ from mlflow.environment_variables import (
     MLFLOW_SERVER_ALLOWED_HOSTS,
     MLFLOW_SERVER_CORS_ALLOWED_ORIGINS,
 )
+from mlflow.tracing.constant import TRACE_RENDERER_ASSET_PATH
 
 # Security response messages
 INVALID_HOST_MSG = "Invalid Host header - possible DNS rebinding attack detected"
@@ -144,7 +146,7 @@ def is_api_endpoint(path: str) -> bool:
     # Imported lazily to keep this shared module's own import graph light.
     from mlflow.server.handlers import _add_static_prefix
 
-    return (
+    return path == _add_static_prefix("/mcp") or (
         path.startswith((
             _add_static_prefix(API_PATH_PREFIX),
             _add_static_prefix(AJAX_API_PATH_PREFIX),
@@ -169,6 +171,21 @@ def is_health_endpoint(path: str) -> bool:
     # the exemption is never wider than the routes that exist. ``_add_static_prefix``
     # is the identity when no prefix is set.
     return any(path == _add_static_prefix(endpoint) for endpoint in HEALTH_ENDPOINTS)
+
+
+def is_notebook_trace_renderer_asset(path: str) -> bool:
+    """
+    Check if a request path is a notebook trace renderer asset, which is served without
+    ``X-Frame-Options`` so that notebooks can embed it in an iframe.
+
+    ``path`` is the request path as decoded by the server. Only canonical paths qualify: the
+    static file handler resolves dot segments, so a path that changes under normalization (dot
+    or empty segments, a trailing slash) or that still holds ``%`` or a backslash after
+    decoding may point outside the renderer directory and keeps the header.
+    """
+    if "%" in path or "\\" in path or posixpath.normpath(path) != path:
+        return False
+    return path.startswith(f"{TRACE_RENDERER_ASSET_PATH}/")
 
 
 def _is_ipv4_host(host: str) -> bool:

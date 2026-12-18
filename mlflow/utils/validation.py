@@ -354,6 +354,21 @@ def path_not_unique(name):
     return norm != str(name) or norm == "." or norm.startswith("..") or norm.startswith("/")
 
 
+def _validate_file_store_key(name, path="key"):
+    # The file stores save metric, param and tag keys as files. Windows drops trailing spaces and
+    # periods from path segments, so a key such as "x. " names the same file as "x", and
+    # "foo/.. " names the folder that holds the keys. `path_not_unique` only applies POSIX rules.
+    if is_windows() and any(segment.rstrip(" .") != segment for segment in name.split("/")):
+        raise MlflowException(
+            invalid_value(
+                path,
+                name,
+                "On Windows, names may not have a path segment ending in a space or period.",
+            ),
+            INVALID_PARAMETER_VALUE,
+        )
+
+
 def _validate_metric_name(name, path="name"):
     """Check that `name` is a valid metric name and raise an exception if it isn't."""
     if name is None:
@@ -971,6 +986,30 @@ def _validate_password(password) -> None:
         raise MlflowException.invalid_parameter_value("Password must be at least 12 characters.")
 
 
+def validate_delete_traces_parameters(
+    max_timestamp_millis: int | None = None,
+    max_traces: int | None = None,
+    trace_ids: list[str] | None = None,
+) -> None:
+    """Validate deletion criteria shared by trace store implementations."""
+    if max_timestamp_millis is None and not trace_ids:
+        raise MlflowException.invalid_parameter_value(
+            "Either `max_timestamp_millis` or `trace_ids` must be specified.",
+        )
+    if max_timestamp_millis is not None and trace_ids:
+        raise MlflowException.invalid_parameter_value(
+            "Only one of `max_timestamp_millis` and `trace_ids` can be specified.",
+        )
+    if trace_ids and max_traces is not None:
+        raise MlflowException.invalid_parameter_value(
+            "`max_traces` can't be specified if `trace_ids` is specified.",
+        )
+    if max_traces is not None and max_traces <= 0:
+        raise MlflowException.invalid_parameter_value(
+            f"`max_traces` must be a positive integer, received {max_traces}.",
+        )
+
+
 def _validate_trace_tag(key, value):
     _validate_tag_name(key)
     key = _validate_length_limit("key", MAX_TRACE_TAG_KEY_LENGTH, key)
@@ -1205,8 +1244,9 @@ def _validate_gateway_api_base(url: str) -> None:
 # the provider and with it the default endpoint, and the ``aws_*_endpoint`` options override
 # the AWS endpoints litellm would otherwise derive from the region. ``sagemaker_base_url``
 # replaces the whole SageMaker runtime URL, which litellm then SigV4-signs with the stored AWS
-# credentials. OAuth destinations such as ``gigachat_auth_url`` receive provider credentials and
-# must follow the same policy.
+# credentials. OAuth destinations such as ``gigachat_auth_url`` and ``oauth_token_url`` (the
+# token endpoint for litellm's client-credentials flow) receive provider credentials and must
+# follow the same policy.
 GATEWAY_DESTINATION_KEYS = frozenset({
     "api_base",
     "base_url",
@@ -1217,6 +1257,7 @@ GATEWAY_DESTINATION_KEYS = frozenset({
     "aws_sts_endpoint",
     "sagemaker_base_url",
     "gigachat_auth_url",
+    "oauth_token_url",
 })
 # ``api_base`` is the one validated way to choose the upstream, so the aliases are rejected in
 # ``auth_config`` and nothing egress-controlling may hide in the encrypted, unvalidated
