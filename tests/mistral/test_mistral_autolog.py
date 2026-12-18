@@ -999,6 +999,36 @@ async def test_embeddings_create_async_autolog():
     _assert_embeddings_trace("Embeddings.create_async")
 
 
+@pytest.mark.asyncio
+async def test_embeddings_subclass_autolog():
+    client = Mistral(api_key="test_key")
+
+    class CustomEmbeddings(type(client.embeddings)):
+        pass
+
+    embeddings = CustomEmbeddings(client.sdk_configuration)
+    with (
+        patch(
+            EMBEDDINGS_DO_REQUEST_PATH,
+            return_value=_make_httpx_response(DUMMY_EMBEDDINGS_RESPONSE),
+        ),
+        patch(
+            EMBEDDINGS_DO_REQUEST_ASYNC_PATH,
+            return_value=_make_httpx_response(DUMMY_EMBEDDINGS_RESPONSE),
+        ),
+    ):
+        mlflow.mistral.autolog()
+        embeddings.create(**DUMMY_EMBEDDINGS_REQUEST)
+        await embeddings.create_async(**DUMMY_EMBEDDINGS_REQUEST)
+
+    spans = [trace.data.spans[0] for trace in get_traces()]
+    assert sorted(span.name for span in spans) == [
+        "CustomEmbeddings.create",
+        "CustomEmbeddings.create_async",
+    ]
+    assert [span.span_type for span in spans] == [SpanType.EMBEDDING, SpanType.EMBEDDING]
+
+
 def test_embeddings_create_autolog_error():
     with patch(EMBEDDINGS_DO_REQUEST_PATH, side_effect=RuntimeError("request failed")):
         mlflow.mistral.autolog()

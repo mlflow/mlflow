@@ -157,10 +157,14 @@ class TracingSession:
 
 
 def _get_span_type(instance) -> str:
-    # ``Embeddings`` is the class name in both the mistralai >= 2.0 and < 2.0 layouts.
-    if instance.__class__.__name__ == "Embeddings":
-        return SpanType.EMBEDDING
-    return SpanType.CHAT_MODEL
+    try:
+        # mistralai >= 2.0
+        from mistralai.client.embeddings import Embeddings
+    except ImportError:
+        # mistralai < 2.0
+        from mistralai.embeddings import Embeddings
+
+    return SpanType.EMBEDDING if isinstance(instance, Embeddings) else SpanType.CHAT_MODEL
 
 
 def _end_span(span, inputs, outputs, usage: dict[str, int] | None) -> None:
