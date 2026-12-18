@@ -40,8 +40,8 @@ export const SegmentedProgressBar = ({
         className={className}
       >
         <div
+          style={{ width: `${percentage}%` }}
           css={{
-            width: `${percentage}%`,
             height: '100%',
             backgroundColor: items[0].color,
             transition: 'width 0.4s ease',

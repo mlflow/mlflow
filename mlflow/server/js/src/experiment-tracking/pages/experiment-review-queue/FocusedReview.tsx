@@ -423,80 +423,78 @@ export const FocusedReview = ({
         <div
           css={{
             display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
+            justifyContent: 'flex-end',
             gap: 'var(--db-space-2)',
             marginLeft: 'auto',
           }}
         >
-          <Typography.Text bold css={{ flexShrink: 0 }}>
-            <FormattedMessage
-              defaultMessage="{reviewed} of {total} reviewed ({percentage}%)"
-              description="Review focused view: queue progress summary"
-              values={{ reviewed: reviewedCount, total: totalCount, percentage }}
+          <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
+            <Typography.Text bold css={{ flexShrink: 0 }}>
+              <FormattedMessage
+                defaultMessage="{reviewed} of {total} reviewed ({percentage}%)"
+                description="Review focused view: queue progress summary"
+                values={{ reviewed: reviewedCount, total: totalCount, percentage }}
+              />
+            </Typography.Text>
+            <SegmentedProgressBar
+              items={progressBarItems}
+              percentage={totalCount > maxSegments ? percentage : undefined}
+              css={{ width: 240, height: theme.typography.fontSizeSm }}
             />
-          </Typography.Text>
-          <SegmentedProgressBar
-            items={progressBarItems}
-            percentage={totalCount > maxSegments ? percentage : undefined}
-            css={{ width: 240, height: theme.typography.fontSizeSm }}
-          />
-        </div>
-        <div
-          css={{
-            display: 'flex',
-            justifyContent: 'flex-end',
-            gap: 'var(--db-space-2)',
-          }}
-        >
-          <Button
-            componentId={`${CID}.prev`}
-            icon={<ChevronLeftIcon />}
-            disabled={!prevItemId}
-            aria-label={intl.formatMessage({
-              defaultMessage: 'Previous trace',
-              description: 'Review focused view: previous-trace button',
-            })}
-            onClick={() => prevItemId && onSelect(prevItemId)}
-          />
-          <Button
-            componentId={`${CID}.next`}
-            icon={<ChevronRightIcon />}
-            disabled={!nextItemId}
-            aria-label={intl.formatMessage({
-              defaultMessage: 'Next trace',
-              description: 'Review focused view: next-trace button',
-            })}
-            onClick={() => nextItemId && onSelect(nextItemId)}
-          />
-          <Button
-            componentId={`${CID}.next-unreviewed`}
-            disabled={!nextPendingItemId}
-            onClick={() => nextPendingItemId && onSelect(nextPendingItemId)}
-            endIcon={<ChevronRightIcon />}
-          >
-            <FormattedMessage
-              defaultMessage="Next unreviewed"
-              description="Review focused view: jump to the next pending trace"
-            />
-          </Button>
-          <Tooltip
-            componentId={`${CID}.exit-tooltip`}
-            content={intl.formatMessage({
-              defaultMessage: 'Exit review',
-              description: 'Review focused view: exit review button',
-            })}
-          >
+          </div>
+          <div css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
             <Button
-              componentId={`${CID}.back`}
-              type="tertiary"
-              icon={<CloseSmallIcon />}
+              componentId={`${CID}.prev`}
+              icon={<ChevronLeftIcon />}
+              disabled={!prevItemId}
               aria-label={intl.formatMessage({
+                defaultMessage: 'Previous trace',
+                description: 'Review focused view: previous-trace button',
+              })}
+              onClick={() => prevItemId && onSelect(prevItemId)}
+            />
+            <Button
+              componentId={`${CID}.next`}
+              icon={<ChevronRightIcon />}
+              disabled={!nextItemId}
+              aria-label={intl.formatMessage({
+                defaultMessage: 'Next trace',
+                description: 'Review focused view: next-trace button',
+              })}
+              onClick={() => nextItemId && onSelect(nextItemId)}
+            />
+            <Button
+              componentId={`${CID}.next-unreviewed`}
+              disabled={!nextPendingItemId}
+              onClick={() => nextPendingItemId && onSelect(nextPendingItemId)}
+              endIcon={<ChevronRightIcon />}
+            >
+              <FormattedMessage
+                defaultMessage="Next unreviewed"
+                description="Review focused view: jump to the next pending trace"
+              />
+            </Button>
+            <Tooltip
+              componentId={`${CID}.exit-tooltip`}
+              content={intl.formatMessage({
                 defaultMessage: 'Exit review',
                 description: 'Review focused view: exit review button',
               })}
-              onClick={onBack}
-            />
-          </Tooltip>
+            >
+              <Button
+                componentId={`${CID}.back`}
+                type="tertiary"
+                icon={<CloseSmallIcon />}
+                aria-label={intl.formatMessage({
+                  defaultMessage: 'Exit review',
+                  description: 'Review focused view: exit review button',
+                })}
+                onClick={onBack}
+              />
+            </Tooltip>
+          </div>
         </div>
       </div>
 
