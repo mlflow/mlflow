@@ -57,12 +57,15 @@ def _convert_like_pattern_to_regex(pattern: str, flags: int = 0):
     regex = re.escape(pattern)
     regex = regex.replace("%", ".*").replace("_", ".")
 
+    # SQL LIKE wildcards match any character, including newlines, and a pattern must match the
+    # whole string. `re.DOTALL` lets `.` match newlines, and `\Z` (unlike `$`) does not match
+    # before a trailing newline.
     if not pattern.startswith("%"):
-        regex = "^" + regex
+        regex = r"\A" + regex
     if not pattern.endswith("%"):
-        regex = regex + "$"
+        regex = regex + r"\Z"
 
-    return re.compile(regex, flags)
+    return re.compile(regex, flags | re.DOTALL)
 
 
 def _like(string, pattern):
@@ -1820,6 +1823,10 @@ class SearchTraceUtils(SearchUtils):
     VALID_SPAN_CUSTOM_ATTRIBUTE_COMPARATORS = {"LIKE", "ILIKE", "RLIKE"}
     VALID_METADATA_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "RLIKE", "IS NULL", "IS NOT NULL"}
     NUMERIC_ASSESSMENT_COMPARATORS = {">", ">=", "<", "<="}
+    _JSON_NUMBER_PATTERN = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+    # Below this magnitude every integer has its own double. From here on, different integers share
+    # one, so a numeric comparison can no longer tell them apart.
+    _MAX_EXACT_FLOAT_INTEGER = 2**53
     VALID_ASSESSMENT_COMPARATORS = {
         "!=",
         "=",
@@ -2081,6 +2088,17 @@ class SearchTraceUtils(SearchUtils):
                 )
             return True
         return False
+
+    @classmethod
+    def _parse_assessment_number(cls, value: str) -> float | None:
+        """
+        Returns the number that ``value`` spells in JSON, or ``None`` if it isn't a number that
+        assessment values can be compared against numerically.
+        """
+        if not cls._JSON_NUMBER_PATTERN.fullmatch(value):
+            return None
+        number = float(value)
+        return number if abs(number) < cls._MAX_EXACT_FLOAT_INTEGER else None
 
     @staticmethod
     def _get_sql_json_comparison_func(
@@ -2584,6 +2602,7 @@ class SearchEvaluationDatasetsUtils(SearchUtils):
     @classmethod
     def _get_comparison(cls, comparison):
         comp = super()._get_comparison(comparison)
+        comp["comparator"] = comp["comparator"].upper()
         if isinstance(comp["value"], tuple) and comp["comparator"] != "IN":
             raise MlflowException.invalid_parameter_value(
                 "List values for 'name' are only supported with the IN comparator."
@@ -2895,6 +2914,10 @@ class SearchLoggedModelsPaginationToken:
         filter_string: str | None,
         order_by: list[dict[str, Any]] | None,
     ) -> None:
+        # `decode` turns an empty filter string or order-by list into None, so normalize the
+        # request the same way; otherwise `""` and `[]` never match their own page token.
+        filter_string = filter_string or None
+        order_by = order_by or None
         if self.experiment_ids != experiment_ids:
             raise MlflowException.invalid_parameter_value(
                 f"Experiment IDs in the page token do not match the requested experiment IDs. "

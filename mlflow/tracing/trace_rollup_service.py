@@ -61,6 +61,17 @@ def validate_sql_trace_rollup_startup(backend_store_uri: str | None) -> None:
         )
 
 
+def validate_sql_trace_rollup_store(tracking_store) -> None:
+    if not MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.get():
+        return
+    from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+
+    if not isinstance(tracking_store, SqlAlchemyStore) or tracking_store._has_external_trace_store:
+        raise MlflowException.invalid_parameter_value(
+            "SQL trace rollups require the built-in SQLAlchemy trace store."
+        )
+
+
 def validate_and_resolve_sql_trace_rollup_schedule() -> SqlTraceRollupSchedule:
     """Validate rollup maintenance settings and resolve the five-field UTC cron expression."""
     for variable in (
@@ -113,10 +124,8 @@ def run_sql_trace_rollup_scheduler(tracking_store) -> RollupBuildStats | None:
     if not MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.get():
         return None
 
-    engine = getattr(tracking_store, "engine", None)
-    if engine is None:
-        _logger.info("SQL trace rollup scheduler skipped because the tracking store is not SQL.")
-        return None
+    validate_sql_trace_rollup_store(tracking_store)
+    engine = tracking_store.engine
 
     if not sql_trace_rollup_rows_exist(engine):
         _logger.info(

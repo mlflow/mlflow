@@ -10,6 +10,7 @@ from urllib.parse import quote, urlencode
 from google.protobuf.json_format import MessageToDict
 from google.protobuf.struct_pb2 import Value
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
 from pydantic import BaseModel
 
 from mlflow.entities import (
@@ -123,9 +124,34 @@ from mlflow.utils.uri import append_to_uri_path, append_to_uri_query_params
 DATABRICKS_UC_TABLE_HEADER = "X-Databricks-UC-Table-Name"
 _V5_TRACE_LOCATION_ENDPOINT = "/api/5.0/mlflow/tracing/locations"
 
+# The trace ingest API writes all the spans in a request as one batch and rejects the whole
+# request if the batch is over 10 MiB. Requests are kept under 9 MiB because the server's records
+# are slightly larger than the OTLP spans they're built from.
+_MAX_UC_SPAN_REQUEST_BYTES = 9 * 1024 * 1024
+
 _SEARCH_TRACES_POLL_INTERVAL_SECONDS = 1.0
 
 _logger = logging.getLogger(__name__)
+
+
+def _group_spans_by_size(
+    span_protos: list[OTelProtoSpan], max_bytes: int
+) -> list[list[OTelProtoSpan]]:
+    """
+    Group spans, in order, so that each group's serialized size stays within ``max_bytes``.
+    A span larger than ``max_bytes`` gets a group of its own.
+    """
+    groups = []
+    group_bytes = 0
+    for span_proto in span_protos:
+        size = span_proto.ByteSize()
+        if groups and group_bytes + size <= max_bytes:
+            groups[-1].append(span_proto)
+            group_bytes += size
+        else:
+            groups.append([span_proto])
+            group_bytes = size
+    return groups
 
 
 def _parse_iso_timestamp_ms(timestamp_str: str) -> int:
@@ -747,24 +773,40 @@ class DatabricksTracingRestStore(RestStore):
             return []
 
         endpoint = f"/api/2.0/otel{OTLP_TRACES_PATH}"
-        request = ExportTraceServiceRequest()
-        resource_spans = request.resource_spans.add()
-        resource = getattr(spans[0]._span, "resource", None)
-        resource_spans.resource.CopyFrom(resource_to_otel_proto(resource))
-        scope_spans = resource_spans.scope_spans.add()
-        scope_spans.spans.extend(span.to_otel_proto() for span in spans)
-
-        response = http_request(
-            host_creds=self.get_host_creds(),
-            endpoint=endpoint,
-            method="POST",
-            data=request.SerializeToString(),
-            extra_headers={
-                "Content-Type": "application/x-protobuf",
-                DATABRICKS_UC_TABLE_HEADER: location,
-            },
+        resource = resource_to_otel_proto(getattr(spans[0]._span, "resource", None))
+        groups = _group_spans_by_size(
+            [span.to_otel_proto() for span in spans], _MAX_UC_SPAN_REQUEST_BYTES
         )
-        verify_rest_response(response, endpoint)
+        failed_span_count = 0
+        first_error = None
+        for group in groups:
+            request = ExportTraceServiceRequest()
+            resource_spans = request.resource_spans.add()
+            resource_spans.resource.CopyFrom(resource)
+            resource_spans.scope_spans.add().spans.extend(group)
+            try:
+                response = http_request(
+                    host_creds=self.get_host_creds(),
+                    endpoint=endpoint,
+                    method="POST",
+                    data=request.SerializeToString(),
+                    extra_headers={
+                        "Content-Type": "application/x-protobuf",
+                        DATABRICKS_UC_TABLE_HEADER: location,
+                    },
+                )
+                verify_rest_response(response, endpoint)
+            except Exception as e:
+                if len(groups) == 1:
+                    raise
+                # Keep sending the other groups, so one rejected request doesn't lose them too.
+                failed_span_count += len(group)
+                first_error = first_error or e
+
+        if first_error is not None:
+            raise MlflowException(
+                f"Failed to log {failed_span_count} of {len(spans)} spans: {first_error}"
+            ) from first_error
         return spans
 
     def create_assessment(self, assessment: Assessment) -> Assessment:

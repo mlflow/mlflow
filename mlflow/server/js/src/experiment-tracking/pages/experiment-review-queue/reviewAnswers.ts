@@ -1,3 +1,5 @@
+import { getSerializedExpectationValue } from '@databricks/web-shared/model-trace-explorer';
+
 import type { LabelSchema } from '../../components/label-schemas';
 import type { LabelSchemaValue } from '../../components/label-schemas';
 import { sameUser } from './queuePermissions';
@@ -117,10 +119,14 @@ export const extractPriorAnswers = (assessments: RawTraceAssessment[], reviewerS
       value = assessment.feedback.value;
     } else if (assessment.expectation) {
       kind = 'expectation';
-      value =
-        assessment.expectation.value !== undefined
-          ? assessment.expectation.value
-          : assessment.expectation.serialized_value?.value;
+      const serializedValue = assessment.expectation.serialized_value?.value;
+      if (assessment.expectation.value !== undefined) {
+        value = assessment.expectation.value;
+      } else if (serializedValue !== undefined) {
+        value = getSerializedExpectationValue(serializedValue);
+      } else {
+        value = undefined;
+      }
     } else {
       // Neither feedback nor expectation (e.g. an issue reference) — not an answer.
       continue;

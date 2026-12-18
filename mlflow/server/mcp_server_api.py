@@ -27,6 +27,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import PERMISSION_DENIED, RESOURCE_ALREADY_EXISTS, ErrorCode
 from mlflow.server._request_keys import (
     MCP_SERVER_ALLOWED_ACTIONS,
+    MCP_SERVER_DESCRIPTION_SOURCES,
     SCOPED_MCP_ACCESS_ENDPOINT_FILTER,
     SCOPED_MCP_SERVER_FILTER,
 )
@@ -383,6 +384,8 @@ class MCPServerResponse(BaseModel):
 def _mcp_server_response_with_actions(server: MCPServer, request: Request) -> MCPServerResponse:
     resolver = getattr(request.state, MCP_SERVER_ALLOWED_ACTIONS, None)
     actions = resolver(server.name) if resolver else ["USE", "UPDATE", "DELETE", "MANAGE"]
+    if (sources := getattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, None)) is not None:
+        sources[server.name] = server.description_source
     return MCPServerResponse.from_entity(server).model_copy(update={"allowed_actions": actions})
 
 

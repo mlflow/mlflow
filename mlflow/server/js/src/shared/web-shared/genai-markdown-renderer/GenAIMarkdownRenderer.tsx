@@ -228,6 +228,7 @@ const isCodeSnippetLanguage = (languageString: string): languageString is CodeSn
     case 'python':
     case 'sql':
     case 'text':
+    case 'toml':
     case 'yaml':
       return true;
     default:

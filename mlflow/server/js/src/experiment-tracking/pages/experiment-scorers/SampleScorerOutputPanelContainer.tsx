@@ -315,7 +315,9 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
       currentEvalResult={currentEvalResult}
       assessments={assessments}
       handleRunScorer={handleRunScorer}
-      handleCancel={reset}
+      // Called with no arguments: the button passes its click event, which `reset` would take as the key
+      // of one evaluation to cancel, and find none.
+      handleCancel={() => reset()}
       handlePrevious={handlePrevious}
       handleNext={handleNext}
       totalTraces={data?.length ?? 0}

@@ -13,6 +13,9 @@ defaults:
   run:
     shell: bash
 
+env:
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+
 permissions: {}
 cache-mode: none
 
@@ -293,11 +296,10 @@ jobs:
         id: push
         env:
           RUN_ID: ${{ github.run_id }}
-          REPOSITORY: ${{ github.repository }}
         run: |
           git apply /tmp/${RUN_ID}.diff
           git add .
-          git commit -sm "Autoformat: https://github.com/${REPOSITORY}/actions/runs/${RUN_ID}"
+          git commit -sm "Autoformat: $RUN_URL"
           echo "head_sha=$(git rev-parse HEAD)" >> $GITHUB_OUTPUT
           git push
 
