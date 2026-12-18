@@ -3,6 +3,7 @@ import React, { lazy, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseSmallIcon,
@@ -12,6 +13,7 @@ import {
   Empty,
   Input,
   TableSkeleton,
+  Tooltip,
   Typography,
   useDesignSystemEventComponentCallbacks,
   useDesignSystemTheme,
@@ -286,17 +288,16 @@ export const FocusedReview = ({
   const reviewedCount = items.filter((i) => i.status === 'COMPLETE' || i.status === 'DECLINED').length;
   const totalCount = items.length;
   const percentage = totalCount > 0 ? Math.round((reviewedCount / totalCount) * 100) : 0;
-  // One segment per trace (capped at 100, then proportional), filled blue up to
-  // the reviewed count — ported from the universe review app's progress bar.
+  // Preserve one segment per trace while it stays readable, then switch to a continuous bar.
   const filledColor = theme.colors.blue600;
   const remainingColor = theme.isDarkMode ? theme.colors.blue800 : theme.colors.blue200;
-  const maxSegments = 100;
-  const segmentCount = Math.min(totalCount, maxSegments);
-  const progressBarItems = Array.from({ length: segmentCount }, (_, index) => {
-    const filled =
-      totalCount <= maxSegments ? index < reviewedCount : Math.round((index / maxSegments) * 100) < percentage;
-    return { color: filled ? filledColor : remainingColor };
-  });
+  const maxSegments = 20;
+  const progressBarItems =
+    totalCount > maxSegments
+      ? [{ color: filledColor }, { color: remainingColor }]
+      : Array.from({ length: totalCount }, (_, index) => ({
+          color: index < reviewedCount ? filledColor : remainingColor,
+        }));
 
   // The next still-pending trace after the current one, wrapping around.
   const nextPendingItemId = items
@@ -410,52 +411,93 @@ export const FocusedReview = ({
 
   return (
     <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)', height: '100%' }}>
-      <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
-        <Button componentId={`${CID}.back`} type="tertiary" icon={<CloseSmallIcon />} onClick={onBack}>
-          <FormattedMessage defaultMessage="Exit review" description="Review focused view: exit review button" />
-        </Button>
-        <div css={{ flex: 1 }} />
+      <div
+        css={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 'var(--db-space-2)',
+        }}
+      >
         <StatusTag status={item.status} />
-        {/* Progress across the queue's traces: count/percentage + segmented bar. */}
-        <Typography.Text bold css={{ flexShrink: 0 }}>
-          <FormattedMessage
-            defaultMessage="{reviewed} of {total} reviewed ({percentage}%)"
-            description="Review focused view: queue progress summary"
-            values={{ reviewed: reviewedCount, total: totalCount, percentage }}
-          />
-        </Typography.Text>
-        <SegmentedProgressBar items={progressBarItems} css={{ width: 240, height: theme.typography.fontSizeSm }} />
-        <Button
-          componentId={`${CID}.prev`}
-          icon={<ChevronLeftIcon />}
-          disabled={!prevItemId}
-          aria-label={intl.formatMessage({
-            defaultMessage: 'Previous trace',
-            description: 'Review focused view: previous-trace button',
-          })}
-          onClick={() => prevItemId && onSelect(prevItemId)}
-        />
-        <Button
-          componentId={`${CID}.next`}
-          icon={<ChevronRightIcon />}
-          disabled={!nextItemId}
-          aria-label={intl.formatMessage({
-            defaultMessage: 'Next trace',
-            description: 'Review focused view: next-trace button',
-          })}
-          onClick={() => nextItemId && onSelect(nextItemId)}
-        />
-        <Button
-          componentId={`${CID}.next-unreviewed`}
-          disabled={!nextPendingItemId}
-          onClick={() => nextPendingItemId && onSelect(nextPendingItemId)}
-          endIcon={<ChevronRightIcon />}
+        <div
+          css={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--db-space-2)',
+            marginLeft: 'auto',
+          }}
         >
-          <FormattedMessage
-            defaultMessage="Next unreviewed"
-            description="Review focused view: jump to the next pending trace"
+          <Typography.Text bold css={{ flexShrink: 0 }}>
+            <FormattedMessage
+              defaultMessage="{reviewed} of {total} reviewed ({percentage}%)"
+              description="Review focused view: queue progress summary"
+              values={{ reviewed: reviewedCount, total: totalCount, percentage }}
+            />
+          </Typography.Text>
+          <SegmentedProgressBar
+            items={progressBarItems}
+            percentage={totalCount > maxSegments ? percentage : undefined}
+            css={{ width: 240, height: theme.typography.fontSizeSm }}
           />
-        </Button>
+        </div>
+        <div
+          css={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            gap: 'var(--db-space-2)',
+          }}
+        >
+          <Button
+            componentId={`${CID}.prev`}
+            icon={<ChevronLeftIcon />}
+            disabled={!prevItemId}
+            aria-label={intl.formatMessage({
+              defaultMessage: 'Previous trace',
+              description: 'Review focused view: previous-trace button',
+            })}
+            onClick={() => prevItemId && onSelect(prevItemId)}
+          />
+          <Button
+            componentId={`${CID}.next`}
+            icon={<ChevronRightIcon />}
+            disabled={!nextItemId}
+            aria-label={intl.formatMessage({
+              defaultMessage: 'Next trace',
+              description: 'Review focused view: next-trace button',
+            })}
+            onClick={() => nextItemId && onSelect(nextItemId)}
+          />
+          <Button
+            componentId={`${CID}.next-unreviewed`}
+            disabled={!nextPendingItemId}
+            onClick={() => nextPendingItemId && onSelect(nextPendingItemId)}
+            endIcon={<ChevronRightIcon />}
+          >
+            <FormattedMessage
+              defaultMessage="Next unreviewed"
+              description="Review focused view: jump to the next pending trace"
+            />
+          </Button>
+          <Tooltip
+            componentId={`${CID}.exit-tooltip`}
+            content={intl.formatMessage({
+              defaultMessage: 'Exit review',
+              description: 'Review focused view: exit review button',
+            })}
+          >
+            <Button
+              componentId={`${CID}.back`}
+              type="tertiary"
+              icon={<CloseSmallIcon />}
+              aria-label={intl.formatMessage({
+                defaultMessage: 'Exit review',
+                description: 'Review focused view: exit review button',
+              })}
+              onClick={onBack}
+            />
+          </Tooltip>
+        </div>
       </div>
 
       <div css={{ display: 'flex', gap: 48, flex: 1, minHeight: 0 }}>
@@ -596,20 +638,31 @@ export const FocusedReview = ({
             ) : (
               schemas.map((schema) => {
                 const v = valueFor(schema.name);
-                const answered = v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0);
+                const answered = isAnswered(v);
+                const unansweredColor = priorAnswersFetching ? theme.colors.border : theme.colors.yellow600;
                 return (
                   <div key={schema.schema_id} css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
                     <span
+                      aria-hidden="true"
+                      data-testid={`${CID}.question-status-${answered ? 'check' : 'dot'}.${schema.schema_id}`}
+                      style={{ width: 16, height: 16 }}
                       css={{
-                        display: 'inline-block',
-                        width: 8,
-                        height: 8,
-                        borderRadius: '50%',
-                        backgroundColor: answered ? theme.colors.green600 : theme.colors.yellow600,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: theme.colors.green600,
                         flexShrink: 0,
-                        marginTop: 6,
+                        marginTop: 2,
                       }}
-                    />
+                    >
+                      {answered ? (
+                        <CheckIcon css={{ fontSize: 16 }} />
+                      ) : (
+                        <span
+                          css={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: unansweredColor }}
+                        />
+                      )}
+                    </span>
                     <div
                       css={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}
                     >

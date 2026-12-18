@@ -11,12 +11,44 @@ export type ProgressBarItem = {
  * progress indicator than a single filled bar. The height/width come from the
  * caller via `className` (emotion `css`).
  */
-export const SegmentedProgressBar = ({ items, className }: { items: ProgressBarItem[]; className?: string }) => {
+export const SegmentedProgressBar = ({
+  items,
+  percentage,
+  className,
+}: {
+  items: ProgressBarItem[];
+  percentage?: number;
+  className?: string;
+}) => {
   const { theme } = useDesignSystemTheme();
   const radius = theme.borders.borderRadiusMd;
 
   if (items.length === 0) {
     return null;
+  }
+
+  if (percentage !== undefined) {
+    return (
+      <div
+        data-testid="continuous-progress-bar"
+        css={{
+          height: '100%',
+          overflow: 'hidden',
+          borderRadius: radius,
+          backgroundColor: items[items.length - 1].color,
+        }}
+        className={className}
+      >
+        <div
+          css={{
+            width: `${percentage}%`,
+            height: '100%',
+            backgroundColor: items[0].color,
+            transition: 'width 0.4s ease',
+          }}
+        />
+      </div>
+    );
   }
 
   return (
