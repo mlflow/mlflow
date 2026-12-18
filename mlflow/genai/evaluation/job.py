@@ -42,6 +42,7 @@ def invoke_genai_evaluate_job(
     writing all outputs (dataset input, assessments, aggregate metrics) into
     the pre-existing run identified by `run_id`.
     """
+    # Identifies the caller to the gateway for judge calls; tracking itself goes to the store.
     if username is not None:
         os.environ["MLFLOW_TRACKING_USERNAME"] = username
         if internal_token := _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN.get():
@@ -50,9 +51,28 @@ def invoke_genai_evaluate_job(
     client = MlflowClient()
 
     try:
-        for i in range(0, len(trace_ids), MAX_TRACE_LINKS_PER_REQUEST):
-            client.link_traces_to_run(trace_ids[i : i + MAX_TRACE_LINKS_PER_REQUEST], run_id)
-        traces = client._tracing_client.batch_get_traces(trace_ids)
+        if experiment_id is None:
+            experiment_id = client.get_run(run_id).info.experiment_id
+        # The submitting handler only rejects traces that already exist in another experiment, so
+        # a trace created with a requested ID after submission is dropped here like a missing one.
+        # Decide from metadata alone so out-of-experiment span data is never loaded, and so
+        # in-experiment traces whose spans are not ready yet are still linked to the run.
+        tracing_client = client._tracing_client
+        experiment_trace_ids = {
+            info.trace_id
+            for info in tracing_client.store.batch_get_trace_infos(
+                trace_ids, experiment_ids=[experiment_id]
+            )
+            if str(info.experiment_id) == str(experiment_id)
+        }
+        linked_trace_ids = [trace_id for trace_id in trace_ids if trace_id in experiment_trace_ids]
+        for i in range(0, len(linked_trace_ids), MAX_TRACE_LINKS_PER_REQUEST):
+            client.link_traces_to_run(linked_trace_ids[i : i + MAX_TRACE_LINKS_PER_REQUEST], run_id)
+        traces = (
+            tracing_client.batch_get_traces(linked_trace_ids, experiment_ids=[experiment_id])
+            if linked_trace_ids
+            else []
+        )
         # Reconstructing a custom scorer executes its code, which is permitted only in the
         # executor (never in the tracking server process).
         with _job_executor_scorer_context():

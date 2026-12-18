@@ -22,8 +22,8 @@ export const parseAssessmentSchemas = (assessments: Assessment[]): AssessmentSch
       continue;
     }
 
-    // NOTE: the getAssessmentValue function does not parse
-    // serialized JSON, and just returns them as strings.
+    // NOTE: the getAssessmentValue function returns a serialized number as a number.
+    // It does not parse other serialized JSON, and just returns it as a string.
     const value = getAssessmentValue(assessment);
 
     if (isNil(value)) {

@@ -1,14 +1,26 @@
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
+from urllib3.util.retry import Retry
 
 from mlflow.entities.webhook import Webhook, WebhookAction, WebhookEntity, WebhookEvent
-from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
+from mlflow.environment_variables import (
+    _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS,
+    MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_WEBHOOK_CACHE_TTL,
+)
 from mlflow.store.model_registry.file_store import FileStore
 from mlflow.store.model_registry.sqlalchemy_store import SqlAlchemyStore
-from mlflow.webhooks.delivery import _send_webhook_request, deliver_webhook
+from mlflow.store.model_registry.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
+from mlflow.utils.workspace_context import WorkspaceContext
+from mlflow.webhooks.delivery import (
+    _create_webhook_session,
+    _send_webhook_request,
+    deliver_webhook,
+)
 from mlflow.webhooks.delivery import test_webhook as send_test_webhook
 
 
@@ -23,6 +35,13 @@ def sql_store(tmp_path: Path) -> SqlAlchemyStore:
     db_file = tmp_path / "test.db"
     db_uri = f"sqlite:///{db_file}"
     return SqlAlchemyStore(db_uri)
+
+
+@pytest.fixture
+def workspace_store(db_uri: str) -> Iterator[WorkspaceAwareSqlAlchemyStore]:
+    store = WorkspaceAwareSqlAlchemyStore(db_uri)
+    yield store
+    store.engine.dispose()
 
 
 @pytest.fixture
@@ -122,6 +141,38 @@ def test_deliver_webhook_no_exception_for_file_store(
         mock_logger.error.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("urllib3_version", "expected_kwargs"),
+    [
+        ("1.26.18", {}),
+        ("2.0.0", {"backoff_max": 60.0, "backoff_jitter": 1.0}),
+    ],
+)
+def test_create_webhook_session_retry_kwargs_depend_on_urllib3_version(
+    urllib3_version: str, expected_kwargs: dict[str, float]
+):
+    with (
+        patch("mlflow.webhooks.delivery.urllib3.__version__", urllib3_version),
+        patch("mlflow.webhooks.delivery.Retry", return_value=Retry(total=0)) as mock_retry,
+    ):
+        _create_webhook_session()
+
+    mock_retry.assert_called_once()
+    kwargs = mock_retry.call_args.kwargs
+    assert {k: kwargs[k] for k in ("backoff_max", "backoff_jitter") if k in kwargs} == (
+        expected_kwargs
+    )
+
+
+def test_deliver_webhook_does_not_create_session_without_webhooks(
+    sql_store: SqlAlchemyStore, webhook_event: WebhookEvent, webhook_payload: dict[str, str]
+):
+    with patch("mlflow.webhooks.delivery._get_or_create_webhook_session") as mock_get_session:
+        deliver_webhook(event=webhook_event, payload=webhook_payload, store=sql_store)
+
+    mock_get_session.assert_not_called()
+
+
 def test_test_webhook_rejects_private_ip():
     event = WebhookEvent(WebhookEntity.MODEL_VERSION, WebhookAction.CREATED)
     webhook = Webhook(
@@ -175,3 +226,42 @@ def test_send_webhook_request_omits_workspace_when_disabled(
 
     actual_payload = json.loads(session.post.call_args.kwargs["data"].decode("utf-8"))
     assert "workspace" not in actual_payload
+
+
+def test_deliver_webhook_cache_is_workspace_scoped(
+    workspace_store: WorkspaceAwareSqlAlchemyStore,
+    monkeypatch: pytest.MonkeyPatch,
+    webhook_event: WebhookEvent,
+    webhook_payload: dict[str, str],
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    monkeypatch.setenv(MLFLOW_WEBHOOK_CACHE_TTL.name, "60")
+    # Skip DNS resolution of the webhook hostnames
+    monkeypatch.setenv(_MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS.name, "true")
+    monkeypatch.setattr("mlflow.webhooks.delivery._webhook_cache", None)
+    for workspace in ("team-a", "team-b"):
+        with WorkspaceContext(workspace):
+            workspace_store.create_webhook(
+                name=f"{workspace}-hook",
+                url=f"https://{workspace}.example.com/hook",
+                events=[webhook_event],
+            )
+
+    with (
+        patch("mlflow.webhooks.delivery._webhook_delivery_executor") as mock_executor,
+        patch.object(
+            workspace_store, "list_webhooks_by_event", wraps=workspace_store.list_webhooks_by_event
+        ) as mock_list_webhooks,
+    ):
+        for workspace in ("team-a", "team-b", "team-a"):
+            with WorkspaceContext(workspace):
+                deliver_webhook(event=webhook_event, payload=webhook_payload, store=workspace_store)
+
+    # The second team-a delivery is served from the cache
+    assert mock_list_webhooks.call_count == 2
+    delivered = [c.args[1] for c in mock_executor.submit.call_args_list]
+    assert [(w.workspace, w.url) for w in delivered] == [
+        ("team-a", "https://team-a.example.com/hook"),
+        ("team-b", "https://team-b.example.com/hook"),
+        ("team-a", "https://team-a.example.com/hook"),
+    ]

@@ -1550,7 +1550,7 @@ def update_current_trace(
 
         You can use this function either within a function decorated with ``@mlflow.trace`` or
         within the scope of the `with mlflow.start_span` context manager. If there is no active
-        trace found, this function will raise an exception.
+        trace found, this function logs a warning and returns without updating any trace.
 
         Using within a function decorated with `@mlflow.trace`:
 

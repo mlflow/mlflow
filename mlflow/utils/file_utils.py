@@ -216,8 +216,7 @@ def make_containing_dirs(path):
     directories.
     """
     dir_name = os.path.dirname(path)
-    if not os.path.exists(dir_name):
-        os.makedirs(dir_name)
+    os.makedirs(dir_name, exist_ok=True)
 
 
 class TempDir:
@@ -439,9 +438,14 @@ def path_to_local_sqlite_uri(path):
     """
     Convert local filesystem path to sqlite uri.
     """
-    path = posixpath.abspath(pathname2url(os.path.abspath(path)))
-    prefix = "sqlite://" if sys.platform == "win32" else "sqlite:///"
-    return prefix + path
+    posix_path = pathlib.Path(os.path.abspath(path)).as_posix()
+    if importlib.util.find_spec("sqlalchemy") is None:
+        return f"sqlite:///{posix_path}"
+    # Whether SQLAlchemy URL-decodes SQLite database paths (e.g. `%2B`) depends on its version
+    # (2.1+ does, 1.4/2.0 don't), so let the installed version escape the path.
+    from sqlalchemy.engine import URL
+
+    return URL.create("sqlite", database=posix_path).render_as_string()
 
 
 def local_file_uri_to_path(uri):
@@ -456,6 +460,9 @@ def local_file_uri_to_path(uri):
         # Fix for retaining server name in UNC path.
         if is_windows() and parsed_path.netloc:
             return urllib.request.url2pathname(rf"\\{parsed_path.netloc}{path}")
+    # Since Python 3.14, `url2pathname` discards everything after "?" or "#". Percent-encode
+    # them so they stay literal path characters, as on earlier Python versions.
+    path = path.replace("?", "%3F").replace("#", "%23")
     return urllib.request.url2pathname(path)
 
 
@@ -470,7 +477,9 @@ def get_local_path_or_none(path_or_uri):
         return None
 
 
-def download_file_using_http_uri(http_uri, download_path, chunk_size=100000000, headers=None):
+def download_file_using_http_uri(
+    http_uri, download_path, chunk_size=100000000, headers=None, verify=True
+):
     """
     Downloads a file specified using the `http_uri` to a local `download_path`. This function
     uses a `chunk_size` to ensure an OOM error is not raised a large file is downloaded.
@@ -480,7 +489,9 @@ def download_file_using_http_uri(http_uri, download_path, chunk_size=100000000, 
     """
     if headers is None:
         headers = {}
-    with cloud_storage_http_request("get", http_uri, stream=True, headers=headers) as response:
+    with cloud_storage_http_request(
+        "get", http_uri, stream=True, headers=headers, verify=verify
+    ) as response:
         augmented_raise_for_status(response)
         with open(download_path, "wb") as output_file:
             for chunk in response.iter_content(chunk_size=chunk_size):
@@ -572,13 +583,26 @@ def parallelized_download_file_using_http_uri(
         # GCP files could be transcoded, in which case the range header is ignored.
         # Test if this is the case by downloading one chunk and seeing if it's larger than the
         # requested size. If yes, let that be the file; if not, continue downloading more chunks.
-        download_chunk(
-            range_start=chunk.start,
-            range_end=chunk.end,
-            headers=headers,
-            download_path=download_path,
-            http_uri=http_uri,
-        )
+        # Callers only retry chunks returned in `failed_downloads`, so retry the probe here.
+        num_retries = _MLFLOW_MPD_NUM_RETRIES.get()
+        for attempt in range(num_retries + 1):
+            try:
+                download_chunk(
+                    range_start=chunk.start,
+                    range_end=chunk.end,
+                    headers=headers,
+                    download_path=download_path,
+                    http_uri=http_uri,
+                    allow_ignored_range=True,
+                )
+                break
+            except Exception as e:
+                if attempt == num_retries:
+                    raise
+                _logger.debug(
+                    f"Failed to download chunk {chunk.index} for {chunk.path}: {e}. Retrying."
+                )
+                time.sleep(_MLFLOW_MPD_RETRY_INTERVAL_SECONDS.get())
         downloaded_size = os.path.getsize(download_path)
         # If downloaded size was equal to the chunk size it would have been downloaded serially,
         # so we don't need to consider this here

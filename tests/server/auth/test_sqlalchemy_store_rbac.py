@@ -30,7 +30,7 @@ _RESOURCE_GRANT_CASES = [
     for resource_type in sorted(_SKILL_REGISTRY_RESOURCE_TYPES)
     for permission in (READ, EDIT, MANAGE)
 ]
-from mlflow.server.auth.sqlalchemy_store import SqlAlchemyStore
+from mlflow.server.auth.sqlalchemy_store import NamedRoleGrant, PerUserGrant, SqlAlchemyStore
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 from tests.helper_functions import random_str
@@ -69,8 +69,41 @@ def test_create_role(store):
 
 def test_create_role_duplicate(store):
     store.create_role(name="viewer", workspace="ws1")
-    with pytest.raises(MlflowException, match="already exists"):
+    with pytest.raises(MlflowException, match="already exists") as exc:
         store.create_role(name="viewer", workspace="ws1")
+    assert exc.value.message == "Role (name=viewer, workspace=ws1) already exists."
+
+
+_INVALID_ROLE_FIELDS = [
+    ({"name": "a" * 256}, "'Role name' exceeds the maximum length of 255"),
+    ({"description": "d" * 1025}, "'Role description' exceeds the maximum length of 1024"),
+    ({"name": "role\x00name"}, "'Role name' cannot contain NUL"),
+    ({"description": "role\x00name"}, "'Role description' cannot contain NUL"),
+]
+
+
+@pytest.mark.parametrize(("kwargs", "match"), _INVALID_ROLE_FIELDS)
+def test_create_role_rejects_values_the_database_would_refuse(store, kwargs, match):
+    with pytest.raises(MlflowException, match=match) as exc:
+        store.create_role(**{"name": "viewer", "workspace": "ws1", **kwargs})
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert store.list_roles(["ws1"]) == []
+
+
+def test_create_role_accepts_max_length_fields(store):
+    role = store.create_role(name="a" * 255, workspace="ws1", description="d" * 1024)
+    assert len(role.name) == 255
+    assert len(role.description) == 1024
+
+
+@pytest.mark.parametrize(("kwargs", "match"), _INVALID_ROLE_FIELDS)
+def test_update_role_rejects_values_the_database_would_refuse(store, kwargs, match):
+    role = store.create_role(name="viewer", workspace="ws1", description="desc")
+    with pytest.raises(MlflowException, match=match):
+        store.update_role(role.id, **kwargs)
+    unchanged = store.get_role(role.id)
+    assert unchanged.name == "viewer"
+    assert unchanged.description == "desc"
 
 
 def test_create_role_same_name_different_workspace(store):
@@ -193,6 +226,25 @@ def test_list_users_with_roles_eager_loads_in_one_batch(store, user, user2):
     assert {(r.workspace, r.name) for r in by_username[user2.username]} == {("ws3", "other")}
 
 
+def test_list_users_with_roles_scoped_to_workspace(store, user, user2):
+    admin = store.create_user(random_str(), random_str(), is_admin=True)
+    requester = store.create_user(random_str(), random_str())
+    outsider = store.create_user(random_str(), random_str())
+    store.assign_role_to_user(user.id, store.create_role(name="viewer", workspace="ws1").id)
+    store.assign_role_to_user(user2.id, store.create_role(name="editor", workspace="ws1").id)
+    store.assign_role_to_user(outsider.id, store.create_role(name="other", workspace="ws2").id)
+
+    scoped = store.list_users_with_roles(workspace="ws1", requester=requester.username)
+
+    assert {u.username for u, _ in scoped} == {
+        admin.username,
+        requester.username,
+        user.username,
+        user2.username,
+    }
+    assert outsider.username in {u.username for u, _ in store.list_users_with_roles()}
+
+
 def test_list_user_present_workspaces(store, user):
     # No assignments → empty set.
     assert store.list_user_present_workspaces(user.id) == set()
@@ -287,8 +339,12 @@ def test_add_role_permission_wildcard(store):
 def test_add_role_permission_duplicate(store):
     role = store.create_role(name="viewer", workspace="ws1")
     store.add_role_permission(role.id, "experiment", "123", "READ")
-    with pytest.raises(MlflowException, match="already exists"):
+    with pytest.raises(MlflowException, match="already exists") as exc:
         store.add_role_permission(role.id, "experiment", "123", "EDIT")
+    assert exc.value.message == (
+        f"Role permission (role_id={role.id}, resource_type=experiment, "
+        "resource_pattern=123) already exists."
+    )
 
 
 def test_add_role_permission_invalid_permission(store):
@@ -540,6 +596,111 @@ def test_unassign_role_not_found(store, user):
         store.unassign_role_from_user(user.id, 99999)
 
 
+# ---- Synthetic per-user roles are not writable through the role API ----
+
+
+def _synthetic_role(store, user):
+    store.grant_user_permission(user.username, "experiment", "1", "READ")
+    return store.get_role_by_name(DEFAULT_WORKSPACE_NAME, f"__user_{user.id}__")
+
+
+def _role_rows(store, role_id):
+    return [
+        (p.resource_type, p.resource_pattern, p.permission)
+        for p in store.list_role_permissions(role_id)
+    ]
+
+
+def test_add_role_permission_rejects_synthetic_role(store, user):
+    role = _synthetic_role(store, user)
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.add_role_permission(role.id, "workspace", "*", "MANAGE")
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.add_role_permission(role.id, "experiment", "2", "READ")
+    assert _role_rows(store, role.id) == [("experiment", "1", "READ")]
+
+
+def test_add_role_permission_accepts_reserved_prefix_role_outside_synthetic_pattern(store):
+    # Names matching only the reserved prefix (not ``__user_<int>__``) are not per-user roles,
+    # e.g. rows created before the prefix reservation.
+    role = store.create_role(name="viewer", workspace="ws1")
+    with store.ManagedSessionMaker(read_only=False) as session:
+        store._get_role(session, role.id).name = "__user_alice"
+    store.add_role_permission(role.id, "experiment", "1", "READ")
+    assert _role_rows(store, role.id) == [("experiment", "1", "READ")]
+
+
+def test_create_role_rejects_reserved_user_prefix_case_insensitively(store):
+    with pytest.raises(MlflowException, match="reserved '__user_' prefix"):
+        store.create_role(name="__USER_1__", workspace="ws1")
+    role = store.create_role(name="viewer", workspace="ws1")
+    with pytest.raises(MlflowException, match="reserved '__user_' prefix"):
+        store.update_role(role.id, name="__User_1__")
+
+
+def test_role_api_rejects_synthetic_role_name_in_other_case(store, user, user2):
+    # Case-insensitive collations resolve the per-user lookup for ``__user_<id>__`` to a role
+    # stored with different casing, so the guards must treat it as the per-user role too.
+    role = store.create_role(name="viewer", workspace=DEFAULT_WORKSPACE_NAME)
+    rp = store.add_role_permission(role.id, "experiment", "1", "READ")
+    with store.ManagedSessionMaker(read_only=False) as session:
+        store._get_role(session, role.id).name = f"__USER_{user.id}__"
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.add_role_permission(role.id, "experiment", "2", "READ")
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.update_role_permission(rp.id, "MANAGE")
+    with pytest.raises(MlflowException, match="per-user role of another user"):
+        store.assign_role_to_user(user2.id, role.id)
+    store.assign_role_to_user(user.id, role.id)
+
+
+def test_update_role_permission_rejects_synthetic_role(store, user):
+    role = _synthetic_role(store, user)
+    [rp] = store.list_role_permissions(role.id)
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.update_role_permission(rp.id, "MANAGE")
+    assert store.get_role_permission(rp.id).permission == "READ"
+
+
+def test_update_role_rejects_renaming_synthetic_role(store, user):
+    role = _synthetic_role(store, user)
+    with pytest.raises(MlflowException, match="per-user role"):
+        store.update_role(role.id, name="x")
+    assert store.get_role(role.id).name == f"__user_{user.id}__"
+    updated = store.update_role(role.id, description="notes")
+    assert updated.name == f"__user_{user.id}__"
+    assert updated.description == "notes"
+
+
+def test_assign_role_to_user_rejects_another_users_synthetic_role(store, user, user2):
+    role = _synthetic_role(store, user)
+    with pytest.raises(MlflowException, match="per-user role of another user"):
+        store.assign_role_to_user(user2.id, role.id)
+    assert store.list_user_roles(user2.id) == []
+    # The owner can still receive direct grants.
+    store.grant_user_permission(user.username, "experiment", "2", "EDIT")
+    assert _role_rows(store, role.id) == [
+        ("experiment", "1", "READ"),
+        ("experiment", "2", "EDIT"),
+    ]
+
+
+def test_assign_role_to_user_accepts_own_synthetic_role(store, user):
+    role = _synthetic_role(store, user)
+    store.unassign_role_from_user(user.id, role.id)
+    assignment = store.assign_role_to_user(user.id, role.id)
+    assert assignment.role_id == role.id
+
+
+def test_synthetic_role_rows_stay_removable_through_role_api(store, user):
+    role = _synthetic_role(store, user)
+    [rp] = store.list_role_permissions(role.id)
+    store.remove_role_permission(rp.id)
+    store.unassign_role_from_user(user.id, role.id)
+    store.delete_role(role.id)
+    assert store.list_user_roles(user.id) == []
+
+
 def test_list_user_roles(store, user):
     r1 = store.create_role(name="viewer", workspace="ws1")
     r2 = store.create_role(name="editor", workspace="ws2")
@@ -615,6 +776,43 @@ def test_get_role_permission_deny_is_not_lifted_by_a_positive_grant(store, user,
         store.assign_role_to_user(user.id, role.id)
 
     assert store.get_role_permission_for_resource(user.id, "experiment", "1", "ws1") == expected
+
+
+@pytest.mark.parametrize("spelling", ["01", " 1", "+1"])
+def test_get_role_permission_matches_every_spelling_of_an_experiment_id(store, user, spelling):
+    role = store.create_role(name="denied", workspace="ws1")
+    store.add_role_permission(role.id, "experiment", "1", "DENY")
+    store.assign_role_to_user(user.id, role.id)
+
+    assert store.get_role_permission_for_resource(user.id, "experiment", spelling, "ws1") == DENY
+
+
+def test_add_role_permission_stores_the_canonical_experiment_id(store):
+    role = store.create_role(name="canonical", workspace="ws1")
+    store.add_role_permission(role.id, "experiment", "01", "READ")
+    store.add_role_permission(role.id, "scorer", "+1/my%2Fscorer", "DENY")
+
+    patterns = {(p.resource_type, p.resource_pattern) for p in store.list_role_permissions(role.id)}
+    assert patterns == {("experiment", "1"), ("scorer", "1/my%2Fscorer")}
+
+
+def test_user_grants_on_an_experiment_id_spelling_are_revoked_by_another(store, user):
+    store.grant_user_resource_permission(user.username, "experiment", "01", "READ")
+    assert store.get_experiment_permission("1", user.username).permission == "READ"
+
+    store.revoke_user_resource_permission(user.username, "experiment", " 1")
+    with pytest.raises(MlflowException, match="not found"):
+        store.get_experiment_permission("1", user.username)
+
+
+def test_legacy_experiment_and_scorer_permissions_use_the_canonical_experiment_id(store, user):
+    store.create_experiment_permission("01", user.username, "READ")
+    assert store.get_experiment_permission("+1", user.username).permission == "READ"
+    store.delete_experiment_permission("1", user.username)
+
+    assert SqlAlchemyStore._scorer_pattern("01", "a/b") == "1/a%2Fb"
+    store.create_scorer_permission("01", "a/b", user.username, "READ")
+    assert store.get_scorer_permission("1", "a/b", user.username).permission == "READ"
 
 
 def test_get_role_permission_no_match(store, user):
@@ -744,9 +942,25 @@ def test_list_role_grants_for_user_in_workspace(store, user):
     store.assign_role_to_user(user.id, role.id)
 
     grants = store.list_role_grants_for_user_in_workspace(user.id, "ws1", "experiment")
-    # Should include specific experiment grant, wildcard experiment grant,
-    # and the workspace-wide grant. Should NOT include the registered_model grant.
-    assert sorted(grants) == sorted([("42", "EDIT"), ("*", "READ"), ("*", "USE")])
+    assert sorted(grants) == sorted([("42", "EDIT"), ("*", "READ")])
+
+
+@pytest.mark.parametrize("resource_type", sorted(VALID_RESOURCE_TYPES))
+@pytest.mark.parametrize("permission", [USE, MANAGE])
+def test_list_role_grants_workspace_tier_matches_resource_resolution(
+    store, user, resource_type, permission
+):
+    role = store.create_role(name="workspace-role", workspace="ws1")
+    store.add_role_permission(role.id, "workspace", "*", permission.name)
+    store.assign_role_to_user(user.id, role.id)
+
+    expected = (
+        [("*", permission.name)] if resource_type == "workspace" or permission == MANAGE else []
+    )
+    assert store.list_role_grants_for_user_in_workspace(user.id, "ws1", resource_type) == expected
+    assert store.get_role_permission_for_resource(user.id, resource_type, "42", "ws1") == (
+        permission if expected else None
+    )
 
 
 def test_list_role_grants_for_user_in_workspace_cross_workspace(store, user):
@@ -1176,3 +1390,34 @@ def test_get_role_permission_picks_highest(store, user, perms, expected):
 
     result = store.get_role_permission_for_resource(user.id, "experiment", "1", "ws1")
     assert result == expected
+
+
+def test_list_named_role_grants_for_resource_ignores_wildcard_and_per_user_grants(store, user):
+    role = store.create_role(name="readers", workspace=DEFAULT_WORKSPACE_NAME)
+    store.add_role_permission(role.id, "registered_model", "*", READ.name)
+    store.grant_user_permission(user.username, "registered_model", "renamed", MANAGE.name)
+    resource_types = ["registered_model", "prompt"]
+
+    # A model named "*" (created before wildcard names were rejected) can still be renamed.
+    assert store.list_named_role_grants_for_resource(resource_types, ["*", "renamed"]) == []
+
+    store.add_role_permission(role.id, "prompt", "renamed", DENY.name)
+    assert store.list_named_role_grants_for_resource(resource_types, ["*", "renamed"]) == [
+        NamedRoleGrant("readers", "prompt", "renamed", DENY.name)
+    ]
+
+
+def test_list_per_user_grants_for_resource_ignores_named_roles_and_wildcards(store, user, user2):
+    role = store.create_role(name="readers", workspace=DEFAULT_WORKSPACE_NAME)
+    store.add_role_permission(role.id, "registered_model", "renamed", DENY.name)
+    store.grant_user_permission(user.username, "registered_model", "*", READ.name)
+    resource_types = ["registered_model", "prompt"]
+
+    assert store.list_per_user_grants_for_resource(resource_types, ["*", "renamed"]) == []
+
+    store.grant_user_permission(user2.username, "prompt", "renamed", MANAGE.name)
+    store.grant_user_permission(user.username, "registered_model", "renamed", READ.name)
+    assert store.list_per_user_grants_for_resource(resource_types, ["*", "renamed"]) == sorted([
+        PerUserGrant(user.username, "registered_model", "renamed", READ.name),
+        PerUserGrant(user2.username, "prompt", "renamed", MANAGE.name),
+    ])

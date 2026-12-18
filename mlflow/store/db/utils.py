@@ -84,7 +84,19 @@ def _is_empty_database(engine):
     return all(t.startswith("alembic_") for t in sqlalchemy.inspect(engine).get_table_names())
 
 
+def _has_mlflow_tables(engine):
+    return not set(Base.metadata.tables).isdisjoint(sqlalchemy.inspect(engine).get_table_names())
+
+
 def _initialize_tables(engine):
+    if _has_mlflow_tables(engine):
+        _logger.warning(
+            "Migrating the existing MLflow database from schema version %s to the latest "
+            "version in place. Older MLflow versions will not be able to use this database "
+            "afterwards. To control when migrations run, back up the database and run "
+            "'mlflow db upgrade <database_uri>' before starting an upgraded MLflow.",
+            _get_schema_version(engine),
+        )
     _logger.info("Creating initial MLflow database tables...")
     InitialBase.metadata.create_all(engine)
     _upgrade_db(engine)
@@ -314,10 +326,9 @@ def _make_parent_dirs_if_sqlite(db_uri: str) -> None:
     """Create parent directories for SQLite database file if they don't exist."""
     if not db_uri.startswith("sqlite:///"):
         return
-    # SQLite URI format: sqlite:///path/to/file.db (relative) or sqlite:////abs/path (Unix)
-    # Remove the 'sqlite:///' prefix to get the path
+    # Use the path SQLAlchemy opens, which may be URL-decoded depending on its version.
     # Skip in-memory databases (:memory: or empty path)
-    db_path = db_uri.removeprefix("sqlite:///")
+    db_path = sqlalchemy.engine.make_url(db_uri).database
     if db_path and db_path != ":memory:":
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
 
@@ -389,9 +400,9 @@ def create_sqlalchemy_engine(db_uri):
     kwargs = {}
     # Send argument only if they have been injected.
     # Some engine does not support them (for example sqllite)
-    if pool_size:
+    if pool_size is not None:
         kwargs["pool_size"] = pool_size
-    if pool_max_overflow:
+    if pool_max_overflow is not None:
         kwargs["max_overflow"] = pool_max_overflow
     if pool_recycle:
         kwargs["pool_recycle"] = pool_recycle

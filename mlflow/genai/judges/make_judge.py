@@ -166,6 +166,12 @@ def make_judge(
                         requests to the LLM provider will be routed through this URL.
                         This is useful when LLM access must go through an internal gateway,
                         security proxy, or custom API endpoint.
+                        For chat providers such as ``openai:/``, this can be either the full
+                        endpoint URL (e.g. ``http://localhost:11434/v1/chat/completions``) or
+                        an API base (e.g. ``http://localhost:11434/v1``). MLflow sends the
+                        request to the URL as given first; if that does not return a chat
+                        response, it retries with the provider's chat path appended and uses
+                        whichever URL answers for the rest of the process.
                         Not supported for Databricks-backed models (including Databricks
                         endpoints, the default managed judge model, or "databricks:/..."
                         model URIs).
@@ -193,9 +199,12 @@ def make_judge(
         model_api: API route for the judge model. ``ModelAPI.DEFAULT`` uses Chat Completions
                         for OpenAI and other chat providers, TypeSafe's System One API for
                         ``typesafe:/`` models, and endpoint detection for ``gateway:/`` models.
-                        ``ModelAPI.DECISIONS`` explicitly selects OpenAI's Decision API or
-                        TypeSafe's System One API, according to the provider. Decision models
-                        return probabilities but no rationale and do not support
+                        ``ModelAPI.DECISIONS`` explicitly selects OpenAI's Decision API,
+                        Gemini's Decisions API, or TypeSafe's System One API, according to
+                        the provider. Databricks System One model services use
+                        ``databricks:/<catalog>.<schema>.<model>`` with
+                        ``ModelAPI.DECISIONS`` and Databricks workspace authentication.
+                        Decision models return probabilities but no rationale and do not support
                         ``{{ trace }}`` tool calling. ``ModelAPI.CHAT_COMPLETIONS`` requires
                         the chat route. String values are also accepted.
 

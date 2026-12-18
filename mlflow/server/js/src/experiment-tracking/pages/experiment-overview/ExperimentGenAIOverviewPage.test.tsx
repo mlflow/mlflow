@@ -30,10 +30,9 @@ const TracesTabStub = () => {
   return <div data-testid="traces-tab-stub">{location.search}</div>;
 };
 
-// Mock useLocalStorage to prevent guidance popovers from showing in tests
-jest.mock('@databricks/web-shared/hooks/useLocalStorage', () => ({
-  useLocalStorage: jest.fn(() => [true, jest.fn()]), // Return true to indicate guidance has been seen
-}));
+beforeEach(() => {
+  localStorage.setItem('mlflow.detectIssues.guidanceShown_v1', 'true');
+});
 
 // Mock useGetExperimentQuery
 const mockUseGetExperimentQuery = jest.fn();
@@ -72,10 +71,21 @@ describe('ExperimentGenAIOverviewPage', () => {
       },
     });
 
-  const defaultUrl = generatePath(RoutePaths.experimentPageTabOverview, {
+  const defaultUrl = generatePath(RoutePaths.experimentPageTabDashboard, {
     experimentId: testExperimentId,
     overviewTab: 'usage',
   });
+
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
+
+  // Charts query from the start of the bucket containing the range start. `expectedStartMs` is computed
+  // after rendering, so allow 1 minute of drift before it.
+  const expectStartAlignedToBucket = (startTimeMs: number, expectedStartMs: number, bucketMs: number) => {
+    expect(startTimeMs % bucketMs).toBe(0);
+    expect(startTimeMs).toBeGreaterThanOrEqual(Math.floor((expectedStartMs - 60000) / bucketMs) * bucketMs);
+    expect(startTimeMs).toBeLessThanOrEqual(Math.floor(expectedStartMs / bucketMs) * bucketMs);
+  };
 
   const renderComponent = (initialUrl = defaultUrl) => {
     const queryClient = createQueryClient();
@@ -85,7 +95,7 @@ describe('ExperimentGenAIOverviewPage', () => {
           <TestRouter
             history={history}
             routes={[
-              testRoute(<ExperimentGenAIOverviewPage />, RoutePaths.experimentPageTabOverview),
+              testRoute(<ExperimentGenAIOverviewPage />, RoutePaths.experimentPageTabDashboard),
               testRoute(<TracesTabStub />, RoutePaths.experimentPageTabTraces),
             ]}
             initialEntries={[initialUrl]}
@@ -240,13 +250,14 @@ describe('ExperimentGenAIOverviewPage', () => {
         expect(mockFetchOrFail).toHaveBeenCalled();
       });
 
-      // Verify that start_time_ms and end_time_ms are within expected range for 7 days
       const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
       const now = Date.now();
-      const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(sevenDaysAgo - 60000); // Allow 1 minute tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(sevenDaysAgo + 60000);
+      // The oldest day bucket is queried from midnight UTC so it is not cut off at the current time of day
+      expect(callBody.time_interval_seconds).toBe(86400);
+      expectStartAlignedToBucket(callBody.start_time_ms, now - 7 * DAY_MS, DAY_MS);
+      expect(callBody.end_time_ms).toBeGreaterThanOrEqual(now - 60000); // Allow 1 minute tolerance
+      expect(callBody.end_time_ms).toBeLessThanOrEqual(now);
     });
 
     it('should handle custom time range from URL parameters', async () => {
@@ -263,6 +274,93 @@ describe('ExperimentGenAIOverviewPage', () => {
         expect(callBody.start_time_ms).toEqual(expect.any(Number));
         expect(callBody.end_time_ms).toEqual(expect.any(Number));
       });
+    });
+
+    it('should not align the start of a custom time range to the bucket boundary', async () => {
+      const customStartTime = '2025-01-01T09:30:00.000Z';
+      const customEndTime = '2025-01-01T17:30:00.000Z';
+      const urlWithParams = `${defaultUrl}?startTimeLabel=CUSTOM&startTime=${encodeURIComponent(
+        customStartTime,
+      )}&endTime=${encodeURIComponent(customEndTime)}`;
+
+      renderComponent(urlWithParams);
+
+      await waitFor(() => {
+        expect(mockFetchOrFail).toHaveBeenCalled();
+      });
+
+      const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
+      expect(callBody.time_interval_seconds).toBe(3600);
+      expect(callBody.start_time_ms).toBe(new Date(customStartTime).getTime());
+    });
+
+    it('should keep whole-range queries at the selected start when the bucket is longer than the range', async () => {
+      const user = userEvent.setup();
+      renderComponent(`${defaultUrl}?startTimeLabel=LAST_HOUR`);
+
+      await user.click(await screen.findByTestId('time-unit-select-dropdown'));
+      await user.click(await screen.findByRole('option', { name: 'Day' }));
+
+      const getCallBodies = () => mockFetchOrFail.mock.calls.map((call) => JSON.parse((call[1] as any)?.body || '{}'));
+      await waitFor(() => {
+        const bodies = getCallBodies();
+        expect(bodies.some((body) => body.time_interval_seconds === 86400)).toBe(true);
+        expect(bodies.some((body) => body.time_interval_seconds === undefined)).toBe(true);
+      });
+
+      const now = Date.now();
+      const bodies = getCallBodies();
+      for (const body of bodies.filter((b) => b.time_interval_seconds === 86400)) {
+        expectStartAlignedToBucket(body.start_time_ms, now - HOUR_MS, DAY_MS);
+      }
+      for (const body of bodies.filter((b) => b.time_interval_seconds === undefined)) {
+        expect(body.start_time_ms).toBeGreaterThanOrEqual(now - HOUR_MS - 60000);
+        expect(body.start_time_ms).toBeLessThanOrEqual(now - HOUR_MS);
+      }
+    });
+
+    it('should compute header totals over the selected range when the series starts at the bucket boundary', async () => {
+      // Series queries start at midnight UTC and return more than the whole-range queries over the last hour
+      mockFetchOrFail.mockImplementation(async (_url, options) => {
+        const body = JSON.parse((options as any)?.body || '{}');
+        const isSeries = body.time_interval_seconds !== undefined;
+        const timeBucket = isSeries ? { time_bucket: new Date(Date.now() - HOUR_MS).toISOString() } : {};
+        const metricNames = body.metric_names ?? [body.metric_name];
+        let dataPoints: any[] = [];
+        if (metricNames.includes('trace_count')) {
+          dataPoints = [
+            {
+              metric_name: 'trace_count',
+              dimensions: { ...timeBucket, trace_status: 'OK' },
+              values: { COUNT: isSeries ? 7 : 3 },
+            },
+          ];
+        } else if (metricNames.includes('total_cost')) {
+          dataPoints = [
+            {
+              metric_name: 'total_cost',
+              dimensions: { ...timeBucket, span_model_name: 'test-model' },
+              values: { SUM: isSeries ? 9.5 : 4.25 },
+            },
+          ];
+        }
+        return { json: () => Promise.resolve({ data_points: dataPoints }) } as Response;
+      });
+
+      const user = userEvent.setup();
+      renderComponent(`${defaultUrl}?startTimeLabel=LAST_HOUR`);
+
+      await user.click(await screen.findByTestId('time-unit-select-dropdown'));
+      await user.click(await screen.findByRole('option', { name: 'Day' }));
+
+      // Cost Breakdown and Cost Over Time headers
+      await waitFor(() => {
+        expect(screen.getAllByText(/\$4\.25/).length).toBeGreaterThanOrEqual(2);
+      });
+      expect(screen.queryByText(/\$9\.50/)).not.toBeInTheDocument();
+      // Traces header
+      expect(screen.getByText('3')).toBeInTheDocument();
+      expect(screen.queryByText('7')).not.toBeInTheDocument();
     });
   });
 
@@ -420,14 +518,18 @@ describe('ExperimentGenAIOverviewPage', () => {
 
       renderComponent();
 
+      // The first queries can use the default range before the demo range is applied
+      const findDemoCallBody = () =>
+        mockFetchOrFail.mock.calls
+          .map((call) => JSON.parse((call[1] as any)?.body || '{}'))
+          .find((body) => body.start_time_ms === demoStartTimeMs);
+
       await waitFor(() => {
-        expect(mockFetchOrFail).toHaveBeenCalled();
+        expect(findDemoCallBody()).toBeDefined();
       });
 
       // Verify that the API was called with the demo time range
-      const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(demoStartTimeMs - 1000); // Allow 1s tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(demoStartTimeMs + 1000);
+      const callBody = findDemoCallBody();
       expect(callBody.end_time_ms).toBeGreaterThanOrEqual(demoEndTimeMs - 1000);
       expect(callBody.end_time_ms).toBeLessThanOrEqual(demoEndTimeMs + 1000);
     });
@@ -454,7 +556,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       // User has already selected a custom time range in URL
       const customStartTime = '2025-01-01T00:00:00.000Z';
       const customEndTime = '2025-01-07T23:59:59.999Z';
-      const urlWithParams = `/experiments/${testExperimentId}/overview/usage?startTimeLabel=LAST_24_HOURS`;
+      const urlWithParams = `/experiments/${testExperimentId}/dashboard/usage?startTimeLabel=LAST_24_HOURS`;
 
       renderComponent(urlWithParams);
 
@@ -468,8 +570,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       const oneDayAgo = now - 24 * 60 * 60 * 1000;
 
       // Should use LAST_24_HOURS, not the demo time range
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(oneDayAgo - 60000); // Allow 1 minute tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(oneDayAgo + 60000);
+      expectStartAlignedToBucket(callBody.start_time_ms, oneDayAgo, HOUR_MS);
       // Should NOT match demo start time
       expect(Math.abs(callBody.start_time_ms - demoStartTimeMs)).toBeGreaterThan(60000);
     });
@@ -497,8 +598,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       const now = Date.now();
       const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(sevenDaysAgo - 60000); // Allow 1 minute tolerance
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(sevenDaysAgo + 60000);
+      expectStartAlignedToBucket(callBody.start_time_ms, sevenDaysAgo, DAY_MS);
     });
 
     it('should not set time range if demo experiment lacks time tags', async () => {
@@ -527,8 +627,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       const now = Date.now();
       const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
 
-      expect(callBody.start_time_ms).toBeGreaterThanOrEqual(sevenDaysAgo - 60000);
-      expect(callBody.start_time_ms).toBeLessThanOrEqual(sevenDaysAgo + 60000);
+      expectStartAlignedToBucket(callBody.start_time_ms, sevenDaysAgo, DAY_MS);
     });
 
     it('should handle loading state while fetching experiment data', async () => {

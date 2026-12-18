@@ -355,6 +355,7 @@ def build(package_type: PackageType) -> None:
                     "azureml-core>=1.2.0",
                     # Required to log artifacts to SFTP artifact locations
                     "pysftp",
+                    "paramiko<4",
                     # Required by the mlflow.projects module, when running projects against
                     # a remote Kubernetes cluster
                     "kubernetes",
@@ -381,7 +382,7 @@ def build(package_type: PackageType) -> None:
                 "gateway": gateways_requirements,
                 "genai": genai_requirements,
                 # click 8.3.0 causes MLflow MCP server to fail: https://github.com/mlflow/mlflow/issues/18747
-                "mcp": ["fastmcp<4,>=2.7.0", "click!=8.3.0"],
+                "mcp": ["fastmcp<4,>=2.11.3", "click!=8.3.0"],
                 "azure": [
                     # Required to log artifacts and models to Azure Blob Storage
                     "azure-storage-blob>=12",
@@ -493,6 +494,7 @@ def _get_package_data(package_type: PackageType) -> dict[str, list[str]] | None:
             "ai_commands/**/*.md",
             "assistant/skills/**/*",
             "agent/setup/templates/**/*.md",
+            "demo/resources/skills/*/SKILL.md",
         ]
     }
 

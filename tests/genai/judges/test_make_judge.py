@@ -26,6 +26,7 @@ from mlflow.entities.assessment_error import AssessmentError
 from mlflow.entities.trace_location import TraceLocation
 from mlflow.entities.trace_state import TraceState
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewayCaller
 from mlflow.genai import make_judge
 from mlflow.genai.judges.adapters.gateway_adapter import InvokeOutput
 from mlflow.genai.judges.constants import _RESULT_FIELD_DESCRIPTION
@@ -34,6 +35,7 @@ from mlflow.genai.judges.instructions_judge.constants import JUDGE_BASE_PROMPT
 from mlflow.genai.judges.utils import validate_judge_model
 from mlflow.genai.scorers.base import Scorer, ScorerKind, SerializedScorer
 from mlflow.genai.scorers.registry import _get_scorer_store
+from mlflow.genai.utils.gateway_utils import gateway_caller, get_gateway_caller_headers
 from mlflow.genai.utils.trace_utils import _session_level_group
 from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.tracing.utils import build_otel_context
@@ -4178,6 +4180,50 @@ def test_base_url_and_extra_headers_passed_to_invoke_judge_model(mock_invoke_jud
     assert mock_invoke_judge_model.captured_args.get("extra_headers") == headers
 
 
+@pytest.mark.parametrize(
+    "tracking_uri", ["databricks", "sqlite:///mlflow.db", "https://tracking.example.com"]
+)
+def test_gateway_judge_with_base_url_uses_proxy(monkeypatch, tracking_uri):
+    monkeypatch.delenv("MLFLOW_GATEWAY_URI", raising=False)
+    mlflow.set_tracking_uri(tracking_uri)
+    base_url = "https://proxy.example.com/v1/chat/completions"
+    judge = make_judge(
+        name="quality",
+        instructions="Rate {{ outputs }} given {{ inputs }}",
+        model="gateway:/test-model",
+        base_url=base_url,
+        extra_headers={"x-portkey-api-key": "test-key"},
+        feedback_value_type=int,
+    )
+
+    with mock.patch("requests.post") as request:
+        request.return_value.status_code = 200
+        request.return_value.json.return_value = {
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "test-model",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps({"result": 1, "rationale": "Correct"}),
+                    },
+                    "finish_reason": "stop",
+                }
+            ],
+        }
+        feedback = judge(inputs="Question", outputs="Answer")
+
+    assert feedback.value == 1
+    assert feedback.rationale == "Correct"
+    request.assert_called_once()
+    assert request.call_args.kwargs["url"] == base_url
+    assert request.call_args.kwargs["headers"]["x-portkey-api-key"] == "test-key"
+    assert request.call_args.kwargs["json"]["model"] == "test-model"
+
+
 def test_inference_params_preserved_after_round_trip_serialization():
     inference_params = {"temperature": 0.5, "max_tokens": 200, "top_p": 0.9}
     judge = make_judge(
@@ -4376,3 +4422,55 @@ def test_make_judge_session_level_rejected_eagerly_on_single_turn_judge():
             feedback_value_type=int,
             session_level="episode",
         )
+
+
+@pytest.mark.parametrize(
+    ("owner", "expected_headers"),
+    [
+        (GatewayCaller.ISSUE_DETECTION, {MLFLOW_GATEWAY_CALLER_HEADER: "issue_detection"}),
+        (None, {MLFLOW_GATEWAY_CALLER_HEADER: "judge"}),
+    ],
+)
+def test_judge_calls_carry_the_gateway_attribution_of_the_owning_feature(
+    monkeypatch, owner, expected_headers
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_URI", "http://localhost:5000")
+    judge = make_judge(
+        name="quality", instructions="Is {{ outputs }} good?", model="gateway:/my-endpoint"
+    )
+    judge._gateway_caller = owner
+    attribution_during_call = []
+
+    def invoke(**kwargs):
+        attribution_during_call.append(get_gateway_caller_headers())
+        return Feedback(name="quality", value="yes")
+
+    with mock.patch(
+        "mlflow.genai.judges.instructions_judge.invoke_judge_model", side_effect=invoke
+    ):
+        judge(outputs="hello")
+        judge.run(outputs="hello")
+
+    assert attribution_during_call == [expected_headers, expected_headers]
+    assert get_gateway_caller_headers() == {}
+
+
+def test_user_judge_stays_a_judge_inside_another_features_attribution(monkeypatch):
+    monkeypatch.setenv("MLFLOW_GATEWAY_URI", "http://localhost:5000")
+    judge = make_judge(
+        name="quality", instructions="Is {{ outputs }} good?", model="gateway:/my-endpoint"
+    )
+    attribution_during_call = []
+
+    def invoke(**kwargs):
+        attribution_during_call.append(get_gateway_caller_headers())
+        return Feedback(name="quality", value="yes")
+
+    with (
+        mock.patch("mlflow.genai.judges.instructions_judge.invoke_judge_model", side_effect=invoke),
+        gateway_caller(GatewayCaller.SIMULATOR),
+    ):
+        judge(outputs="hello")
+        assert get_gateway_caller_headers() == {MLFLOW_GATEWAY_CALLER_HEADER: "simulator"}
+
+    assert attribution_during_call == [{MLFLOW_GATEWAY_CALLER_HEADER: "judge"}]

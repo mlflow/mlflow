@@ -4,14 +4,12 @@ import re
 import sys
 from unittest import mock
 
-import httpx
 import openai
 import pytest
 from openai.resources.chat.completions import Completions as ChatCompletions
 from openai.resources.completions import Completions
 from openai.resources.embeddings import Embeddings
 from openai.types.chat import ChatCompletion
-from packaging.version import Version
 from pydantic import BaseModel
 
 import mlflow
@@ -19,7 +17,11 @@ from mlflow.entities import SpanLogLevel
 from mlflow.entities.span import SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.openai.autolog import _get_span_type
-from mlflow.openai.utils.chat_schema import _parse_tools, _parse_usage
+from mlflow.openai.utils.chat_schema import (
+    _parse_tools,
+    _parse_usage,
+    set_span_chat_attributes,
+)
 from mlflow.tracing.constant import (
     STREAM_CHUNK_EVENT_VALUE_KEY,
     CostKey,
@@ -29,12 +31,14 @@ from mlflow.tracing.constant import (
 )
 from mlflow.version import IS_TRACING_SDK_ONLY
 
+from tests.openai.conftest import mock_openai_response
 from tests.openai.mock_openai import (
     AZURE_ANNOTATIONS,
     EMPTY_CHOICES,
     EMPTY_STREAM,
     ERROR_MID_STREAM,
     LIST_CONTENT,
+    TOOL_CALL_STREAM,
 )
 from tests.tracing.helper import get_traces, skip_when_testing_trace_sdk
 
@@ -106,9 +110,6 @@ def embedding_models():
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.66"), reason="Cost tracking does not work before 1.66"
-)
 async def test_chat_completions_autolog(client, mock_litellm_cost):
     mlflow.openai.autolog()
 
@@ -182,9 +183,6 @@ def test_get_span_type_resolves_subclasses():
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.66"), reason="Cost tracking does not work before 1.66"
-)
 async def test_chat_completions_autolog_with_cached_tokens(client, mock_litellm_cost):
     mlflow.openai.autolog()
 
@@ -210,19 +208,7 @@ async def test_chat_completions_autolog_with_cached_tokens(client, mock_litellm_
         },
     }
 
-    if client._is_async:
-        patch_target = "httpx.AsyncClient.send"
-
-        async def send_patch(self, request, *args, **kwargs):
-            return httpx.Response(status_code=200, request=request, json=mock_response)
-
-    else:
-        patch_target = "httpx.Client.send"
-
-        def send_patch(self, request, *args, **kwargs):
-            return httpx.Response(status_code=200, request=request, json=mock_response)
-
-    with mock.patch(patch_target, send_patch):
+    with mock_openai_response(client, json=mock_response):
         response = client.chat.completions.create(
             messages=[{"role": "user", "content": "test"}],
             model="gpt-4o-mini",
@@ -297,9 +283,6 @@ def test_parse_usage_cache_tokens(cache_usage, expected_cache_usage):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.66"), reason="Cost tracking does not work before 1.66"
-)
 async def test_chat_completions_autolog_under_current_active_span(client):
     # If a user have an active span, the autologging should create a child span under it.
     mlflow.openai.autolog()
@@ -343,11 +326,6 @@ async def test_chat_completions_autolog_under_current_active_span(client):
 async def test_chat_completions_autolog_streaming(client, include_usage):
     mlflow.openai.autolog()
 
-    stream_options_supported = Version(openai.__version__) >= Version("1.26")
-
-    if not stream_options_supported and include_usage:
-        pytest.skip("OpenAI SDK version does not support usage tracking in streaming")
-
     messages = [{"role": "user", "content": "test"}]
 
     input_params = {
@@ -355,9 +333,8 @@ async def test_chat_completions_autolog_streaming(client, include_usage):
         "model": "gpt-4o-mini",
         "temperature": 0,
         "stream": True,
+        "stream_options": {"include_usage": include_usage},
     }
-    if stream_options_supported:
-        input_params["stream_options"] = {"include_usage": include_usage}
 
     stream = client.chat.completions.create(**input_params)
 
@@ -418,7 +395,7 @@ async def test_chat_completions_autolog_streaming(client, include_usage):
 async def test_chat_completions_autolog_tracing_error(client):
     mlflow.openai.autolog()
     messages = [{"role": "user", "content": "test"}]
-    with pytest.raises(openai.UnprocessableEntityError, match="Input should be less"):  # noqa: PT012
+    with pytest.raises(openai.UnprocessableEntityError, match="Error code: 422"):  # noqa: PT012
         response = client.chat.completions.create(
             messages=messages,
             model="gpt-4o-mini",
@@ -587,6 +564,33 @@ async def test_completions_streaming_close(client, use_context_manager, num_chun
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("num_chunks", [0, 1])
+async def test_chat_completions_stream_helper_early_exit(client, num_chunks):
+    mlflow.openai.autolog()
+    stream_manager = client.chat.completions.stream(
+        messages=[{"role": "user", "content": "test"}], model="gpt-4o-mini"
+    )
+    if client._is_async:
+        async with stream_manager as stream:
+            for _ in range(num_chunks):
+                await anext(stream)
+    else:
+        with stream_manager as stream:
+            for _ in range(num_chunks):
+                next(stream)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert len(span.events) == num_chunks
+    if num_chunks == 0:
+        assert span.outputs is None
+    else:
+        assert span.outputs["choices"][0]["message"]["content"] == "Hello"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
 async def test_chat_completions_streaming_close_error(client, error_type):
     mlflow.openai.autolog()
@@ -638,6 +642,61 @@ async def test_chat_completions_streaming_iterator_close(client):
     span = traces[0].data.spans[0]
     assert [event.name for event in span.events] == ["mlflow.chunk.item.0"]
     assert span.outputs["choices"][0]["message"]["content"] == "Hello"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_helper", [False, True], ids=["create", "stream-helper"])
+@pytest.mark.parametrize("num_chunks", [0, 1])
+@pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
+async def test_chat_completions_transport_close_error(client, use_helper, num_chunks, error_type):
+    mlflow.openai.autolog()
+    inputs = {"messages": [{"role": "user", "content": "test"}], "model": "gpt-4o-mini"}
+    stream_manager = (
+        client.chat.completions.stream(**inputs)
+        if use_helper
+        else client.chat.completions.create(**inputs, stream=True)
+    )
+    error = error_type("Transport close failed")
+
+    if client._is_async:
+        if not use_helper:
+            stream_manager = await stream_manager
+        async with stream_manager as stream:
+            for _ in range(num_chunks):
+                await anext(stream)
+            response = stream._response if use_helper else stream.response
+            transport_close = response.stream.aclose
+            try:
+                with mock.patch.object(response.stream, "aclose", side_effect=error) as close:
+                    with pytest.raises(error_type) as exc:
+                        await stream.close()
+                    close.assert_awaited_once_with()
+            finally:
+                await transport_close()
+    else:
+        with stream_manager as stream:
+            for _ in range(num_chunks):
+                next(stream)
+            response = stream._response if use_helper else stream.response
+            transport_close = response.stream.close
+            try:
+                with mock.patch.object(response.stream, "close", side_effect=error) as close:
+                    with pytest.raises(error_type) as exc:
+                        stream.close()
+                    close.assert_called_once_with()
+            finally:
+                transport_close()
+
+    assert exc.value is error
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+    span = traces[0].data.spans[0]
+    assert span.status.status_code == "ERROR"
+    assert len(span.events) == num_chunks + 1
+    assert span.events[-1].name == "exception"
+    assert span.events[-1].attributes["exception.type"] == error_type.__name__
+    assert span.events[-1].attributes["exception.message"] == "Transport close failed"
 
 
 @pytest.mark.asyncio
@@ -769,6 +828,35 @@ async def test_chat_completions_streaming_with_list_content(client):
     # Verify the reconstructed message content is correct (text extracted from list)
     assert isinstance(span.outputs, dict)
     assert span.outputs["choices"][0]["message"]["content"] == "Hello world"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("include_usage", [True, False])
+async def test_chat_completions_streaming_with_tool_calls(client, include_usage):
+    mlflow.openai.autolog()
+    stream = client.chat.completions.create(
+        messages=[{"role": "user", "content": TOOL_CALL_STREAM}],
+        model="gpt-4o-mini",
+        stream=True,
+        stream_options={"include_usage": include_usage},
+    )
+
+    chunks = [chunk async for chunk in await stream] if client._is_async else list(stream)
+    assert len(chunks) == (6 if include_usage else 5)
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    assert trace.info.status == "OK"
+    span = trace.data.spans[0]
+    choice = span.outputs["choices"][0]
+    assert choice["finish_reason"] == "tool_calls"
+    assert choice["message"]["content"] is None
+    assert choice["message"]["tool_calls"] == [
+        {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
+        }
+    ]
 
 
 @pytest.mark.asyncio
@@ -991,9 +1079,6 @@ async def test_autolog_raw_response_stream(client):
     assert span.attributes[SpanAttributeKey.CHAT_TOOLS] == MOCK_TOOLS
 
 
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.40"), reason="Requires OpenAI SDK >= 1.40"
-)
 @pytest.mark.asyncio
 async def test_response_format(client):
     mlflow.openai.autolog()
@@ -1035,27 +1120,7 @@ async def test_response_format(client):
         "system_fingerprint": "fp_50cad350e4",
     }
 
-    if client._is_async:
-        patch_target = "httpx.AsyncClient.send"
-
-        async def send_patch(self, request, *args, **kwargs):
-            return httpx.Response(
-                status_code=200,
-                request=request,
-                json=mock_response,
-            )
-
-    else:
-        patch_target = "httpx.Client.send"
-
-        def send_patch(self, request, *args, **kwargs):
-            return httpx.Response(
-                status_code=200,
-                request=request,
-                json=mock_response,
-            )
-
-    with mock.patch(patch_target, send_patch):
+    with mock_openai_response(client, json=mock_response):
         response = client.beta.chat.completions.parse(
             messages=[
                 {"role": "system", "content": "Extract info from text"},
@@ -1104,19 +1169,7 @@ async def test_model_name_fallback_to_request_model(client):
         "usage": {"prompt_tokens": 9, "completion_tokens": 12, "total_tokens": 21},
     }
 
-    if client._is_async:
-        patch_target = "httpx.AsyncClient.send"
-
-        async def send_patch(self, request, *args, **kwargs):
-            return httpx.Response(status_code=200, request=request, json=mock_response)
-
-    else:
-        patch_target = "httpx.Client.send"
-
-        def send_patch(self, request, *args, **kwargs):
-            return httpx.Response(status_code=200, request=request, json=mock_response)
-
-    with mock.patch(patch_target, send_patch):
+    with mock_openai_response(client, json=mock_response):
         response = client.chat.completions.create(
             messages=[{"role": "user", "content": "test"}],
             model="custom-deployment",
@@ -1291,6 +1344,55 @@ def test_parse_tools_handles_openai_not_given_sentinel(sentinel):
     assert _parse_tools({"tools": sentinel}) == []
 
 
+@pytest.mark.asyncio
+async def test_autolog_tool_without_properties(client):
+    mlflow.openai.autolog()
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "get_time",
+                "description": "Get the current time",
+                "parameters": {"type": "object"},
+            },
+        }
+    ]
+
+    response = client.chat.completions.create(
+        messages=[{"role": "user", "content": "test"}],
+        model="gpt-4o-mini",
+        tools=tools,
+    )
+    if client._is_async:
+        await response
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    assert trace is not None
+    assert trace.info.status == "OK"
+    span = trace.data.spans[0]
+    assert span.attributes[SpanAttributeKey.CHAT_TOOLS] == tools
+
+
+def test_set_span_chat_attributes_ignores_invalid_tool_schema():
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "broken",
+                "parameters": {"type": "object", "properties": "not a dict"},
+            },
+        }
+    ]
+
+    with mlflow.start_span(name="chat", span_type=SpanType.CHAT_MODEL) as span:
+        set_span_chat_attributes(span, {"tools": tools, "model": "gpt-4o-mini"}, None)
+
+    trace = mlflow.get_trace(span.trace_id)
+    chat_span = trace.data.spans[0]
+    assert SpanAttributeKey.CHAT_TOOLS not in chat_span.attributes
+    assert chat_span.model_name == "gpt-4o-mini"
+
+
 @skip_when_testing_trace_sdk
 @pytest.mark.asyncio
 async def test_model_loading_set_active_model_id_without_fetching_logged_model(
@@ -1318,9 +1420,6 @@ async def test_model_loading_set_active_model_id_without_fetching_logged_model(
     assert span.model_name == model_dict["model"]
 
 
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.66"), reason="Requires OpenAI SDK >= 1.66"
-)
 @skip_when_testing_trace_sdk
 def test_reconstruct_response_from_stream():
     from openai.types.responses import (
@@ -1332,8 +1431,8 @@ def test_reconstruct_response_from_stream():
     from mlflow.openai.autolog import _reconstruct_response_from_stream
     from mlflow.types.responses_helpers import OutputItem
 
-    content1 = ResponseOutputText(annotations=[], text="Hello", type="output_text")
-    content2 = ResponseOutputText(annotations=[], text=" world", type="output_text")
+    content1 = ResponseOutputText(annotations=[], logprobs=[], text="Hello", type="output_text")
+    content2 = ResponseOutputText(annotations=[], logprobs=[], text=" world", type="output_text")
 
     message1 = ResponseOutputMessage(
         id="test-1", content=[content1], role="assistant", status="completed", type="message"
@@ -1365,7 +1464,6 @@ def test_reconstruct_response_from_stream():
 async def test_tracing_headers_injected(client):
     mlflow.openai.autolog()
 
-    captured_request = {}
     mock_response = {
         "id": "chatcmpl-123",
         "object": "chat.completion",
@@ -1381,27 +1479,7 @@ async def test_tracing_headers_injected(client):
         "usage": {"prompt_tokens": 9, "completion_tokens": 12, "total_tokens": 21},
     }
 
-    if client._is_async:
-        patch_target = "httpx.AsyncClient.send"
-        original_send = httpx.AsyncClient.send
-
-        async def send_patch(self, request, *args, **kwargs):
-            if "chat/completions" in str(request.url):
-                captured_request["headers"] = dict(request.headers)
-                return httpx.Response(status_code=200, request=request, json=mock_response)
-            return await original_send(self, request, *args, **kwargs)
-
-    else:
-        patch_target = "httpx.Client.send"
-        original_send = httpx.Client.send
-
-        def send_patch(self, request, *args, **kwargs):
-            if "chat/completions" in str(request.url):
-                captured_request["headers"] = dict(request.headers)
-                return httpx.Response(status_code=200, request=request, json=mock_response)
-            return original_send(self, request, *args, **kwargs)
-
-    with mock.patch(patch_target, send_patch):
+    with mock_openai_response(client, json=mock_response) as send:
         response = client.chat.completions.create(
             messages=[{"role": "user", "content": "test"}],
             model="gpt-4o-mini",
@@ -1410,8 +1488,9 @@ async def test_tracing_headers_injected(client):
             response = await response
 
     # Verify traceparent header was injected
-    assert "traceparent" in captured_request["headers"]
-    traceparent = captured_request["headers"]["traceparent"]
+    headers = send.call_args.args[0].headers
+    assert "traceparent" in headers
+    traceparent = headers["traceparent"]
     assert re.fullmatch(r"00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}", traceparent)
 
     # Verify the traceparent points to the LLM span
@@ -1428,7 +1507,6 @@ async def test_tracing_headers_injected(client):
 async def test_tracing_headers_preserve_user_headers(client):
     mlflow.openai.autolog()
 
-    captured_request = {}
     mock_response = {
         "id": "chatcmpl-123",
         "object": "chat.completion",
@@ -1444,27 +1522,7 @@ async def test_tracing_headers_preserve_user_headers(client):
         "usage": {"prompt_tokens": 9, "completion_tokens": 12, "total_tokens": 21},
     }
 
-    if client._is_async:
-        patch_target = "httpx.AsyncClient.send"
-        original_send = httpx.AsyncClient.send
-
-        async def send_patch(self, request, *args, **kwargs):
-            if "chat/completions" in str(request.url):
-                captured_request["headers"] = dict(request.headers)
-                return httpx.Response(status_code=200, request=request, json=mock_response)
-            return await original_send(self, request, *args, **kwargs)
-
-    else:
-        patch_target = "httpx.Client.send"
-        original_send = httpx.Client.send
-
-        def send_patch(self, request, *args, **kwargs):
-            if "chat/completions" in str(request.url):
-                captured_request["headers"] = dict(request.headers)
-                return httpx.Response(status_code=200, request=request, json=mock_response)
-            return original_send(self, request, *args, **kwargs)
-
-    with mock.patch(patch_target, send_patch):
+    with mock_openai_response(client, json=mock_response) as send:
         response = client.chat.completions.create(
             messages=[{"role": "user", "content": "test"}],
             model="gpt-4o-mini",
@@ -1474,14 +1532,12 @@ async def test_tracing_headers_preserve_user_headers(client):
             response = await response
 
     # User-provided headers should be preserved alongside traceparent
-    assert "traceparent" in captured_request["headers"]
-    assert captured_request["headers"].get("x-custom") == "my-value"
+    headers = send.call_args.args[0].headers
+    assert "traceparent" in headers
+    assert headers.get("x-custom") == "my-value"
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.66"), reason="Cost tracking does not work before 1.66"
-)
 @pytest.mark.parametrize(
     ("cache_usage", "expected_cache_usage"),
     [
@@ -1518,21 +1574,8 @@ async def test_chat_completions_autolog_streaming_with_cached_tokens(
         },
     }
 
-    if client._is_async:
-        patch_target = "httpx.AsyncClient.send"
-
-        async def send_patch(self, request, *args, **kwargs):
-            content = f"data: {json.dumps(mock_chunk)}\n\ndata: [DONE]\n\n".encode()
-            return httpx.Response(status_code=200, request=request, content=content)
-
-    else:
-        patch_target = "httpx.Client.send"
-
-        def send_patch(self, request, *args, **kwargs):
-            content = f"data: {json.dumps(mock_chunk)}\n\ndata: [DONE]\n\n".encode()
-            return httpx.Response(status_code=200, request=request, content=content)
-
-    with mock.patch(patch_target, send_patch):
+    content = f"data: {json.dumps(mock_chunk)}\n\ndata: [DONE]\n\n".encode()
+    with mock_openai_response(client, content=content):
         stream = client.chat.completions.create(
             messages=[{"role": "user", "content": "test"}],
             model="gpt-4o-mini",

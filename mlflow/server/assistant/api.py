@@ -40,11 +40,16 @@ from mlflow.assistant.providers.base import (
     assistant_sandbox_enabled,
     clear_config_cache,
 )
-from mlflow.assistant.providers.tool_executor import is_remote_caller, set_remote_caller
+from mlflow.assistant.providers.mlflow_gateway import CALLER_CREDENTIAL_HEADERS, set_server_url
+from mlflow.assistant.providers.tool_executor import (
+    is_remote_caller,
+    set_remote_caller,
+    set_tool_workspace,
+)
 from mlflow.assistant.skill_installer import install_skills, list_installed_skills
 from mlflow.assistant.types import EventType
-from mlflow.environment_variables import MLFLOW_ENABLE_REMOTE_ASSISTANT
-from mlflow.server.asgi_utils import get_server_base_url
+from mlflow.environment_variables import MLFLOW_ENABLE_REMOTE_ASSISTANT, MLFLOW_ENABLE_WORKSPACES
+from mlflow.server.asgi_utils import get_server_base_url, get_server_self_url
 from mlflow.server.assistant.gateway_permissions import ensure_assistant_gateway_use_permission
 from mlflow.server.assistant.identity import (
     BASIC_AUTH_CHALLENGE_HEADERS,
@@ -60,6 +65,7 @@ from mlflow.server.assistant.session import (
     terminate_session_process,
 )
 from mlflow.server.handlers import _add_static_prefix
+from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
 
@@ -112,10 +118,26 @@ _BLOCK_REMOTE_ACCESS_ERROR_MSG = (
 )
 
 
+# Headers a reverse proxy adds to describe the hop it forwarded. A caller on this host talks to
+# uvicorn directly and never sends them, so any of them marks a forwarded request, whose client
+# address is not evidence of locality: uvicorn's ProxyHeadersMiddleware rewrites request.client
+# from X-Forwarded-For whenever the TCP peer is a trusted proxy (127.0.0.1 by default, every peer
+# under --forwarded-allow-ips=*), so a loopback value there can be one the remote caller chose
+# (GHSA-7xcw-g7v8-rq26). A proxy that forwards without adding any of these headers is
+# indistinguishable from a same-host caller; that deployment is out of this check's reach.
+_FORWARDED_REQUEST_HEADERS = (
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "via",
+)
+
+
 def _is_localhost(request: Request) -> bool:
-    # This app is only ever served via uvicorn (see mlflow/server/__init__.py), which by
-    # default trusts X-Forwarded-For from 127.0.0.1 and rewrites request.client.host
-    # accordingly. So a same-host reverse proxy on 127.0.0.1 does not defeat this check.
+    if any(header in request.headers for header in _FORWARDED_REQUEST_HEADERS):
+        return False
     client_host = request.client.host if request.client else None
     if not client_host:
         return False
@@ -567,6 +589,9 @@ async def send_message(request: MessageRequest, http_request: Request) -> Messag
         if session.working_dir is None and project_path:
             session.working_dir = Path(project_path)
 
+    # Follow the workspace of each new message, as the page behind the chat does. The workspace
+    # middleware has already resolved and validated it for this request.
+    session.workspace = get_request_workspace() if MLFLOW_ENABLE_WORKSPACES.get() else None
     # Store the pending message with role
     session.set_pending_message(role="user", content=request.message)
     session.add_message(role="user", content=request.message)
@@ -632,6 +657,10 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
 
     async def event_generator() -> AsyncGenerator[str, None]:
         nonlocal session
+        # The stream request (an EventSource) cannot carry the workspace header, so the turn runs
+        # in the workspace of the message that started it. A resumed turn skips `send_message`, so
+        # gate the saved workspace here too in case workspaces were turned off since it was saved.
+        set_tool_workspace(session.workspace if MLFLOW_ENABLE_WORKSPACES.get() else None)
         provider = await asyncio.to_thread(_resolve_provider, remote=is_remote)
         if provider is None:
             from mlflow.assistant.types import Event
@@ -640,6 +669,23 @@ async def stream_response(request: Request, session_id: str) -> StreamingRespons
             yield Event.from_error(message).to_sse_event()
             return
         if provider.name == MlflowGatewayProvider.GATEWAY_PROVIDER_NAME:
+            # The provider calls the in-server gateway with the server's internal gateway token,
+            # so that call goes to the server's own address. The tracking URI above derives from
+            # the client's Host header, which a caller could point at a host they control. The
+            # call still presents this request's Host header, which the server's Host allowlist
+            # has already admitted. It sends the turn's workspace bound above as its workspace
+            # header, because this stream request carries none. This request's credential headers
+            # authenticate the call when the server's auth app does not accept the internal
+            # gateway token.
+            set_server_url(
+                get_server_self_url(request),
+                host_header=request.headers.get("host"),
+                credential_headers={
+                    name: value
+                    for name in CALLER_CREDENTIAL_HEADERS
+                    if (value := request.headers.get(name))
+                },
+            )
             # The in-server gateway enforces a per-endpoint USE permission. The Assistant's
             # managed endpoints are created outside the HTTP route that would grant it, so
             # authorize this caller for them before the turn calls the gateway.

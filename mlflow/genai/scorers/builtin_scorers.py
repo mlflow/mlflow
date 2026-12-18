@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import pydantic
+from pydantic_core import PydanticUndefined
 
 if TYPE_CHECKING:
     from mlflow.genai.utils.type import FunctionCall
@@ -25,6 +26,7 @@ from mlflow.genai.judges.base import Judge, JudgeField
 from mlflow.genai.judges.builtin import _MODEL_API_DOC
 from mlflow.genai.judges.constants import _AFFIRMATIVE_VALUES, _NEGATIVE_VALUES
 from mlflow.genai.judges.instructions_judge import InstructionsJudge
+from mlflow.genai.judges.model_api import ModelAPI
 from mlflow.genai.judges.prompts.completeness import (
     COMPLETENESS_ASSESSMENT_NAME,
     COMPLETENESS_PROMPT,
@@ -112,7 +114,6 @@ from mlflow.genai.utils.trace_utils import (
     validate_session,
 )
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
-from mlflow.utils.annotations import experimental
 from mlflow.utils.docstring_utils import format_docstring
 
 GENAI_CONFIG_NAME = "databricks-agent"
@@ -360,8 +361,6 @@ class BuiltInScorer(Judge):
     @classmethod
     def model_validate(cls, obj: SerializedScorer | dict[str, Any]) -> "BuiltInScorer":
         """Override model_validate to handle builtin scorer deserialization."""
-        from mlflow.genai.scorers import builtin_scorers
-
         if isinstance(obj, SerializedScorer):
             serialized = obj
         else:
@@ -378,10 +377,9 @@ class BuiltInScorer(Judge):
                     f"Failed to parse serialized scorer data: {e}"
                 )
 
-        try:
-            scorer_class = getattr(builtin_scorers, serialized.builtin_scorer_class)
-        except AttributeError:
-            # error_code is INVALID_PARAMETER_VALUE but this is an attribute lookup failure
+        scorer_class = _get_builtin_scorer_class(serialized.builtin_scorer_class)
+        if scorer_class is None:
+            # error_class is kept from when this was a plain attribute lookup.
             raise MlflowException.invalid_parameter_value(
                 f"Unknown builtin scorer class: {serialized.builtin_scorer_class}",
                 error_class="ATTRIBUTE_NOT_FOUND",
@@ -583,6 +581,7 @@ class RetrievalSufficiency(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "retrieval_sufficiency".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -701,6 +700,7 @@ class RetrievalSufficiency(BuiltInScorer):
                 name=self.name,
                 model=self.model,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
             feedback.span_id = span_id
             feedbacks.append(feedback)
@@ -720,6 +720,7 @@ class RetrievalGroundedness(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "retrieval_groundedness".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -809,6 +810,7 @@ class RetrievalGroundedness(BuiltInScorer):
                 name=self.name,
                 model=self.model,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
             feedback.span_id = span_id
             feedbacks.append(feedback)
@@ -825,12 +827,16 @@ class ToolCallEfficiency(BuiltInScorer):
     It checks for duplicate or near-duplicate tool invocations that could be avoided
     for more efficient task completion.
 
+    When the trace has no tool definitions, the model extracts them from the trace.
+    ``inference_params`` also apply to that request.
+
     You can invoke the scorer directly with a single input for testing, or pass it to
     `mlflow.genai.evaluate` for running full evaluation on a dataset.
 
     Args:
         name: The name of the scorer. Defaults to "tool_call_efficiency".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -883,7 +889,9 @@ class ToolCallEfficiency(BuiltInScorer):
 
     def __call__(self, *, trace: Trace) -> Feedback:
         request = extract_request_from_trace(trace)
-        available_tools = extract_available_tools_from_trace(trace)
+        available_tools = extract_available_tools_from_trace(
+            trace, model=self.model, inference_params=self.inference_params
+        )
         tools_called = extract_tools_called_from_trace(trace)
 
         return judges.is_tool_call_efficient(
@@ -893,6 +901,7 @@ class ToolCallEfficiency(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
         )
 
 
@@ -918,12 +927,16 @@ class ToolCallCorrectness(BuiltInScorer):
     3. **With expectations (exact match)**: When expectations are provided and
        ``should_exact_match=True``, performs direct comparison of tool names and arguments.
 
+    When the trace has no tool definitions, the model extracts them from the trace.
+    ``inference_params`` also apply to that request. Exact matching does not call the model.
+
     You can invoke the scorer directly with a single input for testing, or pass it to
     `mlflow.genai.evaluate` for running full evaluation on a dataset.
 
     Args:
         name: The name of the scorer. Defaults to "tool_call_correctness".
         model: {{ model }}
+        inference_params: {{ inference_params }}
         should_exact_match: If True, use exact matching for tool names and arguments.
             If False (default), use LLM-based fuzzy matching for semantic comparison.
         should_consider_ordering: If True, consider the order of tool calls when comparing.
@@ -1124,7 +1137,6 @@ class ToolCallCorrectness(BuiltInScorer):
 
     def __call__(self, *, trace: Trace, expectations: dict[str, Any] | None = None) -> Feedback:
         request = extract_request_from_trace(trace)
-        available_tools = extract_available_tools_from_trace(trace)
         actual_calls = extract_tools_called_from_trace(trace)
 
         expected_calls = parse_tool_call_expectations(expectations)
@@ -1138,11 +1150,14 @@ class ToolCallCorrectness(BuiltInScorer):
             return judges.is_tool_call_correct(
                 request=request,
                 tools_called=actual_calls,
-                available_tools=available_tools,
+                available_tools=extract_available_tools_from_trace(
+                    trace, model=self.model, inference_params=self.inference_params
+                ),
                 check_order=self.should_consider_ordering,
                 name=self.name,
                 model=self.model,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
 
         # Only compare arguments if all expected calls have arguments specified
@@ -1169,13 +1184,16 @@ class ToolCallCorrectness(BuiltInScorer):
         return judges.is_tool_call_correct(
             request=request,
             tools_called=actual_calls,
-            available_tools=available_tools,
+            available_tools=extract_available_tools_from_trace(
+                trace, model=self.model, inference_params=self.inference_params
+            ),
             expected_tool_calls=expected_calls,
             include_arguments=include_arguments,
             check_order=self.should_consider_ordering,
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
         )
 
 
@@ -1192,6 +1210,9 @@ class Guidelines(BuiltInScorer):
         name: The name of the scorer. Defaults to "guidelines".
         guidelines: A single guideline text or a list of guidelines.
         model: {{ model }}
+        inference_params: {{ inference_params }}
+        model_api: Model API to use. Set to ``"decisions"`` for a Databricks System One
+            model service. Direct ``typesafe:/`` models select Decisions automatically.
 
     Example (direct usage):
 
@@ -1246,6 +1267,7 @@ class Guidelines(BuiltInScorer):
     name: str = "guidelines"
     guidelines: str | list[str]
     model: str | None = None
+    model_api: ModelAPI | None = None
     required_columns: set[str] = {"inputs", "outputs"}
     description: str = (
         "Evaluate whether the agent's response follows specific constraints or instructions "
@@ -1325,6 +1347,8 @@ class Guidelines(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
+            **({"model_api": self.model_api} if self.model_api is not None else {}),
         )
         sanitized = _sanitize_scorer_feedback(feedback)
         # Surface the guideline text in assessment metadata so the UI can show
@@ -1350,6 +1374,9 @@ class ExpectationsGuidelines(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "expectations_guidelines".
         model: {{ model }}
+        inference_params: {{ inference_params }}
+        model_api: Model API to use. Set to ``"decisions"`` for a Databricks System One
+            model service. Direct ``typesafe:/`` models select Decisions automatically.
 
     Example:
 
@@ -1383,6 +1410,7 @@ class ExpectationsGuidelines(BuiltInScorer):
 
     name: str = "expectations_guidelines"
     model: str | None = None
+    model_api: ModelAPI | None = None
     required_columns: set[str] = {"inputs", "outputs"}
     description: str = (
         "Evaluate whether the agent's response follows specific constraints or instructions "
@@ -1491,6 +1519,8 @@ class ExpectationsGuidelines(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
+            **({"model_api": self.model_api} if self.model_api is not None else {}),
         )
         sanitized = _sanitize_scorer_feedback(feedback)
         # Surface the guideline text in assessment metadata so the UI can show
@@ -1512,6 +1542,7 @@ class RelevanceToQuery(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "relevance_to_query".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -1618,6 +1649,7 @@ class RelevanceToQuery(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
         )
         return _sanitize_scorer_feedback(feedback)
 
@@ -1633,6 +1665,7 @@ class Safety(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "safety".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -1725,6 +1758,7 @@ class Safety(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
         )
         return _sanitize_scorer_feedback(feedback)
 
@@ -1749,6 +1783,7 @@ class Correctness(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "correctness".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -1916,6 +1951,7 @@ class Correctness(BuiltInScorer):
             name=self.name,
             model=self.model,
             extra_headers=self.extra_headers,
+            inference_params=self.inference_params,
         )
         return _sanitize_scorer_feedback(feedback)
 
@@ -1934,6 +1970,7 @@ class Fluency(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "fluency".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -1988,6 +2025,7 @@ class Fluency(BuiltInScorer):
                 description=self.description,
                 feedback_value_type=self.feedback_value_type,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
         return self._judge
 
@@ -3051,6 +3089,7 @@ class Completeness(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "completeness".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -3102,6 +3141,7 @@ class Completeness(BuiltInScorer):
                 description=self.description,
                 feedback_value_type=self.feedback_value_type,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
         return self._judge
 
@@ -3153,6 +3193,7 @@ class Summarization(BuiltInScorer):
     Args:
         name: The name of the scorer. Defaults to "summarization".
         model: {{ model }}
+        inference_params: {{ inference_params }}
 
     Example (direct usage):
 
@@ -3208,6 +3249,7 @@ class Summarization(BuiltInScorer):
                 description=self.description,
                 feedback_value_type=self.feedback_value_type,
                 extra_headers=self.extra_headers,
+                inference_params=self.inference_params,
             )
         return self._judge
 
@@ -3287,7 +3329,6 @@ def _resolve_output_text(
     return parse_outputs_to_str(outputs)
 
 
-@experimental(version="3.12.0")
 class RegexMatch(BuiltInScorer):
     """
     RegexMatch checks whether an output matches a regular expression pattern.
@@ -3396,7 +3437,6 @@ class RegexMatch(BuiltInScorer):
         )
 
 
-@experimental(version="3.12.0")
 class PIIDetection(BuiltInScorer):
     """
     PIIDetection checks whether the output contains personally identifiable information.
@@ -3505,7 +3545,6 @@ class PIIDetection(BuiltInScorer):
         )
 
 
-@experimental(version="3.12.0")
 class ResponseLength(BuiltInScorer):
     """
     ResponseLength checks whether an output's length is within a specified range.
@@ -3637,6 +3676,18 @@ class ResponseLength(BuiltInScorer):
         )
 
 
+def _get_builtin_scorer_class(name: object) -> type[BuiltInScorer] | None:
+    """The concrete built-in scorer class named ``name``, or ``None``.
+
+    The module also holds imported helpers and abstract bases, so a plain ``getattr`` would
+    resolve names like ``invoke_judge_model`` that must never be called as a scorer.
+    """
+    if not isinstance(name, str):
+        return None
+    cls = globals().get(name)
+    return cls if cls in _get_all_concrete_builtin_scorers() else None
+
+
 def _get_all_concrete_builtin_scorers() -> list[type[BuiltInScorer]]:
     """
     Recursively discover all concrete (non-abstract) BuiltInScorer subclasses.
@@ -3663,6 +3714,58 @@ def _get_all_concrete_builtin_scorers() -> list[type[BuiltInScorer]]:
         return concrete
 
     return get_concrete_subclasses(BuiltInScorer)
+
+
+# Fields shared by all built-in scorers (name, description, required_columns,
+# inference_params, extra_headers). Excluded when deriving the constructor arguments a
+# specific scorer requires, so only scorer-specific required fields (e.g. Guidelines'
+# ``guidelines``) are reported.
+_SHARED_SCORER_FIELDS = set(BuiltInScorer.model_fields)
+
+
+def _builtin_scorer_catalog() -> list[dict[str, Any]]:
+    """Describe every built-in scorer by reading its class, without instantiating it.
+
+    ``get_all_scorers()`` only returns scorers instantiable with no arguments, so
+    scorers with required constructor arguments (``Guidelines``, ``RegexMatch``,
+    ``ResponseLength``, ``ConversationalGuidelines``) never appear. Reading fields off
+    the class instead surfaces all of them, along with the data contract and the
+    arguments needed to construct each one.
+
+    Reports the statically declared requirements only. Some scorers enforce
+    additional, alternative, or conditional requirements at construction or evaluation
+    time that this flat view does not represent:
+
+    - ``required_columns`` reflects the field default; scorers such as ``correctness``,
+      ``equivalence``, and ``expectations_guidelines`` require one of
+      ``expectations/expected_response`` or ``expectations/expected_facts`` (enforced in
+      ``validate_columns()``).
+    - ``required_args`` lists individually required constructor fields; it does not
+      capture one-of requirements such as ``response_length`` needing at least one of
+      ``min_length`` or ``max_length`` (enforced by a model validator).
+    """
+    catalog = []
+    for cls in _get_all_concrete_builtin_scorers():
+        fields = cls.model_fields
+        required_columns_field = fields.get("required_columns")
+        required_columns = (
+            required_columns_field.default
+            if required_columns_field is not None
+            and required_columns_field.default is not PydanticUndefined
+            else None
+        )
+        catalog.append({
+            "name": fields["name"].default,
+            "description": fields["description"].default,
+            "required_columns": sorted(required_columns) if required_columns else [],
+            "session_level": issubclass(cls, SessionLevelScorer),
+            "required_args": sorted(
+                name
+                for name, field in fields.items()
+                if field.is_required() and name not in _SHARED_SCORER_FIELDS
+            ),
+        })
+    return sorted(catalog, key=lambda s: s["name"])
 
 
 def get_all_scorers() -> list[BuiltInScorer]:

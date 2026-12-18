@@ -7,10 +7,12 @@ window management, and proactive pruning.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse, urlunparse
 
 import pydantic
 
@@ -19,14 +21,14 @@ from mlflow.utils.providers import _lookup_model_info
 if TYPE_CHECKING:
     from mlflow.entities.trace import Trace
     from mlflow.gateway.providers.base import BaseProvider
-    from mlflow.types.llm import ChatMessage
+    from mlflow.types.llm import ChatMessage, ToolCall
 
 from mlflow.entities.assessment import Feedback
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
 from mlflow.environment_variables import MLFLOW_JUDGE_MAX_ITERATIONS
 from mlflow.exceptions import MlflowException
-from mlflow.gateway.config import EndpointType
-from mlflow.gateway.constants import MLFLOW_GATEWAY_CALLER_HEADER, GatewayCaller
+from mlflow.gateway.config import EndpointType, Provider
+from mlflow.gateway.constants import GatewayCaller
 from mlflow.gateway.provider_registry import is_supported_provider
 from mlflow.genai.judges.adapters.base_adapter import (
     AdapterInvocationInput,
@@ -36,6 +38,7 @@ from mlflow.genai.judges.adapters.base_adapter import (
 from mlflow.genai.judges.adapters.utils import (
     ChatCompletionError,
     is_response_format_error,
+    redact_url,
     send_chat_request,
 )
 from mlflow.genai.judges.tools import list_judge_tools
@@ -48,6 +51,7 @@ from mlflow.genai.judges.utils.tool_calling_utils import (
     _raise_iteration_limit_exceeded,
     _remove_oldest_tool_call_pair,
 )
+from mlflow.genai.utils.gateway_utils import get_gateway_caller_headers
 from mlflow.genai.utils.llm_utils import _lookup_model_cost
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.metrics.genai.model_utils import (
@@ -59,6 +63,7 @@ from mlflow.metrics.genai.model_utils import (
 )
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, INTERNAL_ERROR, INVALID_PARAMETER_VALUE
 from mlflow.tracing.constant import AssessmentMetadataKey
+from mlflow.utils.provider_filter import normalize_provider_name
 from mlflow.utils.workspace_context import get_request_workspace
 from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
@@ -92,19 +97,35 @@ class InvokeOutput:
 # ---------------------------------------------------------------------------
 
 
+_THOUGHT_SIGNATURES_ATTR = "_mlflow_gateway_thought_signatures"
+
+
+def _tool_call_to_dict(tool_call: "ToolCall", thought_signature: str | None) -> dict[str, Any]:
+    d: dict[str, Any] = {
+        "id": tool_call.id,
+        "type": tool_call.type,
+        "function": {"name": tool_call.function.name, "arguments": tool_call.function.arguments},
+    }
+    if thought_signature:
+        d["thought_signature"] = thought_signature
+    return d
+
+
 def _message_to_dict(msg: "ChatMessage") -> dict[str, Any]:
-    """Serialize a ChatMessage to OpenAI message format, omitting None fields."""
+    """Serialize a ChatMessage to OpenAI message format, omitting None fields.
+
+    Gemini thought signatures live in private message metadata, aligned by position with
+    ``msg.tool_calls``. Call IDs cannot be used as keys because Gemini derives missing IDs
+    from the function name and arguments, so repeated identical calls share an ID.
+    """
     d: dict[str, Any] = {"role": msg.role}
     if msg.content is not None:
         d["content"] = msg.content
     if msg.tool_calls is not None:
+        sigs = getattr(msg, _THOUGHT_SIGNATURES_ATTR, [])
         d["tool_calls"] = [
-            {
-                "id": tc.id,
-                "type": tc.type,
-                "function": {"name": tc.function.name, "arguments": tc.function.arguments},
-            }
-            for tc in msg.tool_calls
+            _tool_call_to_dict(tc, sigs[i] if i < len(sigs) else None)
+            for i, tc in enumerate(msg.tool_calls)
         ]
     if msg.tool_call_id is not None:
         d["tool_call_id"] = msg.tool_call_id
@@ -220,6 +241,7 @@ def _parse_response_message(
         content = content or None
 
     tool_calls_raw = None
+    thought_signatures = []
     if resp_msg.tool_calls:
         # Convert gateway ToolCall objects back to dicts for ChatMessage auto-conversion
         tool_calls_raw = [
@@ -233,6 +255,7 @@ def _parse_response_message(
             }
             for tc in resp_msg.tool_calls
         ]
+        thought_signatures = [getattr(tc, "thought_signature", None) for tc in resp_msg.tool_calls]
 
     # ChatMessage requires content when tool_calls is absent
     if content is None and not tool_calls_raw:
@@ -245,19 +268,75 @@ def _parse_response_message(
             "completion_tokens": getattr(chat_response.usage, "completion_tokens", None),
         }
 
-    return (
-        ChatMessage(
-            role=resp_msg.role,
-            content=content,
-            tool_calls=tool_calls_raw,
-        ),
-        usage,
+    message = ChatMessage(
+        role=resp_msg.role,
+        content=content,
+        tool_calls=tool_calls_raw,
     )
+    setattr(message, _THOUGHT_SIGNATURES_ATTR, thought_signatures)
+    return message, usage
 
 
 # ---------------------------------------------------------------------------
 # Single-shot gateway invocation (no tool calling)
 # ---------------------------------------------------------------------------
+
+
+def _is_chat_response(response_data: dict[str, Any], provider: "BaseProvider") -> bool:
+    """Whether a JSON response is one that ``_parse_response_message`` can read."""
+    try:
+        chat_response = provider.adapter_class.model_to_chat(response_data, provider.config)
+    except Exception:
+        return False
+    return bool(chat_response.choices)
+
+
+def _get_base_url_fallback_endpoint(
+    provider: str, provider_instance: "BaseProvider", base_url: str
+) -> str | None:
+    """Return ``base_url`` with the provider's chat path appended.
+
+    For example, ``http://host/v1`` becomes ``http://host/v1/chat/completions`` for OpenAI and
+    ``http://host/v1/messages`` for Anthropic. Returns None when there is nothing to fall back
+    to: ``base_url`` already ends with that path, the path cannot be derived for the provider,
+    or the provider is the MLflow AI Gateway, whose callers pass the full endpoint URL.
+    """
+    if provider == "gateway":
+        return None
+
+    # The chat path is whatever the provider appends to its own API base.
+    try:
+        default_base = provider_instance.base_url
+        default_endpoint = provider_instance.get_endpoint_url("llm/v1/chat")
+    except Exception:
+        # Without a base_url fallback the request is sent as before, so a provider that
+        # cannot report these must not make the call fail.
+        return None
+    if not (default_base and isinstance(default_base, str) and isinstance(default_endpoint, str)):
+        return None
+
+    parsed_base = urlparse(default_base)
+    parsed_endpoint = urlparse(default_endpoint)
+    base_path = parsed_base.path.rstrip("/")
+    # The endpoint must extend the API base, or what follows the base is not a chat path
+    # (e.g. sap-ai-core has no API base and takes its whole endpoint URL from an env var).
+    if (parsed_base.scheme, parsed_base.netloc) != (
+        parsed_endpoint.scheme,
+        parsed_endpoint.netloc,
+    ) or not parsed_endpoint.path.startswith(f"{base_path}/"):
+        return None
+    chat_path = parsed_endpoint.path[len(base_path) + 1 :]
+
+    # base_url is the caller's and is sent as given first, so it is not validated here: a URL
+    # that cannot be parsed gets no fallback, and its query string is kept as it is.
+    try:
+        parsed_url = urlparse(base_url)
+    except ValueError:
+        return None
+    url_path = parsed_url.path.rstrip("/")
+    if not chat_path or url_path.endswith(f"/{chat_path}"):
+        return None
+    return urlunparse(parsed_url._replace(path=f"{url_path}/{chat_path}"))
 
 
 def _invoke_via_gateway(
@@ -296,7 +375,11 @@ def _invoke_via_gateway(
         workspace_headers: dict[str, str] = {}
         if ws := get_request_workspace():
             workspace_headers[WORKSPACE_HEADER_NAME] = ws
-        extra_headers = {**workspace_headers, **(extra_headers or {})}
+        extra_headers = {
+            **workspace_headers,
+            **get_gateway_caller_headers(default=GatewayCaller.JUDGE),
+            **(extra_headers or {}),
+        }
 
     if isinstance(prompt, str):
         return score_model_on_payload(
@@ -364,7 +447,12 @@ class GatewayAdapter(BaseJudgeAdapter):
         # from the API response which enables JUDGE_COST tracking.
         # "endpoints" (Databricks model serving) uses score_model_on_payload and
         # does not support the provider-based request/response transformation.
-        if input_params.model_provider != "endpoints":
+        # Bedrock calls go through boto3 and have no endpoint URL for the loop, so
+        # judges without a trace use score_model_on_payload as well.
+        if input_params.model_provider != "endpoints" and not (
+            input_params.trace is None
+            and normalize_provider_name(input_params.model_provider) == Provider.BEDROCK
+        ):
             return self._invoke_with_tools(input_params)
 
         # "endpoints" provider: trace-based tool calling is not supported.
@@ -536,10 +624,18 @@ class GatewayAdapter(BaseJudgeAdapter):
         # (e.g. OpenAI: .../chat/completions, Anthropic: .../messages).
         provider_instance = _get_provider_instance(provider, model_name, base_url=base_url)
         endpoint = base_url or provider_instance.get_endpoint_url("llm/v1/chat")
+        # A base_url is sent to as given. If it turns out to be an API base (e.g. ".../v1")
+        # rather than a full endpoint URL, send_chat_request falls back to this URL.
+        fallback_endpoint = (
+            _get_base_url_fallback_endpoint(provider, provider_instance, base_url)
+            if base_url
+            else None
+        )
         headers = dict(provider_instance.headers or {})
-        # Tag gateway requests so the server can attribute traffic to the judge
+        # Tag gateway requests so the server can attribute traffic to the judge, or to the
+        # built-in feature that runs it
         if provider == "gateway":
-            headers[MLFLOW_GATEWAY_CALLER_HEADER] = GatewayCaller.JUDGE.value
+            headers.update(get_gateway_caller_headers(default=GatewayCaller.JUDGE))
             if ws := get_request_workspace():
                 headers[WORKSPACE_HEADER_NAME] = ws
         if extra_headers:
@@ -588,6 +684,10 @@ class GatewayAdapter(BaseJudgeAdapter):
                         headers=headers,
                         payload=chat_payload,
                         num_retries=num_retries,
+                        fallback_endpoint=fallback_endpoint,
+                        is_chat_response=functools.partial(
+                            _is_chat_response, provider=provider_instance
+                        ),
                     )
                 except ChatCompletionError as e:
                     if e.is_context_window_error:
@@ -623,10 +723,18 @@ class GatewayAdapter(BaseJudgeAdapter):
                     else:
                         error_code = INTERNAL_ERROR
 
-                    raise MlflowException(
-                        f"Failed to invoke judge model: {e.message}",
-                        error_code=error_code,
-                    ) from e
+                    message = f"Failed to invoke judge model: {e.message}"
+                    # With a custom base_url, a wrong URL path is a likely cause, and the
+                    # response body often does not show which URL was called.
+                    if base_url and e.endpoint:
+                        message += (
+                            f" (request to {redact_url(e.endpoint)} returned HTTP {e.status_code}"
+                        )
+                        if e.other_url_failure:
+                            message += f"; {e.other_url_failure}"
+                        message += ")"
+
+                    raise MlflowException(message, error_code=error_code) from e
 
                 # Use the provider adapter to normalize the response
                 message, usage = _parse_response_message(response_data, provider_instance)

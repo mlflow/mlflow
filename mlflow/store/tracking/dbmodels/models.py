@@ -1755,7 +1755,8 @@ class SqlLoggedModelMetric(Base):
     def to_mlflow_entity(self) -> Metric:
         return Metric(
             key=self.metric_name,
-            value=self.metric_value,
+            # NaN is stored as NULL because this table has no ``is_nan`` column.
+            value=float("nan") if self.metric_value is None else self.metric_value,
             timestamp=self.metric_timestamp_ms,
             step=self.metric_step,
             run_id=self.run_id,
@@ -3063,6 +3064,12 @@ class SqlGatewayEndpoint(Base):
     Usage tracking: `Boolean`. Whether usage tracking is enabled for this endpoint.
     When true, traces will be logged for endpoint invocations.
     """
+    exclude_content = Column(Boolean, nullable=False, default=False)
+    """
+    Exclude content: `Boolean`. Whether request/response content is excluded from traces.
+    When true, prompts, messages, and model responses are redacted from traces while
+    usage metadata (token counts, latency, status) is kept.
+    """
     workspace = Column(
         String(63),
         nullable=False,
@@ -3082,23 +3089,26 @@ class SqlGatewayEndpoint(Base):
     def __repr__(self):
         return f"<SqlGatewayEndpoint ({self.endpoint_id}, {self.name})>"
 
+    def get_routing_strategy(self) -> RoutingStrategy | None:
+        return RoutingStrategy(self.routing_strategy) if self.routing_strategy else None
+
+    def get_fallback_config(self) -> FallbackConfig | None:
+        if not self.fallback_config_json:
+            return None
+        try:
+            fallback_config_dict = json.loads(self.fallback_config_json)
+
+            return FallbackConfig(
+                strategy=FallbackStrategy(fallback_config_dict.get("strategy"))
+                if fallback_config_dict.get("strategy")
+                else None,
+                max_attempts=fallback_config_dict.get("max_attempts"),
+            )
+        except (json.JSONDecodeError, TypeError):
+            return None
+
     def to_mlflow_entity(self):
-        fallback_config = None
         model_mappings = [m.to_mlflow_entity() for m in self.model_mappings]
-        if self.fallback_config_json:
-            try:
-                fallback_config_dict = json.loads(self.fallback_config_json)
-
-                fallback_config = FallbackConfig(
-                    strategy=FallbackStrategy(fallback_config_dict.get("strategy"))
-                    if fallback_config_dict.get("strategy")
-                    else None,
-                    max_attempts=fallback_config_dict.get("max_attempts"),
-                )
-            except (json.JSONDecodeError, TypeError):
-                pass
-
-        routing_strategy = RoutingStrategy(self.routing_strategy) if self.routing_strategy else None
 
         return GatewayEndpoint(
             endpoint_id=self.endpoint_id,
@@ -3109,10 +3119,11 @@ class SqlGatewayEndpoint(Base):
             last_updated_at=self.last_updated_at,
             created_by=self.created_by,
             last_updated_by=self.last_updated_by,
-            routing_strategy=routing_strategy,
-            fallback_config=fallback_config,
+            routing_strategy=self.get_routing_strategy(),
+            fallback_config=self.get_fallback_config(),
             experiment_id=str(self.experiment_id) if self.experiment_id is not None else None,
             usage_tracking=self.usage_tracking,
+            exclude_content=self.exclude_content,
             workspace=self.workspace,
         )
 
@@ -4422,8 +4433,10 @@ class SqlMCPServer(Base):
             if not isinstance(parent_server_json, dict):
                 parent_server_json = json.loads(parent_server_json)
         description = self.description
+        description_source = "server" if description is not None else None
         if description is None and parent_server_json is not None:
             description = parent_server_json.get("description")
+            description_source = "version" if description is not None else None
         icons = _resolve_mcp_server_icons(
             self.icons,
             parent_server_json.get("icons") if parent_server_json is not None else None,
@@ -4444,7 +4457,18 @@ class SqlMCPServer(Base):
             last_updated_by=self.last_updated_by,
             creation_timestamp=self.created_at,
             last_updated_timestamp=self.last_updated_at,
+            description_source=description_source,
         )
+
+
+# SemVer identity is case-sensitive, while MySQL and SQL Server default to
+# case-insensitive collations. Every MCP version reference uses the same type
+# because MySQL requires matching collations across foreign keys.
+MCP_SERVER_VERSION_STRING = (
+    String(128)
+    .with_variant(MYSQL_VARCHAR(128, collation="utf8mb4_bin"), "mysql")
+    .with_variant(MSSQL_VARCHAR(128, collation="SQL_Latin1_General_CP1_CS_AS"), "mssql")
+)
 
 
 class SqlMCPServerVersion(Base):
@@ -4457,7 +4481,7 @@ class SqlMCPServerVersion(Base):
         server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
     )
     name = Column(String(256), nullable=False)
-    version = Column(String(128), nullable=False)
+    version = Column(MCP_SERVER_VERSION_STRING, nullable=False)
     version_major = Column(Integer, nullable=False)
     version_minor = Column(Integer, nullable=False)
     version_patch = Column(Integer, nullable=False)
@@ -4586,7 +4610,7 @@ class SqlMCPServerVersionTag(Base):
         server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
     )
     name = Column(String(256), nullable=False)
-    version = Column(String(128), nullable=False)
+    version = Column(MCP_SERVER_VERSION_STRING, nullable=False)
     key = Column(String(250), nullable=False)
     value = Column(String(5000), nullable=True)
 
@@ -4628,7 +4652,7 @@ class SqlMCPServerAlias(Base):
     )
     name = Column(String(256), nullable=False)
     alias = Column(String(256), nullable=False)
-    version = Column(String(128), nullable=False)
+    version = Column(MCP_SERVER_VERSION_STRING, nullable=False)
 
     server = relationship(
         "SqlMCPServer",
@@ -4666,7 +4690,7 @@ class SqlMCPAccessEndpoint(Base):
         server_default=sa.text(f"'{DEFAULT_WORKSPACE_NAME}'"),
     )
     server_name = Column(String(256), nullable=False)
-    server_version = Column(String(128), nullable=True)
+    server_version = Column(MCP_SERVER_VERSION_STRING, nullable=True)
     server_alias = Column(String(256), nullable=True)
     url = Column(String(2048), nullable=False)
     transport_type = Column(
@@ -4692,7 +4716,7 @@ class SqlMCPAccessEndpoint(Base):
 
     # Populated via contains_eager in _endpoint_query_with_version, which
     # resolves through both direct server_version and alias paths.
-    # Never auto-loaded (noload) — only filled by explicit JOIN.
+    # Never lazy-loaded (raise) — only filled by explicit JOIN.
     resolved_version_rel = relationship(
         "SqlMCPServerVersion",
         primaryjoin=lambda: sa.and_(
@@ -4702,7 +4726,7 @@ class SqlMCPAccessEndpoint(Base):
         ),
         foreign_keys=[workspace, server_name, server_version],
         viewonly=True,
-        lazy="noload",
+        lazy="raise",
     )
 
     __table_args__ = (
@@ -4724,7 +4748,8 @@ class SqlMCPAccessEndpoint(Base):
 
     def to_mlflow_entity(self):
         resolved = None
-        if self.resolved_version_rel:
+        # Endpoints loaded without contains_eager leave the relationship unloaded.
+        if "resolved_version_rel" not in sa.inspect(self).unloaded and self.resolved_version_rel:
             resolved = self.resolved_version_rel.to_mlflow_entity()
         return MCPAccessEndpoint(
             id=self.id,

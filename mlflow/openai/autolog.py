@@ -8,7 +8,6 @@ from mlflow.entities import SpanType
 from mlflow.entities.span import LiveSpan
 from mlflow.entities.span_event import SpanEvent
 from mlflow.entities.span_status import SpanStatusCode
-from mlflow.exceptions import MlflowException
 from mlflow.openai.constant import FLAVOR_NAME
 from mlflow.openai.utils.chat_schema import _parse_chat_completion_usage, set_span_chat_attributes
 from mlflow.telemetry.events import AutologgingEvent
@@ -23,7 +22,6 @@ from mlflow.tracing.distributed import _get_tracing_headers_from_span
 from mlflow.tracing.fluent import start_span_no_context
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils import TraceJSONEncoder
-from mlflow.utils import get_installed_version
 from mlflow.utils.autologging_utils import autologging_integration
 from mlflow.utils.autologging_utils.config import AutoLoggingConfig
 from mlflow.utils.autologging_utils.safety import safe_patch
@@ -41,8 +39,6 @@ def autolog(
 ):
     """
     Enables (or disables) and configures autologging from OpenAI to MLflow.
-    Raises :py:class:`MlflowException <mlflow.exceptions.MlflowException>`
-    if the OpenAI version < 1.0.
 
     Args:
         disable: If ``True``, disables the OpenAI autologging integration. If ``False``,
@@ -61,9 +57,6 @@ def autolog(
         disable_openai_agent_tracer: If ``True``, disable the OpenAI Agent SDK tracer. If ``False``,
             enable the OpenAI Agent SDK tracer. Default to ``True``.
     """
-    if (version := get_installed_version("openai")) is not None and version.major < 1:
-        raise MlflowException("OpenAI autologging is only supported for openai >= 1.0.0")
-
     # This needs to be called before doing any safe-patching (otherwise safe-patch will be no-op).
     # TODO: since this implementation is inconsistent, explore a universal way to solve the issue.
     _autolog(
@@ -357,9 +350,13 @@ def _end_span_on_success(
     raw_result: Any,
     is_responses_api: bool,
 ):
-    from openai import AsyncStream, Stream
+    from openai import APIResponse, AsyncAPIResponse, AsyncStream, Stream
 
     result = _try_parse_raw_response(raw_result)
+
+    if isinstance(result, (APIResponse, AsyncAPIResponse)):
+        _end_span_on_api_response_parse(span, inputs, result, is_responses_api)
+        return
 
     if isinstance(result, (Stream, AsyncStream)):
         output = []
@@ -405,8 +402,28 @@ def _end_span_on_success(
             _finish_stream()
             return close_result
 
-        result._iterator = _stream_output_logging_hook(result._iterator)
+        # `ChatCompletionStream.close()` (the `chat.completions.stream()` helper) closes the
+        # underlying HTTP response directly instead of calling `Stream.close()`. The SDK also
+        # closes the response while iterating (e.g. before re-raising a mid-stream error), so
+        # only finish here when the close comes from outside the iteration.
+        original_response_close = result.response.close
+        logging_iterator = _stream_output_logging_hook(result._iterator)
+
+        @functools.wraps(original_response_close)
+        def _response_close():
+            try:
+                close_result = original_response_close()
+            except BaseException as e:
+                if not logging_iterator.gi_running:
+                    _finish_stream(e)
+                raise
+            if not logging_iterator.gi_running:
+                _finish_stream()
+            return close_result
+
+        result._iterator = logging_iterator
         result.close = _close
+        result.response.close = _response_close
     elif isinstance(result, AsyncStream):
 
         async def _stream_output_logging_hook(stream: AsyncIterator) -> AsyncIterator:
@@ -433,14 +450,110 @@ def _end_span_on_success(
             _finish_stream()
             return close_result
 
-        result._iterator = _stream_output_logging_hook(result._iterator)
+        # `AsyncChatCompletionStream.close()` (the `chat.completions.stream()` helper) closes
+        # the underlying HTTP response directly instead of calling `AsyncStream.close()`. See
+        # the sync branch above for why the close is ignored while iterating.
+        original_response_aclose = result.response.aclose
+        logging_iterator = _stream_output_logging_hook(result._iterator)
+
+        @functools.wraps(original_response_aclose)
+        async def _response_aclose():
+            try:
+                close_result = await original_response_aclose()
+            except BaseException as e:
+                if not logging_iterator.ag_running:
+                    _finish_stream(e)
+                raise
+            if not logging_iterator.ag_running:
+                _finish_stream()
+            return close_result
+
+        result._iterator = logging_iterator
         result.close = _close
+        result.response.aclose = _response_aclose
     else:
         try:
             set_span_chat_attributes(span, inputs, result)
             span.end(outputs=result)
         except Exception as e:
             _logger.warning(f"Encountered unexpected error when ending trace: {e}", exc_info=True)
+
+
+def _end_span_on_api_response_parse(
+    span: LiveSpan,
+    inputs: dict[str, Any],
+    response: Any,
+    is_responses_api: bool,
+) -> None:
+    """
+    `with_streaming_response` (used by the OpenAI Agents SDK for streamed calls) returns an
+    `APIResponse` / `AsyncAPIResponse` whose body has not been read yet. Reading it here would
+    consume the stream, so defer ending the span until the caller parses the response, and fall
+    back to ending it without outputs if the caller closes the response without parsing it.
+    """
+    from openai import AsyncAPIResponse
+
+    finished = False
+
+    def _finish(outputs=None, error=None):
+        nonlocal finished
+        if finished:
+            return
+        finished = True
+        if error is not None:
+            _end_span_on_exception(span, error)
+        else:
+            _end_span_on_success(span, inputs, outputs, is_responses_api)
+
+    original_parse = response.parse
+    original_close = response.close
+
+    if isinstance(response, AsyncAPIResponse):
+
+        @functools.wraps(original_parse)
+        async def _parse(*args, **kwargs):
+            try:
+                parsed = await original_parse(*args, **kwargs)
+            except BaseException as e:
+                _finish(error=e)
+                raise
+            _finish(parsed)
+            return parsed
+
+        @functools.wraps(original_close)
+        async def _close():
+            try:
+                close_result = await original_close()
+            except BaseException as e:
+                _finish(error=e)
+                raise
+            _finish()
+            return close_result
+
+    else:
+
+        @functools.wraps(original_parse)
+        def _parse(*args, **kwargs):
+            try:
+                parsed = original_parse(*args, **kwargs)
+            except BaseException as e:
+                _finish(error=e)
+                raise
+            _finish(parsed)
+            return parsed
+
+        @functools.wraps(original_close)
+        def _close():
+            try:
+                close_result = original_close()
+            except BaseException as e:
+                _finish(error=e)
+                raise
+            _finish()
+            return close_result
+
+    response.parse = _parse
+    response.close = _close
 
 
 def _process_last_chunk(
@@ -529,16 +642,36 @@ def _reconstruct_completion_from_stream(chunks: list[Any]) -> Any:
             return "".join(text_parts)
         return content
 
+    tool_calls: list[dict[str, Any]] = []
+    finish_reason = "stop"
+    for chunk in chunks:
+        if not chunk.choices:
+            continue
+        chunk_choice = chunk.choices[0]
+        if chunk_choice.finish_reason:
+            finish_reason = chunk_choice.finish_reason
+        for tool_call_delta in getattr(chunk_choice.delta, "tool_calls", None) or []:
+            while tool_call_delta.index >= len(tool_calls):
+                tool_calls.append({
+                    "id": "",
+                    "type": "function",
+                    "function": {"name": "", "arguments": ""},
+                })
+            tool_call = tool_calls[tool_call_delta.index]
+            if tool_call_delta.id:
+                tool_call["id"] = tool_call_delta.id
+            if function := tool_call_delta.function:
+                tool_call["function"]["name"] += function.name or ""
+                tool_call["function"]["arguments"] += function.arguments or ""
+
+    content = "".join(map(_extract_content, chunks))
     message = ChatCompletionMessage(
-        role="assistant", content="".join(map(_extract_content, chunks))
+        role="assistant",
+        content=None if tool_calls and not content else content,
+        tool_calls=tool_calls or None,
     )
 
-    # Extract metadata from the last chunk
     last_chunk = chunks[-1]
-    finish_reason = "stop"
-    if choices := getattr(last_chunk, "choices", None):
-        if chunk_choice := choices[0]:
-            finish_reason = getattr(chunk_choice, "finish_reason") or finish_reason
 
     choice = Choice(index=0, message=message, finish_reason=finish_reason)
 
@@ -568,9 +701,15 @@ def _reconstruct_response_from_stream(chunks: list[Any]) -> Any:
 
 def _is_responses_final_event(chunk: Any) -> bool:
     try:
-        from openai.types.responses import ResponseCompletedEvent
+        from openai.types.responses import (
+            ResponseCompletedEvent,
+            ResponseFailedEvent,
+            ResponseIncompleteEvent,
+        )
 
-        return isinstance(chunk, ResponseCompletedEvent)
+        return isinstance(
+            chunk, (ResponseCompletedEvent, ResponseIncompleteEvent, ResponseFailedEvent)
+        )
     except ImportError:
         return False
 

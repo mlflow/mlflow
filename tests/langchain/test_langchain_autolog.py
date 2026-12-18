@@ -8,7 +8,6 @@ from operator import itemgetter
 from typing import Any
 from unittest import mock
 
-import langchain_core
 import pytest
 from langchain_community.document_loaders import TextLoader
 from langchain_community.vectorstores import FAISS
@@ -36,7 +35,6 @@ from langchain_core.runnables.router import RouterRunnable
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters.character import CharacterTextSplitter
-from packaging import version
 
 import mlflow
 from mlflow.entities.span import SpanType
@@ -58,10 +56,11 @@ MODEL_DIR = "model"
 # The mock OpenAI endpoint simply echos the prompt back as the completion.
 # So the expected output will be the prompt itself.
 TEST_CONTENT = "What is MLflow?"
+# The chain under test ends with StrOutputParser, so its output is the JSON string the mock
+# returns. It stays a string whether logged directly to a database or through `mlflow server`.
+_EXPECTED_CHAIN_OUTPUT = json.dumps([{"role": "user", "content": TEST_CONTENT}])
 
 _SIMPLE_MODEL_CODE_PATH = "tests/langchain/sample_code/simple_runnable.py"
-
-IS_LANGCHAIN_v1 = version.parse(langchain_core.__version__).major >= 1
 
 
 def create_openai_runnable(temperature=0.9):
@@ -438,7 +437,6 @@ def test_chat_model_bind_tool_autolog():
     assert span.model_name == "gpt-4o-mini"
 
 
-@pytest.mark.skipif(not IS_LANGCHAIN_v1, reason="create_agent is not supported in langchain v0")
 @skip_when_testing_trace_sdk
 def test_agent_autolog(async_logging_enabled):
     mlflow.langchain.autolog()
@@ -614,7 +612,7 @@ def test_langchain_autolog_callback_injection_in_invoke(invoke_arg, config, asyn
     assert traces[0].info.status == "OK"
     assert traces[0].data.spans[0].name == "RunnableSequence"
     assert traces[0].data.spans[0].inputs == input
-    assert traces[0].data.spans[0].outputs == [{"role": "user", "content": "What is MLflow?"}]
+    assert traces[0].data.spans[0].outputs == _EXPECTED_CHAIN_OUTPUT
     # Original callback should not be mutated
     handlers = _extract_callback_handlers(config)
     assert handlers == original_handlers
@@ -656,7 +654,7 @@ async def test_langchain_autolog_callback_injection_in_ainvoke(
     assert traces[0].info.status == "OK"
     assert traces[0].data.spans[0].name == "RunnableSequence"
     assert traces[0].data.spans[0].inputs == input
-    assert traces[0].data.spans[0].outputs == [{"role": "user", "content": "What is MLflow?"}]
+    assert traces[0].data.spans[0].outputs == _EXPECTED_CHAIN_OUTPUT
 
     # Original callback should not be mutated
     handlers = _extract_callback_handlers(config)
@@ -702,7 +700,7 @@ def test_langchain_autolog_callback_injection_in_batch(invoke_arg, config, async
         assert trace.info.status == "OK"
         assert trace.data.spans[0].name == "RunnableSequence"
         assert trace.data.spans[0].inputs == input
-        assert trace.data.spans[0].outputs == [{"role": "user", "content": "What is MLflow?"}]
+        assert trace.data.spans[0].outputs == _EXPECTED_CHAIN_OUTPUT
 
     # Original callback should not be mutated
     handlers = _extract_callback_handlers(config)
@@ -774,7 +772,7 @@ async def test_langchain_autolog_callback_injection_in_abatch(
         assert trace.info.status == "OK"
         assert trace.data.spans[0].name == "RunnableSequence"
         assert trace.data.spans[0].inputs == input
-        assert trace.data.spans[0].outputs == [{"role": "user", "content": "What is MLflow?"}]
+        assert trace.data.spans[0].outputs == _EXPECTED_CHAIN_OUTPUT
 
     # Original callback should not be mutated
     handlers = _extract_callback_handlers(config)
@@ -1109,7 +1107,6 @@ def test_langchain_auto_tracing_in_serving_runnable(model_info):
     assert child_span.span_type == "CHAT_MODEL"
 
 
-@pytest.mark.skipif(not IS_LANGCHAIN_v1, reason="create_agent is not supported in langchain v0")
 @skip_when_testing_trace_sdk
 def test_langchain_auto_tracing_in_serving_agent():
     mlflow.langchain.autolog()

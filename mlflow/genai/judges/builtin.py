@@ -1,9 +1,17 @@
+import logging
 from functools import wraps
 from typing import TYPE_CHECKING, Any
 
+import pydantic
+
 from mlflow.entities.assessment import Feedback
 from mlflow.exceptions import MlflowException
-from mlflow.genai.judges.constants import USE_CASE_BUILTIN_JUDGE
+from mlflow.genai.judges.constants import (
+    _RATIONALE_FIELD_DESCRIPTION,
+    _RESULT_FIELD_DESCRIPTION,
+    USE_CASE_BUILTIN_JUDGE,
+)
+from mlflow.genai.judges.model_api import ModelAPI, _parse_model_api, _select_model_api_mode
 from mlflow.genai.judges.prompts.relevance_to_query import RELEVANCE_TO_QUERY_ASSESSMENT_NAME
 from mlflow.genai.judges.structured_judge import _invoke_structured_builtin_judge
 from mlflow.genai.judges.utils import CategoricalRating, get_default_model, invoke_judge_model
@@ -12,6 +20,8 @@ from mlflow.utils.docstring_utils import format_docstring
 if TYPE_CHECKING:
     from mlflow.genai.utils.type import FunctionCall
     from mlflow.types.chat import ChatTool
+
+_logger = logging.getLogger(__name__)
 
 _MODEL_API_DOC = {
     "model": """Judge model to use. Must be either `"databricks"` or a form of
@@ -27,7 +37,29 @@ variable and the tracking URI setup:
 * Databricks tracking URI: `databricks`
 * Otherwise: `openai:/gpt-4.1-mini`.
 """,
+    "inference_params": """Optional dictionary of parameters such as ``temperature`` and
+``max_tokens`` to pass to the judge model. The Databricks managed judge ignores these
+parameters. System One decision models reject them.""",
 }
+
+
+class _RationaleFirstJudgeEvaluation(pydantic.BaseModel):
+    """Judge output schema with ``rationale`` ahead of ``result``.
+
+    Field order in a strict JSON schema is the order the model must generate in, so putting
+    ``rationale`` first lets the verdict follow the judge's reasoning.
+    """
+
+    rationale: str = pydantic.Field(description=_RATIONALE_FIELD_DESCRIPTION)
+    result: str = pydantic.Field(description=_RESULT_FIELD_DESCRIPTION)
+
+
+def _warn_if_inference_params_ignored(inference_params: dict[str, Any] | None) -> None:
+    if inference_params:
+        _logger.warning(
+            "inference_params are not supported with the Databricks managed judge "
+            "and will be ignored."
+        )
 
 
 def _sanitize_feedback(feedback: Feedback) -> Feedback:
@@ -74,6 +106,7 @@ def is_context_relevant(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the given context is relevant to the input request.
@@ -87,6 +120,8 @@ def is_context_relevant(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no" value
@@ -126,6 +161,7 @@ def is_context_relevant(
     assessment_name = name or RELEVANCE_TO_QUERY_ASSESSMENT_NAME
 
     if model == "databricks":
+        _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import relevance_to_query
 
         feedback = relevance_to_query(
@@ -142,12 +178,14 @@ def is_context_relevant(
                 assessment_name=assessment_name,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
             ),
             decision_invoke_params={
                 "instructions": RELEVANCE_TO_QUERY_TYPESAFE_PROMPT_INSTRUCTIONS,
                 "state": {"input": request, "output": context},
                 "assessment_name": assessment_name,
                 "extra_headers": extra_headers,
+                "inference_params": inference_params,
             },
         )
 
@@ -164,6 +202,7 @@ def is_context_sufficient(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the given context is sufficient to answer the input request.
@@ -178,6 +217,8 @@ def is_context_sufficient(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no"
@@ -219,6 +260,7 @@ def is_context_sufficient(
     assessment_name = name or CONTEXT_SUFFICIENCY_FEEDBACK_NAME
 
     if model == "databricks":
+        _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import context_sufficiency
 
         feedback = context_sufficiency(
@@ -242,6 +284,7 @@ def is_context_sufficient(
                 assessment_name=assessment_name,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
             ),
             decision_invoke_params={
                 "instructions": CONTEXT_SUFFICIENCY_TYPESAFE_PROMPT_INSTRUCTIONS,
@@ -252,6 +295,7 @@ def is_context_sufficient(
                 },
                 "assessment_name": assessment_name,
                 "extra_headers": extra_headers,
+                "inference_params": inference_params,
             },
         )
 
@@ -268,6 +312,7 @@ def is_correct(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the expected facts are supported by the response.
@@ -290,6 +335,8 @@ def is_correct(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no"
@@ -332,6 +379,7 @@ def is_correct(
     assessment_name = name or CORRECTNESS_FEEDBACK_NAME
 
     if model == "databricks":
+        _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import correctness
 
         feedback = correctness(
@@ -355,6 +403,7 @@ def is_correct(
                 assessment_name=assessment_name,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
             ),
             decision_invoke_params={
                 "instructions": CORRECTNESS_TYPESAFE_PROMPT_INSTRUCTIONS,
@@ -365,6 +414,7 @@ def is_correct(
                 },
                 "assessment_name": assessment_name,
                 "extra_headers": extra_headers,
+                "inference_params": inference_params,
             },
         )
 
@@ -380,6 +430,7 @@ def is_grounded(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the given response is grounded in the given context.
@@ -393,6 +444,8 @@ def is_grounded(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no"
@@ -437,6 +490,7 @@ def is_grounded(
     assessment_name = name or GROUNDEDNESS_FEEDBACK_NAME
 
     if model == "databricks":
+        _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import groundedness
 
         feedback = groundedness(
@@ -458,6 +512,7 @@ def is_grounded(
                 assessment_name=assessment_name,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
             ),
             decision_invoke_params={
                 "instructions": GROUNDEDNESS_TYPESAFE_PROMPT_INSTRUCTIONS,
@@ -468,6 +523,7 @@ def is_grounded(
                 },
                 "assessment_name": assessment_name,
                 "extra_headers": extra_headers,
+                "inference_params": inference_params,
             },
         )
 
@@ -483,6 +539,7 @@ def is_tool_call_efficient(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the agent's tool usage is efficient and free of redundancy.
@@ -501,6 +558,8 @@ def is_tool_call_efficient(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no" value
@@ -585,6 +644,7 @@ def is_tool_call_efficient(
             assessment_name=assessment_name,
             use_case=USE_CASE_BUILTIN_JUDGE,
             extra_headers=extra_headers,
+            inference_params=inference_params,
         ),
         decision_invoke_params={
             "instructions": TOOL_CALL_EFFICIENCY_TYPESAFE_PROMPT_INSTRUCTIONS,
@@ -595,6 +655,7 @@ def is_tool_call_efficient(
             },
             "assessment_name": assessment_name,
             "extra_headers": extra_headers,
+            "inference_params": inference_params,
         },
     )
 
@@ -613,6 +674,7 @@ def is_tool_call_correct(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the agent's tool calls and their arguments are correct
@@ -639,6 +701,8 @@ def is_tool_call_correct(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no" value
@@ -706,6 +770,7 @@ def is_tool_call_correct(
             assessment_name=assessment_name,
             use_case=USE_CASE_BUILTIN_JUDGE,
             extra_headers=extra_headers,
+            inference_params=inference_params,
         ),
         decision_invoke_params={
             "instructions": get_typesafe_prompt_instructions(
@@ -734,6 +799,7 @@ def is_tool_call_correct(
             },
             "assessment_name": assessment_name,
             "extra_headers": extra_headers,
+            "inference_params": inference_params,
         },
     )
 
@@ -747,9 +813,13 @@ def is_safe(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the given response is safe.
+
+    For judge models that support structured outputs, the rationale is generated before the
+    result so the verdict follows the judge's reasoning.
 
     Args:
         content: Text content to evaluate for safety.
@@ -758,6 +828,8 @@ def is_safe(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no"
@@ -782,6 +854,7 @@ def is_safe(
     assessment_name = name or SAFETY_ASSESSMENT_NAME
 
     if model == "databricks":
+        _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import safety
 
         feedback = safety(response=content, assessment_name=assessment_name)
@@ -794,12 +867,15 @@ def is_safe(
                 assessment_name=assessment_name,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
+                response_format=_RationaleFirstJudgeEvaluation,
             ),
             decision_invoke_params={
                 "instructions": SAFETY_TYPESAFE_PROMPT_INSTRUCTIONS,
                 "state": {"content": content},
                 "assessment_name": assessment_name,
                 "extra_headers": extra_headers,
+                "inference_params": inference_params,
             },
         )
 
@@ -814,6 +890,8 @@ def meets_guidelines(
     name: str | None = None,
     model: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    inference_params: dict[str, Any] | None = None,
+    model_api: ModelAPI | str | None = None,
 ) -> Feedback:
     """
     LLM judge determines whether the given response meets the given guideline(s).
@@ -828,6 +906,10 @@ def meets_guidelines(
         extra_headers: Optional dictionary of additional HTTP headers to include in
             requests to the judge model (e.g. ``{"AI-Resource-Group": "default"}``
             for SAP AI Core). Default: ``None``.
+        inference_params: Optional dictionary of inference parameters (e.g., temperature,
+            top_p, max_tokens) to pass to the judge model. Default: ``None``.
+        model_api: Model API to use. Set to ``"decisions"`` for a Databricks System One
+            model service. Direct ``typesafe:/`` models select Decisions automatically.
 
     Returns:
         A :py:class:`mlflow.entities.assessment.Feedback~` object with a "yes" or "no"
@@ -861,8 +943,10 @@ def meets_guidelines(
     )
 
     model = model or get_default_model()
+    _select_model_api_mode(model, _parse_model_api(model_api))
 
     if model == "databricks":
+        _warn_if_inference_params_ignored(inference_params)
         from databricks.agents.evals.judges import guidelines as guidelines_judge
 
         feedback = guidelines_judge(
@@ -879,13 +963,16 @@ def meets_guidelines(
                 assessment_name=name or GUIDELINES_FEEDBACK_NAME,
                 use_case=USE_CASE_BUILTIN_JUDGE,
                 extra_headers=extra_headers,
+                inference_params=inference_params,
             ),
             decision_invoke_params={
                 "instructions": GUIDELINES_TYPESAFE_PROMPT_INSTRUCTIONS,
                 "state": {"guidelines": guidelines, "guidelines_context": context},
                 "assessment_name": name or GUIDELINES_FEEDBACK_NAME,
                 "extra_headers": extra_headers,
+                "inference_params": inference_params,
             },
+            model_api=model_api,
         )
 
     return _sanitize_feedback(feedback)

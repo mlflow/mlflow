@@ -1,9 +1,6 @@
-import importlib.metadata
 import json
 
 import dspy
-import pytest
-from packaging.version import Version
 
 import mlflow
 from mlflow.dspy.util import (
@@ -15,11 +12,9 @@ from mlflow.dspy.util import (
 )
 from mlflow.tracking import MlflowClient
 
+from tests.dspy.helper import DSPY_3_5_0_OR_NEWER
 
-@pytest.mark.skipif(
-    Version(importlib.metadata.version("dspy")) < Version("2.5.43"),
-    reason="dump_state works differently in older versions",
-)
+
 def test_save_dspy_module_state(tmp_path):
     program = dspy.ChainOfThought("question -> answer")
 
@@ -119,7 +114,8 @@ def test_log_dspy_lm_state():
         assert lm_params == {
             "model": "openai/gpt-4o-mini",
             "cache": True,
-            "model_type": "chat",
+            # DSPy 3.5 changed the default `model_type` from "chat" to "auto".
+            "model_type": "auto" if DSPY_3_5_0_OR_NEWER else "chat",
             "temperature": 0.7,
             "max_tokens": 1000,
             "top_p": 0.9,
@@ -137,6 +133,8 @@ def test_sanitize_params():
         "azure_ad_token": "secret-token",
         "client_secret": "secret-client-secret",
         "azure_password": "secret-azure-password",
+        "extra_headers": {"Authorization": "Bearer secret-token"},
+        "headers": {"Authorization": "Bearer secret-token"},
         "model": "gpt-4o-mini",
     }
     assert sanitize_params(params) == {"model": "gpt-4o-mini"}

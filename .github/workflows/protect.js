@@ -27,7 +27,11 @@ module.exports = async ({ github, context, core }) => {
   };
   const STATUS_ORDER = Object.values(STATE);
 
-  const IGNORED_WORKFLOWS = new Set([".github/workflows/trigger-rerun.yml"]);
+  const IGNORED_WORKFLOWS = new Set([
+    ".github/workflows/resolve.yml",
+    ".github/workflows/trigger-rerun.yml",
+    ".github/workflows/triage.yml",
+  ]);
 
   async function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -106,6 +110,8 @@ module.exports = async ({ github, context, core }) => {
           path !== ".github/workflows/protect.yml" &&
           // Exclude dynamic workflows (GitHub-managed, e.g., Copilot code review)
           event !== "dynamic" &&
+          // A dispatch can use the PR branch to test a workflow against a different PR.
+          event !== "workflow_dispatch" &&
           !IGNORED_WORKFLOWS.has(path)
       );
       if (workflowRuns.length > 0) break;

@@ -1,19 +1,17 @@
+# Follow https://github.com/mlflow/mlflow/blob/HEAD/.github/ISSUE_TEMPLATE/doc_fix_template.yaml when filing an issue, as your local checkout may have an older template.
+# The MLflow team implements the fix for this issue. Community PRs for it are closed automatically.
 name: Documentation Fix
 description: Use this template for proposing documentation fixes/improvements.
 labels: ["bug", "area/docs"]
 title: "[DOC-FIX]"
 
 body:
-  - type: markdown
+  - type: checkboxes
     attributes:
-      value: |
-        > [!WARNING]
-        > Before submitting a PR, please make sure that:
-        > - A maintainer has triaged this issue and applied the `ready` label
-        > - This issue has no assignee
-        > - No duplicate PR exists
-        >
-        > PRs not meeting these requirements may be automatically closed.
+      label: PR policy
+      options:
+        - label: I understand that the MLflow team implements the fix for this issue and that community PRs for it are closed automatically. See the [contribution process](https://github.com/mlflow/mlflow/blob/master/CONTRIBUTING.md#bug-reports).
+          required: true
   - type: markdown
     attributes:
       value: |

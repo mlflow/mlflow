@@ -1,6 +1,7 @@
 # This file contains utility functions for scorer functionality.
 
 import ast
+import dis
 import hashlib
 import inspect
 import json
@@ -102,10 +103,20 @@ class FunctionBodyExtractor(ast.NodeVisitor):
         if not body:
             return
 
+        source_lines = self.source_code.splitlines(keepends=True)
+        # A body on the same line as the header (`def f(outputs): return True`) shares that line
+        # with the header, so taking whole lines would take the header too. Such a body has only
+        # simple statements on one logical line, so take each statement and put it on its own line.
+        first = node.body[0]
+        if source_lines[first.lineno - 1][: first.col_offset].strip():
+            self.function_body = "\n".join(
+                ast.get_source_segment(self.source_code, stmt) for stmt in body
+            )
+            return
+
         start_lineno = body[0].lineno
         end_lineno = body[-1].end_lineno
 
-        source_lines = self.source_code.splitlines(keepends=True)
         function_body_lines = source_lines[start_lineno - 1 : end_lineno]
 
         self.function_body = dedent("".join(function_body_lines)).rstrip("\n")
@@ -155,6 +166,28 @@ def _signature_param_names(signature: str) -> set[str]:
             f"Invalid signature format: {signature!r}", error_code=INVALID_PARAMETER_VALUE
         )
     return {arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+
+
+def find_undefined_names(source: str, signature: str, func_name: str) -> list[str]:
+    """
+    Names that a ``@scorer`` function body reads but that won't be defined when the body runs as
+    a registered scorer, such as module-level constants, helper functions, top-level imports and
+    variables from an enclosing function. The body is rebuilt with ``recreate_function``, the same
+    way it is rebuilt when a registered scorer runs, and every global name its code loads is
+    checked against the rebuilt function's globals and builtins.
+    """
+    func = recreate_function(source, signature, func_name)
+    defined = func.__globals__.keys() | func.__builtins__.keys()
+    names = set()
+    codes = [func.__code__]
+    # Nested functions, lambdas and comprehensions are code objects in `co_consts`
+    while codes:
+        code = codes.pop()
+        names.update(
+            instr.argval for instr in dis.get_instructions(code) if instr.opname == "LOAD_GLOBAL"
+        )
+        codes.extend(const for const in code.co_consts if inspect.iscode(const))
+    return sorted(names - defined)
 
 
 def recreate_function(source: str, signature: str, func_name: str) -> Callable[..., Any]:
@@ -398,6 +431,16 @@ def _scorer_job_param_names() -> _ScorerJobParamNames:
     )
 
 
+def is_online_scoring_job(job_name: str) -> bool:
+    """Whether ``job_name`` is an online scoring job.
+
+    Online scoring jobs run custom scorers only in job containers they start themselves (see
+    ``mlflow.genai.scorers.online.container_scoring``), and skip them when job containers are not
+    enabled, so they never run custom scorer code in the job's own process.
+    """
+    return job_name in _scorer_job_param_names().online
+
+
 def _obj_has_call_source(obj: Any) -> bool:
     # Recurse so a decorator sub-scorer nested in an ensemble (under
     # ``ensemble_scorer_data["scorers"]``) is detected, not only a top-level scorer.
@@ -408,6 +451,43 @@ def _obj_has_call_source(obj: Any) -> bool:
     if isinstance(obj, list):
         return any(_obj_has_call_source(item) for item in obj)
     return False
+
+
+def has_empty_call_source(serialized_data: dict[str, Any]) -> bool:
+    """Whether a serialized custom ``@scorer`` (not an ensemble of them) has empty source code."""
+    call_source = serialized_data.get("call_source")
+    return isinstance(call_source, str) and not call_source.strip()
+
+
+def find_custom_scorer_without_source(obj: Any) -> str | None:
+    """Return the name of a custom ``@scorer`` in ``obj`` whose stored source code is empty.
+
+    ``obj`` is a parsed serialized scorer. Ensembles are searched too. Returns None if every custom
+    scorer has source code. A custom scorer gets empty source code when its function body cannot be
+    read, for example because its file changed after it was imported.
+    """
+    if isinstance(obj, dict):
+        if has_empty_call_source(obj):
+            return str(obj.get("name") or obj.get("original_func_name") or "")
+        for value in obj.values():
+            if (name := find_custom_scorer_without_source(value)) is not None:
+                return name
+    elif isinstance(obj, list):
+        for item in obj:
+            if (name := find_custom_scorer_without_source(item)) is not None:
+                return name
+    return None
+
+
+def custom_scorer_without_source_error_message(name: str) -> str:
+    return (
+        f"Scorer '{name or '<unnamed>'}' has no source code: the body of its function is empty "
+        "or could not be read. Common causes: a lambda (use `def` instead), a body with only a "
+        "docstring (add the scoring code), an `async def` function (not supported), or a "
+        "function defined with `exec`, in a REPL, or in a file that changed after it was "
+        "imported (define it in a file or notebook cell, and register it before you change "
+        "the file)."
+    )
 
 
 def _parse_serialized_scorer(serialized_scorer: str) -> dict[str, Any]:
@@ -424,14 +504,25 @@ def _iter_serialized_scorers(job_name: str, params: dict[str, Any]) -> list[str]
         s = params.get("serialized_scorer")
         return [s] if isinstance(s, str) else []
     if job_name in names.inline_list:
-        return [s for s in params.get("serialized_scorers") or [] if isinstance(s, str)]
+        return [s for s in _get_list_param(params, "serialized_scorers") if isinstance(s, str)]
     if job_name in names.online:
         return [
             sc["serialized_scorer"]
-            for sc in params.get("online_scorers") or []
+            for sc in _get_list_param(params, "online_scorers")
             if isinstance(sc, dict) and isinstance(sc.get("serialized_scorer"), str)
         ]
     return []
+
+
+def _get_list_param(params: dict[str, Any], key: str) -> list[Any]:
+    value = params.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise MlflowException.invalid_parameter_value(
+            f"'{key}' must be a list, got {type(value).__name__}"
+        )
+    return value
 
 
 def params_contain_custom_scorer_code(job_name: str, params: dict[str, Any]) -> bool:

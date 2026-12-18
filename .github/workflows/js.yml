@@ -47,7 +47,7 @@ jobs:
   js:
     permissions:
       contents: read
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -94,9 +94,6 @@ jobs:
         with:
           name: profile-metrics-${{ strategy.job-index }}
           path: /tmp/profile-metrics.csv
-          # TODO: Uncomment once `gh run download` supports non-zipped artifacts.
-          # https://github.com/cli/cli/issues/13012
-          # archive: false
           retention-days: 3
           if-no-files-found: ignore
 

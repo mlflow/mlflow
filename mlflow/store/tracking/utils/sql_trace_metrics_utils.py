@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from sqlalchemy import Column, and_, case, distinct, exists, false, func, literal_column, or_, true
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm.query import Query
 
 from mlflow.entities.entity_type import EntityAssociationType
@@ -62,7 +63,11 @@ class TraceMetricsConfig:
 TRACES_METRICS_CONFIGS: dict[TraceMetricKey, TraceMetricsConfig] = {
     TraceMetricKey.TRACE_COUNT: TraceMetricsConfig(
         aggregation_types={AggregationType.COUNT},
-        dimensions={TraceMetricDimensionKey.TRACE_NAME, TraceMetricDimensionKey.TRACE_STATUS},
+        dimensions={
+            TraceMetricDimensionKey.TRACE_NAME,
+            TraceMetricDimensionKey.TRACE_STATUS,
+            TraceMetricDimensionKey.GATEWAY_CALLER,
+        },
     ),
     TraceMetricKey.SESSION_COUNT: TraceMetricsConfig(
         aggregation_types={AggregationType.COUNT},
@@ -85,7 +90,7 @@ TRACES_METRICS_CONFIGS: dict[TraceMetricKey, TraceMetricsConfig] = {
             AggregationType.MAX,
             AggregationType.PERCENTILE,
         },
-        dimensions={TraceMetricDimensionKey.TRACE_NAME},
+        dimensions={TraceMetricDimensionKey.TRACE_NAME, TraceMetricDimensionKey.GATEWAY_CALLER},
     ),
     TraceMetricKey.OUTPUT_TOKENS: TraceMetricsConfig(
         aggregation_types={
@@ -95,7 +100,7 @@ TRACES_METRICS_CONFIGS: dict[TraceMetricKey, TraceMetricsConfig] = {
             AggregationType.MAX,
             AggregationType.PERCENTILE,
         },
-        dimensions={TraceMetricDimensionKey.TRACE_NAME},
+        dimensions={TraceMetricDimensionKey.TRACE_NAME, TraceMetricDimensionKey.GATEWAY_CALLER},
     ),
     TraceMetricKey.TOTAL_TOKENS: TraceMetricsConfig(
         aggregation_types={
@@ -105,7 +110,7 @@ TRACES_METRICS_CONFIGS: dict[TraceMetricKey, TraceMetricsConfig] = {
             AggregationType.MAX,
             AggregationType.PERCENTILE,
         },
-        dimensions={TraceMetricDimensionKey.TRACE_NAME},
+        dimensions={TraceMetricDimensionKey.TRACE_NAME, TraceMetricDimensionKey.GATEWAY_CALLER},
     ),
     TraceMetricKey.CACHE_READ_INPUT_TOKENS: TraceMetricsConfig(
         aggregation_types={
@@ -115,7 +120,7 @@ TRACES_METRICS_CONFIGS: dict[TraceMetricKey, TraceMetricsConfig] = {
             AggregationType.MAX,
             AggregationType.PERCENTILE,
         },
-        dimensions={TraceMetricDimensionKey.TRACE_NAME},
+        dimensions={TraceMetricDimensionKey.TRACE_NAME, TraceMetricDimensionKey.GATEWAY_CALLER},
     ),
     TraceMetricKey.CACHE_CREATION_INPUT_TOKENS: TraceMetricsConfig(
         aggregation_types={
@@ -125,7 +130,7 @@ TRACES_METRICS_CONFIGS: dict[TraceMetricKey, TraceMetricsConfig] = {
             AggregationType.MAX,
             AggregationType.PERCENTILE,
         },
-        dimensions={TraceMetricDimensionKey.TRACE_NAME},
+        dimensions={TraceMetricDimensionKey.TRACE_NAME, TraceMetricDimensionKey.GATEWAY_CALLER},
     ),
 }
 
@@ -161,6 +166,7 @@ SPANS_METRICS_CONFIGS: dict[SpanMetricKey, TraceMetricsConfig] = {
         dimensions={
             SpanMetricDimensionKey.SPAN_MODEL_NAME,
             SpanMetricDimensionKey.SPAN_MODEL_PROVIDER,
+            SpanMetricDimensionKey.GATEWAY_CALLER,
         },
     ),
     SpanMetricKey.OUTPUT_COST: TraceMetricsConfig(
@@ -174,6 +180,7 @@ SPANS_METRICS_CONFIGS: dict[SpanMetricKey, TraceMetricsConfig] = {
         dimensions={
             SpanMetricDimensionKey.SPAN_MODEL_NAME,
             SpanMetricDimensionKey.SPAN_MODEL_PROVIDER,
+            SpanMetricDimensionKey.GATEWAY_CALLER,
         },
     ),
     SpanMetricKey.TOTAL_COST: TraceMetricsConfig(
@@ -187,6 +194,7 @@ SPANS_METRICS_CONFIGS: dict[SpanMetricKey, TraceMetricsConfig] = {
         dimensions={
             SpanMetricDimensionKey.SPAN_MODEL_NAME,
             SpanMetricDimensionKey.SPAN_MODEL_PROVIDER,
+            SpanMetricDimensionKey.GATEWAY_CALLER,
         },
     ),
 }
@@ -233,6 +241,8 @@ _SPAN_COST_COLUMNS = {
     SpanMetricKey.OUTPUT_COST: SqlSpan.output_cost,
     SpanMetricKey.TOTAL_COST: SqlSpan.total_cost,
 }
+# Aliased so the dimension join never collides with the metadata table used by filters.
+_GATEWAY_CALLER_METADATA = aliased(SqlTraceMetadata, name="gateway_caller_metadata")
 
 
 def get_percentile_aggregation(
@@ -429,6 +439,22 @@ def _get_column_to_aggregate(view_type: MetricViewType, metric_name: str) -> Col
     )
 
 
+# The value column holds JSON text, where the same number is `4` when logged as an int and `4.0`
+# when logged as a float, or through a client or server that turns an int into a float. Dropping
+# a trailing `.0` puts them in one group. The constants are inlined rather than bound, because
+# MSSQL requires the same SQL text in SELECT and GROUP BY.
+_ASSESSMENT_VALUE_DIMENSION = case(
+    (
+        and_(
+            SqlAssessments.is_numeric_value == true(),
+            SqlAssessments.value.like(literal_column("'%.0'")),
+        ),
+        func.replace(SqlAssessments.value, literal_column("'.0'"), literal_column("''")),
+    ),
+    else_=SqlAssessments.value,
+)
+
+
 def _apply_dimension_to_query(
     query: Query, dimension: str, view_type: MetricViewType, db_type: str
 ) -> tuple[Query, Column]:
@@ -451,8 +477,14 @@ def _apply_dimension_to_query(
                     return query, SqlTraceInfo.trace_name.label(TraceMetricDimensionKey.TRACE_NAME)
                 case TraceMetricDimensionKey.TRACE_STATUS:
                     return query, SqlTraceInfo.status.label(TraceMetricDimensionKey.TRACE_STATUS)
+                case TraceMetricDimensionKey.GATEWAY_CALLER:
+                    return _join_gateway_caller(query, SqlTraceInfo.request_id)
         case MetricViewType.SPANS:
             match dimension:
+                case SpanMetricDimensionKey.GATEWAY_CALLER:
+                    # Joined through the span, which every PostgreSQL span query keeps even when
+                    # it drops trace_info.
+                    return _join_gateway_caller(query, SqlSpan.trace_id)
                 case SpanMetricDimensionKey.SPAN_NAME:
                     return query, SqlSpan.name.label(SpanMetricDimensionKey.SPAN_NAME)
                 case SpanMetricDimensionKey.SPAN_TYPE:
@@ -472,12 +504,23 @@ def _apply_dimension_to_query(
                         AssessmentMetricDimensionKey.ASSESSMENT_NAME
                     )
                 case AssessmentMetricDimensionKey.ASSESSMENT_VALUE:
-                    return query, SqlAssessments.value.label(
+                    return query, _ASSESSMENT_VALUE_DIMENSION.label(
                         AssessmentMetricDimensionKey.ASSESSMENT_VALUE
                     )
     raise MlflowException.invalid_parameter_value(
         f"Unsupported dimension `{dimension}` with view type {view_type}"
     )
+
+
+def _join_gateway_caller(query: Query, trace_id_column: Column) -> tuple[Query, Column]:
+    query = query.join(
+        _GATEWAY_CALLER_METADATA,
+        and_(
+            _GATEWAY_CALLER_METADATA.request_id == trace_id_column,
+            _GATEWAY_CALLER_METADATA.key == TraceMetadataKey.GATEWAY_CALLER,
+        ),
+    )
+    return query, _GATEWAY_CALLER_METADATA.value.label(TraceMetricDimensionKey.GATEWAY_CALLER)
 
 
 def _apply_view_initial_join(query: Query, view_type: MetricViewType) -> Query:

@@ -3,6 +3,7 @@ import sys
 from typing import Any, Literal
 from unittest.mock import MagicMock, Mock, patch
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -19,6 +20,7 @@ from mlflow.genai.evaluation.utils import (
     _convert_to_eval_set,
     _deserialize_trace_column_if_needed,
     add_scorer_metadata,
+    standardize_scorer_value,
     validate_tags,
 )
 from mlflow.genai.scorers.base import SCORER_BACKEND_DATABRICKS
@@ -684,3 +686,47 @@ def test_validate_tags_valid(tags):
 def test_validate_tags_invalid(tags, expected_error):
     with pytest.raises(MlflowException, match=expected_error):
         validate_tags(tags)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.bool_(True), True),
+        (np.int64(3), 3),
+        (np.float32(0.5), 0.5),
+    ],
+)
+def test_standardize_scorer_value_numpy_scalars(value, expected):
+    [feedback] = standardize_scorer_value("my_scorer", value)
+    assert feedback.name == "my_scorer"
+    assert feedback.value == expected
+    assert type(feedback.value) is type(expected)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        float("nan"),
+        np.float64("nan"),
+        Feedback(value=float("nan"), rationale="judge reply was empty"),
+        [Feedback(name="a", value=float("nan"))],
+        float("inf"),
+        float("-inf"),
+        Feedback(value=float("inf"), rationale="ratio with zero denominator"),
+    ],
+)
+def test_standardize_scorer_value_turns_nan_into_error(value):
+    [feedback] = standardize_scorer_value("my_scorer", value)
+    assert feedback.value is None
+    assert feedback.error.error_code == "INVALID_SCORER_VALUE"
+    assert feedback.feedback.error.error_code == "INVALID_SCORER_VALUE"
+
+
+def test_standardize_scorer_value_keeps_existing_error_and_numbers():
+    errored = Feedback(value=float("nan"), error="judge timed out")
+    [feedback] = standardize_scorer_value("my_scorer", errored)
+    assert feedback.error.error_message == "judge timed out"
+
+    [feedback] = standardize_scorer_value("my_scorer", 0.0)
+    assert feedback.value == 0.0
+    assert feedback.error is None

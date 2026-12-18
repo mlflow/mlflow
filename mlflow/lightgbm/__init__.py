@@ -27,7 +27,6 @@ from copy import deepcopy
 from typing import Any
 
 import yaml
-from packaging.version import Version
 
 import mlflow
 from mlflow import pyfunc
@@ -759,10 +758,9 @@ def autolog(
                               'feature_importance_split.json',
                               'feature_importance_split.png']
         params: {'boosting_type': 'gbdt',
-                 'categorical_feature': 'auto',
                  'colsample_bytree': '1.0',
                  ...
-                 'verbose_eval': 'warn'}
+                 'random_state': '42'}
         metrics: {}
         tags: {}
     """
@@ -849,16 +847,10 @@ def autolog(
             "train_set",
             "valid_sets",
             "valid_names",
-            "fobj",
             "feval",
             "init_model",
-            "learning_rates",
             "callbacks",
         ]
-        if Version(lightgbm.__version__) <= Version("3.3.1"):
-            # The parameter `evals_result` in `lightgbm.train` is removed in this PR:
-            # https://github.com/microsoft/LightGBM/pull/4882
-            unlogged_params.append("evals_result")
 
         params_to_log_for_fn = get_mlflow_run_params_for_fn_args(
             original, args, kwargs, unlogged_params
@@ -913,10 +905,10 @@ def autolog(
             callback = record_eval_results(eval_results, metrics_logger)
             if num_pos_args >= callbacks_index + 1:
                 tmp_list = list(args)
-                tmp_list[callbacks_index] += [callback]
+                tmp_list[callbacks_index] = [*tmp_list[callbacks_index], callback]
                 args = tuple(tmp_list)
             elif "callbacks" in kwargs and kwargs["callbacks"] is not None:
-                kwargs["callbacks"] += [callback]
+                kwargs["callbacks"] = [*kwargs["callbacks"], callback]
             else:
                 kwargs["callbacks"] = [callback]
 

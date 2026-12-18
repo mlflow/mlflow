@@ -348,6 +348,8 @@ def test_search_experiments_filter_by_attribute(store: SqlAlchemyStore):
     assert [e.name for e in experiments] == ["a"]
     experiments = store.search_experiments(filter_string="attribute.`name` != 'a'")
     assert [e.name for e in experiments] == ["Abc", "ab", "Default"]
+    experiments = store.search_experiments(filter_string="attributes.name = 'a'")
+    assert [e.name for e in experiments] == ["a"]
     experiments = store.search_experiments(filter_string="name LIKE 'a%'")
     assert [e.name for e in experiments] == ["ab", "a"]
     experiments = store.search_experiments(filter_string="name ILIKE 'a%'")
@@ -1069,6 +1071,20 @@ def test_rename_experiment(store: SqlAlchemyStore):
 
     with pytest.raises(MlflowException, match=r"'name' exceeds the maximum length"):
         store.rename_experiment(experiment_id, "x" * (MAX_EXPERIMENT_NAME_LENGTH + 1))
+
+
+@pytest.mark.parametrize("delete_holder", [False, True])
+def test_rename_experiment_to_existing_name(store: SqlAlchemyStore, delete_holder: bool):
+    holder_id = store.create_experiment("taken")
+    if delete_holder:
+        store.delete_experiment(holder_id)
+    experiment_id = store.create_experiment("other")
+
+    with pytest.raises(MlflowException, match=r"Experiment\(name=taken\) already exists") as e:
+        store.rename_experiment(experiment_id, "taken")
+
+    assert e.value.error_code == "RESOURCE_ALREADY_EXISTS"
+    assert store.get_experiment(experiment_id).name == "other"
 
 
 def test_restore_experiment(store: SqlAlchemyStore):

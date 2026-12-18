@@ -51,9 +51,10 @@ from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
     RESOURCE_DOES_NOT_EXIST,
 )
-from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT
+from mlflow.store.tracking import SEARCH_MAX_RESULTS_DEFAULT, SEARCH_MAX_RESULTS_THRESHOLD
 from mlflow.telemetry.events import AutologgingEvent
 from mlflow.telemetry.track import _record_event
+from mlflow.tracing.databricks import get_default_trace_location
 from mlflow.tracing.provider import (
     _get_trace_exporter,
 )
@@ -61,6 +62,7 @@ from mlflow.tracking._tracking_service.client import TrackingServiceClient
 from mlflow.tracking._tracking_service.utils import _resolve_tracking_uri
 from mlflow.tracking._uc_upsell import show_existing_experiment_upsell, show_new_experiment_upsell
 from mlflow.utils import get_results_from_paginated_fn
+from mlflow.utils.annotations import experimental
 from mlflow.utils.async_logging.run_operations import RunOperations
 from mlflow.utils.autologging_utils import (
     AUTOLOGGING_CONF_KEY_IS_GLOBALLY_CONFIGURED,
@@ -81,12 +83,14 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_DATABRICKS_SGC_RESUME_RUN_JOB_RUN_ID_PREFIX,
     MLFLOW_DATASET_CONTEXT,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH,
+    MLFLOW_EXPERIMENT_KIND,
     MLFLOW_EXPERIMENT_PRIMARY_METRIC_GREATER_IS_BETTER,
     MLFLOW_EXPERIMENT_PRIMARY_METRIC_NAME,
     MLFLOW_MODEL_IS_EXTERNAL,
     MLFLOW_PARENT_RUN_ID,
     MLFLOW_RUN_NAME,
     MLFLOW_RUN_NOTE,
+    ExperimentKind,
 )
 from mlflow.utils.thread_utils import ThreadLocalVariable
 from mlflow.utils.time import get_current_time_millis
@@ -214,15 +218,16 @@ def set_experiment(
                 try:
                     experiment_id = client.create_experiment(experiment_name)
                 except MlflowException as e:
-                    if e.error_code == "RESOURCE_ALREADY_EXISTS":
-                        # NB: If two simultaneous processes attempt to set the same experiment
-                        # simultaneously, a race condition may be encountered here wherein
-                        # experiment creation fails
-                        return client.get_experiment_by_name(experiment_name)
-                    raise
-
-                experiment = client.get_experiment(experiment_id)
-                is_newly_created = True
+                    if e.error_code != "RESOURCE_ALREADY_EXISTS":
+                        raise
+                    # NB: If two simultaneous processes attempt to set the same experiment,
+                    # creation fails in all but one of them. Use the experiment created by the
+                    # other process and fall through so that it is still validated and set as
+                    # the active experiment below.
+                    experiment = client.get_experiment_by_name(experiment_name)
+                else:
+                    experiment = client.get_experiment(experiment_id)
+                    is_newly_created = True
         else:
             experiment = client.get_experiment(experiment_id)
             if experiment is None:
@@ -359,6 +364,84 @@ def _resolve_experiment_to_trace_location(
         location=resolved,
     )
     return resolved
+
+
+@experimental(version="3.19.0")
+def set_agent(
+    *,
+    name: str | None = None,
+    experiment_id: str | None = None,
+    trace_location: UnityCatalog | None = None,
+    # Returns nothing for now, so that an object representing the agent can be returned later
+    # without breaking callers.
+) -> None:
+    """
+    Set the experiment of a GenAI agent or application as the active experiment. This works like
+    :py:func:`mlflow.set_experiment` and additionally:
+
+    - Marks the experiment as a GenAI experiment, so the MLflow UI opens it with the GenAI views.
+    - On Databricks, stores traces in Unity Catalog. If ``trace_location`` is not specified and
+      the experiment is not linked to a trace location yet, the experiment is linked to the
+      location returned by :py:func:`mlflow.tracing.get_default_trace_location`. If there is no
+      such location, traces are stored in the experiment.
+
+    Args:
+        name: Case sensitive name of the agent's experiment. If an experiment with this name does
+            not exist, a new experiment is created. On Databricks, the name must be an absolute
+            workspace path, for example ``"/Users/<username>/my-agent"``.
+        experiment_id: ID of the agent's experiment. Cannot be specified together with ``name``.
+        trace_location: Optional UC trace location to link to the experiment. Must be an instance
+            of ``mlflow.entities.trace_location.UnityCatalog(...)``. Only supported with a
+            Databricks tracking URI.
+
+    .. code-block:: python
+        :test:
+        :caption: Example
+
+        import mlflow
+
+        mlflow.set_agent(name="my-agent")
+
+
+        @mlflow.trace
+        def answer(question: str) -> str:
+            return f"You asked: {question}"
+
+
+        # The trace is logged to the "my-agent" experiment.
+        answer("What is MLflow?")
+    """
+    if (name is None) == (experiment_id is None):
+        raise MlflowException.invalid_parameter_value(
+            "Must specify exactly one of: `name` or `experiment_id`."
+        )
+
+    tracking_uri = _resolve_tracking_uri()
+    client = TrackingServiceClient(tracking_uri)
+
+    if trace_location is None and is_databricks_uri(tracking_uri):
+        existing = (
+            client.get_experiment_by_name(name)
+            if experiment_id is None
+            else client.get_experiment(experiment_id)
+        )
+        # An experiment that is already linked keeps its trace location, and passing a
+        # different one to `set_experiment` would fail.
+        if not (existing and MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH in existing.tags):
+            trace_location = get_default_trace_location()
+            if trace_location is None:
+                _logger.warning(
+                    "No default Unity Catalog trace location is available, so traces will be "
+                    "stored in the experiment. Specify `trace_location` to store them in "
+                    "Unity Catalog."
+                )
+
+    experiment = set_experiment(name, experiment_id, trace_location=trace_location)
+
+    if experiment.tags.get(MLFLOW_EXPERIMENT_KIND) != ExperimentKind.GENAI_DEVELOPMENT:
+        client.set_experiment_tag(
+            experiment.experiment_id, MLFLOW_EXPERIMENT_KIND, ExperimentKind.GENAI_DEVELOPMENT.value
+        )
 
 
 def _set_experiment_primary_metric(
@@ -3077,11 +3160,16 @@ def search_logged_models(
     models = []
     page_token = None
     while True:
+        page_size = (
+            None
+            if max_results is None
+            else min(max_results - len(models), SEARCH_MAX_RESULTS_THRESHOLD)
+        )
         logged_models_page = client.search_logged_models(
             experiment_ids=experiment_ids,
             filter_string=filter_string,
             datasets=datasets,
-            max_results=max_results,
+            max_results=page_size,
             order_by=order_by,
             page_token=page_token,
         )
@@ -3493,81 +3581,85 @@ def search_runs(
     if output_format == "list":
         return runs  # List[mlflow.entities.run.Run]
     elif output_format == "pandas":
-        import numpy as np
-        import pandas as pd
-
-        info = {
-            "run_id": [],
-            "experiment_id": [],
-            "status": [],
-            "artifact_uri": [],
-            "start_time": [],
-            "end_time": [],
-        }
-        params = {}
-        metrics = {}
-        tags = {}
-        PARAM_NULL = None
-        METRIC_NULL = np.nan
-        TAG_NULL = None
-        for i, run in enumerate(runs):
-            info["run_id"].append(run.info.run_id)
-            info["experiment_id"].append(run.info.experiment_id)
-            info["status"].append(run.info.status)
-            info["artifact_uri"].append(run.info.artifact_uri)
-            info["start_time"].append(pd.to_datetime(run.info.start_time, unit="ms", utc=True))
-            info["end_time"].append(pd.to_datetime(run.info.end_time, unit="ms", utc=True))
-
-            # Params
-            param_keys = set(params.keys())
-            for key in param_keys:
-                if key in run.data.params:
-                    params[key].append(run.data.params[key])
-                else:
-                    params[key].append(PARAM_NULL)
-            new_params = set(run.data.params.keys()) - param_keys
-            for p in new_params:
-                params[p] = [PARAM_NULL] * i  # Fill in null values for all previous runs
-                params[p].append(run.data.params[p])
-
-            # Metrics
-            metric_keys = set(metrics.keys())
-            for key in metric_keys:
-                if key in run.data.metrics:
-                    metrics[key].append(run.data.metrics[key])
-                else:
-                    metrics[key].append(METRIC_NULL)
-            new_metrics = set(run.data.metrics.keys()) - metric_keys
-            for m in new_metrics:
-                metrics[m] = [METRIC_NULL] * i
-                metrics[m].append(run.data.metrics[m])
-
-            # Tags
-            tag_keys = set(tags.keys())
-            for key in tag_keys:
-                if key in run.data.tags:
-                    tags[key].append(run.data.tags[key])
-                else:
-                    tags[key].append(TAG_NULL)
-            new_tags = set(run.data.tags.keys()) - tag_keys
-            for t in new_tags:
-                tags[t] = [TAG_NULL] * i
-                tags[t].append(run.data.tags[t])
-
-        data = {}
-        data.update(info)
-        for key, value in metrics.items():
-            data["metrics." + key] = value
-        for key, value in params.items():
-            data["params." + key] = value
-        for key, value in tags.items():
-            data["tags." + key] = value
-        return pd.DataFrame(data)
+        return _runs_to_pandas(runs)
     else:
         raise ValueError(
             f"Unsupported output format: {output_format}. Supported string values are 'pandas' "
             "or 'list'"
         )
+
+
+def _runs_to_pandas(runs: list[Run]) -> "pandas.DataFrame":
+    import numpy as np
+    import pandas as pd
+
+    info = {
+        "run_id": [],
+        "experiment_id": [],
+        "status": [],
+        "artifact_uri": [],
+        "start_time": [],
+        "end_time": [],
+    }
+    params = {}
+    metrics = {}
+    tags = {}
+    PARAM_NULL = None
+    METRIC_NULL = np.nan
+    TAG_NULL = None
+    for i, run in enumerate(runs):
+        info["run_id"].append(run.info.run_id)
+        info["experiment_id"].append(run.info.experiment_id)
+        info["status"].append(run.info.status)
+        info["artifact_uri"].append(run.info.artifact_uri)
+        info["start_time"].append(pd.to_datetime(run.info.start_time, unit="ms", utc=True))
+        info["end_time"].append(pd.to_datetime(run.info.end_time, unit="ms", utc=True))
+
+        # Params
+        param_keys = set(params.keys())
+        for key in param_keys:
+            if key in run.data.params:
+                params[key].append(run.data.params[key])
+            else:
+                params[key].append(PARAM_NULL)
+        new_params = set(run.data.params.keys()) - param_keys
+        for p in new_params:
+            params[p] = [PARAM_NULL] * i  # Fill in null values for all previous runs
+            params[p].append(run.data.params[p])
+
+        # Metrics
+        metric_keys = set(metrics.keys())
+        for key in metric_keys:
+            if key in run.data.metrics:
+                metrics[key].append(run.data.metrics[key])
+            else:
+                metrics[key].append(METRIC_NULL)
+        new_metrics = set(run.data.metrics.keys()) - metric_keys
+        for m in new_metrics:
+            metrics[m] = [METRIC_NULL] * i
+            metrics[m].append(run.data.metrics[m])
+
+        # Tags
+        tag_keys = set(tags.keys())
+        for key in tag_keys:
+            if key in run.data.tags:
+                tags[key].append(run.data.tags[key])
+            else:
+                tags[key].append(TAG_NULL)
+        new_tags = set(run.data.tags.keys()) - tag_keys
+        for t in new_tags:
+            tags[t] = [TAG_NULL] * i
+            tags[t].append(run.data.tags[t])
+
+    data = {}
+    data.update(info)
+    for key, value in metrics.items():
+        data["metrics." + key] = value
+    for key, value in params.items():
+        data["params." + key] = value
+    for key, value in tags.items():
+        data["tags." + key] = value
+    return pd.DataFrame(data)
 
 
 def _get_or_start_run():

@@ -24,7 +24,6 @@ from typing import Any
 
 import numpy as np
 import yaml
-from packaging.version import Version
 
 import mlflow
 from mlflow import pyfunc
@@ -33,7 +32,6 @@ from mlflow.data.numpy_dataset import from_numpy
 from mlflow.data.pandas_dataset import from_pandas
 from mlflow.entities.dataset_input import DatasetInput
 from mlflow.entities.input_tag import InputTag
-from mlflow.environment_variables import MLFLOW_ALLOW_PICKLE_DESERIALIZATION
 from mlflow.exceptions import MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature
 from mlflow.models.model import MLMODEL_FILE_NAME
@@ -54,11 +52,9 @@ from mlflow.utils.autologging_utils import (
     get_instance_method_first_arg_value,
     resolve_input_example_and_signature,
     safe_patch,
-    update_wrapper_extended,
 )
 from mlflow.utils.data_utils import is_polars_dataframe
 from mlflow.utils.databricks_utils import (
-    is_in_databricks_model_serving_environment,
     is_in_databricks_runtime,
 )
 from mlflow.utils.docstring_utils import LOG_MODEL_PARAM_DOCS, format_docstring
@@ -81,7 +77,9 @@ from mlflow.utils.mlflow_tags import (
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
     _copy_extra_files,
+    _deprecated_pickle_variable_hint,
     _get_flavor_configuration,
+    _is_pickle_loading_allowed,
     _validate_and_copy_code_paths,
     _validate_and_prepare_target_save_path,
 )
@@ -116,12 +114,11 @@ def _get_default_serialization_format():
 
 
 def _gen_estimators_to_patch():
-    from mlflow.sklearn.utils import (
-        _all_estimators,
-        _get_meta_estimators_for_autologging,
-    )
+    from sklearn.utils import all_estimators
 
-    _, estimators_to_patch = zip(*_all_estimators())
+    from mlflow.sklearn.utils import _get_meta_estimators_for_autologging
+
+    _, estimators_to_patch = zip(*all_estimators())
     # Ensure that relevant meta estimators (e.g. GridSearchCV, Pipeline) are selected
     # for patching if they are not already included in the output of `all_estimators()`
     estimators_to_patch = set(estimators_to_patch).union(
@@ -413,6 +410,7 @@ def log_model(
     model_id: str | None = None,
     name: str | None = None,
     skops_trusted_types: list[str] | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -461,6 +459,7 @@ def log_model(
         name: {{ name }}
         skops_trusted_types: A list of trusted types when loading model that is saved as
             the ``mlflow.sklearn.SERIALIZATION_FORMAT_SKOPS`` format.
+        inference: {{ inference }}
         kwargs: Extra arguments to pass to :py:func:`mlflow.models.Model.log`.
 
     Returns:
@@ -518,6 +517,7 @@ def log_model(
         model_id=model_id,
         skops_trusted_types=skops_trusted_types,
         **kwargs,
+        inference=inference,
     )
 
 
@@ -543,21 +543,18 @@ def _load_model_from_local_file(path, serialization_format, skops_trusted_types=
     # Loading a serialized model can execute arbitrary code from the model artifact. This
     # includes the skops format: skops only blocks untrusted types via its `trusted` allow-list,
     # and that list is read from the model's own MLmodel file, so a crafted model can whitelist
-    # dangerous types. Gate every serialization format behind MLFLOW_ALLOW_PICKLE_DESERIALIZATION
+    # dangerous types. Gate every serialization format behind `_is_pickle_loading_allowed`
     # so the flag is a real safety control rather than one the skops format silently bypasses.
     # The is_in_databricks_* carve-outs are pre-existing and shared with the pickle/cloudpickle
     # paths: those managed runtimes permit model deserialization regardless of the flag.
-    if (
-        not MLFLOW_ALLOW_PICKLE_DESERIALIZATION.get()
-        and not is_in_databricks_runtime()
-        and not is_in_databricks_model_serving_environment()
-    ):
+    if not _is_pickle_loading_allowed():
         raise MlflowException(
-            "Deserializing this model is disallowed because 'MLFLOW_ALLOW_PICKLE_DESERIALIZATION' "
-            "is not set to 'true'. Loading a model can execute arbitrary code from the model "
+            "Deserializing this model is disallowed. Loading a model can execute arbitrary "
+            "code from the model "
             "artifact, including models saved in the 'skops' format, whose trusted-types "
             "allow-list is read from the model itself. Only load models from trusted sources; set "
-            "'MLFLOW_ALLOW_PICKLE_DESERIALIZATION' to 'true' to allow loading."
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow loading."
+            + _deprecated_pickle_variable_hint()
         )
 
     if serialization_format == SERIALIZATION_FORMAT_SKOPS:
@@ -1963,62 +1960,6 @@ def _autolog(
             return score_value
         else:
             return original(self, *args, **kwargs)
-
-    def _apply_sklearn_descriptor_unbound_method_call_fix():
-        import sklearn
-
-        if Version(sklearn.__version__) <= Version("0.24.2"):
-            import sklearn.utils.metaestimators
-
-            if not hasattr(sklearn.utils.metaestimators, "_IffHasAttrDescriptor"):
-                return
-
-            def patched_IffHasAttrDescriptor__get__(self, obj, type=None):
-                """
-                For sklearn version <= 0.24.2, `_IffHasAttrDescriptor.__get__` method does not
-                support unbound method call.
-                See https://github.com/scikit-learn/scikit-learn/issues/20614
-                This patched function is for hot patch.
-                """
-
-                # raise an AttributeError if the attribute is not present on the object
-                if obj is not None:
-                    # delegate only on instances, not the classes.
-                    # this is to allow access to the docstrings.
-                    for delegate_name in self.delegate_names:
-                        try:
-                            delegate = sklearn.utils.metaestimators.attrgetter(delegate_name)(obj)
-                        except AttributeError:
-                            continue
-                        else:
-                            getattr(delegate, self.attribute_name)
-                            break
-                    else:
-                        sklearn.utils.metaestimators.attrgetter(self.delegate_names[-1])(obj)
-
-                    def out(*args, **kwargs):
-                        return self.fn(obj, *args, **kwargs)
-
-                else:
-                    # This makes it possible to use the decorated method as an unbound method,
-                    # for instance when monkeypatching.
-                    def out(*args, **kwargs):
-                        return self.fn(*args, **kwargs)
-
-                # update the docstring of the returned function
-                functools.update_wrapper(out, self.fn)
-                return out
-
-            update_wrapper_extended(
-                patched_IffHasAttrDescriptor__get__,
-                sklearn.utils.metaestimators._IffHasAttrDescriptor.__get__,
-            )
-
-            sklearn.utils.metaestimators._IffHasAttrDescriptor.__get__ = (
-                patched_IffHasAttrDescriptor__get__
-            )
-
-    _apply_sklearn_descriptor_unbound_method_call_fix()
 
     if flavor_name == mlflow.xgboost.FLAVOR_NAME:
         estimators_to_patch = _gen_xgboost_sklearn_estimators_to_patch()

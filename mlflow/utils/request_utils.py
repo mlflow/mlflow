@@ -115,7 +115,21 @@ def augmented_raise_for_status(response):
             raise e
 
 
-def download_chunk(*, range_start, range_end, headers, download_path, http_uri, verify=None):
+def download_chunk(
+    *,
+    range_start,
+    range_end,
+    headers,
+    download_path,
+    http_uri,
+    verify=None,
+    allow_ignored_range=False,
+):
+    """
+    Raises ``IOError`` if the response body length does not match the requested range, unless
+    ``allow_ignored_range`` is True and the body is longer than requested (e.g., GCS
+    decompressive transcoding ignores ``Range`` and returns the whole object).
+    """
     combined_headers = {**headers, "Range": f"bytes={range_start}-{range_end}"}
 
     request_kwargs = {}
@@ -140,12 +154,34 @@ def download_chunk(*, range_start, range_end, headers, download_path, http_uri, 
                         actual_length, expected_length - actual_length
                     )
                 )
+        augmented_raise_for_status(response)
+        content = response.content
+        requested_length = range_end - range_start + 1
+        if len(content) != requested_length and not (
+            allow_ignored_range and len(content) > requested_length
+        ):
+            raise IOError(
+                f"Received {len(content)} bytes for range bytes={range_start}-{range_end}, "
+                f"expected {requested_length} bytes"
+            )
         # File will have been created upstream. Use r+b to ensure chunks
         # don't overwrite the entire file.
-        augmented_raise_for_status(response)
         with open(download_path, "r+b") as f:
             f.seek(range_start)
-            f.write(response.content)
+            f.write(content)
+
+
+class _StatusForcelistOnlyRetry(Retry):
+    """
+    Retries only the statuses in ``status_forcelist``. ``Retry`` also retries a 413, 429 or 503
+    that has a ``Retry-After`` header; a retried status still waits as long as the header asks.
+    """
+
+    RETRY_AFTER_STATUS_CODES = frozenset()
+
+
+class _StatusForcelistOnlyJitteredRetry(JitteredRetry):
+    RETRY_AFTER_STATUS_CODES = frozenset()
 
 
 @lru_cache(maxsize=64)
@@ -160,6 +196,8 @@ def _cached_get_request_session(
     # such as https://stackoverflow.com/q/3724900.
     _pid,
     respect_retry_after_header=True,
+    retry_read_errors=True,
+    retry_on_retry_after=True,
 ):
     """
     This function should not be called directly. Instead, use `_get_request_session` below.
@@ -168,7 +206,8 @@ def _cached_get_request_session(
     retry_kwargs = {
         "total": max_retries,
         "connect": max_retries,
-        "read": max_retries,
+        # `False` raises the original error, such as a read timeout, instead of `MaxRetryError`.
+        "read": max_retries if retry_read_errors else False,
         "redirect": max_retries,
         "status": max_retries,
         "status_forcelist": retry_codes,
@@ -184,9 +223,10 @@ def _cached_get_request_session(
         retry_kwargs["method_whitelist"] = None
 
     if urllib3_version < Version("2.0"):
-        retry = JitteredRetry(**retry_kwargs)
+        retry_cls = JitteredRetry if retry_on_retry_after else _StatusForcelistOnlyJitteredRetry
     else:
-        retry = Retry(**retry_kwargs)
+        retry_cls = Retry if retry_on_retry_after else _StatusForcelistOnlyRetry
+    retry = retry_cls(**retry_kwargs)
     from mlflow.environment_variables import (
         MLFLOW_HTTP_POOL_CONNECTIONS,
         MLFLOW_HTTP_POOL_MAXSIZE,
@@ -210,6 +250,8 @@ def _get_request_session(
     retry_codes,
     raise_on_status,
     respect_retry_after_header,
+    retry_read_errors=True,
+    retry_on_retry_after=True,
 ):
     """Returns a `Requests.Session` object for making an HTTP request.
 
@@ -224,6 +266,11 @@ def _get_request_session(
             in retry_codes range and retries have been exhausted.
         respect_retry_after_header: Whether to respect Retry-After header on status codes defined
             as Retry.RETRY_AFTER_STATUS_CODES or not.
+        retry_read_errors: Whether to retry errors raised once the request may have reached the
+            server, such as a read timeout or a reset connection.
+        retry_on_retry_after: Whether to retry a 413, 429 or 503 response that has a
+            ``Retry-After`` header even when its status isn't in ``retry_codes``. Only applies when
+            ``respect_retry_after_header`` is true.
 
     Returns:
         requests.Session object.
@@ -237,6 +284,8 @@ def _get_request_session(
         raise_on_status,
         _pid=os.getpid(),
         respect_retry_after_header=respect_retry_after_header,
+        retry_read_errors=retry_read_errors,
+        retry_on_retry_after=retry_on_retry_after,
     )
 
 
@@ -250,6 +299,8 @@ def _get_http_response_with_retries(
     raise_on_status=True,
     allow_redirects=None,
     respect_retry_after_header=True,
+    retry_read_errors=True,
+    retry_on_retry_after=True,
     **kwargs,
 ):
     """Performs an HTTP request using Python's `requests` module with an automatic retry policy.
@@ -265,6 +316,11 @@ def _get_http_response_with_retries(
         retry_codes: A list of HTTP response error codes that qualifies for retry.
         raise_on_status: Whether to raise an exception, or return a response, if status falls
             in retry_codes range and retries have been exhausted.
+        retry_read_errors: Whether to retry errors raised once the request may have reached the
+            server, such as a read timeout or a reset connection.
+        retry_on_retry_after: Whether to retry a 413, 429 or 503 response that has a
+            ``Retry-After`` header even when its status isn't in ``retry_codes``. Only applies when
+            ``respect_retry_after_header`` is true.
         kwargs: Additional keyword arguments to pass to `requests.Session.request()`
 
     Returns:
@@ -277,6 +333,8 @@ def _get_http_response_with_retries(
         retry_codes,
         raise_on_status,
         respect_retry_after_header,
+        retry_read_errors,
+        retry_on_retry_after,
     )
 
     # the environment variable is hardcoded here to avoid importing mlflow.

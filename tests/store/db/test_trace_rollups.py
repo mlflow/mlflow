@@ -13,7 +13,7 @@ from sqlalchemy.dialects import mssql, mysql
 from sqlalchemy.orm import Session
 
 import mlflow.db
-import mlflow.store.tracking.sqlalchemy_store as sqlalchemy_store_module
+import mlflow.store.tracing.sqlalchemy_store as sqlalchemy_store_module
 from mlflow.entities import AssessmentSource, AssessmentSourceType, Feedback, trace_location
 from mlflow.entities.assessment import FeedbackValue
 from mlflow.entities.trace_info import TraceInfo
@@ -870,12 +870,11 @@ def test_span_upsert_invalidates_old_and_new_cost_partitions(store: SqlAlchemySt
     assert _count(store, SqlTraceRollupRebuild, rollup_family=RollupFamily.SPAN_COST.value) == 0
 
 
-def test_trace_move_enqueues_old_and_new_partitions(store: SqlAlchemyStore):
-    old_exp_id = store.create_experiment(f"old-{uuid.uuid4()}")
-    new_exp_id = store.create_experiment(f"new-{uuid.uuid4()}")
-    trace_id = _new_trace(store, old_exp_id, DAY_A_MS)
+def test_trace_day_change_enqueues_old_and_new_partitions(store: SqlAlchemyStore):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    trace_id = _new_trace(store, exp_id, DAY_A_MS)
     store.log_spans(
-        old_exp_id,
+        exp_id,
         [
             create_test_span(
                 trace_id=trace_id,
@@ -891,11 +890,11 @@ def test_trace_move_enqueues_old_and_new_partitions(store: SqlAlchemyStore):
     store.start_trace(
         TraceInfo(
             trace_id=trace_id,
-            trace_location=trace_location.TraceLocation.from_experiment_id(new_exp_id),
+            trace_location=trace_location.TraceLocation.from_experiment_id(exp_id),
             request_time=DAY_B_MS,
             execution_duration=250,
             state=TraceStatus.OK,
-            tags={TraceTagKey.TRACE_NAME: "moved-trace"},
+            tags={TraceTagKey.TRACE_NAME: "updated-trace"},
         )
     )
 
@@ -905,12 +904,11 @@ def test_trace_move_enqueues_old_and_new_partitions(store: SqlAlchemyStore):
             for row in session.query(SqlTraceRollupRebuild)
         }
     assert queued == {
-        (int(old_exp_id), _day_of(DAY_A_MS), RollupFamily.TRACE_METRIC.value),
-        (int(old_exp_id), _day_of(DAY_A_MS), RollupFamily.ASSESSMENT.value),
-        (int(new_exp_id), _day_of(DAY_B_MS), RollupFamily.TRACE_METRIC.value),
-        (int(new_exp_id), _day_of(DAY_B_MS), RollupFamily.ASSESSMENT.value),
-        (int(old_exp_id), _day_of(DAY_A_MS), RollupFamily.SPAN_COST.value),
-        (int(new_exp_id), _day_of(DAY_A_MS), RollupFamily.SPAN_COST.value),
+        (int(exp_id), _day_of(DAY_A_MS), RollupFamily.TRACE_METRIC.value),
+        (int(exp_id), _day_of(DAY_A_MS), RollupFamily.ASSESSMENT.value),
+        (int(exp_id), _day_of(DAY_B_MS), RollupFamily.TRACE_METRIC.value),
+        (int(exp_id), _day_of(DAY_B_MS), RollupFamily.ASSESSMENT.value),
+        (int(exp_id), _day_of(DAY_A_MS), RollupFamily.SPAN_COST.value),
     }
 
 
@@ -1581,7 +1579,7 @@ def test_assessment_bulk_invalidation_materializes_only_distinct_days(
 
     monkeypatch.setattr(sqlalchemy_store_module, "enqueue_rollup_rebuild_partitions", capture)
     with store.ManagedSessionMaker(read_only=False) as session:
-        store._enqueue_assessment_rebuilds_for_filter(
+        store.trace_store._enqueue_assessment_rebuilds_for_filter(
             session,
             SqlAssessments.experiment_id == int(exp_id),
         )
@@ -1598,12 +1596,12 @@ def test_trace_delete_uses_single_locking_select_when_rollups_are_disabled(
     exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
     trace_id = _new_trace(store, exp_id, DAY_A_MS)
     monkeypatch.setenv(MLFLOW_SQL_TRACE_ROLLUPS_ENABLED.name, "false")
-    select_ids = Mock(wraps=store._select_trace_ids_for_delete)
-    enqueue = Mock(wraps=store._enqueue_rollup_rebuilds_for_trace_delete)
-    relock = Mock(wraps=store._lock_trace_ids_for_delete)
-    monkeypatch.setattr(store, "_select_trace_ids_for_delete", select_ids)
-    monkeypatch.setattr(store, "_enqueue_rollup_rebuilds_for_trace_delete", enqueue)
-    monkeypatch.setattr(store, "_lock_trace_ids_for_delete", relock)
+    select_ids = Mock(wraps=store.trace_store._select_trace_ids_for_delete)
+    enqueue = Mock(wraps=store.trace_store._enqueue_rollup_rebuilds_for_trace_delete)
+    relock = Mock(wraps=store.trace_store._lock_trace_ids_for_delete)
+    monkeypatch.setattr(store.trace_store, "_select_trace_ids_for_delete", select_ids)
+    monkeypatch.setattr(store.trace_store, "_enqueue_rollup_rebuilds_for_trace_delete", enqueue)
+    monkeypatch.setattr(store.trace_store, "_lock_trace_ids_for_delete", relock)
 
     assert store.delete_traces(exp_id, trace_ids=[trace_id]) == 1
 

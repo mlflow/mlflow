@@ -135,7 +135,7 @@ CREATE TABLE scheduler_leases (
 	lease_key VARCHAR(255) NOT NULL,
 	acquired_at BIGINT NOT NULL,
 	ttl_seconds INTEGER NOT NULL,
-	CONSTRAINT scheduler_leases_pk PRIMARY KEY (lease_key)
+	PRIMARY KEY (lease_key)
 )
 
 
@@ -281,6 +281,7 @@ CREATE TABLE endpoints (
 	experiment_id INTEGER,
 	usage_tracking TINYINT DEFAULT '0' NOT NULL,
 	workspace VARCHAR(63) DEFAULT 'default' NOT NULL,
+	exclude_content TINYINT DEFAULT '0' NOT NULL,
 	PRIMARY KEY (endpoint_id),
 	CONSTRAINT fk_endpoints_experiment_id FOREIGN KEY(experiment_id) REFERENCES experiments (experiment_id) ON DELETE SET NULL,
 	CONSTRAINT uq_endpoints_workspace_name UNIQUE (workspace, name)
@@ -374,7 +375,7 @@ CREATE TABLE mcp_access_endpoints (
 	id VARCHAR(36) NOT NULL,
 	workspace VARCHAR(63) DEFAULT 'default' NOT NULL,
 	server_name VARCHAR(256) NOT NULL,
-	server_version VARCHAR(128),
+	server_version VARCHAR(128) COLLATE utf8mb4_bin,
 	server_alias VARCHAR(256),
 	url VARCHAR(2048) NOT NULL,
 	transport_type VARCHAR(32) DEFAULT 'streamable-http' NOT NULL,
@@ -391,7 +392,7 @@ CREATE TABLE mcp_server_aliases (
 	workspace VARCHAR(63) DEFAULT 'default' NOT NULL,
 	name VARCHAR(256) NOT NULL,
 	alias VARCHAR(256) NOT NULL,
-	version VARCHAR(128) NOT NULL,
+	version VARCHAR(128) COLLATE utf8mb4_bin NOT NULL,
 	PRIMARY KEY (workspace, name, alias),
 	CONSTRAINT mcp_server_aliases_server_fkey FOREIGN KEY(workspace, name) REFERENCES mcp_servers (workspace, name) ON DELETE CASCADE ON UPDATE CASCADE
 )
@@ -410,7 +411,7 @@ CREATE TABLE mcp_server_tags (
 CREATE TABLE mcp_server_versions (
 	workspace VARCHAR(63) DEFAULT 'default' NOT NULL,
 	name VARCHAR(256) NOT NULL,
-	version VARCHAR(128) NOT NULL,
+	version VARCHAR(128) COLLATE utf8mb4_bin NOT NULL,
 	version_major INTEGER NOT NULL,
 	version_minor INTEGER NOT NULL,
 	version_patch INTEGER NOT NULL,
@@ -547,7 +548,7 @@ CREATE TABLE skill_tags (
 	workspace VARCHAR(63) DEFAULT 'default' NOT NULL,
 	organization VARCHAR(64) DEFAULT '' NOT NULL,
 	name VARCHAR(128) NOT NULL,
-	key VARCHAR(250) COLLATE "utf8mb4_bin" NOT NULL,
+	key VARCHAR(250) COLLATE utf8mb4_bin NOT NULL,
 	value MEDIUMTEXT,
 	PRIMARY KEY (workspace, organization, name, key),
 	CONSTRAINT skill_tags_skill_fkey FOREIGN KEY(workspace, organization, name) REFERENCES skills (workspace, organization, name) ON DELETE CASCADE ON UPDATE CASCADE
@@ -751,7 +752,7 @@ CREATE TABLE logged_model_tags (
 CREATE TABLE mcp_server_version_tags (
 	workspace VARCHAR(63) DEFAULT 'default' NOT NULL,
 	name VARCHAR(256) NOT NULL,
-	version VARCHAR(128) NOT NULL,
+	version VARCHAR(128) COLLATE utf8mb4_bin NOT NULL,
 	key VARCHAR(250) NOT NULL,
 	value VARCHAR(5000),
 	PRIMARY KEY (workspace, name, version, key),
@@ -850,7 +851,7 @@ CREATE TABLE skill_version_tags (
 	organization VARCHAR(64) DEFAULT '' NOT NULL,
 	name VARCHAR(128) NOT NULL,
 	version INTEGER NOT NULL,
-	key VARCHAR(250) COLLATE "utf8mb4_bin" NOT NULL,
+	key VARCHAR(250) COLLATE utf8mb4_bin NOT NULL,
 	value MEDIUMTEXT,
 	PRIMARY KEY (workspace, organization, name, version, key),
 	CONSTRAINT skill_version_tags_version_fkey FOREIGN KEY(workspace, organization, name, version) REFERENCES skill_versions (workspace, organization, name, version) ON DELETE CASCADE ON UPDATE CASCADE

@@ -16,6 +16,7 @@ from mlflow.entities import (
     DatasetInput,
     Experiment,
     Issue,
+    IssueDetectionRun,
     LoggedModel,
     LoggedModelInput,
     LoggedModelOutput,
@@ -53,8 +54,11 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import INTERNAL_ERROR
 from mlflow.protos.issues_pb2 import (
+    CancelIssueDetectionRun,
     CreateIssue,
+    DetectIssues,
     GetIssue,
+    GetIssueDetectionRun,
     SearchIssues,
     UpdateIssue,
 )
@@ -159,9 +163,14 @@ from mlflow.store.tracking import MAX_RESULTS_QUERY_TRACE_METRICS, SEARCH_TRACES
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.store.tracking.gateway.rest_mixin import RestGatewayStoreMixin
 from mlflow.store.tracking.mcp_server_registry.rest_mixin import RestMCPServerRegistryMixin
+from mlflow.store.tracking.scorer_list_scope import (
+    ScorerListScope,
+    reject_unsupported_scorer_scope,
+)
 from mlflow.store.tracking.skill_registry.rest_mixin import RestSkillRegistryMixin
 from mlflow.store.workspace_rest_store_mixin import WorkspaceRestStoreMixin
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
+from mlflow.tracing.utils import generate_assessment_id
 from mlflow.tracing.utils.otlp import (
     MLFLOW_EXPERIMENT_ID_HEADER,
     OTLP_TRACES_PATH,
@@ -186,9 +195,14 @@ from mlflow.utils.rest_utils import (
     http_request,
     verify_rest_response,
 )
-from mlflow.utils.validation import _resolve_experiment_ids_and_locations
+from mlflow.utils.validation import (
+    _resolve_experiment_ids_and_locations,
+    validate_delete_traces_parameters,
+)
 
 _logger = logging.getLogger(__name__)
+
+_UPSERT_DATASET_RECORDS_CHUNK_SIZE = 1000
 
 
 # MRO Note: RestGatewayStoreMixin must be listed before AbstractStore in the inheritance chain.
@@ -424,11 +438,23 @@ class RestStore(
         Returns:
             The returned TraceInfo object from the backend.
         """
+        return self._start_trace_v3(trace_info, assign_missing_assessment_ids=True)
+
+    def _start_trace_v3(
+        self, trace_info: TraceInfo, *, assign_missing_assessment_ids: bool
+    ) -> TraceInfo:
         # NB: The Databricks backend expects a Trace object, not a TraceInfo object, although
         # it doesn't use the data field at all. Trace data increases the payload size significantly,
         # so we create a Trace object with an empty data field here.
-        trace = Trace(info=trace_info, data=TraceData(spans=[]))
-        req_body = message_to_json(StartTraceV3(trace=trace.to_proto()))
+        trace_proto = Trace(info=trace_info, data=TraceData(spans=[])).to_proto()
+        if assign_missing_assessment_ids:
+            # Assessments logged during the trace don't have IDs yet. Assign them in the request,
+            # not on the caller's objects, so that if the request is retried after the server
+            # stored it, the server updates the same assessments instead of adding new ones.
+            for assessment in trace_proto.trace_info.assessments:
+                if not assessment.assessment_id:
+                    assessment.assessment_id = generate_assessment_id()
+        req_body = message_to_json(StartTraceV3(trace=trace_proto))
 
         try:
             response_proto = self._call_endpoint(
@@ -468,13 +494,14 @@ class RestStore(
         )
         return trace_info_v2.to_v3()
 
-    def _delete_traces(
+    def delete_traces(
         self,
         experiment_id: str,
         max_timestamp_millis: int | None = None,
         max_traces: int | None = None,
         trace_ids: list[str] | None = None,
     ) -> int:
+        validate_delete_traces_parameters(max_timestamp_millis, max_traces, trace_ids)
         # If deleting by trace_ids, split into batches to avoid hitting the
         # Databricks server limit
         if trace_ids:
@@ -1098,6 +1125,87 @@ class RestStore(
             if response_proto.HasField("total_count")
             else None,
         )
+
+    def detect_issues(
+        self,
+        experiment_id: str,
+        *,
+        filter_string: str | None = None,
+        model: str | None = None,
+        trace_ids: list[str] | None = None,
+        idempotency_token: str | None = None,
+    ) -> IssueDetectionRun:
+        """
+        Start an issue detection run over an experiment's traces.
+
+        Args:
+            experiment_id: The experiment whose traces to analyze.
+            filter_string: Restricts the run to traces matching this ``search_traces`` filter.
+            model: The model to analyze traces with, as ``"<provider>:/<model>"`` or
+                ``"gateway:/<endpoint>"``. Required.
+            trace_ids: The IDs of the traces to analyze. Cannot be combined with
+                ``filter_string``.
+            idempotency_token: Makes the request safe to retry: a request with the same token
+                as the caller's earlier one returns the run that request started.
+
+        Returns:
+            The run, which has just started.
+        """
+        # The server refuses a request without a model too. Refusing it here says what to pass.
+        if not model:
+            raise MlflowException.invalid_parameter_value(
+                "`model` is required to detect issues on an MLflow tracking server. Pass it as "
+                "'<provider>:/<model>' or 'gateway:/<endpoint>'."
+            )
+        req_body = message_to_json(
+            DetectIssues(
+                experiment_id=experiment_id,
+                filter_string=filter_string,
+                model=model,
+                trace_ids=trace_ids or [],
+                idempotency_token=idempotency_token,
+            )
+        )
+        response_proto = self._call_endpoint(
+            DetectIssues, req_body, endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detect"
+        )
+        return IssueDetectionRun.from_proto(response_proto.issue_detection_run)
+
+    def get_issue_detection_run(self, run_id: str) -> IssueDetectionRun:
+        """
+        Get an issue detection run.
+
+        Args:
+            run_id: ID of the run.
+
+        Returns:
+            The run.
+        """
+        req_body = message_to_json(GetIssueDetectionRun(run_id=run_id))
+        response_proto = self._call_endpoint(
+            GetIssueDetectionRun,
+            req_body,
+            endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detection-runs/{run_id}",
+        )
+        return IssueDetectionRun.from_proto(response_proto.issue_detection_run)
+
+    def cancel_issue_detection_run(self, run_id: str) -> IssueDetectionRun:
+        """
+        Cancel an issue detection run. Canceling a run that has ended returns it unchanged.
+
+        Args:
+            run_id: ID of the run.
+
+        Returns:
+            The run.
+        """
+        req_body = message_to_json(CancelIssueDetectionRun(run_id=run_id))
+        response_proto = self._call_endpoint(
+            CancelIssueDetectionRun,
+            req_body,
+            endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detection-runs/{run_id}/cancel",
+        )
+        return IssueDetectionRun.from_proto(response_proto.issue_detection_run)
 
     # ----- Label schemas (tracking-store CRUD) -----
 
@@ -1728,6 +1836,9 @@ class RestStore(
                 page_token=page_token,
             )
         )
+        if experiment_ids == []:
+            # Protobuf omits empty repeated fields, but this required scope must stay explicit.
+            req_body = json.dumps({**json.loads(req_body), "experiment_ids": []})
         response_proto = self._call_endpoint(SearchLoggedModels, req_body)
         models = [LoggedModel.from_proto(x) for x in response_proto.models]
         return PagedList(models, response_proto.next_page_token or None)
@@ -1866,16 +1977,20 @@ class RestStore(
             scorer_id=response_proto.scorer_id,
         )
 
-    def list_scorers(self, experiment_id: str) -> list[ScorerVersion]:
+    def list_scorers(
+        self, experiment_id: str, *, scorer_scope: ScorerListScope | None = None
+    ) -> list[ScorerVersion]:
         """
         List all scorers for an experiment (latest version for each scorer name).
 
         Args:
             experiment_id: String ID of the experiment.
+            scorer_scope: Private authorization scope; unsupported concrete values reject.
 
         Returns:
             List of Scorer entities.
         """
+        reject_unsupported_scorer_scope(scorer_scope)
         req_body = message_to_json(ListScorers(experiment_id=experiment_id))
         # Scorer APIs are v3.0 endpoints
         response_proto = self._call_endpoint(
@@ -2288,21 +2403,43 @@ class RestStore(
             records: List of record dictionaries to upsert.
 
         Returns:
-            Dictionary with 'inserted' and 'updated' counts.
+            Dictionary with 'inserted' and 'updated' counts, summed across all requests.
+
+        .. note::
+            Records are sent in chunks of up to 1,000 per request, and each chunk is committed
+            independently. If a request fails, records from earlier chunks remain committed.
         """
-        req = UpsertDatasetRecords(
-            records=json.dumps(records),
-        )
-        req_body = message_to_json(req)
-        response_proto = self._call_endpoint(
-            UpsertDatasetRecords,
-            req_body,
-            endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/records",
-        )
-        return {
-            "inserted": response_proto.inserted_count,
-            "updated": response_proto.updated_count,
-        }
+        # Send at least one request so an empty upsert still reaches the server.
+        chunks = [
+            records[i : i + _UPSERT_DATASET_RECORDS_CHUNK_SIZE]
+            for i in range(0, len(records), _UPSERT_DATASET_RECORDS_CHUNK_SIZE)
+        ] or [records]
+        # Serialize every chunk up front so that unserializable records fail before any request
+        # is sent, rather than after earlier chunks have been committed.
+        req_bodies = [message_to_json(UpsertDatasetRecords(records=json.dumps(c))) for c in chunks]
+        inserted = updated = committed = 0
+        for chunk, req_body in zip(chunks, req_bodies):
+            try:
+                response_proto = self._call_endpoint(
+                    UpsertDatasetRecords,
+                    req_body,
+                    endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/records",
+                )
+            except MlflowException as e:
+                if committed:
+                    # Add progress to the original exception so its type and the server-provided
+                    # error code, SQLSTATE, and error class are preserved.
+                    e.message = (
+                        f"Failed to upsert records into dataset {dataset_id} after {committed} "
+                        f"of {len(records)} records were committed. Retrying the upsert is safe "
+                        f"because records are deduplicated by their inputs. Error: {e.message}"
+                    )
+                    e.args = (e.message, *e.args[1:])
+                raise
+            committed += len(chunk)
+            inserted += response_proto.inserted_count
+            updated += response_proto.updated_count
+        return {"inserted": inserted, "updated": updated}
 
     @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
     def delete_dataset_records(self, dataset_id: str, dataset_record_ids: list[str]) -> int:
@@ -2568,7 +2705,13 @@ class RestStore(
         resource = getattr(spans[0]._span, "resource", None)
         resource_spans.resource.CopyFrom(resource_to_otel_proto(resource))
         scope_spans = resource_spans.scope_spans.add()
-        scope_spans.spans.extend(span.to_otel_proto() for span in spans)
+        # The server-side strip arrived in 3.7. A 3.6 server JSON-encodes every wire attribute
+        # again without stripping, so it needs the plain typed encoding. 3.4 and 3.5 servers
+        # store attributes as-is and accept either encoding.
+        serialize_strings = server_version >= Version("3.7")
+        scope_spans.spans.extend(
+            span.to_otel_proto(serialize_strings=serialize_strings) for span in spans
+        )
 
         response = http_request(
             host_creds=self.get_host_creds(),

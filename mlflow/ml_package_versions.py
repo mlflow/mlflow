@@ -7,8 +7,8 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "semantic-kernel"
         },
         "autologging": {
-            "minimum": "1.37.1",
-            "maximum": "1.44.1"
+            "minimum": "1.39.1",
+            "maximum": "1.48.0"
         }
     },
     "openai": {
@@ -16,12 +16,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "openai"
         },
         "models": {
-            "minimum": "2.2.0",
-            "maximum": "2.47.0"
+            "minimum": "2.13.0",
+            "maximum": "3.66.0"
         },
         "autologging": {
-            "minimum": "2.2.0",
-            "maximum": "2.47.0"
+            "minimum": "2.13.0",
+            "maximum": "3.66.0"
         }
     },
     "dspy": {
@@ -29,12 +29,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "dspy"
         },
         "models": {
-            "minimum": "3.0.4",
-            "maximum": "3.4.0"
+            "minimum": "3.1.0",
+            "maximum": "3.5.0"
         },
         "autologging": {
-            "minimum": "3.0.4",
-            "maximum": "3.4.0"
+            "minimum": "3.1.0",
+            "maximum": "3.5.0"
         }
     },
     "langchain": {
@@ -42,12 +42,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "langchain"
         },
         "models": {
-            "minimum": "1.0.0",
-            "maximum": "1.4.3"
+            "minimum": "1.2.1",
+            "maximum": "1.5.3"
         },
         "autologging": {
-            "minimum": "1.0.0",
-            "maximum": "1.4.3"
+            "minimum": "1.2.1",
+            "maximum": "1.5.3"
         }
     },
     "langgraph": {
@@ -55,12 +55,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "langgraph"
         },
         "models": {
-            "minimum": "0.6.10",
-            "maximum": "1.2.12"
+            "minimum": "1.0.6",
+            "maximum": "1.3.0"
         },
         "autologging": {
-            "minimum": "0.6.10",
-            "maximum": "1.2.12"
+            "minimum": "1.0.6",
+            "maximum": "1.3.0"
         }
     },
     "llama_index": {
@@ -69,12 +69,12 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "llama_index.core"
         },
         "models": {
-            "minimum": "0.14.5",
-            "maximum": "0.14.25"
+            "minimum": "0.14.12",
+            "maximum": "0.14.26"
         },
         "autologging": {
-            "minimum": "0.14.5",
-            "maximum": "0.14.25"
+            "minimum": "0.14.12",
+            "maximum": "0.14.26"
         }
     },
     "ag2": {
@@ -83,7 +83,7 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "autogen"
         },
         "autologging": {
-            "minimum": "0.10.0",
+            "minimum": "0.10.1",
             "maximum": "0.14.0"
         }
     },
@@ -103,8 +103,8 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "google.genai"
         },
         "autologging": {
-            "minimum": "1.42.0",
-            "maximum": "2.25.0"
+            "minimum": "1.56.0",
+            "maximum": "3.8.0"
         }
     },
     "anthropic": {
@@ -112,8 +112,8 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "anthropic"
         },
         "autologging": {
-            "minimum": "0.70.0",
-            "maximum": "1.9.0"
+            "minimum": "0.76.0",
+            "maximum": "2.18.0"
         }
     },
     "typesafe": {
@@ -123,7 +123,7 @@ _ML_PACKAGE_VERSIONS = {
         },
         "autologging": {
             "minimum": "0.7.0",
-            "maximum": "0.7.2"
+            "maximum": "0.7.6"
         }
     },
     "crewai": {
@@ -132,8 +132,8 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "crewai"
         },
         "autologging": {
-            "minimum": "0.203.0",
-            "maximum": "1.15.23"
+            "minimum": "1.7.2",
+            "maximum": "1.15.51"
         }
     },
     "agno": {
@@ -142,8 +142,8 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "agno"
         },
         "autologging": {
-            "minimum": "2.1.2",
-            "maximum": "3.0.11"
+            "minimum": "2.3.14",
+            "maximum": "3.3.2"
         }
     },
     "pydantic_ai": {
@@ -152,8 +152,8 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "pydantic_ai"
         },
         "autologging": {
-            "minimum": "1.0.16",
-            "maximum": "2.51.0"
+            "minimum": "1.34.0",
+            "maximum": "2.80.0"
         }
     },
     "smolagents": {
@@ -162,7 +162,7 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "smolagents"
         },
         "autologging": {
-            "minimum": "1.23.0",
+            "minimum": "1.24.0",
             "maximum": "1.26.0"
         }
     },
@@ -172,8 +172,8 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "strands"
         },
         "autologging": {
-            "minimum": "1.11.0",
-            "maximum": "1.57.1"
+            "minimum": "1.21.0",
+            "maximum": "1.69.0"
         }
     },
     "mistral": {
@@ -183,7 +183,7 @@ _ML_PACKAGE_VERSIONS = {
         },
         "autologging": {
             "minimum": "1.10.0",
-            "maximum": "3.0.0"
+            "maximum": "3.11.0"
         }
     },
     "groq": {
@@ -191,7 +191,7 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "groq"
         },
         "autologging": {
-            "minimum": "0.33.0",
+            "minimum": "1.0.0",
             "maximum": "1.7.0"
         }
     },
@@ -201,8 +201,8 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "boto3"
         },
         "autologging": {
-            "minimum": "1.40.46",
-            "maximum": "1.43.104"
+            "minimum": "1.42.11",
+            "maximum": "1.44.21"
         }
     },
     "sklearn": {
@@ -210,11 +210,11 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "scikit-learn"
         },
         "models": {
-            "minimum": "1.6.0",
+            "minimum": "1.6.1",
             "maximum": "1.9.1"
         },
         "autologging": {
-            "minimum": "1.6.0",
+            "minimum": "1.6.1",
             "maximum": "1.9.1"
         }
     },
@@ -224,12 +224,12 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "torch"
         },
         "models": {
-            "minimum": "2.5.0",
-            "maximum": "2.14.0"
+            "minimum": "2.6.0",
+            "maximum": "2.15.0"
         },
         "autologging": {
-            "minimum": "2.5.0",
-            "maximum": "2.14.0"
+            "minimum": "2.6.0",
+            "maximum": "2.15.0"
         }
     },
     "pytorch-lightning": {
@@ -251,12 +251,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "keras"
         },
         "models": {
-            "minimum": "3.7.0",
-            "maximum": "3.15.1"
+            "minimum": "3.8.0",
+            "maximum": "3.16.0"
         },
         "autologging": {
-            "minimum": "3.7.0",
-            "maximum": "3.15.1"
+            "minimum": "3.8.0",
+            "maximum": "3.16.0"
         }
     },
     "tensorflow": {
@@ -264,12 +264,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "tensorflow"
         },
         "models": {
-            "minimum": "2.17.1",
-            "maximum": "2.21.0"
+            "minimum": "2.18.1",
+            "maximum": "2.22.0"
         },
         "autologging": {
-            "minimum": "2.17.1",
-            "maximum": "2.21.0"
+            "minimum": "2.18.1",
+            "maximum": "2.22.0"
         }
     },
     "xgboost": {
@@ -277,11 +277,11 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "xgboost"
         },
         "models": {
-            "minimum": "2.1.2",
+            "minimum": "2.1.4",
             "maximum": "3.4.1"
         },
         "autologging": {
-            "minimum": "2.1.2",
+            "minimum": "2.1.4",
             "maximum": "3.4.1"
         }
     },
@@ -313,7 +313,7 @@ _ML_PACKAGE_VERSIONS = {
         },
         "models": {
             "minimum": "1.18.0",
-            "maximum": "1.23.0"
+            "maximum": "1.23.2"
         }
     },
     "spacy": {
@@ -321,8 +321,8 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "spacy"
         },
         "models": {
-            "minimum": "3.8.3",
-            "maximum": "3.8.16"
+            "minimum": "3.8.4",
+            "maximum": "3.8.18"
         }
     },
     "statsmodels": {
@@ -345,11 +345,11 @@ _ML_PACKAGE_VERSIONS = {
         },
         "models": {
             "minimum": "3.4.4",
-            "maximum": "4.2.0"
+            "maximum": "4.3.0"
         },
         "autologging": {
             "minimum": "3.4.4",
-            "maximum": "4.2.0"
+            "maximum": "4.3.0"
         }
     },
     "prophet": {
@@ -358,7 +358,7 @@ _ML_PACKAGE_VERSIONS = {
         },
         "models": {
             "minimum": "1.1.7",
-            "maximum": "1.4.0"
+            "maximum": "1.5.0"
         }
     },
     "pmdarima": {
@@ -375,7 +375,7 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "h2o"
         },
         "models": {
-            "minimum": "3.46.0.6",
+            "minimum": "3.46.0.7",
             "maximum": "3.46.0.12"
         }
     },
@@ -406,12 +406,12 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "transformers"
         },
         "models": {
-            "minimum": "4.45.2",
-            "maximum": "5.17.0"
+            "minimum": "4.47.1",
+            "maximum": "5.27.0"
         },
         "autologging": {
-            "minimum": "4.45.2",
-            "maximum": "5.17.0"
+            "minimum": "4.47.1",
+            "maximum": "5.27.0"
         }
     },
     "diffusers": {
@@ -420,7 +420,7 @@ _ML_PACKAGE_VERSIONS = {
         },
         "models": {
             "minimum": "0.37.0",
-            "maximum": "0.40.0"
+            "maximum": "0.43.0"
         }
     },
     "haystack": {
@@ -429,8 +429,8 @@ _ML_PACKAGE_VERSIONS = {
             "module_name": "haystack"
         },
         "autologging": {
-            "minimum": "2.6.1",
-            "maximum": "3.2.0"
+            "minimum": "2.8.1",
+            "maximum": "3.5.0"
         }
     },
     "sentence_transformers": {
@@ -438,8 +438,8 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "sentence-transformers"
         },
         "models": {
-            "minimum": "3.2.0",
-            "maximum": "6.1.0"
+            "minimum": "3.4.0",
+            "maximum": "6.3.0"
         }
     },
     "johnsnowlabs": {
@@ -447,8 +447,8 @@ _ML_PACKAGE_VERSIONS = {
             "pip_release": "johnsnowlabs"
         },
         "models": {
-            "minimum": "5.5.0",
-            "maximum": "6.4.1"
+            "minimum": "5.5.3",
+            "maximum": "7.0.1"
         }
     }
 }

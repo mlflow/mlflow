@@ -115,6 +115,7 @@ from mlflow.utils.validation import (
     _validate_experiment_id,
     _validate_experiment_name,
     _validate_experiment_tag,
+    _validate_file_store_key,
     _validate_logged_model_name,
     _validate_metric,
     _validate_metric_name,
@@ -123,6 +124,8 @@ from mlflow.utils.validation import (
     _validate_param_name,
     _validate_run_id,
     _validate_tag_name,
+    invalid_value,
+    validate_delete_traces_parameters,
 )
 from mlflow.utils.yaml_utils import overwrite_yaml, read_yaml, write_yaml
 
@@ -134,6 +137,34 @@ _logger = logging.getLogger(__name__)
 
 def _default_root_dir():
     return MLFLOW_TRACKING_DIR.get() or os.path.abspath(DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH)
+
+
+def _validate_path_component(value: str, field_name: str) -> None:
+    # Ids such as trace and model ids name a directory directly under a store folder, so anything
+    # that resolves elsewhere (an absolute path, a path separator, "." or "..") must be rejected
+    # before it reaches `mkdir` or `shutil.rmtree`. Windows strips trailing spaces and periods from
+    # path components, which turns ids such as ".. " back into "..", so ids that normalization
+    # would alter are rejected too.
+    if not value or value.rstrip(" .") != value or os.path.basename(value) != value:
+        raise MlflowException(
+            invalid_value(field_name, value, "must be a single path component"),
+            error_code=INVALID_PARAMETER_VALUE,
+        )
+
+
+def _validate_new_trace_id(trace_id: str) -> None:
+    _validate_path_component(trace_id, "trace_id")
+    # New trace ids are also embedded in the trace artifact URI, where "%", "?" and "#" change how
+    # the path is decoded and URL parsing drops tabs and newlines, so those and other control
+    # characters are rejected. Only trace creation applies this, so traces created before it can
+    # still be deleted by id.
+    if any(c in "%?#" or ord(c) < 32 or ord(c) == 127 for c in trace_id):
+        raise MlflowException(
+            invalid_value(
+                "trace_id", trace_id, "must not contain '%', '?', '#' or control characters"
+            ),
+            error_code=INVALID_PARAMETER_VALUE,
+        )
 
 
 def _read_persisted_experiment_dict(experiment_dict):
@@ -290,6 +321,7 @@ class FileStore(AbstractStore):
     def _get_metric_path(self, experiment_id, run_uuid, metric_key):
         _validate_run_id(run_uuid)
         _validate_metric_name(metric_key, "name")
+        _validate_file_store_key(metric_key, "name")
         return os.path.join(
             self._get_run_dir(experiment_id, run_uuid),
             FileStore.METRICS_FOLDER_NAME,
@@ -298,6 +330,7 @@ class FileStore(AbstractStore):
 
     def _get_model_metric_path(self, experiment_id: str, model_id: str, metric_key: str) -> str:
         _validate_metric_name(metric_key)
+        _validate_file_store_key(metric_key, "name")
         return os.path.join(
             self._get_model_dir(experiment_id, model_id), FileStore.METRICS_FOLDER_NAME, metric_key
         )
@@ -305,6 +338,7 @@ class FileStore(AbstractStore):
     def _get_param_path(self, experiment_id, run_uuid, param_name):
         _validate_run_id(run_uuid)
         _validate_param_name(param_name)
+        _validate_file_store_key(param_name)
         return os.path.join(
             self._get_run_dir(experiment_id, run_uuid),
             FileStore.PARAMS_FOLDER_NAME,
@@ -314,6 +348,7 @@ class FileStore(AbstractStore):
     def _get_experiment_tag_path(self, experiment_id, tag_name):
         _validate_experiment_id(experiment_id)
         _validate_tag_name(tag_name)
+        _validate_file_store_key(tag_name)
         if not self._has_experiment(experiment_id):
             return None
         return os.path.join(
@@ -325,6 +360,7 @@ class FileStore(AbstractStore):
     def _get_tag_path(self, experiment_id, run_uuid, tag_name):
         _validate_run_id(run_uuid)
         _validate_tag_name(tag_name)
+        _validate_file_store_key(tag_name)
         return os.path.join(
             self._get_run_dir(experiment_id, run_uuid),
             FileStore.TAGS_FOLDER_NAME,
@@ -1114,7 +1150,7 @@ class FileStore(AbstractStore):
         else:
             append_to(metric_path, f"{metric.timestamp} {metric.value} {metric.step} {run_id}\n")
 
-    def _writeable_value(self, tag_value):
+    def _writable_value(self, tag_value):
         if tag_value is None:
             return ""
         elif is_string_type(tag_value):
@@ -1131,16 +1167,16 @@ class FileStore(AbstractStore):
 
     def _log_run_param(self, run_info, param):
         param_path = self._get_param_path(run_info.experiment_id, run_info.run_id, param.key)
-        writeable_param_value = self._writeable_value(param.value)
+        writable_param_value = self._writable_value(param.value)
         if os.path.exists(param_path):
             self._validate_new_param_value(
                 param_path=param_path,
                 param_key=param.key,
                 run_id=run_info.run_id,
-                new_value=writeable_param_value,
+                new_value=writable_param_value,
             )
         make_containing_dirs(param_path)
-        write_to(param_path, writeable_param_value)
+        write_to(param_path, writable_param_value)
 
     def _validate_new_param_value(self, param_path, param_key, run_id, new_value):
         """
@@ -1178,7 +1214,7 @@ class FileStore(AbstractStore):
             )
         tag_path = self._get_experiment_tag_path(experiment_id, tag.key)
         make_containing_dirs(tag_path)
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
 
     def delete_experiment_tag(self, experiment_id, key):
         """
@@ -1217,7 +1253,7 @@ class FileStore(AbstractStore):
         tag_path = self._get_tag_path(run_info.experiment_id, run_info.run_id, tag.key)
         make_containing_dirs(tag_path)
         # Don't add trailing newline
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
 
     def delete_tag(self, run_id, key):
         """
@@ -1250,6 +1286,11 @@ class FileStore(AbstractStore):
         metrics, params, tags = _validate_batch_log_data(metrics, params, tags)
         _validate_batch_log_limits(metrics, params, tags)
         _validate_param_keys_unique(params)
+        # Check every key before writing anything: the write loop below reports any error as
+        # INTERNAL_ERROR, and by then the earlier items in the batch are already written.
+        for name, entities in (("metrics", metrics), ("params", params), ("tags", tags)):
+            for idx, entity in enumerate(entities):
+                _validate_file_store_key(entity.key, f"{name}[{idx}]")
         run_info = self._get_run_info(run_id)
         check_run_is_active(run_info)
         try:
@@ -1389,6 +1430,7 @@ class FileStore(AbstractStore):
 
         for model_output in models:
             model_id = model_output.model_id
+            _validate_path_component(model_id, "model_id")
             output_dir = os.path.join(run_dir, FileStore.OUTPUTS_FOLDER_NAME, model_id)
             if not os.path.exists(output_dir):
                 os.makedirs(output_dir, exist_ok=True)
@@ -1720,9 +1762,6 @@ class FileStore(AbstractStore):
         self._write_dict_to_trace_sub_folder(
             trace_dir, FileStore.TRACE_TAGS_FOLDER_NAME, trace_info.tags
         )
-        # Save assessments to its own folder
-        for assessment in trace_info.assessments:
-            self.create_assessment(assessment)
 
     def _convert_trace_info_to_dict(self, trace_info: TraceInfo):
         """
@@ -1739,9 +1778,10 @@ class FileStore(AbstractStore):
         for key, value in dictionary.items():
             # always validate as tag name to make sure the file name is valid
             _validate_tag_name(key)
+            _validate_file_store_key(key)
             tag_path = os.path.join(trace_dir, sub_folder, key)
             # value are written as strings
-            write_to(tag_path, self._writeable_value(value))
+            write_to(tag_path, self._writable_value(value))
 
     def _get_dict_from_trace_sub_folder(self, trace_dir, sub_folder):
         parent_path, files = self._get_resource_files(trace_dir, sub_folder)
@@ -1763,6 +1803,7 @@ class FileStore(AbstractStore):
             The created TraceInfo object from the backend.
         """
         _validate_experiment_id(trace_info.experiment_id)
+        _validate_new_trace_id(trace_info.trace_id)
         experiment_dir = self._get_experiment_path(
             trace_info.experiment_id, view_type=ViewType.ACTIVE_ONLY, assert_exists=True
         )
@@ -1781,6 +1822,11 @@ class FileStore(AbstractStore):
         # Create updated TraceInfo with artifact location tag
         trace_info.tags.update(tags)
         self._save_trace_info(trace_info, trace_dir)
+        # Save assessments to its own folder. They belong to the trace being saved, so
+        # override any trace id they carry, like SqlAlchemyStore.start_trace does.
+        for assessment in trace_info.assessments:
+            assessment.trace_id = trace_info.trace_id
+            self.create_assessment(assessment)
         return trace_info
 
     def get_trace_info(self, trace_id: str) -> TraceInfo:
@@ -1856,6 +1902,7 @@ class FileStore(AbstractStore):
             key: The string key of the tag.
         """
         _validate_tag_name(key)
+        _validate_file_store_key(key)
         trace_dir = self._find_trace_dir(trace_id, assert_exists=True)
         tag_path = os.path.join(trace_dir, FileStore.TRACE_TAGS_FOLDER_NAME, key)
         if not exists(tag_path):
@@ -1870,6 +1917,7 @@ class FileStore(AbstractStore):
         return os.path.join(trace_dir, FileStore.ASSESSMENTS_FOLDER_NAME)
 
     def _get_assessment_path(self, trace_id: str, assessment_id: str) -> str:
+        _validate_path_component(assessment_id, "assessment_id")
         assessments_dir = self._get_assessments_dir(trace_id)
         return os.path.join(assessments_dir, f"{assessment_id}.yaml")
 
@@ -2125,7 +2173,7 @@ class FileStore(AbstractStore):
             except MlflowException:
                 pass
 
-    def _delete_traces(
+    def delete_traces(
         self,
         experiment_id: str,
         max_timestamp_millis: int | None = None,
@@ -2150,6 +2198,7 @@ class FileStore(AbstractStore):
         Returns:
             The number of traces deleted.
         """
+        validate_delete_traces_parameters(max_timestamp_millis, max_traces, trace_ids)
         experiment_path = self._get_experiment_path(experiment_id, assert_exists=True)
         traces_path = os.path.join(experiment_path, FileStore.TRACES_FOLDER_NAME)
         deleted_traces = 0
@@ -2176,6 +2225,8 @@ class FileStore(AbstractStore):
                 shutil.rmtree(trace_path)
             return deleted_traces
         if trace_ids:
+            for trace_id in trace_ids:
+                _validate_path_component(trace_id, "trace_id")
             for trace_id in trace_ids:
                 trace_path = os.path.join(traces_path, trace_id)
                 # Do not throw if the trace doesn't exist
@@ -2292,6 +2343,7 @@ class FileStore(AbstractStore):
             )
         for param in params or []:
             _validate_param(param.key, param.value)
+            _validate_file_store_key(param.key)
 
         name = name or _generate_random_name()
         model_id = f"m-{str(uuid.uuid4()).replace('-', '')}"
@@ -2337,6 +2389,7 @@ class FileStore(AbstractStore):
         """
         for param in params or []:
             _validate_param(param.key, param.value)
+            _validate_file_store_key(param.key)
 
         model = self.get_logged_model(model_id)
         for param in params:
@@ -2347,7 +2400,7 @@ class FileStore(AbstractStore):
             )
             make_containing_dirs(param_path)
             # Don't add trailing newline
-            write_to(param_path, self._writeable_value(param.value))
+            write_to(param_path, self._writable_value(param.value))
 
     def finalize_logged_model(self, model_id: str, status: LoggedModelStatus) -> LoggedModel:
         """
@@ -2383,6 +2436,7 @@ class FileStore(AbstractStore):
         model = self.get_logged_model(model_id)
         for tag in tags:
             _validate_tag_name(tag.key)
+            _validate_file_store_key(tag.key)
             tag_path = os.path.join(
                 self._get_model_dir(model.experiment_id, model.model_id),
                 FileStore.TAGS_FOLDER_NAME,
@@ -2390,7 +2444,7 @@ class FileStore(AbstractStore):
             )
             make_containing_dirs(tag_path)
             # Don't add trailing newline
-            write_to(tag_path, self._writeable_value(tag.value))
+            write_to(tag_path, self._writable_value(tag.value))
 
     def delete_logged_model_tag(self, model_id: str, key: str) -> None:
         """
@@ -2404,6 +2458,7 @@ class FileStore(AbstractStore):
             None
         """
         _validate_tag_name(key)
+        _validate_file_store_key(key)
         model = self.get_logged_model(model_id)
         tag_path = os.path.join(
             self._get_model_dir(model.experiment_id, model.model_id),
@@ -2528,6 +2583,7 @@ class FileStore(AbstractStore):
         return model_dict
 
     def _get_model_dir(self, experiment_id: str, model_id: str) -> str:
+        _validate_path_component(model_id, "model_id")
         if not self._has_experiment(experiment_id):
             return None
         return os.path.join(
