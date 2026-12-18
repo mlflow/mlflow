@@ -57,12 +57,11 @@ afterAll(() => {
   delete process.env['MLFLOW_USE_ABSOLUTE_AJAX_URLS'];
 });
 
-const makeSession = (over: Partial<TracesV4TraceDrawerSession> = {}): TracesV4TraceDrawerSession => ({
+const makeSession = (): TracesV4TraceDrawerSession => ({
   sessionId: SESSION_ID,
-  viewMode: 'session',
+  viewMode: 'trace',
   onViewTrace: jest.fn(),
   onBackToSession: jest.fn(),
-  ...over,
 });
 
 const renderDrawer = ({
@@ -97,7 +96,7 @@ const renderDrawer = ({
 
 describe('TracesV4TraceDrawer session parity with the session page', () => {
   test("a session's trace moves between the session's turns, oldest first", async () => {
-    const session = makeSession({ viewMode: 'trace' });
+    const session = makeSession();
     renderDrawer({ traceId: 'tr-turn-2', session });
 
     await screen.findByText('Trace from session', {}, { timeout: 10000 });
@@ -111,7 +110,7 @@ describe('TracesV4TraceDrawer session parity with the session page', () => {
   });
 
   test('the first turn disables Previous', async () => {
-    const session = makeSession({ viewMode: 'trace' });
+    const session = makeSession();
     renderDrawer({ traceId: 'tr-turn-1', session });
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Next trace' })).toBeEnabled(), { timeout: 10000 });
@@ -119,7 +118,7 @@ describe('TracesV4TraceDrawer session parity with the session page', () => {
   });
 
   test('does not navigate from the last turn to a repeated copy of itself', async () => {
-    renderDrawer({ traceId: 'tr-turn-3', session: makeSession({ viewMode: 'trace' }) });
+    renderDrawer({ traceId: 'tr-turn-3', session: makeSession() });
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Previous trace' })).toBeEnabled(), { timeout: 10000 });
     expect(screen.getByRole('button', { name: 'Next trace' })).toBeDisabled();
