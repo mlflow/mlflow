@@ -1061,3 +1061,17 @@ def test_uc_trace_records_referenced_volumes_and_leaves_refs_untouched(uc_trace)
     metadata = _trace_metadata()
     assert metadata[TraceMetadataKey.REFERENCED_VOLUME_PREFIX + "main.agents.media"] == "1"
     assert metadata[TraceMetadataKey.INLINE_MEDIA_COUNT] == "1"
+
+
+def test_uc_trace_stores_reference_to_volume_file(uc_trace):
+    path = "/Volumes/main/claims/photos/claim_1.png"
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        uc_trace.set_inputs({"photo": Attachment.from_uc_volume(path)})
+
+    ref = uc_trace.inputs["photo"]
+    assert Attachment.parse_ref(ref)["volume_path"] == path
+    assert len(uc_trace._attachments) == 0
+    mock_warning.assert_not_called()
+    metadata = _trace_metadata()
+    assert metadata[TraceMetadataKey.REFERENCED_VOLUME_PREFIX + "main.claims.photos"] == "1"
+    assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
