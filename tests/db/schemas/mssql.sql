@@ -134,6 +134,7 @@ CREATE TABLE scheduler_leases (
 	lease_key VARCHAR(255) COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
 	acquired_at BIGINT NOT NULL,
 	ttl_seconds INTEGER NOT NULL,
+	owner_token VARCHAR(36) COLLATE "SQL_Latin1_General_CP1_CI_AS",
 	CONSTRAINT scheduler_leases_pk PRIMARY KEY (lease_key)
 )
 

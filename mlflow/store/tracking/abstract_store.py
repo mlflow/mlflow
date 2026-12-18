@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from mlflow.entities import (
     DatasetInput,
     DatasetRecord,
+    ExperimentTag,
     Issue,
     IssueDetectionRun,
     IssueSeverity,
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
         OnlineScorer,
         OnlineScoringConfig,
     )
+    from mlflow.store.jobs.abstract_store import SchedulerLeaseOwner
 from mlflow.entities.metric import MetricWithRunId
 from mlflow.entities.model_registry import PromptVersion
 from mlflow.entities.workspace import TraceArchivalConfig
@@ -559,6 +561,20 @@ class AbstractStore(
             experiment_id: String id for the experiment.
             tag: :py:class:`mlflow.entities.ExperimentTag` instance to set.
         """
+
+    def _compare_and_set_experiment_tag(
+        self,
+        experiment_id: str,
+        tag: ExperimentTag,
+        expected_value: str | None,
+        *,
+        scheduler_owner: "SchedulerLeaseOwner | None" = None,
+    ) -> bool:
+        """Set a tag if its value matches and any supplied lease is active.
+
+        An expected value of None matches an absent tag or a tag with a SQL NULL value.
+        """
+        raise NotImplementedError
 
     def delete_experiment_tag(self, experiment_id, key):
         """

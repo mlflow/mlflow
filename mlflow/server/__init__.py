@@ -30,6 +30,7 @@ from mlflow.environment_variables import (
     MLFLOW_ARTIFACTS_PRESIGNED_ONLY,
     MLFLOW_FLASK_SERVER_SECRET_KEY,
     MLFLOW_SERVER_ENABLE_JOB_EXECUTION,
+    MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS,
     MLFLOW_SQL_TRACE_ROLLUPS_ENABLED,
 )
 from mlflow.exceptions import MlflowException
@@ -405,6 +406,7 @@ def _bootstrap_basic_auth() -> None:
 # How long the server gets to stop after the job runner failed, before it is killed. The server
 # waits for open connections (for example streaming responses) without a time limit of its own.
 _SERVER_STOP_TIMEOUT_SECONDS = 30
+_JOB_RUNNER_STOP_TIMEOUT_SECONDS = 15
 
 # Windows has no SIGKILL.
 _SIGKILL = getattr(signal, "SIGKILL", None)
@@ -692,11 +694,14 @@ def _run_server(
     signal.signal(signal.SIGINT, _forward_signal)
 
     job_runner_failed = None
+    job_runner_proc = None
+    wait_for_job_runner = False
     if job_execution_enabled:
         from mlflow.environment_variables import MLFLOW_GATEWAY_URI, MLFLOW_TRACKING_URI
         from mlflow.server.jobs.utils import (
             _EXECUTOR_JOB_EXECUTION_ENGINE,
             _launch_job_execution_runner,
+            _uses_single_scheduler,
         )
 
         server_uri = f"http://{host}:{port}{static_prefix or ''}"
@@ -723,6 +728,10 @@ def _run_server(
         # gateway routing (e.g., judge LLM calls via /gateway/mlflow/v1/).
         if not MLFLOW_GATEWAY_URI.is_set():
             job_env[MLFLOW_GATEWAY_URI.name] = server_uri
+        wait_for_job_runner = (
+            MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS.get()
+            and _uses_single_scheduler(job_env.get(BACKEND_STORE_URI_ENV_VAR))
+        )
         job_runner_proc = _launch_job_execution_runner(job_env, server_proc.pid)
         # The executor engine's runner exits when it cannot start, for example when it cannot
         # prepare the docker job image; the default engine's runner does not exit on its own.
@@ -732,6 +741,16 @@ def _run_server(
             )
 
     returncode = server_proc.wait()
+    if (
+        job_runner_proc is not None
+        and wait_for_job_runner
+        and (shutting_down.is_set() or returncode == 0)
+    ):
+        # The runner watches the server process and stops its periodic consumer when it exits.
+        try:
+            job_runner_proc.wait(timeout=_JOB_RUNNER_STOP_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            _logger.warning("The job runner did not finish shutting down before the timeout.")
     if job_runner_failed is not None and job_runner_failed.is_set():
         raise ShellCommandException("The job runner failed, so the server stopped.")
     if returncode != 0 and not shutting_down.is_set():

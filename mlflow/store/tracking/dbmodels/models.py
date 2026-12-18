@@ -2882,6 +2882,9 @@ class SqlSchedulerLease(Base):
     Lease time-to-live in seconds: `Integer`.
     """
 
+    # Legacy rows have no token until the next acquisition.
+    owner_token = Column(String(36), nullable=True)
+
     __table_args__ = (PrimaryKeyConstraint("lease_key", name="scheduler_leases_pk"),)
 
     def __repr__(self):

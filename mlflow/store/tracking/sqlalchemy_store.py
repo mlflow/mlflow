@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 import sqlalchemy
 import sqlalchemy.orm
 from sqlalchemy import and_, case, exists, func, or_, select, sql
+from sqlalchemy.dialects import mssql, mysql
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer, selectinload
 
@@ -30,6 +31,7 @@ from mlflow.entities import (
     DatasetRecordSource,
     EvaluationDataset,
     Experiment,
+    ExperimentTag,
     Issue,
     IssueSeverity,
     IssueStatus,
@@ -105,6 +107,8 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.db.db_types import MSSQL, MYSQL, SQLITE
 from mlflow.store.entities.paged_list import PagedList
+from mlflow.store.jobs._scheduler_lease import holds_scheduler_lease
+from mlflow.store.jobs.abstract_store import SchedulerLeaseOwner
 from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking import (
     MAX_RESULTS_QUERY_TRACE_METRICS,
@@ -2290,6 +2294,74 @@ class SqlAlchemyStore(
             self._check_experiment_is_active(experiment)
             session.merge(
                 SqlExperimentTag(experiment_id=experiment_id, key=tag.key, value=tag.value)
+            )
+
+    def _compare_and_set_experiment_tag(
+        self,
+        experiment_id: str,
+        tag: ExperimentTag,
+        expected_value: str | None,
+        *,
+        scheduler_owner: SchedulerLeaseOwner | None = None,
+    ) -> bool:
+        _validate_experiment_tag(tag.key, tag.value)
+        with self.ManagedSessionMaker(read_only=False) as session:
+            if scheduler_owner is not None and not holds_scheduler_lease(
+                session, self.db_type, scheduler_owner
+            ):
+                return False
+            experiment = self._get_experiment(session, experiment_id, ViewType.ALL)
+            self._check_experiment_is_active(experiment)
+            tag_filters = (
+                SqlExperimentTag.experiment_id == experiment.experiment_id,
+                SqlExperimentTag.key == tag.key,
+            )
+            if expected_value is None:
+                query = session.query(SqlExperimentTag).filter(*tag_filters)
+                if existing := query.one_or_none():
+                    return existing.value is None and (
+                        query.filter(SqlExperimentTag.value.is_(None)).update(
+                            {SqlExperimentTag.value: tag.value}, synchronize_session=False
+                        )
+                        == 1
+                    )
+                try:
+                    with session.begin_nested():
+                        session.add(
+                            SqlExperimentTag(
+                                experiment_id=experiment.experiment_id, key=tag.key, value=tag.value
+                            )
+                        )
+                        session.flush()
+                except IntegrityError:
+                    # The editor does not take the lease lock. The unique key arbitrates a
+                    # concurrent insert; use a current read on MySQL to confirm the collision.
+                    if query.with_for_update().one_or_none() is None:
+                        raise
+                    return False
+                return True
+            value_matches = SqlExperimentTag.value == expected_value
+            # Default MySQL and SQL Server collations can treat distinct tag values as equal.
+            if self.db_type == MYSQL:
+                value_matches = sqlalchemy.cast(SqlExperimentTag.value, mysql.BINARY) == (
+                    sqlalchemy.cast(sqlalchemy.literal(expected_value), mysql.BINARY)
+                )
+            elif self.db_type == MSSQL:
+                expected_text = sqlalchemy.cast(
+                    sqlalchemy.literal(expected_value, type_=mssql.NVARCHAR(None)),
+                    mssql.NVARCHAR(None),
+                )
+                value_matches = and_(
+                    sqlalchemy.cast(SqlExperimentTag.value, mssql.VARBINARY(None))
+                    == sqlalchemy.cast(expected_text, mssql.VARBINARY(None)),
+                    func.datalength(SqlExperimentTag.value) == func.datalength(expected_text),
+                )
+            return (
+                session
+                .query(SqlExperimentTag)
+                .filter(*tag_filters, value_matches)
+                .update({SqlExperimentTag.value: tag.value}, synchronize_session=False)
+                == 1
             )
 
     def delete_experiment_tag(self, experiment_id, key):
