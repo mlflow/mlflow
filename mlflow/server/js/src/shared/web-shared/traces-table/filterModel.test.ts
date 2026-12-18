@@ -56,6 +56,14 @@ describe('filterModel', () => {
     test('a clause with a non-blank key is complete', () => {
       expect(isClauseComplete({ field: 'tag', operator: FilterOp.EQUALS, value: 'prod', key: 'env' })).toBe(true);
     });
+
+    test('unary null-check clauses are complete without a value when key is non-blank', () => {
+      expect(isClauseComplete({ field: 'tag', operator: FilterOp.IS_NULL, value: '', key: 'env' })).toBe(true);
+      expect(isClauseComplete({ field: 'metadata', operator: FilterOp.IS_NOT_NULL, value: '', key: 'user' })).toBe(
+        true,
+      );
+      expect(isClauseComplete({ field: 'tag', operator: FilterOp.IS_NULL, value: '', key: '' })).toBe(false);
+    });
   });
 
   describe('countActiveFilters', () => {

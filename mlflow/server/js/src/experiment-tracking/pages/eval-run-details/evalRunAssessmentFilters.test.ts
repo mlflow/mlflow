@@ -107,4 +107,18 @@ describe('matchesEvalRunAssessmentFilter', () => {
       false,
     );
   });
+
+  test('supports LIKE, ILIKE, RLIKE, IS NULL, and IS NOT NULL on assessments', () => {
+    const trace = makeTrace('tr-1', { assessments: [makeFeedbackAssessment('answer', 'User-203')] });
+    const emptyTrace = makeTrace('tr-2');
+
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('answer', '%203', FilterOp.LIKE))).toBe(true);
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('answer', 'user%', FilterOp.LIKE))).toBe(false);
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('answer', 'user%', FilterOp.ILIKE))).toBe(true);
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('answer', '^User-\\d+$', FilterOp.RLIKE))).toBe(true);
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('answer', '', FilterOp.IS_NOT_NULL))).toBe(true);
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('answer', '', FilterOp.IS_NULL))).toBe(false);
+    expect(matchesEvalRunAssessmentFilter(emptyTrace, feedbackClause('answer', '', FilterOp.IS_NULL))).toBe(true);
+    expect(matchesEvalRunAssessmentFilter(emptyTrace, feedbackClause('answer', '', FilterOp.IS_NOT_NULL))).toBe(false);
+  });
 });

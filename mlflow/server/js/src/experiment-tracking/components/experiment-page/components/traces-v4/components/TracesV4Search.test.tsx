@@ -548,7 +548,7 @@ describe('editable query keyboard and operator selection', () => {
     expect(screen.getByText(queryText('feedback.quality'))).toBeInTheDocument();
   });
 
-  test('offers and applies != for feedback and expectation, and no null checks', async () => {
+  test('offers and applies != and IS NULL/IS NOT NULL for feedback and expectation', async () => {
     const user = userEvent.setup();
     const onApplyFilter = jest.fn();
     const onSubmit = jest.fn();
@@ -558,7 +558,6 @@ describe('editable query keyboard and operator selection', () => {
       await slowlyTypeEachKey(searchBox(), `${namespace}.quality`);
       expect(screen.getByText(queryText(`${namespace}.quality =`))).toBeInTheDocument();
       expect(screen.getByText(queryText(`${namespace}.quality !=`))).toBeInTheDocument();
-      expect(screen.queryByText(queryText(`${namespace}.quality IS NULL`))).not.toBeInTheDocument();
       await slowlyTypeEachKey(searchBox(), ' != pass');
       await user.keyboard('{Enter}');
     }
@@ -574,6 +573,27 @@ describe('editable query keyboard and operator selection', () => {
       key: 'quality',
       operator: FilterOp.NOT_EQUALS,
       value: 'pass',
+    });
+  });
+
+  test.each([
+    { query: "metadata.`mlflow.trace.user` LIKE '%3'", operator: FilterOp.LIKE, value: '%3' },
+    { query: 'metadata.`mlflow.trace.user` IS NULL', operator: FilterOp.IS_NULL, value: '' },
+  ])('applies $query directly from the search box', async ({ query, operator, value }) => {
+    const user = userEvent.setup();
+    const onApplyFilter = jest.fn();
+    const onSubmit = jest.fn();
+    renderSearch({ onApplyFilter, onSubmit });
+
+    await slowlyTypeEachKey(searchBox(), query);
+    await user.keyboard('{Enter}');
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onApplyFilter).toHaveBeenCalledWith({
+      field: 'metadata',
+      key: 'mlflow.trace.user',
+      operator,
+      value,
     });
   });
 });

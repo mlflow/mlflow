@@ -97,6 +97,7 @@ export {
 export {
   FilterOp,
   EMPTY_FILTER_MODEL,
+  isUnaryFilterOp,
   isClauseComplete,
   countActiveFilters,
   makeEmptyClause,

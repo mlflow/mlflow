@@ -1,4 +1,4 @@
-import { FilterOp, type FilterClause, type FilterFieldDef } from '@databricks/web-shared/traces-table';
+import { FilterOp, isUnaryFilterOp, type FilterClause, type FilterFieldDef } from '@databricks/web-shared/traces-table';
 import {
   formatTraceSearchFieldName,
   formatTraceSearchValue,
@@ -83,10 +83,12 @@ const SYMBOL_OPERATORS = new Map<string, FilterOp>([
 
 const WORD_OPERATORS = new Map<string, FilterOp>([
   [FilterOp.CONTAINS, FilterOp.CONTAINS],
+  [FilterOp.LIKE, FilterOp.LIKE],
+  [FilterOp.ILIKE, FilterOp.ILIKE],
   [FilterOp.RLIKE, FilterOp.RLIKE],
 ]);
 
-const QUERY_OPERATOR_WORDS = new Set(['contains', 'rlike']);
+const QUERY_OPERATOR_WORDS = new Set(['contains', 'like', 'ilike', 'rlike']);
 const UNSUPPORTED_SEARCH_FIELD_IDS = new Set(['cost']);
 
 const compareText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
@@ -191,18 +193,6 @@ const matchField = (tokens: QueryToken[], candidates: FieldCandidate[]): FieldMa
   const first = tokens[0];
   if (!first) return undefined;
 
-  // Dotted syntax is deliberately split only at the first dot so assessment names and tag keys
-  // may themselves contain dots.
-  if (!first.startsWithQuote) {
-    const dot = first.value.indexOf('.');
-    if (dot > 0) {
-      const candidate = findSimpleField(candidates, first.value.slice(0, dot).toLocaleLowerCase());
-      if (candidate) {
-        return { candidate, tokenCount: 1, dottedKey: first.value.slice(dot + 1) };
-      }
-    }
-  }
-
   let best: FieldMatch | undefined;
   for (const candidate of candidates) {
     for (const alias of candidate.aliases) {
@@ -217,13 +207,40 @@ const matchField = (tokens: QueryToken[], candidates: FieldCandidate[]): FieldMa
       }
     }
   }
-  return best;
+  if (best) return best;
+
+  // Dotted syntax is deliberately split only at the first dot so assessment names and tag keys
+  // may themselves contain dots. Checked after exact aliases so dotted API names like
+  // `attributes.status` resolve to their attribute field rather than `span_attribute`.
+  if (!first.startsWithQuote) {
+    const dot = first.value.indexOf('.');
+    if (dot > 0) {
+      const candidate = findSimpleField(candidates, first.value.slice(0, dot).toLocaleLowerCase());
+      if (candidate) {
+        return { candidate, tokenCount: 1, dottedKey: first.value.slice(dot + 1) };
+      }
+    }
+  }
+
+  return undefined;
 };
 
 const isExplicitOperator = (token: QueryToken | undefined): boolean => {
   if (!token || token.quoted) return false;
   return SYMBOL_OPERATORS.has(token.value) || QUERY_OPERATOR_WORDS.has(token.value.toLocaleLowerCase());
 };
+
+const hasExplicitOperator = (tokens: QueryToken[]): boolean =>
+  tokens.some((token, index) => {
+    if (isExplicitOperator(token)) return true;
+    if (token.quoted || token.value.toLocaleLowerCase() !== 'is') return false;
+    const next = tokens[index + 1];
+    if (!next || next.quoted) return false;
+    const nextWord = next.value.toLocaleLowerCase();
+    if (nextWord === 'null') return true;
+    const third = tokens[index + 2];
+    return nextWord === 'not' && Boolean(third && !third.quoted && third.value.toLocaleLowerCase() === 'null');
+  });
 
 const parseOperator = (tokens: QueryToken[], index: number): OperatorMatch => {
   const token = tokens[index];
@@ -235,10 +252,32 @@ const parseOperator = (tokens: QueryToken[], index: number): OperatorMatch => {
   if (token.value === '!') return { consumed: 1, prefix: '!', partial: true };
 
   const word = token.value.toLocaleUpperCase();
+  if (word === 'IS') {
+    const next = tokens[index + 1];
+    if (!next) return { consumed: 1, prefix: token.value, partial: true };
+    const nextWord = next.value.toLocaleUpperCase();
+    if (nextWord === 'NULL') return { operator: FilterOp.IS_NULL, consumed: 2 };
+    if (nextWord === 'NOT') {
+      const third = tokens[index + 2];
+      if (!third) return { consumed: 2, prefix: 'is not', partial: true };
+      const thirdWord = third.value.toLocaleUpperCase();
+      if (thirdWord === 'NULL') return { operator: FilterOp.IS_NOT_NULL, consumed: 3 };
+      const partial = 'NULL'.startsWith(thirdWord) && index + 2 === tokens.length - 1;
+      return partial
+        ? { consumed: 3, prefix: `is not ${third.value}`, partial: true }
+        : { consumed: 3, prefix: `is not ${third.value}`, invalid: true };
+    }
+    const partial = ('NULL'.startsWith(nextWord) || 'NOT'.startsWith(nextWord)) && index + 1 === tokens.length - 1;
+    return partial
+      ? { consumed: 2, prefix: `is ${next.value}`, partial: true }
+      : { consumed: 2, prefix: `is ${next.value}`, invalid: true };
+  }
+
   const wordOperator = WORD_OPERATORS.get(word);
   if (wordOperator) return { operator: wordOperator, consumed: 1 };
 
-  const isOperatorPrefix = [...WORD_OPERATORS.keys()].some((operator) => operator.startsWith(word));
+  const isOperatorPrefix =
+    [...WORD_OPERATORS.keys()].some((operator) => operator.startsWith(word)) || 'IS'.startsWith(word);
   return isOperatorPrefix
     ? { consumed: 1, prefix: token.value, partial: true }
     : { consumed: 1, prefix: token.value, invalid: true };
@@ -294,7 +333,7 @@ export const parseTraceSearchQuery = (
   const { tokens } = tokenized;
   const candidates = makeFieldCandidates(fields);
   const fieldMatch = matchField(tokens, candidates);
-  const explicitOperator = tokens.some(isExplicitOperator);
+  const explicitOperator = hasExplicitOperator(tokens);
 
   if (!fieldMatch) {
     return makeResult('invalid', 'field', explicitOperator, explicitOperator, {
@@ -386,6 +425,27 @@ export const parseTraceSearchQuery = (
     return makeResult('invalid', 'operator', true, true, { field, searchField, key, operator });
   }
   cursor += operatorMatch.consumed;
+
+  if (isUnaryFilterOp(operator)) {
+    if (cursor < tokens.length) {
+      return makeResult('invalid', 'value', true, true, {
+        field,
+        searchField,
+        key,
+        operator,
+        prefix: tokens[cursor].value,
+      });
+    }
+    const clause: FilterClause = { field: field.id, key, operator, value: '' };
+    return makeResult('complete', 'complete', true, true, {
+      field,
+      searchField,
+      key,
+      operator,
+      value: '',
+      clause,
+    });
+  }
 
   const valueToken = tokens[cursor];
   if (!valueToken) {
@@ -538,12 +598,17 @@ export const getTraceSearchQuerySuggestions = (
           id: `query-operator:${field.id}:${parsed.key ?? ''}:${operator}`,
           kind: 'operator' as const,
           label: `${displayLabel} ${operator}`,
-          query: `${queryPrefix} ${operator} `,
+          query: isUnaryFilterOp(operator) ? `${queryPrefix} ${operator}` : `${queryPrefix} ${operator} `,
+          ...(isUnaryFilterOp(operator) ? { clause: { field: field.id, key: parsed.key, operator, value: '' } } : {}),
         })),
     );
   }
 
-  if (parsed.operator && (parsed.stage === 'value' || parsed.status === 'complete')) {
+  if (
+    parsed.operator &&
+    !isUnaryFilterOp(parsed.operator) &&
+    (parsed.stage === 'value' || parsed.status === 'complete')
+  ) {
     const operator = parsed.operator;
     const prefix = (parsed.value ?? parsed.prefix ?? '').toLocaleLowerCase();
     const candidates = valueOptions(field, parsed.searchField)
@@ -559,12 +624,19 @@ export const getTraceSearchQuerySuggestions = (
   }
 
   if (parsed.status === 'complete' && parsed.clause) {
-    const hasMatchingValue = suggestions.some((suggestion) => suggestion.clause?.value === parsed.clause?.value);
+    const hasMatchingValue = suggestions.some(
+      (suggestion) =>
+        suggestion.clause?.operator === parsed.clause?.operator && suggestion.clause?.value === parsed.clause?.value,
+    );
     if (!hasMatchingValue) {
+      const applyLabel =
+        parsed.operator && isUnaryFilterOp(parsed.operator)
+          ? `${displayLabel} ${parsed.operator}`
+          : `${displayLabel} ${parsed.operator} ${formatValueLabel(field, parsed.value ?? '')}`;
       suggestions.unshift({
         id: 'query-apply',
         kind: 'apply',
-        label: `${displayLabel} ${parsed.operator} ${formatValueLabel(field, parsed.value ?? '')}`,
+        label: applyLabel,
         query: input.trim(),
         clause: parsed.clause,
       });

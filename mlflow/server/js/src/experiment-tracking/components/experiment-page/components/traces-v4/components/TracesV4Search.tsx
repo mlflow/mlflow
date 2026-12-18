@@ -7,6 +7,7 @@ import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explor
 import {
   FilterOp,
   isClauseComplete,
+  isUnaryFilterOp,
   type FilterClause,
   type FilterFieldDef,
   type TraceFilterModel,
@@ -163,10 +164,12 @@ export const TracesV4Search = ({
   const [inputFocused, setInputFocused] = useState(false);
   const fieldDefinition = (clause: FilterClause) => fields.find((field) => field.id === clause.field) ?? clause.field;
   const clauseText = (clause: FilterClause) =>
-    `${formatTraceSearchFieldName(clause.field, clause.key)} ${clause.operator} ${formatTraceSearchValue(
-      fieldDefinition(clause),
-      clause.value,
-    )}`;
+    isUnaryFilterOp(clause.operator)
+      ? `${formatTraceSearchFieldName(clause.field, clause.key)} ${clause.operator}`
+      : `${formatTraceSearchFieldName(clause.field, clause.key)} ${clause.operator} ${formatTraceSearchValue(
+          fieldDefinition(clause),
+          clause.value,
+        )}`;
   const clauseLabel = (clause: FilterClause) => (
     <FilterQueryLabel
       field={fieldDefinition(clause)}

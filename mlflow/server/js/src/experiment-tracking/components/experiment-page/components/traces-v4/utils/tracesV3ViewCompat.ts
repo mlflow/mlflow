@@ -1,6 +1,7 @@
 import {
   FilterOp,
   isSortableTraceColumn,
+  isUnaryFilterOp,
   type FilterClause,
   type TraceFilterModel,
 } from '@databricks/web-shared/traces-table';
@@ -188,14 +189,15 @@ const translateV3Filters = (filters: string[] | undefined): TraceFilterModel | u
       continue;
     }
     const requiresKey = V4_KEY_REQUIRING_FIELDS.has(field);
-    // A key-requiring field with no key can't produce a valid clause; a value is always required.
-    if ((requiresKey && !key) || !value) {
+    const unary = isUnaryFilterOp(operator as FilterOp);
+    // Null checks apply only to keyed fields (`tag`, `metadata`, `assessment`); binary ops require a value.
+    if ((requiresKey && !key) || (unary ? !requiresKey : !value)) {
       continue;
     }
     clauses.push({
       field,
       operator: operator as FilterOp,
-      value,
+      value: unary ? '' : value,
       ...(requiresKey ? { key } : {}),
     });
   }

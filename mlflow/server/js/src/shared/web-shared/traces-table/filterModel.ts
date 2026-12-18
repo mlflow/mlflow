@@ -16,8 +16,16 @@ export enum FilterOp {
   GREATER_THAN_OR_EQUALS = '>=',
   LESS_THAN_OR_EQUALS = '<=',
   CONTAINS = 'CONTAINS',
+  LIKE = 'LIKE',
+  ILIKE = 'ILIKE',
   RLIKE = 'RLIKE',
+  IS_NULL = 'IS NULL',
+  IS_NOT_NULL = 'IS NOT NULL',
 }
+
+/** Operators that take no value operand (e.g. `IS NULL`, `IS NOT NULL`). */
+export const isUnaryFilterOp = (operator: FilterOp): boolean =>
+  operator === FilterOp.IS_NULL || operator === FilterOp.IS_NOT_NULL;
 
 /** How a clause's value input renders: a fixed select, searchable/freeform combobox, numeric input, or free text. */
 export type FilterValueInputKind = 'select' | 'combobox' | 'number' | 'text';
@@ -98,7 +106,7 @@ export const EMPTY_FILTER_MODEL: TraceFilterModel = [];
 export const isClauseComplete = (clause: FilterClause): boolean =>
   Boolean(clause.field) &&
   Boolean(clause.operator) &&
-  clause.value.trim().length > 0 &&
+  (isUnaryFilterOp(clause.operator) || clause.value.trim().length > 0) &&
   (clause.key === undefined || clause.key.trim().length > 0);
 
 /** Number of active (complete) clauses — shown as a badge on the Filter button. */
