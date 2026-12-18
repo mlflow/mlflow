@@ -207,6 +207,13 @@ gh run view <run-id>
 gh run watch
 ```
 
+### Approving Workflows on External PRs
+
+External PR workflows require maintainer approval. Check for `action_required` runs
+when a PR opens or reopens, after reviews, and after every push.
+Review the changes, then approve each run with `gh api -X POST repos/mlflow/mlflow/actions/runs/<run-id>/approve`.
+If approval returns HTTP 403, try `gh run rerun <run-id> -R mlflow/mlflow`.
+
 ## Pre-commit Hooks
 
 The repository uses pre-commit for code quality. Install hooks with:
