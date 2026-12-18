@@ -1241,7 +1241,7 @@ def test_periodic_submission_is_fenced_after_lease_expiry_and_takeover(
     leader = JobLockManager(store)
     follower = JobLockManager(WorkspaceAwareSqlAlchemyJobStore(db_uri))
     now = 0
-    for module in ("mlflow.server.jobs.lock_manager", "mlflow.store.jobs.sqlalchemy_store"):
+    for module in ("mlflow.server.jobs.lock_manager", "mlflow.store.jobs._scheduler_lease"):
         monkeypatch.setattr(f"{module}.get_current_time_millis_expression", lambda *a, **kw: now)
 
     def periodic_task(lease):
