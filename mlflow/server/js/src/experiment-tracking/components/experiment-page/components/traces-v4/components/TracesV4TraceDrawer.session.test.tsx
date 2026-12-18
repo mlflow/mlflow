@@ -28,7 +28,7 @@ const searchFilters: string[] = [];
 const server = setupServer(
   rest.post('/ajax-api/3.0/mlflow/traces/search', async (req, res, ctx) => {
     searchFilters.push((await req.json()).filter);
-    return res(ctx.json({ traces: TURNS }));
+    return res(ctx.json({ traces: [...TURNS, { ...TURNS[0], request_time: '2025-01-01T00:03:00.000Z' }] }));
   }),
   rest.get('/ajax-api/3.0/mlflow/traces/get', (req, res, ctx) => {
     const traceInfo = TURNS.find((turn) => turn.trace_id === req.url.searchParams.get('trace_id'));
@@ -86,7 +86,7 @@ const renderDrawer = ({ traceId, session }: { traceId?: string; session: TracesV
   });
 
 describe('TracesV4TraceDrawer sessions', () => {
-  test('shows the session conversation, its turns in order, and opens a turn’s full trace', async () => {
+  test('keeps repeated search results out of the session count and ordered conversation', async () => {
     const session = makeSession();
     renderDrawer({ traceId: 'tr-turn-1', session });
 

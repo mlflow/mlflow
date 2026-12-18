@@ -27,6 +27,7 @@ import {
   useDesignSystemTheme,
 } from '@databricks/design-system';
 import { FormattedMessage, useIntl, type IntlShape } from '@databricks/i18n';
+import { uniqBy } from 'lodash';
 import {
   AssessmentsPane,
   formatCostUSD,
@@ -878,7 +879,10 @@ export const TracesV4SessionDrawerBody = ({
     refetchMlflowTraces,
   } = useSearchMlflowTraces({ locations, filters });
   const sortedTraceInfos = useMemo(
-    () => [...(traceInfos ?? [])].sort((left, right) => Date.parse(left.request_time) - Date.parse(right.request_time)),
+    () =>
+      uniqBy(traceInfos ?? [], 'trace_id').sort(
+        (left, right) => Date.parse(left.request_time) - Date.parse(right.request_time),
+      ),
     [traceInfos],
   );
   const {

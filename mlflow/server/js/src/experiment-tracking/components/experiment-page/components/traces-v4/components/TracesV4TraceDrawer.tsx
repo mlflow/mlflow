@@ -9,6 +9,7 @@ import {
   DangerIcon,
 } from '@databricks/design-system';
 import { useEffect, useMemo, useState } from 'react';
+import { uniqBy } from 'lodash';
 import { FormattedMessage } from 'react-intl';
 import {
   createTraceV4LongIdentifier,
@@ -539,7 +540,9 @@ const SessionTurnsLoader = ({
   useEffect(() => {
     if (traceInfos) {
       onTurnsLoaded(
-        [...traceInfos].sort((left, right) => Date.parse(left.request_time) - Date.parse(right.request_time)).map(idOf),
+        uniqBy(traceInfos, idOf)
+          .sort((left, right) => Date.parse(left.request_time) - Date.parse(right.request_time))
+          .map(idOf),
       );
     }
   }, [traceInfos, onTurnsLoaded]);

@@ -46,7 +46,7 @@ const searchFilters: string[] = [];
 const server = setupServer(
   rest.post('/ajax-api/3.0/mlflow/traces/search', async (req, res, ctx) => {
     searchFilters.push((await req.json()).filter);
-    return res(ctx.json({ traces: TURNS }));
+    return res(ctx.json({ traces: [...TURNS, { ...TURNS[0], request_time: '2025-01-01T00:03:00.000Z' }] }));
   }),
   rest.get('/ajax-api/3.0/mlflow/traces/get', (req, res, ctx) => {
     const traceInfo = TURNS.find((turn) => turn.trace_id === req.url.searchParams.get('trace_id'));
@@ -139,6 +139,13 @@ describe('TracesV4TraceDrawer session parity with the session page', () => {
     expect(await screen.findByText('3 turns', {}, { timeout: 10000 })).toBeInTheDocument();
     expect(screen.getByText('Latency')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /copy/i }).length).toBeGreaterThan(0);
+  });
+
+  test('does not navigate from the last turn to a repeated copy of itself', async () => {
+    renderDrawer({ traceId: 'tr-turn-3', session: makeSession({ viewMode: 'trace' }) });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Previous trace' })).toBeEnabled(), { timeout: 10000 });
+    expect(screen.getByRole('button', { name: 'Next trace' })).toBeDisabled();
   });
 
   test('judges can run on the whole session from its assessments pane', async () => {
