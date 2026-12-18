@@ -26,6 +26,7 @@ from mlflow.environment_variables import MLFLOW_SEARCH_TRACES_MAX_THREADS
 from mlflow.exceptions import MlflowException
 from mlflow.store.tracking import SEARCH_TRACES_DEFAULT_MAX_RESULTS
 from mlflow.tracing import provider
+from mlflow.tracing.attachments import TraceAttachment
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import (
     STREAM_CHUNK_EVENT_NAME_FORMAT,
@@ -57,7 +58,7 @@ from mlflow.tracing.utils import (
 from mlflow.tracing.utils.search import traces_to_df
 from mlflow.tracking._tracking_service.utils import get_tracking_uri
 from mlflow.utils import get_results_from_paginated_fn
-from mlflow.utils.annotations import deprecated, deprecated_parameter
+from mlflow.utils.annotations import deprecated, deprecated_parameter, experimental
 from mlflow.utils.thread_utils import map_with_context
 from mlflow.utils.uri import is_databricks_uri
 from mlflow.utils.validation import _validate_list_param
@@ -880,6 +881,49 @@ def _resolve_uc_trace_id(trace_id: str) -> str:
         return trace_id
 
     return construct_trace_id_v4(location, trace_id)
+
+
+@experimental(version="3.19.0")
+def get_trace_attachments(trace: str | Trace, span_id: str | None = None) -> list[TraceAttachment]:
+    """
+    Download the attachments that a trace's spans reference.
+
+    Attachments are the images, audio, PDFs and other files that spans refer to with
+    ``mlflow-attachment://`` references, whether MLflow stored them with the trace or they're
+    files in a Unity Catalog Volume (see :py:meth:`Attachment.from_uc_volume
+    <mlflow.tracing.attachments.Attachment.from_uc_volume>`). Files in a Volume are read through
+    the Databricks Files API with the caller's own Unity Catalog permissions.
+
+    An attachment that can't be read, for example because the caller doesn't have ``READ VOLUME``
+    on its Volume, doesn't fail the call: its result has ``content=None`` and an ``error`` that
+    says why. Every attachment is downloaded into memory, so pass ``span_id`` to limit the call
+    to one span of a large trace.
+
+    Args:
+        trace: The trace, or its ID.
+        span_id: Only download the attachments that this span references.
+
+    Returns:
+        A list of :py:class:`TraceAttachment <mlflow.tracing.attachments.TraceAttachment>`, one
+        for each attachment each span references, in span order.
+
+    .. code-block:: python
+        :caption: Example
+
+        import mlflow
+
+        for attachment in mlflow.get_trace_attachments(trace_id):
+            if attachment.error:
+                print(f"{attachment.span_id}: {attachment.error}")
+            else:
+                print(attachment.span_id, attachment.content_type, len(attachment.content))
+    """
+    if isinstance(trace, str):
+        trace_id = trace
+        trace = get_trace(trace_id, silent=True)
+        if trace is None:
+            raise MlflowException.invalid_parameter_value(f"Trace '{trace_id}' not found.")
+    return TracingClient()._get_trace_attachments(trace, span_id=span_id)
 
 
 @deprecated_parameter("request_id", "trace_id")

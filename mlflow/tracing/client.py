@@ -65,7 +65,12 @@ from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import SEARCH_TRACES_DEFAULT_MAX_RESULTS
 from mlflow.telemetry.events import LogAssessmentEvent, StartTraceEvent, TraceAttachmentsEvent
 from mlflow.telemetry.track import record_usage_event
-from mlflow.tracing.attachments import Attachment
+from mlflow.tracing.attachments import (
+    _ATTACHMENT_REF_RE,
+    Attachment,
+    TraceAttachment,
+    _volume_full_name,
+)
 from mlflow.tracing.constant import (
     SpansLocation,
     TraceMetadataKey,
@@ -94,8 +99,6 @@ def _volume_file_errors(volume_path: str):
     when access is the problem, the grant the reader is missing.
     """
     from databricks.sdk.errors import NotFound, PermissionDenied
-
-    from mlflow.tracing.attachments import _volume_full_name
 
     volume = _volume_full_name(volume_path)
     try:
@@ -895,6 +898,70 @@ class TracingClient:
         """Download a Unity Catalog Volume file an attachment points at."""
         with _volume_file_errors(volume_path):
             return self._volume_files.download(volume_path).contents.read()
+
+    def _get_trace_attachments(
+        self, trace: Trace, span_id: str | None = None
+    ) -> list[TraceAttachment]:
+        """
+        Download the attachments that the trace's spans (or one span) reference. A failure to
+        read an attachment is reported in its result rather than raised.
+        """
+        spans = trace.data.spans
+        if span_id is not None:
+            spans = [span for span in spans if span.span_id == span_id]
+            if not spans:
+                raise MlflowException.invalid_parameter_value(
+                    f"Span '{span_id}' not found in trace '{trace.info.trace_id}'."
+                )
+
+        # The same file is often referenced from several spans, so each is downloaded once.
+        downloads: dict[str, bytes | Exception] = {}
+        artifact_repo = None
+        attachments = []
+        for span in spans:
+            refs = _ATTACHMENT_REF_RE.findall(json.dumps(span.to_dict(), default=str))
+            for ref in dict.fromkeys(refs):
+                if (parsed := Attachment.parse_ref(ref)) is None:
+                    continue
+                volume_path = parsed["volume_path"]
+                key = volume_path or parsed["attachment_id"]
+                if key not in downloads:
+                    try:
+                        if volume_path is not None:
+                            downloads[key] = self._download_volume_file(volume_path)
+                        else:
+                            artifact_repo = artifact_repo or self._get_artifact_repo_for_trace(
+                                trace.info
+                            )
+                            downloads[key] = artifact_repo.download_trace_attachment(
+                                parsed["attachment_id"]
+                            )
+                    except Exception as e:
+                        downloads[key] = e
+                outcome = downloads[key]
+                if isinstance(outcome, Exception):
+                    content = None
+                    # Volume read errors already name the file, the Volume and any missing grant.
+                    error = (
+                        outcome.message
+                        if volume_path is not None
+                        else f"Can't read attachment {parsed['attachment_id']} from the trace's "
+                        f"artifact location: {outcome}"
+                    )
+                else:
+                    content = outcome
+                    error = None
+                attachments.append(
+                    TraceAttachment(
+                        span_id=span.span_id,
+                        ref=ref,
+                        content_type=parsed["content_type"],
+                        volume_path=volume_path,
+                        content=content,
+                        error=error,
+                    )
+                )
+        return attachments
 
     def _download_trace_data(self, trace_info: TraceInfo) -> TraceData:
         """
