@@ -514,12 +514,20 @@ class ConversationSimulator:
         from pandas import DataFrame
 
         if isinstance(test_cases, EvaluationDataset):
-            records = test_cases.to_df()["inputs"].to_list()
+            df = test_cases.to_df()
+            records = df["inputs"].to_list()
             if not records or not (records[0].keys() & _REQUIRED_TEST_CASE_KEYS):
                 raise ValueError(
                     "EvaluationDataset passed to ConversationSimulator must contain "
                     "conversational test cases with a 'goal' field in the 'inputs' column"
                 )
+            if "expectations" in df:
+                records = [
+                    {**inputs, "expectations": expectations}
+                    if isinstance(expectations, dict)
+                    else inputs
+                    for inputs, expectations in zip(records, df["expectations"])
+                ]
             return records
 
         if isinstance(test_cases, DataFrame):
