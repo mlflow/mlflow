@@ -173,6 +173,7 @@ describe('ImageReducer', () => {
     });
     expect(initialState).toEqual({ 'other-run': {} });
     expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"images"'));
   });
 
   it('should add image and compressed image to the state', () => {
