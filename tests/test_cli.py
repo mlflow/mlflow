@@ -1904,13 +1904,25 @@ def test_mlflow_gc_all_jobs_deleted_with_jobs_flag(sqlite_store_with_jobs):
         job_store.get_job(job3.job_id)
 
 
-def test_mlflow_gc_jobs_without_backend_store_uri_skips_job_cleanup(db_uri, monkeypatch):
+@pytest.mark.parametrize("use_job_ids", [False, True])
+def test_mlflow_gc_jobs_use_tracking_uri_without_backend_store_uri(
+    sqlite_store_with_jobs, monkeypatch, use_job_ids
+):
+    tracking_store, job_store, db_uri = sqlite_store_with_jobs
     monkeypatch.setenv("MLFLOW_TRACKING_URI", db_uri)
     monkeypatch.delenv("MLFLOW_BACKEND_STORE_URI", raising=False)
+    run = _create_run_in_store(tracking_store, create_artifacts=False)
+    tracking_store.delete_run(run.info.run_id)
+    job = _create_test_job(job_store)
 
-    result = CliRunner().invoke(gc, ["--jobs"], catch_exceptions=False)
+    args = ["--job-ids", job.job_id] if use_job_ids else ["--jobs"]
+    result = CliRunner().invoke(gc, args, catch_exceptions=False)
 
     assert result.exit_code == 0
+    with pytest.raises(MlflowException, match=r"Run .+ not found"):
+        tracking_store.get_run(run.info.run_id)
+    with pytest.raises(MlflowException, match=r"Job .+ not found"):
+        job_store.get_job(job.job_id)
 
 
 def test_mlflow_gc_deletes_jobs_through_job_store_plugin(sqlite_store_with_jobs):

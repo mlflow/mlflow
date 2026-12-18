@@ -1,3 +1,5 @@
+import threading
+
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
 from mlflow.store.db.db_types import DATABASE_ENGINES
 from mlflow.tracking.registry import StoreRegistry
@@ -16,6 +18,20 @@ class JobStoreRegistry(StoreRegistry):
         for scheme in DATABASE_ENGINES:
             self.register(scheme, _get_sqlalchemy_job_store)
         self.register_entrypoints()
+
+
+_job_store_registry: JobStoreRegistry | None = None
+_job_store_registry_lock = threading.Lock()
+
+
+def _get_job_store_registry() -> JobStoreRegistry:
+    """Return the registry of this process, so the server discovers job store plugins once."""
+    global _job_store_registry
+    if _job_store_registry is None:
+        with _job_store_registry_lock:
+            if _job_store_registry is None:
+                _job_store_registry = JobStoreRegistry()
+    return _job_store_registry
 
 
 def _get_sqlalchemy_job_store(store_uri):

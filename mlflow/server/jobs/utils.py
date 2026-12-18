@@ -994,7 +994,7 @@ def _validate_function_parameters(function: Callable[..., Any], params: dict[str
 
 def _check_requirements(backend_store_uri: str | None = None) -> None:
     from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
-    from mlflow.store.jobs.registry import JobStoreRegistry
+    from mlflow.store.jobs.registry import _get_job_store_registry
 
     if os.name == "nt":
         raise MlflowException("MLflow job backend does not support Windows system.")
@@ -1006,7 +1006,7 @@ def _check_requirements(backend_store_uri: str | None = None) -> None:
             "'--backend-store-uri' is not set"
         )
     try:
-        JobStoreRegistry().get_store_builder(backend_store_uri)
+        _get_job_store_registry().get_store_builder(backend_store_uri)
     except MlflowException:
         raise MlflowException(
             f"MLflow job backend requires a database backend store URI but got {backend_store_uri}"

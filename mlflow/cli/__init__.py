@@ -47,6 +47,7 @@ from mlflow.tracing.trace_archival_config import load_trace_archival_server_conf
 from mlflow.tracking import _get_store
 from mlflow.tracking._tracking_service.utils import (
     _get_default_tracking_uri,
+    _resolve_tracking_uri,
     is_tracking_uri_set,
     set_tracking_uri,
 )
@@ -1284,6 +1285,8 @@ def gc(
     backend_store = _get_store(
         backend_store_uri, artifacts_destination, trace_store_uri=trace_store_uri
     )
+    # The URI the tracking store resolved, before --tracking-uri can change it below.
+    tracking_store_uri = _resolve_tracking_uri(backend_store_uri)
     # Only error if --workspace was explicitly provided on CLI (not from env var)
     workspace_from_cli = ctx.get_parameter_source("workspace") == ParameterSource.COMMANDLINE
     if workspace_from_cli and all_workspaces:
@@ -1353,19 +1356,21 @@ def gc(
     if jobs or job_ids:
         from mlflow.store.jobs.registry import JobStoreRegistry
 
-        if store_uri := backend_store_uri or os.environ.get("MLFLOW_BACKEND_STORE_URI"):
-            try:
-                store_builder = JobStoreRegistry().get_store_builder(store_uri)
-            except MlflowException:
-                # No job store for this backend - skip job cleanup silently
-                pass
-            else:
-                job_store = store_builder(store_uri)
-                if MLFLOW_ENABLE_WORKSPACES.get():
-                    from mlflow.server.handlers import _verify_job_store_workspace_support
+        store_uri = (
+            backend_store_uri or os.environ.get("MLFLOW_BACKEND_STORE_URI") or tracking_store_uri
+        )
+        try:
+            store_builder = JobStoreRegistry().get_store_builder(store_uri)
+        except MlflowException:
+            # No job store for this backend - skip job cleanup silently
+            pass
+        else:
+            job_store = store_builder(store_uri)
+            if MLFLOW_ENABLE_WORKSPACES.get():
+                from mlflow.server.handlers import _verify_job_store_workspace_support
 
-                    _verify_job_store_workspace_support(job_store)
-                job_ids_list = job_ids.split(",") if job_ids else None
+                _verify_job_store_workspace_support(job_store)
+            job_ids_list = job_ids.split(",") if job_ids else None
 
     for workspace_name in _resolve_gc_workspaces(
         backend_store=backend_store,

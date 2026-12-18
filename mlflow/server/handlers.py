@@ -401,7 +401,7 @@ from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri, get_model_name_and_version
 from mlflow.store.db.db_types import DATABASE_ENGINES, MSSQL
 from mlflow.store.jobs.abstract_store import AbstractJobStore
-from mlflow.store.jobs.registry import JobStoreRegistry
+from mlflow.store.jobs.registry import _get_job_store_registry
 from mlflow.store.model_registry.abstract_store import AbstractStore as AbstractModelRegistryStore
 from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRestStore
 from mlflow.store.tracking import (
@@ -664,7 +664,6 @@ class ModelRegistryStoreRegistryWrapper(ModelRegistryStoreRegistry):
 
 _tracking_store_registry = TrackingStoreRegistryWrapper()
 _model_registry_store_registry = ModelRegistryStoreRegistryWrapper()
-_job_store_registry = JobStoreRegistry()
 
 
 def _get_artifact_repo_mlflow_artifacts():
@@ -879,7 +878,7 @@ def _get_job_store(backend_store_uri: str | None = None) -> AbstractJobStore:
         if not store_uri:
             raise MlflowException.invalid_parameter_value("Job store requires a backend store URI")
         try:
-            store_builder = _job_store_registry.get_store_builder(store_uri)
+            store_builder = _get_job_store_registry().get_store_builder(store_uri)
         except (MlflowException, ValueError):
             # Require a backend URI with a registered job store, such as a database URI
             # Raise MlflowException so the CLI/REST layer returns a structured 400
