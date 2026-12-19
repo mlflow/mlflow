@@ -12,7 +12,7 @@ import { ModelTraceExplorerHighlightedCodeSnippet } from '../ModelTraceExplorerH
 import { formatJsonStringAsYaml, getYamlCollectionPreview, yamlJsonMayContain } from './ModelTraceExplorerYaml.utils';
 import { useCachedPayloadGetter, useCachedPayloadResult } from './right-pane/ModelTraceExplorerPayloadCache';
 import { GenAIMarkdownRenderer } from '../../genai-markdown-renderer/GenAIMarkdownRenderer';
-import { CodeSnippet } from '../../snippet/CodeSnippet';
+import { CodeSnippet, type CodeSnippetLanguage } from '../../snippet/CodeSnippet';
 import { SnippetCopyAction } from '../../snippet/actions/SnippetCopyAction';
 
 const MAX_LINES_FOR_PREVIEW = 10;
@@ -30,6 +30,7 @@ export function ModelTraceExplorerCodeSnippetBody({
   containsActiveMatch = false,
   renderMode = CodeSnippetRenderMode.JSON,
   initialExpanded = false,
+  language,
 }: {
   data: string;
   searchFilter?: string;
@@ -37,6 +38,7 @@ export function ModelTraceExplorerCodeSnippetBody({
   containsActiveMatch?: boolean;
   renderMode?: CodeSnippetRenderMode;
   initialExpanded?: boolean;
+  language?: CodeSnippetLanguage;
 }): JSX.Element {
   const { theme } = useDesignSystemTheme();
   const getFullYaml = useCachedPayloadGetter('yaml', data, () => formatJsonStringAsYaml(data));
@@ -72,7 +74,7 @@ export function ModelTraceExplorerCodeSnippetBody({
   // if the data is rendered in text / markdown mode, then
   // we need to parse it so that the newlines are unescaped
   const dataToTruncate: string = useMemo(() => {
-    if (renderMode === 'json') {
+    if (language || renderMode === 'json') {
       return data;
     }
 
@@ -86,7 +88,7 @@ export function ModelTraceExplorerCodeSnippetBody({
     }
 
     return data;
-  }, [data, renderMode, yamlData, isYamlRenderMode]);
+  }, [data, renderMode, yamlData, isYamlRenderMode, language]);
 
   const maxLinesForPreview = isYamlRenderMode ? YAML_MAX_LINES_FOR_PREVIEW : MAX_LINES_FOR_PREVIEW;
   const maxCharsForPreview = isYamlRenderMode ? YAML_MAX_CHARS_FOR_PREVIEW : MAX_CHARS_FOR_PREVIEW;
@@ -263,7 +265,7 @@ export function ModelTraceExplorerCodeSnippetBody({
           <CodeSnippet
             PreTag={PreWithRef}
             showLineNumbers={!isYamlRenderMode}
-            language={renderMode}
+            language={language ?? renderMode}
             useInlineStyles={!isYamlRenderMode}
             lineProps={{ style: { wordBreak: 'break-word', whiteSpace: 'pre-wrap' } }}
             wrapLines={expanded}
