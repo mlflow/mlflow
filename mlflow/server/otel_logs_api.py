@@ -1,14 +1,13 @@
 """
 OTLP/HTTP logs endpoint that attaches GenAI events sent as log records, such as
 ``gen_ai.client.inference.operation.details``, as span events on the spans they reference.
-Updated spans are re-logged with ``log_spans`` so they get the same translation as ``/v1/traces``.
+The store appends them under the trace row lock and re-translates the spans as ``/v1/traces`` does.
 """
 
 import asyncio
 import base64
 import json
 import logging
-from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response, status
@@ -20,12 +19,10 @@ from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
 )
 from opentelemetry.proto.logs.v1.logs_pb2 import LogRecord
 
-from mlflow.entities.span import Span
-from mlflow.entities.trace import Trace
 from mlflow.environment_variables import MLFLOW_OTLP_MAX_LOG_RECORDS_PER_REQUEST
 from mlflow.exceptions import MlflowException
 from mlflow.server.handlers import _get_tracking_store
-from mlflow.tracing.constant import SpansLocation, TraceTagKey
+from mlflow.store.tracing.abstract_store import SpanEventAppend
 from mlflow.tracing.utils import encode_span_id, generate_mlflow_trace_id_from_otel_trace_id
 from mlflow.tracing.utils.otlp import (
     MLFLOW_EXPERIMENT_ID_HEADER,
@@ -42,14 +39,6 @@ _PRIMITIVE_TYPES = (str, bool, int, float)
 _logger = logging.getLogger(__name__)
 
 otel_logs_router = APIRouter(prefix=OTLP_LOGS_PATH, tags=["OpenTelemetry"])
-
-
-@dataclass(frozen=True)
-class _PendingEvent:
-    trace_id: str
-    # None targets the trace's root span.
-    span_id: str | None
-    event: dict[str, Any]
 
 
 def _to_event_attribute_value(value: Any) -> Any:
@@ -93,7 +82,7 @@ def _log_record_to_event(record: LogRecord) -> dict[str, Any] | None:
 
 def _collect_pending_events(
     parsed_request: ExportLogsServiceRequest,
-) -> tuple[list[_PendingEvent], int]:
+) -> tuple[list[SpanEventAppend], int]:
     pending = []
     rejected = 0
     for resource_logs in parsed_request.resource_logs:
@@ -106,38 +95,13 @@ def _collect_pending_events(
                     continue
                 span_id = _otel_proto_bytes_to_id(record.span_id)
                 pending.append(
-                    _PendingEvent(
+                    SpanEventAppend(
                         trace_id=generate_mlflow_trace_id_from_otel_trace_id(trace_id),
                         span_id=encode_span_id(span_id) if span_id else None,
                         event=event,
                     )
                 )
     return pending, rejected
-
-
-def _attach_events(traces: list[Trace], pending: list[_PendingEvent]) -> tuple[list[Span], int]:
-    # Returns the spans that changed and the number of events whose span was not found.
-    spans_by_key = {}
-    root_span_ids = {}
-    for trace in traces:
-        for span in trace.data.spans:
-            spans_by_key[(span.trace_id, span.span_id)] = span
-            if span.parent_id is None:
-                root_span_ids[span.trace_id] = span.span_id
-
-    updated_span_dicts: dict[tuple[str, str], dict[str, Any]] = {}
-    unmatched = 0
-    for item in pending:
-        span_id = item.span_id or root_span_ids.get(item.trace_id)
-        key = (item.trace_id, span_id)
-        if span_id is None or key not in spans_by_key:
-            unmatched += 1
-            continue
-        span_dict = updated_span_dicts.get(key) or spans_by_key[key].to_dict()
-        span_dict["events"].append(item.event)
-        updated_span_dicts[key] = span_dict
-
-    return [Span.from_dict(d) for d in updated_span_dicts.values()], unmatched
 
 
 def _build_response(rejected: int) -> Response:
@@ -218,24 +182,10 @@ async def export_logs(
         return _build_response(rejected)
 
     store = _get_tracking_store()
-    trace_ids = sorted({item.trace_id for item in pending})
     try:
-        # Scoping by experiment keeps senders out of traces in experiments they can't write to.
-        trace_infos = await asyncio.to_thread(
-            store.batch_get_trace_infos, trace_ids, experiment_ids=[x_mlflow_experiment_id]
+        unmatched = await asyncio.to_thread(
+            store.append_span_events, x_mlflow_experiment_id, pending
         )
-        # Legacy (artifact repository) and archived traces can't be updated; reject their events.
-        writable_trace_ids = [
-            info.trace_id
-            for info in trace_infos
-            if info.tags.get(TraceTagKey.SPANS_LOCATION) == SpansLocation.TRACKING_STORE.value
-        ]
-        traces = await asyncio.to_thread(
-            store.batch_get_traces, writable_trace_ids, experiment_ids=[x_mlflow_experiment_id]
-        )
-        updated_spans, unmatched = _attach_events(traces, pending)
-        if updated_spans:
-            await store.log_spans_async(x_mlflow_experiment_id, updated_spans)
     except NotImplementedError:
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,

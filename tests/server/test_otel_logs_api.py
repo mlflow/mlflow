@@ -1,5 +1,6 @@
 import gzip
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi import FastAPI
@@ -10,9 +11,11 @@ from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
 )
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
+from mlflow.exceptions import MlflowNotImplementedException
 from mlflow.server.fastapi_app import add_fastapi_workspace_middleware
 from mlflow.server.otel_api import otel_router
 from mlflow.server.otel_logs_api import otel_logs_router
+from mlflow.store.tracing.abstract_store import SpanEventAppend
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
 from mlflow.tracing.utils.otlp import OTLP_LOGS_PATH, OTLP_TRACES_PATH, _set_otel_proto_anyvalue
@@ -231,3 +234,60 @@ def test_records_for_other_experiments_or_non_db_traces_are_rejected(client, sto
     )
     response = _post_logs(client, experiment_id, {"event_name": "gen_ai.choice"})
     assert response.partial_success.rejected_log_records == 1
+
+
+def test_resent_log_records_are_not_duplicated(client, store, experiment_id):
+    _ingest_trace(client, experiment_id)
+    record = {"event_name": "gen_ai.choice", "attributes": {"index": 0}}
+
+    _post_logs(client, experiment_id, record)
+    response = _post_logs(client, experiment_id, record, {**record, "time": 1_600})
+
+    assert response.partial_success.rejected_log_records == 0
+    assert [ts for _, ts, _ in _span_events(store, "chat gpt-5")] == [1_500, 1_600]
+
+
+def test_appended_message_events_are_translated_into_span_inputs(client, store, experiment_id):
+    _ingest_trace(client, experiment_id)
+
+    _post_logs(
+        client,
+        experiment_id,
+        {"event_name": "gen_ai.user.message", "body": {"content": "hi", "role": "user"}},
+    )
+
+    span = next(s for s in store.get_trace(_MLFLOW_TRACE_ID).data.spans if s.name == "chat gpt-5")
+    assert span.inputs == [{"role": "user", "content": "hi"}]
+
+
+def test_stores_without_event_appends_return_501(client, store, experiment_id, monkeypatch):
+    def append_span_events(location, events):
+        raise MlflowNotImplementedException()
+
+    monkeypatch.setattr(store, "append_span_events", append_span_events)
+
+    response = client.post(
+        OTLP_LOGS_PATH,
+        content=_build_logs_request({"event_name": "gen_ai.choice"}).SerializeToString(),
+        headers=_headers(experiment_id),
+    )
+
+    assert response.status_code == 501
+
+
+def test_concurrent_appends_to_one_span_keep_every_event(client, store, experiment_id):
+    _ingest_trace(client, experiment_id)
+    events = [
+        SpanEventAppend(
+            trace_id=_MLFLOW_TRACE_ID,
+            span_id=_CHILD_SPAN_ID.hex(),
+            event={"name": "gen_ai.choice", "time_unix_nano": i, "attributes": {}},
+        )
+        for i in range(16)
+    ]
+
+    with ThreadPoolExecutor(max_workers=8, thread_name_prefix="append-events") as pool:
+        unmatched = list(pool.map(lambda e: store.append_span_events(experiment_id, [e]), events))
+
+    assert unmatched == [0] * 16
+    assert sorted(ts for _, ts, _ in _span_events(store, "chat gpt-5")) == list(range(16))

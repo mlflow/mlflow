@@ -71,7 +71,7 @@ from mlflow.store.analytics import trace_correlation
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.entities.paged_list import PagedList
-from mlflow.store.tracing.abstract_store import AbstractTraceStore
+from mlflow.store.tracing.abstract_store import AbstractTraceStore, SpanEventAppend
 from mlflow.store.tracking import (
     MAX_RESULTS_QUERY_TRACE_METRICS,
     SEARCH_TRACES_DEFAULT_MAX_RESULTS,
@@ -200,6 +200,22 @@ _logger = logging.getLogger(__name__)
 _SPAN_SEARCH_TIMESTAMP_TOLERANCE_MS = 10_000
 
 _ARCHIVE_TRACE_TAG_KEYS = frozenset({TraceTagKey.SPANS_LOCATION, TraceTagKey.ARCHIVE_LOCATION})
+
+
+def _span_event_key(event: dict[str, Any]) -> tuple[Any, Any, str]:
+    return (
+        event.get("name"),
+        event.get("time_unix_nano"),
+        json.dumps(event.get("attributes") or {}, sort_keys=True),
+    )
+
+
+def _extend_with_new_span_events(stored: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
+    seen = {_span_event_key(event) for event in stored}
+    for event in new:
+        if (key := _span_event_key(event)) not in seen:
+            seen.add(key)
+            stored.append(event)
 
 
 def _stringify_trace_value(value: Any) -> str | None:
@@ -2388,15 +2404,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     # Get cost for span metrics
                     span_cost = span_attributes.get(SpanAttributeKey.LLM_COST)
 
-                # Keep non-ASCII text unescaped so `trace.text` / `span.content` LIKE filters
-                # can match it: stored as a \uXXXX escape, it never matches the text users type.
-                # MSSQL keeps the escaped form: its `spans.content` column is a non-Unicode
-                # VARCHAR, which would replace characters outside its code page with "?".
-                content_json = json.dumps(
-                    span_dict,
-                    cls=TraceJSONEncoder,
-                    ensure_ascii=self._tracking_store.db_type == MSSQL,
-                )
+                content_json = self._serialize_span_content(span_dict)
                 if span_type := span_attributes.get(SpanAttributeKey.SPAN_TYPE):
                     span_type = _try_parse_json_string(span_type)
                 span_type = span_type or span.span_type or SpanType.UNKNOWN
@@ -2971,6 +2979,126 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                         )
 
         return spans
+
+    def _serialize_span_content(self, span_dict: dict[str, Any]) -> str:
+        # Keep non-ASCII text unescaped so `trace.text` / `span.content` LIKE filters
+        # can match it: stored as a \uXXXX escape, it never matches the text users type.
+        # MSSQL keeps the escaped form: its `spans.content` column is a non-Unicode
+        # VARCHAR, which would replace characters outside its code page with "?".
+        return json.dumps(
+            span_dict,
+            cls=TraceJSONEncoder,
+            ensure_ascii=self._tracking_store.db_type == MSSQL,
+        )
+
+    def append_span_events(self, location: str, events: list[SpanEventAppend]) -> int:
+        if not events:
+            return 0
+        return self._tracking_store._run_with_deadlock_retry(
+            self._append_span_events_once, location, events
+        )
+
+    def _append_span_events_once(self, location: str, events: list[SpanEventAppend]) -> int:
+        trace_ids = list(dict.fromkeys(event.trace_id for event in events))
+        span_ids = list({event.span_id for event in events if event.span_id})
+        with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
+            # Only traces whose spans live in this experiment's tracking store can be updated;
+            # archived and artifact-repo traces are left alone.
+            writable_trace_ids = [
+                request_id
+                for (request_id,) in self
+                ._trace_query(session)
+                .with_entities(SqlTraceInfo.request_id)
+                .filter(
+                    SqlTraceInfo.request_id.in_(trace_ids),
+                    SqlTraceInfo.experiment_id == location,
+                    exists().where(
+                        and_(
+                            SqlTraceTag.request_id == SqlTraceInfo.request_id,
+                            SqlTraceTag.key == TraceTagKey.SPANS_LOCATION,
+                            SqlTraceTag.value == SpansLocation.TRACKING_STORE.value,
+                        )
+                    ),
+                )
+                .all()
+            ]
+            if not writable_trace_ids:
+                return len(events)
+
+            # Lock the trace rows before reading span content so the read-modify-write below
+            # sees the latest committed events, and so it serializes with log_spans() on the trace.
+            if self._tracking_store.db_type == SQLITE:
+                # SQLite ignores FOR UPDATE and pysqlite only begins the transaction at the first
+                # write, so take the database write lock with a no-op update instead.
+                (
+                    session
+                    .query(SqlTraceInfo)
+                    .filter(SqlTraceInfo.request_id.in_(writable_trace_ids))
+                    .update(
+                        {SqlTraceInfo.request_id: SqlTraceInfo.request_id},
+                        synchronize_session=False,
+                    )
+                )
+            trace_infos = {
+                t.request_id: t
+                for t in self._trace_row_lock_query(session, writable_trace_ids).all()
+            }
+            span_rows = (
+                session
+                .query(SqlSpan)
+                .filter(
+                    SqlSpan.trace_id.in_(writable_trace_ids),
+                    SqlSpan.content != "",
+                    or_(SqlSpan.parent_span_id.is_(None), SqlSpan.span_id.in_(span_ids)),
+                )
+                .all()
+            )
+            rows_by_key = {(row.trace_id, row.span_id): row for row in span_rows}
+            root_span_ids = {
+                row.trace_id: row.span_id for row in span_rows if row.parent_span_id is None
+            }
+
+            pending: defaultdict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+            unmatched = 0
+            for item in events:
+                key = (item.trace_id, item.span_id or root_span_ids.get(item.trace_id))
+                if key in rows_by_key:
+                    pending[key].append(item.event)
+                else:
+                    unmatched += 1
+
+            updated_trace_ids = set()
+            for key, new_events in pending.items():
+                row = rows_by_key[key]
+                span_dict = json.loads(row.content)
+                stored_events = span_dict.setdefault("events", [])
+                stored_count = len(stored_events)
+                _extend_with_new_span_events(stored_events, new_events)
+                if len(stored_events) == stored_count:
+                    continue
+
+                # Re-translate so input/output attributes derived from the new events are stored,
+                # as log_spans() does for the same span.
+                translated = translate_span_when_storing(Span.from_dict(span_dict))
+                row.content = self._serialize_span_content(translated)
+                updated_trace_ids.add(row.trace_id)
+                if row.parent_span_id is None and (
+                    update_dict := self._update_trace_info_attributes(
+                        trace_infos[row.trace_id], translated
+                    )
+                ):
+                    (
+                        session
+                        .query(SqlTraceInfo)
+                        .filter(SqlTraceInfo.request_id == row.trace_id)
+                        .update(update_dict, synchronize_session=False)
+                    )
+
+            if updated_trace_ids:
+                self._advance_db_payload_generations_for_db_span_writes(
+                    session, sorted(updated_trace_ids)
+                )
+        return unmatched
 
     def _update_trace_info_attributes(
         self, sql_trace_info: SqlTraceInfo, span_dict: dict[str, Any]
