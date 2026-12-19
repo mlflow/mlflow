@@ -17,6 +17,10 @@ on:
         type: string
         required: false
         default: ""
+      force:
+        description: Revisit previously processed failures within the per-PR budget
+        type: boolean
+        default: false
       model:
         description: AI Gateway Claude model
         type: string
@@ -44,6 +48,7 @@ cache-mode: none
 env:
   GH_REPO: ${{ github.repository }}
   DRY_RUN: ${{ inputs.dry_run || false }}
+  REPAIR_FORCE: ${{ inputs.force || false }}
   TRUSTED_REF: ${{ github.sha }}
   CONTEXT_PATH: /tmp/repair-context/context.json
   DIFF_PATH: /tmp/repair-context/pr.diff
