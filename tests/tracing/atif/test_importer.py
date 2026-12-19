@@ -245,3 +245,9 @@ def test_build_atif_traces_keeps_traces_in_memory():
     assert not any(
         k == "mlflow.user" or k.startswith("mlflow.source.") for k in info.trace_metadata
     )
+
+
+def test_build_atif_traces_names_the_version_of_a_v1_trajectory():
+    v1 = json.dumps({"schema_version": "ATIF-v1.7", "steps": []}, indent=2)
+    with pytest.raises(MlflowException, match="'ATIF-v1.7'; only ATIF-v2.x is supported"):
+        build_atif_traces(v1, "123")

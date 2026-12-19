@@ -190,7 +190,11 @@ def _load_records(
         try:
             records = [json.loads(line) for line in text.splitlines() if line.strip()]
         except json.JSONDecodeError as e:
-            raise MlflowException.invalid_parameter_value(f"Invalid ATIF JSON: {e}") from e
+            try:
+                # An ATIF v1 trajectory is one (often pretty-printed) JSON document.
+                records = [json.loads(text)]
+            except json.JSONDecodeError:
+                raise MlflowException.invalid_parameter_value(f"Invalid ATIF JSON: {e}") from e
 
     match records:
         case [{"type": "meta", "meta": {"schema_version": str(version)} as meta}, *_]:
@@ -203,6 +207,10 @@ def _load_records(
                     "Only ATIF `trajectories` documents can be imported, "
                     f"got {meta.get('document_type')!r}."
                 )
+        case [{"schema_version": str(version)}]:
+            raise MlflowException.invalid_parameter_value(
+                f"Unsupported ATIF schema version {version!r}; only ATIF-v2.x is supported."
+            )
         case _:
             raise MlflowException.invalid_parameter_value(
                 "An ATIF document must start with a `meta` record."
