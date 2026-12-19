@@ -59,8 +59,7 @@ const DesignTokenCompatibilityStyles = () => {
           '--db-positive-text': theme.colors.textValidationSuccess,
           '--db-caution-text': theme.colors.textValidationWarning,
           '--db-negative-text': theme.colors.textValidationDanger,
-          '--db-elevation-low':
-            '0px 2px 3px -1px rgba(0, 0, 0, 0.05), 0px 1px 0px 0px rgba(0, 0, 0, 0.02)',
+          '--db-elevation-low': '0px 2px 3px -1px rgba(0, 0, 0, 0.05), 0px 1px 0px 0px rgba(0, 0, 0, 0.02)',
         },
       }}
     />

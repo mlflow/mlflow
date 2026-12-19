@@ -1,15 +1,6 @@
 import { useState } from 'react';
 
-import {
-  Empty,
-  Modal,
-  PlusIcon,
-  TableSkeleton,
-  Tag,
-  TrashIcon,
-  Button,
-  Typography,
-} from '@databricks/design-system';
+import { Empty, Modal, PlusIcon, TableSkeleton, Tag, TrashIcon, Button, Typography } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 
 import {
