@@ -9,6 +9,7 @@ and performance.
 
 import json
 import logging
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from mlflow.entities.span import Span, SpanType
@@ -34,11 +35,13 @@ from mlflow.tracing.utils import (
 
 _logger = logging.getLogger(__name__)
 
+_GENAI_TRANSLATOR = GenAiTranslator()
+
 _TRANSLATORS: list[OtelSchemaTranslator] = [
     OpenInferenceTranslator(),
     GeminiCliTranslator(),
     ClaudeCodeTranslator(),
-    GenAiTranslator(),
+    _GENAI_TRANSLATOR,
     SpringAiTranslator(),
     TraceloopTranslator(),
     GoogleADKTranslator(),
@@ -55,6 +58,69 @@ _EVENT_TRANSLATORS = [
     LiveKitTranslator(),
     ClaudeCodeTranslator(),
 ]
+
+
+# Reference: https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/gen-ai-events.md
+_GENAI_OPERATION_DETAILS_EVENT = "gen_ai.client.inference.operation.details"
+
+
+def _get_operation_details(events: list[dict[str, Any]]) -> Mapping[str, Any]:
+    """
+    GenAI senders can record content and request details on the
+    `gen_ai.client.inference.operation.details` event instead of the span attributes.
+    """
+    return next(
+        (
+            event["attributes"]
+            for event in events
+            if event.get("name") == _GENAI_OPERATION_DETAILS_EVENT and event.get("attributes")
+        ),
+        {},
+    )
+
+
+def _span_then_details(
+    getter: Callable[[Mapping[str, Any]], Any],
+    attributes: Mapping[str, Any],
+    details: Mapping[str, Any],
+) -> Any:
+    # Each getter reads one field group (model, usage, ...), so the span wins per group: a span's
+    # `request.model` is never replaced by the event's `response.model`, and usage is never
+    # mixed from the two.
+    return getter(attributes) or (getter(details) if details else None)
+
+
+def _get_input_value_with_details(
+    attributes: Mapping[str, Any], events: list[dict[str, Any]], details: Mapping[str, Any]
+) -> Any:
+    if value := _get_input_value(attributes, events):
+        return value
+    if details and (value := _get_input_value(details)):
+        return value
+    if value := _get_legacy_value(GenAiTranslator.LEGACY_INPUT_VALUE_KEYS, attributes, details):
+        return value
+    # System instructions alone are the last resort, so they never hide other inputs.
+    return _GENAI_TRANSLATOR.get_system_instructions_input(
+        attributes
+    ) or _GENAI_TRANSLATOR.get_system_instructions_input(details)
+
+
+def _get_output_value_with_details(
+    attributes: Mapping[str, Any], events: list[dict[str, Any]], details: Mapping[str, Any]
+) -> Any:
+    return (
+        _get_output_value(attributes, events)
+        or (_get_output_value(details) if details else None)
+        or _get_legacy_value(GenAiTranslator.LEGACY_OUTPUT_VALUE_KEYS, attributes, details)
+    )
+
+
+def _get_legacy_value(
+    keys: list[str], attributes: Mapping[str, Any], details: Mapping[str, Any]
+) -> Any:
+    return _GENAI_TRANSLATOR.get_attribute_value(
+        attributes, keys
+    ) or _GENAI_TRANSLATOR.get_attribute_value(details, keys)
 
 
 def translate_span_when_storing(span: Span) -> dict[str, Any]:
@@ -78,51 +144,54 @@ def translate_span_when_storing(span: Span) -> dict[str, Any]:
     span_dict = span.to_dict()
     attributes = span_dict.get("attributes", {})
     events = span_dict.get("events", [])
+    details = _get_operation_details(events)
 
     # Override UNKNOWN (the LiveSpan default) with the translator-determined type.
     span_type_raw = attributes.get(SpanAttributeKey.SPAN_TYPE)
     span_type = try_json_loads(span_type_raw) if span_type_raw else None
     if span_type in (None, SpanType.UNKNOWN) and (
-        mlflow_type := translate_span_type_from_otel(attributes)
+        mlflow_type := _span_then_details(translate_span_type_from_otel, attributes, details)
     ):
         span_type = mlflow_type
         attributes[SpanAttributeKey.SPAN_TYPE] = dump_span_attribute_value(mlflow_type)
 
     # Translate inputs and outputs (check both attributes and events)
     if SpanAttributeKey.INPUTS not in attributes and (
-        input_value := _get_input_value(attributes, events)
+        input_value := _get_input_value_with_details(attributes, events, details)
     ):
         attributes[SpanAttributeKey.INPUTS] = input_value
 
     if SpanAttributeKey.OUTPUTS not in attributes and (
-        output_value := _get_output_value(attributes, events)
+        output_value := _get_output_value_with_details(attributes, events, details)
     ):
         attributes[SpanAttributeKey.OUTPUTS] = output_value
 
     # Translate token usage
     if SpanAttributeKey.CHAT_USAGE not in attributes and (
-        token_usage := _get_token_usage(attributes)
+        token_usage := _span_then_details(_get_token_usage, attributes, details)
     ):
         attributes[SpanAttributeKey.CHAT_USAGE] = dump_span_attribute_value(token_usage)
 
     # Set message format for chat UI rendering
     if SpanAttributeKey.MESSAGE_FORMAT not in attributes and (
-        message_format := _get_message_format(attributes)
+        message_format := _span_then_details(_get_message_format, attributes, details)
     ):
         attributes[SpanAttributeKey.MESSAGE_FORMAT] = dump_span_attribute_value(message_format)
 
     # Translate tool definitions for chat UI rendering
     if SpanAttributeKey.CHAT_TOOLS not in attributes and (
-        tools := _get_tool_definitions(attributes)
+        tools := _span_then_details(_get_tool_definitions, attributes, details)
     ):
         attributes[SpanAttributeKey.CHAT_TOOLS] = tools
 
     # Extract and normalize model name from various sources
-    if SpanAttributeKey.MODEL not in attributes and (model_name := _get_model_name(attributes)):
+    if SpanAttributeKey.MODEL not in attributes and (
+        model_name := _span_then_details(_get_model_name, attributes, details)
+    ):
         attributes[SpanAttributeKey.MODEL] = dump_span_attribute_value(model_name)
 
     if SpanAttributeKey.MODEL_PROVIDER not in attributes and (
-        model_provider := _get_model_provider(attributes)
+        model_provider := _span_then_details(_get_model_provider, attributes, details)
     ):
         attributes[SpanAttributeKey.MODEL_PROVIDER] = dump_span_attribute_value(model_provider)
 
