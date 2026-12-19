@@ -17,11 +17,13 @@ from botocore.stub import Stubber
 from click.testing import CliRunner
 
 import mlflow
-from mlflow.cli import cli, doctor, gc, server
+from mlflow.cli import _find_model_versions_using_logged_models, cli, doctor, gc, server
 from mlflow.data import numpy_dataset
 from mlflow.entities import Metric, TraceInfo, TraceLocation, TraceState, ViewType, Workspace
+from mlflow.entities.lifecycle_stage import LifecycleStage
 from mlflow.entities.logged_model import LoggedModelParameter, LoggedModelTag
 from mlflow.environment_variables import (
+    MLFLOW_ALLOW_FILE_STORE,
     MLFLOW_ARTIFACTS_PRESIGNED_ONLY,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
@@ -31,6 +33,13 @@ from mlflow.exceptions import MlflowException
 from mlflow.server import handlers
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+from mlflow.store.model_registry.file_store import FileStore as RegistryFileStore
+from mlflow.store.model_registry.sqlalchemy_store import (
+    SqlAlchemyStore as RegistrySqlAlchemyStore,
+)
+from mlflow.store.model_registry.sqlalchemy_workspace_store import (
+    WorkspaceAwareSqlAlchemyStore as WorkspaceAwareRegistrySqlAlchemyStore,
+)
 from mlflow.store.tracing.registry import TraceStoreRegistry
 from mlflow.store.tracking.dbmodels.models import (
     SqlLoggedModelMetric,
@@ -41,6 +50,7 @@ from mlflow.store.tracking.file_store import FileStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.store.workspace.sqlalchemy_store import SqlAlchemyStore as WorkspaceSqlAlchemyStore
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.os import is_windows
 from mlflow.utils.process import ShellCommandException
 from mlflow.utils.rest_utils import augmented_raise_for_status
@@ -1318,6 +1328,183 @@ def test_mlflow_gc_experiment_with_logged_model_params_tags_and_metrics(sqlite_s
     with store.ManagedSessionMaker() as session:
         for table in [SqlLoggedModelParam, SqlLoggedModelTag, SqlLoggedModelMetric]:
             assert session.query(table).count() == 0
+
+
+def _create_logged_model_artifact(logged_model) -> Path:
+    artifact_dir = Path(local_file_uri_to_path(logged_model.artifact_location))
+    artifact_dir.mkdir(parents=True)
+    artifact_file = artifact_dir / "model.pkl"
+    artifact_file.touch()
+    return artifact_file
+
+
+@pytest.mark.parametrize("workspace_mode", [False, True])
+def test_mlflow_gc_deleted_experiment_deletes_logged_model_artifacts(
+    monkeypatch, db_uri, tmp_path, workspace_mode
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(workspace_mode).lower())
+    cls = WorkspaceAwareSqlAlchemyStore if workspace_mode else SqlAlchemyStore
+    store = cls(db_uri, tmp_path.as_uri())
+    try:
+        with WorkspaceContext("default" if workspace_mode else None):
+            exp_id = store.create_experiment("exp")
+            model = store.create_logged_model(experiment_id=exp_id)
+            artifact_file = _create_logged_model_artifact(model)
+            store.delete_experiment(exp_id)
+
+            result = CliRunner().invoke(gc, ["--backend-store-uri", db_uri], catch_exceptions=False)
+
+            assert result.exit_code == 0
+            assert not artifact_file.exists()
+            with pytest.raises(MlflowException, match="not found"):
+                store.get_logged_model(model.model_id, allow_deleted=True)
+            with pytest.raises(MlflowException, match="No Experiment with id"):
+                store.get_experiment(exp_id)
+    finally:
+        store._dispose_engine()
+
+
+@pytest.mark.parametrize("workspace_mode", [False, True])
+@pytest.mark.parametrize(
+    "source_kind", ["models_uri", "artifact_location", "local_path", "file_uri", "runs_uri"]
+)
+def test_mlflow_gc_keeps_logged_model_used_by_model_version(
+    monkeypatch, db_uri, tmp_path, workspace_mode, source_kind
+):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(workspace_mode).lower())
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", db_uri)
+    cls = WorkspaceAwareSqlAlchemyStore if workspace_mode else SqlAlchemyStore
+    registry_cls = (
+        WorkspaceAwareRegistrySqlAlchemyStore if workspace_mode else RegistrySqlAlchemyStore
+    )
+    store = cls(db_uri, tmp_path.as_uri())
+    registry_store = registry_cls(db_uri)
+    try:
+        with WorkspaceContext("default" if workspace_mode else None):
+            exp_id = store.create_experiment("exp")
+            run = store.create_run(exp_id, user_id="user", start_time=0, tags=[], run_name="run")
+            run_id = run.info.run_id
+            model = store.create_logged_model(
+                experiment_id=exp_id, name="model", source_run_id=run_id
+            )
+            unused_model = store.create_logged_model(experiment_id=exp_id)
+            artifact_file = _create_logged_model_artifact(model)
+            unused_artifact_file = _create_logged_model_artifact(unused_model)
+            registry_store.create_registered_model("champion")
+            local_path = Path(local_file_uri_to_path(model.artifact_location))
+            source = {
+                "models_uri": f"models:/{model.model_id}",
+                "artifact_location": model.artifact_location,
+                "local_path": str(local_path),
+                "file_uri": f"file:{local_path.as_posix()}",
+                "runs_uri": f"runs:/{run_id}/model",
+            }[source_kind]
+            registry_store.create_model_version("champion", source)
+            store.delete_experiment(exp_id)
+
+            result = CliRunner().invoke(gc, ["--backend-store-uri", db_uri], catch_exceptions=False)
+
+            assert result.exit_code == 0
+            assert f"Logged model {model.model_id} was not deleted" in result.output
+            assert "champion/1" in result.output
+            assert artifact_file.exists()
+            assert not unused_artifact_file.exists()
+            assert store.get_experiment(exp_id).lifecycle_stage == LifecycleStage.DELETED
+            assert store.get_logged_model(model.model_id, allow_deleted=True)
+            if source_kind == "runs_uri":
+                assert f"Run {run_id} was not deleted" in result.output
+                assert store.get_run(run_id).info.lifecycle_stage == LifecycleStage.DELETED
+            else:
+                with pytest.raises(MlflowException, match="not found"):
+                    store.get_run(run_id)
+
+            registry_store.delete_model_version("champion", "1")
+            result = CliRunner().invoke(gc, ["--backend-store-uri", db_uri], catch_exceptions=False)
+
+            assert result.exit_code == 0
+            assert not artifact_file.exists()
+            with pytest.raises(MlflowException, match="No Experiment with id"):
+                store.get_experiment(exp_id)
+    finally:
+        store._dispose_engine()
+        registry_store._dispose_engine()
+
+
+@pytest.mark.parametrize("env_var", ["MLFLOW_REGISTRY_STORE_URI", "MLFLOW_REGISTRY_URI"])
+def test_mlflow_gc_uses_registry_store_uri_env_var(monkeypatch, db_uri, tmp_path, env_var):
+    registry_db_uri = f"sqlite:///{tmp_path / 'registry.db'}"
+    monkeypatch.setenv(env_var, registry_db_uri)
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    registry_store = RegistrySqlAlchemyStore(registry_db_uri)
+    try:
+        exp_id = store.create_experiment("exp")
+        model = store.create_logged_model(experiment_id=exp_id)
+        artifact_file = _create_logged_model_artifact(model)
+        registry_store.create_registered_model("champion")
+        registry_store.create_model_version("champion", f"models:/{model.model_id}")
+        store.delete_experiment(exp_id)
+
+        result = CliRunner().invoke(gc, ["--backend-store-uri", db_uri], catch_exceptions=False)
+
+        assert result.exit_code == 0
+        assert f"Logged model {model.model_id} was not deleted" in result.output
+        assert artifact_file.exists()
+    finally:
+        store._dispose_engine()
+        registry_store._dispose_engine()
+
+
+def test_find_model_versions_using_logged_models_with_registry_file_store(
+    monkeypatch, db_uri, tmp_path
+):
+    monkeypatch.setenv(MLFLOW_ALLOW_FILE_STORE.name, "true")
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    registry_store = RegistryFileStore(str(tmp_path / "registry"))
+    try:
+        exp_id = store.create_experiment("exp")
+        model = store.create_logged_model(experiment_id=exp_id)
+        unused_model = store.create_logged_model(experiment_id=exp_id)
+        registry_store.create_registered_model("champion")
+        registry_store.create_model_version(
+            "champion", f"models:/{model.model_id}", model_id=model.model_id
+        )
+
+        references, run_ids = _find_model_versions_using_logged_models(
+            registry_store, [model, unused_model]
+        )
+
+        assert references == {model.model_id: ["champion/1"]}
+        assert run_ids == set()
+    finally:
+        store._dispose_engine()
+
+
+def test_find_model_versions_using_logged_models_skips_lookup_for_versions_with_model_id(
+    db_uri, tmp_path
+):
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    registry_store = RegistrySqlAlchemyStore(db_uri)
+    try:
+        exp_id = store.create_experiment("exp")
+        model = store.create_logged_model(experiment_id=exp_id)
+        live_model = store.create_logged_model(experiment_id=exp_id)
+        registry_store.create_registered_model("champion")
+        registry_store.create_model_version("champion", f"models:/{live_model.model_id}")
+        registry_store.create_model_version("champion", f"models:/{live_model.model_id}")
+
+        with mock.patch.object(
+            registry_store,
+            "get_model_version_download_uri",
+            wraps=registry_store.get_model_version_download_uri,
+        ) as mock_download_uri:
+            references, run_ids = _find_model_versions_using_logged_models(registry_store, [model])
+
+        assert references == {}
+        assert run_ids == set()
+        mock_download_uri.assert_not_called()
+    finally:
+        store._dispose_engine()
+        registry_store._dispose_engine()
 
 
 @pytest.fixture
