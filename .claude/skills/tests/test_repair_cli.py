@@ -333,6 +333,10 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    # Keep conflict blob IDs deterministic to avoid Git's stale loose object cache bug.
+    # https://github.com/git/git/commit/6fc023ccfb6114d4bd9d8f0a82df9864aaca7c88
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "1700000000 +0000")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "1700000000 +0000")
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     git(tmp_path, "init", "-b", "master", repo)
     git(repo, "config", "core.hooksPath", os.devnull)
