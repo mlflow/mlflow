@@ -22,6 +22,7 @@ MLFLOW_EXPERIMENT_ID_HEADER = "x-mlflow-experiment-id"
 MLFLOW_RUN_ID_HEADER = "x-mlflow-run-id"
 OTLP_TRACES_PATH = "/v1/traces"
 OTLP_METRICS_PATH = "/v1/metrics"
+OTLP_LOGS_PATH = "/v1/logs"
 
 
 def build_otlp_headers(experiment_id: str) -> dict[str, str]:

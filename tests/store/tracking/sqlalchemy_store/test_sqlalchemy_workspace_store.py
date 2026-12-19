@@ -54,6 +54,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer as scorer_decorator
 from mlflow.store.db.trace_rollups import run_sql_trace_rollups
+from mlflow.store.tracing.abstract_store import SpanEventAppend
 from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking.dbmodels.models import (
     SqlAssessmentDailyRollup,
@@ -1228,6 +1229,28 @@ def test_get_trace_is_workspace_scoped(workspace_tracking_store):
         ) as excinfo:
             workspace_tracking_store.get_trace(trace_id)
         assert excinfo.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+
+
+def test_append_span_events_is_workspace_scoped(workspace_tracking_store):
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    span = create_test_span(trace_id=trace_id)
+    event = SpanEventAppend(
+        trace_id=trace_id, span_id=None, event={"name": "gen_ai.choice", "time_unix_nano": 1}
+    )
+
+    with WorkspaceContext("team-a"):
+        exp_id = workspace_tracking_store.create_experiment("append-events-exp-a")
+        workspace_tracking_store.log_spans(exp_id, [span])
+
+    with WorkspaceContext("team-b"):
+        assert workspace_tracking_store.append_span_events(exp_id, [event]) == 1
+
+    with WorkspaceContext("team-a"):
+        [stored] = workspace_tracking_store.get_trace(trace_id).data.spans
+        assert stored.events == []
+        assert workspace_tracking_store.append_span_events(exp_id, [event]) == 0
+        [stored] = workspace_tracking_store.get_trace(trace_id).data.spans
+        assert [e.name for e in stored.events] == ["gen_ai.choice"]
 
 
 @pytest.mark.asyncio
