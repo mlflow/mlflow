@@ -218,6 +218,141 @@ describe('useEvaluateTracesAsync', () => {
     });
   });
 
+  it('finishes once when traces arrive after the job succeeds', async () => {
+    const traceId = 'trace-delayed';
+    const jobId = 'job-fast';
+    const requestKey = 'delayed-traces';
+    const mockTrace = createMockTrace(traceId);
+    const assessments = [{ assessment_name: 'test_scorer', numeric_value: 0.9 }];
+    let releaseTrace: () => void = () => {};
+    const traceReady = new Promise<void>((resolve) => {
+      releaseTrace = resolve;
+    });
+    const pollJob = jest.fn();
+
+    setupTraceFetchHandlers(server, new Map([[traceId, mockTrace]]));
+    server.use(
+      rest.get('ajax-api/3.0/mlflow/get-trace-artifact', async (_req, res, ctx) => {
+        await traceReady;
+        return res(ctx.json(mockTrace.data));
+      }),
+      rest.post('ajax-api/3.0/mlflow/scorer/invoke', (_req, res, ctx) => res(ctx.json({ jobs: [{ job_id: jobId }] }))),
+      rest.get(`ajax-api/3.0/jobs/${jobId}`, (_req, res, ctx) => {
+        pollJob();
+        return res(ctx.json({ status: 'SUCCEEDED', result: { [traceId]: { assessments } } }));
+      }),
+    );
+
+    const onScorerFinished = jest.fn();
+    const { result, rerender } = renderHook(() => useEvaluateTracesAsync({ onScorerFinished }), { wrapper });
+    let evaluation: Promise<string>;
+    act(() => {
+      evaluation = result.current[0](
+        {
+          itemIds: [traceId],
+          locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' }],
+          experimentId: 'exp-123',
+          judgeInstructions: 'Test instructions',
+          serializedScorer: 'mock-serialized-scorer',
+        },
+        requestKey,
+      );
+    });
+
+    await waitFor(() => {
+      expect(result.current[1].allEvaluations[requestKey].jobStatuses[jobId]?.status).toBe('SUCCEEDED');
+    });
+    expect(result.current[1].isLoading).toBe(true);
+    expect(result.current[1].latestEvaluation).toBeNull();
+    expect(onScorerFinished).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releaseTrace();
+      await evaluation;
+    });
+    const expectedResults = [{ trace: mockTrace, results: assessments, error: null }];
+    await waitFor(() => {
+      expect(result.current[1].isLoading).toBe(false);
+      expect(result.current[1].latestEvaluation).toEqual(expectedResults);
+    });
+    expect(onScorerFinished).toHaveBeenCalledWith({ requestKey, status: 'SUCCEEDED', results: expectedResults });
+
+    const pollCount = pollJob.mock.calls.length;
+    rerender();
+    await act(async () => {
+      jest.advanceTimersByTime(4500);
+    });
+    expect(onScorerFinished).toHaveBeenCalledTimes(1);
+    expect(pollJob).toHaveBeenCalledTimes(pollCount);
+  });
+
+  it.each([
+    ['trace', false],
+    ['trace', true],
+    ['job', false],
+    ['job', true],
+    ['job error', false],
+    ['job error', true],
+  ] as const)('ignores late %s responses after reset (all: %s)', async (delayedResponse, resetAll) => {
+    const traceId = 'trace-cancelled';
+    const requestKey = 'cancelled-preview';
+    const mockTrace = createMockTrace(traceId);
+    let releaseResponse: () => void = () => {};
+    const responseReady = new Promise<void>((resolve) => {
+      releaseResponse = resolve;
+    });
+    let responseStarted = false;
+
+    setupTraceFetchHandlers(server, new Map([[traceId, mockTrace]]));
+    server.use(
+      rest.get('ajax-api/3.0/mlflow/get-trace-artifact', async (_req, res, ctx) => {
+        if (delayedResponse === 'trace') {
+          responseStarted = true;
+          await responseReady;
+        }
+        return res(ctx.json(mockTrace.data));
+      }),
+      rest.post('ajax-api/3.0/mlflow/scorer/invoke', async (_req, res, ctx) => {
+        if (delayedResponse !== 'trace') {
+          responseStarted = true;
+          await responseReady;
+        }
+        return delayedResponse === 'job error'
+          ? res(ctx.status(500), ctx.json({ message: 'Job creation failed' }))
+          : res(ctx.json({ jobs: [{ job_id: 'job-cancelled' }] }));
+      }),
+      rest.patch('ajax-api/3.0/jobs/cancel/job-cancelled', (_req, res, ctx) => res(ctx.json({}))),
+    );
+
+    const onScorerFinished = jest.fn();
+    const { result } = renderHook(() => useEvaluateTracesAsync({ onScorerFinished }), { wrapper });
+    let evaluation: Promise<string>;
+    act(() => {
+      evaluation = result.current[0](
+        {
+          itemIds: [traceId],
+          locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' }],
+          experimentId: 'exp-123',
+          judgeInstructions: 'Test instructions',
+          serializedScorer: 'mock-serialized-scorer',
+        },
+        requestKey,
+      );
+    });
+    await waitFor(() => expect(responseStarted).toBe(true));
+    act(() => result.current[1].reset(resetAll ? undefined : requestKey));
+    await act(async () => {
+      releaseResponse();
+      await evaluation;
+    });
+    // Wait for both the trace fetch and the mutation response to settle.
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+    expect(result.current[1].allEvaluations).toEqual({});
+    expect(result.current[1].error).toBeNull();
+    expect(result.current[1].isLoading).toBe(false);
+    expect(onScorerFinished).not.toHaveBeenCalled();
+  });
+
   describe('Bad Path - Job Creation Fails', () => {
     it('should handle error when scorer invoke endpoint fails', async () => {
       jest.spyOn(console, 'error').mockImplementation(() => {});
