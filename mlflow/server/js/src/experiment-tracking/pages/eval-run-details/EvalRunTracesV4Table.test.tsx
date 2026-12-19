@@ -33,6 +33,7 @@ interface SearchCall {
   filter?: string;
   max_results?: number;
   page_token?: string;
+  order_by?: string[];
   locations?: { type?: string; mlflow_experiment?: { experiment_id?: string } }[];
 }
 
@@ -401,11 +402,15 @@ describe('EvalRunTracesV4Table', () => {
       releaseBatch();
     }
 
+    // Header aggregates also fetch trace pages, without the table's sort.
+    const requestedThirdTableBatch = () =>
+      state.searchCalls.some(({ order_by, page_token }) => order_by !== undefined && page_token === 'third');
     expect(await findTraceRow('tr-match-23')).toBeInTheDocument();
-    expect(state.searchCalls.some(({ page_token }) => page_token === 'third')).toBe(false);
+    expect(requestedThirdTableBatch()).toBe(false);
 
     await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
     expect(await findTraceRow('tr-next-page')).toBeInTheDocument();
+    expect(requestedThirdTableBatch()).toBe(true);
     expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
   }, 60000);
 
