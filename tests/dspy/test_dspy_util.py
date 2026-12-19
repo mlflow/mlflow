@@ -1,6 +1,10 @@
 import json
+from dataclasses import dataclass
+from typing import Any
 
 import dspy
+import pydantic
+import pytest
 
 import mlflow
 from mlflow.dspy.util import (
@@ -140,3 +144,81 @@ def test_sanitize_params():
     assert sanitize_params(params) == {"model": "gpt-4o-mini"}
 
     assert sanitize_params({}) == {}
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "aws_secret_access_key",
+        "aws_session_token",
+        "aws_bearer_token",
+        "aws_web_identity_token",
+        "vertex_credentials",
+        "token",
+        "access_token",
+        "accessToken",
+        "default_headers",
+        "apikey",
+        "api-key",
+        "private_key",
+    ],
+)
+def test_sanitize_params_removes_provider_credentials(key):
+    params = {key: "secret-value", "model": "gpt-4o-mini"}
+    assert sanitize_params(params) == {"model": "gpt-4o-mini"}
+
+
+def test_sanitize_params_keeps_generation_options():
+    params = {
+        "model": "bedrock/anthropic.claude",
+        "temperature": 0.7,
+        "max_tokens": 1000,
+        "max_completion_tokens": 500,
+        "tokenizer": "cl100k_base",
+        "aws_access_key_id": "AKIAEXAMPLE",
+        "aws_region_name": "us-east-1",
+        "stop": ["\n"],
+    }
+    assert sanitize_params(params) == params
+
+
+def test_sanitize_params_removes_nested_credentials():
+    @dataclass
+    class Config:
+        temperature: float
+        extensions: dict[str, Any]
+
+    class Request(pydantic.BaseModel):
+        messages: list[dict[str, str]]
+
+    params = {
+        "options": {"api_key": "secret-key", "temperature": 0.1},
+        "metadata": [{"Authorization": "Bearer secret-token", "user": "alice"}],
+        "config": Config(
+            temperature=0.2, extensions={"aws_session_token": "secret-token", "num_retries": 3}
+        ),
+        "request": Request(messages=[{"role": "user", "content": "hi", "password": "secret"}]),
+    }
+    assert sanitize_params(params) == {
+        "options": {"temperature": 0.1},
+        "metadata": [{"user": "alice"}],
+        "config": {"temperature": 0.2, "extensions": {"num_retries": 3}},
+        "request": {"messages": [{"role": "user", "content": "hi"}]},
+    }
+
+
+def test_log_dspy_lm_state_removes_provider_credentials():
+    lm = dspy.LM(
+        model="bedrock/anthropic.claude",
+        aws_secret_access_key="secret-key",
+        aws_session_token="secret-token",
+        vertex_credentials='{"private_key": "secret"}',
+        default_headers={"Authorization": "Bearer secret"},
+    )
+    with dspy.context(lm=lm):
+        with mlflow.start_run() as run:
+            log_dspy_lm_state()
+
+    lm_params = mlflow.get_run(run.info.run_id).data.params["lm_params"]
+    assert "secret" not in lm_params
+    assert json.loads(lm_params)["model"] == "bedrock/anthropic.claude"

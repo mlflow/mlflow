@@ -171,7 +171,8 @@ class MlflowCallback(BaseCallback):
             case [provider, _]:
                 attributes[SpanAttributeKey.MODEL_PROVIDER] = provider
 
-        inputs = self._unpack_kwargs(inputs)
+        # Per-call client settings such as `api_key` arrive with the inputs
+        inputs = sanitize_params(self._unpack_kwargs(inputs))
 
         self._start_span(
             call_id,

@@ -120,6 +120,53 @@ def test_autolog_lm_span_type(model_type, expected_span_type):
     assert spans[0].attributes["model_type"] == model_type
 
 
+def test_autolog_lm_does_not_record_provider_credentials():
+    mlflow.dspy.autolog()
+
+    credentials = {
+        "aws_secret_access_key": "secret-aws-key",
+        "aws_session_token": "secret-aws-session",
+        "vertex_credentials": '{"private_key": "secret-gcp-key"}',
+        "token": "secret-token",
+        "default_headers": {"Authorization": "Bearer secret-header"},
+    }
+
+    # Mirrors the `BaseLM.__call__` signature of DSPy 3.5+, which records per-call options
+    # nested under `options`.
+    class StaticLM(DummyLM):
+        @with_callbacks
+        def __call__(self, prompt=None, *, cache=None, rollout_id=None, **options):
+            return ["test output"]
+
+    static_lm = StaticLM([])
+    static_lm.kwargs |= credentials
+    static_lm(
+        "test input",
+        api_key="secret-per-call-key",
+        aws_bearer_token="secret-per-call-bearer",
+        temperature=0.5,
+    )
+
+    # `Predict` builds the LM request from `lm.kwargs`, which DSPy 3.5+ records inside the
+    # `Request` passed as `prompt`.
+    lm = DummyLM([{"answer": "test output"}])
+    lm.kwargs |= credentials
+    with dspy.context(lm=lm):
+        Predict("question -> answer")(question="How are you?")
+
+    traces = get_traces()
+    assert len(traces) == 2
+    lm_spans = [s for t in traces for s in t.data.spans if s.name.endswith("LM.__call__")]
+    assert len(lm_spans) == 2
+    static_lm_span = next(s for s in lm_spans if s.name == "StaticLM.__call__")
+    assert static_lm_span.inputs["options"] == {"temperature": 0.5}
+    for span in lm_spans:
+        serialized = json.dumps({"inputs": span.inputs, "attributes": span.attributes})
+        assert "secret" not in serialized
+        assert span.attributes["temperature"] == 0.0
+        assert span.attributes["max_tokens"] == 1000
+
+
 @pytest.mark.skipif(
     not DSPY_3_5_0_OR_NEWER, reason="XMLAdapter is the default adapter in DSPy 3.5+"
 )
