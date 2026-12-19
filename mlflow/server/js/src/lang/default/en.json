@@ -14111,6 +14111,10 @@
     "defaultMessage": "New queue",
     "description": "Review queue: create-queue button"
   },
+  "fkimTe": {
+    "defaultMessage": "These criteria are too long to save. Remove some rules and try again.",
+    "description": "Error when serialized run quality criteria exceed the MLflow run tag length limit"
+  },
   "flJNTA": {
     "defaultMessage": "You need to provide values for all defined inputs",
     "description": "Experiment page > new run modal > invalid state - no prompt inputs provided"
