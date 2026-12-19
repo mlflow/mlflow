@@ -99,6 +99,7 @@ from mlflow.utils.model_utils import (
     _get_flavor_configuration,
     _is_pickle_loading_allowed,
     _validate_infer_and_copy_code_paths,
+    _warn_unsaved_python_model_module,
 )
 from mlflow.utils.requirements_utils import _get_pinned_requirement
 from mlflow.utils.uri import validate_path_within_directory
@@ -1329,6 +1330,12 @@ def _save_model_with_class_artifacts_params(
         mlflow.pyfunc.FLAVOR_NAME,
     )
     mlflow_model.flavors[mlflow.pyfunc.FLAVOR_NAME][mlflow.pyfunc.CODE] = saved_code_subpath
+
+    # With `infer_code_paths=True` the packaging above already copied the model's code
+    # dependencies; with `model_code_path` the model is saved as code. Only the remaining case
+    # can silently drop the class's module, so only that one needs the warning.
+    if python_model is not None and not infer_code_paths and not model_code_path:
+        _warn_unsaved_python_model_module(python_model, path, code_paths)
 
     # `mlflow_model.code` is updated, re-generate `MLmodel` file.
     mlflow_model.save(os.path.join(path, MLMODEL_FILE_NAME))
