@@ -791,7 +791,8 @@ describe('Experiment Issues', () => {
     const { client } = renderPage();
     await screen.findByText('Detecting issues...');
     await waitFor(() => expect(client.isFetching(['FETCH_JOB_STATUS', 'job-1'])).toBe(0));
-    server.use(rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) => res(ctx.status(500))));
+    // Exercise the settled-error UI directly; transient backoff is covered by useFetchJobStatus.test.tsx.
+    server.use(rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) => res(ctx.status(403))));
     await act(async () => {
       await client.invalidateQueries(['FETCH_JOB_STATUS', 'job-1']);
     });
@@ -827,7 +828,8 @@ describe('Experiment Issues', () => {
       await screen.findByText('Detecting issues...');
       if (cachedJob) {
         await waitFor(() => expect(client.isFetching(['FETCH_JOB_STATUS', 'job-1'])).toBe(0));
-        server.use(rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) => res(ctx.status(500))));
+        // Match the uncached permission failure without waiting for the transient retry budget.
+        server.use(rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) => res(ctx.status(403))));
         await act(async () => {
           await client.invalidateQueries(['FETCH_JOB_STATUS', 'job-1']);
         });
