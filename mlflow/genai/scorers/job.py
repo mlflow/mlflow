@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from mlflow.entities import AssessmentError, AssessmentSource, AssessmentSourceType, Feedback, Trace
 from mlflow.entities.assessment import FeedbackValue
@@ -41,6 +41,7 @@ from mlflow.genai.scorers.online import (
     OnlineTraceScoringProcessor,
 )
 from mlflow.genai.scorers.online.trace_loader import OnlineTraceLoader
+from mlflow.genai.scorers.online.trace_processor import DryRunTrace
 from mlflow.genai.scorers.scorer_utils import (
     _parse_serialized_scorer,
     container_scoring_enabled,
@@ -78,6 +79,20 @@ class TraceResult:
     failures: list[ScorerFailure] = field(default_factory=list)
 
 
+@dataclass
+class DryRunTraceResult(TraceResult):
+    """One trace's result in a dry run of ``run_online_trace_scorer_job``.
+
+    ``assessments`` are the feedbacks the online trace scoring job would log on the trace,
+    including the error feedbacks it logs for a failure, which are also listed in ``failures``.
+    """
+
+    # OK, ERROR (the trace has failures), or NOT_SCORED (online scoring would not score the trace;
+    # ``reason`` says why).
+    status: Literal["OK", "ERROR", "NOT_SCORED"] = "OK"
+    reason: str | None = None
+
+
 def _extract_failures_from_feedbacks(feedbacks: list[Any]) -> list[ScorerFailure]:
     return [
         ScorerFailure(
@@ -89,37 +104,48 @@ def _extract_failures_from_feedbacks(feedbacks: list[Any]) -> list[ScorerFailure
     ]
 
 
-def _online_scorers_this_job_can_run(online_scorers: list[OnlineScorer]) -> list[OnlineScorer]:
-    """Drop the scorers that this online scoring job must not run.
+def _online_scorer_skip_reason(online_scorer: OnlineScorer) -> str | None:
+    """Why an online scoring job must not run this scorer, or None if it can run it.
 
     Online scoring runs custom scorers only in job containers, never in the job's own process, and
     only while custom scorers are enabled. The scheduler and the tracking store check this too,
     but a job can run on a job runner whose settings differ from the ones it was submitted with.
-    Scorers whose options set where their LLM client sends requests are dropped as well: the
+    Scorers whose options set where their LLM client sends requests are skipped as well: the
     register and invoke handlers reject those options, but scorers stored before those checks
     existed can still carry them.
     """
+    serialized_data = _parse_serialized_scorer(online_scorer.serialized_scorer)
+    try:
+        # The reason is logged, so the stored values it rejects are left out of it.
+        _validate_scorer_destination_options(serialized_data, show_value=False)
+    except MlflowException as e:
+        return e.message
+    if not _serialized_scorer_is_custom_code(serialized_data):
+        return None
+    if not container_scoring_enabled():
+        return (
+            "online scoring runs custom scorers only in job containers "
+            "(MLFLOW_JOB_CUSTOM_SCORER_EXECUTOR_BACKEND=docker)."
+        )
+    if custom_scorer_execution_blocked(serialized_data):
+        return (
+            "custom scorer execution is disabled (set MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS to "
+            "enable)."
+        )
+    return None
+
+
+def _online_scorers_this_job_can_run(online_scorers: list[OnlineScorer]) -> list[OnlineScorer]:
+    """Drop the scorers this online scoring job must not run (see _online_scorer_skip_reason)."""
     runnable = []
     for online_scorer in online_scorers:
-        serialized_data = _parse_serialized_scorer(online_scorer.serialized_scorer)
-        try:
-            # The error is logged, so the stored values it rejects are left out of it.
-            _validate_scorer_destination_options(serialized_data, show_value=False)
-        except MlflowException as e:
-            _logger.warning(f"Skipping scorer '{online_scorer.name}': {e.message}")
-            continue
-        if not _serialized_scorer_is_custom_code(serialized_data):
-            runnable.append(online_scorer)
-        elif not container_scoring_enabled():
-            _logger.warning(
-                f"Skipping custom scorer '{online_scorer.name}': online scoring runs custom "
-                "scorers only in job containers (MLFLOW_JOB_CUSTOM_SCORER_EXECUTOR_BACKEND=docker)."
+        if reason := _online_scorer_skip_reason(online_scorer):
+            kind = (
+                "custom scorer"
+                if _serialized_scorer_is_custom_code(online_scorer.serialized_scorer)
+                else "scorer"
             )
-        elif custom_scorer_execution_blocked(serialized_data):
-            _logger.warning(
-                f"Skipping custom scorer '{online_scorer.name}'; custom scorer execution is "
-                "disabled (set MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS to enable)."
-            )
+            _logger.warning(f"Skipping {kind} '{online_scorer.name}': {reason}")
         else:
             runnable.append(online_scorer)
     return runnable
@@ -128,12 +154,16 @@ def _online_scorers_this_job_can_run(online_scorers: list[OnlineScorer]) -> list
 @job(
     name=ONLINE_TRACE_SCORER_JOB_NAME,
     max_workers=MLFLOW_SERVER_ONLINE_SCORING_MAX_WORKERS.get(),
-    exclusive=["experiment_id"],
+    # ``dry_run`` is in the lock key, so a dry run never holds or waits on the lock of the
+    # experiment's scheduled runs. Those don't pass it, so their key is the same as without it.
+    exclusive=["experiment_id", "dry_run"],
 )
 def run_online_trace_scorer_job(
     experiment_id: str,
     online_scorers: list[dict[str, Any]],
-) -> None:
+    dry_run: bool = False,
+    trace_ids: list[str] | None = None,
+) -> dict[str, Any] | None:
     """
     Job that fetches samples of individual traces and runs scorers on them.
 
@@ -141,9 +171,21 @@ def run_online_trace_scorer_job(
     experiment. Multiple jobs with different scorers for the same experiment will not
     run simultaneously, ensuring consistent checkpoint management.
 
+    A dry run scores the given traces instead, with every scorer, whatever its sample rate and
+    filter (``OnlineTraceScoringProcessor.dry_run``), and returns what it would log rather than
+    logging it. It reads no time window and does not move the checkpoint. It fails with the reason
+    if this job would skip one of its scorers. Dry runs of an experiment take a lock of their own,
+    separate from the scheduled runs' lock.
+
     Args:
         experiment_id: The experiment ID to fetch traces from.
         online_scorers: List of OnlineScorer dicts specifying which scorers to run.
+        dry_run: Score ``trace_ids`` and return the results, writing nothing.
+        trace_ids: The traces a dry run scores.
+
+    Returns:
+        For a dry run, a dict mapping each trace ID, in the order given, to its
+        DryRunTraceResult. Otherwise None.
     """
     scorer_objects = [
         OnlineScorer(
@@ -159,17 +201,38 @@ def run_online_trace_scorer_job(
     # functions when imported.
     from mlflow.genai.scorers.online.container_scoring import OnlineContainerScorer
 
+    if dry_run:
+        # A dry run says why instead of skipping a scorer quietly.
+        for online_scorer in scorer_objects:
+            if reason := _online_scorer_skip_reason(online_scorer):
+                raise MlflowException.invalid_parameter_value(
+                    f"Automatic evaluation skips scorer '{online_scorer.name}': {reason}"
+                )
     scorer_objects = _online_scorers_this_job_can_run(scorer_objects)
     # Custom scorers run only in job containers, so their code is never loaded in this process.
     container_scorer = (
-        OnlineContainerScorer(experiment_id, ONLINE_TRACE_SCORER_JOB_NAME)
+        OnlineContainerScorer(
+            experiment_id,
+            ONLINE_TRACE_SCORER_JOB_NAME,
+            # A job removes the containers with its label when it starts, so a dry run's containers
+            # get a label of their own and never remove a scheduled run's, or the other way round.
+            container_label=f"{ONLINE_TRACE_SCORER_JOB_NAME}_dry_run-{experiment_id}"
+            if dry_run
+            else None,
+        )
         if container_scoring_enabled()
         else None
     )
     processor = OnlineTraceScoringProcessor.create(
         experiment_id, scorer_objects, _get_tracking_store(), container_scorer=container_scorer
     )
+    if dry_run:
+        return {
+            trace_id: asdict(_dry_run_trace_result(trace))
+            for trace_id, trace in processor.dry_run(trace_ids or []).items()
+        }
     processor.process_traces()
+    return None
 
 
 @job(
@@ -216,6 +279,17 @@ def run_online_session_scorer_job(
         experiment_id, scorer_objects, _get_tracking_store(), container_scorer=container_scorer
     )
     processor.process_sessions()
+
+
+def _dry_run_trace_result(trace: DryRunTrace) -> DryRunTraceResult:
+    if trace.not_scored_reason is not None:
+        return DryRunTraceResult(status="NOT_SCORED", reason=trace.not_scored_reason)
+    failures = _extract_failures_from_feedbacks(trace.feedbacks)
+    return DryRunTraceResult(
+        assessments=[feedback.to_dictionary() for feedback in trace.feedbacks],
+        failures=failures,
+        status="ERROR" if failures else "OK",
+    )
 
 
 @job(name=INVOKE_SCORER_JOB_NAME, max_workers=MLFLOW_SERVER_JUDGE_INVOKE_MAX_WORKERS.get())

@@ -73,9 +73,12 @@ class OnlineContainerScorer:
         experiment_id: The experiment the job scores.
         job_name: The online scoring job's name. Resource limits for its containers can be set
             with ``MLFLOW_JOB_RESOURCE_LIMITS_<job_name>``.
+        container_label: The label of the job's containers, ``<job_name>-<experiment_id>`` by
+            default. A job that is not one of the online scoring jobs but runs with one's resource
+            limits passes its own, so that neither job removes the other's containers.
     """
 
-    def __init__(self, experiment_id: str, job_name: str):
+    def __init__(self, experiment_id: str, job_name: str, container_label: str | None = None):
         self._experiment_id = experiment_id
         self._job_name = job_name
         # Online scoring jobs run one at a time per experiment, even across job runners (they hold
@@ -83,8 +86,9 @@ class OnlineContainerScorer:
         # time, and a container it finds at the start of a job is left over from an earlier job
         # that was ended while it ran. Only then is it safe to remove: a container left for an
         # experiment that gets no further job stays until removed by hand, for example with
-        # ``docker rm -f $(docker ps -aq --filter label=mlflow.job_name=<job_name>)``.
-        self._container_label = f"{job_name}-{experiment_id}"
+        # ``docker rm -f $(docker ps -aq --filter label=mlflow.job_name=<job_name>)``. A job that
+        # passes its own label must hold an exclusive lock per experiment too.
+        self._container_label = container_label or f"{job_name}-{experiment_id}"
         # Online scoring jobs are submitted without a timeout, so they get the default one.
         self._job_timeout = MLFLOW_SERVER_JOB_DEFAULT_TIMEOUT.get()
         self._job_deadline = time.monotonic() + self._job_timeout
@@ -126,12 +130,15 @@ class OnlineContainerScorer:
         self,
         work: list[tuple[OnlineScorer, list[Trace]]],
         on_failure: Callable[[OnlineScorer, list[Trace], str], None],
+        on_result: Callable[[OnlineScorer, Trace, list[Feedback]], None] | None = None,
     ) -> None:
         """Score each scorer's traces in job containers and log the assessments.
 
         Args:
             work: Each custom scorer with the traces it should score.
             on_failure: Called with a scorer, traces that failed, and the error.
+            on_result: If given, nothing is logged. It is called instead with a scorer, a trace,
+                and the checked assessments the scorer gave the trace.
         """
         batch_size = MLFLOW_SERVER_SCORER_INVOKE_BATCH_SIZE.get()
         batches = [
@@ -140,7 +147,7 @@ class OnlineContainerScorer:
             for i in range(0, len(traces), batch_size)
         ]
         for online_scorer, batch, trace_results, error in self._run_batches(
-            batches, log_assessments=True
+            batches, log_assessments=on_result is None
         ):
             if error is not None:
                 on_failure(online_scorer, batch, error)
@@ -160,6 +167,12 @@ class OnlineContainerScorer:
                         f"{f['error_code']}: {f['error_message']}" for f in trace_result["failures"]
                     )
                     on_failure(online_scorer, [trace], errors)
+                elif on_result is not None and trace_result["assessments"]:
+                    on_result(
+                        online_scorer,
+                        trace,
+                        [Feedback.from_dictionary(a) for a in trace_result["assessments"]],
+                    )
 
     def score_sessions(
         self,
