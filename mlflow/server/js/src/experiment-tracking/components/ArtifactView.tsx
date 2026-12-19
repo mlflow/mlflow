@@ -31,6 +31,7 @@ import {
   Empty,
   InfoTooltip,
   LayerIcon,
+  NewWindowIcon,
   Tooltip,
   Typography,
   WithDesignSystemThemeHoc,
@@ -661,7 +662,7 @@ function ModelVersionInfoSection(props: ModelVersionInfoSectionProps) {
         >
           <span className="model-name">{name}</span>
           <span>,&nbsp;v{version}&nbsp;</span>
-          <i className="fa fa-external-link-o" />
+          <NewWindowIcon />
         </Link>
       </span>
     </Tooltip>
