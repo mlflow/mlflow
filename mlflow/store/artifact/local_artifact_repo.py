@@ -304,9 +304,18 @@ class LocalArtifactRepository(ArtifactRepository, StreamUploadMixin):
         # Deleting a safely named containing directory also removes all its legacy entries.
         if artifact_path:
             _validate_windows_path_aliases(artifact_path)
+        root = local_file_uri_to_path(self._artifact_dir)
         artifact_path = local_file_uri_to_path(
             os.path.join(self._artifact_dir, artifact_path) if artifact_path else self._artifact_dir
         )
+        if os.path.normpath(artifact_path) != os.path.normpath(root):
+            artifact_path = os.path.normpath(artifact_path)
+            # Resolve symlinks in the parent directories only, so a symlink as the last
+            # component is removed itself instead of the target it points to.
+            validate_path_within_directory(self._artifact_dir, os.path.dirname(artifact_path))
+            if os.path.islink(artifact_path):
+                os.remove(artifact_path)
+                return
 
         if os.path.exists(artifact_path):
             if os.path.isfile(artifact_path):

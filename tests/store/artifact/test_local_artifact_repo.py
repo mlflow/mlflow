@@ -603,6 +603,61 @@ def test_delete_artifacts_with_nonexistent_path_succeeds(local_artifact_repo):
     local_artifact_repo.delete_artifacts("nonexistent")
 
 
+@pytest.mark.parametrize(
+    "access_path", ["leak/secret.txt", "leak/subdir", "nested/leak/secret.txt"]
+)
+def test_delete_artifacts_through_symlink_outside_artifact_dir_blocked(
+    local_artifact_repo, tmp_path_factory, access_path
+):
+    outside = tmp_path_factory.mktemp("outside")
+    (outside / "subdir").mkdir()
+    (outside / "secret.txt").write_text("secret")
+    (outside / "subdir" / "file.txt").write_text("file")
+    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
+    link_parent = artifact_dir / "nested" if access_path.startswith("nested/") else artifact_dir
+    link_parent.mkdir(exist_ok=True)
+    (link_parent / "leak").symlink_to(outside)
+
+    with pytest.raises(MlflowException, match="resolved path is outside the artifact directory"):
+        local_artifact_repo.delete_artifacts(access_path)
+
+    assert (outside / "secret.txt").read_text() == "secret"
+    assert (outside / "subdir" / "file.txt").read_text() == "file"
+
+
+@pytest.mark.parametrize("target_type", ["file", "dir"])
+def test_delete_artifacts_removes_symlink_not_target(
+    local_artifact_repo, tmp_path_factory, target_type
+):
+    outside = tmp_path_factory.mktemp("outside")
+    target = outside / "target"
+    if target_type == "file":
+        target.write_text("keep")
+    else:
+        target.mkdir()
+        (target / "file.txt").write_text("keep")
+    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
+    link = artifact_dir / "link"
+    link.symlink_to(target)
+
+    local_artifact_repo.delete_artifacts("link")
+
+    assert not link.is_symlink()
+    assert target.exists()
+
+
+def test_delete_artifacts_through_symlink_within_artifact_dir_allowed(local_artifact_repo):
+    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
+    subdir = artifact_dir / "subdir"
+    subdir.mkdir()
+    (subdir / "file.txt").write_text("content")
+    (artifact_dir / "link_to_subdir").symlink_to(subdir)
+
+    local_artifact_repo.delete_artifacts("link_to_subdir/file.txt")
+
+    assert not (subdir / "file.txt").exists()
+
+
 def test_download_artifacts_invalid_remote_file_path(local_artifact_repo):
     with pytest.raises(MlflowException, match="Invalid path"):
         local_artifact_repo.download_artifacts("/absolute/path/to/file")
