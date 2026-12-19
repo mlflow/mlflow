@@ -369,7 +369,9 @@ def aggregate_cost_from_span_nodes(nodes: list[SpanAggregationNode]) -> dict[str
     """
     return _aggregate_from_nodes(
         nodes,
-        keys=[CostKey.INPUT_COST, CostKey.OUTPUT_COST, CostKey.TOTAL_COST],
+        keys=[CostKey.TOTAL_COST],
+        # A sender-reported cost (e.g. OTel `gen_ai.usage.cost`) may have only a total.
+        optional_keys=[CostKey.INPUT_COST, CostKey.OUTPUT_COST],
         default=0.0,
     )
 
