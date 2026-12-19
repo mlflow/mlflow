@@ -194,7 +194,8 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
         else []
     )
     output_fingerprints = [_fingerprint({**m, "role": "assistant"}) for m in output_messages]
-    builder.sequence_hashes.add(_prefix_hashes(fingerprints + output_fingerprints)[-1])
+    if output_fingerprints:  # A call without a parsed answer can't prove a later prompt is old.
+        builder.sequence_hashes.add(_prefix_hashes(fingerprints + output_fingerprints)[-1])
     builder.last_prompt = fingerprints
     for fingerprint in fingerprints[shared:] + output_fingerprints:
         builder.positions.setdefault(fingerprint, []).append(len(builder.conversation))

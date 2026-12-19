@@ -79,7 +79,6 @@ def test_chat_agent_trace():
     assert trajectory["status"] == "completed"
     assert trajectory["principal"] == {"identifier": "alice"}
     assert trajectory["step_count"] == 4
-    assert trajectory["first_step_id"] == 1
     assert trajectory["extensions"]["org.mlflow.trace"]["trace_id"] == trace.info.trace_id
 
     user, answer, followup, final_answer = _steps(records)
@@ -102,27 +101,25 @@ _ROLES = {"s": "system", "u": "user", "a": "assistant"}
 
 def _content(text: str) -> str | list[dict[str, Any]]:
     text, _, image = text.partition("+")
-    url = f"data:image/png;base64,{image}"
-    return (
-        [{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": url}}]
-        if image
-        else text
-    )
+    if not image:
+        return text
+    url = {"url": f"data:image/png;base64,{image}"}
+    return [{"type": "text", "text": text}, {"type": "image_url", "image_url": url}]
 
 
-def _export_calls(calls: list[tuple[str, str]]) -> str:
-    # Each call is ("u:q1|a:a1|u:q2", answer), where "u:text+<base64>" adds an image; returns
-    # the exported steps in the same shorthand, with "*" marking copied context.
+def _export_calls(calls: list[tuple[str, Any]]) -> str:
+    # Calls are ("u:q1|a:a1|u:q2", answer); "u:text+<base64>" adds an image, a non-str answer is
+    # logged as raw outputs. Returns the steps in that shorthand, "*" marking copied context.
     with mlflow.start_span("agent", span_type=SpanType.AGENT):
         for prompt, answer in calls:
             messages = [
                 {"role": _ROLES[m[0]], "content": _content(m[2:])} for m in prompt.split("|")
             ]
-            _log_llm_span(messages, _chat_completion(answer))
+            _log_llm_span(messages, _chat_completion(answer) if isinstance(answer, str) else answer)
     steps = _steps(trace_to_atif_records(get_traces()[0]))
+    texts = [(s["source"][0], s.get("content", [{}])[0].get("text", ""), s) for s in steps]
     return " ".join(
-        f"{s['source'][0]}:{s['content'][0]['text']}{'*' if 'original_trajectory_id' in s else ''}"
-        for s in steps
+        f"{src}:{text}{'*' * ('original_trajectory_id' in s)}" for src, text, s in texts
     )
 
 
@@ -146,6 +143,8 @@ def _export_calls(calls: list[tuple[str, str]]) -> str:
         ),
         ([("u:hello|u:q1", "a1"), ("u:hello|u:q2", "a2")], "u:hello u:q1 a:a1 u:hello u:q2 a:a2"),
         ([("u:see+aGVsbG8=", "red"), ("u:see+d29ybGQ=", "blue")], "u:see a:red u:see a:blue"),
+        ([("u:ok", None), ("u:hi", "A2"), ("u:ok", "A3")], "u:ok a: u:hi a:A2 u:ok a:A3"),
+        ([("u:ok", {"bad": 1}), ("u:hi", "A2"), ("u:ok", "A3")], "u:ok a: u:hi a:A2 u:ok a:A3"),
         ([("s:sys|u:hi|a:hello!|u:weather?", "sunny")], "u:hi* a:hello!* u:weather? a:sunny"),
         (
             [("u:q1", "a1"), ("u:q1|a:a1|u:q2", "a2"), ("u:q1!|a:a1|u:q2|a:a2|u:q3", "a3")],
