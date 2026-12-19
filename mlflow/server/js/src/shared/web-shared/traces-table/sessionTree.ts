@@ -5,10 +5,10 @@ export interface TraceSessionTreePath {
   levelNames: string[];
 }
 
-/** Resolves an item's grouping path, or `undefined`/empty to keep it out of the tree (`standalone`). */
+/** Resolves the grouping path for an item, if any. */
 export type SessionTreePathGetter<T> = (item: T) => TraceSessionTreePath | undefined;
 
-/** One node in the grouping tree. `depth` is 1-based; leaf items hang off the deepest-tier nodes. */
+/** One node in the grouping tree. `depth` is 1-based. */
 export interface SessionTreeNode<T> {
   /** Stable key — the JSON of this node's path prefix. */
   key: string;
@@ -17,30 +17,24 @@ export interface SessionTreeNode<T> {
   levelName: string;
   depth: number;
   childNodes: SessionTreeNode<T>[];
+  /** Items whose paths end at this node's grouping depth. */
+  items: T[];
   /** Every item in this node's subtree, for per-node rollups. */
   descendantItems: T[];
 }
 
-export interface SessionTree<T> {
-  /** Top-level (depth-1) nodes, in first-seen order. */
-  roots: SessionTreeNode<T>[];
-  /** Items with no/empty path — ungrouped standalone rows, in input order. */
-  standalone: T[];
-}
-
-export const buildSessionTree = <T>(items: T[], getPath: SessionTreePathGetter<T>): SessionTree<T> => {
-  const roots: SessionTreeNode<T>[] = [];
-  const standalone: T[] = [];
+export const buildSessionTree = <T>(items: T[], getPath: SessionTreePathGetter<T>) => {
+  const entries: ({ node: SessionTreeNode<T> } | { item: T })[] = [];
   const nodesByKey = new Map<string, SessionTreeNode<T>>();
 
   for (const item of items) {
     const resolved = getPath(item);
     if (!resolved || resolved.path.length === 0 || resolved.levelNames.length === 0) {
-      standalone.push(item);
+      entries.push({ item });
       continue;
     }
     const { path } = resolved;
-    let siblings = roots;
+    let parent: SessionTreeNode<T> | undefined;
     const depthLimit = Math.min(path.length, resolved.levelNames.length);
     for (let depth = 1; depth <= depthLimit; depth++) {
       const key = JSON.stringify(path.slice(0, depth));
@@ -52,15 +46,23 @@ export const buildSessionTree = <T>(items: T[], getPath: SessionTreePathGetter<T
           levelName: resolved.levelNames[depth - 1],
           depth,
           childNodes: [],
+          items: [],
           descendantItems: [],
         };
         nodesByKey.set(key, node);
-        siblings.push(node);
+        if (parent) {
+          parent.childNodes.push(node);
+        } else {
+          entries.push({ node });
+        }
       }
       node.descendantItems.push(item);
-      siblings = node.childNodes;
+      if (depth === depthLimit) {
+        node.items.push(item);
+      }
+      parent = node;
     }
   }
 
-  return { roots, standalone };
+  return entries;
 };

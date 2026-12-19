@@ -2,7 +2,7 @@ import { describe, expect, jest, test } from '@jest/globals';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TracesTable, type TracesTableProps } from './TracesTable';
-import { makeSessionTrace } from './test-utils/mockTraces';
+import { makeSessionTrace, makeTrace } from './test-utils/mockTraces';
 import { renderWithProviders } from './test-utils/renderWithProviders';
 import { makeBaseTableProps } from './test-utils/tableProps';
 import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
@@ -58,11 +58,14 @@ describe('TracesTable grouped session totals', () => {
 describe('TracesTable configured session hierarchy', () => {
   test.each([true, false])('expands hierarchy groups in the table (column dragging: %s)', async (canReorder) => {
     jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
+    const exactTurn = makeSessionTrace('turn-3', '["trip", "support"]');
     const traces = [
+      makeTrace('standalone'),
+      makeSessionTrace('legacy', 'Trip: trip'),
       makeSessionTrace('turn-1', '["trip","booking","first"]'),
       makeSessionTrace('turn-2', '["trip","booking","second"]'),
-      makeSessionTrace('turn-3', '["trip", "support"]'),
-      makeSessionTrace('legacy', 'Trip: trip'),
+      exactTurn,
+      makeSessionTrace('short', '["trip"]'),
     ];
     const onSessionSelected = jest.fn();
     await renderWithProviders(
@@ -76,9 +79,15 @@ describe('TracesTable configured session hierarchy', () => {
       />,
     );
 
-    expect(screen.getAllByRole('button', { name: 'Expand session Trip: trip' })).toHaveLength(2);
-    expect(screen.queryByRole('button', { name: 'Expand session Topic: booking' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getAllByRole('button', { name: 'Expand session Trip: trip' })[0]);
+    const [flat, hierarchy] = screen.getAllByRole('button', { name: 'Expand session Trip: trip' });
+    expect(screen.getByText('request for standalone').compareDocumentPosition(flat)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(flat.compareDocumentPosition(hierarchy)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.queryByRole('button', { name: 'Expand session ["trip"]' })).not.toBeInTheDocument();
+    expect(screen.queryByText('request for short')).not.toBeInTheDocument();
+    await userEvent.click(hierarchy);
+    expect(screen.getByText('request for short')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Expand session Topic: booking' }));
     expect(screen.getByRole('button', { name: 'Collapse session Topic: booking' })).toHaveAttribute(
       'aria-expanded',
@@ -91,6 +100,6 @@ describe('TracesTable configured session hierarchy', () => {
     expect(onSessionSelected).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByText('Topic: support'));
-    expect(onSessionSelected).toHaveBeenCalledWith({ trace: traces[2], sessionId: '["trip", "support"]' });
+    expect(onSessionSelected).toHaveBeenCalledWith({ trace: exactTurn, sessionId: '["trip", "support"]' });
   });
 });

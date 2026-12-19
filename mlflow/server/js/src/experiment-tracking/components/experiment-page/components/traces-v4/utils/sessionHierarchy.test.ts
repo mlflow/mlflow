@@ -9,6 +9,7 @@ describe('session hierarchy', () => {
     ]);
     expect(parseSessionPath('["trip","topic"]', 2)).toEqual(['trip', 'topic']);
     expect(parseSessionPath('["trip","topic","turn"]', 2)).toEqual(['trip', 'topic', 'turn']);
+    expect(parseSessionPath('["trip"]')).toEqual(['trip']);
   });
 
   test.each([
@@ -22,7 +23,7 @@ describe('session hierarchy', () => {
     expect(parseSessionHierarchyLevels(value)).toBeUndefined();
   });
 
-  test.each(['flat', '[]', '["short"]', '["trip",2]'])('keeps non-matching paths flat (%s)', (id) => {
-    expect(parseSessionPath(id, 2)).toBeUndefined();
+  test.each(['flat', '[]', '["trip",2]'])('keeps non-matching paths flat (%s)', (id) => {
+    expect(parseSessionPath(id)).toBeUndefined();
   });
 });

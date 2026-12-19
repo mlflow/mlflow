@@ -363,7 +363,7 @@ export interface TracesTableProps {
 interface GroupedTraceRows {
   sessionId?: string;
   rows: Row<ModelTraceInfoV3>[];
-  hierarchy?: { key: string; depth: number; hasChildren: boolean; exactSessionId?: string };
+  hierarchy?: { key: string; depth: number; ownRows: Row<ModelTraceInfoV3>[]; exactSessionId?: string };
 }
 
 const compareSessionTurnTime = (left: Row<ModelTraceInfoV3>, right: Row<ModelTraceInfoV3>) => {
@@ -660,55 +660,55 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
       if (!isGroupedBySession) {
         return undefined;
       }
-      const tree = getSessionTreePath
-        ? buildSessionTree(tableRows, ({ original }) => {
-            const sessionId = original.trace_metadata?.[SESSION_ID_METADATA_KEY];
-            return sessionId ? getSessionTreePath(sessionId) : undefined;
-          })
-        : undefined;
+      const entries = buildSessionTree(tableRows, ({ original }) => {
+        const sessionId = original.trace_metadata?.[SESSION_ID_METADATA_KEY];
+        return sessionId ? getSessionTreePath?.(sessionId) : undefined;
+      });
       const sessions = new Map<string, Row<ModelTraceInfoV3>[]>();
-      const flatGroups: GroupedTraceRows[] = [];
-      for (const row of tree?.standalone ?? tableRows) {
+      const groups: (GroupedTraceRows | SessionTreeNode<Row<ModelTraceInfoV3>>)[] = [];
+      for (const entry of entries) {
+        if ('node' in entry) {
+          groups.push(entry.node);
+          continue;
+        }
+        const row = entry.item;
         const sessionId = row.original.trace_metadata?.[SESSION_ID_METADATA_KEY];
         if (!sessionId) {
-          flatGroups.push({ rows: [row] });
+          groups.push({ rows: [row] });
           continue;
         }
         let sessionRows = sessions.get(sessionId);
         if (!sessionRows) {
           sessionRows = [];
           sessions.set(sessionId, sessionRows);
-          flatGroups.push({ sessionId, rows: sessionRows });
+          groups.push({ sessionId, rows: sessionRows });
         }
         sessionRows.push(row);
       }
       sessions.forEach((rows) => rows.sort(compareSessionTurnTime));
-      return { flatGroups, tree };
+      return groups;
     }, [getSessionTreePath, isGroupedBySession, tableRows]);
 
     const groupedRows = useMemo(() => {
-      if (!sessionGroups?.tree) {
-        return sessionGroups?.flatGroups;
-      }
-      const flatten = (nodes: SessionTreeNode<Row<ModelTraceInfoV3>>[]): GroupedTraceRows[] =>
-        nodes.flatMap((node) => {
-          const key = `hierarchy:${node.key}`;
-          const rows = [...node.descendantItems].sort(compareSessionTurnTime);
-          const firstSessionId = rows[0].original.trace_metadata?.[SESSION_ID_METADATA_KEY];
-          const exactSessionId =
-            firstSessionId &&
-            JSON.stringify(getSessionTreePath?.(firstSessionId)?.path) === node.key &&
-            rows.every(({ original }) => original.trace_metadata?.[SESSION_ID_METADATA_KEY] === firstSessionId)
-              ? firstSessionId
-              : undefined;
-          const group = {
-            sessionId: `${node.levelName}: ${node.label}`,
-            rows,
-            hierarchy: { key, depth: node.depth, hasChildren: node.childNodes.length > 0, exactSessionId },
-          };
-          return expandedSessions.has(key) ? [group, ...flatten(node.childNodes)] : [group];
-        });
-      return [...flatten(sessionGroups.tree.roots), ...sessionGroups.flatGroups];
+      const flatten = (node: SessionTreeNode<Row<ModelTraceInfoV3>>): GroupedTraceRows[] => {
+        const key = `hierarchy:${node.key}`;
+        const rows = [...node.descendantItems].sort(compareSessionTurnTime);
+        const firstSessionId = rows[0].original.trace_metadata?.[SESSION_ID_METADATA_KEY];
+        const exactSessionId =
+          firstSessionId &&
+          JSON.stringify(getSessionTreePath?.(firstSessionId)?.path) === node.key &&
+          rows.every(({ original }) => original.trace_metadata?.[SESSION_ID_METADATA_KEY] === firstSessionId)
+            ? firstSessionId
+            : undefined;
+        const ownRows = node.childNodes.length ? [...node.items].sort(compareSessionTurnTime) : rows;
+        const group = {
+          sessionId: `${node.levelName}: ${node.label}`,
+          rows,
+          hierarchy: { key, depth: node.depth, ownRows, exactSessionId },
+        };
+        return expandedSessions.has(key) ? [group, ...node.childNodes.flatMap(flatten)] : [group];
+      };
+      return sessionGroups?.flatMap((group) => ('childNodes' in group ? flatten(group) : [group]));
     }, [expandedSessions, getSessionTreePath, sessionGroups]);
 
     // Persist only on the falling edge of a resize (mouseup): one write per drag, none on mount. The
@@ -939,7 +939,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
     const renderTraceRow = (
       row: Row<ModelTraceInfoV3>,
       includeSessionToggleSpacer = false,
-      sessionTurnNumber?: number | null,
+      sessionTurnNumber?: number,
     ) => {
       const isSelected = row.id === selectedTraceId;
       const isBulkChecked = selectedForBulk.has(row.original.trace_id);
@@ -983,8 +983,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
           {includeSessionToggleSpacer && renderSessionToggleSpacer()}
           {row.getVisibleCells().map((cell) => (
             <TableCell key={cell.id} css={{ verticalAlign: 'middle' }} style={columnStyles.get(cell.column.id)}>
-              {cell.column.id === 'session' && sessionTurnNumber === null ? null : cell.column.id === 'session' &&
-                sessionTurnNumber !== undefined ? (
+              {cell.column.id === 'session' && sessionTurnNumber !== undefined ? (
                 <Tag componentId={`${COMPONENT_ID}.session-turn`}>
                   {intl.formatMessage(
                     {
@@ -1953,8 +1952,9 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                             })}
                           </TableRow>
                           {isExpanded &&
-                            !hierarchy?.hasChildren &&
-                            rows.map((row, index) => renderTraceRow(row, true, exactSessionId ? index + 1 : null))}
+                            (hierarchy?.ownRows ?? rows).map((row, index) =>
+                              renderTraceRow(row, true, exactSessionId ? index + 1 : undefined),
+                            )}
                         </Fragment>
                       );
                     })
@@ -2159,8 +2159,9 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                           })}
                         </TableRow>
                         {isExpanded &&
-                          !hierarchy?.hasChildren &&
-                          rows.map((row, index) => renderTraceRow(row, true, exactSessionId ? index + 1 : null))}
+                          (hierarchy?.ownRows ?? rows).map((row, index) =>
+                            renderTraceRow(row, true, exactSessionId ? index + 1 : undefined),
+                          )}
                       </Fragment>
                     );
                   })

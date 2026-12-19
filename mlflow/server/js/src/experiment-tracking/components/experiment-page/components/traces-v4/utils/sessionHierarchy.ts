@@ -17,7 +17,7 @@ export const parseSessionHierarchyLevels = (tagValue: string | null | undefined)
   }
 };
 
-export const parseSessionPath = (sessionId: string, minimumDepth: number): string[] | undefined => {
+export const parseSessionPath = (sessionId: string, minimumDepth = 1): string[] | undefined => {
   try {
     const path = JSON.parse(sessionId);
     if (Array.isArray(path) && path.length >= minimumDepth && path.every((value) => typeof value === 'string')) {

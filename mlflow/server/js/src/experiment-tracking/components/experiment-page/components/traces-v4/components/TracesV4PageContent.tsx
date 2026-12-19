@@ -343,7 +343,7 @@ const TracesV4PageContentBody = ({
       return undefined;
     }
     return (sessionId) => {
-      const path = parseSessionPath(sessionId, levels.length);
+      const path = parseSessionPath(sessionId);
       return path ? { path, levelNames: levels } : undefined;
     };
   }, [sessionHierarchy]);
