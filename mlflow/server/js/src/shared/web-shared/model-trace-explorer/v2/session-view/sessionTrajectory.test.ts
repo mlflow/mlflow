@@ -172,6 +172,34 @@ describe('extractSessionTurnTrajectory', () => {
     ]);
   });
 
+  it("leaves earlier turns' tool calls in the chat history out of the fallback", () => {
+    const call = (id: string, name: string) => ({ id, type: 'function', function: { name, arguments: '{}' } });
+    const { steps } = extractSessionTurnTrajectory(
+      createTrace([
+        root(
+          { query: 'Q2' },
+          { answer: 'A2' },
+          {
+            'mlflow.chat.messages': [
+              { role: 'user', content: 'Q1' },
+              { role: 'assistant', content: '', reasoning: 'old thought', tool_calls: [call('c1', 'lookup_order')] },
+              { role: 'tool', tool_call_id: 'c1', content: 'shipped' },
+              { role: 'assistant', content: 'A1' },
+              { role: 'user', content: 'Q2' },
+              { role: 'assistant', content: '', tool_calls: [call('c2', 'update_address')] },
+              { role: 'tool', tool_call_id: 'c2', content: 'ok' },
+              { role: 'assistant', content: 'A2' },
+            ],
+          },
+        ),
+      ]),
+    );
+
+    expect(steps).toMatchObject([
+      { kind: 'tool_group', group: { items: [{ name: 'update_address', outputText: 'ok' }] } },
+    ]);
+  });
+
   it('builds bubble previews from key-value inputs and outputs', () => {
     const result = extractSessionTurnTrajectory(
       createTrace([root({ user_id: 'u1', query: 'What is MLflow?' }, { answer: 'An ML platform.' })]),

@@ -179,7 +179,9 @@ function extractTrajectoryStepsFromTree(rootSpan: ModelTraceSpanNode, traceId: s
   if (steps.length > 0) return steps;
 
   // Fallback when there are no child spans: read reasoning and tool calls from the root's chat messages.
-  const chatMessages = rootSpan.chatMessages ?? [];
+  // Only use the current turn; earlier turns may be included as conversation history.
+  const allChatMessages = rootSpan.chatMessages ?? [];
+  const chatMessages = allChatMessages.slice(allChatMessages.findLastIndex((m) => m.role === 'user') + 1);
   const toolOutputByCallId = new Map<string, string>();
   chatMessages.forEach((msg) => {
     if (msg.role === 'tool' && msg.tool_call_id) toolOutputByCallId.set(msg.tool_call_id, serializeValue(msg.content));
