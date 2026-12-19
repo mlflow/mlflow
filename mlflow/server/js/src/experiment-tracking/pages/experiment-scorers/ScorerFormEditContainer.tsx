@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { FormProvider, useForm, useWatch } from 'react-hook-form';
 import { isRunningScorersEnabled } from '../../../common/utils/FeatureUtils';
 import { useUpdateScheduledScorerMutation } from './hooks/useUpdateScheduledScorer';
@@ -40,6 +40,10 @@ const ScorerFormEditContainer: React.FC<ScorerFormEditContainerProps> = ({ exper
 
   // Watch the scorer type from form data
   const scorerType = useWatch({ control, name: 'scorerType' });
+  const savedScorer = useMemo(
+    () => ({ name: existingScorer.name, version: existingScorer.version }),
+    [existingScorer.name, existingScorer.version],
+  );
 
   const onFormSubmit = (data: ScorerFormData) => {
     try {
@@ -101,6 +105,10 @@ const ScorerFormEditContainer: React.FC<ScorerFormEditContainerProps> = ({ exper
           handleCancel={handleCancel}
           isSubmitDisabled={isSubmitDisabled}
           experimentId={experimentId}
+          savedScorer={savedScorer}
+          // A custom-code scorer can't be saved here, and its editable fields only schedule
+          // automatic evaluation, which a dry run ignores.
+          hasUnsavedChanges={isDirty && scorerType !== 'custom-code'}
         />
       </FormProvider>
     </div>

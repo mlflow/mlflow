@@ -2240,6 +2240,10 @@ module.exports = {
   "mlflow.schema_table.header.type": "",
   "mlflow.schema_table.search_input": "",
 
+  // -- mlflow.scorer-preview --
+  "mlflow.scorer-preview.run-mode": "",
+  "mlflow.scorer-preview.run-mode.info": "",
+
   // -- mlflow.settings --
   "mlflow.settings.demo.clear-all-button": "",
   "mlflow.settings.demo.confirm-modal": "",

@@ -100,6 +100,107 @@ describe('useEvaluateTracesAsync', () => {
     jest.clearAllMocks();
   });
 
+  it('dry runs the saved scorer and shows why a trace was not scored', async () => {
+    const experimentId = 'exp-123';
+    const traces = new Map([
+      ['trace-1', createMockTrace('trace-1')],
+      ['trace-2', createMockTrace('trace-2')],
+    ]);
+    let invokeBody: any;
+    server.use(
+      rest.post('ajax-api/3.0/mlflow/scorer/invoke', async (req, res, ctx) => {
+        invokeBody = await req.json();
+        return res(ctx.json({ jobs: [{ job_id: 'job-1' }] }));
+      }),
+      rest.get('ajax-api/3.0/jobs/job-1', (_req, res, ctx) =>
+        res(
+          ctx.json({
+            status: 'SUCCEEDED',
+            result: {
+              'trace-1': {
+                assessments: [{ assessment_name: 'quality', feedback: { value: 'yes' } }],
+                failures: [],
+                status: 'OK',
+                reason: null,
+              },
+              'trace-2': {
+                assessments: [],
+                failures: [],
+                status: 'NOT_SCORED',
+                reason:
+                  'This trace would be skipped by a scheduled scorer because it was logged during an MLflow run, for example by mlflow.genai.evaluate().',
+              },
+            },
+          }),
+        ),
+      ),
+    );
+    setupTraceFetchHandlers(server, traces);
+    const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+
+    act(() => {
+      result.current[0]({
+        itemIds: ['trace-1', 'trace-2'],
+        locations: [{ mlflow_experiment: { experiment_id: experimentId }, type: 'MLFLOW_EXPERIMENT' }],
+        experimentId,
+        judgeInstructions: '',
+        serializedScorer: JSON.stringify({ name: 'quality' }),
+        dryRunScorer: { name: 'quality', version: 2 },
+      });
+    });
+    await waitFor(() => expect(result.current[1].latestEvaluation).toHaveLength(2));
+
+    expect(invokeBody).toMatchObject({
+      experiment_id: experimentId,
+      trace_ids: ['trace-1', 'trace-2'],
+      scorer_name: 'quality',
+      scorer_version: 2,
+      run_as_online_job: true,
+    });
+    const [scored, notScored] = result.current[1].latestEvaluation as JudgeEvaluationResult[];
+    expect(scored.error).toBeNull();
+    expect(scored.results).toEqual([{ assessment_name: 'quality', feedback: { value: 'yes' } }]);
+    expect(notScored.error).toBeNull();
+    expect(notScored.results).toEqual([
+      {
+        assessment_name: 'quality',
+        feedback: {
+          error: {
+            error_code: 'NOT_SCORED',
+            error_message:
+              'This trace would be skipped by a scheduled scorer because it was logged during an MLflow run, for example by mlflow.genai.evaluate().',
+          },
+        },
+      },
+    ]);
+  });
+
+  it('says a dry run was stopped when it runs past its time limit', async () => {
+    server.use(
+      rest.post('ajax-api/3.0/mlflow/scorer/invoke', (_req, res, ctx) =>
+        res(ctx.json({ jobs: [{ job_id: 'job-1' }] })),
+      ),
+      rest.get('ajax-api/3.0/jobs/job-1', (_req, res, ctx) => res(ctx.json({ status: 'TIMEOUT', result: null }))),
+    );
+    setupTraceFetchHandlers(server, new Map([['trace-1', createMockTrace('trace-1')]]));
+    const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+
+    act(() => {
+      result.current[0]({
+        itemIds: ['trace-1'],
+        locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' }],
+        experimentId: 'exp-123',
+        judgeInstructions: '',
+        serializedScorer: JSON.stringify({ name: 'quality' }),
+        dryRunScorer: { name: 'quality', version: 2 },
+      });
+    });
+
+    await waitFor(() =>
+      expect(result.current[1].error?.message).toBe('The dry run took longer than 5 minutes and was stopped.'),
+    );
+  });
+
   describe('Happy Path - Job Initiation and Job Succeeds', () => {
     it('should successfully start evaluation job and return results when job succeeds', async () => {
       const traceId = 'trace-1';

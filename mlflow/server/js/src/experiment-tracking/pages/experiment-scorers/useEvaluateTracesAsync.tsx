@@ -10,7 +10,7 @@ import { TrackingJobStatus } from '../../../common/hooks/useGetTrackingServerJob
 import { compact, uniq, zipObject } from 'lodash';
 import type { SessionForEvaluation } from './useGetSessionsForEvaluation';
 import { useGetSessionsForEvaluation } from './useGetSessionsForEvaluation';
-import { ScorerEvaluationScope } from './constants';
+import { DRY_RUN_TIMEOUT_MINUTES, ScorerEvaluationScope } from './constants';
 import { parseJSONSafe } from '../../../common/utils/TagUtils';
 
 const JOB_POLLING_INTERVAL = 1500;
@@ -19,7 +19,12 @@ type JobStatusMap = Record<string, { status: TrackingJobStatus; result?: unknown
 
 type EvaluateTracesAsyncJobResult = Record<
   string,
-  { assessments: FeedbackAssessment[]; failures?: { error_code: string; error_message: string }[] }
+  {
+    assessments: FeedbackAssessment[];
+    failures?: { error_code: string; error_message: string }[];
+    // Why a dry run didn't score the trace
+    reason?: string | null;
+  }
 >;
 
 /** Check if any job is still running or pending */
@@ -45,6 +50,8 @@ export interface ScorerEvaluation {
   sessionsData?: SessionForEvaluation[];
   results?: JudgeEvaluationResult[];
   error?: Error | null;
+  /** The error to show if the job runs past its time limit, for jobs whose limit is known */
+  timeoutMessage?: string;
 }
 
 /** Event payload for scorer state updates */
@@ -149,9 +156,16 @@ const buildResults = (evaluationRequest: ScorerEvaluation): JudgeEvaluationResul
       const traceErrors = traceData?.failures?.map((f) => f.error_message).join(', ');
       // If trace has no data and there were failed jobs, use the default error
       const error = traceErrors || (!traceData && defaultError) || null;
+      // A trace a dry run didn't score shows why, as the scorer's feedback.
+      const notScored: FeedbackAssessment | null = traceData?.reason
+        ? ({
+            assessment_name: evaluationRequest.label,
+            feedback: { error: { error_code: 'NOT_SCORED', error_message: traceData.reason } },
+          } as FeedbackAssessment)
+        : null;
       return {
         trace,
-        results: traceData?.assessments ?? [],
+        results: notScored ? [notScored] : (traceData?.assessments ?? []),
         error,
       };
     }),
@@ -159,11 +173,14 @@ const buildResults = (evaluationRequest: ScorerEvaluation): JudgeEvaluationResul
 };
 
 /** Extract error message from first failed job */
-const extractError = (jobStatuses: JobStatusMap, jobIds: string[]): Error => {
+const extractError = (jobStatuses: JobStatusMap, jobIds: string[], timeoutMessage?: string): Error => {
   for (const jobId of jobIds) {
     const job = jobStatuses[jobId];
     if (job?.status === TrackingJobStatus.FAILED) {
       return new Error(typeof job.result === 'string' ? job.result : 'Job failed');
+    }
+    if (timeoutMessage && job?.status === TrackingJobStatus.TIMEOUT) {
+      return new Error(timeoutMessage);
     }
   }
   return new Error('Unknown error');
@@ -257,7 +274,11 @@ export const useEvaluateTracesAsync = ({
               finishedCallbackRef.current?.({ requestKey: evaluationRequest.requestKey, status, results: evalResults });
             }
           } else if (status === TrackingJobStatus.FAILED) {
-            const error = extractError(evaluationRequest.jobStatuses, evaluationRequest.jobIds);
+            const error = extractError(
+              evaluationRequest.jobStatuses,
+              evaluationRequest.jobIds,
+              evaluationRequest.timeoutMessage,
+            );
             finalizedRef.current.add(evaluationRequest.requestKey);
             next[evaluationRequest.requestKey] = { ...next[evaluationRequest.requestKey], error, isLoading: false };
           }
@@ -287,6 +308,11 @@ export const useEvaluateTracesAsync = ({
           serialized_scorer: evaluateParams.serializedScorer,
           trace_ids: traceIds,
           log_assessments: evaluateParams.saveAssessment,
+          ...(evaluateParams.dryRunScorer && {
+            scorer_name: evaluateParams.dryRunScorer.name,
+            scorer_version: evaluateParams.dryRunScorer.version,
+            run_as_online_job: true,
+          }),
         },
       }),
     onSuccess: (data, { requestKey }) => {
@@ -325,6 +351,9 @@ export const useEvaluateTracesAsync = ({
           jobStatuses: {},
           isLoading: true,
           label: evaluationRequestLabel,
+          ...(params.dryRunScorer && {
+            timeoutMessage: `The dry run took longer than ${DRY_RUN_TIMEOUT_MINUTES} minutes and was stopped.`,
+          }),
         },
       }));
 

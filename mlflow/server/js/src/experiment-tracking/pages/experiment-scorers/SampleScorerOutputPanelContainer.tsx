@@ -3,13 +3,14 @@ import { useSqlWarehouseContextSafe } from '../experiment-page-tabs/SqlWarehouse
 import { createTraceLocationForExperiment } from '@databricks/web-shared/genai-traces-table';
 import type { Control } from 'react-hook-form';
 import { useWatch, useFormState } from 'react-hook-form';
-import { useIntl } from '@databricks/i18n';
+import { FormattedMessage, useIntl } from '@databricks/i18n';
 import { type ScorerFormData } from './utils/scorerTransformUtils';
 import { useEvaluateTraces } from './useEvaluateTraces';
 import SampleScorerOutputPanelRenderer from './SampleScorerOutputPanelRenderer';
 import { convertEvaluationResultToAssessment } from './llmScorerUtils';
 import { extractTemplateVariables } from '../../utils/evaluationUtils';
-import { ASSESSMENT_NAME_TEMPLATE_MAPPING, ScorerEvaluationScope } from './constants';
+import { ASSESSMENT_NAME_TEMPLATE_MAPPING, MAX_DRY_RUN_TRACE_COUNT, ScorerEvaluationScope } from './constants';
+import { ScorerPreviewRunModeSelector, type ScorerPreviewRunMode } from './ScorerPreviewRunModeSelector';
 
 import { LLM_TEMPLATE, isGuidelinesTemplate } from './types';
 import { coerceToEnum } from '../../../shared/web-shared/utils';
@@ -31,6 +32,10 @@ interface SampleScorerOutputPanelContainerProps {
   isSessionLevelScorer?: boolean;
   selectedItemIds: string[];
   onSelectedItemIdsChange: (itemIds: string[]) => void;
+  // The saved scorer being edited, which a dry run runs. Unset while creating a scorer.
+  savedScorer?: { name: string; version?: number };
+  // Whether the form has edits that aren't saved, which a dry run wouldn't test
+  hasUnsavedChanges?: boolean;
 }
 
 const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContainerProps> = ({
@@ -40,6 +45,8 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
   isSessionLevelScorer,
   selectedItemIds,
   onSelectedItemIdsChange,
+  savedScorer,
+  hasUnsavedChanges,
 }) => {
   const intl = useIntl();
   const {
@@ -58,6 +65,10 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
   const isInstructionsJudge = useWatch({ control, name: 'isInstructionsJudge' });
   const evaluationScopeFormValue = useWatch({ control, name: 'evaluationScope' });
   const evaluationScope = coerceToEnum(ScorerEvaluationScope, evaluationScopeFormValue, ScorerEvaluationScope.TRACES);
+  const scorerType = useWatch({ control, name: 'scorerType' });
+  // Custom code scorers have no quick test here, so they can only be dry run.
+  const isCustomCode = scorerType === 'custom-code';
+  const [runMode, setRunMode] = useState<ScorerPreviewRunMode>('quick');
 
   const getSerializedScorerFromForm = useGetSerializedScorerFromForm();
 
@@ -74,8 +85,52 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
     setCurrentTraceIndex(0);
   }, [llmTemplate, reset]);
 
+  const dryRunUnavailableReason = useMemo(() => {
+    if (savedScorer?.version === undefined) {
+      return intl.formatMessage({
+        defaultMessage: 'Save the scorer first. A dry run runs the saved version.',
+        description: 'Why a scorer that is not saved yet cannot be dry run',
+      });
+    }
+    if (isSessionLevelScorer) {
+      return intl.formatMessage({
+        defaultMessage: "Dry runs don't support session-level scorers yet",
+        description: 'Why a session-level scorer cannot be dry run',
+      });
+    }
+    return undefined;
+  }, [savedScorer, isSessionLevelScorer, intl]);
+  const isDryRun = !dryRunUnavailableReason && (isCustomCode || runMode === 'dryRun');
+
+  const handleRunModeChange = useCallback(
+    (mode: ScorerPreviewRunMode) => {
+      setRunMode(mode);
+      reset();
+      setCurrentTraceIndex(0);
+    },
+    [reset],
+  );
+
   // Handle the "Run scorer" button click
   const handleRunScorer = useCallback(async () => {
+    if (isDryRun && savedScorer?.version !== undefined) {
+      setCurrentTraceIndex(0);
+      try {
+        await evaluateTraces({
+          itemIds: selectedItemIds,
+          locations: traceSearchLocations,
+          judgeInstructions: '',
+          experimentId,
+          // The server runs the stored scorer, so the form's edits aren't sent.
+          serializedScorer: JSON.stringify({ name: savedScorer.name }),
+          evaluationScope,
+          dryRunScorer: { name: savedScorer.name, version: savedScorer.version },
+        });
+      } catch (error) {
+        // Error is already handled by the hook's error state
+      }
+      return;
+    }
     // Validate inputs based on mode
     if (isInstructionsJudge ? !judgeInstructions : !llmTemplate) {
       return;
@@ -118,6 +173,8 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
     }
     // prettier-ignore
   }, [
+    isDryRun,
+    savedScorer,
     isInstructionsJudge,
     judgeInstructions,
     llmTemplate,
@@ -146,7 +203,7 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
 
   // Convert judge evaluation result to assessments for display
   const assessments = useMemo(() => {
-    if (!currentEvalResult || !llmTemplate) {
+    if (!currentEvalResult || (!llmTemplate && !isCustomCode)) {
       return undefined;
     }
 
@@ -169,7 +226,7 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
         index,
       );
     });
-  }, [currentEvalResult, isInstructionsJudge, llmTemplate, scorerName]);
+  }, [currentEvalResult, isInstructionsJudge, isCustomCode, llmTemplate, scorerName]);
 
   // Check if instructions contain {{trace}} variable (only supported when agentic judges are enabled)
   const isTraceVariableBlocked = useMemo(() => {
@@ -195,6 +252,34 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
 
   // Determine tooltip message based on why the button is disabled
   const runScorerDisabledReason = useMemo(() => {
+    if (isCustomCode && dryRunUnavailableReason) {
+      return dryRunUnavailableReason;
+    }
+    if (isDryRun) {
+      if (hasUnsavedChanges) {
+        return intl.formatMessage({
+          defaultMessage: 'Save your changes first. A dry run runs the saved version.',
+          description: 'Tooltip on the run button when a scorer has unsaved changes and so cannot be dry run',
+        });
+      }
+      if (selectedItemIds.length > MAX_DRY_RUN_TRACE_COUNT) {
+        return intl.formatMessage(
+          {
+            defaultMessage: 'A dry run runs on at most {max} traces. Choose {max} or fewer.',
+            description: 'Tooltip on the run button when more traces are chosen than a dry run scores',
+          },
+          { max: MAX_DRY_RUN_TRACE_COUNT },
+        );
+      }
+      if (selectedItemIds.length === 0) {
+        return intl.formatMessage({
+          defaultMessage: 'Please select traces to run the judge',
+          description: 'Tooltip message when no traces are selected',
+        });
+      }
+      return undefined;
+    }
+
     // Highest precedence: template/scope not supported at all
     if (isUnsupportedTemplate) {
       return intl.formatMessage({
@@ -289,6 +374,10 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
     }
     return undefined;
   }, [
+    isCustomCode,
+    dryRunUnavailableReason,
+    isDryRun,
+    hasUnsavedChanges,
     isSessionLevelScorer,
     modelValue,
     isInstructionsJudge,
@@ -304,6 +393,13 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
   ]);
 
   const isRunScorerDisabled = Boolean(runScorerDisabledReason);
+  const unsavedChangesWarning =
+    isDryRun && hasUnsavedChanges
+      ? intl.formatMessage({
+          defaultMessage: 'Edits to your scorer are detected. Make sure to save before running this test.',
+          description: 'Warning in the scorer preview that a dry run runs the saved version, not unsaved edits',
+        })
+      : undefined;
 
   return (
     <SampleScorerOutputPanelRenderer
@@ -323,6 +419,24 @@ const SampleScorerOutputPanelContainer: React.FC<SampleScorerOutputPanelContaine
       totalTraces={data?.length ?? 0}
       selectedItemIds={selectedItemIds}
       onSelectedItemIdsChange={onSelectedItemIdsChange}
+      runModeSelector={
+        <ScorerPreviewRunModeSelector
+          mode={isDryRun ? 'dryRun' : 'quick'}
+          onChange={handleRunModeChange}
+          disabled={isLoading}
+          isDryRunOnly={isCustomCode}
+          dryRunUnavailableReason={dryRunUnavailableReason}
+          warning={unsavedChangesWarning}
+        />
+      }
+      loadingNote={
+        isDryRun && (
+          <FormattedMessage
+            defaultMessage="This may take a few minutes before results populate here."
+            description="Shown while a scorer dry run runs, which takes longer than a quick test"
+          />
+        )
+      }
     />
   );
 };
