@@ -98,3 +98,37 @@ def test_import_atif_bad_file_names_the_file(tmp_path, experiment_id):
     assert f"Failed to import {bad}" in result.output
     # The good file was imported before the failure and its trace ID was printed.
     assert result.output.splitlines()[0].startswith("tr-")
+
+
+def test_import_atif_unknown_experiment_fails(tmp_path):
+    doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
+
+    result = CliRunner().invoke(commands, ["import-atif", str(doc), "-x", "99999"])
+
+    assert result.exit_code == 1
+    assert "No Experiment with id=99999" in result.output
+
+
+def test_import_atif_malformed_row_names_the_file(tmp_path, experiment_id):
+    doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
+    rows = doc.read_text().splitlines()
+    step = json.loads(rows[2])
+    step["step"]["content"] = "hi"
+    doc.write_text("\n".join([*rows[:2], json.dumps(step)]) + "\n")
+
+    result = CliRunner().invoke(commands, ["import-atif", str(doc), "-x", experiment_id])
+
+    assert result.exit_code == 1
+    assert f"Failed to import {doc}: Invalid ATIF trajectory 'traj-a'" in result.output
+
+
+def test_import_atif_relative_path_starting_with_brace(tmp_path, experiment_id, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _write_doc(tmp_path / "{brace}.atif.jsonl", "traj-a")
+
+    result = CliRunner().invoke(
+        commands, ["import-atif", "{brace}.atif.jsonl", "-x", experiment_id]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.output.strip().startswith("tr-")
