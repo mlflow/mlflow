@@ -742,6 +742,61 @@ def test_fastapi_cors_allows_configured_origin(monkeypatch: pytest.MonkeyPatch):
     assert response.headers.get("access-control-allow-origin") is None
 
 
+@pytest.mark.parametrize(
+    ("allowed_origins", "origin", "expected_cors_header"),
+    [
+        ("https://*.example.com", "https://app.example.com", "https://app.example.com"),
+        ("https://*.example.com", "https://APP.example.com", "https://APP.example.com"),
+        ("https://*.example.com", "https://sub.app.example.com", "https://sub.app.example.com"),
+        ("https://*.example.com", "https://xexample.com.other.com", None),
+        ("https://*.example.com", "https://app.example.com.other.com", None),
+        ("https://*.example.com", "http://app.example.com", None),
+        (
+            "https://app.example.com:*",
+            "https://app.example.com:8443",
+            "https://app.example.com:8443",
+        ),
+        ("https://app.example.com:*", "https://app.example.com.other.com:8443", None),
+        ("http://[fd00::1]:3000", "http://[fd00::1]:3000", "http://[fd00::1]:3000"),
+        ("http://[fd00::1]:3000", "http://1:3000", None),
+        ("https://app.example.com", "https://app.example.com", "https://app.example.com"),
+        ("https://app.example.com", "https://app.example.com.other.com", None),
+        ("https://*.example.com", "http://localhost:3000", "http://localhost:3000"),
+    ],
+)
+def test_fastapi_wildcard_origins_cors_headers(
+    allowed_origins, origin, expected_cors_header, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("MLFLOW_SERVER_CORS_ALLOWED_ORIGINS", allowed_origins)
+
+    app = FastAPI()
+
+    @app.api_route("/api/2.0/mlflow/experiments/list", methods=["GET", "POST", "OPTIONS"])
+    async def api_endpoint():
+        return {"ok": True}
+
+    init_fastapi_security(app)
+    client = TestClient(app, raise_server_exceptions=False)
+
+    response = client.get(
+        "/api/2.0/mlflow/experiments/list",
+        headers={"Host": "localhost", "Origin": origin},
+    )
+    assert response.headers.get("access-control-allow-origin") == expected_cors_header
+
+    preflight = client.options(
+        "/api/2.0/mlflow/experiments/list",
+        headers={
+            "Host": "localhost",
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert preflight.headers.get("access-control-allow-origin") == expected_cors_header
+    assert (preflight.status_code < 400) == (expected_cors_header is not None)
+
+
 @pytest.mark.parametrize("root_path", ["", "/proxy", "/proxy/"])
 @pytest.mark.parametrize(
     ("origin", "expected_status"),
