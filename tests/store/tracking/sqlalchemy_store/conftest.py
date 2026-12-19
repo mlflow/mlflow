@@ -1,4 +1,5 @@
 import json
+import re
 import time
 import uuid
 from pathlib import Path
@@ -69,6 +70,7 @@ ARTIFACT_URI = "artifact_folder"
 pytestmark = pytest.mark.notrackingurimock
 
 IS_MSSQL = MLFLOW_TRACKING_URI.get() and MLFLOW_TRACKING_URI.get().startswith("mssql+pyodbc")
+IS_SQLITE = not MLFLOW_TRACKING_URI.get() or MLFLOW_TRACKING_URI.get().startswith("sqlite")
 
 
 @pytest.fixture(params=[False, True], ids=["workspace-disabled", "workspace-enabled"])
@@ -365,6 +367,24 @@ def create_test_otel_span(
         status=trace_api.Status(status_code, status_description),
         resource=_OTelResource.get_empty(),
     )
+
+
+def _record_sqlite_regexp_inputs(store: SqlAlchemyStore) -> list[str]:
+    """Return a list that collects every value the SQLite `REGEXP` function is evaluated on."""
+    inputs = []
+
+    def regexp(pattern, value):
+        inputs.append(value)
+        return value is not None and re.search(pattern, value) is not None
+
+    sqlalchemy.event.listen(
+        store.engine,
+        "connect",
+        lambda dbapi_conn, _: dbapi_conn.create_function("regexp", 2, regexp),
+    )
+    # Pooled connections were opened before the listener was added.
+    store.engine.dispose()
+    return inputs
 
 
 def _create_trace(
