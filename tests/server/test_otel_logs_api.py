@@ -279,6 +279,31 @@ def test_message_events_split_across_posts_are_all_translated_into_span_inputs(
     ]
 
 
+def test_root_span_messages_split_across_posts_refresh_the_request_preview(
+    client, store, experiment_id
+):
+    _ingest_trace(client, experiment_id)
+
+    for role in ["system", "user"]:
+        _post_logs(
+            client,
+            experiment_id,
+            {
+                "span_id": _ROOT_SPAN_ID,
+                "event_name": f"gen_ai.{role}.message",
+                "body": {"content": role, "role": role},
+            },
+        )
+
+    trace = store.get_trace(_MLFLOW_TRACE_ID)
+    root = next(s for s in trace.data.spans if s.parent_id is None)
+    assert root.inputs == [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "user"},
+    ]
+    assert json.loads(trace.info.request_preview) == root.inputs
+
+
 def test_stores_without_event_appends_return_501(client, store, experiment_id, monkeypatch):
     def append_span_events(location, events):
         raise MlflowNotImplementedException()

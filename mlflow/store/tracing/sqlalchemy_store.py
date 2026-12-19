@@ -3045,16 +3045,16 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 t.request_id: t
                 for t in self._trace_row_lock_query(session, writable_trace_ids).all()
             }
-            span_rows = (
-                session
-                .query(SqlSpan)
-                .filter(
-                    SqlSpan.trace_id.in_(writable_trace_ids),
-                    SqlSpan.content != "",
-                    or_(SqlSpan.parent_span_id.is_(None), SqlSpan.span_id.in_(span_ids)),
-                )
-                .all()
+            span_rows_query = session.query(SqlSpan).filter(
+                SqlSpan.trace_id.in_(writable_trace_ids),
+                SqlSpan.content != "",
+                or_(SqlSpan.parent_span_id.is_(None), SqlSpan.span_id.in_(span_ids)),
             )
+            # A locking read on MySQL sees events committed while we waited for the trace row lock
+            # (see _stored_span_rows_query).
+            if self._tracking_store.db_type == MYSQL:
+                span_rows_query = span_rows_query.with_for_update()
+            span_rows = span_rows_query.all()
             rows_by_key = {(row.trace_id, row.span_id): row for row in span_rows}
             root_span_ids = {
                 row.trace_id: row.span_id for row in span_rows if row.parent_span_id is None
@@ -3082,11 +3082,24 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 # The translator only fills absent inputs/outputs, so drop the ones it derived from
                 # the previous events to recompute them from all of them. Explicit values stay.
                 attributes = span_dict.get("attributes", {})
-                for key, derive in (
-                    (SpanAttributeKey.INPUTS, _get_input_value),
-                    (SpanAttributeKey.OUTPUTS, _get_output_value),
+                stale_previews = {}
+                for key, derive, preview, role in (
+                    (
+                        SpanAttributeKey.INPUTS,
+                        _get_input_value,
+                        SqlTraceInfo.request_preview,
+                        "user",
+                    ),
+                    (
+                        SpanAttributeKey.OUTPUTS,
+                        _get_output_value,
+                        SqlTraceInfo.response_preview,
+                        "assistant",
+                    ),
                 ):
                     if key in attributes and attributes[key] == derive(attributes, previous_events):
+                        old_preview = _get_truncated_preview(attributes[key], role=role)
+                        stale_previews[key] = (preview, role, old_preview)
                         del attributes[key]
 
                 # Re-translate so input/output attributes derived from the new events are stored,
@@ -3094,11 +3107,23 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 translated = translate_span_when_storing(Span.from_dict(span_dict))
                 row.content = self._serialize_span_content(translated)
                 updated_trace_ids.add(row.trace_id)
-                if row.parent_span_id is None and (
-                    update_dict := self._update_trace_info_attributes(
-                        trace_infos[row.trace_id], translated
-                    )
-                ):
+                if row.parent_span_id is not None:
+                    continue
+                update_dict = self._update_trace_info_attributes(
+                    trace_infos[row.trace_id], translated
+                )
+                new_attributes = translated.get("attributes", {})
+                for key, (preview, role, old_preview) in stale_previews.items():
+                    if value := new_attributes.get(key):
+                        # Refresh only a preview derived from the old value, never a custom one.
+                        update_dict[preview] = case(
+                            (
+                                or_(preview.is_(None), preview == old_preview),
+                                _get_truncated_preview(value, role=role),
+                            ),
+                            else_=preview,
+                        )
+                if update_dict:
                     (
                         session
                         .query(SqlTraceInfo)
