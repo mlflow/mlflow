@@ -16,7 +16,7 @@ def _job(job_id="job-1"):
     return SimpleNamespace(id=job_id, config=SimpleNamespace(job_name="my-job"))
 
 
-def _trial(trial_name, rewards, exception_type=None):
+def _trial(trial_name, rewards, exception_type=None, reward_valid=None):
     return SimpleNamespace(
         trial_name=trial_name,
         task_name=trial_name.split("__")[0],
@@ -26,6 +26,7 @@ def _trial(trial_name, rewards, exception_type=None):
         ),
         verifier_result=None if rewards is None else SimpleNamespace(rewards=rewards),
         exception_info=exception_type and SimpleNamespace(exception_type=exception_type),
+        reward_valid=bool(rewards) if reward_valid is None else reward_valid,
     )
 
 
@@ -134,6 +135,20 @@ def test_resume_reuses_run_and_skips_logged_rewards():
     assert len(mlflow.get_trace(trace_id).info.assessments) == 1
 
 
+def test_skips_invalid_rewards():
+    trace_id = _start_trace()
+    trials = [
+        _trial("hello-file__a", {"reward": 1.0}),
+        _trial("hello-file__b", {"reward": 0.0}, "ApiRateLimitError", reward_valid=False),
+    ]
+    run_id = _run_plugin(_job(), _job_result(trials), {"hello-file__b": trace_id})
+
+    assert MlflowClient().get_run(run_id).data.metrics["reward/mean"] == 1.0
+    trace = mlflow.get_trace(trace_id)
+    assert trace.info.assessments == []
+    assert trace.info.tags["harbor.exception_type"] == "ApiRateLimitError"
+
+
 def test_multiple_evals_prefix_pass_at_k():
     evals = {
         "a__m__d": SimpleNamespace(pass_at_k={1: 1.0}),
@@ -146,12 +161,16 @@ def test_multiple_evals_prefix_pass_at_k():
     assert metrics["b__m__d/pass_at_1"] == 0.0
 
 
-def test_uses_experiment_name_env_var(monkeypatch):
-    monkeypatch.setenv("MLFLOW_EXPERIMENT_NAME", "from-env")
+@pytest.mark.parametrize(("env_value", "expected"), [("from-env", "from-env"), (None, "my-job")])
+def test_experiment_name_fallbacks(monkeypatch, env_value, expected):
+    if env_value:
+        monkeypatch.setenv("MLFLOW_EXPERIMENT_NAME", env_value)
+    else:
+        monkeypatch.delenv("MLFLOW_EXPERIMENT_NAME", raising=False)
     run_id = _run_plugin(_job(), _job_result([]), {}, experiment_name=None)
 
     experiment_id = MlflowClient().get_run(run_id).info.experiment_id
-    assert mlflow.get_experiment(experiment_id).name == "from-env"
+    assert mlflow.get_experiment(experiment_id).name == expected
 
 
 @pytest.mark.parametrize("failing", ["create_run", "log_batch"])

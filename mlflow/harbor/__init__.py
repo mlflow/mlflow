@@ -30,7 +30,6 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracing.assessment import log_feedback
 from mlflow.tracing.utils import generate_mlflow_trace_id_from_otel_trace_id
 from mlflow.tracking import MlflowClient
-from mlflow.tracking.default_experiment import DEFAULT_EXPERIMENT_ID
 from mlflow.tracking.fluent import set_experiment
 from mlflow.utils.time import get_current_time_millis
 
@@ -61,8 +60,8 @@ class MlflowHarborPlugin:
 
     Args:
         experiment_name: The MLflow experiment to log to. Defaults to the
-            ``MLFLOW_EXPERIMENT_NAME`` environment variable, which ``atif2otel`` also reads,
-            and then to the default experiment.
+            ``MLFLOW_EXPERIMENT_NAME`` environment variable and then to the job name, the same
+            fallbacks as ``atif2otel``.
     """
 
     def __init__(self, *, experiment_name: str | None = None) -> None:
@@ -99,11 +98,8 @@ class MlflowHarborPlugin:
             )
 
     def _start_run(self, job: "Job") -> str:
-        experiment_id = (
-            set_experiment(self._experiment_name).experiment_id
-            if self._experiment_name
-            else DEFAULT_EXPERIMENT_ID
-        )
+        # atif2otel falls back to the job name, so use the same experiment for the run.
+        experiment_id = set_experiment(self._experiment_name or job.config.job_name).experiment_id
         job_id = str(job.id)
         runs = self._client.search_runs(
             [experiment_id], filter_string=f"tags.`{JOB_ID_TAG}` = '{job_id}'", max_results=1
@@ -154,8 +150,9 @@ class MlflowHarborPlugin:
             self._client.set_trace_tag(trace_id, key, value)
 
         logged = {a.name for a in trace.info.assessments if a.source == VERIFIER_SOURCE}
-        rewards = trial.verifier_result.rewards if trial.verifier_result else None
-        for name, value in (rewards or {}).items():
+        # Harbor excludes rewards of trials that failed for reasons such as API errors.
+        rewards = trial.verifier_result.rewards if trial.reward_valid else {}
+        for name, value in rewards.items():
             if name not in logged:
                 log_feedback(trace_id=trace_id, name=name, value=value, source=VERIFIER_SOURCE)
         return trace_id
@@ -176,7 +173,7 @@ def _job_metrics(job_result: "JobResult") -> list[Metric]:
     stats = job_result.stats
     rewards: dict[str, list[float]] = defaultdict(list)
     for trial in job_result.trial_results:
-        if trial.verifier_result and trial.verifier_result.rewards:
+        if trial.reward_valid:
             for name, value in trial.verifier_result.rewards.items():
                 rewards[name].append(value)
 
