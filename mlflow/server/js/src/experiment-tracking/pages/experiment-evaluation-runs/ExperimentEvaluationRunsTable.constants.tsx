@@ -15,6 +15,7 @@ import {
 import type { ColumnDef } from '@tanstack/react-table';
 import type { Theme, Interpolation } from '@emotion/react';
 import type { RunEntityOrGroupData } from './ExperimentEvaluationRunsPage.utils';
+import { getDisplayedEvalRunDatasetInput } from '../eval-run-details/datasetLineage';
 import { ExperimentEvaluationRunsPageMode } from './hooks/useExperimentEvaluationRunsPageMode';
 import { EvalRunsVisibilityHeaderCell } from './EvalRunsVisibilityHeaderCell';
 import { SelectAllHeaderCell } from './EvalRunsSelectAllHeaderCell';
@@ -282,7 +283,7 @@ export const getExperimentEvalRunsDefaultColumns = (
             enableSorting: true,
             sortingFn: 'alphanumeric' as const,
             accessorFn: (row: RunEntityOrGroupData) =>
-              'subRuns' in row ? undefined : row.inputs?.datasetInputs?.[0]?.dataset?.name,
+              'subRuns' in row ? undefined : getDisplayedEvalRunDatasetInput(row.inputs?.datasetInputs)?.dataset?.name,
           }
         : {}),
       meta: {
@@ -301,7 +302,9 @@ export const getExperimentEvalRunsDefaultColumns = (
             enableSorting: true,
             sortingFn: 'alphanumeric',
             accessorFn: (row: RunEntityOrGroupData) =>
-              'subRuns' in row ? undefined : row.inputs?.datasetInputs?.[0]?.dataset?.digest,
+              'subRuns' in row
+                ? undefined
+                : getDisplayedEvalRunDatasetInput(row.inputs?.datasetInputs)?.dataset?.digest,
             meta: {
               styles: {
                 minWidth: 80,
