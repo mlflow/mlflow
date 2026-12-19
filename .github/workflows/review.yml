@@ -31,7 +31,7 @@ on:
         default: high
         options: [low, medium, high, xhigh, max]
       dry_run:
-        description: "Preview without posting a review or uploading media (required off the default branch)"
+        description: "Preview without posting a review or uploading media"
         required: false
         type: boolean
         default: true
@@ -63,8 +63,7 @@ jobs:
   gate:
     if: >-
       github.repository == 'mlflow/mlflow' && vars.REVIEW_DISABLED != 'true' &&
-      ((github.event_name == 'workflow_dispatch' &&
-        (inputs.dry_run || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) ||
+      (github.event_name == 'workflow_dispatch' ||
        (github.event.issue.pull_request != null && github.event.issue.state == 'open' &&
         (github.event.comment.user.login == 'mlflow-app[bot]' ||
          contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)) &&
@@ -464,10 +463,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # OIDC applies to every step in a job, so previews need a separate read-only job.
   publish:
     needs: [gate, review]
-    if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -475,9 +472,9 @@ jobs:
       id-token: write
       pull-requests: read
     # Keep absolute media references from the review payload valid on this runner.
-    env: &publish-env
+    env:
       REVIEW_TMP_DIR: /tmp/review
-    steps: &publish-steps
+    steps:
       - name: Checkout trusted workflow files
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -529,19 +526,8 @@ jobs:
           fi
           python3 .claude/skills/review/scripts/cli.py publish "${args[@]}"
 
-  preview:
-    needs: [gate, review]
-    if: github.event_name == 'workflow_dispatch' && inputs.dry_run
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    env: *publish-env
-    steps: *publish-steps
-
   report-failure:
-    needs: [gate, review, publish, preview]
+    needs: [gate, review, publish]
     if: >-
       always() && (needs.gate.outputs.allowed == 'true' || needs.gate.outputs.conflict != '') &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))

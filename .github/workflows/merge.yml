@@ -67,9 +67,6 @@ jobs:
     outputs:
       candidates: ${{ steps.collect.outputs.candidates }}
       cached_verdicts: ${{ steps.collect.outputs.cached_verdicts }}
-      mint_token: >-
-        ${{ env.AUTO_MERGE == 'true' &&
-            (steps.collect.outputs.candidates != '[]' || steps.collect.outputs.cached_verdicts != '[]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -219,7 +216,9 @@ jobs:
   auto-merge:
     needs: [collect, assess]
     if: >-
-      !cancelled() && needs.collect.result == 'success' && needs.collect.outputs.mint_token == 'true'
+      !cancelled() && needs.collect.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' || needs.collect.outputs.candidates != '[]' ||
+       needs.collect.outputs.cached_verdicts != '[]')
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
@@ -228,7 +227,7 @@ jobs:
       id-token: write
       issues: read
       pull-requests: read
-    steps: &merge-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -242,7 +241,9 @@ jobs:
           path: ${{ runner.temp }}/verdicts
       - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
-        if: needs.collect.outputs.mint_token == 'true'
+        if: >-
+          env.AUTO_MERGE == 'true' &&
+          (needs.collect.outputs.candidates != '[]' || needs.collect.outputs.cached_verdicts != '[]')
         with:
           client-id: ${{ secrets.REVIEW_CLIENT_ID }}
           owner: mlflow
@@ -260,19 +261,3 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           python3 .claude/skills/merge-check/scripts/merge.py auto-merge
-
-  # Keep the summary for runs that don't need a token without granting OIDC access.
-  preview:
-    needs: [collect, assess]
-    if: >-
-      !cancelled() && needs.collect.result == 'success' && needs.collect.outputs.mint_token != 'true' &&
-      (github.event_name == 'workflow_dispatch' || needs.collect.outputs.candidates != '[]' ||
-       needs.collect.outputs.cached_verdicts != '[]')
-    runs-on: ubuntu-slim
-    timeout-minutes: 15
-    permissions:
-      actions: read
-      contents: read
-      issues: read
-      pull-requests: read
-    steps: *merge-steps
