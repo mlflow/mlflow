@@ -169,10 +169,7 @@ def test_import_failures_and_lineage():
         ([], "must start with a `meta` record"),
         ([{"type": "trajectory"}], "must start with a `meta` record"),
         ([{"type": "meta", "meta": {"schema_version": "ATIF-v1.6"}}], "Unsupported ATIF schema"),
-        (
-            [{"type": "meta", "meta": {"schema_version": "ATIF-v2.0", "document_type": "events"}}],
-            "Only ATIF `trajectories`",
-        ),
+        ([{"type": "meta", "meta": {**_META["meta"], "document_type": "events"}}], "Only ATIF"),
     ],
 )
 def test_import_rejects_invalid_documents(records, match):
@@ -190,19 +187,28 @@ def test_import_ignores_trace_sampling(monkeypatch):
     assert [t.info.trace_metadata[TRAJECTORY_ID_METADATA] for t in traces] == ["t0", "t1", "t2"]
 
 
-def test_import_raises_when_tracing_disabled():
+def test_import_rejects_unknown_experiment_and_disabled_tracing():
+    records = [_META, *_trajectory("t", _STEPS[:1])]
+    with pytest.raises(MlflowException, match="No Experiment with id=999"):
+        import_atif(records, experiment_id="999")
     mlflow.tracing.disable()
     with pytest.raises(MlflowException, match="Tracing is disabled"):
-        import_atif([_META, *_trajectory("t", _STEPS[:1])])
-
-
-def test_import_rejects_malformed_trajectory():
-    bad_step = {**_STEPS[2], "end_time": "not-a-time"}
-    records = [_META, *_trajectory("good", _STEPS[:1]), *_trajectory("bad", [bad_step])]
-
-    with pytest.raises(MlflowException, match=r"Invalid ATIF trajectory 'bad'.*Invalid isoformat"):
         import_atif(records)
 
-    traces = mlflow.search_traces(return_type="list")
-    states = {t.info.trace_metadata[TRAJECTORY_ID_METADATA]: t.info.state for t in traces}
-    assert states == {"good": TraceState.OK, "bad": TraceState.ERROR}
+
+@pytest.mark.parametrize(
+    ("bad_field", "error"),
+    [({"end_time": "not-a-time"}, "Invalid isoformat"), ({"content": "hi"}, "no attribute 'get'")],
+)
+def test_import_rejects_malformed_trajectory(bad_field, error):
+    bad_step = {**_STEPS[2], **bad_field}
+    records = [_META, *_trajectory("good", _STEPS[:1]), *_trajectory("bad", [bad_step])]
+
+    with pytest.raises(MlflowException, match=rf"Invalid ATIF trajectory 'bad'.*{error}") as e:
+        import_atif(records)
+
+    found = mlflow.search_traces(return_type="list")
+    traces = {t.info.trace_metadata[TRAJECTORY_ID_METADATA]: t.info for t in found}
+    assert all(t.trace_id in str(e.value) for t in traces.values())
+    assert (traces["good"].state, traces["bad"].state) == (TraceState.OK, TraceState.ERROR)
+    assert traces["bad"].execution_duration == 0

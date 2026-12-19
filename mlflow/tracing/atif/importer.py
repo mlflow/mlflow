@@ -11,6 +11,7 @@ from mlflow.entities import LiveSpan, NoOpSpan, SpanStatusCode, SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TokenUsageKey, TraceMetadataKey
 from mlflow.tracing.fluent import _set_sampling_ratio_override, start_span_no_context
+from mlflow.tracking.client import MlflowClient
 from mlflow.tracking.fluent import flush_trace_async_logging
 
 TRAJECTORY_ID_METADATA = "mlflow.atif.trajectoryId"
@@ -44,6 +45,9 @@ def import_atif(
         The IDs of the created traces, in the order their trajectories appear in the document.
     """
     records = _load_records(source)
+    if experiment_id:
+        # The async exporter only warns about a missing experiment, so the traces would be lost.
+        MlflowClient().get_experiment(experiment_id)
     trajectories: dict[str, dict[str, Any]] = {}
     steps: dict[str, list[dict[str, Any]]] = {}
     for record in records[1:]:
@@ -60,13 +64,13 @@ def import_atif(
         try:
             for tid, record in trajectories.items():
                 try:
-                    trace_ids.append(
-                        _log_trajectory(record, steps.get(tid, []), experiment_id, tags, run_id)
+                    _log_trajectory(
+                        record, steps.get(tid, []), experiment_id, tags, run_id, trace_ids
                     )
-                except (KeyError, TypeError, ValueError) as e:
+                except (AttributeError, KeyError, TypeError, ValueError) as e:
                     raise MlflowException.invalid_parameter_value(
-                        f"Invalid ATIF trajectory {tid!r}: {e}. "
-                        f"Traces logged for the trajectories before it: {trace_ids}"
+                        f"Invalid ATIF trajectory {tid!r}: {e}. Traces logged so far, with any "
+                        f"partial trace of this trajectory marked ERROR: {trace_ids}"
                     ) from e
         finally:
             flush_trace_async_logging()
@@ -106,7 +110,8 @@ def _log_trajectory(
     experiment_id: str | None,
     tags: dict[str, str] | None,
     run_id: str | None,
-) -> str:
+    trace_ids: list[str],
+) -> None:
     trajectory = record["trajectory"]
     agent = trajectory.get("agent") or {}
     # Readers must accept protojson decimal-string integers.
@@ -141,12 +146,13 @@ def _log_trajectory(
             "Tracing is disabled, so ATIF trajectories can't be imported. "
             "Enable it with `mlflow.tracing.enable()`."
         )
+    trace_ids.append(root.trace_id)
 
+    end_ns = start_ns
     try:
         messages: list[dict[str, Any]] = []
         if instructions := agent.get("system_instructions"):
             messages.append({"role": "system", "content": instructions})
-        end_ns = start_ns
         for step in steps:
             step_start = _parse_time(step.get("start_time")) or end_ns
             step_end = _parse_time(step.get("end_time")) or step_start
@@ -160,13 +166,11 @@ def _log_trajectory(
             end_ns = max(end_ns, step_end)
         end_ns = max(end_ns, _parse_time(trajectory.get("end_time")) or end_ns)
     except Exception:
-        # Don't leave the trace open; it is logged as a failed import.
-        root.end(status=SpanStatusCode.ERROR)
+        root.end(status=SpanStatusCode.ERROR, end_time_ns=end_ns)
         raise
 
     status = SpanStatusCode.ERROR if trajectory.get("status") in _FAILED_STATUSES else None
     root.end(outputs=_last_text(steps, "agent"), status=status, end_time_ns=end_ns)
-    return root.trace_id
 
 
 def _log_agent_step(
@@ -226,17 +230,15 @@ def _log_agent_step(
         start_time_ns=start_ns,
     )
     status = SpanStatusCode.ERROR if step.get("stop_reason") == "errored" else None
-    output = {
-        "choices": [{"index": 0, "message": message, "finish_reason": step.get("stop_reason")}]
-    }
-    llm.end(outputs=output, status=status, end_time_ns=end_ns)
+    choice = {"index": 0, "message": message, "finish_reason": step.get("stop_reason")}
+    llm.end(outputs={"choices": [choice]}, status=status, end_time_ns=end_ns)
     messages.append(message)
 
     last_ns = end_ns
     for action in actions:
         action_start = _parse_time(action.get("start_time")) or end_ns
         action_end = _parse_time(action.get("end_time")) or action_start
-        output_text = _text(action.get("output"))
+        output = _text(action.get("output"))
         tool = start_span_no_context(
             name=action.get("name") or "tool",
             span_type=SpanType.TOOL,
@@ -245,17 +247,9 @@ def _log_agent_step(
             attributes={"atif.action_id": action["action_id"]},
             start_time_ns=action_start,
         )
-        errored = action.get("errored") or action.get("error")
-        tool.end(
-            outputs=output_text,
-            status=SpanStatusCode.ERROR if errored else None,
-            end_time_ns=action_end,
-        )
-        messages.append({
-            "role": "tool",
-            "tool_call_id": action["action_id"],
-            "content": output_text,
-        })
+        status = SpanStatusCode.ERROR if action.get("errored") or action.get("error") else None
+        tool.end(outputs=output, status=status, end_time_ns=action_end)
+        messages.append({"role": "tool", "tool_call_id": action["action_id"], "content": output})
         last_ns = max(last_ns, action_end)
     return last_ns
 
