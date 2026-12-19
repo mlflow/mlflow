@@ -66,6 +66,19 @@ class GenAiTranslator(OtelSchemaTranslator):
     LLM_PROVIDER_KEY = "gen_ai.provider.name"
     TOOL_DEFINITION_KEYS = ["gen_ai.tool.definitions"]
 
+    # Breakdowns of the input/output token totals. They are stored in the usage dict under the
+    # attribute name without the `gen_ai.usage.` prefix, e.g. `reasoning_output_tokens`.
+    USAGE_DETAIL_KEYS = [
+        "gen_ai.usage.reasoning.output_tokens",
+        *(
+            f"gen_ai.usage.{modality}.{kind}"
+            for modality in ("text", "image", "audio")
+            for kind in ("input_tokens", "output_tokens", "cache_read.input_tokens")
+        ),
+    ]
+    # Not in the spec, but sent by instrumentations that price the call themselves (USD).
+    COST_KEY = "gen_ai.usage.cost"
+
     def get_cache_creation_input_tokens(self, attributes: dict[str, Any]) -> int | None:
         if (value := super().get_cache_creation_input_tokens(attributes)) is not None:
             return value

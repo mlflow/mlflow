@@ -9,6 +9,7 @@ and performance.
 
 import json
 import logging
+import math
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -200,6 +201,12 @@ def translate_span_when_storing(span: Span) -> dict[str, Any]:
     ):
         attributes[SpanAttributeKey.MODEL_PROVIDER] = dump_span_attribute_value(model_provider)
 
+    # A cost reported by the sender wins over the one computed from token usage and the model.
+    if SpanAttributeKey.LLM_COST not in attributes and (
+        (cost := _get_sender_cost(attributes)) or (cost := _get_sender_cost(details))
+    ):
+        attributes[SpanAttributeKey.LLM_COST] = dump_span_attribute_value(cost)
+
     # Calculate cost if both token usage and model are available. Agent spans are skipped:
     # their usage is a rollup of the run (possibly several models, no cache breakdown), and a
     # priced agent span would hide its LLM call spans when the trace cost is aggregated.
@@ -291,7 +298,27 @@ def _get_token_usage(attributes: dict[str, Any]) -> dict[str, Any]:
             if cache_creation is not None:
                 usage[TokenUsageKey.CACHE_CREATION_INPUT_TOKENS] = cache_creation
 
-            return usage
+            return usage | _get_usage_details(attributes)
+
+
+def _get_usage_details(attributes: Mapping[str, Any]) -> dict[str, int]:
+    return {
+        key.removeprefix("gen_ai.usage.").replace(".", "_"): value
+        for key in GenAiTranslator.USAGE_DETAIL_KEYS
+        if (value := _parse_int_attribute(attributes.get(key))) is not None
+    }
+
+
+def _get_sender_cost(attributes: Mapping[str, Any]) -> dict[str, float] | None:
+    # OTLP values arrive JSON-encoded, and some senders send the number as a string.
+    cost = try_json_loads(attributes.get(GenAiTranslator.COST_KEY))
+    if isinstance(cost, bool) or not isinstance(cost, (int, float, str)):
+        return None
+    try:
+        cost = float(cost)
+    except ValueError:
+        return None
+    return {CostKey.TOTAL_COST: cost} if math.isfinite(cost) and cost >= 0 else None
 
 
 def _get_input_value(attributes: dict[str, Any], events: list[dict[str, Any]] | None = None) -> Any:
