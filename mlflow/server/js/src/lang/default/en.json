@@ -4623,6 +4623,10 @@
     "defaultMessage": "Skill not found",
     "description": "Title when a Skill cannot be loaded"
   },
+  "CE63Tx": {
+    "defaultMessage": "Values (match case)",
+    "description": "Label for the trace IN filter when entered values should match capitalization"
+  },
   "CEhtNe": {
     "defaultMessage": "Skills you can read will appear here once they are registered.",
     "description": "Empty state description for a Skill Registry page without skills"

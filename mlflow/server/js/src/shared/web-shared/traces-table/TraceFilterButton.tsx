@@ -219,6 +219,13 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
   const operators = field?.operators ?? [];
   const valueOptions = field?.getValueOptions?.(clause.key ?? '', clause.operator) ?? field?.options ?? [];
   const operatorDisabled = operators.length <= 1;
+  const typedInValuesLabel =
+    clause.operator === FilterOp.IN && field?.valueInput !== 'select'
+      ? intl.formatMessage({
+          defaultMessage: 'Values (match case)',
+          description: 'Label for the trace IN filter when entered values should match capitalization',
+        })
+      : undefined;
 
   const fieldId = `${COMPONENT_ID}-filter-field-${index}`;
   const keyId = `${COMPONENT_ID}-filter-key-${index}`;
@@ -349,7 +356,9 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
 
       <div css={{ display: 'flex', flexDirection: 'column' }}>
         <FormUI.Label htmlFor={valueId}>
-          <FormattedMessage defaultMessage="Value" description="Label for the value input in the traces filter" />
+          {typedInValuesLabel ?? (
+            <FormattedMessage defaultMessage="Value" description="Label for the value input in the traces filter" />
+          )}
         </FormUI.Label>
         {clause.operator === FilterOp.IN ? (
           <FilterCombobox
@@ -360,10 +369,13 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
             multiSelect
             fixedOptions={field?.valueInput === 'select'}
             options={valueOptions}
-            ariaLabel={intl.formatMessage({
-              defaultMessage: 'Filter values',
-              description: 'Aria label for the trace filter multi-value combobox used by the IN operator',
-            })}
+            ariaLabel={
+              typedInValuesLabel ??
+              intl.formatMessage({
+                defaultMessage: 'Filter values',
+                description: 'Aria label for the trace filter multi-value combobox used by the IN operator',
+              })
+            }
             placeholder={intl.formatMessage({
               defaultMessage: 'Select or type values',
               description: 'Placeholder for the trace filter multi-value combobox used by the IN operator',

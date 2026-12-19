@@ -108,7 +108,7 @@ describe('TraceFilterButton combobox value input', () => {
 
     await userEvent.click(await screen.findByRole('combobox', { name: /Filter operator/ }));
     await userEvent.click(await screen.findByRole('option', { name: 'IN' }));
-    await userEvent.click(await screen.findByRole('combobox', { name: 'Filter values' }));
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Values (match case)' }));
     await userEvent.click(await screen.findByRole('option', { name: 'session-1' }));
     await userEvent.click(screen.getByRole('option', { name: 'session-2' }));
     await userEvent.click(screen.getByRole('option', { name: 'session-1' }));
