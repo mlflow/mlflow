@@ -71,6 +71,20 @@ class _InlineMediaBudget:
     dropped_count: int = 0
 
 
+# Document formats accepted by the Bedrock Converse API.
+_BEDROCK_DOCUMENT_CONTENT_TYPES = {
+    "pdf": "application/pdf",
+    "csv": "text/csv",
+    "doc": "application/msword",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xls": "application/vnd.ms-excel",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "html": "text/html",
+    "txt": "text/plain",
+    "md": "text/markdown",
+}
+
+
 def _normalize_link_trace_id(link_trace_id: str, source_trace_id: str | None) -> str | None:
     if not isinstance(link_trace_id, str):
         raise MlflowException.invalid_parameter_value("Link trace ID must be a string.")
@@ -1127,11 +1141,14 @@ class LiveSpan(Span):
                     "input_audio": {**audio, "data": ref},
                 }
 
-        # Anthropic image content part
-        if value.get("type") == "image" and isinstance(source := value.get("source"), dict):
+        # Anthropic image or document content part
+        if value.get("type") in ("image", "document") and isinstance(
+            source := value.get("source"), dict
+        ):
             if source.get("type") == "base64":
                 data = source.get("data")
-                media_type = source.get("media_type", "image/png")
+                default_media_type = "image/png" if value["type"] == "image" else "application/pdf"
+                media_type = source.get("media_type", default_media_type)
                 if isinstance(data, str) and data:
                     try:
                         content_bytes = base64.b64decode(data, validate=True)
@@ -1197,6 +1214,32 @@ class LiveSpan(Span):
                     return {
                         **value,
                         "image": {**image, "source": {**source, "bytes": ref}},
+                    }
+
+        # Bedrock converse API: {"document": {"format": "pdf", "source": {"bytes": "<base64>"}}}
+        if isinstance(document := value.get("document"), dict):
+            source = document.get("source")
+            if isinstance(source, dict):
+                data = source.get("bytes")
+                fmt = document.get("format", "pdf")
+                if isinstance(data, str) and data and not data.startswith("mlflow-attachment://"):
+                    content_type = (
+                        _BEDROCK_DOCUMENT_CONTENT_TYPES.get(fmt) if isinstance(fmt, str) else None
+                    )
+                    try:
+                        content_bytes = base64.b64decode(data, validate=True)
+                    except Exception:
+                        return None
+                    ref = self._store_attachment(
+                        Attachment(
+                            content_type=content_type or "application/octet-stream",
+                            content_bytes=content_bytes,
+                        ),
+                        inline_value=data,
+                    )
+                    return {
+                        **value,
+                        "document": {**document, "source": {**source, "bytes": ref}},
                     }
 
         # Google Gemini: {"inline_data": {"mime_type": "image/png", "data": "<base64>"}}

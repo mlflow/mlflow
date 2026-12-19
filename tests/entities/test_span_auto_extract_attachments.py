@@ -27,6 +27,8 @@ PNG_DATA_URI = f"data:image/png;base64,{base64.b64encode(PNG_BYTES).decode()}"
 
 WAV_B64 = base64.b64encode(b"RIFF\x00\x00\x00\x00WAVEfmt ").decode()
 
+PDF_BYTES = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
+
 
 # --- Data URI extraction ---
 
@@ -384,6 +386,102 @@ def test_bedrock_image_with_invalid_base64():
     })
     img_block = span.outputs["content"][0]
     assert img_block["image"]["source"]["bytes"] == "!!!bad!!!"
+    assert len(span._attachments) == 0
+
+
+# --- Anthropic and Bedrock document blocks ---
+
+
+def test_extracts_anthropic_pdf_document():
+    span = _make_live_span()
+    pdf_b64 = base64.b64encode(PDF_BYTES).decode()
+    span.set_inputs({
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "document",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "application/pdf",
+                            "data": pdf_b64,
+                        },
+                    },
+                    {"type": "text", "text": "Summarize this document."},
+                ],
+            }
+        ]
+    })
+
+    doc_block = span.inputs["messages"][0]["content"][0]
+    assert doc_block["type"] == "document"
+    assert doc_block["source"]["media_type"] == "application/pdf"
+    assert doc_block["source"]["data"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == "application/pdf"
+    assert att.content_bytes == PDF_BYTES
+
+
+def test_anthropic_plain_text_document_left_alone():
+    span = _make_live_span()
+    doc_block = {
+        "type": "document",
+        "source": {"type": "text", "media_type": "text/plain", "data": "Plain text document."},
+    }
+    span.set_inputs({"content": [doc_block]})
+
+    assert span.inputs["content"][0] == doc_block
+    assert len(span._attachments) == 0
+
+
+@pytest.mark.parametrize(
+    ("fmt", "content_type"),
+    [
+        ("pdf", "application/pdf"),
+        ("csv", "text/csv"),
+        ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        ("unknown", "application/octet-stream"),
+    ],
+)
+def test_extracts_bedrock_document(fmt, content_type):
+    span = _make_live_span()
+    span.set_inputs({
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "document": {
+                            "format": fmt,
+                            "name": "report",
+                            "source": {"bytes": base64.b64encode(PDF_BYTES).decode()},
+                        }
+                    },
+                    {"text": "Summarize this document."},
+                ],
+            }
+        ]
+    })
+
+    doc_block = span.inputs["messages"][0]["content"][0]["document"]
+    assert doc_block["format"] == fmt
+    assert doc_block["name"] == "report"
+    assert doc_block["source"]["bytes"].startswith("mlflow-attachment://")
+    assert len(span._attachments) == 1
+    att = next(iter(span._attachments.values()))
+    assert att.content_type == content_type
+    assert att.content_bytes == PDF_BYTES
+
+
+def test_bedrock_document_with_invalid_base64():
+    span = _make_live_span()
+    span.set_inputs({
+        "content": [{"document": {"format": "pdf", "source": {"bytes": "!!!bad!!!"}}}]
+    })
+
+    assert span.inputs["content"][0]["document"]["source"]["bytes"] == "!!!bad!!!"
     assert len(span._attachments) == 0
 
 
@@ -804,6 +902,46 @@ def test_uc_trace_replaces_provider_base64_that_does_not_fit():
 
     data = span.inputs["messages"][0]["content"][0]["source"]["data"]
     assert data.startswith("[Attachment not stored: image/jpeg")
+
+
+def _anthropic_pdf_block(data):
+    return {
+        "type": "document",
+        "source": {"type": "base64", "media_type": "application/pdf", "data": data},
+    }
+
+
+def _bedrock_pdf_block(data):
+    return {"document": {"format": "pdf", "name": "report", "source": {"bytes": data}}}
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+@pytest.mark.parametrize("make_block", [_anthropic_pdf_block, _bedrock_pdf_block])
+def test_uc_trace_keeps_document_block_that_fits_in_its_original_form(make_block):
+    block = make_block(base64.b64encode(b"x" * 100).decode())
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({"messages": [{"role": "user", "content": [block]}]})
+
+    assert span.inputs["messages"][0]["content"][0] == block
+    assert len(span._attachments) == 0
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+@pytest.mark.parametrize("make_block", [_anthropic_pdf_block, _bedrock_pdf_block])
+def test_uc_trace_replaces_document_block_that_does_not_fit(make_block):
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({
+        "messages": [
+            {"role": "user", "content": [make_block(base64.b64encode(b"x" * 500).decode())]}
+        ]
+    })
+
+    placeholder = (
+        "[Attachment not stored: application/pdf, 0.5 KiB doesn't fit in this span's "
+        "0.4 KiB inline media budget]"
+    )
+    assert span.inputs["messages"][0]["content"][0] == make_block(placeholder)
+    assert len(span._attachments) == 0
 
 
 @pytest.mark.usefixtures("small_inline_budget")
