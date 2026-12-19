@@ -63,6 +63,8 @@ from mlflow.utils.file_utils import (
 )
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
+    _deprecated_pickle_variable_hint,
+    _is_pickle_loading_allowed,
     _validate_and_copy_code_paths,
 )
 from mlflow.utils.requirements_utils import _get_pinned_requirement
@@ -889,6 +891,17 @@ def _load_model(model_uri, dfs_tmpdir_base=None, local_model_path=None):
 
 
 def _load_spark_connect_model(model_class, local_path):
+    # `loadFromLocal` instantiates the class named in the model's `metadata.json` and
+    # deserializes its core model with `pickle.load` or `torch.load`, so it can execute
+    # arbitrary code from the model artifact.
+    if not _is_pickle_loading_allowed():
+        raise MlflowException(
+            "Deserializing this Spark Connect ML model is disallowed. pyspark.ml.connect models "
+            "are loaded with pickle or torch.load from the model artifact, which can execute "
+            "arbitrary code. Only load models from trusted sources; set "
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow loading."
+            + _deprecated_pickle_variable_hint()
+        )
     return _get_class_from_string(model_class).loadFromLocal(local_path)
 
 

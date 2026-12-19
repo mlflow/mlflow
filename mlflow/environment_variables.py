@@ -2021,7 +2021,8 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 )
 
 #: Specifies whether to allow loading models that run code supplied by the model: pickle or
-#: cloudpickle artifacts, code directories logged with ``code_paths``, models from code, models
+#: cloudpickle artifacts (including Spark Connect ML models, which pyspark loads with pickle or
+#: ``torch.load``), code directories logged with ``code_paths``, models from code, models
 #: on the Python path, Transformers custom code, LlamaIndex settings that name classes to
 #: construct, John Snow Labs models that start a Spark session with their own JARs and license,
 #: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (Keras 2

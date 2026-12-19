@@ -1,5 +1,6 @@
 import json
 import os
+import pickle
 from unittest import mock
 
 import numpy as np
@@ -7,6 +8,7 @@ import pandas as pd
 import pyspark
 import pytest
 from packaging.version import Version
+from pyspark.ml.connect.feature import MaxAbsScaler, MaxAbsScalerModel
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import LongType
@@ -15,6 +17,7 @@ from sklearn import datasets
 import mlflow
 import mlflow.pyfunc.scoring_server as pyfunc_scoring_server
 from mlflow import pyfunc
+from mlflow.exceptions import MlflowException
 from mlflow.pyfunc import spark_udf
 
 from tests.helper_functions import pyfunc_serve_and_score_model
@@ -159,3 +162,80 @@ def test_databricks_serverless_model_save_load(spark_model):
                     )
 
                 mlflow.spark.load_model(model_info.model_uri)
+
+
+class _CreateFileOnUnpickle:
+    def __init__(self, path):
+        self.path = path
+
+    def __reduce__(self):
+        return (open, (self.path, "w"))
+
+
+def _write_connect_model_with_pickled_core(model_dir, marker_path):
+    model_class = "pyspark.ml.connect.feature.MaxAbsScalerModel"
+    data_dir = model_dir / "sparkml"
+    data_dir.mkdir(parents=True)
+    (model_dir / "MLmodel").write_text(
+        "flavors:\n"
+        "  python_function:\n"
+        "    loader_module: mlflow.spark\n"
+        "    data: sparkml\n"
+        "  spark:\n"
+        f"    pyspark_version: {pyspark.__version__}\n"
+        "    model_data: sparkml\n"
+        f"    model_class: {model_class}\n"
+    )
+    metadata = {
+        "type": "spark_connect",
+        "class": model_class,
+        "uid": "test",
+        "paramMap": {},
+        "defaultParamMap": {},
+        "core_model_path": "core",
+    }
+    (data_dir / "metadata.json").write_text(json.dumps(metadata))
+    (data_dir / "core").write_bytes(pickle.dumps(_CreateFileOnUnpickle(str(marker_path))))
+
+
+@pytest.mark.parametrize(
+    "env_var", ["MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "MLFLOW_ALLOW_PICKLE_DESERIALIZATION"]
+)
+@pytest.mark.parametrize("load_fn", [mlflow.spark.load_model, pyfunc.load_model])
+def test_load_spark_connect_model_disallowed_when_pickle_loading_disallowed(
+    tmp_path, monkeypatch, env_var, load_fn
+):
+    model_dir = tmp_path / "model"
+    marker = tmp_path / "marker"
+    _write_connect_model_with_pickled_core(model_dir, marker)
+
+    monkeypatch.setenv(env_var, "false")
+    with pytest.raises(MlflowException, match="MLFLOW_ALLOW_MODEL_CODE_EXECUTION"):
+        load_fn(str(model_dir))
+    assert not marker.exists()
+
+
+def _save_max_abs_scaler_model(path):
+    model = MaxAbsScaler(inputCol="features", outputCol="scaled").fit(
+        pd.DataFrame({"features": [[1.0, -2.0], [3.0, 4.0]]})
+    )
+    mlflow.spark.save_model(model, path, pip_requirements=["pyspark"])
+
+
+def test_load_spark_connect_model_allowed_by_default(model_path):
+    _save_max_abs_scaler_model(model_path)
+
+    assert isinstance(mlflow.spark.load_model(model_path), MaxAbsScalerModel)
+
+
+def test_load_spark_connect_model_allowed_in_databricks_runtime(model_path, monkeypatch):
+    _save_max_abs_scaler_model(model_path)
+
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with mock.patch(
+        "mlflow.utils.model_utils.is_in_databricks_runtime", return_value=True
+    ) as mock_is_in_databricks_runtime:
+        assert isinstance(mlflow.spark.load_model(model_path), MaxAbsScalerModel)
+    mock_is_in_databricks_runtime.assert_called()
+    with pytest.raises(MlflowException, match="Spark Connect ML model is disallowed"):
+        mlflow.spark.load_model(model_path)
