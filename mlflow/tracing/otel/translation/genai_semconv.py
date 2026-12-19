@@ -50,11 +50,13 @@ class GenAiTranslator(OtelSchemaTranslator):
 
     # Input/Output attribute keys from OTEL GenAI semantic conventions
     # Reference: https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/#gen-ai-input-messages
-    # `gen_ai.prompt` / `gen_ai.completion` come from pre-1.28 conventions, still sent by older
-    # OpenLLMetry and Datadog senders; they are read only when the current keys are absent.
     INPUT_MESSAGES_KEY = "gen_ai.input.messages"
-    INPUT_VALUE_KEYS = [INPUT_MESSAGES_KEY, "gen_ai.tool.call.arguments", "gen_ai.prompt"]
-    OUTPUT_VALUE_KEYS = ["gen_ai.output.messages", "gen_ai.tool.call.result", "gen_ai.completion"]
+    INPUT_VALUE_KEYS = [INPUT_MESSAGES_KEY, "gen_ai.tool.call.arguments"]
+    OUTPUT_VALUE_KEYS = ["gen_ai.output.messages", "gen_ai.tool.call.result"]
+    # Pre-1.28 keys, still sent by older OpenLLMetry and Datadog senders. The caller reads them
+    # only after every other translator and event source, so they never hide richer inputs.
+    LEGACY_INPUT_VALUE_KEYS = ["gen_ai.prompt"]
+    LEGACY_OUTPUT_VALUE_KEYS = ["gen_ai.completion"]
     # Reference: https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md#gen-ai-system-instructions
     SYSTEM_INSTRUCTIONS_KEY = "gen_ai.system_instructions"
 

@@ -97,10 +97,30 @@ def _get_input_value_with_details(
         return value
     if details and (value := _get_input_value(details)):
         return value
+    if value := _get_legacy_value(GenAiTranslator.LEGACY_INPUT_VALUE_KEYS, attributes, details):
+        return value
     # System instructions alone are the last resort, so they never hide other inputs.
     return _GENAI_TRANSLATOR.get_system_instructions_input(
         attributes
     ) or _GENAI_TRANSLATOR.get_system_instructions_input(details)
+
+
+def _get_output_value_with_details(
+    attributes: Mapping[str, Any], events: list[dict[str, Any]], details: Mapping[str, Any]
+) -> Any:
+    return (
+        _get_output_value(attributes, events)
+        or (_get_output_value(details) if details else None)
+        or _get_legacy_value(GenAiTranslator.LEGACY_OUTPUT_VALUE_KEYS, attributes, details)
+    )
+
+
+def _get_legacy_value(
+    keys: list[str], attributes: Mapping[str, Any], details: Mapping[str, Any]
+) -> Any:
+    return _GENAI_TRANSLATOR.get_attribute_value(
+        attributes, keys
+    ) or _GENAI_TRANSLATOR.get_attribute_value(details, keys)
 
 
 def translate_span_when_storing(span: Span) -> dict[str, Any]:
@@ -142,7 +162,7 @@ def translate_span_when_storing(span: Span) -> dict[str, Any]:
         attributes[SpanAttributeKey.INPUTS] = input_value
 
     if SpanAttributeKey.OUTPUTS not in attributes and (
-        output_value := _get_output_value(attributes, events) or _get_output_value(details)
+        output_value := _get_output_value_with_details(attributes, events, details)
     ):
         attributes[SpanAttributeKey.OUTPUTS] = output_value
 

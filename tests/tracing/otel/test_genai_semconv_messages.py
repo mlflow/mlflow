@@ -203,3 +203,45 @@ def test_malformed_legacy_tool_calls_are_dropped(tool_calls):
     attributes = _translate({}, events)
     assert _inputs(attributes) == [{"role": "user", "content": "Weather?"}]
     assert _outputs(attributes) == [{"role": "assistant", "content": "Sunny."}]
+
+
+@pytest.mark.parametrize(
+    ("attributes", "events", "expected_inputs"),
+    [
+        pytest.param(
+            {"langfuse.observation.input": json.dumps({"q": "Weather?"})},
+            None,
+            {"q": "Weather?"},
+            id="langfuse",
+        ),
+        pytest.param(
+            {"traceloop.entity.input": json.dumps({"q": "Weather?"})},
+            None,
+            {"q": "Weather?"},
+            id="traceloop",
+        ),
+        pytest.param(
+            {"ai.prompt": json.dumps({"prompt": "Weather?"})},
+            None,
+            {"prompt": "Weather?"},
+            id="vercel_ai",
+        ),
+        pytest.param(
+            {},
+            [{"name": "gen_ai.content.prompt", "attributes": {"gen_ai.prompt": "Weather?"}}],
+            "Weather?",
+            id="spring_ai_prompt_event",
+        ),
+    ],
+)
+def test_legacy_prompt_does_not_hide_other_inputs(attributes, events, expected_inputs):
+    result = _translate({"gen_ai.prompt": "legacy prompt", **attributes}, events)
+    assert try_json_loads(result[SpanAttributeKey.INPUTS]) == expected_inputs
+
+
+def test_legacy_completion_does_not_hide_other_outputs():
+    attributes = _translate({
+        "gen_ai.completion": "legacy completion",
+        "langfuse.observation.output": json.dumps({"a": "Sunny."}),
+    })
+    assert _outputs(attributes) == {"a": "Sunny."}
