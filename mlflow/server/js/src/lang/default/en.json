@@ -4635,6 +4635,10 @@
     "defaultMessage": "Skill not found",
     "description": "Title when a Skill cannot be loaded"
   },
+  "CE63Tx": {
+    "defaultMessage": "Values (match case)",
+    "description": "Label for the trace IN filter when entered values should match capitalization"
+  },
   "CEhtNe": {
     "defaultMessage": "Skills you can read will appear here once they are registered.",
     "description": "Empty state description for a Skill Registry page without skills"
@@ -12611,6 +12615,10 @@
     "defaultMessage": "Cancel",
     "description": "Cancel-button label on the playground add-to-evaluation-dataset modal"
   },
+  "bG0tSr": {
+    "defaultMessage": "Filter values",
+    "description": "Aria label for the trace filter multi-value combobox used by the IN operator"
+  },
   "bGHzui": {
     "defaultMessage": "Custom judge",
     "description": "Sub-label for a custom LLM-as-a-judge row in the run evaluation modal"
@@ -19898,6 +19906,10 @@
   "xDe2mb": {
     "defaultMessage": "Largest changes: {scorers}.",
     "description": "Comparison fallback naming the largest scorer changes for a run"
+  },
+  "xDft4w": {
+    "defaultMessage": "Select or type values",
+    "description": "Placeholder for the trace filter multi-value combobox used by the IN operator"
   },
   "xE0pFB": {
     "defaultMessage": "Trace ID",

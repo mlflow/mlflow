@@ -564,7 +564,7 @@ export const getTraceSearchQuerySuggestions = (
         : '';
     suggestions.push(
       ...field.operators
-        .filter((operator) => operator.toLocaleLowerCase().includes(operatorPrefix ?? ''))
+        .filter((operator) => operator !== FilterOp.IN && operator.toLocaleLowerCase().includes(operatorPrefix ?? ''))
         .map((operator) => ({
           id: `query-operator:${field.id}:${parsed.key ?? ''}:${operator}`,
           kind: 'operator' as const,
