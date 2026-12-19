@@ -37,6 +37,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import InvalidUrlException, MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
+from mlflow.store.artifact.host_policy import validate_server_artifact_root
 from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri, is_models_uri
 from mlflow.store.model_registry import SEARCH_MODEL_VERSION_MAX_RESULTS_DEFAULT
@@ -732,6 +733,15 @@ def server(
     default_artifact_root = resolve_default_artifact_root(
         serve_artifacts, default_artifact_root, backend_store_uri
     )
+    for option_name, uri in (
+        ("--default-artifact-root", default_artifact_root),
+        ("--artifacts-destination", artifacts_destination),
+    ):
+        if uri:
+            try:
+                validate_server_artifact_root(uri, option_name)
+            except MlflowException as e:
+                raise click.UsageError(e.message) from e
     artifacts_only_config_validation(
         artifacts_only,
         backend_store_uri,

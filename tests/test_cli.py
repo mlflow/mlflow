@@ -383,6 +383,16 @@ def test_server_resolves_presigned_only_configuration(monkeypatch, args, env_val
     assert run_server_mock.call_args.kwargs["artifacts_presigned_only"] is expected
 
 
+@pytest.mark.parametrize("option", ["--default-artifact-root", "--artifacts-destination"])
+def test_server_rejects_malformed_host_addressed_artifact_root(option):
+    with mock.patch("mlflow.server._run_server") as run_server_mock:
+        result = CliRunner().invoke(server, [option, "hdfs:////mlflow"])
+
+    assert result.exit_code == 2
+    assert f"{option} 'hdfs:////mlflow' does not name a reliable host" in result.output
+    run_server_mock.assert_not_called()
+
+
 def test_server_rejects_presigned_only_when_artifact_serving_is_disabled():
     result = CliRunner().invoke(
         server,
