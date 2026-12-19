@@ -10578,7 +10578,7 @@ def _get_otel_validator(
     path: str,
 ) -> Callable[[str, StarletteRequest], Awaitable[bool]]:
     """
-    Get a validator for OpenTelemetry trace ingestion routes.
+    Get a validator for OpenTelemetry trace and log ingestion routes.
     """
 
     async def validator(username: str, request: StarletteRequest) -> bool:
@@ -10687,7 +10687,7 @@ def _find_fastapi_validator(
     if unprefixed.startswith("/gateway/"):
         return _get_gateway_validator(unprefixed)
 
-    if unprefixed.startswith("/v1/traces"):
+    if unprefixed.startswith(("/v1/traces", "/v1/logs")):
         return _get_otel_validator(unprefixed)
 
     if unprefixed.startswith("/ajax-api/3.0/jobs"):

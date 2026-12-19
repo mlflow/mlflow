@@ -54,6 +54,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import MlflowException
 from mlflow.genai import scorer as scorer_decorator
 from mlflow.store.db.trace_rollups import run_sql_trace_rollups
+from mlflow.store.tracing.abstract_store import SpanEventAppend
 from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking.dbmodels.models import (
     SqlAssessmentDailyRollup,
@@ -1228,6 +1229,75 @@ def test_get_trace_is_workspace_scoped(workspace_tracking_store):
         ) as excinfo:
             workspace_tracking_store.get_trace(trace_id)
         assert excinfo.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+
+
+def test_append_span_events_is_workspace_scoped(workspace_tracking_store):
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    span = create_test_span(trace_id=trace_id)
+    event = SpanEventAppend(
+        trace_id=trace_id, span_id=None, event={"name": "gen_ai.choice", "time_unix_nano": 1}
+    )
+
+    with WorkspaceContext("team-a"):
+        exp_id = workspace_tracking_store.create_experiment("append-events-exp-a")
+        workspace_tracking_store.log_spans(exp_id, [span])
+
+    with WorkspaceContext("team-b"):
+        # The trace isn't visible here, so the event would wait for it, but the experiment
+        # isn't in this workspace either.
+        with pytest.raises(MlflowException, match="No Experiment with id"):
+            workspace_tracking_store.append_span_events(exp_id, [event])
+
+    with WorkspaceContext("team-a"):
+        [stored] = workspace_tracking_store.get_trace(trace_id).data.spans
+        assert stored.events == []
+        assert workspace_tracking_store.append_span_events(exp_id, [event]) == 0
+        [stored] = workspace_tracking_store.get_trace(trace_id).data.spans
+        assert [e.name for e in stored.events] == ["gen_ai.choice"]
+
+
+def test_pending_span_events_are_workspace_scoped(workspace_tracking_store):
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    event = SpanEventAppend(
+        trace_id=trace_id, span_id=None, event={"name": "gen_ai.choice", "time_unix_nano": 1}
+    )
+
+    with WorkspaceContext("team-a"):
+        exp_a = workspace_tracking_store.create_experiment("pending-events-exp-a")
+        assert workspace_tracking_store.append_span_events(exp_a, [event]) == 0
+
+    with WorkspaceContext("team-b"):
+        exp_b = workspace_tracking_store.create_experiment("pending-events-exp-b")
+        workspace_tracking_store.log_spans(exp_b, [create_test_span(trace_id=trace_id)])
+        [stored] = workspace_tracking_store.get_trace(trace_id).data.spans
+        assert stored.events == []
+
+
+def test_evaluation_events_become_feedback_in_their_workspace(workspace_tracking_store):
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    event = SpanEventAppend(
+        trace_id=trace_id,
+        span_id=None,
+        event={
+            "name": "gen_ai.evaluation.result",
+            "time_unix_nano": 3_000_000_000,
+            "attributes": {
+                "gen_ai.evaluation.name": "Relevance",
+                "gen_ai.evaluation.score.value": 1,
+            },
+        },
+    )
+
+    with WorkspaceContext("team-a"):
+        exp_a = workspace_tracking_store.create_experiment("evaluation-events-exp-a")
+        assert workspace_tracking_store.append_span_events(exp_a, [event]) == 0
+        workspace_tracking_store.log_spans(exp_a, [create_test_span(trace_id=trace_id)])
+        [feedback] = workspace_tracking_store.get_trace(trace_id).info.assessments
+        assert (feedback.name, feedback.value) == ("Relevance", 1)
+
+    with WorkspaceContext("team-b"):
+        with pytest.raises(MlflowException, match=f"Trace with ID {trace_id} is not found."):
+            workspace_tracking_store.get_trace(trace_id)
 
 
 @pytest.mark.asyncio

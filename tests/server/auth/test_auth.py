@@ -458,6 +458,7 @@ def test_find_fastapi_validator_handles_static_prefix(monkeypatch):
     assert _find_fastapi_validator("/gateway/mlflow/v1/chat/completions", "GET") is not None
     assert _find_fastapi_validator("/gateway/mlflow/v1/models", "GET") is not None
     assert _find_fastapi_validator("/v1/traces", "GET") is not None
+    assert _find_fastapi_validator("/v1/logs", "POST") is not None
     assert _find_fastapi_validator("/ajax-api/3.0/jobs/search", "GET") is not None
     assert _find_fastapi_validator("/ajax-api/3.0/mlflow/assistant/config", "GET") is not None
     assert _find_fastapi_validator("/mlflow/gateway/mlflow/v1/chat/completions", "GET") is None
@@ -466,6 +467,7 @@ def test_find_fastapi_validator_handles_static_prefix(monkeypatch):
     assert _find_fastapi_validator("/mlflow/gateway/mlflow/v1/chat/completions", "GET") is not None
     assert _find_fastapi_validator("/mlflow/gateway/mlflow/v1/models", "GET") is not None
     assert _find_fastapi_validator("/mlflow/v1/traces", "GET") is not None
+    assert _find_fastapi_validator("/mlflow/v1/logs", "POST") is not None
     assert _find_fastapi_validator("/mlflow/ajax-api/3.0/jobs/search", "GET") is not None
     assert (
         _find_fastapi_validator("/mlflow/ajax-api/3.0/mlflow/assistant/config", "GET") is not None

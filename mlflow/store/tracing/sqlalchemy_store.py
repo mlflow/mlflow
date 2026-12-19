@@ -48,6 +48,7 @@ from mlflow.entities.trace_state import TraceState
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.entities.workspace import WorkspaceDeletionMode
 from mlflow.environment_variables import (
+    MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS,
     MLFLOW_SQLALCHEMYSTORE_SEARCH_TRACES_TIMEOUT_SECONDS,
     MLFLOW_TRACE_DELETE_MAX_WORKERS,
 )
@@ -71,7 +72,7 @@ from mlflow.store.analytics import trace_correlation
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
 from mlflow.store.entities.paged_list import PagedList
-from mlflow.store.tracing.abstract_store import AbstractTraceStore
+from mlflow.store.tracing.abstract_store import AbstractTraceStore, SpanEventAppend
 from mlflow.store.tracking import (
     MAX_RESULTS_QUERY_TRACE_METRICS,
     SEARCH_TRACES_DEFAULT_MAX_RESULTS,
@@ -81,6 +82,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlEntityAssociation,
     SqlExperiment,
     SqlExperimentTag,
+    SqlPendingSpanEvent,
     SqlSpan,
     SqlTraceInfo,
     SqlTraceMetadata,
@@ -152,8 +154,14 @@ from mlflow.tracing.constant import (
     TraceSizeStatsKey,
     TraceTagKey,
 )
+from mlflow.tracing.otel.evaluation import (
+    EVALUATION_RESULT_EVENT,
+    feedback_from_evaluation_event,
+)
 from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME, spans_to_traces_data_pb
 from mlflow.tracing.otel.translation import (
+    _get_input_value,
+    _get_output_value,
     translate_loaded_span,
     translate_span_when_storing,
 )
@@ -200,6 +208,22 @@ _logger = logging.getLogger(__name__)
 _SPAN_SEARCH_TIMESTAMP_TOLERANCE_MS = 10_000
 
 _ARCHIVE_TRACE_TAG_KEYS = frozenset({TraceTagKey.SPANS_LOCATION, TraceTagKey.ARCHIVE_LOCATION})
+
+
+def _span_event_key(event: dict[str, Any]) -> tuple[Any, Any, str]:
+    return (
+        event.get("name"),
+        event.get("time_unix_nano"),
+        json.dumps(event.get("attributes") or {}, sort_keys=True),
+    )
+
+
+def _extend_with_new_span_events(stored: list[dict[str, Any]], new: list[dict[str, Any]]) -> None:
+    seen = {_span_event_key(event) for event in stored}
+    for event in new:
+        if (key := _span_event_key(event)) not in seen:
+            seen.add(key)
+            stored.append(event)
 
 
 def _stringify_trace_value(value: Any) -> str | None:
@@ -2326,9 +2350,20 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         """
         # Retry on DB deadlocks so a concurrent start_trace()/log_spans() race does not
         # drop metadata. Each attempt opens a fresh managed session.
-        return self._tracking_store._run_with_deadlock_retry(
+        logged = self._tracking_store._run_with_deadlock_retry(
             self._log_spans_once, location, spans, tracking_uri=tracking_uri
         )
+        # Attach GenAI events that arrived as OTLP log records before these spans. This runs
+        # after the spans commit so it can't miss events appended while they were being written.
+        if logged:
+            try:
+                self._drain_pending_span_events(
+                    location, list(dict.fromkeys(s.trace_id for s in spans))
+                )
+            except Exception:
+                # The spans are committed and the events stay pending for the next drain.
+                _logger.warning("Failed to attach pending span events", exc_info=True)
+        return logged
 
     def _log_spans_once(self, location: str, spans: list[Span], tracking_uri=None) -> list[Span]:
         if not spans:
@@ -2388,15 +2423,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     # Get cost for span metrics
                     span_cost = span_attributes.get(SpanAttributeKey.LLM_COST)
 
-                # Keep non-ASCII text unescaped so `trace.text` / `span.content` LIKE filters
-                # can match it: stored as a \uXXXX escape, it never matches the text users type.
-                # MSSQL keeps the escaped form: its `spans.content` column is a non-Unicode
-                # VARCHAR, which would replace characters outside its code page with "?".
-                content_json = json.dumps(
-                    span_dict,
-                    cls=TraceJSONEncoder,
-                    ensure_ascii=self._tracking_store.db_type == MSSQL,
-                )
+                content_json = self._serialize_span_content(span_dict)
                 if span_type := span_attributes.get(SpanAttributeKey.SPAN_TYPE):
                     span_type = _try_parse_json_string(span_type)
                 span_type = span_type or span.span_type or SpanType.UNKNOWN
@@ -2971,6 +2998,270 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                         )
 
         return spans
+
+    def _serialize_span_content(self, span_dict: dict[str, Any]) -> str:
+        # Keep non-ASCII text unescaped so `trace.text` / `span.content` LIKE filters
+        # can match it: stored as a \uXXXX escape, it never matches the text users type.
+        # MSSQL keeps the escaped form: its `spans.content` column is a non-Unicode
+        # VARCHAR, which would replace characters outside its code page with "?".
+        return json.dumps(
+            span_dict,
+            cls=TraceJSONEncoder,
+            ensure_ascii=self._tracking_store.db_type == MSSQL,
+        )
+
+    def append_span_events(self, location: str, events: list[SpanEventAppend]) -> int:
+        if not events:
+            return 0
+        rejected, deferred_trace_ids, evaluations = self._tracking_store._run_with_deadlock_retry(
+            self._append_span_events_once, location, events
+        )
+        self._log_evaluation_feedback(evaluations)
+        if deferred_trace_ids:
+            # A log_spans() call that committed after the span lookup drained the pending table
+            # before these events were in it, so drain again.
+            self._drain_pending_span_events(location, deferred_trace_ids)
+        return rejected
+
+    def _drain_pending_span_events(self, location: str, trace_ids: list[str]) -> None:
+        _, _, evaluations = self._tracking_store._run_with_deadlock_retry(
+            self._append_span_events_once, location, [], drain_trace_ids=trace_ids
+        )
+        self._log_evaluation_feedback(evaluations)
+
+    def _log_evaluation_feedback(self, evaluations: list[tuple[str, str, dict[str, Any]]]) -> None:
+        # Runs after the events are committed, so a failure here loses only the feedback.
+        for trace_id, span_id, event in evaluations:
+            if feedback := feedback_from_evaluation_event(
+                event.get("attributes") or {}, trace_id, span_id, event.get("time_unix_nano", 0)
+            ):
+                try:
+                    self.create_assessment(feedback)
+                except Exception:
+                    _logger.exception(
+                        "Failed to log an OpenTelemetry evaluation result as feedback"
+                    )
+
+    def _append_span_events_once(
+        self,
+        location: str,
+        events: list[SpanEventAppend],
+        drain_trace_ids: list[str] | None = None,
+    ) -> tuple[int, list[str], list[tuple[str, str, dict[str, Any]]]]:
+        """
+        Append ``events`` to their stored spans, holding events whose span hasn't been logged yet
+        in the pending table. With ``drain_trace_ids``, append those traces' pending events
+        instead and remove the ones that landed. Returns the number of rejected events, the
+        IDs of traces with newly pending events, and the newly stored evaluation result events
+        with their trace and span IDs.
+        """
+        with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
+            if drain_trace_ids is not None:
+                pending_rows = (
+                    session
+                    .query(SqlPendingSpanEvent)
+                    .filter(
+                        SqlPendingSpanEvent.experiment_id == int(location),
+                        SqlPendingSpanEvent.trace_id.in_(drain_trace_ids),
+                        SqlPendingSpanEvent.created_timestamp_ms
+                        >= get_current_time_millis()
+                        - MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS.get() * 1000,
+                    )
+                    .all()
+                )
+                if not pending_rows:
+                    return 0, [], []
+                events = [
+                    SpanEventAppend(row.trace_id, row.span_id, json.loads(row.event))
+                    for row in pending_rows
+                ]
+            trace_ids = list(dict.fromkeys(event.trace_id for event in events))
+            span_ids = list({event.span_id for event in events if event.span_id})
+            # Only traces whose spans live in this experiment's tracking store can be updated;
+            # archived, artifact-repo and other experiments' traces reject their events. One query
+            # classifies both, so a trace logged after it counts as not logged yet and its events
+            # wait in the pending table for the next drain instead of being rejected.
+            trace_rows = (
+                self
+                ._trace_query(session)
+                .with_entities(
+                    SqlTraceInfo.request_id,
+                    case(
+                        (
+                            and_(
+                                SqlTraceInfo.experiment_id == location,
+                                exists().where(
+                                    and_(
+                                        SqlTraceTag.request_id == SqlTraceInfo.request_id,
+                                        SqlTraceTag.key == TraceTagKey.SPANS_LOCATION,
+                                        SqlTraceTag.value == SpansLocation.TRACKING_STORE.value,
+                                    )
+                                ),
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    ),
+                )
+                .filter(SqlTraceInfo.request_id.in_(trace_ids))
+                .all()
+            )
+            writable_trace_ids = [rid for rid, writable in trace_rows if writable]
+            unwritable_trace_ids = {
+                request_id for request_id, writable in trace_rows if not writable
+            }
+
+            # Lock the trace rows before reading span content so the read-modify-write below
+            # sees the latest committed events, and so it serializes with log_spans() on the trace.
+            if self._tracking_store.db_type == SQLITE:
+                # SQLite ignores FOR UPDATE and pysqlite only begins the transaction at the first
+                # write, so take the database write lock with a no-op update instead.
+                (
+                    session
+                    .query(SqlTraceInfo)
+                    .filter(SqlTraceInfo.request_id.in_(writable_trace_ids))
+                    .update(
+                        {SqlTraceInfo.request_id: SqlTraceInfo.request_id},
+                        synchronize_session=False,
+                    )
+                )
+            trace_infos = {
+                t.request_id: t
+                for t in self._trace_row_lock_query(session, writable_trace_ids).all()
+            }
+            span_rows_query = session.query(SqlSpan).filter(
+                SqlSpan.trace_id.in_(writable_trace_ids),
+                SqlSpan.content != "",
+                or_(SqlSpan.parent_span_id.is_(None), SqlSpan.span_id.in_(span_ids)),
+            )
+            # A locking read on MySQL sees events committed while we waited for the trace row lock
+            # (see _stored_span_rows_query).
+            if self._tracking_store.db_type == MYSQL:
+                span_rows_query = span_rows_query.with_for_update()
+            span_rows = span_rows_query.all()
+            rows_by_key = {(row.trace_id, row.span_id): row for row in span_rows}
+            root_span_ids = {
+                row.trace_id: row.span_id for row in span_rows if row.parent_span_id is None
+            }
+
+            pending: defaultdict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+            unmatched = []
+            for item in events:
+                key = (item.trace_id, item.span_id or root_span_ids.get(item.trace_id))
+                if key in rows_by_key:
+                    pending[key].append(item.event)
+                else:
+                    unmatched.append(item)
+
+            updated_trace_ids = set()
+            evaluations = []
+            for key, new_events in pending.items():
+                row = rows_by_key[key]
+                span_dict = json.loads(row.content)
+                stored_events = span_dict.setdefault("events", [])
+                previous_events = list(stored_events)
+                _extend_with_new_span_events(stored_events, new_events)
+                if len(stored_events) == len(previous_events):
+                    continue
+                evaluations.extend(
+                    (row.trace_id, row.span_id, event)
+                    for event in stored_events[len(previous_events) :]
+                    if event["name"] == EVALUATION_RESULT_EVENT
+                )
+
+                # The translator only fills absent inputs/outputs, so drop the ones it derived from
+                # the previous events to recompute them from all of them. Explicit values stay.
+                attributes = span_dict.get("attributes", {})
+                stale_previews = {}
+                for key, derive, preview, role in (
+                    (
+                        SpanAttributeKey.INPUTS,
+                        _get_input_value,
+                        SqlTraceInfo.request_preview,
+                        "user",
+                    ),
+                    (
+                        SpanAttributeKey.OUTPUTS,
+                        _get_output_value,
+                        SqlTraceInfo.response_preview,
+                        "assistant",
+                    ),
+                ):
+                    if key in attributes and attributes[key] == derive(attributes, previous_events):
+                        old_preview = _get_truncated_preview(attributes[key], role=role)
+                        stale_previews[key] = (preview, role, old_preview)
+                        del attributes[key]
+
+                # Re-translate so input/output attributes derived from the new events are stored,
+                # as log_spans() does for the same span.
+                translated = translate_span_when_storing(Span.from_dict(span_dict))
+                row.content = self._serialize_span_content(translated)
+                updated_trace_ids.add(row.trace_id)
+                if row.parent_span_id is not None:
+                    continue
+                update_dict = self._update_trace_info_attributes(
+                    trace_infos[row.trace_id], translated
+                )
+                new_attributes = translated.get("attributes", {})
+                for key, (preview, role, old_preview) in stale_previews.items():
+                    if value := new_attributes.get(key):
+                        # Refresh only a preview derived from the old value, never a custom one.
+                        update_dict[preview] = case(
+                            (
+                                or_(preview.is_(None), preview == old_preview),
+                                _get_truncated_preview(value, role=role),
+                            ),
+                            else_=preview,
+                        )
+                if update_dict:
+                    (
+                        session
+                        .query(SqlTraceInfo)
+                        .filter(SqlTraceInfo.request_id == row.trace_id)
+                        .update(update_dict, synchronize_session=False)
+                    )
+
+            if updated_trace_ids:
+                self._advance_db_payload_generations_for_db_span_writes(
+                    session, sorted(updated_trace_ids)
+                )
+
+            deferred = [item for item in unmatched if item.trace_id not in unwritable_trace_ids]
+            if drain_trace_ids is not None:
+                still_pending = {id(item) for item in deferred}
+                if landed := [
+                    row.id
+                    for row, item in zip(pending_rows, events)
+                    if id(item) not in still_pending
+                ]:
+                    session.query(SqlPendingSpanEvent).filter(
+                        SqlPendingSpanEvent.id.in_(landed)
+                    ).delete(synchronize_session=False)
+                return 0, [], evaluations
+
+            if deferred:
+                # Raises if the experiment doesn't exist in the current workspace.
+                self._tracking_store._get_experiment(session, location, ViewType.ALL)
+                now_ms = get_current_time_millis()
+                ttl_ms = MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS.get() * 1000
+                session.query(SqlPendingSpanEvent).filter(
+                    SqlPendingSpanEvent.created_timestamp_ms < now_ms - ttl_ms
+                ).delete(synchronize_session=False)
+                session.add_all(
+                    SqlPendingSpanEvent(
+                        experiment_id=int(location),
+                        trace_id=item.trace_id,
+                        span_id=item.span_id,
+                        event=json.dumps(item.event),
+                        created_timestamp_ms=now_ms,
+                    )
+                    for item in deferred
+                )
+        return (
+            len(unmatched) - len(deferred),
+            list(dict.fromkeys(i.trace_id for i in deferred)),
+            evaluations,
+        )
 
     def _update_trace_info_attributes(
         self, sql_trace_info: SqlTraceInfo, span_dict: dict[str, Any]
