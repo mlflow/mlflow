@@ -46,6 +46,7 @@ const DesignTokenCompatibilityStyles = () => {
           '--db-font-size-sm': `${theme.typography.fontSizeSm}px`,
           '--db-surface-base': theme.colors.backgroundPrimary,
           '--db-surface-subtle': theme.colors.backgroundSecondary,
+          '--db-text-base': theme.colors.textPrimary,
           '--db-text-subtle': theme.colors.textSecondary,
           '--db-negative-text': theme.colors.textValidationDanger,
         },

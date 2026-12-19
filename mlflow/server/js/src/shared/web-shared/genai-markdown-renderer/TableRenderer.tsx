@@ -1,7 +1,7 @@
 import React from 'react';
 import { useVirtual } from 'react-virtual';
 
-import { Table, TableCell, TableHeader, TableRow, useDesignSystemTheme } from '@databricks/design-system';
+import { Table, TableCell, TableHeader, TableRow } from '@databricks/design-system';
 
 import type { ReactMarkdownProps } from './types';
 
@@ -77,8 +77,6 @@ const MAX_TABLE_HEIGHT = 420;
 const OVERSCAN = 20;
 
 const VirtualizedTable = ({ header, rows }: { header: React.ReactNode; rows: React.ReactNode[] }) => {
-  const { theme } = useDesignSystemTheme();
-
   const parentRef = React.useRef<HTMLDivElement>(null);
 
   const rowVirtualizer = useVirtual({
@@ -97,9 +95,9 @@ const VirtualizedTable = ({ header, rows }: { header: React.ReactNode; rows: Rea
         overflow: 'auto',
         maxHeight: MAX_TABLE_HEIGHT,
         border: '1px solid',
-        borderColor: theme.colors.border,
-        borderRadius: theme.borders.borderRadiusMd,
-        marginBottom: theme.spacing.md,
+        borderColor: 'var(--db-border-base)',
+        borderRadius: 'var(--db-shape-container-small)',
+        marginBottom: 'var(--db-space-4)',
         zIndex: 0, // Ensure the raised header doesn't cover elements outside the table
       }}
     >
@@ -148,13 +146,10 @@ const VirtualizedTable = ({ header, rows }: { header: React.ReactNode; rows: Rea
 export const VirtualizedTableRow = ({ children, node }: ReactMarkdownProps<'tr'>) => {
   // @ts-expect-error Property 'tagName' does not exist on type 'ElementContent
   const isHeader = node?.children.some((child) => child.tagName === 'th');
-  const { theme } = useDesignSystemTheme();
   return (
     <TableRow
       style={
-        isHeader
-          ? { position: 'sticky', top: 0, zIndex: 1, backgroundColor: theme.colors.backgroundPrimary }
-          : undefined
+        isHeader ? { position: 'sticky', top: 0, zIndex: 1, backgroundColor: 'var(--db-surface-base)' } : undefined
       }
       children={children}
       isHeader={isHeader}
@@ -164,14 +159,13 @@ export const VirtualizedTableRow = ({ children, node }: ReactMarkdownProps<'tr'>
 
 export const VirtualizedTableCell = ({ children, node }: ReactMarkdownProps<'td' | 'th'>) => {
   const isHeader = node?.tagName === 'th';
-  const { theme } = useDesignSystemTheme();
 
   if (isHeader) {
     return (
       <TableHeader
         data-testid="virtualized-table-header"
         componentId="virtualized-table-header"
-        css={{ paddingLeft: theme.spacing.sm, borderColor: theme.colors.border, color: theme.colors.textPrimary }}
+        css={{ paddingLeft: 'var(--db-space-2)', borderColor: 'var(--db-border-base)', color: 'var(--db-text-base)' }}
         children={children}
       />
     );
