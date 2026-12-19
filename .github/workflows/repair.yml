@@ -243,7 +243,15 @@ jobs:
           PR_NUMBER: ${{ matrix.pr.number }}
           HEAD_SHA: ${{ matrix.pr.head_sha }}
         run: |
-          gh pr diff "$PR_NUMBER" --repo "$GH_REPO" | .claude/scripts/mask-diff.sh > "$DIFF_PATH"
+          if gh pr diff "$PR_NUMBER" --repo "$GH_REPO" > "$RUNNER_TEMP/pr.diff"; then
+            .claude/scripts/mask-diff.sh < "$RUNNER_TEMP/pr.diff" > "$DIFF_PATH"
+          else
+            # GitHub declines diffs over 20,000 lines, even when most changes are generated.
+            echo "::warning::Could not fetch the PR diff. Listing changed files instead."
+            echo "Diff unavailable. Changed files:" > "$DIFF_PATH"
+            gh api --paginate "repos/$GH_REPO/pulls/$PR_NUMBER/files?per_page=100" \
+              --jq '.[] | [.status, .filename] | @tsv' >> "$DIFF_PATH"
+          fi
           head=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq .head.sha)
           if [ "$head" != "$HEAD_SHA" ]; then
             echo "::error::PR head changed while fetching the diff."
