@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -557,6 +558,39 @@ def test_force_only_bypasses_duplicate_check(
 
 
 @pytest.mark.parametrize(
+    ("previous", "elapsed", "retry"),
+    [
+        ({"base_sha": "old", "actions": []}, timedelta(hours=8), True),
+        ({"base_sha": "old", "actions": []}, timedelta(hours=8, seconds=-1), False),
+        ({"base_sha": "tip", "actions": []}, timedelta(days=1), False),
+        ({"actions": []}, timedelta(days=1), False),
+        ({"base_sha": "old", "actions": ["rerun"]}, timedelta(days=1), False),
+        ({"base_sha": "old", "actions": ["patch"]}, timedelta(days=1), False),
+    ],
+)
+def test_no_action_cooldown(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    previous: dict[str, Any],
+    elapsed: timedelta,
+    retry: bool,
+) -> None:
+    monkeypatch.delenv("REPAIR_FORCE", raising=False)
+    recorded_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = recorded_at + elapsed
+    monkeypatch.setattr(cli, "datetime", clock)
+    entry = previous | {"run_url": "original", "recorded_at": recorded_at.isoformat()}
+    history = {cli.context_hash(CONTEXT): entry}
+    if retry:
+        assert cli.skip_reason(CONTEXT, history) is None
+        history.update({str(i): {} for i in range(cli.PR_BUDGET - 1)})
+        assert "budget exhausted" in cli.skip_reason(CONTEXT, history)
+    else:
+        assert cli.skip_reason(CONTEXT, history) == "context already processed: original"
+
+
+@pytest.mark.parametrize(
     ("dry_run", "outcome"), [(False, "success"), (False, "failure"), (True, "success")]
 )
 def test_record_replay_preserves_previous_run(
@@ -621,6 +655,7 @@ def test_record_replay_preserves_previous_run(
     _, updated = cli.read_history(pr)
     assert len(updated) == 2
     assert updated["original"] == previous
+    assert updated[key]["base_sha"] == CONTEXT["base_sha"]
     assert updated[key].items() >= result.items()
     monkeypatch.setenv("REPAIR_FORCE", "false")
     assert cli.skip_reason(CONTEXT, updated) == "context already processed: replay"
