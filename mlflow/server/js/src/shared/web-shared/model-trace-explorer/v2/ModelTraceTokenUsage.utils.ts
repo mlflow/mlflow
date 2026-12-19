@@ -1,7 +1,25 @@
 import type { TokenUsage } from '../ModelTraceExplorerTokenUsageHoverCard';
 import { mayBeJsonText } from '../attributeJson';
 
-export type SpanTokenUsage = Partial<TokenUsage> & Pick<TokenUsage, 'total_tokens'>;
+// Breakdowns the backend writes to `mlflow.chat.tokenUsage` beyond the base counts (see TokenUsageKey).
+const TOKEN_USAGE_DETAIL_KEYS = [
+  'reasoning_output_tokens',
+  'text_input_tokens',
+  'text_output_tokens',
+  'text_cache_read_input_tokens',
+  'image_input_tokens',
+  'image_output_tokens',
+  'image_cache_read_input_tokens',
+  'audio_input_tokens',
+  'audio_output_tokens',
+  'audio_cache_read_input_tokens',
+] as const;
+
+export type TokenUsageDetailKey = (typeof TOKEN_USAGE_DETAIL_KEYS)[number];
+
+export type SpanTokenUsage = Partial<TokenUsage> &
+  Pick<TokenUsage, 'total_tokens'> &
+  Partial<Record<TokenUsageDetailKey, number>>;
 
 const compactNumberFormatter = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 
@@ -97,12 +115,21 @@ const normalizeMlflowTokenUsage = (value: unknown): SpanTokenUsage | undefined =
   const cacheReadInputTokens = getNumberField(parsedValue, 'cache_read_input_tokens');
   const cacheCreationInputTokens = getNumberField(parsedValue, 'cache_creation_input_tokens');
 
+  const detailUsage: Partial<Record<TokenUsageDetailKey, number>> = {};
+  for (const key of TOKEN_USAGE_DETAIL_KEYS) {
+    const value = getNumberField(parsedValue, key);
+    if (value !== undefined) {
+      detailUsage[key] = value;
+    }
+  }
+
   return {
     total_tokens: totalTokens,
     ...(inputTokens !== undefined ? { input_tokens: inputTokens } : {}),
     ...(outputTokens !== undefined ? { output_tokens: outputTokens } : {}),
     ...(cacheReadInputTokens !== undefined ? { cache_read_input_tokens: cacheReadInputTokens } : {}),
     ...(cacheCreationInputTokens !== undefined ? { cache_creation_input_tokens: cacheCreationInputTokens } : {}),
+    ...detailUsage,
   };
 };
 
