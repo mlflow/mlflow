@@ -189,6 +189,7 @@ export const useEvaluateTracesAsync = ({
 
   // Track finalized evaluations (to fire callbacks only once)
   const finalizedRef = useRef<Set<string>>(new Set());
+  const activeInvocationsRef = useRef(new Map<string, symbol>());
 
   // Always-on polling interval that checks refs for current state
   useEffect(() => {
@@ -270,14 +271,10 @@ export const useEvaluateTracesAsync = ({
     return () => clearInterval(intervalId);
   }, []);
 
-  const {
-    mutate: startEvaluationJob,
-    isLoading: isJobStarting,
-    error: startEvaluationJobError,
-  } = useMutation<
+  const { mutate: startEvaluationJob } = useMutation<
     { jobs: { job_id: string }[] },
     Error,
-    { evaluateParams: EvaluateTracesParams; traceIds: string[]; requestKey: string }
+    { evaluateParams: EvaluateTracesParams; traceIds: string[]; requestKey: string; invocation: symbol }
   >({
     mutationFn: async ({ evaluateParams, traceIds }) =>
       fetchAPI(getAjaxUrl('ajax-api/3.0/mlflow/scorer/invoke'), {
@@ -289,26 +286,42 @@ export const useEvaluateTracesAsync = ({
           log_assessments: evaluateParams.saveAssessment,
         },
       }),
-    onSuccess: (data, { requestKey }) => {
+    onSuccess: (data, { requestKey, invocation }) => {
+      if (activeInvocationsRef.current.get(requestKey) !== invocation) {
+        for (const { job_id } of data.jobs) {
+          fetchAPI(getAjaxUrl(`ajax-api/3.0/jobs/cancel/${job_id}`), { method: 'PATCH' }).catch(() => {});
+        }
+        return;
+      }
       const jobIds = data.jobs.map((j) => j.job_id);
-      setEvaluations((prev) => ({
-        ...prev,
-        [requestKey]: {
-          ...prev[requestKey],
-          jobIds,
-          isLoading: isJobsLoading(prev[requestKey]?.jobStatuses ?? {}, jobIds),
-        },
-      }));
+      setEvaluations((prev) =>
+        prev[requestKey]
+          ? {
+              ...prev,
+              [requestKey]: {
+                ...prev[requestKey],
+                jobIds,
+                isLoading: isJobsLoading(prev[requestKey]?.jobStatuses ?? {}, jobIds),
+              },
+            }
+          : prev,
+      );
     },
-    onError: (error, { requestKey }) => {
+    onError: (error, { requestKey, invocation }) => {
+      if (activeInvocationsRef.current.get(requestKey) !== invocation) return;
       finalizedRef.current.add(requestKey);
-      setEvaluations((prev) => ({ ...prev, [requestKey]: { ...prev[requestKey], error, isLoading: false } }));
+      setEvaluations((prev) =>
+        prev[requestKey] ? { ...prev, [requestKey]: { ...prev[requestKey], error, isLoading: false } } : prev,
+      );
     },
   });
 
   const evaluateTracesAsync = useCallback(
     async (params: EvaluateTracesParams, requestKey?: string) => {
       const key = requestKey ?? generateRequestKey();
+      const invocation = Symbol();
+      activeInvocationsRef.current.set(key, invocation);
+      finalizedRef.current.delete(key);
       setLatestRequestKey(key);
 
       // Use the scorer name to be saved as a user-facing label
@@ -328,42 +341,53 @@ export const useEvaluateTracesAsync = ({
         },
       }));
 
-      let traceIds: string[];
-      let sessionsData: SessionForEvaluation[] | undefined;
+      try {
+        let traceIds: string[];
+        let sessionsData: SessionForEvaluation[] | undefined;
 
-      if (params.evaluationScope === ScorerEvaluationScope.SESSIONS) {
-        const sessions = await getSessionsForEvaluation(params);
-        sessionsData = sessions;
-        traceIds = uniq(sessions.flatMap((s) => s.traceInfos.map((t) => t.trace_id)));
-      } else {
-        traceIds = await getTraceIdsForEvaluation(params);
-      }
+        if (params.evaluationScope === ScorerEvaluationScope.SESSIONS) {
+          const sessions = await getSessionsForEvaluation(params);
+          sessionsData = sessions;
+          traceIds = uniq(sessions.flatMap((s) => s.traceInfos.map((t) => t.trace_id)));
+        } else {
+          traceIds = await getTraceIdsForEvaluation(params);
+        }
 
-      if (!params.serializedScorer) {
-        const error = new Error('The serialized scorer is malformed');
+        if (activeInvocationsRef.current.get(key) !== invocation) return key;
+
+        if (!params.serializedScorer) {
+          const error = new Error('The serialized scorer is malformed');
+          finalizedRef.current.add(key);
+          setEvaluations((prev) => (prev[key] ? { ...prev, [key]: { ...prev[key], error, isLoading: false } } : prev));
+          return key;
+        }
+
+        // Fetch traces in parallel
+        const traces = await Promise.all(
+          traceIds.map((traceId) =>
+            queryClient.fetchQuery({
+              queryKey: ['GetMlflowTraceV3', traceId],
+              queryFn: () => getMlflowTraceV3ForEvaluation(traceId),
+              staleTime: Infinity,
+              cacheTime: Infinity,
+            }),
+          ),
+        );
+
+        if (activeInvocationsRef.current.get(key) !== invocation) return key;
+
+        setEvaluations((prev) => ({
+          ...prev,
+          [key]: { ...prev[key], tracesData: zipObject(traceIds, traces), sessionsData },
+        }));
+        startEvaluationJob({ evaluateParams: params, traceIds, requestKey: key, invocation });
+      } catch (err) {
+        if (activeInvocationsRef.current.get(key) !== invocation) throw err;
+        const error = err instanceof Error ? err : new Error(String(err));
         finalizedRef.current.add(key);
-        setEvaluations((prev) => ({ ...prev, [key]: { ...prev[key], error, isLoading: false } }));
-        return key;
+        setEvaluations((prev) => (prev[key] ? { ...prev, [key]: { ...prev[key], error, isLoading: false } } : prev));
+        throw error;
       }
-
-      startEvaluationJob({ evaluateParams: params, traceIds, requestKey: key });
-
-      // Fetch traces in parallel
-      const traces = await Promise.all(
-        traceIds.map((traceId) =>
-          queryClient.fetchQuery({
-            queryKey: ['GetMlflowTraceV3', traceId],
-            queryFn: () => getMlflowTraceV3ForEvaluation(traceId),
-            staleTime: Infinity,
-            cacheTime: Infinity,
-          }),
-        ),
-      );
-
-      setEvaluations((prev) => ({
-        ...prev,
-        [key]: { ...prev[key], tracesData: zipObject(traceIds, traces), sessionsData },
-      }));
 
       return key;
     },
@@ -381,6 +405,7 @@ export const useEvaluateTracesAsync = ({
         fetchAPI(getAjaxUrl(`ajax-api/3.0/jobs/cancel/${jobId}`), { method: 'PATCH' }).catch(() => {});
       }
       finalizedRef.current.add(requestKey);
+      activeInvocationsRef.current.delete(requestKey);
       setEvaluations((prev) => {
         // Remove from state rather than keeping with empty results - no need to show
         // a "cancelled" state since user already knows they cancelled it. This keeps
@@ -391,6 +416,7 @@ export const useEvaluateTracesAsync = ({
       });
     } else {
       // Cancel all evaluations
+      activeInvocationsRef.current.clear();
       for (const ev of Object.values(evaluationsRef.current)) {
         if (!finalizedRef.current.has(ev.requestKey)) {
           for (const jobId of ev.jobIds) {
@@ -411,8 +437,8 @@ export const useEvaluateTracesAsync = ({
     evaluateTracesAsync,
     {
       latestEvaluation: latestEvaluation?.results ?? null,
-      isLoading: isJobStarting || (latestEvaluation && !latestEvaluation.results && !latestEvaluation.error) || false,
-      error: startEvaluationJobError ?? latestEvaluation?.error ?? null,
+      isLoading: latestEvaluation?.isLoading ?? false,
+      error: latestEvaluation?.error ?? null,
       reset,
       allEvaluations: evaluations,
     },
