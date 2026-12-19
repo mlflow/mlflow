@@ -201,3 +201,17 @@ def test_final_metrics_win_when_steps_report_a_family_partially(
     )
     stored = json.loads(trace.info.trace_metadata[key])
     assert {k: v for k, v in stored.items() if k in expected} == expected
+
+
+def test_final_metrics_without_input_or_output_tokens_keep_step_tokens():
+    trace = _import(
+        [
+            _USER,
+            _agent_step(metrics={"input_tokens": 100, "output_tokens": 10}),
+            _agent_step(step_id=3),
+        ],
+        final_metrics={"total_cache_read_tokens": 50},
+    )
+    assert _span(trace, SpanType.AGENT).get_attribute(SpanAttributeKey.CHAT_USAGE) is None
+    usage = json.loads(trace.info.trace_metadata[TraceMetadataKey.TOKEN_USAGE])
+    assert usage == {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110}

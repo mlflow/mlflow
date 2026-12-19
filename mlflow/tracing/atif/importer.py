@@ -179,14 +179,12 @@ def _log_trajectory(
         # when every agent step reports it; otherwise the rollup goes on the root, and trace
         # aggregation skips the descendants of a span that carries the family.
         agent_metrics = [s.get("metrics") or {} for s in steps if s.get("source") == "agent"]
-        final = _metric_attributes(trajectory.get("final_metrics"), "total_")
+        final_metrics = trajectory.get("final_metrics") or {}
         root.set_attributes({
             key: value
-            for key, value in final.items()
-            if not agent_metrics
-            or not all(
-                any(m.get(f) is not None for f in _FAMILY_FIELDS[key]) for m in agent_metrics
-            )
+            for key, value in _metric_attributes(final_metrics, "total_").items()
+            if _reports(final_metrics, key, "total_")
+            and not (agent_metrics and all(_reports(m, key, "") for m in agent_metrics))
         })
         end_ns = max(end_ns, _parse_time(trajectory.get("end_time")) or end_ns)
     except Exception:
@@ -275,6 +273,11 @@ def _log_agent_step(
 
 def _text(parts: list[dict[str, Any]] | None) -> str:
     return "\n".join(p["text"] for p in parts or [] if p.get("type") == "text" and "text" in p)
+
+
+def _reports(metrics: dict[str, Any], key: str, prefix: str) -> bool:
+    # Cache or reasoning tokens alone don't report a token family.
+    return any(metrics.get(prefix + f) is not None for f in _FAMILY_FIELDS[key])
 
 
 def _metric_attributes(metrics: dict[str, Any] | None, prefix: str) -> dict[str, Any]:
