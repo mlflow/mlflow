@@ -427,7 +427,7 @@ def select_candidates(prs: list[dict[str, Any]], max_retries: int) -> list[dict[
             continue
         candidate = build_candidate(pr, runs, max_retries)
         if candidate["conflicting"]:
-            if not can_fix(candidate):
+            if not can_patch(candidate):
                 continue
         elif not candidate["failed_runs"]:
             continue
@@ -682,7 +682,7 @@ def update_branch(context: dict[str, Any], dry_run: bool) -> str | None:
     raise RuntimeError("The PR head did not move within 60s")
 
 
-def can_fix(context: dict[str, Any]) -> bool:
+def can_patch(context: dict[str, Any]) -> bool:
     return (
         context.get("cross_repository") is False
         and context.get("author_is_bot") is True
@@ -766,14 +766,14 @@ def prepare_merge(checkout: Path, context: dict[str, Any]) -> tuple[str, list[st
 
 def prepare(args: argparse.Namespace) -> int:
     context = json.loads(args.context_path.read_text())
-    if not can_fix(context):
+    if not can_patch(context):
         raise ValueError("Only same-repository triage PRs can include a patch")
     tree, _ = prepare_merge(args.checkout, context)
     sys.stdout.write(tree + "\n")
     return 0
 
 
-def check_staged_fix(git: Callable[..., str], baseline: str) -> None:
+def check_staged_patch(git: Callable[..., str], baseline: str) -> None:
     def names(*args: str) -> list[str]:
         return [name for name in git(*args).split("\0") if name]
 
@@ -810,7 +810,7 @@ def check_staged_fix(git: Callable[..., str], baseline: str) -> None:
         raise ValueError(f"fix.patch removes tests: {dropped}")
 
 
-def fix_action(
+def patch_action(
     context: dict[str, Any], plan: dict[str, Any], dry_run: bool, out_dir: Path
 ) -> str | None:
     checkout = Path(os.environ["PR_CHECKOUT"])
@@ -821,7 +821,7 @@ def fix_action(
         prepare_merge(checkout, context) if plan["merge_base"] else (context["head_sha"], [])
     )
     git("apply", "--index", "--whitespace=error", "--", out_dir / "fix.patch")
-    check_staged_fix(git, baseline)
+    check_staged_patch(git, baseline)
     for path in conflicts:
         if not (checkout / path).is_file() or CONFLICT_MARKER.search(
             (checkout / path).read_bytes()
@@ -840,8 +840,8 @@ def fix_action(
     lease = f"--force-with-lease={ref}:{context['head_sha']}"
     git(*auth, "push", lease, f"https://github.com/{REPO}.git", f"HEAD:{ref}")
     head = git("rev-parse", "HEAD")
-    write_step_summary(f"Pushed a fix to {pr_url}: {head}")
-    # Request a `/review` run for the fix. A failed request mustn't stop the fix being recorded.
+    write_step_summary(f"Pushed a patch to {pr_url}: {head}")
+    # A failed review request must not prevent recording the patch.
     comments = f"repos/{REPO}/issues/{context['number']}/comments"
     if subprocess.call(["gh", "api", comments, "-f", "body=/review"]) != 0:
         write_step_summary(f"Could not request a `/review` run on {pr_url}")
@@ -866,10 +866,10 @@ def load_plan(context: dict[str, Any], path: Path) -> dict[str, Any]:
 
     patch = path.parent / "fix.patch"
     if payload["commit_message"] is not None:
-        if not can_fix(context):
-            raise ValueError("Fixes are limited to triage PRs on mlflow/mlflow branches")
+        if not can_patch(context):
+            raise ValueError("Patches are limited to triage PRs on mlflow/mlflow branches")
         if patch.is_symlink() or not patch.is_file():
-            raise ValueError("A fix needs a regular fix.patch file in the output directory")
+            raise ValueError("A patch requires a regular fix.patch file in the output directory")
     elif patch.exists() or patch.is_symlink():
         raise ValueError("Unexpected fix.patch without a commit message")
     if context["conflicting"] and payload["merge_base"] != bool(payload["commit_message"]):
@@ -879,17 +879,15 @@ def load_plan(context: dict[str, Any], path: Path) -> dict[str, Any]:
     return payload
 
 
-RepairAction = Literal["merge_base", "resolve_conflicts", "fix", "rerun"]
+RepairAction = Literal["merge_base", "patch", "rerun"]
 
 
-def plan_actions(context: dict[str, Any], plan: dict[str, Any]) -> list[RepairAction]:
+def plan_actions(plan: dict[str, Any]) -> list[RepairAction]:
     actions: list[RepairAction] = []
     if plan["merge_base"]:
         actions.append("merge_base")
-        if context["conflicting"]:
-            actions.append("resolve_conflicts")
     if plan["commit_message"]:
-        actions.append("fix")
+        actions.append("patch")
     # A push starts fresh CI. Rerunning the captured runs would test the old head.
     if not actions and plan["run_ids"]:
         actions.append("rerun")
@@ -910,7 +908,7 @@ def validate(args: argparse.Namespace) -> int:
         ):
             write_step_summary("Skipping stale plan. The PR, its checks or the budget changed.")
             return 0
-    actions = plan_actions(context, plan)
+    actions = plan_actions(plan)
     write_step_outputs(
         eligible="true",
         operation=actions[-1] if actions else "",
@@ -921,7 +919,7 @@ def validate(args: argparse.Namespace) -> int:
 def execute(args: argparse.Namespace) -> int:
     context = json.loads(args.context_path.read_text())
     plan = load_plan(context, args.payload_path)
-    actions = plan_actions(context, plan)
+    actions = plan_actions(plan)
     write_step_summary(
         f"### Repair PR #{context['number']}\n\n```json\n{json.dumps(plan, indent=2)}\n```"
     )
@@ -934,8 +932,10 @@ def execute(args: argparse.Namespace) -> int:
         "run_ids": [],
     }
     try:
-        if "fix" in actions:
-            result["head_after"] = fix_action(context, plan, args.dry_run, args.payload_path.parent)
+        if "patch" in actions:
+            result["head_after"] = patch_action(
+                context, plan, args.dry_run, args.payload_path.parent
+            )
         elif "merge_base" in actions:
             result["head_after"] = update_branch(context, args.dry_run)
         else:

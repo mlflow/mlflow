@@ -403,7 +403,7 @@ jobs:
             --context "$CONTEXT_PATH" \
             --refresh
       - name: Checkout PR head
-        if: steps.validate.outputs.operation == 'fix'
+        if: steps.validate.outputs.operation == 'patch'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ matrix.pr.head_sha }}
@@ -419,8 +419,8 @@ jobs:
           owner: mlflow
           repositories: mlflow
           permission-actions: ${{ steps.validate.outputs.operation == 'rerun' && 'write' || '' }}
-          permission-pull-requests: ${{ contains(fromJSON('["merge_base", "fix"]'), steps.validate.outputs.operation) && 'write' || '' }}
-          permission-contents: ${{ contains(fromJSON('["merge_base", "fix"]'), steps.validate.outputs.operation) && 'write' || '' }}
+          permission-pull-requests: ${{ contains(fromJSON('["merge_base", "patch"]'), steps.validate.outputs.operation) && 'write' || '' }}
+          permission-contents: ${{ contains(fromJSON('["merge_base", "patch"]'), steps.validate.outputs.operation) && 'write' || '' }}
       - name: Execute or preview repair plan
         if: steps.validate.outputs.eligible == 'true'
         id: execute

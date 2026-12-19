@@ -42,6 +42,7 @@ and an unrelated transient failure could yield this plan.
   tip at discovery. Find upstream changes since the PR base with
   `gh api repos/mlflow/mlflow/compare/<original_base_sha>...<base_sha> --jq '.commits[].commit.message'`.
 - Supply a commit message only with a `fix.patch` for an eligible triage PR.
+  Explain in `rationale` whether the patch resolves conflicts, fixes a regression, or both.
 - Include only captured `run_ids` with `can_rerun: true` and evidence of a transient
   failure. Include a failed Protect run if its underlying failures will be retried.
   A push starts fresh CI and supersedes reruns on the old head. The next scheduled

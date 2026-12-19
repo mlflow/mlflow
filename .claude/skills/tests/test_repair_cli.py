@@ -201,9 +201,9 @@ def test_validate_plan(
 @pytest.mark.parametrize(
     ("merge_base", "message", "expected"),
     [
-        (False, "Fix regression", ["fix"]),
+        (False, "Fix regression", ["patch"]),
         (True, None, ["merge_base"]),
-        (True, "Fix regression", ["merge_base", "fix"]),
+        (True, "Fix regression", ["merge_base", "patch"]),
     ],
 )
 def test_push_supersedes_reruns(
@@ -216,21 +216,21 @@ def test_push_supersedes_reruns(
 ) -> None:
     plan = PLAN | {"merge_base": merge_base, "commit_message": message}
     load = Mock(return_value=plan)
-    fix = Mock(return_value="new")
+    patch = Mock(return_value="new")
     update = Mock(return_value="new")
     rerun = Mock()
     monkeypatch.setattr(cli, "load_plan", load)
-    monkeypatch.setattr(cli, "fix_action", fix)
+    monkeypatch.setattr(cli, "patch_action", patch)
     monkeypatch.setattr(cli, "update_branch", update)
     monkeypatch.setattr(cli, "rerun_action", rerun)
     assert cli.execute(args) == 0
     load.assert_called_once_with(CONTEXT, args.payload_path)
     if message:
-        fix.assert_called_once_with(CONTEXT, plan, False, args.payload_path.parent)
+        patch.assert_called_once_with(CONTEXT, plan, False, args.payload_path.parent)
         update.assert_not_called()
     else:
         update.assert_called_once_with(CONTEXT, False)
-        fix.assert_not_called()
+        patch.assert_not_called()
     rerun.assert_not_called()
     assert json.loads(args.result_path.read_text()) == {
         "actions": expected,
@@ -352,7 +352,7 @@ def save_patch(checkout: Path, tree: str) -> None:
     git(checkout, "reset", "--hard", "HEAD")
 
 
-def test_push_merge_and_fix(
+def test_push_merge_and_patch(
     cli: ModuleType,
     checkout: Path,
     context: dict[str, Any],
@@ -374,7 +374,8 @@ def test_push_merge_and_fix(
     (checkout / "mlflow/conflict.py").write_text("resolved\n")
     (checkout / "mlflow/implementation.py").write_text("fixed\n")
     save_patch(checkout, tree)
-    new_head = cli.fix_action(context, MERGE_PLAN, dry_run=False, out_dir=tmp_path)
+    assert cli.plan_actions(MERGE_PLAN) == ["merge_base", "patch"]
+    new_head = cli.patch_action(context, MERGE_PLAN, dry_run=False, out_dir=tmp_path)
 
     branch = context["head_ref"]
     assert git(remote, "rev-parse", branch) == new_head
@@ -420,7 +421,7 @@ def test_reject_unsafe_merge_patch(
         (checkout / path).write_text(content)
     save_patch(checkout, tree)
     with pytest.raises(ValueError, match=error):
-        cli.fix_action(context, MERGE_PLAN, dry_run=True, out_dir=tmp_path)
+        cli.patch_action(context, MERGE_PLAN, dry_run=True, out_dir=tmp_path)
 
 
 def test_reject_modify_delete_conflict(
@@ -434,7 +435,7 @@ def test_reject_modify_delete_conflict(
 
 
 @pytest.mark.parametrize("merge_base", [False, True])
-def test_preview_fix(
+def test_preview_patch(
     cli: ModuleType, checkout: Path, context: dict[str, Any], tmp_path: Path, merge_base: bool
 ) -> None:
     git(checkout, "checkout", "master", "--", "mlflow/conflict.py")
@@ -444,7 +445,7 @@ def test_preview_fix(
     tree = cli.prepare_merge(checkout, context)[0] if merge_base else "HEAD"
     (checkout / "mlflow/implementation.py").write_text("fixed\n")
     save_patch(checkout, tree)
-    cli.fix_action(
+    cli.patch_action(
         context,
         {**MERGE_PLAN, "merge_base": merge_base},
         dry_run=True,
@@ -515,7 +516,7 @@ def test_record_replay_preserves_previous_run(
     monkeypatch.setattr(cli, "fetch_pr_comments", fetch)
     monkeypatch.setattr(cli, "graphql", graphql)
     result = {
-        "actions": ["merge_base", "resolve_conflicts", "fix"],
+        "actions": ["merge_base", "patch"],
         "head_after": "def" if outcome == "success" else None,
         "rationale": "See `f`\n```\n</details>\n@someone | extra |",
         "run_ids": [],
@@ -535,7 +536,7 @@ def test_record_replay_preserves_previous_run(
         assert graphql.call_args_list[0].kwargs["id"] == "comment"
         body = graphql.call_args_list[0].kwargs["body"]
     assert "| `rerun` | failure | [View run](original)" in body
-    assert f"| `merge_base` + `resolve_conflicts` + `fix` | {outcome} | [View run](replay)" in body
+    assert f"| `merge_base` + `patch` | {outcome} | [View run](replay)" in body
     if outcome == "success":
         assert "/commits/abc) | [`def`]" in body
     assert body.count("```") == 2
