@@ -9,6 +9,9 @@ When autolog extracts an image from a span it rewrites the inline content to an
 ``mlflow-attachment://<id>?content_type=...&trace_id=...&size=...`` reference.
 The text-only judge tools only surface that reference token, so a ``{{ trace }}``
 judge is structurally blind to the pixels. This tool bridges that gap.
+
+References with a ``volume_path`` point at a file in a Unity Catalog Volume, which is read
+through the Databricks Files API as the identity running the judge.
 """
 
 import base64
@@ -18,6 +21,7 @@ from dataclasses import dataclass
 
 from mlflow.entities.trace import Trace
 from mlflow.environment_variables import MLFLOW_TRACE_MAX_ATTACHMENT_SIZE
+from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.tools.base import JudgeTool
 from mlflow.genai.judges.tools.constants import ToolNames
 from mlflow.tracing.attachments import Attachment
@@ -164,21 +168,37 @@ class GetSpanImageTool(JudgeTool):
         env_limit = MLFLOW_TRACE_MAX_ATTACHMENT_SIZE.get()
         limit = env_limit if env_limit is not None and env_limit > 0 else _DEFAULT_MAX_IMAGE_BYTES
 
-        # Short-circuit before downloading when the ref advertises a size, so a huge
-        # attachment is never read into memory. parse_ref returns size=None when the ref
-        # has no (positive) size, in which case we fall back to the post-download check.
-        if (ref_size := parsed["size"]) is not None and ref_size > limit:
+        from mlflow.tracing.client import TracingClient
+
+        client = TracingClient()
+        volume_path = parsed["volume_path"]
+        ref_size = parsed["size"]
+        if volume_path is not None and ref_size is None:
+            # A referenced Volume file's size isn't in its reference, so ask the Files API
+            # before downloading it.
+            try:
+                ref_size = client._get_volume_file_size(volume_path)
+            except MlflowException as e:
+                return f"Error: {e.message}"
+
+        # Short-circuit before downloading when the size is known, so a huge attachment is
+        # never read into memory. Otherwise fall back to the post-download check.
+        if ref_size is not None and ref_size > limit:
             return (
                 f"Error: image attachment in span '{span_id}' of trace '{trace_id}' is "
                 f"{ref_size} bytes, exceeding the {limit} byte limit"
             )
 
-        # NB: _get_artifact_repo_for_trace / download_trace_attachment is the current
-        # internal accessor for trace attachment bytes; there is no public API for it yet.
-        from mlflow.tracing.client import TracingClient
-
-        repo = TracingClient()._get_artifact_repo_for_trace(trace.info)
-        content_bytes = repo.download_trace_attachment(parsed["attachment_id"])
+        if volume_path is not None:
+            try:
+                content_bytes = client._download_volume_file(volume_path)
+            except MlflowException as e:
+                return f"Error: {e.message}"
+        else:
+            # NB: _get_artifact_repo_for_trace / download_trace_attachment is the current
+            # internal accessor for trace attachment bytes; there is no public API for it yet.
+            repo = client._get_artifact_repo_for_trace(trace.info)
+            content_bytes = repo.download_trace_attachment(parsed["attachment_id"])
 
         # Backstop for refs without an advertised size: reject after download rather than
         # inline a partial image (truncation is worse than a clear error).
