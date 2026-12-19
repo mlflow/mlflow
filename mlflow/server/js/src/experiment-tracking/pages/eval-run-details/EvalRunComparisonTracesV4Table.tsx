@@ -30,6 +30,7 @@ import { useSlashFocusSearch } from '../experiment-evaluation-datasets-v2/hooks/
 import { TracesV4TableSurface } from '../../components/experiment-page/components/traces-v4/components/TracesV4TableSurface';
 import { useTracesV4ToolbarSlots } from '../../components/experiment-page/components/traces-v4/components/TracesV4Toolbar';
 import { useTracesV4Density } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Density';
+import { useTracesV4ColumnOrder } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4ColumnOrder';
 import { useTracesV4Notifications } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Notifications';
 import { useTracesV4TraceActions } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4TraceActions';
 import {
@@ -65,19 +66,6 @@ const noop = () => {};
 const PREVIEW_LINES = { small: 1, standard: 2, tall: 6 } as const;
 // The run name identifies each sub-row already, so the comparison never offers its column.
 const isShownColumn = (id: TraceColumnId) => id !== 'run_name';
-
-/** Moves `activeColumn` to `targetColumn`'s position in `order`. */
-const moveColumn = (order: string[], activeColumn: string, targetColumn: string): string[] => {
-  const next = [...order];
-  const activeIndex = next.indexOf(activeColumn);
-  const targetIndex = next.indexOf(targetColumn);
-  if (activeIndex === -1 || targetIndex === -1) {
-    return next;
-  }
-  next.splice(activeIndex, 1);
-  next.splice(targetIndex, 0, activeColumn);
-  return next;
-};
 
 export interface EvalRunComparisonTracesV4TableProps extends EvalRunComparisonTracesV4Params {
   /** Receives the action that starts pairwise review, or undefined when there's nothing to review. */
@@ -477,35 +465,33 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
     () => ({ ...EVAL_RUN_DEFAULT_COLUMN_SIZING, ...columnSizing.columnSizing }),
     [columnSizing.columnSizing],
   );
+  const assessmentColumnIds = useMemo(
+    () => assessments.selectorOptions.map(({ id }) => id),
+    [assessments.selectorOptions],
+  );
+  const shownStandardColumnOrder = useMemo(() => columns.columnOrder.filter(isShownColumn), [columns.columnOrder]);
   const defaultColumnOrder = useMemo(
     () =>
       buildEvalRunTableColumnOrder(
-        columns.columnOrder,
-        assessments.visibleIds,
+        shownStandardColumnOrder,
+        assessmentColumnIds,
         allTraces,
         controller.sessionAssessmentInfos.map((info) => info.name),
-      ).filter((id) => !isTraceColumnId(id) || isShownColumn(id)),
-    [assessments.visibleIds, columns.columnOrder, allTraces, controller.sessionAssessmentInfos],
+      ),
+    [assessmentColumnIds, shownStandardColumnOrder, allTraces, controller.sessionAssessmentInfos],
   );
-  // A drag in the column selector reorders this comparison until it changes, as on the single-run page.
-  const [reorderedColumns, setReorderedColumns] = useState<string[]>();
-  const comparisonColumnOrder = useMemo(
-    () =>
-      reorderedColumns
-        ? [...new Set([...reorderedColumns.filter((id) => defaultColumnOrder.includes(id)), ...defaultColumnOrder])]
-        : defaultColumnOrder,
-    [defaultColumnOrder, reorderedColumns],
+  const columnOrder = useTracesV4ColumnOrder(
+    controller.persistenceId,
+    shownStandardColumnOrder,
+    assessmentColumnIds,
+    defaultColumnOrder,
   );
-  const reorderColumn = useCallback(
-    (activeColumn: string, targetColumn: string) =>
-      setReorderedColumns(moveColumn(comparisonColumnOrder, activeColumn, targetColumn)),
-    [comparisonColumnOrder],
-  );
+  const comparisonColumnOrder = columnOrder.columnOrder;
   const resetColumns = useCallback(() => {
     columns.resetToDefaults();
     assessments.reset();
-    setReorderedColumns(undefined);
-  }, [columns, assessments]);
+    columnOrder.reset();
+  }, [columns, assessments, columnOrder]);
   const hideColumn = useCallback(
     (id: string) => {
       if (isAssessmentColumnId(id)) {
@@ -524,6 +510,39 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
     }
   }, [refetch, validation]);
   const activeFilterCount = criteria.filterModel.length || (criteria.invalidFilters ? 1 : 0);
+  const fixedColumns = useMemo(
+    () =>
+      isGroupedBySession
+        ? [
+            {
+              id: 'session',
+              label: intl.formatMessage({
+                defaultMessage: 'Session',
+                description: 'Fixed session column in the comparison Display menu',
+              }),
+              componentId: 'mlflow.traces-v4.column-selector.item.session',
+            },
+          ]
+        : [
+            {
+              id: 'input',
+              label: intl.formatMessage({
+                defaultMessage: 'Input',
+                description: 'Fixed input column in the comparison Display menu',
+              }),
+              componentId: 'mlflow.traces-v4.column-selector.item.input',
+            },
+            {
+              id: 'comparison_run',
+              label: intl.formatMessage({
+                defaultMessage: 'Run',
+                description: 'Fixed run column in the comparison Display menu',
+              }),
+              componentId: 'mlflow.traces-v4.column-selector.item.comparison-run',
+            },
+          ],
+    [intl, isGroupedBySession],
+  );
   const toolbar = useTracesV4ToolbarSlots({
     filterModel: criteria.filterModel,
     onFilterChange: criteria.setFilterModel,
@@ -546,7 +565,8 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
     groupedLockedColumns: GROUPED_LEADING_COLUMNS,
     visibleColumns,
     columnOrder: comparisonColumnOrder,
-    onReorderColumn: reorderColumn,
+    onReorderColumn: columnOrder.reorderColumn,
+    fixedColumns,
     onToggleColumn: columns.toggleColumn,
     onResetColumns: resetColumns,
     assessmentColumns: assessments,
@@ -600,6 +620,7 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
     visibleColumns,
     extraColumns,
     columnOrder: comparisonColumnOrder,
+    onReorderColumn: columnOrder.reorderColumn,
     initialColumnSizing: comparisonColumnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,
     isLoading: controller.isLoading || !data.isDataReady,
