@@ -1273,6 +1273,26 @@ def test_pending_span_events_are_workspace_scoped(workspace_tracking_store):
         assert stored.events == []
 
 
+def test_resent_spans_keep_appended_events_in_their_workspace(workspace_tracking_store):
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    span = create_test_span(trace_id=trace_id)
+    event = SpanEventAppend(
+        trace_id=trace_id, span_id=None, event={"name": "gen_ai.choice", "time_unix_nano": 1}
+    )
+
+    with WorkspaceContext("team-a"):
+        exp_a = workspace_tracking_store.create_experiment("resent-span-exp-a")
+        workspace_tracking_store.log_spans(exp_a, [span])
+        assert workspace_tracking_store.append_span_events(exp_a, [event]) == 0
+        workspace_tracking_store.log_spans(exp_a, [span])
+        [stored] = workspace_tracking_store.get_trace(trace_id).data.spans
+        assert [e.name for e in stored.events] == ["gen_ai.choice"]
+
+    with WorkspaceContext("team-b"):
+        with pytest.raises(MlflowException, match=f"Trace with ID {trace_id} is not found."):
+            workspace_tracking_store.get_trace(trace_id)
+
+
 @pytest.mark.asyncio
 async def test_log_spans_async_is_workspace_scoped(workspace_tracking_store):
     trace_id = f"tr-{uuid.uuid4().hex}"

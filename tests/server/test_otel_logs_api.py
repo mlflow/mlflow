@@ -482,3 +482,20 @@ def test_span_ingest_succeeds_when_attaching_pending_records_fails(
 
     assert _span_events(store, "chat gpt-5") == []
     assert _pending_event_count(store) == 1
+
+
+def test_resent_span_keeps_events_appended_from_log_records(client, store, experiment_id):
+    _ingest_trace(client, experiment_id)
+    _post_logs(
+        client,
+        experiment_id,
+        {"event_name": "gen_ai.user.message", "body": {"content": "hi", "role": "user"}},
+    )
+
+    # An exporter retry re-sends the span without the appended event.
+    _ingest_trace(client, experiment_id)
+
+    assert [name for name, _, _ in _span_events(store, "chat gpt-5")] == ["gen_ai.user.message"]
+    span = next(s for s in store.get_trace(_MLFLOW_TRACE_ID).data.spans if s.name == "chat gpt-5")
+    assert span.inputs == [{"role": "user", "content": "hi"}]
+    assert _pending_event_count(store) == 0

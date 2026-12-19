@@ -2676,6 +2676,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 trace_id for trace_id in all_trace_ids if trace_id not in created_trace_ids
             ]:
                 self._trace_row_lock_query(session, preexisting_trace_ids).all()
+                self._hold_appended_span_events(session, location, all_span_rows)
 
             # Fill in experiment_id on span rows now that we have trace infos
             for row in all_span_rows:
@@ -3017,6 +3018,66 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             # before these events were in it, so drain again.
             self._drain_pending_span_events(location, deferred_trace_ids)
         return rejected
+
+    def _hold_appended_span_events(
+        self, session: Session, location: str, span_rows: list[dict[str, Any]]
+    ) -> None:
+        """
+        Re-sending a span overwrites its stored content, so move the events appended to the stored
+        copy (from OTLP log records) to the pending table. The drain after commit puts them back.
+        """
+        incoming = {(row["trace_id"], row["span_id"]): row for row in span_rows}
+        trace_ids = {trace_id for trace_id, _ in incoming}
+        if self._tracking_store.db_type == SQLITE:
+            # Take the write lock before reading, as _append_span_events_once() does, so an append
+            # can't commit between this read and the upsert that overwrites the content.
+            session.query(SqlTraceInfo).filter(SqlTraceInfo.request_id.in_(trace_ids)).update(
+                {SqlTraceInfo.request_id: SqlTraceInfo.request_id}, synchronize_session=False
+            )
+        span_ids = {span_id for _, span_id in incoming}
+        # Most batches carry new spans only, so look up re-sent keys before reading any content.
+        resent = [
+            key
+            for key in session.query(SqlSpan.trace_id, SqlSpan.span_id).filter(
+                SqlSpan.trace_id.in_(trace_ids), SqlSpan.span_id.in_(span_ids)
+            )
+            if key in incoming
+        ]
+        if not resent:
+            return
+        stored_rows_query = session.query(
+            SqlSpan.trace_id, SqlSpan.span_id, SqlSpan.content
+        ).filter(
+            SqlSpan.trace_id.in_({trace_id for trace_id, _ in resent}),
+            SqlSpan.span_id.in_({span_id for _, span_id in resent}),
+            SqlSpan.content != "",
+        )
+        # A locking read on MySQL sees events appended while we waited for the trace row lock
+        # (see _stored_span_rows_query).
+        if self._tracking_store.db_type == MYSQL:
+            stored_rows_query = stored_rows_query.with_for_update()
+        stored_rows = stored_rows_query.all()
+        now_ms = get_current_time_millis()
+        for trace_id, span_id, content in stored_rows:
+            if (row := incoming.get((trace_id, span_id))) is None:
+                continue
+            try:
+                stored_events = json.loads(content).get("events") or []
+            except json.JSONDecodeError:
+                continue  # Malformed stored content has no events to keep.
+            events = list(json.loads(row["content"]).get("events") or [])
+            incoming_count = len(events)
+            _extend_with_new_span_events(events, stored_events)
+            session.add_all(
+                SqlPendingSpanEvent(
+                    experiment_id=int(location),
+                    trace_id=trace_id,
+                    span_id=span_id,
+                    event=json.dumps(event),
+                    created_timestamp_ms=now_ms,
+                )
+                for event in events[incoming_count:]
+            )
 
     def _drain_pending_span_events(self, location: str, trace_ids: list[str]) -> None:
         self._tracking_store._run_with_deadlock_retry(
