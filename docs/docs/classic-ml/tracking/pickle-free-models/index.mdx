@@ -160,7 +160,7 @@ When set to `false`, MLflow raises an error instead of loading:
 
 - any model loaded with <APILink fn="mlflow.pyfunc.load_model" />, including Spark UDFs and `mlflow models serve`, because a PyFunc model names the Python module that loads it. Load models that do not run code with their flavor's own `load_model` function instead, such as <APILink fn="mlflow.pytorch.load_model" />,
 - a model saved with `pickle` or `cloudpickle` (use a pickle-free saving option when logging the model),
-- a Spark Connect ML model (a `model_class` starting with `pyspark.ml.connect.`) loaded with <APILink fn="mlflow.spark.load_model" />, because pyspark loads it with `pickle` or `torch.load` and instantiates the class named in the model's `metadata.json`,
+- a Spark Connect ML model (a `model_class` starting with `pyspark.ml.connect.`) loaded with <APILink fn="mlflow.spark.load_model" />, because pyspark imports and instantiates the class named in the model's `metadata.json` and loads some core models (e.g. `LogisticRegressionModel`) with `torch.load`,
 - a model logged with a code directory (`code_paths` or `infer_code_paths=True`), because that code is added to the Python path and can run when modules are imported,
 - a [Models From Code](/ml/model/models-from-code) model, because loading it runs the model's Python file,
 - a model stored inside a directory on the Python path (such as the current directory), because module names read from the model could import the model's own files. Move the model to another directory, or load it by run or model URI,

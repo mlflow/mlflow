@@ -1,6 +1,5 @@
 import json
 import os
-import pickle
 from unittest import mock
 
 import numpy as np
@@ -164,15 +163,7 @@ def test_databricks_serverless_model_save_load(spark_model):
                 mlflow.spark.load_model(model_info.model_uri)
 
 
-class _CreateFileOnUnpickle:
-    def __init__(self, path):
-        self.path = path
-
-    def __reduce__(self):
-        return (open, (self.path, "w"))
-
-
-def _write_connect_model_with_pickled_core(model_dir, marker_path):
+def _write_spark_connect_model(model_dir):
     model_class = "pyspark.ml.connect.feature.MaxAbsScalerModel"
     data_dir = model_dir / "sparkml"
     data_dir.mkdir(parents=True)
@@ -195,7 +186,6 @@ def _write_connect_model_with_pickled_core(model_dir, marker_path):
         "core_model_path": "core",
     }
     (data_dir / "metadata.json").write_text(json.dumps(metadata))
-    (data_dir / "core").write_bytes(pickle.dumps(_CreateFileOnUnpickle(str(marker_path))))
 
 
 @pytest.mark.parametrize(
@@ -206,13 +196,15 @@ def test_load_spark_connect_model_disallowed_when_pickle_loading_disallowed(
     tmp_path, monkeypatch, env_var, load_fn
 ):
     model_dir = tmp_path / "model"
-    marker = tmp_path / "marker"
-    _write_connect_model_with_pickled_core(model_dir, marker)
+    _write_spark_connect_model(model_dir)
 
     monkeypatch.setenv(env_var, "false")
-    with pytest.raises(MlflowException, match="MLFLOW_ALLOW_MODEL_CODE_EXECUTION"):
+    with (
+        mock.patch.object(MaxAbsScalerModel, "loadFromLocal") as mock_load_from_local,
+        pytest.raises(MlflowException, match="MLFLOW_ALLOW_MODEL_CODE_EXECUTION"),
+    ):
         load_fn(str(model_dir))
-    assert not marker.exists()
+    mock_load_from_local.assert_not_called()
 
 
 def _save_max_abs_scaler_model(path):
