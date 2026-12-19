@@ -303,6 +303,11 @@ const sidebarsGenAI: SidebarsConfig = {
                 },
                 {
                   type: 'doc',
+                  id: 'tracing/integrations/listing/locus',
+                  label: 'Locus',
+                },
+                {
+                  type: 'doc',
                   id: 'tracing/integrations/listing/mastra',
                   label: 'Mastra',
                 },
