@@ -35,6 +35,9 @@ def _resolve_commit(ref: str) -> str:
     out = subprocess.check_output(
         ["git", "ls-remote", f"https://github.com/{SPEC_REPO}.git", ref, f"{ref}^{{}}"], text=True
     )
+    if not out:
+        # `ls-remote` only matches ref names, so a commit SHA resolves to itself.
+        return ref
     # Annotated tags list the tag object first and the peeled commit (`^{}`) last.
     return out.split()[-2]
 
