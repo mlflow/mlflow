@@ -146,11 +146,8 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
     if system_parts := _safe_convert(converter.convert_system_instructions, inputs):
         input_messages = [{"role": "system", "parts": system_parts}, *input_messages]
 
-    history = [
-        (message["role"], _converted_parts(message))
-        for message in input_messages
-        if message.get("role") in ("user", "system", "assistant")
-    ]
+    messages = [m for m in input_messages if m.get("role") in ("user", "system", "assistant")]
+    history = [(message["role"], _converted_parts(message)) for message in messages]
     # Leading system messages are the system prompt, which often changes per call (dates,
     # memory), so they are kept out of the history comparison. Later versions are only recorded
     # on the step's span extension.
@@ -161,12 +158,13 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
     if system_prompt and builder.system_instructions is None:
         builder.system_instructions = system_prompt
     history = history[num_system:]
+    messages = messages[num_system:]
 
     # LLM calls usually resend the conversation, so only messages the trajectory doesn't hold
     # yet become steps. Assistant turns among them were generated outside this trajectory, so
     # they and the messages before them are marked as copied context. Editing an earlier message
     # therefore re-exports the history after it as copied context.
-    fingerprints = [_fingerprint(m) for m in history]
+    fingerprints = [_fingerprint(m) for m in messages]
     shared = _num_known_messages(builder, fingerprints)
     new_messages = history[shared:]
     last_copied = max(
@@ -195,9 +193,7 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
         if outputs is not None
         else []
     )
-    output_fingerprints = [
-        _fingerprint(("assistant", _converted_parts(m))) for m in output_messages
-    ]
+    output_fingerprints = [_fingerprint({**m, "role": "assistant"}) for m in output_messages]
     builder.sequence_hashes.add(_prefix_hashes(fingerprints + output_fingerprints)[-1])
     builder.last_prompt = fingerprints
     for fingerprint in fingerprints[shared:] + output_fingerprints:
@@ -261,8 +257,11 @@ def _converted_parts(message: dict[str, Any]) -> list[dict[str, Any]]:
     return [p for part in message.get("parts", []) if (p := _convert_part(part))]
 
 
-def _fingerprint(message: tuple[str, list[dict[str, Any]]]) -> str:
-    return hashlib.sha256(json.dumps(message, sort_keys=True, default=str).encode()).hexdigest()
+def _fingerprint(message: dict[str, Any]) -> str:
+    # Parts that are not exported still count, so different messages never look identical.
+    parts = [_convert_part(p) or {"unconverted": p} for p in message.get("parts", [])]
+    payload = json.dumps((message["role"], parts), sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _safe_convert(fn, value: Any) -> list[dict[str, Any]]:

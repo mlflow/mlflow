@@ -100,12 +100,24 @@ def test_chat_agent_trace():
 _ROLES = {"s": "system", "u": "user", "a": "assistant"}
 
 
+def _content(text: str) -> str | list[dict[str, Any]]:
+    text, _, image = text.partition("+")
+    url = f"data:image/png;base64,{image}"
+    return (
+        [{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": url}}]
+        if image
+        else text
+    )
+
+
 def _export_calls(calls: list[tuple[str, str]]) -> str:
-    # Each call is ("u:q1|a:a1|u:q2", answer); returns the exported steps in the same shorthand,
-    # with "*" marking copied context.
+    # Each call is ("u:q1|a:a1|u:q2", answer), where "u:text+<base64>" adds an image; returns
+    # the exported steps in the same shorthand, with "*" marking copied context.
     with mlflow.start_span("agent", span_type=SpanType.AGENT):
         for prompt, answer in calls:
-            messages = [{"role": _ROLES[m[0]], "content": m[2:]} for m in prompt.split("|")]
+            messages = [
+                {"role": _ROLES[m[0]], "content": _content(m[2:])} for m in prompt.split("|")
+            ]
             _log_llm_span(messages, _chat_completion(answer))
     steps = _steps(trace_to_atif_records(get_traces()[0]))
     return " ".join(
@@ -133,20 +145,12 @@ def _export_calls(calls: list[tuple[str, str]]) -> str:
             "u:q1 a:a1 u:continue a:a2 u:sum u:continue a:a3",
         ),
         ([("u:hello|u:q1", "a1"), ("u:hello|u:q2", "a2")], "u:hello u:q1 a:a1 u:hello u:q2 a:a2"),
+        ([("u:see+aGVsbG8=", "red"), ("u:see+d29ybGQ=", "blue")], "u:see a:red u:see a:blue"),
         ([("s:sys|u:hi|a:hello!|u:weather?", "sunny")], "u:hi* a:hello!* u:weather? a:sunny"),
         (
             [("u:q1", "a1"), ("u:q1|a:a1|u:q2", "a2"), ("u:q1!|a:a1|u:q2|a:a2|u:q3", "a3")],
             "u:q1 a:a1 u:q2 a:a2 u:q1!* a:a1* u:q2* a:a2* u:q3 a:a3",
         ),
-    ],
-    ids=[
-        "growing",
-        "side-call",
-        "shorter",
-        "continue",
-        "same-opening",
-        "history",
-        "edited-history",
     ],
 )
 def test_history_never_drops_unproven_repeats(calls, expected):
