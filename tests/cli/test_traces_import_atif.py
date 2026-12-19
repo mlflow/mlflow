@@ -5,6 +5,8 @@ from click.testing import CliRunner
 
 import mlflow
 from mlflow.cli.traces import commands
+from mlflow.exceptions import MlflowException
+from mlflow.tracing.atif import import_atif
 
 _META = {"type": "meta", "meta": {"schema_version": "ATIF-v2.0", "document_type": "trajectories"}}
 
@@ -118,6 +120,15 @@ def test_import_atif_deleted_experiment_fails(tmp_path, experiment_id):
     assert result.exit_code == 1
     assert f"Experiment '{experiment_id}' is deleted; restore it first." in result.output
     assert mlflow.search_traces(locations=[experiment_id], return_type="list") == []
+
+
+def test_import_atif_api_rejects_deleted_active_experiment(tmp_path, experiment_id):
+    doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
+    mlflow.set_experiment(experiment_id=experiment_id)
+    mlflow.delete_experiment(experiment_id)
+
+    with pytest.raises(MlflowException, match="is deleted; restore it first"):
+        import_atif(doc)
 
 
 def test_import_atif_malformed_row_names_the_file(tmp_path, experiment_id):

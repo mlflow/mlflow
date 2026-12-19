@@ -12,7 +12,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TokenUsageKey, TraceMetadataKey
 from mlflow.tracing.fluent import _set_sampling_ratio_override, start_span_no_context
 from mlflow.tracking.client import MlflowClient
-from mlflow.tracking.fluent import flush_trace_async_logging
+from mlflow.tracking.fluent import _get_experiment_id, flush_trace_async_logging
 
 TRAJECTORY_ID_METADATA = "mlflow.atif.trajectoryId"
 PARENT_TRAJECTORY_ID_METADATA = "mlflow.atif.parentTrajectoryId"
@@ -45,7 +45,7 @@ def import_atif(
         The IDs of the created traces, in the order their trajectories appear in the document.
     """
     records = _load_records(source)
-    if experiment_id:
+    if experiment_id := experiment_id or _get_experiment_id():
         # The async exporter only warns about a missing or deleted experiment, so the traces would
         # be lost.
         experiment = MlflowClient().get_experiment(experiment_id)
