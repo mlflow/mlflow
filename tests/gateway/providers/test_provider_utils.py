@@ -90,6 +90,27 @@ async def test_aiohttp_post_strips_client_content_encoding():
         assert not any(k.lower() == "content-encoding" for k in call_headers)
 
 
+@pytest.mark.parametrize(
+    "header",
+    ["X-HTTP-Method-Override", "x-http-method-override", "X-HTTP-Method", "X-Method-Override"],
+)
+@pytest.mark.asyncio
+async def test_aiohttp_post_strips_method_override_headers(header):
+    mock_client = mock_http_client(MockAsyncResponse({}))
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client) as mock_session_cls:
+        async with _aiohttp_post(
+            headers={"Authorization": "Bearer key", header: "DELETE", "x-custom": "kept"},
+            base_url="https://api.example.com",
+            path="/v1/chat",
+            payload={"model": "x"},
+        ):
+            pass
+        call_headers = mock_session_cls.call_args.kwargs["headers"]
+        assert not any("method" in k.lower() for k in call_headers)
+        assert call_headers["x-custom"] == "kept"
+        assert call_headers["Authorization"] == "Bearer key"
+
+
 @pytest.mark.asyncio
 async def test_aiohttp_post_uses_timeout_from_env_var(monkeypatch):
     monkeypatch.setenv("MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS", "2")
