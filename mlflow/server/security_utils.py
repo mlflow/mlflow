@@ -56,6 +56,9 @@ _KUBERNETES_SVC_HOST = re.compile(
     re.IGNORECASE,
 )
 
+# Characters that make Flask-CORS treat an origin string as a regular expression
+_CORS_REGEX_METACHARACTERS = frozenset("*\\?$^[]()")
+
 # Regex patterns for localhost origins
 LOCALHOST_ORIGIN_PATTERNS = [
     r"^http://localhost(:[0-9]+)?$",
@@ -105,6 +108,26 @@ def get_allowed_origins_from_env() -> list[str] | None:
     if allowed_origins_env := MLFLOW_SERVER_CORS_ALLOWED_ORIGINS.get():
         return [origin.strip() for origin in allowed_origins_env.split(",")]
     return None
+
+
+def get_cors_origin_patterns(allowed_origins: list[str]) -> list[str | re.Pattern[str]]:
+    """
+    Convert configured CORS origins into the form passed to Flask-CORS.
+
+    Flask-CORS compiles any origin containing a regex metacharacter and checks it with
+    ``re.match``, which is not anchored at the end. Such entries are compiled here into fully
+    anchored patterns that match the way ``should_block_cors_request`` does: an entry with ``*``
+    is an ``fnmatch`` glob, and any other entry matches literally.
+    """
+    return [
+        re.compile(
+            fnmatch.translate(origin) if "*" in origin else rf"{re.escape(origin)}\Z",
+            re.IGNORECASE,
+        )
+        if _CORS_REGEX_METACHARACTERS.intersection(origin)
+        else origin
+        for origin in allowed_origins
+    ]
 
 
 def is_localhost_origin(origin: str) -> bool:

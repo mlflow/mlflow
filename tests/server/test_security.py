@@ -339,6 +339,45 @@ def test_wildcard_origins(
 
 
 @pytest.mark.parametrize(
+    ("allowed_origins", "origin", "expected_cors_header"),
+    [
+        ("https://*.example.com", "https://app.example.com", "https://app.example.com"),
+        ("https://*.example.com", "https://sub.app.example.com", "https://sub.app.example.com"),
+        ("https://*.example.com", "https://xexample.com", None),
+        ("https://*.example.com", "https://xexample.com.other.com", None),
+        ("https://*.example.com", "https://app.example.com.other.com", None),
+        ("https://*.example.com", "https://app.example.com:8443", None),
+        ("https://*.example.com", "http://app.example.com", None),
+        ("https://*.example.com", "https://other.com", None),
+        (
+            "https://app.example.com:*",
+            "https://app.example.com:8443",
+            "https://app.example.com:8443",
+        ),
+        ("https://app.example.com:*", "https://app.example.com.other.com:8443", None),
+        ("http://[fd00::1]:3000", "http://[fd00::1]:3000", "http://[fd00::1]:3000"),
+        ("http://[fd00::1]:3000", "http://1:3000", None),
+        ("https://app.example.com", "https://app.example.com", "https://app.example.com"),
+        ("https://app.example.com", "https://app.example.com.other.com", None),
+    ],
+)
+@pytest.mark.parametrize("method", ["GET", "OPTIONS"])
+def test_wildcard_origins_cors_headers(
+    test_app, allowed_origins, origin, expected_cors_header, method, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("MLFLOW_SERVER_CORS_ALLOWED_ORIGINS", allowed_origins)
+    security.init_security_middleware(test_app)
+    client = Client(test_app)
+
+    response = client.open(
+        "/api/2.0/mlflow/experiments/list",
+        method=method,
+        headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
+    )
+    assert response.headers.get("Access-Control-Allow-Origin") == expected_cors_header
+
+
+@pytest.mark.parametrize(
     ("endpoint", "host_header", "expected_status"),
     [
         ("/health", "evil.com", 200),
