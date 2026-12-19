@@ -113,6 +113,20 @@ def test_import_atif_blank_experiment_id_fails(tmp_path, value):
     assert mlflow.search_traces(locations=["0"], return_type="list") == []
 
 
+def test_import_atif_rejects_run_outside_the_experiment(tmp_path, experiment_id):
+    doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
+    with mlflow.start_run(experiment_id=mlflow.create_experiment("other")) as run:
+        pass
+
+    for run_id in [run.info.run_id, "nonexistent-run"]:
+        result = CliRunner().invoke(
+            commands, ["import-atif", str(doc), "-x", experiment_id, "--run-id", run_id]
+        )
+        assert result.exit_code == 1
+        assert run_id in result.output
+    assert mlflow.search_traces(locations=[experiment_id], return_type="list") == []
+
+
 def test_import_atif_unknown_experiment_fails(tmp_path):
     doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
 

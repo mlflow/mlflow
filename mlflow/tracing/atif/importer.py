@@ -45,8 +45,14 @@ def import_atif(
         The IDs of the created traces, in the order their trajectories appear in the document.
     """
     records = _load_records(source)
-    if run_id and not experiment_id:
-        experiment_id = _get_store().get_run(run_id).info.experiment_id
+    if run_id:
+        run_experiment_id = _get_store().get_run(run_id).info.experiment_id
+        if experiment_id and experiment_id != run_experiment_id:
+            raise MlflowException.invalid_parameter_value(
+                f"Run {run_id!r} belongs to experiment {run_experiment_id!r}, "
+                f"not {experiment_id!r}."
+            )
+        experiment_id = run_experiment_id
     if experiment_id := experiment_id or _get_experiment_id():
         # The async exporter only warns about a missing or deleted experiment, so the traces would
         # be lost.
