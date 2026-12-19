@@ -3,6 +3,7 @@ import logging
 import re
 import tempfile
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ _logger = logging.getLogger(__name__)
 EXCLUDE_LM_PARAMS = {
     "api_key",
     "api_base",
+    "base_url",
     "azure_ad_token",
     "client_secret",
     "azure_password",
@@ -189,11 +191,12 @@ def _sanitize_value(value: Any, ancestors: set[int]) -> Any:
         # expanded the same way the trace JSON encoder expands them, so that client settings
         # nested inside them are removed too.
         if isinstance(value, pydantic.BaseModel):
-            value = value.model_dump(warnings=False)
-        elif is_dataclass(value) and not isinstance(value, type):
-            value = {f.name: getattr(value, f.name) for f in fields(value)}
-
-        if isinstance(value, dict):
+            return _sanitize_value(value.model_dump(warnings=False), ancestors)
+        if is_dataclass(value) and not isinstance(value, type):
+            return _sanitize_value(
+                {f.name: getattr(value, f.name) for f in fields(value)}, ancestors
+            )
+        if isinstance(value, Mapping):
             return {
                 k: _sanitize_value(v, ancestors)
                 for k, v in value.items()
@@ -201,6 +204,10 @@ def _sanitize_value(value: Any, ancestors: set[int]) -> Any:
             }
         if isinstance(value, (list, tuple, set)):
             return [_sanitize_value(v, ancestors) for v in value]
+        if callable(value) and not isinstance(value, type):
+            # A bound method's repr embeds its owner's repr, which can include credentials,
+            # so emit a name only.
+            return getattr(value, "__qualname__", type(value).__name__)
         return value
     finally:
         ancestors.discard(id(value))

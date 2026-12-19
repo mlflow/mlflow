@@ -1,4 +1,5 @@
 import json
+from collections import UserDict
 from dataclasses import dataclass
 from typing import Any
 
@@ -161,6 +162,7 @@ def test_sanitize_params():
         "apikey",
         "api-key",
         "private_key",
+        "base_url",
     ],
 )
 def test_sanitize_params_removes_provider_credentials(key):
@@ -204,6 +206,41 @@ def test_sanitize_params_removes_nested_credentials():
         "metadata": [{"user": "alice"}],
         "config": {"temperature": 0.2, "extensions": {"num_retries": 3}},
         "request": {"messages": [{"role": "user", "content": "hi"}]},
+    }
+
+
+def test_sanitize_params_removes_credentials_from_mappings_and_bound_methods():
+    @dataclass
+    class Tool:
+        api_key: str
+
+        def run(self):
+            pass
+
+    params = {
+        "options": UserDict({"api_key": "secret-key", "temperature": 0.1}),
+        "tool": Tool(api_key="secret-key").run,
+    }
+    sanitized = sanitize_params(params)
+    assert "secret" not in json.dumps(sanitized)
+    assert sanitized["options"] == {"temperature": 0.1}
+
+
+def test_sanitize_params_keeps_repeated_instances():
+    @dataclass
+    class Config:
+        temperature: float
+
+    class Message(pydantic.BaseModel):
+        content: str
+
+    config = Config(temperature=0.2)
+    message = Message(content="hi")
+    params = {"a": config, "b": config, "messages": [message, message]}
+    assert sanitize_params(params) == {
+        "a": {"temperature": 0.2},
+        "b": {"temperature": 0.2},
+        "messages": [{"content": "hi"}, {"content": "hi"}],
     }
 
 
