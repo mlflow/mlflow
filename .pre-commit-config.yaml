@@ -63,18 +63,21 @@ repos:
             \.claude/skills/.*\.py|
             mlflow/tracing/constant\.py
           )$
-        exclude: |
-          (?x)^(
-            dev/gen_rest_api\.py|
-            dev/proto_plugin\.py|
-            dev/proto_to_graphql/.*\.py|
-            dev/benchmarks/gateway/fake_server\.py|
-            dev/benchmarks/gateway/benchmark\.py|
-            dev/benchmarks/gateway/run\.py|
-            dev/benchmarks/tracing/.*\.py
-          )$
-        entry: uv run --only-group lint mypy
-        require_serial: true
+        # Check the full tracked set so local runs catch errors in unchanged files, just like CI.
+        pass_filenames: false
+        entry: |
+          bash -o pipefail -c '
+            git ls-files -z -- \
+              "dev/*.py" ".claude/skills/*.py" "mlflow/tracing/constant.py" \
+              ":!dev/gen_rest_api.py" \
+              ":!dev/proto_plugin.py" \
+              ":!dev/proto_to_graphql/" \
+              ":!dev/benchmarks/gateway/fake_server.py" \
+              ":!dev/benchmarks/gateway/benchmark.py" \
+              ":!dev/benchmarks/gateway/run.py" \
+              ":!dev/benchmarks/tracing/" |
+              xargs -0 uv run --only-group lint mypy
+          '
 
       - id: unresolved-import
         name: unresolved-import
