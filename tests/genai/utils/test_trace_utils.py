@@ -1808,12 +1808,7 @@ def test_extract_available_tools_llm_fallback_triggered_when_no_tools_found(monk
         )
     ]
 
-    mock_llm_fallback_called = []
-
-    def mock_llm_fallback(trace_arg, model_arg):
-        mock_llm_fallback_called.append({"trace": trace_arg, "model": model_arg})
-        return mock_tools
-
+    mock_llm_fallback = mock.Mock(return_value=mock_tools)
     monkeypatch.setattr(
         "mlflow.genai.utils.trace_utils._try_extract_available_tools_with_llm",
         mock_llm_fallback,
@@ -1821,9 +1816,7 @@ def test_extract_available_tools_llm_fallback_triggered_when_no_tools_found(monk
 
     extracted_tools = extract_available_tools_from_trace(trace, model="openai:/gpt-4")
 
-    assert len(mock_llm_fallback_called) == 1
-    assert mock_llm_fallback_called[0]["trace"] == trace
-    assert mock_llm_fallback_called[0]["model"] == "openai:/gpt-4"
+    mock_llm_fallback.assert_called_once_with(trace, "openai:/gpt-4", inference_params=None)
     assert len(extracted_tools) == 1
     assert extracted_tools[0].model_dump(exclude_none=True) == {
         "type": "function",
@@ -2052,3 +2045,22 @@ def test_tool_extraction_preserves_retryable_judge_failures(status, evaluation, 
     assert tools == ([tool] if retries else [])
     assert extract.call_count == (2 if retries else 1)
     assert sleeps == ([1] if retries else [])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # Lists and dicts are carried as a JSON string in `serialized_value`
+        ["fact 1", "fact 2"],
+        [],
+        {"city": "Paris", "ids": [1, 2]},
+        "text",
+        0.5,
+        True,
+    ],
+)
+def test_get_assessment_values_reads_expectation_value(value):
+    expectation = Expectation(name="expected", value=value)
+    assert _get_assessment_values([expectation.to_dictionary()], run_id="run") == {
+        "expected/value": value
+    }

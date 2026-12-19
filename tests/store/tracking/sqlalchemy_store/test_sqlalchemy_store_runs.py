@@ -4391,6 +4391,35 @@ def test_search_logged_models_order_by_model_id_does_not_duplicate_tiebreaker(
         ]
 
 
+@pytest.mark.parametrize(
+    "search_kwargs",
+    [
+        {"filter_string": ""},
+        {"order_by": []},
+        {"filter_string": "", "order_by": []},
+    ],
+)
+def test_search_logged_models_paginates_with_empty_filter_string_or_order_by(
+    store: SqlAlchemyStore, search_kwargs
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    expected_ids = {
+        store.create_logged_model(experiment_id=exp_id, name=f"model-{i}").model_id
+        for i in range(3)
+    }
+
+    first = store.search_logged_models(experiment_ids=[exp_id], max_results=2, **search_kwargs)
+    assert len(first) == 2
+    assert first.token is not None
+
+    second = store.search_logged_models(
+        experiment_ids=[exp_id], max_results=2, page_token=first.token, **search_kwargs
+    )
+    assert len(second) == 1
+    assert second.token is None
+    assert {m.model_id for m in [*first, *second]} == expected_ids
+
+
 def test_search_logged_models_metric_filter_does_not_shrink_pages(store: SqlAlchemyStore):
     """A metric filter must not let one model occupy several rows before LIMIT.
 

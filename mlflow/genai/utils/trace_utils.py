@@ -15,6 +15,7 @@ from opentelemetry.trace import NoOpTracer
 from pydantic import BaseModel, Field
 
 import mlflow
+from mlflow.entities.assessment import ExpectationValue
 from mlflow.entities.assessment_source import AssessmentSourceType
 from mlflow.entities.span import Span, SpanType
 from mlflow.entities.trace import Trace
@@ -1075,7 +1076,7 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             # Feedback takes precedence over a same-name expectation. Otherwise keep
             # last-wins, matching the expectations passed to scorers.
             if name not in feedback_names:
-                result[f"{name}/value"] = expectation.get("value")
+                result[f"{name}/value"] = ExpectationValue.from_dictionary(expectation).value
 
     return result
 
@@ -1162,7 +1163,11 @@ class ExtractedToolsFromTrace(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -> list["ChatTool"]:
+def extract_available_tools_from_trace(
+    trace: Trace,
+    model: str | None = None,
+    inference_params: dict[str, Any] | None = None,
+) -> list["ChatTool"]:
     """
     Extract available tools from a trace by checking all LLM spans.
 
@@ -1180,6 +1185,7 @@ def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -
         trace: MLflow trace object
         model: Optional model URI to use for LLM-based fallback extraction
                (e.g., "openai:/gpt-4"). If None, uses a default model.
+        inference_params: Optional inference parameters for the LLM fallback.
 
     Returns:
         List of unique ChatTool objects, or an empty list if no valid tools are found.
@@ -1208,7 +1214,7 @@ def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -
         return all_tools
 
     # Stage 2: LLM fallback when programmatic extraction yields no results
-    return _try_extract_available_tools_with_llm(trace, model)
+    return _try_extract_available_tools_with_llm(trace, model, inference_params=inference_params)
 
 
 def _get_tool_signature(tool: "ChatTool") -> str:
@@ -1280,7 +1286,9 @@ def _parse_tools_to_chat_tool(tools_data: list[dict[str, Any]]) -> list["ChatToo
 
 
 def _try_extract_available_tools_with_llm(
-    trace: Trace, model: str | None = None
+    trace: Trace,
+    model: str | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> list["ChatTool"]:
     """
     Attempt to extract available tools from trace using LLM with structured output.
@@ -1292,6 +1300,7 @@ def _try_extract_available_tools_with_llm(
         trace: MLflow trace object to analyze
         model: Optional model URI to use for extraction (e.g., "openai:/gpt-4").
                If None, uses a default model.
+        inference_params: Optional inference parameters to pass to the extraction model.
 
     Returns:
         List of ChatTool objects extracted by the LLM, or empty list if extraction fails.
@@ -1339,6 +1348,7 @@ def _try_extract_available_tools_with_llm(
             messages=messages,
             output_schema=ExtractedToolsFromTrace,
             trace=trace,
+            inference_params=inference_params,
         )
 
         return result.tools

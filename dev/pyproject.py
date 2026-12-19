@@ -494,6 +494,7 @@ def _get_package_data(package_type: PackageType) -> dict[str, list[str]] | None:
             "ai_commands/**/*.md",
             "assistant/skills/**/*",
             "agent/setup/templates/**/*.md",
+            "demo/resources/skills/*/SKILL.md",
         ]
     }
 

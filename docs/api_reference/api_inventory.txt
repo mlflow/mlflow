@@ -1027,6 +1027,7 @@ mlflow.genai.databricks.review_queues.add_review_queue_item_assignees
 mlflow.genai.databricks.review_queues.add_review_queue_items
 mlflow.genai.databricks.review_queues.add_review_queue_member
 mlflow.genai.databricks.review_queues.add_review_queue_members
+mlflow.genai.databricks.review_queues.assign_review_queue_items
 mlflow.genai.databricks.review_queues.create_review_question
 mlflow.genai.databricks.review_queues.create_review_queue
 mlflow.genai.databricks.review_queues.delete_review_question

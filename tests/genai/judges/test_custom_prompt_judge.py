@@ -1,11 +1,19 @@
 import json
+from contextlib import nullcontext
 from unittest import mock
 
 import pytest
 
-from mlflow.entities.assessment import AssessmentError
+from mlflow.entities.assessment import AssessmentError, Feedback
 from mlflow.entities.assessment_source import AssessmentSourceType
+from mlflow.exceptions import MlflowException
+from mlflow.genai.evaluation.rate_limiter import (
+    NoOpRateLimiter,
+    call_with_retry,
+    eval_retry_context,
+)
 from mlflow.genai.judges.adapters.gateway_adapter import InvokeOutput
+from mlflow.genai.judges.adapters.utils import ChatCompletionError
 from mlflow.genai.judges.custom_prompt_judge import _remove_choice_brackets, custom_prompt_judge
 
 from tests.genai.conftest import databricks_only
@@ -181,3 +189,34 @@ def test_custom_prompt_judge_llm_error():
 )
 def test_remove_choice_brackets(text, expected):
     assert _remove_choice_brackets(text) == expected
+
+
+@pytest.mark.parametrize("evaluation", [False, True])
+@pytest.mark.parametrize("status", [429, 500])
+def test_custom_prompt_judge_preserves_gateway_retryable_errors(evaluation, status):
+    judge = custom_prompt_judge(
+        name="quality",
+        prompt_template="Evaluate {{response}}: [[good]] or [[bad]]",
+        model="openai:/gpt-4",
+    )
+    error = MlflowException("Temporarily unavailable")
+    error.__cause__ = ChatCompletionError(status_code=status, message="Temporarily unavailable")
+    sleeps = []
+    with (
+        eval_retry_context() if evaluation else nullcontext(),
+        mock.patch(
+            "mlflow.genai.judges.custom_prompt_judge.invoke_judge_model",
+            side_effect=[error, Feedback(name="quality", value="good")],
+        ) as invoke,
+    ):
+        feedback = call_with_retry(
+            lambda: judge(response="test"), NoOpRateLimiter(), 2, sleep=sleeps.append
+        )
+    retries = evaluation and status == 429
+    assert invoke.call_count == (2 if retries else 1)
+    assert sleeps == ([1] if retries else [])
+    if retries:
+        assert feedback.value == "good"
+        assert feedback.error is None
+    else:
+        assert feedback.error.error_message == "Temporarily unavailable"

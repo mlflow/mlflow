@@ -11,11 +11,16 @@ import {
   type TraceFilterModel,
 } from '@databricks/web-shared/traces-table';
 import { isAssessmentColumnEligible } from '../../components/experiment-page/components/traces-v4/utils/assessmentColumns';
+import {
+  isAssessmentRangeOperator,
+  matchesNumericAssessmentComparison,
+  parseAssessmentNumber,
+} from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 
 const NUMERIC_VALUE = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
-const isAssessmentClause = (clause: FilterClause): boolean =>
-  (clause.field === 'assessment' || clause.field === 'expectation') && isClauseComplete(clause);
+const isAssessmentField = (clause: FilterClause): boolean =>
+  clause.field === 'assessment' || clause.field === 'expectation';
 
 /**
  * Splits the run page's filters into the ones the server can apply and the feedback and expectation
@@ -24,10 +29,20 @@ const isAssessmentClause = (clause: FilterClause): boolean =>
  */
 export const splitEvalRunAssessmentFilters = (
   filterModel: TraceFilterModel,
-): { serverFilterModel: TraceFilterModel; assessmentFilters: TraceFilterModel } => ({
-  serverFilterModel: filterModel.filter((clause) => !isAssessmentClause(clause)),
-  assessmentFilters: filterModel.filter(isAssessmentClause),
-});
+): { serverFilterModel: TraceFilterModel; assessmentFilters: TraceFilterModel } => {
+  const serverFilterModel: TraceFilterModel = [];
+  const assessmentFilters: TraceFilterModel = [];
+  for (const clause of filterModel) {
+    if (isAssessmentField(clause) && isClauseComplete(clause)) {
+      if (!(isAssessmentRangeOperator(clause.operator) && parseAssessmentNumber(clause.value) === undefined)) {
+        assessmentFilters.push(clause);
+      }
+    } else {
+      serverFilterModel.push(clause);
+    }
+  }
+  return { serverFilterModel, assessmentFilters };
+};
 
 const valueMatches = (value: ReturnType<typeof getAssessmentValue>, filterValue: string): boolean => {
   const trimmed = filterValue.trim();
@@ -55,6 +70,9 @@ const latestAssessment = (trace: ModelTraceInfoV3, clause: FilterClause): Assess
 export const matchesEvalRunAssessmentFilter = (trace: ModelTraceInfoV3, clause: FilterClause): boolean => {
   const assessment = latestAssessment(trace, clause);
   const value = assessment ? getAssessmentValue(assessment) : undefined;
+  if (isAssessmentRangeOperator(clause.operator)) {
+    return matchesNumericAssessmentComparison(value, clause.operator, clause.value);
+  }
   switch (clause.operator) {
     case FilterOp.EQUALS:
       return valueMatches(value, clause.value);

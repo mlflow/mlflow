@@ -1,9 +1,12 @@
 import json
+from typing import Any
 from unittest import mock
 
 import pydantic
 import pytest
+import requests
 
+from mlflow.entities import Feedback
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import TraceLocation
@@ -23,6 +26,7 @@ from mlflow.genai.judges.adapters.gateway_adapter import (
     GatewayAdapter,
     InvokeOutput,
     _build_request,
+    _get_base_url_fallback_endpoint,
     _get_max_context_tokens,
     _invoke_via_gateway,
     _parse_response_message,
@@ -30,6 +34,8 @@ from mlflow.genai.judges.adapters.gateway_adapter import (
 )
 from mlflow.genai.judges.adapters.utils import ChatCompletionError, is_context_window_error
 from mlflow.genai.judges.utils.tool_calling_utils import _remove_oldest_tool_call_pair
+from mlflow.genai.scorers import scorer
+from mlflow.genai.scorers.base import Scorer
 from mlflow.genai.utils.gateway_utils import GatewayConfig, gateway_caller
 from mlflow.metrics.genai.model_utils import _get_provider_instance, _MlflowGatewayProvider
 from mlflow.types.llm import ChatMessage
@@ -1182,6 +1188,295 @@ def test_custom_base_url_overrides_provider():
     assert "custom.proxy.com" in call_kwargs["endpoint"]
 
 
+@pytest.mark.parametrize(
+    ("provider", "base_url", "expected"),
+    [
+        ("openai", "http://host/v1", "http://host/v1/chat/completions"),
+        ("openai", "http://host/v1/", "http://host/v1/chat/completions"),
+        ("openai", "http://host", "http://host/chat/completions"),
+        ("openai", "http://host/judge?key=1", "http://host/judge/chat/completions?key=1"),
+        # The query string is the caller's (a signed URL, say) and is kept as it is.
+        ("openai", "http://host/judge?sig=a..b", "http://host/judge/chat/completions?sig=a..b"),
+        (
+            "openai",
+            "http://host/judge?sig=a%2Fb&x=%2e%2e",
+            "http://host/judge/chat/completions?sig=a%2Fb&x=%2e%2e",
+        ),
+        # A URL that cannot be parsed gets no fallback and is left for the request to reject.
+        ("openai", "http://[host/v1", None),
+        ("openai", "http://host/v1/chat/completions", None),
+        ("openai", "http://host/v1/chat/completions/", None),
+        ("anthropic", "http://host/v1", "http://host/v1/messages"),
+        ("anthropic", "http://host/v1/messages", None),
+        ("mistral", "http://host/v1", "http://host/v1/chat/completions"),
+        ("togetherai", "http://host/v1", "http://host/v1/chat/completions"),
+        # Providers built on OpenAICompatibleProvider
+        ("ollama", "http://host:11434/v1", "http://host:11434/v1/chat/completions"),
+        ("ollama", "http://host:11434/v1/chat/completions", None),
+        ("groq", "http://host/v1", "http://host/v1/chat/completions"),
+        ("deepseek", "http://host/v1", "http://host/v1/chat/completions"),
+        ("xai", "http://host/v1", "http://host/v1/chat/completions"),
+        ("openrouter", "http://host/v1", "http://host/v1/chat/completions"),
+        # Gemini's chat path includes the model name
+        (
+            "gemini",
+            "http://host/v1beta/models",
+            "http://host/v1beta/models/test-model:generateContent",
+        ),
+    ],
+)
+def test_get_base_url_fallback_endpoint(
+    monkeypatch, provider: str, base_url: str, expected: str | None
+):
+    monkeypatch.setenv(f"{provider.upper()}_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_API_BASE", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    provider_instance = _get_provider_instance(provider, "test-model")
+
+    assert _get_base_url_fallback_endpoint(provider, provider_instance, base_url) == expected
+
+
+def test_get_base_url_fallback_endpoint_ignores_openai_api_base_env_var(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://env-host/custom/v2")
+    provider_instance = _get_provider_instance("openai", "test-model")
+
+    assert (
+        _get_base_url_fallback_endpoint("openai", provider_instance, "http://host/v1")
+        == "http://host/v1/chat/completions"
+    )
+
+
+def test_get_base_url_fallback_endpoint_is_none_for_gateway_provider():
+    provider_instance = _get_provider_instance(
+        "gateway", "my-endpoint", base_url="http://localhost:5000/gateway/mlflow/v1"
+    )
+
+    assert (
+        _get_base_url_fallback_endpoint(
+            "gateway", provider_instance, "http://localhost:5000/gateway/mlflow/v1"
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("judge_base_url_env", [None, "http://sap-host/v2/completion"])
+def test_get_base_url_fallback_endpoint_is_none_for_sap_ai_core(
+    monkeypatch, judge_base_url_env: str | None
+):
+    # sap-ai-core has no API base: its endpoint is a full URL taken from an env var.
+    if judge_base_url_env is None:
+        monkeypatch.delenv("MLFLOW_GENAI_JUDGE_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("MLFLOW_GENAI_JUDGE_BASE_URL", judge_base_url_env)
+    provider_instance = _get_provider_instance("sap-ai-core", "test-model")
+
+    assert (
+        _get_base_url_fallback_endpoint("sap-ai-core", provider_instance, "http://host/v1") is None
+    )
+
+
+def test_get_base_url_fallback_endpoint_is_none_for_bedrock(monkeypatch):
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-id")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+    provider_instance = _get_provider_instance("bedrock", "anthropic.claude-3")
+
+    assert _get_base_url_fallback_endpoint("bedrock", provider_instance, "http://host/v1") is None
+
+
+def test_get_base_url_fallback_endpoint_is_none_when_provider_cannot_report_its_urls():
+    provider_instance = mock.MagicMock()
+    provider_instance.get_endpoint_url.side_effect = NotImplementedError
+
+    assert _get_base_url_fallback_endpoint("openai", provider_instance, "http://host/v1") is None
+    provider_instance.get_endpoint_url.assert_called_once_with("llm/v1/chat")
+
+
+def _http_response(status_code: int, body: dict[str, Any] | str) -> requests.Response:
+    resp = requests.Response()
+    resp.status_code = status_code
+    resp._content = (json.dumps(body) if isinstance(body, dict) else body).encode()
+    return resp
+
+
+@pytest.fixture
+def confirmed_endpoints(monkeypatch):
+    confirmed = {}
+    monkeypatch.setattr("mlflow.genai.judges.adapters.utils._CONFIRMED_ENDPOINTS", confirmed)
+    return confirmed
+
+
+def _invoke_openai_judge(base_url: str) -> InvokeOutput:
+    return GatewayAdapter()._invoke_and_handle_tools(
+        provider="openai",
+        model_name="gpt-4",
+        messages=[ChatMessage(role="user", content="test")],
+        trace=None,
+        num_retries=0,
+        base_url=base_url,
+    )
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected_urls"),
+    [
+        # A full endpoint URL, standard or not, is called exactly as before.
+        ("http://host/v1/chat/completions", ["http://host/v1/chat/completions"]),
+        ("http://host/judge", ["http://host/judge"]),
+        # An API base falls back to the provider's chat path.
+        ("http://host/v1", ["http://host/v1", "http://host/v1/chat/completions"]),
+    ],
+)
+def test_base_url_accepts_full_endpoint_url_or_api_base(
+    monkeypatch, confirmed_endpoints, base_url: str, expected_urls: list[str]
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    working_urls = {"http://host/v1/chat/completions", "http://host/judge"}
+
+    def post(url, **kwargs):
+        if url in working_urls:
+            return _http_response(200, _chat_response(json.dumps({"result": "yes"})))
+        return _http_response(404, "404 page not found")
+
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post", side_effect=post
+    ) as mock_post:
+        output = _invoke_openai_judge(base_url)
+
+    assert json.loads(output.response) == {"result": "yes"}
+    assert [call.kwargs["url"] for call in mock_post.call_args_list] == expected_urls
+    for call in mock_post.call_args_list:
+        assert call.kwargs["headers"]["authorization"] == "Bearer test-key"
+
+
+def test_base_url_api_base_falls_back_for_openai_compatible_provider(
+    monkeypatch, confirmed_endpoints
+):
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
+
+    def post(url, **kwargs):
+        if url == "http://localhost:11434/v1/chat/completions":
+            return _http_response(200, _chat_response(json.dumps({"result": "yes"})))
+        return _http_response(404, "404 page not found")
+
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post", side_effect=post
+    ) as mock_post:
+        output = GatewayAdapter()._invoke_and_handle_tools(
+            provider="ollama",
+            model_name="qwen2.5:0.5b",
+            messages=[ChatMessage(role="user", content="test")],
+            trace=None,
+            num_retries=0,
+            base_url="http://localhost:11434/v1",
+        )
+
+    assert json.loads(output.response) == {"result": "yes"}
+    assert [call.kwargs["url"] for call in mock_post.call_args_list] == [
+        "http://localhost:11434/v1",
+        "http://localhost:11434/v1/chat/completions",
+    ]
+
+
+@pytest.mark.parametrize(
+    "api_base_body",
+    ["<html>welcome</html>", {"status": "ok"}, {"id": "x", "choices": []}],
+)
+def test_base_url_api_base_that_answers_without_a_chat_response_falls_back(
+    monkeypatch, confirmed_endpoints, api_base_body: dict[str, Any] | str
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    def post(url, **kwargs):
+        if url == "http://host/v1/chat/completions":
+            return _http_response(200, _chat_response(json.dumps({"result": "yes"})))
+        return _http_response(200, api_base_body)
+
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post", side_effect=post
+    ) as mock_post:
+        first = _invoke_openai_judge("http://host/v1")
+        second = _invoke_openai_judge("http://host/v1")
+
+    assert json.loads(first.response) == {"result": "yes"}
+    assert json.loads(second.response) == {"result": "yes"}
+    assert [call.kwargs["url"] for call in mock_post.call_args_list] == [
+        "http://host/v1",
+        "http://host/v1/chat/completions",
+        "http://host/v1/chat/completions",
+    ]
+    assert confirmed_endpoints == {
+        ("http://host/v1", "http://host/v1/chat/completions"): "http://host/v1/chat/completions"
+    }
+
+
+def test_base_url_with_dots_in_query_string_is_called_as_given(monkeypatch, confirmed_endpoints):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    with mock.patch(
+        "mlflow.genai.judges.adapters.utils.requests.post",
+        return_value=_http_response(200, _chat_response(json.dumps({"result": "yes"}))),
+    ) as mock_post:
+        output = _invoke_openai_judge("http://host/judge?sig=a..b")
+
+    assert json.loads(output.response) == {"result": "yes"}
+    assert [call.kwargs["url"] for call in mock_post.call_args_list] == [
+        "http://host/judge?sig=a..b"
+    ]
+
+
+def test_base_url_error_names_the_urls_that_were_called(monkeypatch, confirmed_endpoints):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    with (
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            return_value=_http_response(404, "404 page not found"),
+        ) as mock_post,
+        pytest.raises(MlflowException, match="Failed to invoke judge model") as exc_info,
+    ):
+        _invoke_openai_judge("http://user:secret@host/v1?token=secret")
+
+    assert mock_post.call_count == 2
+    assert exc_info.value.message == (
+        "Failed to invoke judge model: 404 page not found "
+        "(request to http://host/v1/chat/completions returned HTTP 404; "
+        "http://host/v1 returned HTTP 404)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("status_code", "expected_error_code"),
+    [(401, "INVALID_PARAMETER_VALUE"), (400, "BAD_REQUEST")],
+)
+def test_base_url_api_base_reports_the_chat_endpoint_error(
+    monkeypatch, confirmed_endpoints, status_code: int, expected_error_code: str
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    def post(url, **kwargs):
+        if url == "http://host/v1/chat/completions":
+            return _http_response(status_code, {"error": {"message": "rejected by the API"}})
+        return _http_response(404, "404 page not found")
+
+    with (
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post", side_effect=post
+        ) as mock_post,
+        pytest.raises(MlflowException, match="rejected by the API") as exc_info,
+    ):
+        _invoke_openai_judge("http://host/v1")
+
+    assert mock_post.call_count == 2
+    assert exc_info.value.error_code == expected_error_code
+    assert exc_info.value.message == (
+        "Failed to invoke judge model: rejected by the API "
+        f"(request to http://host/v1/chat/completions returned HTTP {status_code}; "
+        "http://host/v1 returned HTTP 404)"
+    )
+
+
 # --- _get_max_context_tokens tests ---
 
 
@@ -1628,3 +1923,55 @@ def test_gateway_judge_throttling_exhausts_retry_budget():
     assert post.call_count == 3
     inner_sleep.assert_not_called()
     assert sleeps == [1, 2]
+
+
+@pytest.mark.parametrize("decorated", [False, True])
+@pytest.mark.parametrize("recovers", [False, True])
+def test_custom_scorer_catching_gateway_errors_keeps_native_retries(decorated, recovers):
+    failure = mock.Mock(status_code=429)
+    failure.json.return_value = {"error": {"message": "Temporarily unavailable"}}
+    success = mock.Mock(status_code=200)
+    success.json.return_value = _chat_response("yes")
+
+    def judge(outputs):
+        try:
+            result = GatewayAdapter()._invoke_and_handle_tools(
+                provider="openai",
+                model_name="gpt-4",
+                messages=[ChatMessage(role="user", content=outputs)],
+                trace=None,
+                num_retries=2,
+            )
+            return result.response == "yes"
+        except Exception as e:
+            return Feedback(name="custom", error=e)
+
+    class CustomScorer(Scorer):
+        name: str = "custom"
+
+        def __call__(self, outputs):
+            return judge(outputs)
+
+    custom = scorer(judge) if decorated else CustomScorer()
+    with (
+        eval_retry_context(),
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as inner_sleep,
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
+            return_value=_mock_provider(),
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            side_effect=[failure, success] if recovers else [failure] * 3,
+        ) as post,
+    ):
+        result = call_with_retry(
+            lambda: custom.run(outputs="evaluate this"), NoOpRateLimiter(), max_retries=2
+        )
+        if recovers:
+            assert result is True
+        else:
+            assert isinstance(result, Feedback)
+            assert "Temporarily unavailable" in result.error.error_message
+        assert post.call_count == (2 if recovers else 3)
+        assert inner_sleep.call_count == (1 if recovers else 2)

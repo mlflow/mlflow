@@ -8,7 +8,7 @@ import os
 import sys
 import threading
 import tokenize
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import asdict, dataclass, fields
 from enum import Enum
@@ -759,6 +759,9 @@ class Scorer(BaseModel):
                     model=data["model"],
                     feedback_value_type=feedback_value_type,
                     generate_rationale_first=data.get("generate_rationale_first", False),
+                    include_timing_in_conversation=data.get(
+                        "include_timing_in_conversation", False
+                    ),
                     inference_params=data.get("inference_params"),
                     model_api=data.get("model_api"),
                     aggregations=serialized.aggregations,
@@ -1027,7 +1030,16 @@ class Scorer(BaseModel):
         # Filter to only the parameters the function actually expects
         sig = inspect.signature(self.__call__)
         filtered = {k: v for k, v in merged.items() if k in sig.parameters}
-        result = _to_python_scalar(self(**filtered))
+        from mlflow.genai.judges.adapters.utils import disable_gateway_rate_limit_retries
+
+        # User code may catch judge errors before evaluation can retry them.
+        retry_context = (
+            disable_gateway_rate_limit_retries(disabled=False)
+            if self.kind in (ScorerKind.CLASS, ScorerKind.DECORATOR, ScorerKind.THIRD_PARTY)
+            else nullcontext()
+        )
+        with retry_context:
+            result = _to_python_scalar(self(**filtered))
         # Feedback values are JSON-serialized when logged, which fails for NumPy scalars
         for feedback in result if isinstance(result, list) else [result]:
             if isinstance(feedback, Feedback):
