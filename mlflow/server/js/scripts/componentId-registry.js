@@ -927,6 +927,8 @@ module.exports = {
   "mlflow.eval-runs.model-version-cell-tooltip": "",
   "mlflow.eval-runs.page-mode-selector": "",
   "mlflow.eval-runs.parent-child-expand-button": "",
+  "mlflow.eval-runs.quality-metric.tooltip": "",
+  "mlflow.eval-runs.quality-status.tooltip": "",
   "mlflow.eval-runs.run-name-cell": "",
   "mlflow.eval-runs.run-name-cell.open-run-page": "",
   "mlflow.eval-runs.run-name-cell.tooltip": "",

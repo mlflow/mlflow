@@ -11,6 +11,7 @@ import {
   useDesignSystemTheme,
 } from '@databricks/design-system';
 import type { EvalRunsTableColumnDef } from './ExperimentEvaluationRunsTable.constants';
+import { getEvalRunQualityCriteria, type EvalRunQualityCriteria } from './EvalRunQualityCriteria';
 import {
   EVAL_RUNS_COLUMN_SIZES,
   EVAL_RUNS_KEYED_COLUMN_SIZE,
@@ -144,8 +145,25 @@ export const ExperimentEvaluationRunsTable = forwardRef<HTMLDivElement, Experime
       setLocalStorageItem(EVAL_RUNS_COLUMN_SIZING_STORAGE_KEY, EVAL_RUNS_COLUMN_SIZING_STORAGE_VERSION, false, sizing);
     }, []);
 
+    const getQualityCriteria = useMemo(() => {
+      // The Quality column and each metric cell share the same parsed run tag.
+      const criteriaByRun = new WeakMap<RunEntity, EvalRunQualityCriteria | undefined>();
+      return (run: RunEntity) => {
+        if (!criteriaByRun.has(run)) {
+          criteriaByRun.set(run, getEvalRunQualityCriteria(run));
+        }
+        return criteriaByRun.get(run);
+      };
+    }, []);
+
     const columns = useMemo(() => {
-      const filtered = getVisibleEvalRunsColumns(viewMode, enableNewEvalRunsUi, uniqueColumns, selectedColumns);
+      const filtered = getVisibleEvalRunsColumns(
+        viewMode,
+        enableNewEvalRunsUi,
+        uniqueColumns,
+        selectedColumns,
+        getQualityCriteria,
+      );
       if (!enableNewEvalRunsUi) {
         return filtered;
       }
@@ -158,7 +176,7 @@ export const ExperimentEvaluationRunsTable = forwardRef<HTMLDivElement, Experime
         const spec = EVAL_RUNS_COLUMN_SIZES[column.id ?? ''] ?? EVAL_RUNS_KEYED_COLUMN_SIZE;
         return { ...column, ...spec };
       });
-    }, [selectedColumns, uniqueColumns, viewMode, enableNewEvalRunsUi]);
+    }, [selectedColumns, uniqueColumns, viewMode, enableNewEvalRunsUi, getQualityCriteria]);
 
     // Build a map of row ID -> flat run index (excluding group rows)
     // This ensures FIRST_10_RUNS/FIRST_20_RUNS visibility controls work correctly
@@ -240,7 +258,7 @@ export const ExperimentEvaluationRunsTable = forwardRef<HTMLDivElement, Experime
           setIsDrawerOpen,
           flatRunIndexMap,
           ...(enableNewEvalRunsUi
-            ? { enableNewEvalRunsUi, hasExpandableRows, selectionAnchorRowIdRef, baselineRunUuid }
+            ? { enableNewEvalRunsUi, hasExpandableRows, selectionAnchorRowIdRef, baselineRunUuid, getQualityCriteria }
             : {}),
         },
         onRowSelectionChange: setRowSelection,
