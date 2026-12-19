@@ -2791,6 +2791,8 @@ def test_gemini_chunk_without_candidates_or_block_reason_has_no_choices(method, 
     ],
 )
 def test_chat_to_model_translates_reasoning_effort(reasoning_effort, expected_level):
+    config = chat_config()
+    config["model"]["name"] = "gemini-3-flash-preview"
     payload = chat.RequestPayload(
         messages=[{"role": "user", "content": "hi"}],
         max_tokens=100,
@@ -2798,7 +2800,7 @@ def test_chat_to_model_translates_reasoning_effort(reasoning_effort, expected_le
     )
 
     result = GeminiAdapter.chat_to_model(
-        jsonable_encoder(payload, exclude_none=True), EndpointConfig(**chat_config())
+        jsonable_encoder(payload, exclude_none=True), EndpointConfig(**config)
     )
 
     assert result["generationConfig"]["maxOutputTokens"] == 100
@@ -2827,6 +2829,49 @@ def test_chat_to_model_reasoning_effort_on_pro_model(reasoning_effort, expected_
     result = GeminiAdapter.chat_to_model(payload, EndpointConfig(**config))
 
     assert result["generationConfig"]["thinkingConfig"] == {"thinkingLevel": expected_level}
+
+
+@pytest.mark.parametrize(
+    ("model_name", "reasoning_effort", "expected_budget"),
+    [
+        ("gemini-2.5-flash", "none", 0),
+        ("gemini-2.5-flash", "minimal", 1024),
+        ("gemini-2.5-flash", "low", 1024),
+        ("gemini-2.5-flash", "medium", 8192),
+        ("gemini-2.5-flash", "high", 24576),
+        ("gemini-2.5-flash-lite", "xhigh", 24576),
+        ("gemini-2.5-pro", "none", 128),
+        ("gemini-2.5-pro", "max", 24576),
+    ],
+)
+def test_chat_to_model_reasoning_effort_on_gemini_2_5(
+    model_name, reasoning_effort, expected_budget
+):
+    config = chat_config()
+    config["model"]["name"] = model_name
+    payload = {
+        "messages": [{"role": "user", "content": "hi"}],
+        "reasoning_effort": reasoning_effort,
+    }
+
+    result = GeminiAdapter.chat_to_model(payload, EndpointConfig(**config))
+
+    assert result["generationConfig"]["thinkingConfig"] == {"thinkingBudget": expected_budget}
+
+
+@pytest.mark.parametrize("model_name", ["gemini-2.0-flash", "gemini-1.5-pro"])
+def test_chat_to_model_reasoning_effort_ignored_on_non_thinking_models(model_name):
+    config = chat_config()
+    config["model"]["name"] = model_name
+    payload = {
+        "messages": [{"role": "user", "content": "hi"}],
+        "reasoning_effort": "high",
+    }
+
+    result = GeminiAdapter.chat_to_model(payload, EndpointConfig(**config))
+
+    assert "generationConfig" not in result
+    assert "reasoning_effort" not in result
 
 
 def test_chat_to_model_without_reasoning_effort_omits_thinking_config():
