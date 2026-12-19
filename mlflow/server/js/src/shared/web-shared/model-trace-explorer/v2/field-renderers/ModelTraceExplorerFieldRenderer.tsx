@@ -1,5 +1,6 @@
 import { every, isBoolean, isNumber, isString } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
+import { useRevealTraceSearchMatch } from '../ModelTraceExplorerSearchHighlights';
 
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
@@ -210,6 +211,7 @@ export const ModelTraceExplorerFieldRenderer = ({
 }): React.ReactElement | null => {
   const { theme } = useDesignSystemTheme();
   const [messagesExpanded, setMessagesExpanded] = useState(false);
+  useRevealTraceSearchMatch(data, setMessagesExpanded);
   const parsedData = useMemo(() => {
     try {
       return data === undefined ? undefined : JSON.parse(data);

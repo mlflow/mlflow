@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useRevealTraceSearchMatch } from '../ModelTraceExplorerSearchHighlights';
 
 import {
   ChevronDownIcon,
@@ -197,6 +198,7 @@ function ModelTraceExplorerChatMessageContent({
 function ModelTraceExplorerReasoningSection({ reasoning }: { reasoning: string }) {
   const { theme } = useDesignSystemTheme();
   const [expanded, setExpanded] = useState(false);
+  useRevealTraceSearchMatch(reasoning, setExpanded);
 
   return (
     <div
@@ -334,6 +336,8 @@ export function ModelTraceExplorerChatMessage({
 }): React.ReactElement | null {
   const { theme } = useDesignSystemTheme();
   const [expanded, setExpanded] = useState(false);
+  useRevealTraceSearchMatch(message.content, setExpanded);
+  useRevealTraceSearchMatch(message.content, setExpanded);
   const { content, isJson } = tryGetJsonContent(message.content ?? '');
 
   const isToolResponse = message.role === 'tool' || message.role === 'function';
