@@ -160,12 +160,17 @@ describe('ModelTraceExplorerChatMessage tool call syntax', () => {
     expect(screen.getByText(/from inventory import report/)).toBeVisible();
   });
 
-  it.each(['select * from inventory', 'select id from inventory;'])('highlights SQL tool output (%s)', (content) => {
+  it.each([
+    ['select * from inventory', 'select'],
+    ['select id from inventory;', 'select'],
+    ['const task =\n  (item) => item', 'const'],
+    ['final class Result<T> {', 'final'],
+  ])('highlights code in tool output (%s)', (content, keyword) => {
     const { container } = renderWithProviders(
       <ModelTraceExplorerChatMessage message={{ role: 'tool', tool_call_id: 'call-1', content }} />,
     );
 
-    expect(container.querySelector('code .token')).toHaveTextContent('select');
+    expect(container.querySelector('code .token')).toHaveTextContent(keyword);
   });
 
   it.each(['Select items from the list first.', 'select items from the list first.'])(

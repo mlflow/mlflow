@@ -21,9 +21,9 @@ const codePatterns: [CodeSnippetLanguage, RegExp][] = [
   ['sql', /^select\s(?=[^;]*;$)[^;]*\sfrom\s+[^\s;]/],
   ['sql', /^(?:insert into\s|update \S+ set\s|delete from\s|with \w+ as\s*\()/],
   ['python', /^(?:async )?def \w+\([^\r\n]*\)[^)\r\n]*:[ \t]*(?:\r?\n|$)|^from [\w.]+ import \w/],
-  ['javascript', /^(?:export )?(?:async )?function\s+\w+\s*\([^\n]*\)\s*\{|^(?:const|let) \w+\s*=\s*[^\n]*=>/],
+  ['javascript', /^(?:export )?(?:async )?function\s+\w+\s*\([^\n]*\)\s*\{|^(?:const|let) \w+\s*=\s*(?=\S)[^\n]*=>/],
   ['go', /^func\s+\w+\s*\([^\r\n]*\)[^)\r\n]*\{/],
-  ['java', /^(?:public |private |protected )?(?:final )?class \w+[^\n]*\{/],
+  ['java', /^(?:public |private |protected )?(?:final )?class \w+\b[^\n]*\{/],
   ['bash', /^#!.*\b(?:bash|sh)\b/],
 ];
 

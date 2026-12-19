@@ -172,10 +172,9 @@ export function ModelTraceExplorerToolCallMessage({
                       overflowWrap: 'anywhere',
                       minWidth: 0,
                       fontFamily: 'monospace',
-                      color: valueColor,
                     }}
                   >
-                    {String(value)}
+                    <span css={{ color: valueColor }}>{String(value)}</span>
                   </Typography.Text>
                 )}
               </div>
