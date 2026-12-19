@@ -164,7 +164,7 @@ const NodeColorDot = ({ nodeId }: { nodeId: string }) => {
         borderRadius: '100%',
         width: 12,
         height: 12,
-        border: `1px solid ${theme.colors.grey400}`,
+        border: `1px solid ${theme.colors.borderAccessible}`,
       }}
     />
   );
