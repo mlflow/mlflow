@@ -32,6 +32,7 @@ import { useGetExperimentPageActiveTabByRoute } from '../../hooks/useGetExperime
 import { useWorkflowType } from '@mlflow/mlflow/src/common/contexts/WorkflowTypeContext';
 import { getTabDisplayIcon, getTabDisplayName } from './ExperimentViewHeader.utils';
 import { ExperimentViewTraceArchivalBadge } from './ExperimentViewTraceArchivalBadge';
+import { ExperimentViewManageTagsButton } from './ExperimentViewManageTagsButton';
 
 const getDocLinkHref = (experimentKind: ExperimentKind) => {
   if (isGenAIExperimentKind(experimentKind)) {
@@ -213,6 +214,10 @@ export const ExperimentViewHeader = React.memo(
             {experimentKindSelector}
             <ExperimentViewTraceArchivalBadge experiment={experiment} />
             {getInfoTooltip()}
+            <ExperimentViewManageTagsButton
+              experimentId={experiment.experimentId}
+              componentId="mlflow.experiment_view.header.manage_tags_button"
+            />
           </div>
           <div />
           <div
