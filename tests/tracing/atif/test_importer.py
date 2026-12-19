@@ -290,6 +290,17 @@ def test_import_keeps_partial_trace_when_a_nested_subagent_fails():
     assert spans["Task"] == spans["claude-code"] == SpanStatusCode.ERROR
 
 
+def test_import_nests_subagent_of_a_non_agent_action_under_the_root_span():
+    step = {**_spawn_step("x"), "source": "system"}
+    sub = _trajectory("sub", _STEPS[:1], parent_trajectory_id="root", parent_reason="subagent")
+    sub[0]["trajectory"].update(parent_action_id="x", agent={"name": "helper"})
+
+    [trace_id] = import_atif([_META, *_trajectory("root", [step]), *sub])
+
+    spans = {s.name: s for s in mlflow.get_trace(trace_id).data.spans}
+    assert spans["helper"].parent_id == spans["claude-code"].span_id
+
+
 def test_import_links_branch_trajectories_to_parent_trace():
     records = [
         _META,
