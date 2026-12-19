@@ -55,6 +55,7 @@ test('uses the visible table order and keeps raw metrics, model names, and blank
         checkbox: true,
         visibility: true,
         run_name: true,
+        quality: true,
         type: true,
         dataset: true,
         dataset_version: true,

@@ -2,6 +2,7 @@ import { defineMessage } from 'react-intl';
 import { MLFLOW_RUN_TYPE_TAG, MLFLOW_RUN_TYPE_VALUE_TEST } from '../../constants';
 import { DEFAULT_INLINE_DATASET_NAME } from '../../types';
 import type { RunEntity } from '../../types';
+import type { EvalRunQualityCriteria } from './EvalRunQualityCriteria';
 import type { ExperimentRunsSelectorResult } from '../../components/experiment-page/utils/experimentRuns.selector';
 import type { KeyValueEntity } from '../../../common/types';
 import {
@@ -73,8 +74,9 @@ export const getVisibleEvalRunsColumns = (
   enableNewEvalRunsUi: boolean | undefined,
   uniqueColumns: string[],
   selectedColumns: Record<string, boolean>,
+  getQualityCriteria?: (run: RunEntity) => EvalRunQualityCriteria | undefined,
 ) => {
-  const allColumns = getExperimentEvalRunsDefaultColumns(viewMode, enableNewEvalRunsUi);
+  const allColumns = getExperimentEvalRunsDefaultColumns(viewMode, enableNewEvalRunsUi, getQualityCriteria);
 
   // add a column for each available metric, param, or tag
   uniqueColumns.forEach((column) => {

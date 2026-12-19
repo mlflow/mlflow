@@ -55,6 +55,7 @@ import { shouldEnableImprovedEvalRunsComparison } from '../../../common/utils/Fe
 import { DatasetLink } from '../experiment-evaluation-datasets/DatasetLink';
 import { RunStatusIcon } from '../../components/RunStatusIcon';
 import { useIntl } from '@databricks/i18n';
+import { EvalRunMetricQualityValue } from './EvalRunQualityCell';
 
 export const CheckboxCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({ row, table }) => {
   const { meta } = table.options;
@@ -613,6 +614,14 @@ export const KeyedValueCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({
         </span>
       </Tooltip>
     );
+  }
+
+  const qualityRule =
+    !('subRuns' in row.original) && metricKey !== undefined && isEvalRunsTableMeta(tableMeta)
+      ? tableMeta.getQualityCriteria?.(row.original)?.rules.find((rule) => rule.metricKey === metricKey)
+      : undefined;
+  if (qualityRule) {
+    return <EvalRunMetricQualityValue rule={qualityRule} value={typeof value === 'number' ? value : undefined} />;
   }
 
   const displayValue = metricKey !== undefined && typeof value === 'number' ? formatEvalRunsNumericValue(value) : value;
