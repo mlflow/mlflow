@@ -14,7 +14,7 @@ from mlflow.transformers.flavor_config import (
 from mlflow.transformers.torch_utils import _get_torch_dtype_kwarg_name
 from mlflow.utils.huggingface_utils import is_valid_hf_repo_id
 
-from tests.transformers.helper import IS_NEW_FEATURE_EXTRACTION_API, IS_TRANSFORMERS_V5_OR_LATER
+from tests.transformers.helper import IS_TRANSFORMERS_V5_OR_LATER
 
 
 @pytest.fixture
@@ -23,20 +23,12 @@ def multi_modal_pipeline(component_multi_modal):
     pipeline = _build_pipeline_from_model_input(component_multi_modal, task)
 
     tokenizer_type = type(pipeline.tokenizer).__name__
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        processor = pipeline.image_processor
-        components = {
-            "tokenizer": tokenizer_type,
-            "image_processor": "ViltImageProcessor",
-            "processor": "ViltImageProcessor",
-        }
-    else:
-        processor = pipeline.feature_extractor
-        components = {
-            "tokenizer": tokenizer_type,
-            "feature_extractor": "ViltProcessor",
-            "processor": "ViltProcessor",
-        }
+    processor = pipeline.image_processor
+    components = {
+        "tokenizer": tokenizer_type,
+        "image_processor": "ViltImageProcessor",
+        "processor": "ViltImageProcessor",
+    }
 
     return pipeline, task, processor, components
 

@@ -7,6 +7,7 @@ import {
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
 import { FilterOp, type FilterClause, type FilterFieldDef } from '@databricks/web-shared/traces-table';
+import { isAssessmentRangeOperator, parseAssessmentNumber } from './filterModel';
 
 /** A field definition together with values observed in the loaded trace rows. */
 export interface TraceSearchField {
@@ -83,10 +84,19 @@ export const formatTraceSearchValue = (
   field: Pick<FilterFieldDef, 'id' | 'valueInput'> | string,
   value: string,
   displayValue?: string,
+  operator?: FilterOp,
 ): string => {
   const fieldId = typeof field === 'string' ? field : field.id;
+  const isNumericAssessmentRange =
+    (fieldId === 'assessment' || fieldId === 'expectation') &&
+    operator !== undefined &&
+    isAssessmentRangeOperator(operator) &&
+    parseAssessmentNumber(value) !== undefined;
   const isNumeric =
-    fieldId === 'duration' || fieldId === 'cost' || (typeof field !== 'string' && field.valueInput === 'number');
+    fieldId === 'duration' ||
+    fieldId === 'cost' ||
+    (typeof field !== 'string' && field.valueInput === 'number') ||
+    isNumericAssessmentRange;
   return isNumeric ? (displayValue ?? (fieldId === 'duration' ? `${value} ms` : value)) : quoteString(value);
 };
 
@@ -422,7 +432,7 @@ const compareFieldsForExamples = (left: TraceSearchField, right: TraceSearchFiel
 };
 
 const formatExampleLabel = (field: TraceSearchField, clause: FilterClause, valueLabel: string): string =>
-  `${field.label} ${clause.operator} ${formatTraceSearchValue(field.field, clause.value, valueLabel)}`;
+  `${field.label} ${clause.operator} ${formatTraceSearchValue(field.field, clause.value, valueLabel, clause.operator)}`;
 
 /** Returns at most five deterministic, complete clauses backed by observed values. */
 export const getTraceSearchExamples = (searchFields: TraceSearchField[]): TraceSearchExample[] => {

@@ -477,9 +477,8 @@ navigate to the model as well.
 def get_module_min_and_max_supported_ranges(flavor_name):
     """
     Extracts the minimum and maximum supported package versions from the provided module name.
-    The version information is provided via the yaml-to-python-script generation script in
-    dev/update_ml_package_versions.py which writes a python file to the importable namespace of
-    mlflow.ml_package_versions
+    The version information is provided via `flavors update` (see dev/flavors), which writes a
+    python file to the importable namespace of mlflow.ml_package_versions
 
     Args:
         flavor_name: The flavor name registered in ml_package_versions.py

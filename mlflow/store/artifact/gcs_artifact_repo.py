@@ -165,6 +165,10 @@ class GCSArtifactRepository(ArtifactRepository, MultipartUploadMixin):
             # returns subdirectories as well
             if result.name == prefix:
                 continue
+            # Some GCS-compatible backends (e.g., Hitachi HCP) return 0-byte directory marker
+            # objects ending with "/" as blobs; they are not artifacts.
+            if result.size == 0 and result.name.endswith("/"):
+                continue
             blob_path = result.name[len(artifact_path) + 1 :]
             infos.append(FileInfo(blob_path, False, result.size))
 
