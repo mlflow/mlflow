@@ -1,5 +1,5 @@
 import React from 'react';
-import { DangerModal, Alert, useDesignSystemTheme } from '@databricks/design-system';
+import { DangerModal, Alert } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 import type { ScheduledScorer } from './types';
 import type { PredefinedError } from '@databricks/web-shared/errors';
@@ -21,7 +21,6 @@ export const DeleteScorerModalRenderer: React.FC<DeleteScorerModalRendererProps>
   isLoading = false,
   error,
 }) => {
-  const { theme } = useDesignSystemTheme();
   return (
     <DangerModal
       componentId="codegen_no_dynamic_mlflow_web_js_src_experiment_tracking_pages_experiment_scorers_deletescorermodalrenderer_28"
@@ -45,7 +44,7 @@ export const DeleteScorerModalRenderer: React.FC<DeleteScorerModalRendererProps>
             type="error"
             message={error.message || error.displayMessage}
             closable={false}
-            css={{ marginTop: theme.spacing.md }}
+            css={{ marginTop: 'var(--db-space-4)' }}
           />
         )}
       </>

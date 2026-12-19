@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   Alert,
-  useDesignSystemTheme,
   ParagraphSkeleton,
   PlusIcon,
   CodeIcon,
@@ -25,7 +24,6 @@ interface ExperimentScorersContentContainerProps {
 }
 
 const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContainerProps> = ({ experimentId }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [initialScorerType, setInitialScorerType] = useState<ScorerFormData['scorerType']>('llm');
@@ -66,8 +64,8 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           display: 'flex',
           flexDirection: 'column',
           width: '100%',
-          gap: theme.spacing.sm,
-          padding: theme.spacing.lg,
+          gap: 'var(--db-space-2)',
+          padding: 'var(--db-space-6)',
         }}
       >
         {[...Array(3).keys()].map((i) => (
@@ -91,7 +89,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
         componentId="mlflow.experiment-scorers.selected-scorer-not-found"
         type="info"
         closable={false}
-        css={{ marginBottom: theme.spacing.sm }}
+        css={{ marginBottom: 'var(--db-space-2)' }}
         message={
           <FormattedMessage
             defaultMessage="The judge “{name}” isn't registered in this experiment."
@@ -105,7 +103,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
   // Show empty state when there are no scorers
   if (shouldShowEmptyState) {
     return selectedScorerNotFoundAlert ? (
-      <div css={{ display: 'flex', flexDirection: 'column', height: '100%', padding: theme.spacing.sm }}>
+      <div css={{ display: 'flex', flexDirection: 'column', height: '100%', padding: 'var(--db-space-2)' }}>
         {selectedScorerNotFoundAlert}
         <ScorerEmptyStateRenderer
           onAddLLMScorerClick={handleNewLLMScorerClick}
@@ -135,7 +133,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           display: 'flex',
           justifyContent: 'flex-end',
           alignItems: 'center',
-          padding: theme.spacing.sm,
+          padding: 'var(--db-space-2)',
         }}
       >
         <SplitButton
@@ -148,7 +146,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
               <DropdownMenu.Item
                 componentId="mlflow.experiment-scorers.new-custom-code-scorer-menu-item"
                 onClick={handleNewCustomCodeScorerClick}
-                css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}
+                css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)' }}
               >
                 <CodeIcon />
                 <FormattedMessage
@@ -175,7 +173,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           css={{
             display: 'flex',
             flexDirection: 'column',
-            gap: theme.spacing.sm,
+            gap: 'var(--db-space-2)',
             width: '100%',
           }}
         >
