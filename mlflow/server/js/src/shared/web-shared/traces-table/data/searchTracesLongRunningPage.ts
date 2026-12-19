@@ -31,13 +31,52 @@ const pollOperation = (name: string, signal: AbortSignal | undefined): Promise<L
     signal,
   ) as Promise<LongRunningOperation>;
 
-/**
- * Best-effort cancel of the operation's underlying SQL statement. Fire-and-forget: a superseded or
- * unmounted query no longer needs the result, and cancelling an already-finished statement is a
- * harmless no-op. Errors are swallowed so this never surfaces an unhandled rejection.
- */
-const cancelOperation = (statementId: string): void => {
-  void fetchAPI(getAjaxUrl(`ajax-api/2.0/sql/statements/${statementId}/cancel`), 'POST').catch(() => {});
+// Only caller-warehouse searches return a SQL statement ID that the cancel API accepts.
+const SQL_STATEMENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const cancelOperation = (operationName: string): void => {
+  if (!SQL_STATEMENT_ID_PATTERN.test(operationName)) {
+    return;
+  }
+  void fetchAPI(getAjaxUrl(`ajax-api/2.0/sql/statements/${operationName}/cancel`), 'POST').catch(() => {});
+};
+
+const abortError = (): DOMException => new DOMException('Aborted', 'AbortError');
+
+/** Keep a warehouse initiate request alive so its cancellable statement ID is not lost on abort. */
+const initiateKeepingCancellableName = (
+  identity: TracesQueryIdentity,
+  pageToken: string | undefined,
+  signal: AbortSignal | undefined,
+): Promise<LongRunningOperation> => {
+  if (!signal || !identity.sqlWarehouseId) {
+    return initiate(identity, pageToken, signal);
+  }
+  const request = initiate(identity, pageToken, undefined);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(abortError());
+      request.then(
+        (operation) => {
+          if (!operation.done && operation.name) {
+            cancelOperation(operation.name);
+          }
+        },
+        () => {},
+      );
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    request.then(
+      (operation) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(operation);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 };
 
 /**
@@ -46,8 +85,8 @@ const cancelOperation = (statementId: string): void => {
  * shape as the synchronous search, so the token cache and numbered pagination are unaffected.
  *
  * Cancellation is driven by `signal` — React Query aborts it when the query is superseded (new search,
- * sort, page, or filter) or the component unmounts. That stops the poll loop and cancels the
- * server-side SQL statement so abandoned searches don't keep running.
+ * sort, page, or filter) or the component unmounts. That stops the poll loop and, for searches on the
+ * caller's warehouse, requests cancellation of the server-side SQL statement.
  *
  * `pollIntervalMs` is injectable purely so tests can exercise multi-poll behavior without fake timers.
  */
@@ -57,7 +96,10 @@ export const fetchTracesLongRunningPage = async (
   signal?: AbortSignal,
   pollIntervalMs: number = POLL_INTERVAL_MS,
 ): Promise<SearchTracesPageResponse> => {
-  const initiated = await initiate(identity, pageToken, signal);
+  if (signal?.aborted) {
+    throw abortError();
+  }
+  const initiated = await initiateKeepingCancellableName(identity, pageToken, signal);
 
   // The backend never completes on initiate today, but honor it defensively.
   if (initiated.done) {
@@ -69,6 +111,11 @@ export const fetchTracesLongRunningPage = async (
   }
 
   const operationName = initiated.name;
+  // The signal can abort after the initiate response settles but before this continuation runs.
+  if (signal?.aborted) {
+    cancelOperation(operationName);
+    throw abortError();
+  }
   const onAbort = () => cancelOperation(operationName);
   signal?.addEventListener('abort', onAbort, { once: true });
   try {

@@ -36,3 +36,11 @@ Three transports return the same `{ trace_infos, next_page_token }` shape, built
   looping; the statement is abandoned server-side).
 
 Shared poll/delay/error-mapping helpers live in `longRunningOperation.ts`.
+
+## Cancellation
+
+A superseded query stops its browser request and poll loop, but only a long-running search on the
+caller's warehouse can be cancelled on the server. Its operation name is a bare UUID statement ID.
+Managed-warehouse and serverless `so1.` names have no cancel API, so they finish or expire on the
+engine. With a caller warehouse, an abort during initiation keeps that request alive long enough to
+receive and cancel its statement ID.
