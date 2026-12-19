@@ -65,5 +65,5 @@ def test_sender_cost_read_from_operation_details_event():
 @pytest.mark.parametrize("cost", [None, -1, "free", "nan", True])
 def test_missing_or_invalid_sender_cost_falls_back_to_computed_cost(cost):
     extra = {} if cost is None else {"gen_ai.usage.cost": cost}
-    attributes = _translate({**_USAGE, **extra})
+    attributes = _translate(_USAGE | extra)
     assert json.loads(attributes[SpanAttributeKey.LLM_COST]) == _COMPUTED_COST
