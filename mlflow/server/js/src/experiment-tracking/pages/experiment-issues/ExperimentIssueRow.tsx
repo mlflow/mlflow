@@ -99,7 +99,7 @@ export const IssueCompletionIcon = ({ status }: { status: IssueStatus }) => {
       <span
         role="img"
         aria-label={intl.formatMessage(STATUS_LABELS.rejected)}
-        css={{ display: 'inline-flex', color: theme.colors.textSecondary, flexShrink: 0 }}
+        css={{ display: 'inline-flex', color: 'var(--db-text-subtle)', flexShrink: 0 }}
       >
         <VisibleOffIcon aria-hidden />
       </span>
@@ -175,19 +175,19 @@ export const ExperimentIssueRow = ({
       // styles, so this wins on ordering without needing !important.
       dangerouslyAppendEmotionCSS={{
         width: '100%',
-        padding: `${theme.spacing.md}px`,
-        gap: theme.spacing.xs,
+        padding: 'var(--db-space-4)',
+        gap: 'var(--db-space-1)',
         borderRadius: 0,
         boxShadow: 'none',
         border: 'none',
-        borderBottom: `1px solid ${theme.colors.borderDecorative}`,
+        borderBottom: '1px solid var(--db-border-base)',
         // Marked on the leading edge so rows do not shift as the selection moves down the list.
         borderLeft: `2px solid ${isSelected ? theme.colors.actionPrimaryBackgroundDefault : 'transparent'}`,
         background: isSelected ? theme.colors.actionDefaultBackgroundPress : 'transparent',
         '&:hover': {
           background: isSelected ? undefined : theme.colors.actionDefaultBackgroundHover,
           borderColor: 'transparent',
-          borderBottomColor: theme.colors.borderDecorative,
+          borderBottomColor: 'var(--db-border-base)',
           borderLeftColor: isSelected ? theme.colors.actionPrimaryBackgroundDefault : 'transparent',
           boxShadow: 'none',
         },
@@ -198,7 +198,7 @@ export const ExperimentIssueRow = ({
         '&[aria-pressed="true"]': {
           outline: 'none',
           boxShadow: 'none',
-          borderBottomColor: theme.colors.borderDecorative,
+          borderBottomColor: 'var(--db-border-base)',
           borderLeftColor: theme.colors.actionPrimaryBackgroundDefault,
         },
         // Re-asserted after the rule above so a keyboard-focused row keeps a ring even when it is
@@ -219,8 +219,8 @@ export const ExperimentIssueRow = ({
           display: 'flex',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: theme.spacing.sm,
-          marginInlineStart: theme.spacing.lg,
+          gap: 'var(--db-space-2)',
+          marginInlineStart: 'var(--db-space-6)',
           // Tag's wrapper carries tabIndex={-1} even when it is not clickable, so a click reaching
           // it would focus that div instead of the row. The other half of this lives in
           // IssueCategoryTag: `insideClickableRow` re-enables pointer events on its tooltip

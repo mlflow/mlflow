@@ -163,7 +163,7 @@ const TraceFilterRow = ({ index, filter, disabled, onChange, onRemove }: TraceFi
   const contentProps = { style: { zIndex: theme.options.zIndexBase + 40 } };
 
   return (
-    <div css={{ display: 'flex', gap: theme.spacing.sm, alignItems: 'flex-end' }}>
+    <div css={{ display: 'flex', gap: 'var(--db-space-2)', alignItems: 'flex-end' }}>
       <div css={{ display: 'flex', flexDirection: 'column' }}>
         <FormUI.Label htmlFor={fieldId}>{fieldLabel}</FormUI.Label>
         <SimpleSelect
@@ -446,7 +446,7 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
   // While saving, the button's spinner stands in for the checkmark.
   const triggerContent =
     isScheduled && !isUpdating ? (
-      <span css={{ display: 'inline-flex', alignItems: 'center', gap: theme.spacing.xs }}>
+      <span css={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--db-space-1)' }}>
         <CheckCircleIcon color="success" data-testid="schedule-on-icon" />
         {triggerLabel}
       </span>
@@ -920,7 +920,7 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
         // renders over its own dropdown. Everything this dialog opens for itself is placed at
         // `+ 40` or beyond, so it still stacks over the modal from here.
       >
-        <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+        <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)' }}>
           {view === 'main' && (
             <>
               {/* Above the controls, because it is the one line here that describes the schedule
@@ -941,11 +941,11 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
                 css={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: theme.spacing.md,
+                  gap: 'var(--db-space-4)',
                   width: 'fit-content',
                 }}
               >
-                <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+                <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
                   <Typography.Text color="secondary">{cadenceRowLabel}</Typography.Text>
                   {/* One row: the cadence, the weekday a weekly one falls on, and the time of day.
                     Wraps rather than overflowing, since a long translation of "on" or "at" can
@@ -1101,7 +1101,7 @@ export const ExperimentIssuesScheduleControl = ({ experimentId }: ExperimentIssu
                   </Typography.Hint>
                 )}
               </div>
-              <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+              <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
                 <Typography.Text color="secondary">{filterSectionLabel}</Typography.Text>
                 {filters.map((filter, index) => (
                   <TraceFilterRow
