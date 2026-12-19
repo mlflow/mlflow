@@ -1,14 +1,18 @@
+import subprocess
+import sys
 import time
 from pathlib import Path
 from unittest import mock
 
 import pytest
+import regex
 from alembic import command
 from sqlalchemy import select, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlalchemy.pool.impl import QueuePool
 
+from mlflow.environment_variables import MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS
 from mlflow.exceptions import MlflowException
 from mlflow.store.db import utils
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES, SQLITE
@@ -327,3 +331,414 @@ def test_initialize_tables_does_not_warn_for_database_with_unrelated_tables(tmp_
 
     mock_upgrade_db.assert_called_once_with(engine)
     assert not caplog.records
+
+
+_COUNT_REGEXP_MATCHES = text("SELECT COUNT(*) FROM t WHERE v REGEXP :pattern")
+
+
+def _sqlite_session_maker_with_values(values: list[str]):
+    engine = utils.create_sqlalchemy_engine("sqlite:///:memory:")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE t (v TEXT)"))
+        connection.execute(text("INSERT INTO t VALUES (:v)"), [{"v": v} for v in values])
+    return utils._get_managed_session_maker(sessionmaker(bind=engine), SQLITE)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        ("^a+b$", 1),
+        ("^b", 0),
+        ("^(?!b)", 1),
+        # An invalid pattern matches nothing.
+        ("(", 0),
+    ],
+)
+def test_sqlite_regexp_matches(pattern: str, expected: int):
+    managed_session = _sqlite_session_maker_with_values(["aab"])
+
+    with managed_session() as session:
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": pattern}).scalar() == expected
+
+
+def test_sqlite_regexp_fails_statement_that_exceeds_time_limit(monkeypatch):
+    monkeypatch.setenv(MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name, "0.2")
+    # Backtracking through `(a|a)*$` takes time exponential in the number of a's.
+    managed_session = _sqlite_session_maker_with_values(["a" * 26 + "b"])
+
+    with (
+        pytest.raises(MlflowException, match=MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name) as exc_info,
+        managed_session() as session,
+    ):
+        session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "(a|a)*$"})
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+    # The next statement on the same connection starts with a full budget.
+    with managed_session() as session:
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "^a+b$"}).scalar() == 1
+
+
+def test_sqlite_regexp_time_limit_covers_all_rows_of_a_statement(monkeypatch):
+    monkeypatch.setenv(MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name, "0.3")
+    # Each row takes milliseconds, far below the limit, but together the rows take seconds.
+    managed_session = _sqlite_session_maker_with_values(["a" * 16 + "b"] * 300)
+
+    with (
+        pytest.raises(MlflowException, match=MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name),
+        managed_session() as session,
+    ):
+        session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "(a|a)*$"})
+
+
+def test_sqlite_regexp_budget_stops_once_spent():
+    budget = utils._SqliteRegexpBudget(limit_seconds=1.0, spent_seconds=1.5)
+
+    with (
+        mock.patch("regex.compile") as mock_compile,
+        pytest.raises(TimeoutError, match="regex timed out"),
+    ):
+        budget.search("a", "a")
+    mock_compile.assert_not_called()
+    assert budget.exhausted
+
+
+def _compile_slowly(compiled: mock.Mock):
+    def compile_slowly(pattern, cache_pattern):
+        time.sleep(0.05)
+        return compiled
+
+    return compile_slowly
+
+
+def test_sqlite_regexp_budget_takes_compile_time_off_the_time_to_match():
+    budget = utils._SqliteRegexpBudget(limit_seconds=10.0)
+    compiled = mock.Mock(search=mock.Mock(return_value=None))
+
+    with mock.patch("regex.compile", side_effect=_compile_slowly(compiled)) as mock_compile:
+        assert not budget.search("a", "b")
+    mock_compile.assert_called_once()
+    compiled.search.assert_called_once()
+    assert compiled.search.call_args.kwargs["timeout"] < 10.0 - 0.04
+
+
+def test_sqlite_regexp_budget_stops_when_compiling_takes_the_time_left():
+    budget = utils._SqliteRegexpBudget(limit_seconds=0.02)
+    compiled = mock.Mock()
+
+    with (
+        mock.patch("regex.compile", side_effect=_compile_slowly(compiled)) as mock_compile,
+        pytest.raises(TimeoutError, match="regex timed out"),
+    ):
+        budget.search("a", "b")
+    mock_compile.assert_called_once()
+    compiled.search.assert_not_called()
+    assert budget.exhausted
+
+
+@pytest.mark.parametrize(
+    ("pattern", "message"),
+    [
+        ("a{1000000}", "too long"),
+        ("(?R)", "call a group"),
+        # Groups nested this deeply make `regex` raise RecursionError instead of its own error.
+        ("(" * 2000 + "a" + ")" * 2000, "could not compile the RLIKE pattern: RecursionError"),
+    ],
+)
+def test_sqlite_regexp_fails_statement_with_unsupported_pattern(pattern: str, message: str):
+    managed_session = _sqlite_session_maker_with_values(["aab"])
+
+    with (
+        pytest.raises(MlflowException, match=message) as exc_info,
+        managed_session() as session,
+    ):
+        session.execute(_COUNT_REGEXP_MATCHES, {"pattern": pattern})
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+    # The next statement on the same connection is unaffected.
+    with managed_session() as session:
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "^a+b$"}).scalar() == 1
+
+
+def test_sqlite_regexp_fails_statement_whose_patterns_are_too_long_together():
+    managed_session = _sqlite_session_maker_with_values(["b", "b"])
+    statement = text("SELECT COUNT(*) FROM t WHERE v REGEXP :first AND v REGEXP :second")
+
+    with (
+        pytest.raises(MlflowException, match="too long together") as exc_info,
+        managed_session() as session,
+    ):
+        session.execute(statement, {"first": "a{3000}|b", "second": "c{3000}|b"})
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+    # A statement can use either pattern on its own, on as many rows as it has.
+    with managed_session() as session:
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "a{3000}|b"}).scalar() == 2
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "c{3000}|b"}).scalar() == 2
+
+
+def test_sqlite_regexp_budget_does_not_stay_with_pooled_connection(tmp_path: Path):
+    engine = utils.create_sqlalchemy_engine(f"sqlite:///{tmp_path / 'regexp.db'}")
+
+    with engine.connect() as connection:
+        connection_info = connection.info
+        assert connection.execute(text("SELECT 'aab' REGEXP '^a+b$'")).scalar() == 1
+        # SQLite calls REGEXP while rows are fetched, so the budget outlives the execution.
+        assert utils._SQLITE_REGEXP_BUDGET_KEY in connection_info
+    assert utils._SQLITE_REGEXP_BUDGET_KEY not in connection_info
+
+
+def test_sqlite_regexp_matches_pattern_with_several_repeated_groups():
+    value = "ab" * 20 + "cd" * 20 + "ef" * 20
+    managed_session = _sqlite_session_maker_with_values([value, value + "ef"])
+
+    with managed_session() as session:
+        pattern = "^(ab){20}(cd){20}(ef){20}$"
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": pattern}).scalar() == 1
+
+
+def test_sqlite_regexp_fails_statement_without_regex():
+    managed_session = _sqlite_session_maker_with_values(["aab"])
+
+    with mock.patch.dict(sys.modules, {"regex": None}):
+        with (
+            pytest.raises(MlflowException, match="pip install regex") as exc_info,
+            managed_session() as session,
+        ):
+            session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "^a+b$"})
+        assert exc_info.value.error_code == "NOT_IMPLEMENTED"
+
+        # Statements that do not use REGEXP work without `regex`.
+        with managed_session() as session:
+            assert session.execute(text("SELECT COUNT(*) FROM t")).scalar() == 1
+
+
+def test_store_db_utils_imports_without_regex():
+    # `mlflow-skinny` does not depend on `regex`, so an installation that uses another database
+    # for SQL storage may not have it.
+    code = "import sys; sys.modules['regex'] = None; import mlflow.store.db.utils"
+    subprocess.check_call([sys.executable, "-c", code], timeout=60)
+
+
+def test_sqlite_regexp_fails_statement_when_matching_raises():
+    managed_session = _sqlite_session_maker_with_values(["aab"])
+    # `regex` raises MemoryError when a match needs more memory than `regex` lets it have.
+    compiled = mock.Mock(search=mock.Mock(side_effect=MemoryError("out of memory")))
+
+    with (
+        mock.patch("regex.compile", return_value=compiled) as mock_compile,
+        pytest.raises(
+            MlflowException, match="could not evaluate the RLIKE pattern: MemoryError"
+        ) as exc_info,
+        managed_session() as session,
+    ):
+        session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "^a+b$"})
+    mock_compile.assert_called_once_with("^a+b$", cache_pattern=False)
+    compiled.search.assert_called_once()
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+    # The next statement on the same connection is unaffected.
+    with managed_session() as session:
+        assert session.execute(_COUNT_REGEXP_MATCHES, {"pattern": "^a+b$"}).scalar() == 1
+
+
+def test_sqlite_regexp_budget_does_not_compile_unsupported_pattern():
+    budget = utils._SqliteRegexpBudget(limit_seconds=None)
+
+    with (
+        mock.patch("regex.compile") as mock_compile,
+        pytest.raises(MlflowException, match="too long") as exc_info,
+    ):
+        budget.search("a{1000000}", "a")
+    mock_compile.assert_not_called()
+    assert budget.failure is exc_info.value
+    assert budget.failure.error_code == "INVALID_PARAMETER_VALUE"
+
+
+def test_sqlite_regexp_budget_reports_unexpected_compile_error():
+    budget = utils._SqliteRegexpBudget(limit_seconds=None)
+
+    # Some releases of `regex` raise this for a nested set that matches every character.
+    with (
+        mock.patch(
+            "regex.compile",
+            side_effect=AttributeError("'AnyAll' object has no attribute 'rebuild'"),
+        ) as mock_compile,
+        pytest.raises(
+            MlflowException, match="could not compile the RLIKE pattern: AttributeError"
+        ) as exc_info,
+    ):
+        budget.search("(?V1i)[^[:alpha:][^[:alpha:]]]", "a")
+    mock_compile.assert_called_once()
+    assert budget.failure is exc_info.value
+    assert budget.failure.error_code == "INVALID_PARAMETER_VALUE"
+
+
+def test_sqlite_regexp_budget_keeps_patterns_out_of_the_cache_of_regex():
+    budget = utils._SqliteRegexpBudget(limit_seconds=None)
+
+    with mock.patch("regex.compile", wraps=regex.compile) as mock_compile:
+        assert budget.search("^a+b$", "aab")
+        assert budget.search("^a+b$", "aab")
+    mock_compile.assert_called_once_with("^a+b$", cache_pattern=False)
+
+
+def test_sqlite_regexp_budget_leaves_no_pattern_text_in_regex():
+    # Where `regex` records, for every pattern it compiles, whether the pattern sets the locale
+    # flag. The last pattern is invalid.
+    locale_sensitive = sys.modules[regex.compile.__module__]._locale_sensitive
+    patterns = ["^leftover-0$", "^leftover-1$", "^leftover-2$", "(leftover"]
+    budget = utils._SqliteRegexpBudget(limit_seconds=None)
+
+    for pattern in patterns:
+        assert not budget.search(pattern, "a")
+    assert [pattern for pattern in patterns if (str, pattern) in locale_sensitive] == []
+
+
+_UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+# The members of a character set that takes 90 characters to write.
+_SET_MEMBERS = "a-z" * 30
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "^ab+c$",
+        "a" * 5000,
+        _UUID_PATTERN,
+        f"{_UUID_PATTERN}.*{_UUID_PATTERN}.*{_UUID_PATTERN}",
+        r"^(?:\d{1,3}\.){3}\d{1,3}$",
+        r"^(?!(?:.*/)?src/app\.py$).*",
+        r"issue #\d{3}",
+        "a{0000000003}",
+        # A repeated group counts as often as it is repeated, and what comes before it once.
+        "^(ab){20}(cd){20}(ef){20}$",
+        "((ab){20}cd){20}",
+        r"^(?P<octet>\d{1,3}\.){3}\d{1,3}$",
+        "a" * 4000 + "(?:ab){100}",
+        "(?:" + "ab" * 300 + ")(?i)(?:c){50}",
+        # Only the minimum count of a repetition is written out.
+        "a{0,1000000}",
+        '[^"]{1,1000000}',
+        # Braces that are not a counted repetition.
+        r"a\{1000000\}",
+        '{"count": 1000000}',
+        "{{#if user}}",
+        "(?:abc){e<=1000000}",
+        # A count after a closing brace repeats one item, or the item before a fuzzy matching
+        # setting that allows no errors.
+        r"\p{L}{1000}",
+        "x}{1000}",
+        "(?:ab){e<=0}{20}",
+        "(?:" + "ab" * 300 + "){e<=1}c{50}",
+        # Groups that are not calls.
+        r"\(?Reason",
+        "(?P<n>a)(?P=n)",
+        "(?-i:a)b",
+    ],
+)
+def test_get_sqlite_regexp_expanded_length_accepts(pattern: str):
+    expanded_length = utils._get_sqlite_regexp_expanded_length(pattern)
+    assert len(pattern) <= expanded_length <= utils._SQLITE_REGEXP_MAX_EXPANDED_LENGTH
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "a" * 5001,
+        "a{1000000}",
+        "a{1000000,}",
+        "a{0000000000000000000001000000}",
+        # More digits than `int` converts by default.
+        "a{" + "9" * 4500 + "}",
+        "[ab]{1000000}",
+        "(?:ab|cd){1000000}",
+        "(?:a{1000}){1000}",
+        "(?=a{1000000})b",
+        # The first backslash escapes the second, not the brace.
+        r"a\\{1000000}",
+        # Verbose mode ignores whitespace and comments inside a quantifier.
+        "(?x)a{1 000 000}",
+        "(?x)a{1#}\n000000}",
+        # Outside verbose mode the first brace is a literal, so the second one repeats the `#`
+        # in one pattern and the group in the other.
+        "{1#{1000000}\n}",
+        "(?:x{1#)(?:" + "ab" * 300 + "){50}\n}",
+        # Whitespace, a comment or a flag between a group and its quantifier.
+        "(?x)(?:" + "ab" * 300 + ") {50}",
+        "(?x)(?:" + "ab" * 300 + ") # (((\n{50}",
+        "(?:" + "ab" * 300 + ")(?#x){50}",
+        "(?:" + "ab" * 300 + ")(?i){50}",
+        # `regex` drops a fuzzy matching setting that allows no errors, so a count after one
+        # repeats the group before it.
+        "(?:" + "ab" * 300 + "){e<=0}{50}",
+        "(?:" + "ab" * 300 + "){s<=0,i<=0,d<=0}{50}",
+        "(?:" + "ab" * 300 + "){e<=0}{e<1}{50}",
+        "(?:" + "ab" * 300 + "){e<=0:[{]}{50}",
+        "(?x)(?:" + "ab" * 300 + ") {e<=0} {50}",
+        "((?:ab){e<=0}{100}){e<=0}{100}",
+        # Repeated groups add up, and a group that holds a repeated group multiplies it.
+        "(ab){700}(cd){700}",
+        "((ab){100}){100}",
+        "(?:" + "ab" * 300 + "(c)){50}",
+        # A parenthesis that is a member of a set neither opens nor closes a group, so the
+        # group that is repeated starts at the start of each of these patterns. So does a `(`
+        # after a `]` that follows a set operator, which does not close the set.
+        "(" + "ab" * 300 + "[(]){50}",
+        "(" + "ab" * 300 + "[)]){50}",
+        "(" + "ab" * 300 + "[[](x)]){50}",
+        "(?V1)(" + "ab" * 300 + "[a--](]){50}",
+        # Nor does an escaped parenthesis.
+        "(" + "ab" * 300 + r"\(){50}",
+        # Kinds of group that the scan does not follow count from the start of the pattern.
+        "(?i:" + "ab" * 300 + "){50}",
+        "(?=" + "ab" * 300 + "){50}",
+        # A set is written out as often as it is repeated. A `]` that comes first in a set, or
+        # that follows a set operator, does not close it, so `[x]` is still part of the set.
+        "[" + _SET_MEMBERS + "]{100}",
+        "[]" + _SET_MEMBERS + "[x]{100}",
+        "(?V1)[a--]" + _SET_MEMBERS + "[x]]{100}",
+    ],
+)
+def test_get_sqlite_regexp_expanded_length_rejects_long_pattern(pattern: str):
+    with pytest.raises(MlflowException, match="too long") as exc_info:
+        utils._get_sqlite_regexp_expanded_length(pattern)
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "(?R)",
+        "(a)(?1)",
+        "(a)(?-1)",
+        "(?+1)(a)",
+        "(?<n>a)(?&n)",
+        "(?P<n>a)(?P>n)",
+        "(?P<n>a)(?P&n)",
+        "(?P<a>a?(?P&a))",
+        # Verbose mode ignores whitespace and comments inside these prefixes.
+        "(?x)(?P<n>a)(?P >n)",
+        "(?x)(?P<n>a)(?P &n)",
+        "(?x)(a)(?-#c\n1)",
+    ],
+)
+def test_get_sqlite_regexp_expanded_length_rejects_group_call(pattern: str):
+    with pytest.raises(MlflowException, match="call a group") as exc_info:
+        utils._get_sqlite_regexp_expanded_length(pattern)
+    assert exc_info.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("1.5", 1.5), ("0", None), ("-1", None), ("inf", None), ("nan", None)],
+)
+def test_get_sqlite_regexp_timeout_seconds(monkeypatch, value: str, expected: float | None):
+    monkeypatch.setenv(MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name, value)
+
+    assert utils._get_sqlite_regexp_timeout_seconds() == expected
+
+
+def test_get_sqlite_regexp_timeout_seconds_default(monkeypatch):
+    monkeypatch.delenv(MLFLOW_SQLITE_REGEXP_TIMEOUT_SECONDS.name, raising=False)
+
+    assert utils._get_sqlite_regexp_timeout_seconds() == 5.0
