@@ -80,10 +80,15 @@ def _flatten(
         for step in doc.get("steps") or []
     )
 
+    used_ids = {r["trajectory_id"] for r in records if r["type"] == "trajectory"}
     for index, sub in enumerate(doc.get("subagent_trajectories") or []):
-        sub_id = sub.get("trajectory_id") or f"{tid}#sub-{index}"
+        v1_id = sub.get("trajectory_id")
+        sub_id = v1_id or f"{tid}#sub-{index}"
+        # v1 IDs are only unique among siblings, but v2.0 needs them unique per file.
+        if sub_id in used_ids:
+            sub_id = f"{tid}#{sub_id}"
         sub_session = sub.get("session_id") or session_id
-        _flatten(sub, sub_id, sub_session, (tid, spawned_by.get(sub_id)), records)
+        _flatten(sub, sub_id, sub_session, (tid, spawned_by.get(v1_id)), records)
 
 
 def _upgrade_step(step: dict[str, Any], spawned_by: dict[str, str | None]) -> dict[str, Any]:

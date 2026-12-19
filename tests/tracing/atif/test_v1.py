@@ -152,3 +152,30 @@ def test_import_v1_dict_without_trajectory_id_uses_session_id():
 def test_upgrade_v1_requires_an_id():
     with pytest.raises(MlflowException, match="needs a `trajectory_id` or `session_id`"):
         upgrade_v1({"schema_version": "ATIF-v1.6", "steps": []})
+
+
+def test_upgrade_v1_scopes_subagent_ids_reused_under_different_parents():
+    def worker(tid):
+        return {
+            "trajectory_id": tid,
+            "steps": [],
+            "subagent_trajectories": [{"trajectory_id": "helper"}],
+        }
+
+    doc = {**_V1_DOC, "subagent_trajectories": [worker("worker-a"), worker("worker-b")]}
+    rows = [r for r in upgrade_v1(doc) if r["type"] == "trajectory"]
+    assert [(r["trajectory_id"], r["trajectory"].get("parent_trajectory_id")) for r in rows] == [
+        ("traj-1", None),
+        ("worker-a", "traj-1"),
+        ("helper", "worker-a"),
+        ("worker-b", "traj-1"),
+        ("worker-b#helper", "worker-b"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "steps", [[{"source": "agent", "tool_calls": [{"function_name": "x"}]}], ["oops"]]
+)
+def test_import_rejects_malformed_v1(steps):
+    with pytest.raises(MlflowException, match="Invalid ATIF v1.x trajectory"):
+        import_atif({**_V1_DOC, "steps": steps})

@@ -97,7 +97,12 @@ def _load_records(
         except json.JSONDecodeError:
             records = [json.loads(line) for line in text.splitlines() if line.strip()]
     if is_v1_document(records):
-        return upgrade_v1(records)
+        try:
+            return upgrade_v1(records)
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            raise MlflowException.invalid_parameter_value(
+                f"Invalid ATIF v1.x trajectory: {e}"
+            ) from e
     if isinstance(records, dict):
         records = [records]
 
