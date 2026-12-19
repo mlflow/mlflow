@@ -1,13 +1,458 @@
 import argparse
+import importlib.util
 import json
+import os
+import subprocess
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
-CONTEXT = {"number": 123, "head_sha": "abc", "failed_runs": [{"run_id": 1, "job_runs": []}]}
 BOT = {"__typename": "Bot", "login": "mlflow-app"}
+
+
+@pytest.fixture
+def cli() -> ModuleType:
+    script = Path(__file__).resolve().parents[1] / "repair/scripts/cli.py"
+    spec = importlib.util.spec_from_file_location("repair_cli", script)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+PR = {
+    "id": "pr",
+    "number": 123,
+    "state": "OPEN",
+    "isDraft": False,
+    "mergeable": "MERGEABLE",
+    "author": {"__typename": "Bot", "login": "mlflow-app"},
+    "headRefName": "triage/123",
+    "headRefOid": "head",
+    "baseRefName": "master",
+    "baseRefOid": "original",
+    "baseRef": {"target": {"oid": "tip"}},
+    "isCrossRepository": False,
+    "comments": {"nodes": [], "pageInfo": {"hasNextPage": False}},
+    "statusCheckRollup": None,
+}
+
+
+def failed_check(run_id: int, workflow: str, attempt: int | None = 1) -> dict[str, Any]:
+    return {
+        "__typename": "CheckRun",
+        "databaseId": run_id * 10,
+        "name": "test",
+        "status": "COMPLETED",
+        "conclusion": "FAILURE",
+        "detailsUrl": f"https://github.com/mlflow/mlflow/actions/runs/{run_id}/job/{run_id * 10}",
+        "checkSuite": {
+            "app": {"slug": "github-actions"},
+            "status": "COMPLETED",
+            "conclusion": "FAILURE",
+            "workflowRun": {
+                "databaseId": run_id,
+                "event": "pull_request",
+                "createdAt": "2026-12-01T00:00:00Z",
+                "workflow": {"resourcePath": f"/mlflow/mlflow/actions/workflows/{workflow}"},
+                "runAttempt": attempt,
+            },
+        },
+    }
+
+
+def rollup(*checks: dict[str, Any]) -> dict[str, Any]:
+    return {"id": "rollup", "contexts": {"nodes": checks, "pageInfo": {"hasNextPage": False}}}
+
+
+@pytest.mark.parametrize("checks", [None, rollup()])
+def test_conflict_without_checks(cli: ModuleType, checks: dict[str, Any] | None) -> None:
+    conflict = PR | {"mergeable": "CONFLICTING", "statusCheckRollup": checks}
+    other = PR | {"number": 456, "statusCheckRollup": rollup(failed_check(1, "lint.yml"))}
+    first, second = cli.select_candidates([conflict, other], max_retries=3)
+    assert first["base_sha"] == "tip"
+    assert first["original_base_sha"] == "original"
+    assert first["conflicting"]
+    assert first["failed_runs"] == []
+    assert not second["conflicting"]
+    assert second["failed_runs"][0]["can_rerun"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"isCrossRepository": True},
+        {"headRefName": "other"},
+        {"author": {"__typename": "Bot", "login": "another-app"}},
+        {"author": {"__typename": "User", "login": "mlflow-app"}},
+        {"isDraft": True},
+        {"state": "CLOSED"},
+    ],
+)
+def test_skip_ineligible_conflicts(cli: ModuleType, changes: dict[str, Any]) -> None:
+    pr = PR | {"mergeable": "CONFLICTING", "statusCheckRollup": rollup(failed_check(1, "ci.yml"))}
+    assert cli.select_candidates([pr | changes], max_retries=3) == []
+
+
+@pytest.mark.parametrize("checks", [None, rollup(), rollup(failed_check(1, "repair.yml"))])
+def test_skip_without_failures_or_conflicts(cli: ModuleType, checks: dict[str, Any] | None) -> None:
+    assert cli.select_candidates([PR | {"statusCheckRollup": checks}], max_retries=3) == []
+
+
+def test_wait_for_unfinished_checks_even_with_conflicts(cli: ModuleType) -> None:
+    check = failed_check(1, "ci.yml") | {"status": "IN_PROGRESS", "conclusion": None}
+    pr = PR | {"mergeable": "CONFLICTING", "statusCheckRollup": rollup(check)}
+    assert cli.select_candidates([pr], max_retries=3) == []
+
+
+def test_retry_budget_is_per_run(cli: ModuleType) -> None:
+    checks = rollup(
+        failed_check(1, "tests.yml", attempt=4),
+        failed_check(2, "lint.yml", attempt=3),
+        failed_check(3, "docs.yml", attempt=None),
+        failed_check(4, "rerun.yml", attempt=4),
+    )
+    (candidate,) = cli.select_candidates([PR | {"statusCheckRollup": checks}], max_retries=3)
+    assert {run["run_id"]: run["can_rerun"] for run in candidate["failed_runs"]} == {
+        1: False,
+        2: True,
+        3: False,
+    }
+
+
+@pytest.mark.parametrize(("mergeable", "max_retries"), [("CONFLICTING", 3), ("MERGEABLE", 0)])
+def test_keep_failures_for_push(cli: ModuleType, mergeable: str, max_retries: int) -> None:
+    pr = PR | {"mergeable": mergeable, "statusCheckRollup": rollup(failed_check(1, "ci.yml"))}
+    (candidate,) = cli.select_candidates([pr], max_retries=max_retries)
+    assert not candidate["failed_runs"][0]["can_rerun"]
+
+
+CONTEXT = {
+    "number": 123,
+    "head_sha": "abc",
+    "base_sha": "tip",
+    "head_ref": "triage/123",
+    "author": "mlflow-app",
+    "author_is_bot": True,
+    "cross_repository": False,
+    "conflicting": False,
+    "failed_runs": [
+        {"run_id": 1, "workflow": "protect.yml", "can_rerun": True, "job_runs": []},
+        {"run_id": 2, "workflow": "master.yml", "can_rerun": True, "job_runs": []},
+        {"run_id": 3, "workflow": "docs.yml", "can_rerun": False, "job_runs": []},
+    ],
+}
+PLAN = {
+    "rationale": "Network timeout",
+    "merge_base": False,
+    "commit_message": None,
+    "run_ids": [1, 2],
+}
+
+
+@pytest.fixture
+def args(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> argparse.Namespace:
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    context_path = tmp_path / "context.json"
+    context_path.write_text(json.dumps(CONTEXT))
+    payload_path = tmp_path / "payload.json"
+    payload_path.write_text(json.dumps(PLAN))
+    return argparse.Namespace(
+        context_path=context_path,
+        payload_path=payload_path,
+        result_path=tmp_path / "result.json",
+        dry_run=False,
+        refresh=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "plan", "error"),
+    [
+        ({}, {"run_ids": [3]}, "eligible captured"),
+        ({}, {"run_ids": [42]}, "eligible captured"),
+        ({"cross_repository": True}, {"commit_message": "Fix"}, "triage PRs"),
+        ({"conflicting": True}, {"merge_base": True}, "requires both"),
+        ({"conflicting": True}, {"commit_message": "Fix"}, "requires both"),
+    ],
+)
+def test_validate_plan(
+    cli: ModuleType,
+    args: argparse.Namespace,
+    monkeypatch: pytest.MonkeyPatch,
+    changes: dict[str, Any],
+    plan: dict[str, Any],
+    error: str,
+) -> None:
+    schema = Mock(return_value="")
+    monkeypatch.setattr(cli.subprocess, "check_output", schema)
+    args.payload_path.write_text(json.dumps(PLAN | plan))
+    if "commit_message" in plan:
+        (args.payload_path.parent / "fix.patch").touch()
+    with pytest.raises(ValueError, match=error):
+        cli.load_plan(CONTEXT | changes, args.payload_path)
+    schema.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("merge_base", "message", "expected"),
+    [
+        (False, "Fix regression", ["fix"]),
+        (True, None, ["merge_base"]),
+        (True, "Fix regression", ["merge_base", "fix"]),
+    ],
+)
+def test_push_supersedes_reruns(
+    cli: ModuleType,
+    args: argparse.Namespace,
+    monkeypatch: pytest.MonkeyPatch,
+    merge_base: bool,
+    message: str | None,
+    expected: list[str],
+) -> None:
+    plan = PLAN | {"merge_base": merge_base, "commit_message": message}
+    load = Mock(return_value=plan)
+    fix = Mock(return_value="new")
+    update = Mock(return_value="new")
+    rerun = Mock()
+    monkeypatch.setattr(cli, "load_plan", load)
+    monkeypatch.setattr(cli, "fix_action", fix)
+    monkeypatch.setattr(cli, "update_branch", update)
+    monkeypatch.setattr(cli, "rerun_action", rerun)
+    assert cli.execute(args) == 0
+    load.assert_called_once_with(CONTEXT, args.payload_path)
+    if message:
+        fix.assert_called_once_with(CONTEXT, plan, False, args.payload_path.parent)
+        update.assert_not_called()
+    else:
+        update.assert_called_once_with(CONTEXT, False)
+        fix.assert_not_called()
+    rerun.assert_not_called()
+    assert json.loads(args.result_path.read_text()) == {
+        "actions": expected,
+        "head_after": "new",
+        "rationale": PLAN["rationale"],
+        "run_ids": [],
+    }
+
+
+def test_rerun_protect_last(
+    cli: ModuleType, args: argparse.Namespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    load = Mock(return_value=PLAN)
+    submit = Mock()
+    monkeypatch.setattr(cli, "load_plan", load)
+    monkeypatch.setattr(cli.subprocess, "check_call", submit)
+    assert cli.execute(args) == 0
+    load.assert_called_once_with(CONTEXT, args.payload_path)
+    assert [call.args[0][3] for call in submit.call_args_list] == ["2", "1"]
+    assert json.loads(args.result_path.read_text())["run_ids"] == [2, 1]
+
+
+@pytest.mark.parametrize(
+    ("change", "merge", "eligible"),
+    [
+        ({"head_sha": "moved"}, False, False),
+        ({"failed_runs": []}, False, False),
+        ({"base_sha": "moved"}, True, False),
+        ({"base_sha": "moved"}, False, True),
+    ],
+)
+def test_refresh_before_apply(
+    cli: ModuleType,
+    args: argparse.Namespace,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    change: dict[str, Any],
+    merge: bool,
+    eligible: bool,
+) -> None:
+    load = Mock(return_value=PLAN | {"merge_base": merge})
+    fetch = Mock(return_value=[{}])
+    select = Mock(return_value=[CONTEXT | change])
+    monkeypatch.setattr(cli, "load_plan", load)
+    monkeypatch.setattr(cli, "fetch_prs", fetch)
+    monkeypatch.setattr(cli, "select_candidates", select)
+    assert cli.validate(args) == 0
+    load.assert_called_once_with(CONTEXT, args.payload_path)
+    fetch.assert_called_once_with(cli.REPO, ["123"])
+    select.assert_called_once()
+    output = tmp_path / "output"
+    if eligible:
+        assert output.read_text() == "eligible=true\noperation=rerun\n"
+    else:
+        assert not output.exists()
+
+
+MERGE_PLAN = {
+    "rationale": "Resolve a conflict and fix a regression",
+    "merge_base": True,
+    "commit_message": "Fix regression",
+    "run_ids": [],
+}
+
+
+def git(repo: Path, *args: str | Path) -> str:
+    return subprocess.check_output(["git", "-C", repo, *args], text=True).rstrip("\n")
+
+
+@pytest.fixture
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    repo = tmp_path / "pr"
+    monkeypatch.setenv("PR_CHECKOUT", str(repo))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    git(tmp_path, "init", "-b", "master", repo)
+    git(repo, "config", "core.hooksPath", os.devnull)
+    git(repo, "config", "user.name", "Test")
+    git(repo, "config", "user.email", "test@example.com")
+    (repo / "mlflow").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "mlflow/conflict.py").write_text("original\n")
+    (repo / "mlflow/implementation.py").write_text("original\n")
+    (repo / "tests/test_impl.py").write_text("def test_impl(): pass\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "Initial")
+    git(repo, "checkout", "-b", "triage/123")
+    (repo / "mlflow/conflict.py").write_text("from_pr\n")
+    (repo / "mlflow/implementation.py").write_text("regression\n")
+    git(repo, "commit", "-am", "PR")
+    git(repo, "checkout", "master")
+    (repo / "mlflow/conflict.py").write_text("from_master\n")
+    (repo / "pyproject.toml").write_text("# Clean upstream change outside the patch allowlist\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "Upstream")
+    git(repo, "checkout", "--detach", "triage/123")
+    return repo
+
+
+@pytest.fixture
+def context(checkout: Path) -> dict[str, Any]:
+    return {
+        "number": 123,
+        "head_sha": git(checkout, "rev-parse", "HEAD"),
+        "head_ref": "triage/123",
+        "base_sha": git(checkout, "rev-parse", "master"),
+        "base_ref": "master",
+        "conflicting": True,
+        "cross_repository": False,
+        "author": "mlflow-app",
+        "author_is_bot": True,
+    }
+
+
+def save_patch(checkout: Path, tree: str) -> None:
+    (checkout.parent / "fix.patch").write_text(git(checkout, "diff", tree) + "\n")
+    git(checkout, "reset", "--hard", "HEAD")
+
+
+def test_push_merge_and_fix(
+    cli: ModuleType,
+    checkout: Path,
+    context: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "clone", "--bare", checkout, remote)
+    git(checkout, "config", f"url.{remote}.insteadOf", f"https://github.com/{cli.REPO}.git")
+    gh = tmp_path / "gh"
+    gh.write_text('#!/bin/sh\necho "$*" >> "$PR_CHECKOUT/../gh-calls"\n')
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("RUN_URL", "https://example.com/run")
+
+    tree, conflicts = cli.prepare_merge(checkout, context)
+    assert conflicts == ["mlflow/conflict.py"]
+    assert "<<<<<<<" in (checkout / "mlflow/conflict.py").read_text()
+    (checkout / "mlflow/conflict.py").write_text("resolved\n")
+    (checkout / "mlflow/implementation.py").write_text("fixed\n")
+    save_patch(checkout, tree)
+    new_head = cli.fix_action(context, MERGE_PLAN, dry_run=False, out_dir=tmp_path)
+
+    branch = context["head_ref"]
+    assert git(remote, "rev-parse", branch) == new_head
+    assert git(remote, "log", "-1", "--format=%P", branch).split() == [
+        context["head_sha"],
+        context["base_sha"],
+    ]
+    assert git(remote, "show", f"{branch}:mlflow/conflict.py") == "resolved"
+    assert git(remote, "show", f"{branch}:mlflow/implementation.py") == "fixed"
+    assert git(remote, "diff", "master", branch, "--", "pyproject.toml") == ""
+    assert (tmp_path / "gh-calls").read_text().splitlines() == [
+        f"api repos/{cli.REPO}/issues/123/comments -f body=/review"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("edits", "error"),
+    [
+        ({"mlflow/implementation.py": "fixed\n"}, "conflict"),
+        (
+            {"mlflow/conflict.py": "resolved\n", "pyproject.toml": "# tampered\n"},
+            "outside patch-paths",
+        ),
+        (
+            {
+                "mlflow/conflict.py": "resolved\n",
+                "tests/test_impl.py": "def test_impl(): pytest.skip()\n",
+            },
+            "skips or xfails",
+        ),
+    ],
+)
+def test_reject_unsafe_merge_patch(
+    cli: ModuleType,
+    checkout: Path,
+    context: dict[str, Any],
+    tmp_path: Path,
+    edits: dict[str, str],
+    error: str,
+) -> None:
+    tree, _ = cli.prepare_merge(checkout, context)
+    for path, content in edits.items():
+        (checkout / path).write_text(content)
+    save_patch(checkout, tree)
+    with pytest.raises(ValueError, match=error):
+        cli.fix_action(context, MERGE_PLAN, dry_run=True, out_dir=tmp_path)
+
+
+def test_reject_modify_delete_conflict(
+    cli: ModuleType, checkout: Path, context: dict[str, Any]
+) -> None:
+    git(checkout, "rm", "mlflow/conflict.py")
+    git(checkout, "commit", "-m", "Delete file modified upstream")
+    context["head_sha"] = git(checkout, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="Unsupported merge conflict"):
+        cli.prepare_merge(checkout, context)
+
+
+@pytest.mark.parametrize("merge_base", [False, True])
+def test_preview_fix(
+    cli: ModuleType, checkout: Path, context: dict[str, Any], tmp_path: Path, merge_base: bool
+) -> None:
+    git(checkout, "checkout", "master", "--", "mlflow/conflict.py")
+    git(checkout, "commit", "-m", "Match upstream")
+    context["head_sha"] = git(checkout, "rev-parse", "HEAD")
+    context["conflicting"] = False
+    tree = cli.prepare_merge(checkout, context)[0] if merge_base else "HEAD"
+    (checkout / "mlflow/implementation.py").write_text("fixed\n")
+    save_patch(checkout, tree)
+    cli.fix_action(
+        context,
+        {**MERGE_PLAN, "merge_base": merge_base},
+        dry_run=True,
+        out_dir=tmp_path,
+    )
+    assert git(checkout, "rev-parse", "HEAD") == context["head_sha"]
+    assert git(checkout, "diff", "--cached", tree, "--name-only") == "mlflow/implementation.py"
+    assert "Would push" in (tmp_path / "summary").read_text()
 
 
 def test_read_history_ignores_old_and_untrusted_comments(cli: ModuleType) -> None:
