@@ -1,7 +1,8 @@
 import asyncio
 import logging
 from abc import ABC
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from mlflow.entities import Assessment
 from mlflow.entities.trace import Span, Trace
@@ -21,6 +22,14 @@ if TYPE_CHECKING:
     from mlflow.store.tracking.abstract_store import AbstractStore
 
 _logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class SpanEventAppend:
+    trace_id: str
+    # None targets the trace's root span.
+    span_id: str | None
+    event: dict[str, Any]
 
 
 class AbstractTraceStore(ABC):
@@ -540,6 +549,20 @@ class AbstractTraceStore(ABC):
 
         Returns:
             List of logged Span entities.
+        """
+        raise MlflowNotImplementedException()
+
+    def append_span_events(self, location: str, events: list[SpanEventAppend]) -> int:
+        """
+        Append events to stored spans, skipping events that already exist on the span. Events
+        whose span hasn't been logged yet are held and appended when it is.
+
+        Args:
+            location: Experiment ID of the MLflow experiment the traces belong to.
+            events: The events to append, each naming its trace and span.
+
+        Returns:
+            The number of events rejected because their trace can't take events.
         """
         raise MlflowNotImplementedException()
 
