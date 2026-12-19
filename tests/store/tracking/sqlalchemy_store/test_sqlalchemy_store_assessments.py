@@ -512,6 +512,38 @@ def test_create_expectation_with_rationale_and_overrides(store_and_trace_info):
     assert retrieved_original.valid is False
 
 
+def test_update_expectation_preserves_and_replaces_rationale(store_and_trace_info):
+    store, trace_info = store_and_trace_info
+
+    created = store.create_assessment(
+        Expectation(
+            trace_id=trace_info.request_id,
+            name="should_escalate",
+            value="yes",
+            rationale="Asked for a human twice.",
+        )
+    )
+
+    updated = store.update_assessment(
+        trace_id=trace_info.request_id,
+        assessment_id=created.assessment_id,
+        expectation=ExpectationValue(value="no"),
+    )
+    assert updated.rationale == "Asked for a human twice."
+    retrieved = store.get_assessment(trace_info.request_id, created.assessment_id)
+    assert retrieved.value == "no"
+    assert retrieved.rationale == "Asked for a human twice."
+
+    updated = store.update_assessment(
+        trace_id=trace_info.request_id,
+        assessment_id=created.assessment_id,
+        rationale="Changed my mind.",
+    )
+    assert updated.rationale == "Changed my mind."
+    retrieved = store.get_assessment(trace_info.request_id, created.assessment_id)
+    assert retrieved.rationale == "Changed my mind."
+
+
 def test_create_assessment_override_nonexistent(store_and_trace_info):
     store, trace_info = store_and_trace_info
 
