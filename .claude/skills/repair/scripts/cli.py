@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 FAILED_CONCLUSIONS = {"FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "CANCELLED"}
 EXCLUDED_WORKFLOWS = {"rerun.yml", "repair.yml"}
@@ -879,8 +879,11 @@ def load_plan(context: dict[str, Any], path: Path) -> dict[str, Any]:
     return payload
 
 
-def plan_actions(context: dict[str, Any], plan: dict[str, Any]) -> list[str]:
-    actions = []
+RepairAction = Literal["merge_base", "resolve_conflicts", "fix", "rerun"]
+
+
+def plan_actions(context: dict[str, Any], plan: dict[str, Any]) -> list[RepairAction]:
+    actions: list[RepairAction] = []
     if plan["merge_base"]:
         actions.append("merge_base")
         if context["conflicting"]:
