@@ -103,6 +103,26 @@ class GenAiTranslator(OtelSchemaTranslator):
             return system
         return None
 
+    def get_tool_definitions(self, attributes: Mapping[str, Any]) -> Any:
+        """
+        Get tool definitions in the nested OpenAI shape that `mlflow.chat.tools` uses.
+
+        The spec records flat definitions (`{"type": "function", "name": ...}`), which are
+        nested under `function`; definitions already in the nested shape pass through.
+        """
+        tools = super().get_tool_definitions(attributes)
+        decoded = self._decode_json_value(tools)
+        if not isinstance(decoded, list):
+            return tools
+        return json.dumps([self._to_openai_tool(tool) for tool in decoded])
+
+    @staticmethod
+    def _to_openai_tool(tool: Any) -> Any:
+        if not isinstance(tool, dict) or "function" in tool or "name" not in tool:
+            return tool
+        function = {k: tool[k] for k in ("name", "description", "parameters") if k in tool}
+        return {"type": "function", "function": function}
+
     def _get_tool_calls(self, attributes: Mapping[str, Any]) -> list[Any] | None:
         # Malformed tool calls are dropped rather than passed through to the chat view.
         tool_calls = self._decode_json_value(attributes.get("tool_calls"))

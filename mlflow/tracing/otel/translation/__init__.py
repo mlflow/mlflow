@@ -95,8 +95,13 @@ def _get_input_value_with_details(
 ) -> Any:
     if value := _get_input_value(attributes, events):
         return value
-    if details and (value := _get_input_value(details)):
-        return value
+    if details:
+        # Senders may put the system instructions on the span and the messages on the event.
+        system_key = GenAiTranslator.SYSTEM_INSTRUCTIONS_KEY
+        if system_key not in details and system_key in attributes:
+            details = {**details, system_key: attributes[system_key]}
+        if value := _get_input_value(details):
+            return value
     if value := _get_legacy_value(GenAiTranslator.LEGACY_INPUT_VALUE_KEYS, attributes, details):
         return value
     # System instructions alone are the last resort, so they never hide other inputs.
