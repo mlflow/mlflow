@@ -1,4 +1,5 @@
 import json
+from unittest import mock
 
 import pytest
 
@@ -6,8 +7,13 @@ import mlflow
 from mlflow.entities import SpanStatusCode, SpanType, TraceState
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.atif import import_atif
-from mlflow.tracing.atif.importer import PARENT_TRAJECTORY_ID_METADATA, TRAJECTORY_ID_METADATA
+from mlflow.tracing.atif.importer import (
+    PARENT_TRAJECTORY_ID_METADATA,
+    TRAJECTORY_ID_METADATA,
+    build_atif_traces,
+)
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
+from mlflow.tracing.export.mlflow_v3 import MlflowV3SpanExporter
 
 from tests.tracing.helper import skip_when_testing_trace_sdk
 
@@ -215,3 +221,27 @@ def test_import_rejects_malformed_trajectory(bad_field, error):
     assert all(t.trace_id in str(e.value) for t in traces.values())
     assert (traces["good"].state, traces["bad"].state) == (TraceState.OK, TraceState.ERROR)
     assert traces["bad"].execution_duration == 0
+
+
+def test_build_atif_traces_keeps_traces_in_memory():
+    records = [_META, *_trajectory("traj-1", _STEPS), *_trajectory("traj-2", _STEPS[:1])]
+
+    with mock.patch.object(MlflowV3SpanExporter, "export") as export:
+        traces = build_atif_traces(records, "123", {"source": "ui"})
+
+    export.assert_not_called()
+
+    assert [t.info.trace_metadata[TRAJECTORY_ID_METADATA] for t in traces] == ["traj-1", "traj-2"]
+    assert [s.span_type for s in traces[0].data.spans] == [
+        SpanType.AGENT,
+        SpanType.CHAT_MODEL,
+        SpanType.TOOL,
+        SpanType.CHAT_MODEL,
+    ]
+    info = traces[0].info
+    assert info.experiment_id == "123"
+    assert info.tags["source"] == "ui"
+    assert info.trace_metadata[TraceMetadataKey.TRACE_SESSION] == "sess-1"
+    assert not any(
+        k == "mlflow.user" or k.startswith("mlflow.source.") for k in info.trace_metadata
+    )

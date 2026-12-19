@@ -2,17 +2,27 @@
 
 import json
 import time
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from os import PathLike
 from pathlib import Path
 from typing import Any
 
-from mlflow.entities import LiveSpan, NoOpSpan, SpanStatusCode, SpanType
+from opentelemetry import trace as otel_trace
+from opentelemetry.context import Context
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+
+from mlflow.entities import LiveSpan, NoOpSpan, SpanStatusCode, SpanType, Trace
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TokenUsageKey, TraceMetadataKey
 from mlflow.tracing.fluent import _set_sampling_ratio_override, start_span_no_context
+from mlflow.tracing.processor.mlflow_v3 import MlflowV3SpanProcessor
+from mlflow.tracing.trace_manager import InMemoryTraceManager
+from mlflow.tracing.utils import encode_span_id, exclude_immutable_tags, get_otel_attribute
 from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.tracking.fluent import flush_trace_async_logging
+from mlflow.utils.mlflow_tags import MLFLOW_USER
 
 TRAJECTORY_ID_METADATA = "mlflow.atif.trajectoryId"
 PARENT_TRAJECTORY_ID_METADATA = "mlflow.atif.parentTrajectoryId"
@@ -24,6 +34,8 @@ _METRIC_TO_USAGE = {
     "cache_read_tokens": TokenUsageKey.CACHE_READ_INPUT_TOKENS,
     "cache_write_tokens": TokenUsageKey.CACHE_CREATION_INPUT_TOKENS,
 }
+# Set by `build_atif_traces` to a private tracer, so spans are collected instead of exported.
+_CAPTURE_TRACER: ContextVar[otel_trace.Tracer | None] = ContextVar("atif_tracer", default=None)
 
 
 def import_atif(
@@ -50,6 +62,67 @@ def import_atif(
     if experiment_id:
         # The async exporter only warns about a missing experiment, so the traces would be lost.
         _get_store().get_experiment(experiment_id)
+    trace_ids: list[str] = []
+    try:
+        _log_records(records, experiment_id, tags, run_id, trace_ids)
+    except MlflowException as e:
+        raise MlflowException.invalid_parameter_value(
+            f"{e.message} Traces logged so far, with any partial trace of this trajectory marked "
+            f"ERROR: {trace_ids}"
+        ) from e
+    finally:
+        flush_trace_async_logging()
+    return trace_ids
+
+
+def build_atif_traces(
+    source: str | list[dict[str, Any]],
+    experiment_id: str,
+    tags: dict[str, str] | None = None,
+) -> list[Trace]:
+    """
+    Convert an ATIF v2.0 document to traces in memory, without logging them, so a caller such as
+    the tracking server can write them to its own store.
+    """
+    records = _load_records(source)
+    traces: list[Trace] = []
+    provider = TracerProvider()
+    provider.add_span_processor(
+        MlflowV3SpanProcessor(_CaptureExporter(traces), export_metrics=False)
+    )
+    token = _CAPTURE_TRACER.set(provider.get_tracer(__name__))
+    try:
+        _log_records(records, experiment_id, tags, None, [])
+    finally:
+        _CAPTURE_TRACER.reset(token)
+    return traces
+
+
+class _CaptureExporter(SpanExporter):
+    def __init__(self, traces: list[Trace]) -> None:
+        self._traces = traces
+
+    def export(self, spans) -> SpanExportResult:
+        manager = InMemoryTraceManager.get_instance()
+        for span in spans:
+            if span.parent is None and (trace := manager.pop_trace(span.context.trace_id)):
+                # Drop the user and source the processor reads from this process's environment.
+                metadata = trace.trace.info.trace_metadata
+                for key in [
+                    k for k in metadata if k == MLFLOW_USER or k.startswith("mlflow.source.")
+                ]:
+                    del metadata[key]
+                self._traces.append(trace.trace)
+        return SpanExportResult.SUCCESS
+
+
+def _log_records(
+    records: list[dict[str, Any]],
+    experiment_id: str | None,
+    tags: dict[str, str] | None,
+    run_id: str | None,
+    trace_ids: list[str],
+) -> None:
     trajectories: dict[str, dict[str, Any]] = {}
     steps: dict[str, list[dict[str, Any]]] = {}
     for record in records[1:]:
@@ -60,23 +133,46 @@ def import_atif(
                 steps.setdefault(tid, []).append(step)
             # Other row types (session, extension, unknown) carry nothing a trace holds yet.
 
-    trace_ids = []
     # The trajectories already happened, so log them all rather than sampling them.
     with _set_sampling_ratio_override(1.0):
-        try:
-            for tid, record in trajectories.items():
-                try:
-                    _log_trajectory(
-                        record, steps.get(tid, []), experiment_id, tags, run_id, trace_ids
-                    )
-                except (AttributeError, KeyError, TypeError, ValueError) as e:
-                    raise MlflowException.invalid_parameter_value(
-                        f"Invalid ATIF trajectory {tid!r}: {e}. Traces logged so far, with any "
-                        f"partial trace of this trajectory marked ERROR: {trace_ids}"
-                    ) from e
-        finally:
-            flush_trace_async_logging()
-    return trace_ids
+        for tid, record in trajectories.items():
+            try:
+                _log_trajectory(record, steps.get(tid, []), experiment_id, tags, run_id, trace_ids)
+            except (AttributeError, KeyError, TypeError, ValueError) as e:
+                raise MlflowException.invalid_parameter_value(
+                    f"Invalid ATIF trajectory {tid!r}: {e}."
+                ) from e
+
+
+def _start_span(**kwargs: Any) -> LiveSpan | NoOpSpan:
+    if (tracer := _CAPTURE_TRACER.get()) is None:
+        return start_span_no_context(**kwargs)
+    # Mirrors `start_span_no_context`, with a private tracer in place of the global one.
+    parent = kwargs.get("parent_span")
+    start_ns = kwargs["start_time_ns"]
+    attributes = {SpanAttributeKey.START_TIME_NS: json.dumps(start_ns)}
+    if experiment_id := kwargs.get("experiment_id"):
+        attributes[SpanAttributeKey.EXPERIMENT_ID] = json.dumps(experiment_id)
+    otel_span = tracer.start_span(
+        kwargs["name"],
+        # An empty context, so a root never joins a span active in the caller.
+        context=otel_trace.set_span_in_context(parent._span) if parent else Context(),
+        attributes=attributes,
+        start_time=start_ns,
+    )
+    trace_id = (
+        parent.trace_id if parent else get_otel_attribute(otel_span, SpanAttributeKey.REQUEST_ID)
+    )
+    manager = InMemoryTraceManager.get_instance()
+    span = manager.get_span_from_id(trace_id, encode_span_id(otel_span.context.span_id))
+    span.set_span_type(kwargs["span_type"])
+    if (inputs := kwargs.get("inputs")) is not None:
+        span.set_inputs(inputs)
+    span.set_attributes(kwargs.get("attributes") or {})
+    with manager.get_trace(trace_id) as trace:
+        trace.info.tags.update(exclude_immutable_tags(kwargs.get("tags") or {}))
+        trace.info.trace_metadata.update(kwargs.get("metadata") or {})
+    return span
 
 
 def _load_records(source: str | PathLike[str] | list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -86,7 +182,10 @@ def _load_records(source: str | PathLike[str] | list[dict[str, Any]]) -> list[di
         text = str(source)
         if isinstance(source, PathLike) or not text.lstrip().startswith("{"):
             text = Path(source).read_text(encoding="utf-8")
-        records = [json.loads(line) for line in text.splitlines() if line.strip()]
+        try:
+            records = [json.loads(line) for line in text.splitlines() if line.strip()]
+        except json.JSONDecodeError as e:
+            raise MlflowException.invalid_parameter_value(f"Invalid ATIF JSON: {e}") from e
 
     match records:
         case [{"type": "meta", "meta": {"schema_version": str(version)} as meta}, *_]:
@@ -133,7 +232,7 @@ def _log_trajectory(
     if run_id:
         metadata[TraceMetadataKey.SOURCE_RUN] = run_id
 
-    root = start_span_no_context(
+    root = _start_span(
         name=trajectory.get("title") or agent.get("name") or "atif-trajectory",
         span_type=SpanType.AGENT,
         inputs=_first_text(steps, "user"),
@@ -222,7 +321,7 @@ def _log_agent_step(
             for a in actions
         ]
 
-    llm = start_span_no_context(
+    llm = _start_span(
         name=model.get("name") or "llm",
         span_type=SpanType.CHAT_MODEL,
         parent_span=root,
@@ -241,7 +340,7 @@ def _log_agent_step(
         action_start = _parse_time(action.get("start_time")) or min(end_ns, action_end or end_ns)
         action_end = action_end or action_start
         output = _text(action.get("output"))
-        tool = start_span_no_context(
+        tool = _start_span(
             name=action.get("name") or "tool",
             span_type=SpanType.TOOL,
             parent_span=root,
