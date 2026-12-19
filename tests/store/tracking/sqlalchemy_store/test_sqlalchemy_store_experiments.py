@@ -1128,6 +1128,21 @@ def test_delete_and_restore_experiment_updates_logged_models(store: SqlAlchemySt
         store.get_logged_model(deleted_model.model_id)
 
 
+def test_restore_experiment_restores_logged_model_updated_after_deletion(
+    store: SqlAlchemyStore,
+):
+    experiment_id = _create_experiments(store, "exp")
+    model = store.create_logged_model(experiment_id=experiment_id)
+
+    store.delete_experiment(experiment_id)
+    time.sleep(0.01)
+    store.finalize_logged_model(model.model_id, LoggedModelStatus.READY)
+    store.restore_experiment(experiment_id)
+
+    models = store.search_logged_models(experiment_ids=[experiment_id])
+    assert [m.model_id for m in models] == [model.model_id]
+
+
 def test_get_logged_models_in_experiments(store: SqlAlchemyStore):
     experiment_id = _create_experiments(store, "exp")
     model = store.create_logged_model(experiment_id=experiment_id)

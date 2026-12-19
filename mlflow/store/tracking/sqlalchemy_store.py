@@ -1224,7 +1224,7 @@ class SqlAlchemyStore(
             self._get_query(session, SqlLoggedModel).filter(
                 SqlLoggedModel.experiment_id == experiment.experiment_id,
                 SqlLoggedModel.lifecycle_stage == LifecycleStage.DELETED,
-                SqlLoggedModel.last_updated_timestamp_ms == deletion_time,
+                SqlLoggedModel.last_updated_timestamp_ms >= deletion_time,
             ).update(
                 {
                     SqlLoggedModel.lifecycle_stage: LifecycleStage.ACTIVE,

@@ -17,12 +17,13 @@ from botocore.stub import Stubber
 from click.testing import CliRunner
 
 import mlflow
-from mlflow.cli import cli, doctor, gc, server
+from mlflow.cli import _find_model_versions_using_logged_models, cli, doctor, gc, server
 from mlflow.data import numpy_dataset
 from mlflow.entities import Metric, TraceInfo, TraceLocation, TraceState, ViewType, Workspace
 from mlflow.entities.lifecycle_stage import LifecycleStage
 from mlflow.entities.logged_model import LoggedModelParameter, LoggedModelTag
 from mlflow.environment_variables import (
+    MLFLOW_ALLOW_FILE_STORE,
     MLFLOW_ARTIFACTS_PRESIGNED_ONLY,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
@@ -32,6 +33,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.server import handlers
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
+from mlflow.store.model_registry.file_store import FileStore as RegistryFileStore
 from mlflow.store.model_registry.sqlalchemy_store import (
     SqlAlchemyStore as RegistrySqlAlchemyStore,
 )
@@ -1404,6 +1406,55 @@ def test_mlflow_gc_keeps_logged_model_used_by_model_version(
             assert not artifact_file.exists()
             with pytest.raises(MlflowException, match="No Experiment with id"):
                 store.get_experiment(exp_id)
+    finally:
+        store._dispose_engine()
+        registry_store._dispose_engine()
+
+
+def test_find_model_versions_using_logged_models_with_registry_file_store(
+    monkeypatch, db_uri, tmp_path
+):
+    monkeypatch.setenv(MLFLOW_ALLOW_FILE_STORE.name, "true")
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    registry_store = RegistryFileStore(str(tmp_path / "registry"))
+    try:
+        exp_id = store.create_experiment("exp")
+        model = store.create_logged_model(experiment_id=exp_id)
+        unused_model = store.create_logged_model(experiment_id=exp_id)
+        registry_store.create_registered_model("champion")
+        registry_store.create_model_version(
+            "champion", f"models:/{model.model_id}", model_id=model.model_id
+        )
+
+        references = _find_model_versions_using_logged_models(registry_store, [model, unused_model])
+
+        assert references == {model.model_id: ["champion/1"]}
+    finally:
+        store._dispose_engine()
+
+
+def test_find_model_versions_using_logged_models_skips_lookup_for_versions_with_model_id(
+    db_uri, tmp_path
+):
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    registry_store = RegistrySqlAlchemyStore(db_uri)
+    try:
+        exp_id = store.create_experiment("exp")
+        model = store.create_logged_model(experiment_id=exp_id)
+        live_model = store.create_logged_model(experiment_id=exp_id)
+        registry_store.create_registered_model("champion")
+        registry_store.create_model_version("champion", f"models:/{live_model.model_id}")
+        registry_store.create_model_version("champion", f"models:/{live_model.model_id}")
+
+        with mock.patch.object(
+            registry_store,
+            "get_model_version_download_uri",
+            wraps=registry_store.get_model_version_download_uri,
+        ) as mock_download_uri:
+            references = _find_model_versions_using_logged_models(registry_store, [model])
+
+        assert references == {}
+        mock_download_uri.assert_not_called()
     finally:
         store._dispose_engine()
         registry_store._dispose_engine()

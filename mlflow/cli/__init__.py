@@ -37,6 +37,7 @@ from mlflow.exceptions import InvalidUrlException, MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
 from mlflow.store.artifact.utils.models import _parse_model_uri, is_models_uri
+from mlflow.store.model_registry import SEARCH_MODEL_VERSION_MAX_RESULTS_DEFAULT
 from mlflow.store.tracking import (
     DEFAULT_ARTIFACTS_URI,
     DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH,
@@ -863,7 +864,9 @@ def _find_model_versions_using_logged_models(registry_store, logged_models):
     references = {}
     page_token = None
     while True:
-        page = registry_store.search_model_versions(page_token=page_token)
+        page = registry_store.search_model_versions(
+            max_results=SEARCH_MODEL_VERSION_MAX_RESULTS_DEFAULT, page_token=page_token
+        )
         for mv in page:
             parsed = None
             if is_models_uri(mv.source):
@@ -871,12 +874,11 @@ def _find_model_versions_using_logged_models(registry_store, logged_models):
                     parsed = _parse_model_uri(mv.source)
                 except MlflowException:
                     pass
-            model_id = mv.model_id or (parsed.model_id if parsed else None)
-            if model_id in locations:
-                matched = [model_id]
+            if model_id := mv.model_id or (parsed.model_id if parsed else None):
+                matched = [model_id] if model_id in locations else []
             else:
-                # The version was copied from another version or registered from an artifact
-                # path, so compare where its artifacts are stored instead.
+                # The version was registered from an artifact path (directly or via a copied
+                # version), so compare where its artifacts are stored instead.
                 location = (
                     registry_store.get_model_version_download_uri(mv.name, mv.version)
                     if parsed
