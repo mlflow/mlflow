@@ -419,6 +419,8 @@ def select_candidates(prs: list[dict[str, Any]], max_retries: int) -> list[dict[
         candidate["failed_runs"] = [
             run for run in candidate["failed_runs"] if run["workflow"] not in EXCLUDED_WORKFLOWS
         ]
+        if not candidate["failed_runs"]:
+            continue
         try:
             _, history = read_history(pr)
         except (ValueError, IndexError) as error:
@@ -811,7 +813,7 @@ def execute(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Repair workflow commands")
     commands = parser.add_subparsers(dest="command", required=True)
-    discovery = commands.add_parser("discover", help="Select PRs without unfinished CI jobs")
+    discovery = commands.add_parser("discover", help="Select PRs with completed CI and failed runs")
     discovery.add_argument("--prs", default=os.environ.get("PR_NUMBERS", ""))
     discovery.add_argument("--out-path", type=Path, required=True)
     discovery.set_defaults(func=discover)
