@@ -260,6 +260,25 @@ def test_appended_message_events_are_translated_into_span_inputs(client, store, 
     assert span.inputs == [{"role": "user", "content": "hi"}]
 
 
+def test_message_events_split_across_posts_are_all_translated_into_span_inputs(
+    client, store, experiment_id
+):
+    _ingest_trace(client, experiment_id)
+
+    for role in ["system", "user"]:
+        _post_logs(
+            client,
+            experiment_id,
+            {"event_name": f"gen_ai.{role}.message", "body": {"content": role, "role": role}},
+        )
+
+    span = next(s for s in store.get_trace(_MLFLOW_TRACE_ID).data.spans if s.name == "chat gpt-5")
+    assert span.inputs == [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": "user"},
+    ]
+
+
 def test_stores_without_event_appends_return_501(client, store, experiment_id, monkeypatch):
     def append_span_events(location, events):
         raise MlflowNotImplementedException()
@@ -273,6 +292,7 @@ def test_stores_without_event_appends_return_501(client, store, experiment_id, m
     )
 
     assert response.status_code == 501
+    assert response.json()["detail"].startswith("OTLP log ingestion is not supported by")
 
 
 def test_concurrent_appends_to_one_span_keep_every_event(client, store, experiment_id):

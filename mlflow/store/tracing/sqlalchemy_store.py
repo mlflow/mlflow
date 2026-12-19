@@ -154,6 +154,8 @@ from mlflow.tracing.constant import (
 )
 from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME, spans_to_traces_data_pb
 from mlflow.tracing.otel.translation import (
+    _get_input_value,
+    _get_output_value,
     translate_loaded_span,
     translate_span_when_storing,
 )
@@ -3072,10 +3074,20 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 row = rows_by_key[key]
                 span_dict = json.loads(row.content)
                 stored_events = span_dict.setdefault("events", [])
-                stored_count = len(stored_events)
+                previous_events = list(stored_events)
                 _extend_with_new_span_events(stored_events, new_events)
-                if len(stored_events) == stored_count:
+                if len(stored_events) == len(previous_events):
                     continue
+
+                # The translator only fills absent inputs/outputs, so drop the ones it derived from
+                # the previous events to recompute them from all of them. Explicit values stay.
+                attributes = span_dict.get("attributes", {})
+                for key, derive in (
+                    (SpanAttributeKey.INPUTS, _get_input_value),
+                    (SpanAttributeKey.OUTPUTS, _get_output_value),
+                ):
+                    if key in attributes and attributes[key] == derive(attributes, previous_events):
+                        del attributes[key]
 
                 # Re-translate so input/output attributes derived from the new events are stored,
                 # as log_spans() does for the same span.

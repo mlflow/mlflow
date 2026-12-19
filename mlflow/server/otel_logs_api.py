@@ -20,7 +20,7 @@ from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
 from opentelemetry.proto.logs.v1.logs_pb2 import LogRecord
 
 from mlflow.environment_variables import MLFLOW_OTLP_MAX_LOG_RECORDS_PER_REQUEST
-from mlflow.exceptions import MlflowException
+from mlflow.exceptions import MlflowException, MlflowNotImplementedException
 from mlflow.server.handlers import _get_tracking_store
 from mlflow.store.tracing.abstract_store import SpanEventAppend
 from mlflow.tracing.utils import encode_span_id, generate_mlflow_trace_id_from_otel_trace_id
@@ -186,7 +186,7 @@ async def export_logs(
         unmatched = await asyncio.to_thread(
             store.append_span_events, x_mlflow_experiment_id, pending
         )
-    except NotImplementedError:
+    except MlflowNotImplementedException:
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
             detail=f"OTLP log ingestion is not supported by {store.__class__.__name__}",
