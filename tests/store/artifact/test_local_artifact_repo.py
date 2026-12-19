@@ -16,7 +16,7 @@ from mlflow.exceptions import MlflowException, MlflowTraceDataCorrupted, MlflowT
 from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
 from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME, spans_to_traces_data_pb
 from mlflow.tracing.utils import build_otel_context
-from mlflow.utils.file_utils import TempDir
+from mlflow.utils.file_utils import TempDir, path_to_local_file_uri
 from mlflow.utils.os import is_windows
 
 
@@ -601,6 +601,138 @@ def test_delete_artifacts_files(local_artifact_repo, tmp_path):
 
 def test_delete_artifacts_with_nonexistent_path_succeeds(local_artifact_repo):
     local_artifact_repo.delete_artifacts("nonexistent")
+
+
+_SKIP_DOTDOT_ON_WINDOWS = pytest.mark.skipif(
+    is_windows(), reason="Windows collapses '..' before following symlinks"
+)
+
+
+@pytest.mark.parametrize(
+    "access_path",
+    [
+        "leak/secret.txt",
+        "leak/subdir",
+        "nested/leak/secret.txt",
+        pytest.param("leak/..", marks=_SKIP_DOTDOT_ON_WINDOWS),
+        pytest.param("nested/leak/..", marks=_SKIP_DOTDOT_ON_WINDOWS),
+        pytest.param("leak/../a.txt", marks=_SKIP_DOTDOT_ON_WINDOWS),
+    ],
+)
+def test_delete_artifacts_through_symlink_outside_artifact_dir_blocked(tmp_path, access_path):
+    # Keep both directories under tmp_path so a regression can't delete other tests' files.
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    local_artifact_repo = LocalArtifactRepository(path_to_local_file_uri(str(artifact_dir)))
+    outside = tmp_path / "outside"
+    (outside / "subdir").mkdir(parents=True)
+    (outside / "secret.txt").write_text("secret")
+    (outside / "subdir" / "file.txt").write_text("file")
+    link_parent = artifact_dir / "nested" if access_path.startswith("nested/") else artifact_dir
+    link_parent.mkdir(exist_ok=True)
+    (link_parent / "leak").symlink_to(outside)
+
+    with pytest.raises(MlflowException, match="resolved path is outside the artifact directory"):
+        local_artifact_repo.delete_artifacts(access_path)
+
+    assert (outside / "secret.txt").read_text() == "secret"
+    assert (outside / "subdir" / "file.txt").read_text() == "file"
+
+
+@pytest.mark.parametrize("target_type", ["file", "dir"])
+def test_delete_artifacts_removes_symlink_not_target(
+    local_artifact_repo, tmp_path_factory, target_type
+):
+    outside = tmp_path_factory.mktemp("outside")
+    target = outside / "target"
+    if target_type == "file":
+        target.write_text("keep")
+    else:
+        target.mkdir()
+        (target / "file.txt").write_text("keep")
+    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
+    link = artifact_dir / "link"
+    link.symlink_to(target)
+
+    local_artifact_repo.delete_artifacts("link")
+
+    assert not link.is_symlink()
+    assert target.exists()
+
+
+def test_delete_artifacts_trailing_separator_skips_file(local_artifact_repo):
+    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
+    (artifact_dir / "checkpoints").write_text("keep")
+    (artifact_dir / "link").symlink_to(artifact_dir / "checkpoints")
+
+    local_artifact_repo.delete_artifacts("checkpoints/")
+    local_artifact_repo.delete_artifacts("link/")
+
+    assert (artifact_dir / "checkpoints").read_text() == "keep"
+    assert (artifact_dir / "link").is_symlink()
+
+
+def test_delete_artifacts_trailing_separator_deletes_directory(local_artifact_repo):
+    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
+    (artifact_dir / "checkpoints").mkdir()
+    (artifact_dir / "checkpoints" / "file.txt").write_text("content")
+
+    local_artifact_repo.delete_artifacts("checkpoints/")
+
+    assert not (artifact_dir / "checkpoints").exists()
+
+
+def test_delete_artifacts_through_symlink_within_artifact_dir_allowed(local_artifact_repo):
+    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
+    subdir = artifact_dir / "subdir"
+    subdir.mkdir()
+    (subdir / "file.txt").write_text("content")
+    (artifact_dir / "link_to_subdir").symlink_to(subdir)
+
+    local_artifact_repo.delete_artifacts("link_to_subdir/file.txt")
+
+    assert not (subdir / "file.txt").exists()
+
+
+@_SKIP_DOTDOT_ON_WINDOWS
+def test_delete_artifacts_dotdot_after_symlink_follows_symlink(local_artifact_repo):
+    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
+    (artifact_dir / "nested" / "deep").mkdir(parents=True)
+    (artifact_dir / "nested" / "x.txt").write_text("nested")
+    (artifact_dir / "x.txt").write_text("root")
+    (artifact_dir / "link").symlink_to(artifact_dir / "nested" / "deep")
+
+    local_artifact_repo.delete_artifacts("link/../x.txt")
+
+    assert not (artifact_dir / "nested" / "x.txt").exists()
+    assert (artifact_dir / "x.txt").read_text() == "root"
+
+
+def test_delete_artifacts_parent_of_relative_artifact_dir_blocked(tmp_path, monkeypatch):
+    (tmp_path / "keep.txt").write_text("keep")
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    monkeypatch.chdir(artifact_dir)
+    repo = LocalArtifactRepository(".")
+
+    with pytest.raises(MlflowException, match="resolved path is outside the artifact directory"):
+        repo.delete_artifacts("..")
+
+    assert (tmp_path / "keep.txt").read_text() == "keep"
+
+
+def test_delete_artifacts_with_percent_encoded_artifact_dir(tmp_path):
+    artifact_dir = tmp_path / "a%20b"
+    artifact_dir.mkdir()
+    (artifact_dir / "file%20name.txt").write_text("content")
+    repo = LocalArtifactRepository(path_to_local_file_uri(str(artifact_dir)))
+    assert repo.artifact_dir == str(artifact_dir)
+
+    repo.delete_artifacts("file%20name.txt")
+    assert not (artifact_dir / "file%20name.txt").exists()
+
+    repo.delete_artifacts()
+    assert not artifact_dir.exists()
 
 
 def test_download_artifacts_invalid_remote_file_path(local_artifact_repo):
