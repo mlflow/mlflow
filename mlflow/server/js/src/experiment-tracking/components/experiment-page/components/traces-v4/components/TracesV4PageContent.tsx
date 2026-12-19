@@ -23,7 +23,14 @@ import {
   SESSION_ID_METADATA_KEY,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
-import { doesTraceSupportV4API, MLFLOW_SOURCE_RUN_KEY, RunName } from '@databricks/web-shared/genai-traces-table';
+import {
+  doesTraceSupportV4API,
+  invalidateMlflowSearchTracesCache,
+  MLFLOW_SOURCE_RUN_KEY,
+  RunName,
+} from '@databricks/web-shared/genai-traces-table';
+import { useQueryClient } from '@databricks/web-shared/query-client';
+import { TRACE_METRICS_QUERY_KEY } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-overview/hooks/useTraceMetricsQuery';
 import {
   EMPTY_FILTER_MODEL,
   TRACE_COLUMN_IDS,
@@ -452,6 +459,13 @@ const TracesV4PageContentBody = ({
   );
 
   const deleteTracesMutation = useDeleteTracesMutation();
+  const queryClient = useQueryClient();
+  // Refreshes like a bulk delete, plus the footer's total, which comes from the trace-metrics query.
+  const handleTrajectoriesImported = () => {
+    invalidateMlflowSearchTracesCache({ queryClient });
+    queryClient.invalidateQueries({ queryKey: [TRACE_METRICS_QUERY_KEY] });
+    page.refetch();
+  };
   const [deleteOpen, setDeleteOpen] = useState(false);
   // Snapshot ids when the modal opens so a refetch/clear mid-prompt can't zero the count or
   // turn confirm into a no-op (mirrors the datasets-v2 delete flow).
@@ -720,6 +734,7 @@ const TracesV4PageContentBody = ({
     onDensityChange: setDensity,
     selectionCount: bulk.selected.size,
     onBulkDelete: openDelete,
+    onTrajectoriesImported: handleTrajectoriesImported,
     isRefreshing: controller.isResultsPending && !page.isLoading,
     experimentId,
     actions,

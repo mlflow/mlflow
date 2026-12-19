@@ -65,6 +65,12 @@ export interface TracesV4ToolbarParams {
   onToggleSessionGrouping: (next: boolean) => void;
   selectionCount: number;
   onBulkDelete: () => void;
+  /**
+   * Set only on the Traces tab. Enables the "Import trajectories" item, which works with no selection,
+   * and is called after a successful import so the table refreshes. Omit to keep the Actions button
+   * hidden while nothing is selected.
+   */
+  onTrajectoriesImported?: () => void;
   /** True while any trace-search query is fetching — drives the refresh button's spin state. */
   isRefreshing: boolean;
   experimentId: string;
@@ -193,6 +199,7 @@ export const useTracesV4ToolbarSlots = ({
   onDensityChange,
   selectionCount,
   onBulkDelete,
+  onTrajectoriesImported,
   isRefreshing,
   experimentId,
   actions,
@@ -503,10 +510,11 @@ export const useTracesV4ToolbarSlots = ({
           }}
           columnGroups={columnGroups}
         />
-        {hasSelection && (
+        {(hasSelection || onTrajectoriesImported) && (
           <TracesV4ActionsButton
             selectionCount={selectionCount}
             onDelete={onBulkDelete}
+            onTrajectoriesImported={onTrajectoriesImported}
             experimentId={experimentId}
             actions={actions}
             selectedTraceInfos={selectedTraceInfos}

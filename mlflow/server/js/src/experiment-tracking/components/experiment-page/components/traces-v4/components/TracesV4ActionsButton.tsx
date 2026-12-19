@@ -24,6 +24,7 @@ import { ToolbarCollapsibleLabel } from '@databricks/web-shared/traces-table';
 import { GenAITraceComparisonModal } from '@databricks/web-shared/genai-traces-table/components/GenAITraceComparisonModal';
 import { useSearchParamSelector } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import { type TracesV4TraceActions } from '../hooks/useTracesV4TraceActions';
+import { ImportTrajectoriesModal } from './ImportTrajectoriesModal';
 import {
   BASELINE_TRACE_ID_PARAM,
   CANDIDATE_TRACE_ID_PARAM,
@@ -41,6 +42,8 @@ interface TracesV4ActionsButtonProps {
   // Note: the Databricks build can disable Delete for UC-backed traces; OSS traces are always
   // deletable, so this button has no disabled/disabledReason props and Delete is always enabled.
   onDelete: () => void;
+  /** Set on the Traces tab only: adds the "Import trajectories" item and refreshes the table after an import. */
+  onTrajectoriesImported?: () => void;
   experimentId: string;
   /** Shared trace-action building blocks powering the "Use for evaluation" group. */
   actions: TracesV4TraceActions;
@@ -49,7 +52,7 @@ interface TracesV4ActionsButtonProps {
 }
 
 /**
- * Bulk-actions dropdown, shown only when traces are selected. Offers a "Use for evaluation" group
+ * Bulk-actions dropdown, shown when traces are selected or `onTrajectoriesImported` is set. Offers a "Use for evaluation" group
  * (Run scorers, Add to evaluation dataset, Flag for review — each feature-gated via `actions`) above
  * v4's own Delete item. The count is surfaced in the trigger so the user always sees how many traces
  * an action will affect.
@@ -68,6 +71,7 @@ interface TracesV4ActionsButtonProps {
 export const TracesV4ActionsButton = ({
   selectionCount,
   onDelete,
+  onTrajectoriesImported,
   experimentId,
   actions,
   selectedTraceInfos,
@@ -89,6 +93,8 @@ export const TracesV4ActionsButton = ({
   // When true, the review-queue picker replaces the menu on the same trigger (v3's pattern).
   const [showReviewQueue, setShowReviewQueue] = useState(false);
   const [showCompare, setShowCompare] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const hasSelection = selectionCount > 0;
   const { AddToReviewQueueDropdown } = actions;
 
   // Run-judges takes bare trace ids; the dataset modal takes eval entries.
@@ -117,9 +123,8 @@ export const TracesV4ActionsButton = ({
   const trigger = (
     <Button
       componentId="mlflow.traces-v4.actions.trigger"
-      // The button only renders while traces are selected, so it's always primary-styled here to
-      // signal that bulk actions are available for the current selection.
-      type="primary"
+      // Primary only while traces are selected, to signal that bulk actions apply to them.
+      type={hasSelection ? 'primary' : undefined}
       icon={<OverflowIcon />}
       endIcon={<ChevronDownIcon />}
       // Names the button when its label collapses to icon-only.
@@ -129,11 +134,18 @@ export const TracesV4ActionsButton = ({
       })}
     >
       <ToolbarCollapsibleLabel>
-        <FormattedMessage
-          defaultMessage="Actions ({count})"
-          description="Label for the bulk actions dropdown trigger, showing how many traces are selected"
-          values={{ count: selectionCount }}
-        />
+        {hasSelection ? (
+          <FormattedMessage
+            defaultMessage="Actions ({count})"
+            description="Label for the bulk actions dropdown trigger, showing how many traces are selected"
+            values={{ count: selectionCount }}
+          />
+        ) : (
+          <FormattedMessage
+            defaultMessage="Actions"
+            description="Label for the bulk actions dropdown trigger when no traces are selected"
+          />
+        )}
       </ToolbarCollapsibleLabel>
     </Button>
   );
@@ -159,6 +171,17 @@ export const TracesV4ActionsButton = ({
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
         <DropdownMenu.Content align="end">
+          {onTrajectoriesImported && (
+            <>
+              <DropdownMenu.Item componentId="mlflow.traces-v4.import-trajectories" onClick={() => setShowImport(true)}>
+                <FormattedMessage
+                  defaultMessage="Import trajectories"
+                  description="Bulk action that imports ATIF trajectory files as traces in this experiment"
+                />
+              </DropdownMenu.Item>
+              <DropdownMenu.Separator />
+            </>
+          )}
           {!isComparisonV2Enabled && (
             <>
               <DropdownMenu.Item
@@ -185,6 +208,7 @@ export const TracesV4ActionsButton = ({
               <DropdownMenu.Item
                 componentId="mlflow.traces-v4.actions.run-judges"
                 css={groupItemStyles}
+                disabled={!hasSelection}
                 onClick={() => actions.runJudges?.showRunJudgesModal(selectedTraceIds)}
               >
                 <FormattedMessage
@@ -196,6 +220,7 @@ export const TracesV4ActionsButton = ({
             <DropdownMenu.Item
               componentId="mlflow.traces-v4.actions.add-to-dataset"
               css={groupItemStyles}
+              disabled={!hasSelection}
               onClick={() => showAddToEvaluationDatasetModal?.(selectedEntries)}
             >
               <FormattedMessage
@@ -206,6 +231,7 @@ export const TracesV4ActionsButton = ({
             <DropdownMenu.Item
               componentId="mlflow.traces-v4.actions.flag-for-review"
               css={groupItemStyles}
+              disabled={!hasSelection}
               onClick={() => setShowReviewQueue(true)}
             >
               <FormattedMessage
@@ -238,7 +264,12 @@ export const TracesV4ActionsButton = ({
                 description="Bulk action that edits the tags on the single selected trace"
               />
             </DropdownMenu.Item>
-            <DropdownMenu.Item componentId="mlflow.traces-v4.actions.delete" css={groupItemStyles} onClick={onDelete}>
+            <DropdownMenu.Item
+              componentId="mlflow.traces-v4.actions.delete"
+              css={groupItemStyles}
+              disabled={!hasSelection}
+              onClick={onDelete}
+            >
               <DropdownMenu.IconWrapper>
                 <TrashIcon />
               </DropdownMenu.IconWrapper>
@@ -281,6 +312,13 @@ export const TracesV4ActionsButton = ({
         </DropdownMenu.Content>
       </DropdownMenu.Root>
       {showCompare && <GenAITraceComparisonModal traceIds={selectedTraceIds} onClose={() => setShowCompare(false)} />}
+      {showImport && onTrajectoriesImported && (
+        <ImportTrajectoriesModal
+          experimentId={experimentId}
+          onClose={() => setShowImport(false)}
+          onImported={onTrajectoriesImported}
+        />
+      )}
     </>
   );
 };

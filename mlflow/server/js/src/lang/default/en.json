@@ -1215,6 +1215,10 @@
     "defaultMessage": "Status",
     "description": "Label for the initial skill version status"
   },
+  "22V/oc": {
+    "defaultMessage": "Import trajectories",
+    "description": "Bulk action that imports ATIF trajectory files as traces in this experiment"
+  },
   "24pi72": {
     "defaultMessage": "Settings",
     "description": "Title for the MLflow Assistant settings page"
@@ -2771,6 +2775,10 @@
     "defaultMessage": "{removed} removed lines and {added} added lines",
     "description": "Accessible label for line difference counts on a trace comparison tab"
   },
+  "6uY62k": {
+    "defaultMessage": "Import trajectories",
+    "description": "Title of the modal that imports ATIF trajectory files as traces"
+  },
   "6vII7y": {
     "defaultMessage": "Cancel",
     "description": "A cancel label for the modal used for deleting logged models"
@@ -3278,6 +3286,10 @@
   "8F/avu": {
     "defaultMessage": "Monitor",
     "description": "Monitor step"
+  },
+  "8GAvKY": {
+    "defaultMessage": "Import ATIF v2.x trajectory files (.jsonl or .json) as traces in this experiment.",
+    "description": "Hint in the import trajectories modal describing the accepted files"
   },
   "8GlhpA": {
     "defaultMessage": "No attributes",
@@ -4986,6 +4998,10 @@
   "DTxpI5": {
     "defaultMessage": "Connect your AI assistant to this MLflow server to explore experiments, compare runs, and review traces.",
     "description": "Subtitle explaining what the tracking server MCP connection enables"
+  },
+  "DUOqXt": {
+    "defaultMessage": "Actions",
+    "description": "Label for the bulk actions dropdown trigger when no traces are selected"
   },
   "DUnrWL": {
     "defaultMessage": "Run Name:",
@@ -11871,6 +11887,10 @@
     "defaultMessage": "Versions",
     "description": "Title text for the versions section under details tab on the\n                       model view page"
   },
+  "Z5g002": {
+    "defaultMessage": "Import",
+    "description": "Button that imports the selected trajectory files"
+  },
   "Z6E4o7": {
     "defaultMessage": "Get notified when a budget policy is exceeded. Create a webhook to get started, or <link>learn more</link>.",
     "description": "Budget webhooks empty state description on budgets page"
@@ -11926,6 +11946,10 @@
   "ZJK1e+": {
     "defaultMessage": "The Sessions view has moved to the Traces tab.",
     "description": "Explanation that the Sessions view has moved to the Traces tab"
+  },
+  "ZKicUn": {
+    "defaultMessage": "{fileName}: {count, plural, one {# trace imported} other {# traces imported}}",
+    "description": "Per-file result after importing ATIF trajectories as traces"
   },
   "ZKtBkW": {
     "defaultMessage": "Edit the request body below and click Send request to call the provider API.",
@@ -16135,6 +16159,10 @@
     "defaultMessage": "We couldn't load your workspaces.",
     "description": "Home page workspaces error message"
   },
+  "lqF87P": {
+    "defaultMessage": "Trajectory files",
+    "description": "Aria label for the hidden file input in the import trajectories modal"
+  },
   "ls3868": {
     "defaultMessage": "Guidelines",
     "description": "Evaluation results > known type of evaluation result assessment > guidelines assessment. Used to indicate if the result adheres to the guidelines in context of LLMs evaluation. Label displayed if user provided custom value, e.g. \"Guidelines: moderate\""
@@ -18038,6 +18066,10 @@
   "rgSaFx": {
     "defaultMessage": "Span type",
     "description": "Section label for span type filters in the trace explorer."
+  },
+  "riGWEF": {
+    "defaultMessage": "Choose files",
+    "description": "Button that opens the file picker in the import trajectories modal"
   },
   "rj4nd8": {
     "defaultMessage": "Sampling controls. Adjust how creative or deterministic the model's responses are. Leave a field blank to use the provider's default. Some parameters may not be supported by the provider you are using.",
