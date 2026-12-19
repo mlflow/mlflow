@@ -278,3 +278,8 @@ export const shouldShowEvalRunsIssuesPanel = () => {
 export const shouldSupportRunningDatabricksProviderJudgesFromUI = () => {
   return false;
 };
+
+/**
+ * Determines if the session drawer renders each turn as a trajectory (thoughts and tool calls) instead of plain messages.
+ */
+export const shouldEnableSessionTrajectoryView = () => false;
