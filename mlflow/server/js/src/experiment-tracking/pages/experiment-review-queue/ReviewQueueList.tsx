@@ -309,8 +309,30 @@ export const ReviewQueueList = ({
             />
           </TableCell>
         )}
-        <TableCell css={{ flex: colFlex.get('request') }}>
-          <Typography.Text ellipsis color="secondary">
+        <TableCell
+          wrapContent={false}
+          css={{ flex: colFlex.get('request'), display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}
+        >
+          <Button
+            componentId={`${CID}.open-item`}
+            type="link"
+            size="small"
+            css={{ flexShrink: 0 }}
+            aria-label={intl.formatMessage(
+              {
+                defaultMessage: 'Open trace {traceId} for review',
+                description: 'Review queue table: accessible label for opening a specific trace',
+              },
+              { traceId: item.item_id },
+            )}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen(item);
+            }}
+          >
+            <FormattedMessage defaultMessage="Open" description="Review queue table: open a trace for review" />
+          </Button>
+          <Typography.Text ellipsis color="secondary" css={{ flex: 1, minWidth: 0 }}>
             {previews?.input || '—'}
           </Typography.Text>
         </TableCell>

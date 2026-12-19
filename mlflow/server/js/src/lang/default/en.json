@@ -9475,6 +9475,10 @@
     "defaultMessage": "Remove filter",
     "description": "Usage overview > filter row > remove row button aria label"
   },
+  "RkiDva": {
+    "defaultMessage": "Open",
+    "description": "Review queue table: open a trace for review"
+  },
   "RlBbjb": {
     "defaultMessage": "A tag key is required",
     "description": "Key-value tag editor modal > Tag dropdown > Tag key required error message"
@@ -13694,6 +13698,10 @@
   "ekqDlR": {
     "defaultMessage": "Model version alias created",
     "description": "Webhook event label"
+  },
+  "ekwmgo": {
+    "defaultMessage": "Open trace {traceId} for review",
+    "description": "Review queue table: accessible label for opening a specific trace"
   },
   "els8zw": {
     "defaultMessage": "Exit full screen",
