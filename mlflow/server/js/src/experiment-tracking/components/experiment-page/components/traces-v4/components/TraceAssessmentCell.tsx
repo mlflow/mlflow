@@ -9,7 +9,7 @@ import {
 // subpaths rather than editing the generated index.ts.
 import { AssessmentDisplayValue } from '@databricks/web-shared/model-trace-explorer/assessments-pane/AssessmentDisplayValue';
 import { AssessmentSourceName } from '@databricks/web-shared/model-trace-explorer/assessments-pane/AssessmentSourceName';
-import { getSourceIcon } from '@databricks/web-shared/model-trace-explorer/assessments-pane/utils';
+import { AssessmentSourceAvatar } from '@databricks/web-shared/model-trace-explorer/assessments-pane/AssessmentSourceAvatar';
 import { GenAIMarkdownRenderer } from '@databricks/web-shared/genai-markdown-renderer';
 import { shouldEnableNewEvalRunsUi } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
 import { pickCellAssessment } from '../utils/assessmentColumns';
@@ -79,7 +79,6 @@ const AssessmentErrorTag = () => {
  */
 export const TraceAssessmentHoverContent = ({ assessment }: { assessment: Assessment }) => {
   const { theme } = useDesignSystemTheme();
-  const SourceIcon = getSourceIcon(assessment.source);
   return (
     <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
       <AssessmentDisplayValue
@@ -107,7 +106,7 @@ export const TraceAssessmentHoverContent = ({ assessment }: { assessment: Assess
           />
         </Typography.Text>
         <div css={{ display: 'flex', alignItems: 'center' }}>
-          <SourceIcon size={theme.typography.fontSizeSm} />
+          <AssessmentSourceAvatar source={assessment.source} />
           <AssessmentSourceName source={assessment.source} />
         </div>
       </div>
