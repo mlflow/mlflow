@@ -256,8 +256,10 @@ const SessionTurnsPane = ({
   chatRefs,
   onRefreshSession,
   pagingControls,
+  hasUnloadedTurns,
 }: {
   pagingControls?: ReactNode;
+  hasUnloadedTurns?: boolean;
   traces: ModelTrace[];
   selectedTurnIndex: number | null;
   setSelectedTurnIndex: (turnIndex: number | null) => void;
@@ -304,11 +306,19 @@ const SessionTurnsPane = ({
             <FormattedMessage defaultMessage="Turns" description="Header for turns in the trace session drawer" />
           </Typography.Text>
           <Typography.Text size="sm" color="secondary">
-            <FormattedMessage
-              defaultMessage="{count, plural, one {# turn} other {# turns}}"
-              description="Turn count shown beside the turns pane title"
-              values={{ count: traces.length }}
-            />
+            {hasUnloadedTurns ? (
+              <FormattedMessage
+                defaultMessage="{count, plural, one {# turn loaded} other {# turns loaded}}"
+                description="Turn count when only part of a trace session is loaded"
+                values={{ count: traces.length }}
+              />
+            ) : (
+              <FormattedMessage
+                defaultMessage="{count, plural, one {# turn} other {# turns}}"
+                description="Turn count shown beside the turns pane title"
+                values={{ count: traces.length }}
+              />
+            )}
           </Typography.Text>
         </div>
         <SessionTurnDisplaySettings
@@ -572,11 +582,13 @@ const SessionConversationPane = ({
   chatRefs,
   getAssessmentTitle,
   sessionMetrics,
+  hasUnloadedTurns,
   onRefreshSession,
 }: {
   sessionId: string;
   traces: ModelTrace[];
   sessionMetrics?: ExperimentSingleChatMetrics;
+  hasUnloadedTurns?: boolean;
   onRefreshSession: () => void;
   selectedTurnIndex: number | null;
   setSelectedTurnIndex: (turnIndex: number | null) => void;
@@ -638,6 +650,14 @@ const SessionConversationPane = ({
       </div>
       {sessionMetrics && shouldEnableAssessmentsInSessions() && (
         <div css={{ padding: `${theme.spacing.sm}px ${theme.spacing.md}px 0` }}>
+          {hasUnloadedTurns && (
+            <Typography.Text size="sm" color="secondary">
+              <FormattedMessage
+                defaultMessage="Metrics for loaded turns"
+                description="Scope of the displayed metrics when only part of a trace session is loaded"
+              />
+            </Typography.Text>
+          )}
           <ExperimentSingleChatSessionMetrics chatSessionMetrics={sessionMetrics} />
         </div>
       )}
@@ -701,6 +721,7 @@ export interface TracesV4SessionDrawerContentProps {
   /** Session totals, simulation goal and persona, shown above the conversation. */
   sessionMetrics?: ExperimentSingleChatMetrics;
   pagingControls?: ReactNode;
+  hasUnloadedTurns?: boolean;
 }
 
 export const TracesV4SessionDrawerContent = ({
@@ -714,6 +735,7 @@ export const TracesV4SessionDrawerContent = ({
   onViewTrace,
   sessionMetrics,
   pagingControls,
+  hasUnloadedTurns,
 }: TracesV4SessionDrawerContentProps) => {
   const { theme } = useDesignSystemTheme();
   const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null);
@@ -830,6 +852,7 @@ export const TracesV4SessionDrawerContent = ({
               chatRefs={chatRefs}
               onRefreshSession={onRefreshSession}
               pagingControls={pagingControls}
+              hasUnloadedTurns={hasUnloadedTurns}
             />
           }
           rightMinWidth={320}
@@ -853,6 +876,7 @@ export const TracesV4SessionDrawerContent = ({
                   chatRefs={chatRefs}
                   getAssessmentTitle={getAssessmentTitle}
                   sessionMetrics={sessionMetrics}
+                  hasUnloadedTurns={hasUnloadedTurns}
                   onRefreshSession={onRefreshSession}
                 />
               </ModelTraceExplorerViewStateProvider>
@@ -920,6 +944,14 @@ export const TracesV4SessionDrawerBody = ({
         traces={traces}
         isLoading={traces.length === 0 && (isLoadingTraceInfos || isLoadingTraces)}
         error={traces.length === 0 ? (older.error ?? newer.error) : undefined}
+        hasUnloadedTurns={Boolean(
+          older.hasNextPage ||
+          newer.hasNextPage ||
+          older.isError ||
+          newer.isError ||
+          isLoadingTraceInfos ||
+          isLoadingTraces,
+        )}
         pagingControls={
           (older.hasNextPage || newer.hasNextPage || (traces.length > 0 && (older.isError || newer.isError))) && (
             <div css={{ display: 'flex', justifyContent: 'center' }}>

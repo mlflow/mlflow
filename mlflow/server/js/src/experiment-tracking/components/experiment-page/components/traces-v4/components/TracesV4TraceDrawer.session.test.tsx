@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, jest, test } from '@jest/globals';
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { rest } from 'msw';
 import { setupServer } from '@mlflow/mlflow/src/common/utils/setup-msw';
@@ -25,24 +25,26 @@ const makeTurn = (id: string, requestTime: string): ModelTraceInfoV3 =>
 const TURNS = [makeTurn('tr-turn-2', '2025-01-01T00:01:00.000Z'), makeTurn('tr-turn-1', '2025-01-01T00:00:00.000Z')];
 
 const OLDER_TURN = makeTurn('tr-older', '2024-11-25T12:00:00.000Z');
+const NEWER_TURN = makeTurn('tr-newer', '2025-02-07T12:00:00.000Z');
 const ALL_TURNS = [...TURNS, OLDER_TURN];
+let sessionTurns = ALL_TURNS;
 const searchFilters: string[] = [];
 const server = setupServer(
   rest.post('/ajax-api/3.0/mlflow/traces/search', async (req, res, ctx) => {
-    const { filter } = (await req.json()) as { filter: string };
+    const { filter, max_results } = (await req.json()) as { filter: string; max_results: number };
     searchFilters.push(filter);
     const start = Number(filter.match(/timestamp_ms >= (-?\d+)/)?.[1] ?? -Infinity);
     const end = Number(filter.match(/timestamp_ms < (-?\d+)/)?.[1] ?? Infinity);
     return res(
       ctx.json({
-        traces: ALL_TURNS.filter(
-          ({ request_time }) => Date.parse(request_time) >= start && Date.parse(request_time) < end,
-        ),
+        traces: sessionTurns
+          .filter(({ request_time }) => Date.parse(request_time) >= start && Date.parse(request_time) < end)
+          .slice(0, max_results),
       }),
     );
   }),
   rest.get('/ajax-api/3.0/mlflow/traces/get', (req, res, ctx) => {
-    const traceInfo = ALL_TURNS.find((turn) => turn.trace_id === req.url.searchParams.get('trace_id'));
+    const traceInfo = sessionTurns.find((turn) => turn.trace_id === req.url.searchParams.get('trace_id'));
     return res(ctx.json({ trace: { trace_info: traceInfo, spans: [] } }));
   }),
 );
@@ -59,6 +61,7 @@ beforeAll(() => {
 afterEach(() => {
   jest.clearAllMocks();
   searchFilters.length = 0;
+  sessionTurns = ALL_TURNS;
 });
 
 afterAll(() => {
@@ -98,6 +101,7 @@ const renderDrawer = ({ traceId, session }: { traceId?: string; session: TracesV
 
 describe('TracesV4TraceDrawer sessions', () => {
   test('shows the session conversation, its turns in order, and opens a turn’s full trace', async () => {
+    sessionTurns = TURNS;
     const session = makeSession();
     renderDrawer({ traceId: 'tr-turn-1', session });
 
@@ -105,6 +109,8 @@ describe('TracesV4TraceDrawer sessions', () => {
     expect(screen.getByText('Session')).toBeInTheDocument();
     expect(await screen.findByText('2 turns', {}, { timeout: 10000 })).toBeInTheDocument();
     expect(searchFilters[0]).toContain(SESSION_ID);
+    expect(screen.queryByRole('button', { name: 'Load older' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load newer' })).not.toBeInTheDocument();
 
     // One "View full trace" action per turn, oldest first.
     const viewTraceButtons = await screen.findAllByRole('button', { name: 'View full trace' });
@@ -119,15 +125,32 @@ describe('TracesV4TraceDrawer sessions', () => {
     const session = makeSession();
     renderDrawer({ traceId: 'tr-turn-1', session });
 
-    expect(await screen.findByText('2 turns', {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(await screen.findByText('2 turns loaded', {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(screen.getByText('Metrics for loaded turns')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load newer' })).not.toBeInTheDocument();
     expect(searchFilters).toContain(
       `request_metadata."mlflow.trace.session" = '${SESSION_ID}' AND attributes.timestamp_ms >= ${Date.parse('2024-12-02')} AND attributes.timestamp_ms < ${Date.parse('2025-01-01') + 1}`,
     );
     await userEvent.click(screen.getByRole('button', { name: 'Load older' }));
     expect(await screen.findByText('3 turns')).toBeInTheDocument();
+    expect(screen.queryByText('Metrics for loaded turns')).not.toBeInTheDocument();
     const viewTraceButtons = await screen.findAllByRole('button', { name: 'View full trace' });
     await userEvent.click(viewTraceButtons[0]);
     expect(session.onViewTrace).toHaveBeenLastCalledWith('tr-older');
+  });
+
+  test.each([
+    ['Previous trace', 'tr-turn-1', OLDER_TURN],
+    ['Next trace', 'tr-turn-2', NEWER_TURN],
+  ] as const)('%s loads and opens the nearest turn beyond the initial window', async (buttonName, traceId, turn) => {
+    sessionTurns = [...TURNS, turn];
+    const session = makeSession({ viewMode: 'trace' });
+    renderDrawer({ traceId, session });
+
+    const arrow = await screen.findByRole('button', { name: buttonName }, { timeout: 10000 });
+    await waitFor(() => expect(arrow).toBeEnabled(), { timeout: 10000 });
+    await userEvent.click(arrow);
+    await waitFor(() => expect(session.onViewTrace).toHaveBeenCalledWith(turn.trace_id));
   });
 
   test('moves between sessions with the drawer arrows', async () => {

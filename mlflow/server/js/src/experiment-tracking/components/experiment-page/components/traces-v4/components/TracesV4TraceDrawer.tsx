@@ -8,7 +8,7 @@ import {
   useDesignSystemTheme,
   DangerIcon,
 } from '@databricks/design-system';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FormattedMessage } from 'react-intl';
 import {
   AssessmentSchemaContextProvider,
@@ -124,8 +124,7 @@ export const TracesV4TraceDrawer = ({
   comparisonNavigation,
 }: TracesV4TraceDrawerProps) => {
   const { theme } = useDesignSystemTheme();
-  // A session's turns in order (URL ids), reported by `SessionTurnsLoader` while one of its traces is open.
-  const [sessionTurnIds, setSessionTurnIds] = useState<string[]>();
+  const pendingTurnPage = useRef<Promise<unknown>>();
 
   // Depends only on props (`traces`, `traceId`), so it's safe to compute before the hooks below and
   // feed the clicked row's timing into `useGetTrace` for time-hint derivation. `undefined` for a
@@ -164,6 +163,20 @@ export const TracesV4TraceDrawer = ({
     baselineTraceId &&
     candidateTraceId &&
     (traceId === baselineTraceId || traceId === candidateTraceId),
+  );
+  const navigationSessionId =
+    traceData && !isComparisonMode && session?.viewMode === 'trace' ? session.sessionId : undefined;
+  const {
+    traces: sessionTurns,
+    older,
+    newer,
+  } = useTracesV4SessionTurns(experimentId, navigationSessionId, sessionAnchorTime);
+  // Ignore a page that arrives after the drawer changes.
+  useLayoutEffect(
+    () => () => {
+      pendingTurnPage.current = undefined;
+    },
+    [experimentId, navigationSessionId, sessionAnchorTime, traceId],
   );
   const comparisonRole = isComparisonMode && traceId === baselineTraceId ? 'baseline' : 'candidate';
   // Pairwise review shows both compared traces side by side; it only exists inside comparison mode.
@@ -239,16 +252,44 @@ export const TracesV4TraceDrawer = ({
 
   // A trace opened from a session moves between the session's turns, as on the session page.
   // Comparison mode moves between matched comparison rows when the caller provides them.
-  const turnIndex = session && sessionTurnIds ? sessionTurnIds.indexOf(traceId) : -1;
+  const turnIndex = sessionTurns.findIndex((turn) => idOf(turn) === traceId);
+  const sessionHasNeighbor = (step: -1 | 1) => {
+    const page = step === -1 ? older : newer;
+    return turnIndex >= 0 && Boolean(sessionTurns[turnIndex + step] || (page.hasNextPage && !page.isFetching));
+  };
+  const selectSessionTurn = async (step: -1 | 1) => {
+    pendingTurnPage.current = undefined;
+    if (!session) {
+      return;
+    }
+    const neighbor = sessionTurns[turnIndex + step];
+    if (neighbor) {
+      session.onViewTrace(idOf(neighbor));
+      return;
+    }
+    const page = step === -1 ? older : newer;
+    const request = page.fetchNextPage({ cancelRefetch: false });
+    pendingTurnPage.current = request;
+    const result = await request;
+    if (pendingTurnPage.current !== request) {
+      return;
+    }
+    pendingTurnPage.current = undefined;
+    const loaded = new Set(sessionTurns.map((turn) => turn.trace_id));
+    const next = result.data?.pages.at(-1)?.traces.find((turn) => !loaded.has(turn.trace_id));
+    if (next) {
+      session.onViewTrace(idOf(next));
+    }
+  };
   const isPreviousAvailable = isComparisonMode
     ? Boolean(comparisonNavigation?.onPrevious)
     : session
-      ? turnIndex > 0
+      ? sessionHasNeighbor(-1)
       : currentIndex > 0;
   const isNextAvailable = isComparisonMode
     ? Boolean(comparisonNavigation?.onNext)
     : session
-      ? turnIndex >= 0 && sessionTurnIds !== undefined && turnIndex < sessionTurnIds.length - 1
+      ? sessionHasNeighbor(1)
       : currentIndex >= 0 && currentIndex < traces.length - 1;
   const selectPreviousEval = () => {
     if (!isPreviousAvailable) {
@@ -258,8 +299,8 @@ export const TracesV4TraceDrawer = ({
       comparisonNavigation?.onPrevious?.();
       return;
     }
-    if (session && sessionTurnIds) {
-      session.onViewTrace(sessionTurnIds[turnIndex - 1]);
+    if (session) {
+      void selectSessionTurn(-1);
     } else {
       onSelectTrace(idOf(traces[currentIndex - 1]));
     }
@@ -272,8 +313,8 @@ export const TracesV4TraceDrawer = ({
       comparisonNavigation?.onNext?.();
       return;
     }
-    if (session && sessionTurnIds) {
-      session.onViewTrace(sessionTurnIds[turnIndex + 1]);
+    if (session) {
+      void selectSessionTurn(1);
     } else {
       onSelectTrace(idOf(traces[currentIndex + 1]));
     }
@@ -403,15 +444,11 @@ export const TracesV4TraceDrawer = ({
       }
       return (
         <div css={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-          <SessionTurnsLoader
-            key={session.sessionId}
-            anchorTime={sessionAnchorTime}
-            experimentId={experimentId}
+          <SessionTraceBanner
             sessionId={session.sessionId}
             traceId={traceId}
-            onTurnsLoaded={setSessionTurnIds}
+            onBackToSession={session.onBackToSession}
           />
-          <SessionTraceBanner sessionId={session.sessionId} onBackToSession={session.onBackToSession} />
           <div css={{ flex: 1, minHeight: 0 }}>{explorer}</div>
         </div>
       );
@@ -543,34 +580,18 @@ const SessionDrawerTitle = ({ sessionId }: { sessionId: string }) => (
   </>
 );
 
-/**
- * Loads the turns of the session a trace was opened from, so the drawer's previous/next buttons move between
- * them, and tells the assistant which session and trace are open. Renders nothing.
- */
-const SessionTurnsLoader = ({
-  experimentId,
+/** Context shown above a trace opened from a session's conversation, with a way back to it. */
+const SessionTraceBanner = ({
   sessionId,
   traceId,
-  onTurnsLoaded,
-  anchorTime,
+  onBackToSession,
 }: {
-  experimentId: string;
-  anchorTime?: string;
   sessionId: string;
   traceId: string;
-  onTurnsLoaded: (turnIds: string[]) => void;
+  onBackToSession: () => void;
 }) => {
-  const { traces } = useTracesV4SessionTurns(experimentId, sessionId, anchorTime);
-  useEffect(() => {
-    onTurnsLoaded(traces.map(idOf));
-  }, [traces, onTurnsLoaded]);
   useRegisterAssistantContext('sessionId', sessionId);
   useRegisterAssistantContext('traceId', traceId);
-  return null;
-};
-
-/** Context shown above a trace opened from a session's conversation, with a way back to it. */
-const SessionTraceBanner = ({ sessionId, onBackToSession }: { sessionId: string; onBackToSession: () => void }) => {
   const { theme } = useDesignSystemTheme();
   return (
     <div
