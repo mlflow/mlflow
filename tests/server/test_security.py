@@ -394,6 +394,7 @@ def test_wildcard_origins_cors_headers(
     assert response.headers.get("Access-Control-Allow-Origin") == expected_cors_header
 
 
+@pytest.mark.timeout(5)
 def test_multi_wildcard_origin_rejection_does_not_backtrack():
     allowed_origins = ["https://*.*.*.example.com"]
     origin = "https://" + "." * 10_000
