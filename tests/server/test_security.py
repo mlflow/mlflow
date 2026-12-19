@@ -328,6 +328,10 @@ def test_wildcard_hosts(
         ("http://*.EXAMPLE.COM", "http://app.example.com", 200),
         ("http://App.Example.com", "http://app.example.com", 200),
         ("http://*.EXAMPLE.COM", "http://evil.com", 403),
+        ("http://[fd00::1]:*", "http://[fd00::1]:3000", 200),
+        ("http://[fd00::1]*", "http://[fd00::1]:3000", 200),
+        ("http://[fd00::1]:*", "http://1:3000", 403),
+        ("http://[fd00::1]*", "http://frontend.attacker.com", 403),
     ],
 )
 def test_wildcard_origins(
@@ -363,6 +367,9 @@ def test_wildcard_origins(
         ("http://[fd00::1]:3000", "http://1:3000", None),
         ("https://app.example.com", "https://app.example.com", "https://app.example.com"),
         ("https://app.example.com", "https://app.example.com.other.com", None),
+        ("http://[fd00::1]:*", "http://[fd00::1]:3000", "http://[fd00::1]:3000"),
+        ("http://[fd00::1]:*", "http://1:3000", None),
+        ("http://[fd00::1]*", "http://frontend.attacker.com", None),
     ],
 )
 @pytest.mark.parametrize("method", ["GET", "OPTIONS"])
@@ -765,7 +772,11 @@ def test_fastapi_cors_allows_configured_origin(monkeypatch: pytest.MonkeyPatch):
         ("http://[fd00::1]:3000", "http://1:3000", None),
         ("https://app.example.com", "https://app.example.com", "https://app.example.com"),
         ("https://app.example.com", "https://app.example.com.other.com", None),
+        ("http://[fd00::1]:*", "http://[fd00::1]:3000", "http://[fd00::1]:3000"),
+        ("http://[fd00::1]:*", "http://1:3000", None),
+        ("http://[fd00::1]*", "http://frontend.attacker.com", None),
         ("https://*.example.com", "http://localhost:3000", "http://localhost:3000"),
+        ("https://App.Example.com", "https://app.example.com", "https://app.example.com"),
     ],
 )
 def test_fastapi_wildcard_origins_cors_headers(

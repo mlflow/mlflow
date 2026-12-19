@@ -110,20 +110,26 @@ def get_allowed_origins_from_env() -> list[str] | None:
     return None
 
 
+def get_cors_origin_regex(origin: str) -> str:
+    """
+    Convert a configured CORS origin into a regex anchored at the end.
+
+    ``*`` matches any sequence of characters and every other character matches literally, so
+    brackets in IPv6 origins such as ``http://[fd00::1]:*`` are not read as character classes.
+    """
+    return ".*".join(re.escape(part) for part in origin.split("*")) + r"\Z"
+
+
 def get_cors_origin_patterns(allowed_origins: list[str]) -> list[str | re.Pattern[str]]:
     """
     Convert configured CORS origins into the form passed to Flask-CORS.
 
     Flask-CORS compiles any origin containing a regex metacharacter and checks it with
     ``re.match``, which is not anchored at the end. Such entries are compiled here into fully
-    anchored patterns that match the way ``should_block_cors_request`` does: an entry with ``*``
-    is an ``fnmatch`` glob, and any other entry matches literally.
+    anchored, case-insensitive patterns that match the way ``should_block_cors_request`` does.
     """
     return [
-        re.compile(
-            fnmatch.translate(origin) if "*" in origin else rf"{re.escape(origin)}\Z",
-            re.IGNORECASE,
-        )
+        re.compile(get_cors_origin_regex(origin), re.IGNORECASE)
         if _CORS_REGEX_METACHARACTERS.intersection(origin)
         else origin
         for origin in allowed_origins
@@ -157,11 +163,8 @@ def should_block_cors_request(origin: str, method: str, allowed_origins: list[st
             return False
 
         # Scheme and host are case-insensitive, matching the CORS header patterns.
-        origin = origin.lower()
         return not any(
-            fnmatch.fnmatchcase(origin, allowed.lower())
-            if "*" in allowed
-            else origin == allowed.lower()
+            re.match(get_cors_origin_regex(allowed), origin, re.IGNORECASE)
             for allowed in allowed_origins
         )
 
