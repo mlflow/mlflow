@@ -15,6 +15,7 @@ import time
 import unicodedata
 import urllib
 from collections.abc import Iterable
+from dataclasses import asdict
 from functools import partial, wraps
 from typing import Any, Callable
 from zlib import adler32
@@ -151,6 +152,7 @@ from mlflow.protos.databricks_pb2 import (
     INVALID_STATE,
     NOT_IMPLEMENTED,
     PERMISSION_DENIED,
+    RESOURCE_CONFLICT,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
@@ -8639,7 +8641,9 @@ def _invoke_scorer_handler():
     """
     Invoke a scorer on traces asynchronously.
 
-    This is a UI-only AJAX endpoint for invoking scorers from the frontend.
+    This is a UI-only AJAX endpoint for invoking scorers from the frontend. With
+    ``run_as_online_job``, it starts a dry run of a registered scorer through automatic
+    evaluation instead (see ``_start_online_trace_scoring_dry_run``).
     """
     _validate_content_type(request, ["application/json"])
 
@@ -8650,6 +8654,7 @@ def _invoke_scorer_handler():
     scorer_version = args.get("scorer_version")
     trace_ids = args.get("trace_ids", [])
     log_assessments = args.get("log_assessments", False)
+    run_as_online_job = args.get("run_as_online_job", False)
 
     if not experiment_id:
         raise MlflowException(
@@ -8682,6 +8687,13 @@ def _invoke_scorer_handler():
         raise MlflowException.invalid_parameter_value(
             "scorer_name must be a string and scorer_version must be an integer"
         )
+    if not isinstance(run_as_online_job, bool):
+        raise MlflowException.invalid_parameter_value("run_as_online_job must be a boolean")
+    if run_as_online_job and (scorer_name is None or log_assessments):
+        raise MlflowException.invalid_parameter_value(
+            "run_as_online_job runs a registered scorer without writing results, so it needs "
+            "scorer_name and scorer_version and can't be used with log_assessments."
+        )
 
     _validate_serialized_scorer_payload(serialized_scorer)
 
@@ -8702,6 +8714,10 @@ def _invoke_scorer_handler():
     scorer = Scorer.model_validate_json(serialized_scorer)
 
     _validate_trace_ids_in_experiment(tracking_store, trace_ids, experiment_id)
+    if run_as_online_job:
+        return _start_online_trace_scoring_dry_run(
+            tracking_store, experiment_id, registered_scorer, scorer, trace_ids
+        )
     batches = get_trace_batches_for_scorer(trace_ids, scorer, tracking_store)
 
     # Extract the authenticated username so that job subprocesses can make
@@ -8724,6 +8740,91 @@ def _invoke_scorer_handler():
         jobs.append({"job_id": job.job_id, "trace_ids": batch_trace_ids})
 
     return jsonify({"jobs": jobs})
+
+
+def _start_online_trace_scoring_dry_run(
+    tracking_store: AbstractTrackingStore,
+    experiment_id: str,
+    registered_scorer: ScorerVersion,
+    scorer,
+    trace_ids: list[str],
+):
+    """Start a job that scores the traces as automatic evaluation would, without writing results.
+
+    The scorer must pass the checks that starting it for automatic evaluation makes, and be its
+    latest version, which is the one automatic evaluation runs. One dry run per experiment runs
+    at a time, because dry runs of an experiment share a lock, separate from its scheduled runs'
+    lock, and the job runner stops one that takes longer than DRY_RUN_TIMEOUT_SECONDS.
+    """
+    from mlflow.genai.scorers.job import (
+        ONLINE_TRACE_SCORER_JOB_NAME,
+        run_online_trace_scorer_job,
+    )
+    from mlflow.genai.scorers.online.constants import DRY_RUN_TIMEOUT_SECONDS, MAX_DRY_RUN_TRACES
+    from mlflow.genai.scorers.online.entities import OnlineScorer, OnlineScoringConfig
+    from mlflow.server.jobs import submit_job
+    from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+
+    # The job compares it with each trace's experiment ID, and the conflict check below with
+    # the stored job params, both as strings.
+    experiment_id = str(experiment_id)
+    name = registered_scorer.scorer_name
+    if len(trace_ids) > MAX_DRY_RUN_TRACES:
+        raise MlflowException.invalid_parameter_value(
+            f"A dry run scores at most {MAX_DRY_RUN_TRACES} traces, not {len(trace_ids)}."
+        )
+    if scorer.is_session_level_scorer:
+        raise MlflowException.invalid_parameter_value(
+            f"'{name}' is a session-level scorer, which dry runs don't support yet."
+        )
+    latest = tracking_store.get_scorer(experiment_id, name)
+    if latest.scorer_version != registered_scorer.scorer_version:
+        raise MlflowException.invalid_parameter_value(
+            f"Automatic evaluation runs version {latest.scorer_version} of scorer '{name}', not "
+            f"version {registered_scorer.scorer_version}."
+        )
+    SqlAlchemyStore._validate_online_scorer(name, registered_scorer._serialized_scorer)
+
+    unfinished = [status for status in EntityJobStatus if not EntityJobStatus.is_finalized(status)]
+    if running := next(
+        iter(
+            _get_job_store().list_jobs(
+                job_name=ONLINE_TRACE_SCORER_JOB_NAME,
+                statuses=unfinished,
+                # Only dry runs: the experiment's scheduled runs don't pass `dry_run`.
+                params={"experiment_id": experiment_id, "dry_run": True},
+            )
+        ),
+        None,
+    ):
+        raise MlflowException(
+            f"A dry run of experiment {experiment_id} is still running (job ID: {running.job_id}). "
+            "Wait for it to finish or cancel it before starting another.",
+            RESOURCE_CONFLICT,
+        )
+
+    online_scorer = OnlineScorer(
+        name=name,
+        serialized_scorer=registered_scorer._serialized_scorer,
+        online_config=OnlineScoringConfig(
+            online_scoring_config_id="",
+            scorer_id=registered_scorer.scorer_id or "",
+            sample_rate=1.0,
+            experiment_id=experiment_id,
+        ),
+        scorer_version=registered_scorer.scorer_version,
+    )
+    job = submit_job(
+        function=run_online_trace_scorer_job,
+        params={
+            "experiment_id": experiment_id,
+            "online_scorers": [asdict(online_scorer)],
+            "dry_run": True,
+            "trace_ids": trace_ids,
+        },
+        timeout=DRY_RUN_TIMEOUT_SECONDS,
+    )
+    return jsonify({"jobs": [{"job_id": job.job_id, "trace_ids": trace_ids}]})
 
 
 def _get_rest_path(base_path, version=2):
