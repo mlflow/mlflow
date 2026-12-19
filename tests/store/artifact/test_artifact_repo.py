@@ -416,3 +416,18 @@ def test_download_artifacts_prevents_empty_dir_path_traversal(malicious_dir):
             ):
                 repo.download_artifacts("", dst_path=tmp.path())
         list_artifacts_mock.assert_called()
+
+
+@pytest.mark.parametrize("error_type", [FileNotFoundError, PermissionError])
+def test_download_archived_trace_data_warns_on_download_failure(
+    error_type, capsys, reset_logging_level
+):
+    logger.setLevel(logging.WARNING)
+    repo = ArtifactRepositoryImpl(_PARENT_DIR)
+    with mock.patch.object(repo, "_download_file", side_effect=error_type("private detail")):
+        assert repo.download_archived_trace_data().spans == []
+
+    warning = capsys.readouterr().err
+    expected = f"Failed to download archived trace payload at traces.pb ({error_type.__name__})"
+    assert expected in warning
+    assert "private detail" not in warning
