@@ -250,17 +250,50 @@ def notify_module_import_error(module_name):
 # hooks which are registered will be invoked.
 
 
+# Maps each module that `_ImportHookChainedLoader` is loading, until its post import hooks have
+# fired, to the submodules whose post import hooks must fire after its own.
+_pending_hooks = {}
+_pending_hooks_lock = threading.Lock()
+
+
+def _defer_to_pending_ancestor(name, module):
+    """
+    Hands the post import hooks of `module`, and of the submodules deferred to it, to the
+    closest ancestor package whose hooks haven't fired yet. Returns whether it did.
+    """
+    with _pending_hooks_lock:
+        ancestor = name
+        while ancestor := ancestor.rpartition(".")[0]:
+            if ancestor in _pending_hooks:
+                _pending_hooks[ancestor] += [module, *_pending_hooks.pop(name, [])]
+                return True
+    return False
+
+
 class _ImportHookChainedLoader:
     def __init__(self, loader):
         self.loader = loader
 
     def load_module(self, fullname):
+        with _pending_hooks_lock:
+            _pending_hooks.setdefault(fullname, [])
         try:
             module = self.loader.load_module(fullname)
-            notify_module_loaded(module)
+            # The import system loads a submodule even while another thread is still loading
+            # its parent package. If the parent's hooks haven't fired yet, the thread loading
+            # the parent fires this module's hooks after them. Waiting for that thread here
+            # instead deadlocks if this thread, or this module's hooks, hold a lock the
+            # parent's hooks need (e.g. the shared `autologging_conf_lock`).
+            if not _defer_to_pending_ancestor(fullname, module):
+                notify_module_loaded(module)
         except (ImportError, AttributeError):
             notify_module_import_error(fullname)
             raise
+        finally:
+            with _pending_hooks_lock:
+                deferred = _pending_hooks.pop(fullname, [])
+            for submodule in deferred:
+                notify_module_loaded(submodule)
 
         return module
 
@@ -340,9 +373,15 @@ class ImportHookFinder:
         # Now call back into the import system again.
 
         try:
-            import importlib.util  # clint: disable=lazy-import
-
-            spec = importlib.util.find_spec(fullname)
+            # Query the finders with the `path` the import system resolved, instead of
+            # `importlib.util.find_spec`, which re-imports the parent package. The import
+            # system calls this method with its global import lock held, so waiting there on
+            # the module lock of a parent that another thread is still initializing deadlocks
+            # once that thread imports anything else. `_find_spec` is the parent-free lookup
+            # `importlib.util.find_spec` delegates to, so it keeps the same finder handling
+            # (e.g. `find_module`-only finders on Python 3.11). The `in_progress` guard above
+            # makes this finder return None when called recursively.
+            spec = importlib._bootstrap._find_spec(fullname, path, target)
             # Replace the module spec's loader with a wrapped version that executes import
             # hooks when the module is loaded
             spec.loader = _ImportHookChainedLoader(spec.loader)
