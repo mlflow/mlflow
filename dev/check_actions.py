@@ -37,6 +37,7 @@ _VERSION_COMMENT_RE = re.compile(r"^v\d+\.\d+\.\d+(?:\.\d+)*$")
 _CACHE_PATH = Path(".cache/action-pins.json")
 
 _LS_REMOTE_TIMEOUT = 10
+_LS_REMOTE_MAX_ATTEMPTS = 3
 
 
 def _load_cache() -> dict[str, bool]:
@@ -74,15 +75,19 @@ def _verify_sha_tag(action: str, sha: str, tag: str, cache: dict[str, bool]) -> 
         return cache[cache_key]
 
     repo = _repo_from_action(action)
-    try:
-        result = _resolve_tag(repo, sha, tag)
-    except subprocess.TimeoutExpired as e:
-        reason = f"`git ls-remote` timed out after {_LS_REMOTE_TIMEOUT}s"
-        if e.stderr:
-            reason += f": {e.stderr.decode(errors='replace').strip()}"
-        raise LookupFailed(reason) from e
-    except subprocess.CalledProcessError as e:
-        raise LookupFailed(f"`git ls-remote` exited {e.returncode}: {e.stderr.strip()}") from e
+    for attempt in range(1, _LS_REMOTE_MAX_ATTEMPTS + 1):
+        try:
+            result = _resolve_tag(repo, sha, tag)
+            break
+        except subprocess.TimeoutExpired as e:
+            if attempt < _LS_REMOTE_MAX_ATTEMPTS:
+                continue
+            reason = f"`git ls-remote` timed out on {attempt} attempts ({_LS_REMOTE_TIMEOUT}s each)"
+            if e.stderr:
+                reason += f": {e.stderr.decode(errors='replace').strip()}"
+            raise LookupFailed(reason) from e
+        except subprocess.CalledProcessError as e:
+            raise LookupFailed(f"`git ls-remote` exited {e.returncode}: {e.stderr.strip()}") from e
 
     cache[cache_key] = result
     return result
