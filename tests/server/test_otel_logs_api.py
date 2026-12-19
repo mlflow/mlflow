@@ -21,7 +21,7 @@ from mlflow.server.fastapi_app import add_fastapi_workspace_middleware
 from mlflow.server.otel_api import otel_router
 from mlflow.server.otel_logs_api import otel_logs_router
 from mlflow.store.tracing.abstract_store import SpanEventAppend
-from mlflow.store.tracking.dbmodels.models import SqlPendingSpanEvent
+from mlflow.store.tracking.dbmodels.models import SqlPendingSpanEvent, SqlSpan
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
 from mlflow.tracing.utils.otlp import OTLP_LOGS_PATH, OTLP_TRACES_PATH, _set_otel_proto_anyvalue
@@ -499,3 +499,18 @@ def test_resent_span_keeps_events_appended_from_log_records(client, store, exper
     span = next(s for s in store.get_trace(_MLFLOW_TRACE_ID).data.spans if s.name == "chat gpt-5")
     assert span.inputs == [{"role": "user", "content": "hi"}]
     assert _pending_event_count(store) == 0
+
+
+@pytest.mark.parametrize("stored_content", ["[]", "null"])
+def test_resent_span_ignores_stored_content_that_is_not_an_object(
+    client, store, experiment_id, stored_content
+):
+    _ingest_trace(client, experiment_id)
+    with store.ManagedSessionMaker() as session:
+        session.query(SqlSpan).filter(SqlSpan.trace_id == _MLFLOW_TRACE_ID).update({
+            SqlSpan.content: stored_content
+        })
+
+    _ingest_trace(client, experiment_id)
+
+    assert _span_events(store, "chat gpt-5") == []

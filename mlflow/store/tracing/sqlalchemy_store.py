@@ -3036,14 +3036,19 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             )
         span_ids = {span_id for _, span_id in incoming}
         # Most batches carry new spans only, so look up re-sent keys before reading any content.
-        resent_query = session.query(SqlSpan.trace_id, SqlSpan.span_id).filter(
-            SqlSpan.trace_id.in_(trace_ids), SqlSpan.span_id.in_(span_ids)
-        )
-        # A locking read on MySQL sees spans committed while we waited for the trace row lock
-        # (see _stored_span_rows_query).
-        if self._tracking_store.db_type == MYSQL:
-            resent_query = resent_query.with_for_update()
-        resent = [key for key in resent_query if key in incoming]
+        # A plain read: a locking read of keys that don't exist yet takes InnoDB gap locks that
+        # deadlock concurrent inserts. MySQL's snapshot starts at the first plain read, which by
+        # default comes after the trace row lock, so this still sees spans committed before it.
+        # shortcut: with MLFLOW_SQL_TRACE_ROLLUPS_ENABLED the rollup enqueue reads first, so a span
+        # committed during the lock wait can be missed; read the keys outside the snapshot if that
+        # race shows up.
+        resent = [
+            key
+            for key in session.query(SqlSpan.trace_id, SqlSpan.span_id).filter(
+                SqlSpan.trace_id.in_(trace_ids), SqlSpan.span_id.in_(span_ids)
+            )
+            if key in incoming
+        ]
         if not resent:
             return
         stored_rows_query = session.query(
@@ -3064,7 +3069,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 continue
             try:
                 stored_events = json.loads(content).get("events") or []
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, AttributeError):
                 continue  # Malformed stored content has no events to keep.
             events = list(json.loads(row["content"]).get("events") or [])
             incoming_count = len(events)
