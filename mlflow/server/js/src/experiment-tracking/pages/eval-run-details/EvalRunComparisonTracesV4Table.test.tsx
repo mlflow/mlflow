@@ -563,6 +563,10 @@ describe('EvalRunComparisonTracesV4Table', () => {
         .slice(0, 3)
         .map((header) => header.textContent),
     ).toEqual(['Input', 'Run', 'Output']);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Display' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Columns' }));
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Run name' })).not.toBeInTheDocument();
   });
 
   test('offers only the comparison filter fields, session grouping and no date range in the toolbar', async () => {

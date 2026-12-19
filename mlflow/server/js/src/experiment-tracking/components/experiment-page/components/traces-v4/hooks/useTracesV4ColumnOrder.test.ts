@@ -48,4 +48,23 @@ describe('useTracesV4ColumnOrder', () => {
 
     expect(result.current.columnOrder.slice(0, 3)).toEqual(['assessment:off-page', 'output', 'input']);
   });
+
+  test('persists an evaluation order and resets to changing evaluation defaults', () => {
+    const renderOrder = (defaults: string[]) =>
+      renderHook(() => useTracesV4ColumnOrder('evaluation', STANDARD_COLUMNS, ['assessment:safety'], defaults));
+    const first = renderOrder(['input', 'output', 'assessment:safety', 'tags']);
+    act(() => first.result.current.reorderColumn('assessment:safety', 'input'));
+    first.unmount();
+
+    const second = renderOrder(['input', 'output', 'assessment:safety', 'assessment:quality', 'tags']);
+    expect(second.result.current.columnOrder.slice(0, 2)).toEqual(['assessment:safety', 'input']);
+    act(() => second.result.current.reset());
+    expect(second.result.current.columnOrder).toEqual([
+      'input',
+      'output',
+      'assessment:safety',
+      'assessment:quality',
+      'tags',
+    ]);
+  });
 });
