@@ -48,7 +48,11 @@ from mlflow.assistant.providers.tool_executor import (
 )
 from mlflow.assistant.skill_installer import install_skills, list_installed_skills
 from mlflow.assistant.types import EventType
-from mlflow.environment_variables import MLFLOW_ENABLE_REMOTE_ASSISTANT, MLFLOW_ENABLE_WORKSPACES
+from mlflow.environment_variables import (
+    MLFLOW_ENABLE_REMOTE_ASSISTANT,
+    MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE,
+)
 from mlflow.server.asgi_utils import get_server_base_url, get_server_self_url
 from mlflow.server.assistant.gateway_permissions import ensure_assistant_gateway_use_permission
 from mlflow.server.assistant.identity import (
@@ -65,6 +69,11 @@ from mlflow.server.assistant.session import (
     terminate_session_process,
 )
 from mlflow.server.handlers import _add_static_prefix
+from mlflow.server.security_utils import (
+    CORS_BLOCKED_MSG,
+    get_allowed_origins_from_env,
+    is_disallowed_cross_site_request,
+)
 from mlflow.utils.workspace_context import get_request_workspace
 
 _logger = logging.getLogger(__name__)
@@ -146,6 +155,20 @@ def _is_localhost(request: Request) -> bool:
     except ValueError:
         return False
     return ip.is_loopback
+
+
+def _is_disallowed_cross_site_request(request: Request) -> bool:
+    # A browser on the server host sends requests from loopback on behalf of any page it has
+    # open, so a loopback client address alone does not make the caller the operator. Unlike
+    # the server-wide guard, which only covers state-changing methods, this applies to every
+    # method: Assistant GET routes also run work on the host (CLI health checks, model listing).
+    if MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE.get() == "true":
+        return False
+    return is_disallowed_cross_site_request(
+        request.headers.get("origin", ""),
+        request.headers.get("sec-fetch-site", "").lower(),
+        get_allowed_origins_from_env(),
+    )
 
 
 def _provider_allows_remote_access(provider: AssistantProvider | None) -> bool:
@@ -302,6 +325,9 @@ class _AssistantAPIRoute(APIRoute):
             )
 
         async def route_handler(request: Request) -> Response:
+            if _is_disallowed_cross_site_request(request):
+                _logger.warning("Blocked cross-site Assistant request to %s", request.url.path)
+                raise HTTPException(status_code=403, detail=CORS_BLOCKED_MSG)
             # Establish the caller's authenticated identity (None on a no-auth server) and bind it
             # BEFORE the remote-access check below: that check resolves the caller's selected
             # provider, which is now per-user, so the caller's config must be in scope first.

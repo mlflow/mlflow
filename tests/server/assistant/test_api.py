@@ -509,6 +509,95 @@ def test_health_check_returns_404_for_unknown_provider(client):
     assert "not found" in response.json()["detail"]
 
 
+_HEALTH_URL = "/ajax-api/3.0/mlflow/assistant/providers/mock_provider/health"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors"},
+        {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"},
+        {"Origin": "https://example.com", "Sec-Fetch-Site": "cross-site"},
+        {"Origin": "https://example.com"},
+        {"Origin": "null"},
+    ],
+)
+def test_cross_site_request_is_blocked(client, headers):
+    with patch.object(MockProvider, "check_connection") as check_connection:
+        response = client.get(_HEALTH_URL, headers=headers)
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Cross-origin request blocked"
+    check_connection.assert_not_called()
+
+
+def test_cross_site_request_is_blocked_for_model_listing(client):
+    with patch.object(MockProvider, "list_models") as list_models:
+        response = client.get(
+            "/ajax-api/3.0/mlflow/assistant/providers/mock_provider/models",
+            params={"base_url": "http://example.com"},
+            headers={"Sec-Fetch-Site": "cross-site"},
+        )
+    assert response.status_code == 403
+    list_models.assert_not_called()
+
+
+def test_cross_site_post_is_blocked(client):
+    response = client.post(
+        "/ajax-api/3.0/mlflow/assistant/message",
+        json={"message": "hi"},
+        headers={"Origin": "https://example.com", "Sec-Fetch-Site": "cross-site"},
+    )
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Sec-Fetch-Site": "same-origin"},
+        {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Origin": "http://localhost:3000", "Sec-Fetch-Site": "same-site"},
+        {"Origin": "http://127.0.0.1:3000", "Sec-Fetch-Site": "cross-site"},
+        {"Origin": "https://mlflow.example.com", "Sec-Fetch-Site": "same-origin"},
+    ],
+)
+def test_same_origin_and_non_browser_requests_are_allowed(client, headers):
+    response = client.get(_HEALTH_URL, headers=headers)
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("origin", "status_code"),
+    [
+        ("https://app.example.com", 200),
+        ("https://app.example.com.evil.test", 403),
+        ("http://app.example.com", 403),
+    ],
+)
+def test_cross_site_request_from_allowed_origin(client, monkeypatch, origin, status_code):
+    monkeypatch.setenv("MLFLOW_SERVER_CORS_ALLOWED_ORIGINS", "https://app.example.com")
+    response = client.get(_HEALTH_URL, headers={"Origin": origin, "Sec-Fetch-Site": "cross-site"})
+    assert response.status_code == status_code
+
+
+@pytest.mark.parametrize(
+    ("env_name", "env_value"),
+    [
+        ("MLFLOW_SERVER_CORS_ALLOWED_ORIGINS", "*"),
+        ("MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE", "true"),
+    ],
+)
+def test_cross_site_request_allowed_when_cross_origin_checks_are_off(
+    client, monkeypatch, env_name, env_value
+):
+    monkeypatch.setenv(env_name, env_value)
+    response = client.get(
+        _HEALTH_URL, headers={"Origin": "https://example.com", "Sec-Fetch-Site": "cross-site"}
+    )
+    assert response.status_code == 200
+
+
 def test_health_check_returns_412_when_cli_not_installed():
     app = FastAPI()
     app.include_router(assistant_router)
