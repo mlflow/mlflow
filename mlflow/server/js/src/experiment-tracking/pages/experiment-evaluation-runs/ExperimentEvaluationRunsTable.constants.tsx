@@ -25,6 +25,7 @@ import {
   type EvalRunQualityCriteria,
   type EvalRunQualityResult,
 } from './EvalRunQualityCriteria';
+import { isEvalRunsTableMeta } from './ExperimentEvaluationRunsTable.types';
 import type { RunEntity } from '../../types';
 
 export enum ExperimentEvaluationRunsTableColumns {
@@ -252,9 +253,15 @@ export const getExperimentEvalRunsDefaultColumns = (
             ),
             accessorFn: (run) =>
               'subRuns' in run ? undefined : evaluateEvalRunQualityResult(run, getQualityCriteria(run)),
-            cell: ({ getValue }) => {
+            cell: ({ getValue, row, table }) => {
               const result = getValue<EvalRunQualityResult | undefined>();
-              return result ? <EvalRunQualityCell result={result} /> : null;
+              const run = row.original;
+              if (!result || 'subRuns' in run) return null;
+              const { meta } = table.options;
+              const onEdit = isEvalRunsTableMeta(meta) ? meta.onEditQualityCriteria : undefined;
+              const canEdit =
+                result.outcome !== EvalRunQualityOutcome.NOT_CONFIGURED || Boolean(run.data.metrics?.length);
+              return <EvalRunQualityCell result={result} onEdit={onEdit && canEdit ? () => onEdit(run) : undefined} />;
             },
             enableSorting: true,
             enableResizing: true,

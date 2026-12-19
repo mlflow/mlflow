@@ -1199,6 +1199,10 @@
     "defaultMessage": "Presence penalty",
     "description": "Label for the presence-penalty input on the playground parameters panel"
   },
+  "1zTb5V": {
+    "defaultMessage": "Clear criteria",
+    "description": "Button to clear all run quality criteria"
+  },
   "2+6H1o": {
     "defaultMessage": "All endpoints and users",
     "description": "Budget scope label covering every endpoint and user"
@@ -2234,6 +2238,10 @@
   "58xhem": {
     "defaultMessage": "Click to pin the run",
     "description": "A tooltip for the pin icon button in the runs chart tooltip next to the not pinned run"
+  },
+  "5ABLPz": {
+    "defaultMessage": "≥",
+    "description": "Greater-than-or-equal quality rule comparator"
   },
   "5AiU0Q": {
     "defaultMessage": "Create your first prompt",
@@ -3354,6 +3362,10 @@
   "8Rlf8s": {
     "defaultMessage": "— The model decides whether to call one or more tools (default).",
     "description": "Description of the Auto tool choice in the Tools info popover"
+  },
+  "8UHUJV": {
+    "defaultMessage": "Remove rule for {metric}",
+    "description": "Accessible label for removing a run quality rule"
   },
   "8Uwpjw": {
     "defaultMessage": "Create run",
@@ -4907,6 +4919,10 @@
     "defaultMessage": "Automatically log traces for LiteLLM API calls by calling the {code} function. For example:",
     "description": "Description of how to log traces for the LiteLLM package using MLflow autologging. This message is followed by a code example."
   },
+  "D8WjIj": {
+    "defaultMessage": "Save criteria",
+    "description": "Save run quality criteria"
+  },
   "D99bil": {
     "defaultMessage": "An error occurred while rendering chat sessions.",
     "description": "Description for default error message in the MLflow experiment chat sessions page"
@@ -6030,6 +6046,10 @@
   "GyyqO1": {
     "defaultMessage": "To submit:",
     "description": "Lead-in line of the popup shown when the playground Submit button is disabled"
+  },
+  "H+15hd": {
+    "defaultMessage": "Edit quality criteria: {status}",
+    "description": "Accessible label for editing an evaluation run’s quality criteria"
   },
   "H+4gFh": {
     "defaultMessage": "Show diff only",
@@ -7646,6 +7666,10 @@
   "M/c4l0": {
     "defaultMessage": "Metric",
     "description": "Label for a radio button that configures the x-axis on a line chart. This option makes the X-axis a custom metric that the user selects."
+  },
+  "M/hoFr": {
+    "defaultMessage": "Target",
+    "description": "Label for a quality rule threshold"
   },
   "M/tp81": {
     "defaultMessage": "Hide banner",
@@ -9902,6 +9926,10 @@
   "SqV8Km": {
     "defaultMessage": "Human",
     "description": "Source-type label for dataset records authored by a human"
+  },
+  "SqdW6C": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel run quality criteria editing"
   },
   "SqmrRR": {
     "defaultMessage": "Guardrail Details",
@@ -12199,6 +12227,10 @@
     "defaultMessage": "{count, plural, one {Month} other {Months}}",
     "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"3 Months\""
   },
+  "ZsV1YX": {
+    "defaultMessage": "{runName} meets its quality criteria when every rule passes. Enter a raw metric value, such as 0.9 for a 90% pass rate.",
+    "description": "Explanation of evaluation run quality criteria and numeric targets"
+  },
   "ZstVNI": {
     "defaultMessage": "Outputs",
     "description": "Model trace explorer > selected span > outputs header"
@@ -12883,6 +12915,10 @@
     "defaultMessage": "Value",
     "description": "Aria label for a skill tag value"
   },
+  "c38ln8": {
+    "defaultMessage": "Define run quality criteria",
+    "description": "Title for the evaluation run quality criteria editor"
+  },
   "c3BXHk": {
     "defaultMessage": "Execution",
     "description": "Experiment issues tab > Execution category filter option"
@@ -13450,6 +13486,10 @@
   "dqfOjO": {
     "defaultMessage": "You cannot select rows when comparing runs",
     "description": "Tooltip message for the select button when comparing runs"
+  },
+  "dqlCHU": {
+    "defaultMessage": "Add rule",
+    "description": "Button to add a metric quality rule"
   },
   "dsPent": {
     "defaultMessage": "Headers ({count})",
@@ -15458,6 +15498,10 @@
   "jKlmnP": {
     "defaultMessage": "Scheduled daily at {time} ({zone})",
     "description": "Experiment issues tab > Run history > Summary of a daily schedule"
+  },
+  "jKxjQY": {
+    "defaultMessage": "Metric",
+    "description": "Label for a quality rule metric"
   },
   "jMUqD1": {
     "defaultMessage": "Safety",
@@ -19587,6 +19631,10 @@
     "defaultMessage": "Toggle visibility of evaluation runs",
     "description": "Evaluation runs table > toggle visibility of runs > accessible label"
   },
+  "wKy3Vi": {
+    "defaultMessage": "This removes the criteria for {runName}. The run keeps its metric values.",
+    "description": "Explanation of clearing the quality criteria for one evaluation run"
+  },
   "wLIX6n": {
     "defaultMessage": "{count, plural, one {Week} other {Weeks}}",
     "description": "Budget reset period unit. It follows a number in both places it appears: the unit selector next to the length input, and the budget policy list, for example \"2 Weeks\""
@@ -20003,6 +20051,10 @@
     "defaultMessage": "Guideline adherence",
     "description": "Evaluation results > known type of evaluation result assessment > guideline adherence assessment. Used to indicate if the result adheres to the guidelines in context of LLMs evaluation. Label displayed if user provided custom value, e.g. \"Guideline adherence: moderate\""
   },
+  "xVB0Vk": {
+    "defaultMessage": "≤",
+    "description": "Less-than-or-equal quality rule comparator"
+  },
   "xVBx+a": {
     "defaultMessage": "Next",
     "description": "Button text for next trace"
@@ -20199,6 +20251,10 @@
     "defaultMessage": "Assess",
     "description": "Button text for assessing a trace"
   },
+  "y4qukH": {
+    "defaultMessage": "Could not update quality criteria. Try again.",
+    "description": "Fallback error shown when the quality criteria mutation fails"
+  },
   "y56Vz9": {
     "defaultMessage": "In progress",
     "description": "Experiment page > traces table > status label > in progress"
@@ -20326,6 +20382,10 @@
   "yTdnBI": {
     "defaultMessage": "Debug",
     "description": "Group label for trace debugging bulk actions in the V4 traces toolbar"
+  },
+  "yVhXUd": {
+    "defaultMessage": "Clear quality criteria?",
+    "description": "Title for confirming that all run quality criteria should be cleared"
   },
   "yWRwlk": {
     "defaultMessage": "Traces show you how your LLM calls behave: what they cost, how they perform, and where things go wrong. Get started in a few minutes.",
@@ -20774,6 +20834,10 @@
   "zwktEP": {
     "defaultMessage": "No data available for the selected time range",
     "description": "Message shown when there is no data to display in the chart"
+  },
+  "zwzSQd": {
+    "defaultMessage": "Passes when",
+    "description": "Label for a quality rule comparator"
   },
   "zxfWCx": {
     "defaultMessage": "Add/Edit Prompt Version Metadata",
