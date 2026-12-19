@@ -24,7 +24,7 @@ import {
   HoverCard,
 } from '@databricks/design-system';
 import type { CellContext, ColumnDef, HeaderContext } from '@tanstack/react-table';
-import { DatasetSourceTypes, DEFAULT_INLINE_DATASET_NAME, RunEntity } from '../../types';
+import { DatasetSourceTypes, RunEntity } from '../../types';
 import { Link, useNavigate } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import { useGetLoggedModelQuery } from '../../hooks/logged-models/useGetLoggedModelQuery';
 import Routes from '../../routes';
@@ -32,7 +32,13 @@ import { useSaveExperimentRunColor } from '../../components/experiment-page/hook
 import { useGetExperimentRunColor } from '../../components/experiment-page/hooks/useExperimentRunColor';
 import { RunColorPill } from '../../components/experiment-page/components/RunColorPill';
 import { TimeAgo } from '@databricks/web-shared/browse';
-import { parseEvalRunsTableKeyedColumnKey } from './ExperimentEvaluationRunsTable.utils';
+import {
+  EVAL_RUN_TYPE_LABELS,
+  UNNAMED_EVAL_RUN_DATASET_MESSAGE,
+  isEvalRunTest,
+  isUnnamedEvalRunDataset,
+  parseEvalRunsTableKeyedColumnKey,
+} from './ExperimentEvaluationRunsTable.utils';
 import { Fragment, useMemo } from 'react';
 import { FormattedMessage } from 'react-intl';
 import type { RunEntityOrGroupData } from './ExperimentEvaluationRunsPage.utils';
@@ -46,7 +52,6 @@ import { getEvalRunsGroupMetricMean } from './EvalRunsGroup.utils';
 import { useExperimentEvaluationRunsRowVisibility } from './hooks/useExperimentEvaluationRunsRowVisibility';
 import { RunPageTabName } from '../../constants';
 import { shouldEnableImprovedEvalRunsComparison } from '../../../common/utils/FeatureUtils';
-import { MLFLOW_RUN_TYPE_TAG, MLFLOW_RUN_TYPE_VALUE_TEST } from '../../constants';
 import { DatasetLink } from '../experiment-evaluation-datasets/DatasetLink';
 import { RunStatusIcon } from '../../components/RunStatusIcon';
 import { useIntl } from '@databricks/i18n';
@@ -392,13 +397,9 @@ export const DatasetCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({
   // Data passed in at eval time (inline df/list → CodeDatasetSource, or a local file → 'local') is
   // logged with MLflow's generic default name, so there's nothing meaningful to show. Treat any such
   // dataset as "unnamed" and surface its source type instead; named datasets show their real name.
-  const isUnnamedDataset =
-    enableNewEvalRunsUi && (!displayedDataset.name || displayedDataset.name === DEFAULT_INLINE_DATASET_NAME);
+  const isUnnamedDataset = enableNewEvalRunsUi && isUnnamedEvalRunDataset(displayedDataset.name);
   const datasetLabel = isUnnamedDataset ? (
-    <FormattedMessage
-      defaultMessage="Unnamed dataset"
-      description="Eval runs table > dataset column > label for a dataset logged without a meaningful name (e.g. inline code/local data)"
-    />
+    <FormattedMessage {...UNNAMED_EVAL_RUN_DATASET_MESSAGE} />
   ) : (
     displayedDataset.name
   );
@@ -768,30 +769,16 @@ export const TypeCell: ColumnDef<RunEntityOrGroupData>['cell'] = ({ row }) => {
   if ('subRuns' in row.original) {
     return <div>-</div>;
   }
-  const tags = row.original.data?.tags ?? [];
-  const runType = tags.find((tag) => tag.key === MLFLOW_RUN_TYPE_TAG)?.value;
   const pillCss = { display: 'inline-flex', alignItems: 'center', gap: 4, margin: 0 } as const;
-
-  switch (runType) {
-    case MLFLOW_RUN_TYPE_VALUE_TEST:
-      return (
-        <Tag componentId="mlflow.eval-runs.type-cell.test" color="purple" css={pillCss}>
-          <BeakerIcon />
-          <FormattedMessage
-            defaultMessage="Test"
-            description="Type pill text for a regression-test run in the evaluation runs table"
-          />
-        </Tag>
-      );
-    default:
-      return (
-        <Tag componentId="mlflow.eval-runs.type-cell.eval" color="turquoise" css={pillCss}>
-          <ChartLineIcon />
-          <FormattedMessage
-            defaultMessage="Eval"
-            description="Type pill text for a regular evaluation run in the evaluation runs table"
-          />
-        </Tag>
-      );
-  }
+  return isEvalRunTest(row.original) ? (
+    <Tag componentId="mlflow.eval-runs.type-cell.test" color="purple" css={pillCss}>
+      <BeakerIcon />
+      <FormattedMessage {...EVAL_RUN_TYPE_LABELS.test} />
+    </Tag>
+  ) : (
+    <Tag componentId="mlflow.eval-runs.type-cell.eval" color="turquoise" css={pillCss}>
+      <ChartLineIcon />
+      <FormattedMessage {...EVAL_RUN_TYPE_LABELS.eval} />
+    </Tag>
+  );
 };
