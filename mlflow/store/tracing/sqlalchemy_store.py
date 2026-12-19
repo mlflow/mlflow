@@ -3043,6 +3043,9 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     .filter(
                         SqlPendingSpanEvent.experiment_id == int(location),
                         SqlPendingSpanEvent.trace_id.in_(drain_trace_ids),
+                        SqlPendingSpanEvent.created_timestamp_ms
+                        >= get_current_time_millis()
+                        - MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS.get() * 1000,
                     )
                     .all()
                 )
@@ -3055,25 +3058,38 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             trace_ids = list(dict.fromkeys(event.trace_id for event in events))
             span_ids = list({event.span_id for event in events if event.span_id})
             # Only traces whose spans live in this experiment's tracking store can be updated;
-            # archived and artifact-repo traces are left alone.
-            writable_trace_ids = [
-                request_id
-                for (request_id,) in self
+            # archived, artifact-repo and other experiments' traces reject their events. One query
+            # classifies both, so a trace logged after it counts as not logged yet and its events
+            # wait in the pending table for the next drain instead of being rejected.
+            trace_rows = (
+                self
                 ._trace_query(session)
-                .with_entities(SqlTraceInfo.request_id)
-                .filter(
-                    SqlTraceInfo.request_id.in_(trace_ids),
-                    SqlTraceInfo.experiment_id == location,
-                    exists().where(
-                        and_(
-                            SqlTraceTag.request_id == SqlTraceInfo.request_id,
-                            SqlTraceTag.key == TraceTagKey.SPANS_LOCATION,
-                            SqlTraceTag.value == SpansLocation.TRACKING_STORE.value,
-                        )
+                .with_entities(
+                    SqlTraceInfo.request_id,
+                    case(
+                        (
+                            and_(
+                                SqlTraceInfo.experiment_id == location,
+                                exists().where(
+                                    and_(
+                                        SqlTraceTag.request_id == SqlTraceInfo.request_id,
+                                        SqlTraceTag.key == TraceTagKey.SPANS_LOCATION,
+                                        SqlTraceTag.value == SpansLocation.TRACKING_STORE.value,
+                                    )
+                                ),
+                            ),
+                            1,
+                        ),
+                        else_=0,
                     ),
                 )
+                .filter(SqlTraceInfo.request_id.in_(trace_ids))
                 .all()
-            ]
+            )
+            writable_trace_ids = [rid for rid, writable in trace_rows if writable]
+            unwritable_trace_ids = {
+                request_id for request_id, writable in trace_rows if not writable
+            }
 
             # Lock the trace rows before reading span content so the read-modify-write below
             # sees the latest committed events, and so it serializes with log_spans() on the trace.
@@ -3184,15 +3200,6 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     session, sorted(updated_trace_ids)
                 )
 
-            # Traces that exist but can't take events (archived, artifact-repo spans, or another
-            # experiment's) reject them; events for spans not logged yet wait for them.
-            unwritable_trace_ids = {
-                request_id
-                for (request_id,) in self
-                ._trace_query(session)
-                .with_entities(SqlTraceInfo.request_id)
-                .filter(SqlTraceInfo.request_id.in_(trace_ids))
-            } - set(writable_trace_ids)
             deferred = [item for item in unmatched if item.trace_id not in unwritable_trace_ids]
             if drain_trace_ids is not None:
                 still_pending = {id(item) for item in deferred}

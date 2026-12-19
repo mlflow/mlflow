@@ -1,10 +1,12 @@
 import base64
 import gzip
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 import pytest
+import sqlalchemy
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.protobuf.json_format import MessageToDict
@@ -413,16 +415,59 @@ def test_early_records_for_unknown_experiments_return_404(client):
     assert response.status_code == 404
 
 
-def test_expired_pending_records_are_dropped(client, store, experiment_id, monkeypatch):
+@pytest.fixture
+def clock(monkeypatch):
     monkeypatch.setenv("MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS", "60")
-    clock = iter([0, 61_000])
+    now = [0]
     monkeypatch.setattr(
-        "mlflow.store.tracing.sqlalchemy_store.get_current_time_millis", lambda: next(clock)
+        "mlflow.store.tracing.sqlalchemy_store.get_current_time_millis", lambda: now[0]
     )
+    return now
+
+
+def test_expired_pending_records_are_dropped(client, store, experiment_id, clock):
     _post_logs(client, experiment_id, {"event_name": "gen_ai.choice", "time": 1})
+    clock[0] = 61_000
     _post_logs(client, experiment_id, {"event_name": "gen_ai.choice", "time": 2})
 
     assert _pending_event_count(store) == 1
+
+
+def test_expired_pending_records_are_not_attached(client, store, experiment_id, clock):
+    _post_logs(client, experiment_id, {"event_name": "gen_ai.choice"})
+    clock[0] = 61_000
+
+    _ingest_trace(client, experiment_id)
+
+    assert _span_events(store, "chat gpt-5") == []
+
+
+def test_records_are_kept_when_their_span_is_logged_mid_request(client, store, experiment_id):
+    # Log the trace from another connection right after the request first reads trace rows,
+    # the window where a racing /v1/traces request used to get the records rejected.
+    started = []
+
+    def log_trace_after_first_trace_read(conn, cursor, statement, *args):
+        if not started and "trace_info" in statement:
+            started.append(True)
+            thread = threading.Thread(
+                target=_ingest_trace, args=(client, experiment_id), name="log-trace-mid-request"
+            )
+            thread.start()
+            thread.join()
+
+    sqlalchemy.event.listen(store.engine, "after_cursor_execute", log_trace_after_first_trace_read)
+    try:
+        response = _post_logs(client, experiment_id, {"event_name": "gen_ai.choice"})
+    finally:
+        sqlalchemy.event.remove(
+            store.engine, "after_cursor_execute", log_trace_after_first_trace_read
+        )
+
+    assert started
+    assert response.partial_success.rejected_log_records == 0
+    assert _span_events(store, "chat gpt-5") == [("gen_ai.choice", 1_500, {})]
+    assert _pending_event_count(store) == 0
 
 
 def test_span_ingest_succeeds_when_attaching_pending_records_fails(
