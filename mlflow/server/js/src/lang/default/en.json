@@ -8135,6 +8135,10 @@
     "defaultMessage": "Save changes",
     "description": "Save changes button"
   },
+  "NVHLnE": {
+    "defaultMessage": "You don't own any queues yet. Switch to All queues to find other queues.",
+    "description": "Review queue sidebar: empty state for the My-queues filter"
+  },
   "NVsatz": {
     "defaultMessage": "Provider{count}",
     "description": "Provider filter button label with count"
@@ -13179,10 +13183,6 @@
     "defaultMessage": "Don't see your framework? <a>Browse all integrations</a>.",
     "description": "Link to MLflow tracing integrations doc page above the framework selector"
   },
-  "d9tAYA": {
-    "defaultMessage": "You don't own any queues yet.",
-    "description": "Review queue sidebar: empty state for the My-queues filter"
-  },
   "dA7hRP": {
     "defaultMessage": "Could not save. Try again.",
     "description": "Inline error shown when logging thumbs feedback fails in a custom trace view"
@@ -17422,6 +17422,10 @@
   "pnTVsq": {
     "defaultMessage": "{count, plural, one {# improvement} other {# improvements}}",
     "description": "Improvement count in a comparison summary filter menu"
+  },
+  "pnk0SE": {
+    "defaultMessage": "Manage questions",
+    "description": "Review queue: empty state button to manage review questions"
   },
   "po1V/X": {
     "defaultMessage": "Copy session ID",

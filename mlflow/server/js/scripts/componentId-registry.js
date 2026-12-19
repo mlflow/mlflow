@@ -1150,6 +1150,7 @@ module.exports = {
 
   // -- mlflow.experiment-review-queue --
   "mlflow.experiment-review-queue.delete-queue-confirm": "",
+  "mlflow.experiment-review-queue.empty-state-manage-questions": "",
   "mlflow.experiment-review-queue.empty-state-new-queue": "",
   "mlflow.experiment-review-queue.focused-review.custom-view-selector": "",
 
