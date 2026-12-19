@@ -346,6 +346,7 @@ export const ExperimentViewRuns = React.memo((props: ExperimentViewRunsProps) =>
               autoRefreshEnabled={autoRefreshEnabled}
               hideEmptyCharts={uiState.hideEmptyCharts}
               globalLineChartConfig={uiState.globalLineChartConfig}
+              globalImageChartConfig={uiState.globalImageChartConfig}
               chartsSearchFilter={uiState.chartsSearchFilter}
               storageKey={configStorageKey}
               minWidth={CHARTS_MIN_WIDTH}

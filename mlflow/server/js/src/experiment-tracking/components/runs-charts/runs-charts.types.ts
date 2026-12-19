@@ -802,6 +802,7 @@ export class RunsChartsImageCardConfig extends RunsChartsCardConfig {
   imageKeys: string[] = [];
   step = 0;
   showRunParams = true;
+  useGlobalShowRunParams?: boolean = true;
 }
 
 /**

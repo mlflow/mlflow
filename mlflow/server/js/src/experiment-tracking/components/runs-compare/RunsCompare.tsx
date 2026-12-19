@@ -20,6 +20,7 @@ import { useUpdateExperimentViewUIState } from '../experiment-page/contexts/Expe
 import {
   type ExperimentPageUIState,
   RUNS_VISIBILITY_MODE,
+  type RunsChartsGlobalImageChartConfig,
   type RunsChartsGlobalLineChartConfig,
 } from '../experiment-page/models/ExperimentPageUIState';
 import type { RunRowType } from '../experiment-page/utils/experimentPage.row-types';
@@ -43,6 +44,7 @@ import {
   useRemoveRunsChartFn,
   useConfirmChartCardConfigurationFn,
 } from '../runs-charts/hooks/useRunsChartsUIConfiguration';
+import { RunsChartsGlobalImageChartConfigProvider } from '../runs-charts/hooks/useImageChartShowRunParams';
 import { useToggleRowVisibilityCallback } from '../experiment-page/hooks/useToggleRowVisibilityCallback';
 import { RunsChartsFullScreenModal } from '../runs-charts/components/RunsChartsFullScreenModal';
 import { usePopulateImagesByRunUuid } from '../experiment-page/hooks/usePopulateImagesByRunUuid';
@@ -64,6 +66,7 @@ export interface RunsCompareProps {
   autoRefreshEnabled?: boolean;
   hideEmptyCharts?: boolean;
   globalLineChartConfig?: RunsChartsGlobalLineChartConfig;
+  globalImageChartConfig?: RunsChartsGlobalImageChartConfig;
   chartsSearchFilter?: string;
   storageKey: string;
   minWidth: number;
@@ -149,6 +152,7 @@ const RunsCompareImpl = ({
   autoRefreshEnabled,
   hideEmptyCharts,
   globalLineChartConfig,
+  globalImageChartConfig,
   chartsSearchFilter,
   minWidth,
 }: RunsCompareProps) => {
@@ -407,6 +411,7 @@ const RunsCompareImpl = ({
           updateUIState={updateChartsUIState}
           metricKeyList={metricKeyList}
           globalLineChartConfig={globalLineChartConfig}
+          globalImageChartConfig={globalImageChartConfig}
         />
       </div>
       <RunsChartsTooltipWrapper contextData={tooltipContextValue} component={RunsChartsTooltipBody}>
@@ -474,7 +479,9 @@ export const RunsCompare = (props: RunsCompareProps) => {
 
   return (
     <RunsChartsUIConfigurationContextProvider updateChartsUIState={updateChartsUIState}>
-      <RunsCompareImpl {...props} />
+      <RunsChartsGlobalImageChartConfigProvider value={props.globalImageChartConfig}>
+        <RunsCompareImpl {...props} />
+      </RunsChartsGlobalImageChartConfigProvider>
     </RunsChartsUIConfigurationContextProvider>
   );
 };
