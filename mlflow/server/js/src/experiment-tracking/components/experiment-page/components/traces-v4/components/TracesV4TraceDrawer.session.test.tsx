@@ -59,6 +59,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  server.resetHandlers();
   jest.clearAllMocks();
   searchFilters.length = 0;
   sessionTurns = ALL_TURNS;
@@ -77,7 +78,15 @@ const makeSession = (over: Partial<TracesV4TraceDrawerSession> = {}): TracesV4Tr
   ...over,
 });
 
-const renderDrawer = ({ traceId, session }: { traceId?: string; session: TracesV4TraceDrawerSession }) =>
+const renderDrawer = ({
+  traceId,
+  session,
+  traces = TURNS,
+}: {
+  traceId?: string;
+  session: TracesV4TraceDrawerSession;
+  traces?: ModelTraceInfoV3[];
+}) =>
   renderTracesV4Page({
     initialUrl: URL,
     routes: [
@@ -88,7 +97,7 @@ const renderDrawer = ({ traceId, session }: { traceId?: string; session: TracesV
             traceId={traceId}
             onClose={jest.fn()}
             experimentId={EXPERIMENT_ID}
-            traces={TURNS}
+            traces={traces}
             onSelectTrace={jest.fn()}
             session={session}
           />
@@ -119,6 +128,31 @@ describe('TracesV4TraceDrawer sessions', () => {
     expect(session.onViewTrace).toHaveBeenLastCalledWith('tr-turn-1');
     await userEvent.click(viewTraceButtons[1]);
     expect(session.onViewTrace).toHaveBeenLastCalledWith('tr-turn-2');
+  });
+
+  test('waits for a deep-linked trace before searching for session turns', async () => {
+    sessionTurns = TURNS;
+    let releaseTrace!: () => void;
+    const pendingTrace = new Promise<void>((resolve) => {
+      releaseTrace = resolve;
+    });
+    const requestTrace = jest.fn();
+    server.use(
+      rest.get('/ajax-api/3.0/mlflow/traces/tr-turn-1', async (_req, res, ctx) => {
+        requestTrace();
+        await pendingTrace;
+        return res(ctx.json({ trace: { trace_info: TURNS[1] } }));
+      }),
+      rest.get('/ajax-api/3.0/mlflow/get-trace-artifact', (_req, res, ctx) => res(ctx.json({ spans: [] }))),
+    );
+    renderDrawer({ traceId: 'tr-turn-1', session: makeSession(), traces: [] });
+    await waitFor(() => expect(requestTrace).toHaveBeenCalled());
+    expect(searchFilters).toHaveLength(0);
+    expect(screen.queryByText('No conversation turns found in this session.')).not.toBeInTheDocument();
+
+    releaseTrace();
+    expect(await screen.findByText('2 turns')).toBeInTheDocument();
+    expect(searchFilters[0]).toContain(`timestamp_ms < ${Date.parse(TURNS[1].request_time) + 1}`);
   });
 
   test('searches the remaining history when looking for older turns', async () => {

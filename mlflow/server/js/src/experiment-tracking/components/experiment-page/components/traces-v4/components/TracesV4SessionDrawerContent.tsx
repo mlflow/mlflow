@@ -892,6 +892,7 @@ export interface TracesV4SessionDrawerBodyProps {
   experimentId: string;
   sessionId: string;
   anchorTime?: string;
+  isWaitingForAnchor: boolean;
   /** Turn to select and scroll to when the session opens. */
   selectedTraceId?: string;
   onViewTrace: (traceInfo: ModelTraceInfoV3) => void;
@@ -904,6 +905,7 @@ export const TracesV4SessionDrawerBody = ({
   experimentId,
   sessionId,
   anchorTime,
+  isWaitingForAnchor,
   selectedTraceId,
   onViewTrace,
 }: TracesV4SessionDrawerBodyProps) => {
@@ -912,7 +914,7 @@ export const TracesV4SessionDrawerBody = ({
     isLoading: isLoadingTraceInfos,
     older,
     newer,
-  } = useTracesV4SessionTurns(experimentId, sessionId, anchorTime);
+  } = useTracesV4SessionTurns(experimentId, isWaitingForAnchor ? undefined : sessionId, anchorTime);
   const { refetch: refetchOlder } = older;
   const { refetch: refetchNewer } = newer;
   const {
@@ -942,7 +944,7 @@ export const TracesV4SessionDrawerBody = ({
         selectedTraceId={selectedTraceId}
         onRefreshSession={refreshSession}
         traces={traces}
-        isLoading={traces.length === 0 && (isLoadingTraceInfos || isLoadingTraces)}
+        isLoading={traces.length === 0 && (isWaitingForAnchor || isLoadingTraceInfos || isLoadingTraces)}
         error={traces.length === 0 ? (older.error ?? newer.error) : undefined}
         hasUnloadedTurns={Boolean(
           older.hasNextPage ||

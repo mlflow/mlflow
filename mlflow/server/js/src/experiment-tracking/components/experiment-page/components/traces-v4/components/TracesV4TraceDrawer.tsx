@@ -236,6 +236,7 @@ export const TracesV4TraceDrawer = ({
         <TracesV4SessionDrawerBody
           key={session.sessionId}
           anchorTime={sessionAnchorTime}
+          isWaitingForAnchor={!sessionAnchorTime && isLoading}
           experimentId={experimentId}
           sessionId={session.sessionId}
           selectedTraceId={traceId}
