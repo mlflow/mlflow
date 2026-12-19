@@ -302,30 +302,29 @@ class LocalArtifactRepository(ArtifactRepository, StreamUploadMixin):
     def delete_artifacts(self, artifact_path=None):
         # All operations reject ambiguous Windows names, including deletion of existing entries.
         # Deleting a safely named containing directory also removes all its legacy entries.
+        target = self._artifact_dir
         if artifact_path:
             _validate_windows_path_aliases(artifact_path)
-        root = local_file_uri_to_path(self._artifact_dir)
-        artifact_path = local_file_uri_to_path(
-            os.path.join(self._artifact_dir, artifact_path) if artifact_path else self._artifact_dir
-        )
-        if os.path.normpath(artifact_path) == os.path.normpath(root):
-            # A path like "link/.." normalizes to the root, but the OS follows "link" first,
-            # so validate the unnormalized path before deleting it.
-            validate_path_within_directory(self._artifact_dir, artifact_path)
-        else:
-            artifact_path = os.path.normpath(artifact_path)
-            # Resolve symlinks in the parent directories only, so a symlink as the last
-            # component is removed itself instead of the target it points to.
-            validate_path_within_directory(self._artifact_dir, os.path.dirname(artifact_path))
-            if os.path.islink(artifact_path):
-                os.remove(artifact_path)
-                return
-
-        if os.path.exists(artifact_path):
-            if os.path.isfile(artifact_path):
-                os.remove(artifact_path)
+            # Don't normalize the path lexically: the OS follows a symlink before applying a later
+            # "..", so "link/../x" can refer to a different entry than "x".
+            target = os.path.join(self._artifact_dir, artifact_path)
+            target = target.rstrip(os.sep + (os.altsep or "")) or target
+            parent, name = os.path.split(target)
+            if name in ("", os.curdir, os.pardir):
+                validate_path_within_directory(self._artifact_dir, target)
             else:
-                shutil.rmtree(artifact_path)
+                # Resolve symlinks in the parent directories only, so a symlink as the last
+                # component is removed itself instead of the target it points to.
+                validate_path_within_directory(self._artifact_dir, parent)
+                if os.path.islink(target):
+                    os.remove(target)
+                    return
+
+        if os.path.exists(target):
+            if os.path.isfile(target):
+                os.remove(target)
+            else:
+                shutil.rmtree(target)
 
     def download_trace_data(self) -> dict[str, Any]:
         """
