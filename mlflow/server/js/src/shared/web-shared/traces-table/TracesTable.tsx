@@ -925,12 +925,27 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
       if (!hierarchy) {
         return renderSessionHeaderCell(label, trace);
       }
+      const sessionId = trace.trace_metadata?.[SESSION_ID_METADATA_KEY];
+      const title = <Typography.Text ellipsis>{label}</Typography.Text>;
       return (
         <div css={{ minWidth: 0, paddingLeft: (hierarchy.depth - 1) * theme.spacing.md }}>
           {hierarchy.exactSessionId ? (
             renderSessionHeaderCell(hierarchy.exactSessionId, trace, label)
+          ) : onSessionSelected && sessionId ? (
+            <Button
+              componentId={`${COMPONENT_ID}.hierarchy-session-link`}
+              type="link"
+              size="small"
+              css={{ maxWidth: '100%' }}
+              onClick={(event) => {
+                event.stopPropagation();
+                onSessionSelected({ trace, sessionId, hierarchyDepth: hierarchy.depth });
+              }}
+            >
+              {title}
+            </Button>
           ) : (
-            <Typography.Text ellipsis>{label}</Typography.Text>
+            title
           )}
         </div>
       );

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { BadRequestError } from '@databricks/web-shared/errors';
 import { useInfiniteQuery } from '@databricks/web-shared/query-client';
 import {
   createTraceLocationForExperiment,
@@ -7,6 +8,7 @@ import {
 import { SESSION_ID_METADATA_KEY, type ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { fetchTracesPage } from '@databricks/web-shared/traces-table';
 import { escapeFilterValue } from '../utils/buildTracesV4SearchParams';
+import { parseSessionPath, sessionHierarchyPattern, type SessionHierarchyGroup } from '../utils/sessionHierarchy';
 
 const SESSION_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const SESSION_PAGE_SIZE = 100;
@@ -28,6 +30,7 @@ const useSessionTurnPages = (
   anchorMs: number,
   direction: 'older' | 'newer',
   hasAnchor: boolean,
+  hierarchyGroup?: SessionHierarchyGroup,
 ) => {
   const older = direction === 'older';
   const firstBounds: TurnPageBounds = older
@@ -38,7 +41,7 @@ const useSessionTurnPages = (
       SEARCH_MLFLOW_TRACES_QUERY_KEY,
       'session-turns',
       experimentId,
-      sessionId,
+      hierarchyGroup ?? sessionId,
       anchorMs,
       direction,
       hasAnchor,
@@ -46,30 +49,60 @@ const useSessionTurnPages = (
     enabled: sessionId !== undefined && (older || hasAnchor),
     refetchOnWindowFocus: false,
     queryFn: async ({ pageParam = firstBounds, signal }) => {
-      const search = (bounds: TurnPageBounds, pageSize: number) => {
-        const clauses = [`request_metadata."${SESSION_ID_METADATA_KEY}" = '${escapeFilterValue(sessionId ?? '')}'`];
+      const sessionKey = `request_metadata."${SESSION_ID_METADATA_KEY}"`;
+      let sessionClause = hierarchyGroup
+        ? `${sessionKey} RLIKE '${sessionHierarchyPattern(hierarchyGroup)}'`
+        : `${sessionKey} = '${escapeFilterValue(sessionId ?? '')}'`;
+      const search = async (bounds: TurnPageBounds, pageSize: number) => {
+        const timeClauses: string[] = [];
         if (bounds.startMs !== undefined) {
-          clauses.push(`attributes.timestamp_ms >= ${bounds.startMs}`);
+          timeClauses.push(`attributes.timestamp_ms >= ${bounds.startMs}`);
         }
         if (bounds.endMs !== undefined) {
-          clauses.push(`attributes.timestamp_ms < ${bounds.endMs}`);
+          timeClauses.push(`attributes.timestamp_ms < ${bounds.endMs}`);
         }
-        return fetchTracesPage(
-          {
-            locations: [createTraceLocationForExperiment(experimentId)],
-            filter: clauses.join(' AND '),
-            orderBy: [`timestamp ${older ? 'DESC' : 'ASC'}`],
-            pageSize,
-          },
-          bounds.pageToken,
-          signal,
-        );
+        const fetchPage = () =>
+          fetchTracesPage(
+            {
+              locations: [createTraceLocationForExperiment(experimentId)],
+              filter: [sessionClause, ...timeClauses].join(' AND '),
+              orderBy: [`timestamp ${older ? 'DESC' : 'ASC'}`],
+              pageSize,
+            },
+            bounds.pageToken,
+            signal,
+          );
+        let response;
+        try {
+          response = await fetchPage();
+        } catch (error) {
+          if (
+            !hierarchyGroup ||
+            !(error instanceof BadRequestError) ||
+            !error.message.includes('RLIKE operator is not supported')
+          ) {
+            throw error;
+          }
+          // SQL Server supports LIKE. Verify the exact path after each bounded search.
+          sessionClause = `${sessionKey} LIKE '%"%'`;
+          response = await fetchPage();
+        }
+        const candidates = response.trace_infos ?? [];
+        const traces = hierarchyGroup
+          ? candidates.filter((trace) => {
+              const path = parseSessionPath(
+                trace.trace_metadata?.[SESSION_ID_METADATA_KEY] ?? '',
+                hierarchyGroup.path.length,
+              );
+              return path && hierarchyGroup.path.every((value, index) => value === path[index]);
+            })
+          : candidates;
+        return { traces, nextPageToken: response.next_page_token };
       };
       const bounds = pageParam as TurnPageBounds;
-      const response = await search(bounds, SESSION_PAGE_SIZE);
-      const traces = response.trace_infos ?? [];
-      if (response.next_page_token) {
-        return { traces, nextBounds: { ...bounds, pageToken: response.next_page_token } };
+      const { traces, nextPageToken } = await search(bounds, SESSION_PAGE_SIZE);
+      if (nextPageToken) {
+        return { traces, nextBounds: { ...bounds, pageToken: nextPageToken } };
       }
       const boundary = older ? bounds.startMs : bounds.endMs;
       if (boundary === undefined) {
@@ -78,7 +111,8 @@ const useSessionTurnPages = (
       const remaining = older ? { endMs: boundary } : { startMs: boundary };
       try {
         const probe = await search(remaining, 1);
-        return { traces, nextBounds: probe.trace_infos?.length ? remaining : undefined };
+        // A LIKE probe can return a different path while leaving more candidates to search.
+        return { traces, nextBounds: probe.traces.length || probe.nextPageToken ? remaining : undefined };
       } catch (error) {
         if (signal?.aborted) {
           throw error;
@@ -91,13 +125,18 @@ const useSessionTurnPages = (
   });
 };
 
-export const useTracesV4SessionTurns = (experimentId: string, sessionId: string | undefined, anchorTime?: string) => {
+export const useTracesV4SessionTurns = (
+  experimentId: string,
+  sessionId: string | undefined,
+  anchorTime?: string,
+  hierarchyGroup?: SessionHierarchyGroup,
+) => {
   const [openedAt] = useState(Date.now);
   const anchorTimestamp = anchorTime ? Date.parse(anchorTime) : NaN;
   const hasAnchor = Number.isFinite(anchorTimestamp);
   const anchorMs = hasAnchor ? anchorTimestamp : openedAt;
-  const older = useSessionTurnPages(experimentId, sessionId, anchorMs, 'older', hasAnchor);
-  const newer = useSessionTurnPages(experimentId, sessionId, anchorMs, 'newer', hasAnchor);
+  const older = useSessionTurnPages(experimentId, sessionId, anchorMs, 'older', hasAnchor, hierarchyGroup);
+  const newer = useSessionTurnPages(experimentId, sessionId, anchorMs, 'newer', hasAnchor, hierarchyGroup);
   const traces = useMemo(() => {
     const byTraceId = new Map<string, ModelTraceInfoV3>();
     const earlier = (older.data?.pages ?? []).flatMap((page) => page.traces).reverse();

@@ -1,5 +1,17 @@
 import { describe, expect, test } from '@jest/globals';
-import { parseSessionHierarchyLevels, parseSessionPath } from './sessionHierarchy';
+import { parseSessionHierarchyLevels, parseSessionPath, sessionHierarchyPattern } from './sessionHierarchy';
+
+test('matches valid paths with the selected hierarchy prefix', () => {
+  const group = { path: ["Côte's [north]"] };
+  const match = new RegExp(sessionHierarchyPattern(group));
+
+  expect(match.test(JSON.stringify([...group.path, 'Booking', '1']))).toBe(true);
+  expect(match.test(String.raw` [ "C\u00f4te's [north]" , "Booking", "1" ] `)).toBe(true);
+  expect(match.test(JSON.stringify(["Côte's [northern]", 'Booking', '1']))).toBe(false);
+  expect(match.test(JSON.stringify(group.path))).toBe(true);
+  expect(match.test(JSON.stringify([...group.path, 'Booking', '1', 'extra']))).toBe(true);
+  expect(match.test(JSON.stringify([...group.path, 1]))).toBe(false);
+});
 
 describe('session hierarchy', () => {
   test('reads the level names and ordered session values written by the Python SDK', () => {

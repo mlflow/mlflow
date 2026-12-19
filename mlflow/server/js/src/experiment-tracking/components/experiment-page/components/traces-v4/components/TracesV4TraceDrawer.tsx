@@ -43,12 +43,14 @@ import {
   PAIRWISE_REVIEW_MODE_PARAM,
   TRACE_ID_PARAM,
 } from '../hooks/useTracesV4UrlState';
+import type { SessionHierarchyGroup } from '../utils/sessionHierarchy';
 import { TracesV4PairwiseReviewContent } from './TracesV4PairwiseReviewContent';
 import { TracesV4SessionDrawerBody } from './TracesV4SessionDrawerContent';
 
 /** A session opened in the drawer: its conversation, or one of its traces with a way back. */
 export interface TracesV4TraceDrawerSession {
   sessionId: string;
+  hierarchyGroup?: SessionHierarchyGroup;
   viewMode: 'trace' | 'session';
   /** Shows one of the session's traces (by its URL id) in the drawer. */
   onViewTrace: (traceId: string) => void;
@@ -145,13 +147,16 @@ export const TracesV4TraceDrawer = ({
     return [...(selectedInfo?.assessments ?? []), ...otherAssessments];
   }, [currentInfo, traceId, traceInfo, traces]);
   const traceTime = currentInfo?.request_time ?? (isV3ModelTraceInfo(traceInfo) ? traceInfo.request_time : undefined);
-  const sessionId = session?.sessionId;
-  const [sessionAnchor, setSessionAnchor] = useState({ sessionId, time: traceTime });
+  const sessionLabel = session?.hierarchyGroup?.path.join(' › ');
+  const sessionKey = session?.hierarchyGroup
+    ? `group:${JSON.stringify(session.hierarchyGroup.path)}`
+    : session && `session:${session.sessionId}`;
+  const [sessionAnchor, setSessionAnchor] = useState({ sessionKey, time: traceTime });
   // Keep the loaded pages when moving between the conversation and its individual traces.
-  if (sessionAnchor.sessionId !== sessionId || (!sessionAnchor.time && traceTime)) {
-    setSessionAnchor({ sessionId, time: traceTime });
+  if (sessionAnchor.sessionKey !== sessionKey || (!sessionAnchor.time && traceTime)) {
+    setSessionAnchor({ sessionKey, time: traceTime });
   }
-  const sessionAnchorTime = sessionAnchor.sessionId === sessionId ? (sessionAnchor.time ?? traceTime) : traceTime;
+  const sessionAnchorTime = sessionAnchor.sessionKey === sessionKey ? (sessionAnchor.time ?? traceTime) : traceTime;
 
   // With the new eval runs UI, `baselineTraceId` + `candidateTraceId` in the URL open the drawer as a
   // comparison of the two traces; the open trace is one side and its counterpart is loaded alongside it.
@@ -164,19 +169,23 @@ export const TracesV4TraceDrawer = ({
     candidateTraceId &&
     (traceId === baselineTraceId || traceId === candidateTraceId),
   );
-  const navigationSessionId =
-    traceData && !isComparisonMode && session?.viewMode === 'trace' ? session.sessionId : undefined;
+  const navigationSession = traceData && !isComparisonMode && session?.viewMode === 'trace' ? session : undefined;
   const {
     traces: sessionTurns,
     older,
     newer,
-  } = useTracesV4SessionTurns(experimentId, navigationSessionId, sessionAnchorTime);
+  } = useTracesV4SessionTurns(
+    experimentId,
+    navigationSession?.sessionId,
+    sessionAnchorTime,
+    navigationSession?.hierarchyGroup,
+  );
   // Ignore a page that arrives after the drawer changes.
   useLayoutEffect(
     () => () => {
       pendingTurnPage.current = undefined;
     },
-    [experimentId, navigationSessionId, sessionAnchorTime, traceId],
+    [experimentId, navigationSession?.sessionId, sessionKey, sessionAnchorTime, traceId],
   );
   const comparisonRole = isComparisonMode && traceId === baselineTraceId ? 'baseline' : 'candidate';
   // Pairwise review shows both compared traces side by side; it only exists inside comparison mode.
@@ -228,15 +237,16 @@ export const TracesV4TraceDrawer = ({
         selectNextEval={session.onNextSession ?? (() => {})}
         isPreviousAvailable={Boolean(session.onPreviousSession)}
         isNextAvailable={Boolean(session.onNextSession)}
-        renderModalTitle={() => <Typography.Text bold>{session.sessionId}</Typography.Text>}
-        headerTitle={<SessionDrawerTitle sessionId={session.sessionId} />}
+        renderModalTitle={() => <Typography.Text bold>{sessionLabel ?? session.sessionId}</Typography.Text>}
+        headerTitle={<SessionDrawerTitle sessionId={sessionLabel ?? session.sessionId} />}
         isLoading={false}
         experimentId={experimentId}
       >
         <TracesV4SessionDrawerBody
-          key={session.sessionId}
+          key={sessionKey}
           anchorTime={sessionAnchorTime}
           isWaitingForAnchor={!sessionAnchorTime && isLoading}
+          hierarchyGroup={session.hierarchyGroup}
           experimentId={experimentId}
           sessionId={session.sessionId}
           selectedTraceId={traceId}
@@ -447,6 +457,7 @@ export const TracesV4TraceDrawer = ({
         <div css={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <SessionTraceBanner
             sessionId={session.sessionId}
+            sessionLabel={sessionLabel}
             traceId={traceId}
             onBackToSession={session.onBackToSession}
           />
@@ -584,14 +595,16 @@ const SessionDrawerTitle = ({ sessionId }: { sessionId: string }) => (
 /** Context shown above a trace opened from a session's conversation, with a way back to it. */
 const SessionTraceBanner = ({
   sessionId,
+  sessionLabel,
   traceId,
   onBackToSession,
 }: {
   sessionId: string;
+  sessionLabel?: string;
   traceId: string;
   onBackToSession: () => void;
 }) => {
-  useRegisterAssistantContext('sessionId', sessionId);
+  useRegisterAssistantContext('sessionId', sessionLabel === undefined ? sessionId : undefined);
   useRegisterAssistantContext('traceId', traceId);
   const { theme } = useDesignSystemTheme();
   return (
@@ -611,10 +624,10 @@ const SessionTraceBanner = ({
           description="Context shown above a trace opened from a session conversation"
         />
       </Typography.Text>
-      <Tooltip componentId="mlflow.traces-v4.trace-context.session-id-tooltip" content={sessionId}>
+      <Tooltip componentId="mlflow.traces-v4.trace-context.session-id-tooltip" content={sessionLabel ?? sessionId}>
         <Tag componentId="mlflow.traces-v4.trace-context.session-id" color="default" css={{ margin: 0, maxWidth: 96 }}>
-          <Typography.Text size="sm" color="secondary" css={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-            {sessionId.slice(0, SESSION_ID_PREVIEW_LENGTH)}
+          <Typography.Text size="sm" color="secondary" ellipsis css={{ fontFamily: 'monospace' }}>
+            {sessionLabel ?? sessionId.slice(0, SESSION_ID_PREVIEW_LENGTH)}
           </Typography.Text>
         </Tag>
       </Tooltip>

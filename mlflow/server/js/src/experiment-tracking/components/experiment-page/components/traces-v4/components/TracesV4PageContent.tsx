@@ -67,7 +67,10 @@ import { useTracesV4Notifications } from '../hooks/useTracesV4Notifications';
 import { useTracesV4TraceActions } from '../hooks/useTracesV4TraceActions';
 import { useTracesV4CustomColumnHeaderActions } from '../hooks/useTracesV4CustomColumns';
 import { useTracesV4UnifiedSearch } from '../hooks/useTracesV4UnifiedSearch';
-import { useTracesV4DrawerSessionUrlState } from '../hooks/useTracesV4DrawerSessionUrlState';
+import {
+  TRACE_DRAWER_HIERARCHY_DEPTH_PARAM,
+  useTracesV4DrawerSessionUrlState,
+} from '../hooks/useTracesV4DrawerSessionUrlState';
 import { TracesV4TableSurface } from './TracesV4TableSurface';
 import type { TracesV4TraceDrawerSession } from './TracesV4TraceDrawer';
 import { useTracesV4ToolbarSlots } from './TracesV4Toolbar';
@@ -94,6 +97,7 @@ const SESSION_LINK_DROPPED_PARAMS = [
   SELECTED_TRACE_ID_QUERY_PARAM,
   TRACE_DRAWER_VIEW_MODE_QUERY_PARAM,
   TRACE_DRAWER_SESSION_ID_QUERY_PARAM,
+  TRACE_DRAWER_HIERARCHY_DEPTH_PARAM,
 ];
 
 const PREVIEW_LINE_CLAMP_BY_DENSITY = {
@@ -582,6 +586,7 @@ const TracesV4PageContentBody = ({
         openSession(
           session.sessionId,
           doesTraceSupportV4API(session.trace) ? createTraceV4LongIdentifier(session.trace) : session.trace.trace_id,
+          session.hierarchyDepth,
         );
         return;
       }
@@ -593,49 +598,77 @@ const TracesV4PageContentBody = ({
     [getSessionHref, navigate, openSession, sessionDrawerEnabled],
   );
 
-  // Sessions on this page in table order, each with its first trace, for the drawer's session arrows.
-  const sessionsOnPage = useMemo(() => {
-    if (!sessionDrawerEnabled) {
-      return [];
-    }
-    const firstTraceBySession = new Map<string, string>();
-    for (const trace of page.traces) {
-      const sessionId = trace.trace_metadata?.[SESSION_ID_METADATA_KEY];
-      if (sessionId && !firstTraceBySession.has(sessionId)) {
-        firstTraceBySession.set(
-          sessionId,
-          doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id,
-        );
-      }
-    }
-    return Array.from(firstTraceBySession, ([sessionId, traceId]) => ({ sessionId, traceId }));
-  }, [page.traces, sessionDrawerEnabled]);
   const {
     sessionId: drawerSessionId,
     viewMode: drawerViewMode,
+    hierarchyDepth,
     showSessionTrace,
     showSession,
     selectTrace: selectDrawerTrace,
     closeDrawer: closeSessionDrawer,
   } = drawerSession;
+  const hierarchyGroup = useMemo(() => {
+    if (
+      !drawerSessionId ||
+      !levels ||
+      !Number.isInteger(hierarchyDepth) ||
+      hierarchyDepth < 1 ||
+      hierarchyDepth > maxSessionLevel
+    ) {
+      return undefined;
+    }
+    const path = parseSessionPath(drawerSessionId, hierarchyDepth);
+    return path ? { path: path.slice(0, hierarchyDepth) } : undefined;
+  }, [drawerSessionId, hierarchyDepth, levels, maxSessionLevel]);
+
+  // Sessions on this page in table order, each with its first trace, for the drawer's session arrows.
+  const sessionsOnPage = useMemo(() => {
+    if (!sessionDrawerEnabled) {
+      return [];
+    }
+    const firstTraceBySession = new Map<string, { sessionId: string; traceId: string }>();
+    for (const trace of page.traces) {
+      const sessionId = trace.trace_metadata?.[SESSION_ID_METADATA_KEY];
+      if (!sessionId) {
+        continue;
+      }
+      const path = hierarchyGroup ? parseSessionPath(sessionId, hierarchyGroup.path.length) : undefined;
+      if (hierarchyGroup && !path) {
+        continue;
+      }
+      const key = path ? JSON.stringify(path.slice(0, hierarchyDepth)) : sessionId;
+      if (!firstTraceBySession.has(key)) {
+        firstTraceBySession.set(key, {
+          sessionId,
+          traceId: doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id,
+        });
+      }
+    }
+    return Array.from(firstTraceBySession, ([key, target]) => ({ key, ...target }));
+  }, [hierarchyDepth, hierarchyGroup, page.traces, sessionDrawerEnabled]);
   const drawerSessionProps = useMemo<TracesV4TraceDrawerSession | undefined>(() => {
     if (!sessionDrawerEnabled || !drawerSessionId) {
       return undefined;
     }
-    const index = sessionsOnPage.findIndex((session) => session.sessionId === drawerSessionId);
+    const key = hierarchyGroup ? JSON.stringify(hierarchyGroup.path) : drawerSessionId;
+    const index = sessionsOnPage.findIndex((session) => session.key === key);
     const previous = index > 0 ? sessionsOnPage[index - 1] : undefined;
     const next = index >= 0 && index < sessionsOnPage.length - 1 ? sessionsOnPage[index + 1] : undefined;
     return {
       sessionId: drawerSessionId,
+      hierarchyGroup,
       viewMode: drawerViewMode,
       onViewTrace: showSessionTrace,
       onBackToSession: showSession,
-      onPreviousSession: previous ? () => openSession(previous.sessionId, previous.traceId) : undefined,
-      onNextSession: next ? () => openSession(next.sessionId, next.traceId) : undefined,
+      onPreviousSession: previous
+        ? () => openSession(previous.sessionId, previous.traceId, hierarchyGroup?.path.length)
+        : undefined,
+      onNextSession: next ? () => openSession(next.sessionId, next.traceId, hierarchyGroup?.path.length) : undefined,
     };
   }, [
     drawerSessionId,
     drawerViewMode,
+    hierarchyGroup,
     openSession,
     sessionDrawerEnabled,
     sessionsOnPage,

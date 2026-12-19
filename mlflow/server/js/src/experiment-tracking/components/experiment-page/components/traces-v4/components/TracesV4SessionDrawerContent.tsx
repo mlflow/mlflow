@@ -64,6 +64,7 @@ import {
 import { getTrace as getTraceV3 } from '@mlflow/mlflow/src/experiment-tracking/utils/TraceUtils';
 import { ExperimentSingleChatIcon } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-chat-sessions/single-chat-view/ExperimentSingleChatIcon';
 
+import type { SessionHierarchyGroup } from '../utils/sessionHierarchy';
 import { useTracesV4SessionTurns } from '../hooks/useTracesV4SessionTurns';
 
 type TurnMetric = 'timestamp' | 'duration' | 'tokens' | 'cost';
@@ -575,6 +576,7 @@ const SessionDrawerLoadingSkeleton = () => {
 
 const SessionConversationPane = ({
   sessionId,
+  sessionLabel,
   traces,
   selectedTurnIndex,
   setSelectedTurnIndex,
@@ -586,6 +588,7 @@ const SessionConversationPane = ({
   onRefreshSession,
 }: {
   sessionId: string;
+  sessionLabel?: string;
   traces: ModelTrace[];
   sessionMetrics?: ExperimentSingleChatMetrics;
   hasUnloadedTurns?: boolean;
@@ -639,14 +642,18 @@ const SessionConversationPane = ({
             <FormattedMessage defaultMessage="Session" description="Title for the session conversation pane" />
           </Typography.Text>
         </div>
-        <Tooltip componentId="mlflow.traces-v4.session-id-tooltip" content={sessionId}>
+        <Tooltip componentId="mlflow.traces-v4.session-id-tooltip" content={sessionLabel ?? sessionId}>
           <Typography.Text color="secondary" ellipsis css={{ minWidth: 0 }}>
-            {sessionId}
+            {sessionLabel ?? sessionId}
           </Typography.Text>
         </Tooltip>
-        <CopyActionButton copyText={sessionId} componentId="mlflow.traces-v4.session-copy-id" />
-        <div css={{ flex: 1 }} />
-        <AssessmentPaneToggle assessmentCount={sessionAssessments.length} />
+        {sessionLabel === undefined && (
+          <>
+            <CopyActionButton copyText={sessionId} componentId="mlflow.traces-v4.session-copy-id" />
+            <div css={{ flex: 1 }} />
+            <AssessmentPaneToggle assessmentCount={sessionAssessments.length} />
+          </>
+        )}
       </div>
       {sessionMetrics && shouldEnableAssessmentsInSessions() && (
         <div css={{ padding: `${theme.spacing.sm}px ${theme.spacing.md}px 0` }}>
@@ -672,7 +679,7 @@ const SessionConversationPane = ({
     </div>
   );
 
-  if (!assessmentsPaneExpanded || !firstTraceInfo) {
+  if (sessionLabel !== undefined || !assessmentsPaneExpanded || !firstTraceInfo) {
     return conversation;
   }
 
@@ -711,6 +718,7 @@ const SessionConversationPane = ({
 
 export interface TracesV4SessionDrawerContentProps {
   sessionId: string;
+  sessionLabel?: string;
   selectedTraceId?: string;
   onRefreshSession: () => void;
   traces: ModelTrace[];
@@ -726,6 +734,7 @@ export interface TracesV4SessionDrawerContentProps {
 
 export const TracesV4SessionDrawerContent = ({
   sessionId,
+  sessionLabel,
   selectedTraceId,
   onRefreshSession,
   traces,
@@ -859,7 +868,7 @@ export const TracesV4SessionDrawerContent = ({
           rightChild={
             <ModelTraceExplorerUpdateTraceContextProvider
               modelTraceInfo={orderedTraces[0].info}
-              chatSessionId={sessionId}
+              chatSessionId={sessionLabel === undefined ? sessionId : undefined}
             >
               <ModelTraceExplorerViewStateProvider
                 key={sessionId}
@@ -869,6 +878,7 @@ export const TracesV4SessionDrawerContent = ({
               >
                 <SessionConversationPane
                   sessionId={sessionId}
+                  sessionLabel={sessionLabel}
                   traces={orderedTraces}
                   selectedTurnIndex={selectedTurnIndex}
                   setSelectedTurnIndex={setSelectedTurnIndex}
@@ -893,6 +903,7 @@ export interface TracesV4SessionDrawerBodyProps {
   sessionId: string;
   anchorTime?: string;
   isWaitingForAnchor: boolean;
+  hierarchyGroup?: SessionHierarchyGroup;
   /** Turn to select and scroll to when the session opens. */
   selectedTraceId?: string;
   onViewTrace: (traceInfo: ModelTraceInfoV3) => void;
@@ -906,6 +917,7 @@ export const TracesV4SessionDrawerBody = ({
   sessionId,
   anchorTime,
   isWaitingForAnchor,
+  hierarchyGroup,
   selectedTraceId,
   onViewTrace,
 }: TracesV4SessionDrawerBodyProps) => {
@@ -914,7 +926,7 @@ export const TracesV4SessionDrawerBody = ({
     isLoading: isLoadingTraceInfos,
     older,
     newer,
-  } = useTracesV4SessionTurns(experimentId, isWaitingForAnchor ? undefined : sessionId, anchorTime);
+  } = useTracesV4SessionTurns(experimentId, isWaitingForAnchor ? undefined : sessionId, anchorTime, hierarchyGroup);
   const { refetch: refetchOlder } = older;
   const { refetch: refetchNewer } = newer;
   const {
@@ -930,7 +942,7 @@ export const TracesV4SessionDrawerBody = ({
     sortedTraceInfos.forEach((traceInfo) => invalidateSingleTraceQuery(traceInfo.trace_id));
   }, [anchorTime, invalidateSingleTraceQuery, refetchNewer, refetchOlder, sortedTraceInfos]);
   const sessionMetrics = useExperimentSingleChatMetrics({ traceInfos: sortedTraceInfos });
-  useRegisterAssistantContext('sessionId', sessionId);
+  useRegisterAssistantContext('sessionId', hierarchyGroup ? undefined : sessionId);
 
   const assessments = useMemo(
     () => traces.flatMap((trace) => (isV3ModelTraceInfo(trace.info) ? (trace.info.assessments ?? []) : [])),
@@ -941,6 +953,7 @@ export const TracesV4SessionDrawerBody = ({
     <AssessmentSchemaContextProvider assessments={assessments} experimentId={experimentId}>
       <TracesV4SessionDrawerContent
         sessionId={sessionId}
+        sessionLabel={hierarchyGroup?.path.join(' › ')}
         selectedTraceId={selectedTraceId}
         onRefreshSession={refreshSession}
         traces={traces}
