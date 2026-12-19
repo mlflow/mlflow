@@ -517,6 +517,7 @@ _HEALTH_URL = "/ajax-api/3.0/mlflow/assistant/providers/mock_provider/health"
     [
         {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors"},
         {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate"},
+        {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Mode": "no-cors"},
         {"Origin": "https://example.com", "Sec-Fetch-Site": "cross-site"},
         {"Origin": "https://example.com"},
         {"Origin": "null"},
@@ -556,7 +557,6 @@ def test_cross_site_post_is_blocked(client):
         {},
         {"Sec-Fetch-Site": "same-origin"},
         {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate"},
-        {"Sec-Fetch-Site": "same-site"},
         {"Origin": "http://localhost:3000", "Sec-Fetch-Site": "same-site"},
         {"Origin": "http://127.0.0.1:3000", "Sec-Fetch-Site": "cross-site"},
         {"Origin": "https://mlflow.example.com", "Sec-Fetch-Site": "same-origin"},

@@ -154,9 +154,9 @@ def is_disallowed_cross_site_request(
     is not allowed.
 
     Browsers omit the ``Origin`` header on simple ``GET`` requests (``<img>``, ``no-cors``
-    fetches, navigations), but mark requests that another site initiated with
-    ``Sec-Fetch-Site: cross-site``. Requests without either header, such as those from
-    non-browser clients, are not blocked.
+    fetches, navigations), but mark requests that another origin initiated with
+    ``Sec-Fetch-Site: same-site`` or ``cross-site``. Requests without either header, such as
+    those from non-browser clients, are not blocked.
     """
     if sec_fetch_site in ("same-origin", "none"):
         return False
@@ -164,7 +164,7 @@ def is_disallowed_cross_site_request(
     if origin:
         return not is_allowed_cors_origin(origin, allowed_origins)
 
-    if sec_fetch_site == "cross-site":
+    if sec_fetch_site in ("same-site", "cross-site"):
         return not (allowed_origins and "*" in allowed_origins)
 
     return False
