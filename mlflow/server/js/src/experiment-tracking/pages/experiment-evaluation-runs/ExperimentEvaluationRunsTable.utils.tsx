@@ -1,3 +1,6 @@
+import { defineMessage } from 'react-intl';
+import { MLFLOW_RUN_TYPE_TAG, MLFLOW_RUN_TYPE_VALUE_TEST } from '../../constants';
+import { DEFAULT_INLINE_DATASET_NAME } from '../../types';
 import type { RunEntity } from '../../types';
 import type { ExperimentRunsSelectorResult } from '../../components/experiment-page/utils/experimentRuns.selector';
 import type { KeyValueEntity } from '../../../common/types';
@@ -7,6 +10,28 @@ import {
 } from './ExperimentEvaluationRunsTable.constants';
 import { KeyedValueCell, SortableHeaderCell } from './ExperimentEvaluationRunsTableCellRenderers';
 import type { ExperimentEvaluationRunsPageMode } from './hooks/useExperimentEvaluationRunsPageMode';
+
+export const EVAL_RUN_TYPE_LABELS = {
+  test: defineMessage({
+    defaultMessage: 'Test',
+    description: 'Type pill text for a regression-test run in the evaluation runs table',
+  }),
+  eval: defineMessage({
+    defaultMessage: 'Eval',
+    description: 'Type pill text for a regular evaluation run in the evaluation runs table',
+  }),
+};
+
+export const UNNAMED_EVAL_RUN_DATASET_MESSAGE = defineMessage({
+  defaultMessage: 'Unnamed dataset',
+  description:
+    'Eval runs table > dataset column > label for a dataset logged without a meaningful name (e.g. inline code/local data)',
+});
+
+export const isEvalRunTest = (run: RunEntity) =>
+  run.data?.tags?.find(({ key }) => key === MLFLOW_RUN_TYPE_TAG)?.value === MLFLOW_RUN_TYPE_VALUE_TEST;
+
+export const isUnnamedEvalRunDataset = (name: string) => !name || name === DEFAULT_INLINE_DATASET_NAME;
 
 export const createEvalRunsTableKeyedColumnKey = (columnType: EvalRunsTableKeyedColumnPrefix, key: string): string =>
   [columnType, key].join('.');
