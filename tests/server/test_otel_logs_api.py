@@ -1,6 +1,7 @@
 import gzip
 import json
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 import pytest
 from fastapi import FastAPI
@@ -12,7 +13,10 @@ from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
 from mlflow.exceptions import MlflowNotImplementedException
-from mlflow.server.fastapi_app import add_fastapi_workspace_middleware
+from mlflow.server.fastapi_app import (
+    add_fastapi_workspace_middleware,
+    add_registry_exception_handlers,
+)
 from mlflow.server.otel_api import otel_router
 from mlflow.server.otel_logs_api import otel_logs_router
 from mlflow.store.tracing.abstract_store import SpanEventAppend
@@ -336,3 +340,25 @@ def test_concurrent_appends_to_one_span_keep_every_event(client, store, experime
 
     assert unmatched == [0] * 16
     assert sorted(ts for _, ts, _ in _span_events(store, "chat gpt-5")) == list(range(16))
+
+
+@pytest.mark.parametrize(
+    ("headers", "status_code"),
+    [({}, 422), ({"X-MLflow-Experiment-Id": " "}, 400)],
+)
+def test_missing_experiment_id_header_logs_warning(headers, status_code):
+    app = FastAPI()
+    add_registry_exception_handlers(app)
+    app.include_router(otel_logs_router)
+
+    with mock.patch("mlflow.server.otel_api._logger.warning") as mock_warning:
+        response = TestClient(app).post(
+            OTLP_LOGS_PATH,
+            content=b"",
+            headers={"Content-Type": "application/x-protobuf", **headers},
+        )
+
+    assert response.status_code == status_code
+    mock_warning.assert_called_once()
+    assert OTLP_LOGS_PATH in mock_warning.call_args.args
+    assert "OTEL_EXPORTER_OTLP_LOGS_HEADERS" in mock_warning.call_args.args

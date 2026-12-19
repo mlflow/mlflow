@@ -246,7 +246,7 @@ def add_registry_exception_handlers(fastapi_app: FastAPI) -> None:
         if is_mcp_server_api_path(path) or is_skill_registry_api_path(path):
             return _request_validation_error_response(exc)
         if is_missing_experiment_id_header_error(path, exc.errors()):
-            log_missing_experiment_id_header()
+            log_missing_experiment_id_header(path)
         return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
     @fastapi_app.exception_handler(HTTPException)

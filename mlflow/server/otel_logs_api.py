@@ -22,6 +22,7 @@ from opentelemetry.proto.logs.v1.logs_pb2 import LogRecord
 from mlflow.environment_variables import MLFLOW_OTLP_MAX_LOG_RECORDS_PER_REQUEST
 from mlflow.exceptions import MlflowException, MlflowNotImplementedException
 from mlflow.server.handlers import _get_tracking_store
+from mlflow.server.otel_api import log_missing_experiment_id_header
 from mlflow.store.tracing.abstract_store import SpanEventAppend
 from mlflow.tracing.utils import encode_span_id, generate_mlflow_trace_id_from_otel_trace_id
 from mlflow.tracing.utils.otlp import (
@@ -128,6 +129,7 @@ async def export_logs(
 ) -> Response:
     """Attach GenAI events sent as OTLP/HTTP protobuf log records to spans in the experiment."""
     if not x_mlflow_experiment_id.strip():
+        log_missing_experiment_id_header(OTLP_LOGS_PATH)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"The '{MLFLOW_EXPERIMENT_ID_HEADER}' header must not be empty.",
