@@ -142,7 +142,13 @@ describe('ExperimentEvaluationRunsPage new eval runs UI flows', () => {
 
   test.each([true, false])('exports the whole selection only when every run loads (%s)', async (canLoadHiddenRun) => {
     const visibleRun = createMockRun({ index: 1, metrics: [['correctness', 0.9123456]] });
-    const hiddenRun = createMockRun({ index: 2, metrics: [['correctness', 0.7123456]] });
+    const hiddenRun = createMockRun({
+      index: 2,
+      metrics: [
+        ['correctness', 0.7123456],
+        ['latency_only_hidden', 1.5],
+      ],
+    });
     useSearchHandler((req, res, ctx) =>
       res(ctx.json({ runs: req.body.filter?.includes('Test Run 1') ? [visibleRun] : [visibleRun, hiddenRun] })),
     );
@@ -178,7 +184,8 @@ describe('ExperimentEvaluationRunsPage new eval runs UI flows', () => {
           reader.onerror = reject;
           reader.readAsText(blob as Blob);
         });
-        expect(csv).toMatch(/"Test Run 1".*"0\.9123456"\n"Test Run 2".*"0\.7123456"/);
+        expect(csv.split('\n')[0]).toMatch(/,"correctness","latency_only_hidden"$/);
+        expect(csv).toMatch(/"Test Run 1".*"0\.9123456",\n"Test Run 2".*"0\.7123456","1\.5"/);
         expect(error).not.toHaveBeenCalled();
       } else {
         await waitFor(() => expect(error).toHaveBeenCalledWith('Could not download all selected runs. Try again.'));

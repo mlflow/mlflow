@@ -111,6 +111,33 @@ const getLearnMoreLink = () => {
   return 'https://mlflow.org/docs/latest/genai/eval-monitor/quickstart/';
 };
 
+const getEvalRunsUniqueColumns = (runs: RunEntity[]) => {
+  const metricKeys: Set<string> = new Set();
+  const paramKeys: Set<string> = new Set();
+  const tagKeys: Set<string> = new Set();
+  // Using for-of to avoid costlier functions and iterators
+  for (const run of runs) {
+    for (const metric of run.data.metrics ?? []) {
+      metricKeys.add(metric.key);
+    }
+    for (const param of run.data.params ?? []) {
+      paramKeys.add(param.key);
+    }
+    for (const tag of run.data.tags ?? []) {
+      if (isUserFacingTag(tag.key)) {
+        tagKeys.add(tag.key);
+      }
+    }
+  }
+  return [
+    ...Array.from(metricKeys).map((key) =>
+      createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.METRIC, key),
+    ),
+    ...Array.from(paramKeys).map((key) => createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.PARAM, key)),
+    ...Array.from(tagKeys).map((key) => createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.TAG, key)),
+  ];
+};
+
 // `baseline` is only passed with the new UI, so the flag-off page mounts no baseline queries.
 const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBaselineState }) => {
   const { experimentId } = useParams();
@@ -345,37 +372,10 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
     setIsComparisonMode,
   ]);
 
-  /**
-   * Generate a list of unique data columns based on runs' metrics, params, and tags.
-   */
-  const uniqueColumns = useMemo(() => {
-    const metricKeys: Set<string> = new Set();
-    const paramKeys: Set<string> = new Set();
-    const tagKeys: Set<string> = new Set();
-    // Using for-of to avoid costlier functions and iterators
-    for (const run of baselineRun ? [baselineRun, ...(runs ?? [])] : (runs ?? [])) {
-      for (const metric of run.data.metrics ?? []) {
-        metricKeys.add(metric.key);
-      }
-      for (const param of run.data.params ?? []) {
-        paramKeys.add(param.key);
-      }
-      for (const tag of run.data.tags ?? []) {
-        if (isUserFacingTag(tag.key)) {
-          tagKeys.add(tag.key);
-        }
-      }
-    }
-    return [
-      ...Array.from(metricKeys).map((key) =>
-        createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.METRIC, key),
-      ),
-      ...Array.from(paramKeys).map((key) =>
-        createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.PARAM, key),
-      ),
-      ...Array.from(tagKeys).map((key) => createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.TAG, key)),
-    ];
-  }, [baselineRun, runs]);
+  const uniqueColumns = useMemo(
+    () => getEvalRunsUniqueColumns(baselineRun ? [baselineRun, ...(runs ?? [])] : (runs ?? [])),
+    [baselineRun, runs],
+  );
 
   const baseSelectionState = useMemo(() => getEvalRunsBaseSelectionState(enableNewEvalRunsUi), [enableNewEvalRunsUi]);
   const baseColumns = useMemo(() => Object.keys(baseSelectionState), [baseSelectionState]);
@@ -596,7 +596,15 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
         );
       }
 
-      const csv = evalRunsToCsv({ runs: selectedRuns, selectedColumns, uniqueColumns, viewMode, intl, modelNames });
+      const exportColumns = uniq([...uniqueColumns, ...getEvalRunsUniqueColumns(selectedRuns)]);
+      const csv = evalRunsToCsv({
+        runs: selectedRuns,
+        selectedColumns,
+        uniqueColumns: exportColumns,
+        viewMode,
+        intl,
+        modelNames,
+      });
       saveAs(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }), 'runs.csv');
     },
     onError: () => {
