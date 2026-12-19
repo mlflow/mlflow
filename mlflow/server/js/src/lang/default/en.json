@@ -3059,6 +3059,10 @@
     "defaultMessage": "Delete the view \"{name}\"? This removes it from the experiment for everyone.",
     "description": "Confirmation text when deleting a named custom trace view"
   },
+  "7cRPzu": {
+    "defaultMessage": "User experience",
+    "description": "Issue category title for user experience"
+  },
   "7cd+cQ": {
     "defaultMessage": "Trace Archival Retention",
     "description": "Label for displaying the experiment trace archival retention"
@@ -5859,10 +5863,6 @@
     "defaultMessage": "Remove filter",
     "description": "Experiment issues tab > Schedule modal aria label for the remove-filter button"
   },
-  "GWJ0sz": {
-    "defaultMessage": "The agent errors, a tool call fails, or an action does not complete.",
-    "description": "Issue category description for execution"
-  },
   "GWkYrG": {
     "defaultMessage": "Provide a unique prompt name",
     "description": "Placeholder for the new-prompt name input in the playground save-prompt-version modal"
@@ -5930,6 +5930,10 @@
   "Gj+C1W": {
     "defaultMessage": "Breadcrumb",
     "description": "Aria label for experiment page breadcrumb navigation"
+  },
+  "Gk5e4c": {
+    "defaultMessage": "The interaction shows negative user sentiment or feedback (such as a thumbs-down), confusion or friction, or unmet user needs.",
+    "description": "Issue category description for user experience"
   },
   "Gk9Z7W": {
     "defaultMessage": "Created by",
@@ -12743,6 +12747,10 @@
     "defaultMessage": "State",
     "description": "Trace filter field: run state"
   },
+  "bxRyqO": {
+    "defaultMessage": "User experience",
+    "description": "Experiment issues tab > User experience category filter option"
+  },
   "bxdjTE": {
     "defaultMessage": "{count, plural, one {Issue detected: {issueName}} other {# issues detected}}",
     "description": "Tooltip for an issue indicator on a trace span tree node"
@@ -14098,6 +14106,10 @@
   "fyVs2o": {
     "defaultMessage": "Examples:",
     "description": "Text header for examples of logged models search syntax"
+  },
+  "fzVRqi": {
+    "defaultMessage": "The agent takes ineffective actions, uses tools incorrectly, fails to recover from errors, or leaves work incomplete.",
+    "description": "Issue category description for execution"
   },
   "g++0mY": {
     "defaultMessage": "Does the response follow the provided guidelines?",
