@@ -854,7 +854,7 @@ class DatabricksTracingRestStore(RestStore):
             name: The updated name of the assessment.
             expectation: The updated expectation value of the assessment.
             feedback: The updated feedback value of the assessment.
-            rationale: The updated rationale of the feedback. Not applicable for expectations.
+            rationale: The updated rationale of the assessment.
             metadata: Additional metadata for the assessment.
         """
         if expectation is not None and feedback is not None:
