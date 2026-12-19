@@ -1,10 +1,7 @@
-"""
-Import ATIF v2.0 `trajectories` documents as MLflow traces.
-
-Spec: https://atif.harborframework.com/spec/v2.0.md
-"""
+"""Import ATIF v2.0 `trajectories` documents (https://atif.harborframework.com) as traces."""
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 from os import PathLike
 from pathlib import Path
@@ -12,12 +9,7 @@ from typing import Any
 
 from mlflow.entities import LiveSpan, NoOpSpan, SpanStatusCode, SpanType
 from mlflow.exceptions import MlflowException
-from mlflow.tracing.constant import (
-    CostKey,
-    SpanAttributeKey,
-    TokenUsageKey,
-    TraceMetadataKey,
-)
+from mlflow.tracing.constant import CostKey, SpanAttributeKey, TokenUsageKey, TraceMetadataKey
 from mlflow.tracing.fluent import _set_sampling_ratio_override, start_span_no_context
 from mlflow.tracking.fluent import flush_trace_async_logging
 
@@ -121,7 +113,7 @@ def _log_trajectory(
     steps = sorted(steps, key=lambda s: int(s.get("step_id") or 0))
     start_ns = (
         _first_time(trajectory.get("start_time"), *(s.get("start_time") for s in steps))
-        or _now_ns()
+        or time.time_ns()
     )
 
     metadata = {TRAJECTORY_ID_METADATA: record["trajectory_id"]}
@@ -293,7 +285,3 @@ def _parse_time(value: str | None) -> int | None:
 
 def _first_time(*values: str | None) -> int | None:
     return min((t for v in values if (t := _parse_time(v)) is not None), default=None)
-
-
-def _now_ns() -> int:
-    return int(datetime.now(timezone.utc).timestamp() * 1e9)

@@ -80,6 +80,8 @@ def test_import_trajectory_as_trace(tmp_path):
     path.write_text("".join(json.dumps(r) + "\n" for r in records))
 
     [trace_id] = import_atif(path, tags={"source": "harbor"})
+    [text_trace_id] = import_atif(path.read_text())
+    assert mlflow.get_trace(text_trace_id).info.trace_metadata[TRAJECTORY_ID_METADATA] == "traj-1"
 
     trace = mlflow.get_trace(trace_id)
     assert trace.info.state == TraceState.OK
@@ -161,12 +163,6 @@ def test_import_failures_and_lineage():
     assert statuses[SpanType.TOOL] == SpanStatusCode.ERROR
 
 
-def test_import_ndjson_text():
-    text = "".join(json.dumps(r) + "\n" for r in [_META, *_trajectory("t", _STEPS[:1])])
-    [trace_id] = import_atif(text)
-    assert mlflow.get_trace(trace_id).info.trace_metadata[TRAJECTORY_ID_METADATA] == "t"
-
-
 @pytest.mark.parametrize(
     ("records", "match"),
     [
@@ -189,22 +185,15 @@ def test_import_ignores_trace_sampling(monkeypatch):
     mlflow.tracing.reset()
     records = [_META, *(r for i in range(3) for r in _trajectory(f"t{i}", _STEPS[:1]))]
 
-    trace_ids = import_atif(records)
+    traces = [mlflow.get_trace(t) for t in import_atif(records)]
 
-    assert [mlflow.get_trace(t).info.trace_metadata[TRAJECTORY_ID_METADATA] for t in trace_ids] == [
-        "t0",
-        "t1",
-        "t2",
-    ]
+    assert [t.info.trace_metadata[TRAJECTORY_ID_METADATA] for t in traces] == ["t0", "t1", "t2"]
 
 
 def test_import_raises_when_tracing_disabled():
     mlflow.tracing.disable()
-    try:
-        with pytest.raises(MlflowException, match="Tracing is disabled"):
-            import_atif([_META, *_trajectory("t", _STEPS[:1])])
-    finally:
-        mlflow.tracing.enable()
+    with pytest.raises(MlflowException, match="Tracing is disabled"):
+        import_atif([_META, *_trajectory("t", _STEPS[:1])])
 
 
 def test_import_rejects_malformed_trajectory():
