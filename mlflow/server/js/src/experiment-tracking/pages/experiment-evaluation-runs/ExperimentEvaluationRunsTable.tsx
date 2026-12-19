@@ -17,7 +17,6 @@ import {
   EVAL_RUNS_UNSELECTABLE_COLUMNS,
   EvalRunsTableColumnId,
   EvalRunsTableKeyedColumnPrefix,
-  getExperimentEvalRunsDefaultColumns,
 } from './ExperimentEvaluationRunsTable.constants';
 import { EvalRunsColumnHeaderMenu, EvalRunsHeaderSortToggle } from './EvalRunsColumnHeaderMenu';
 import type { ColumnSizingState, OnChangeFn, SortDirection, SortingState } from '@tanstack/react-table';
@@ -26,11 +25,7 @@ import type { ExpandedState, Row, RowSelectionState } from '@tanstack/react-tabl
 import { ExperimentEvaluationRunsTableRow } from './ExperimentEvaluationRunsTableRow';
 import type { DatasetWithRunType } from '../../components/experiment-page/components/runs/ExperimentViewDatasetDrawer';
 import { useCallback, useMemo, useRef, useState, forwardRef, type CSSProperties } from 'react';
-import { KeyedValueCell, SortableHeaderCell } from './ExperimentEvaluationRunsTableCellRenderers';
-import {
-  getEvalRunCellValueBasedOnColumn,
-  parseEvalRunsTableKeyedColumnKey,
-} from './ExperimentEvaluationRunsTable.utils';
+import { getVisibleEvalRunsColumns } from './ExperimentEvaluationRunsTable.utils';
 import type { RunEntityOrGroupData } from './ExperimentEvaluationRunsPage.utils';
 import { containsRun, pinBaselineRows } from './evalRunsRowSelection';
 import type { RunEntity, RunEntityWithChildren } from '../../types';
@@ -150,35 +145,7 @@ export const ExperimentEvaluationRunsTable = forwardRef<HTMLDivElement, Experime
     }, []);
 
     const columns = useMemo(() => {
-      const allColumns = getExperimentEvalRunsDefaultColumns(viewMode, enableNewEvalRunsUi);
-
-      // add a column for each available metric, param, or tag
-      uniqueColumns.forEach((column) => {
-        const parsedColumn = parseEvalRunsTableKeyedColumnKey(column);
-        const isMetricColumn = parsedColumn?.columnType === EvalRunsTableKeyedColumnPrefix.METRIC;
-
-        allColumns.push({
-          id: column,
-          accessorFn: (row) => {
-            if ('subRuns' in row) {
-              return undefined;
-            }
-            return getEvalRunCellValueBasedOnColumn(column, row);
-          },
-          cell: KeyedValueCell,
-          header: SortableHeaderCell,
-          enableSorting: true,
-          // Use 'basic' (numeric) sorting for metrics, 'alphanumeric' for params/tags
-          sortingFn: isMetricColumn ? 'basic' : 'alphanumeric',
-          meta: {
-            styles: {
-              minWidth: 100,
-              maxWidth: 200,
-            },
-          },
-        });
-      });
-      const filtered = allColumns.filter((column) => selectedColumns[column.id ?? '']);
+      const filtered = getVisibleEvalRunsColumns(viewMode, enableNewEvalRunsUi, uniqueColumns, selectedColumns);
       if (!enableNewEvalRunsUi) {
         return filtered;
       }
