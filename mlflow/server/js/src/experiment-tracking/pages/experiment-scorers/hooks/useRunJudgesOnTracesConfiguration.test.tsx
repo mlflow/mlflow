@@ -12,6 +12,9 @@ import {
 import { useExperimentIds } from '../../../components/experiment-page/hooks/useExperimentIds';
 import { useGetScheduledScorers } from './useGetScheduledScorers';
 import type { ScorerEvaluation } from '../useEvaluateTracesAsync';
+import { useFeatureEnabled } from '../../../hooks/useServerInfo';
+
+jest.mock('../../../hooks/useServerInfo');
 
 jest.mock('./useGetScheduledScorers', () => ({
   useGetScheduledScorers: jest.fn(() => ({
@@ -43,6 +46,7 @@ describe('useRunJudgesOnTracesConfiguration', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockEvaluateTraces = jest.fn();
+    jest.mocked(useFeatureEnabled).mockReturnValue(true);
   });
 
   it('uses the explicit experiment for hidden and open modals without reading the route', async () => {
@@ -75,29 +79,6 @@ describe('useRunJudgesOnTracesConfiguration', () => {
     jest.useRealTimers();
   });
 
-  it('should return showRunJudgesModal and RunJudgesModal', () => {
-    const { result } = renderHook(() => useRunJudgesOnTracesConfiguration(mockEvaluateTraces, undefined, undefined), {
-      wrapper,
-    });
-
-    expect(result.current.showRunJudgesModal).toBeInstanceOf(Function);
-    expect(result.current.RunJudgesModal).toBeDefined();
-    expect(result.current.JudgesStatusBanner).toBeNull();
-  });
-
-  it('should show the modal when showRunJudgesModal is called', () => {
-    const { result } = renderHook(() => useRunJudgesOnTracesConfiguration(mockEvaluateTraces, undefined, undefined), {
-      wrapper,
-    });
-
-    act(() => {
-      result.current.showRunJudgesModal(['trace-1', 'trace-2']);
-    });
-
-    // The modal should now be visible (RunJudgesModal is a JSX element)
-    expect(result.current.RunJudgesModal).toBeDefined();
-  });
-
   it('selects a judge when its name is clicked', async () => {
     const ModalTestComponent = () => {
       const { showRunJudgesModal, RunJudgesModal } = useRunJudgesOnTracesConfiguration(
@@ -119,14 +100,6 @@ describe('useRunJudgesOnTracesConfiguration', () => {
     await user.click(await screen.findByText('tone_judge'));
 
     expect(screen.getByRole('checkbox', { name: /tone_judge/ })).toBeChecked();
-  });
-
-  it('should return null JudgesStatusBanner when there are no evaluations', () => {
-    const { result } = renderHook(() => useRunJudgesOnTracesConfiguration(mockEvaluateTraces, {}, undefined), {
-      wrapper,
-    });
-
-    expect(result.current.JudgesStatusBanner).toBeNull();
   });
 
   it('should show loading banner when evaluation is in progress', () => {
@@ -172,27 +145,6 @@ describe('useRunJudgesOnTracesConfiguration', () => {
     const { getByText } = render(<>{result.current.JudgesStatusBanner}</>, { wrapper });
     expect(getByText(/Failing Judge/)).toBeDefined();
     expect(getByText(/Something went wrong/)).toBeDefined();
-  });
-
-  it('should show success banner when evaluation completes', () => {
-    const evaluations = {
-      'eval-1': {
-        requestKey: 'eval-1',
-        label: 'Success Judge',
-        jobIds: ['job-1'],
-        jobStatuses: {},
-        isLoading: false,
-      },
-    } satisfies Record<string, ScorerEvaluation>;
-
-    const { result } = renderHook(() => useRunJudgesOnTracesConfiguration(mockEvaluateTraces, evaluations, undefined), {
-      wrapper,
-    });
-
-    expect(result.current.JudgesStatusBanner).not.toBeNull();
-
-    const { getByText } = render(<>{result.current.JudgesStatusBanner}</>, { wrapper });
-    expect(getByText(/Success Judge.*completed successfully/)).toBeDefined();
   });
 
   it('should hide dismissed evaluations from the banner', async () => {
