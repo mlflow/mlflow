@@ -445,6 +445,10 @@ const sidebarsClassicML: SidebarsConfig = {
               type: 'doc',
               id: 'deployment/deploy-model-to-modal/index',
             },
+            {
+              type: 'doc',
+              id: 'deployment/databricks-high-availability/index',
+            },
           ],
           link: {
             type: 'doc',
