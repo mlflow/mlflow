@@ -271,9 +271,8 @@ def context_hash(context: dict[str, Any]) -> str:
         for run in context["failed_runs"]
     ]
     context = {**context, "failed_runs": sorted(runs, key=lambda run: run["run_id"])}
-    # Unrelated base pushes shouldn't consume the PR budget for the same failed CI.
-    if not context.get("conflicting"):
-        context.pop("base_sha", None)
+    # Patches merge the captured base. A newer tip alone doesn't invalidate or renew a plan.
+    context.pop("base_sha", None)
     return hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
 
 
@@ -773,7 +772,7 @@ def prepare(args: argparse.Namespace) -> int:
     return 0
 
 
-def check_staged_patch(git: Callable[..., str], baseline: str) -> None:
+def check_staged_patch(git: Callable[..., str], baseline: str, conflicts: list[str]) -> None:
     def names(*args: str) -> list[str]:
         return [name for name in git(*args).split("\0") if name]
 
@@ -806,8 +805,12 @@ def check_staged_patch(git: Callable[..., str], baseline: str) -> None:
     def tests(source: list[tuple[str, str]]) -> set[tuple[str, str]]:
         return {(f, m[1] or m[3]) for f, line in source if (m := TEST_DEFINITION_RE.match(line))}
 
-    if dropped := sorted(tests(removed) - tests(added)):
-        raise ValueError(f"fix.patch removes tests: {dropped}")
+    dropped = tests(removed) - tests(added)
+    # Both sides can define the same test. The surviving copy may be unchanged in the diff.
+    for path in {path for path, _ in dropped}.intersection(conflicts):
+        dropped -= tests([(path, line) for line in git("show", f":{path}").splitlines()])
+    if dropped:
+        raise ValueError(f"fix.patch removes tests: {sorted(dropped)}")
 
 
 def patch_action(
@@ -821,7 +824,7 @@ def patch_action(
         prepare_merge(checkout, context) if plan["merge_base"] else (context["head_sha"], [])
     )
     git("apply", "--index", "--whitespace=error", "--", out_dir / "fix.patch")
-    check_staged_patch(git, baseline)
+    check_staged_patch(git, baseline, conflicts)
     for path in conflicts:
         if not (checkout / path).is_file() or CONFLICT_MARKER.search(
             (checkout / path).read_bytes()
@@ -900,12 +903,11 @@ def validate(args: argparse.Namespace) -> int:
     if args.refresh:
         # The agent and the other PRs in the matrix can take long enough for CI to change.
         prs = fetch_prs(REPO, [str(context["number"])])
+        # GitHub can temporarily report UNKNOWN while recalculating after a base push.
+        if context["conflicting"] and prs and prs[0]["mergeable"] == "UNKNOWN":
+            prs[0]["mergeable"] = "CONFLICTING"
         current = select_candidates(prs, parse_max_retries(os.environ.get("MAX_RETRIES") or "3"))
-        if (
-            not current
-            or context_hash(current[0]) != context_hash(context)
-            or (plan["merge_base"] and current[0]["base_sha"] != context["base_sha"])
-        ):
+        if not current or context_hash(current[0]) != context_hash(context):
             write_step_summary("Skipping stale plan. The PR, its checks or the budget changed.")
             return 0
     actions = plan_actions(plan)

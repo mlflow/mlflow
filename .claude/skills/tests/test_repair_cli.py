@@ -258,7 +258,7 @@ def test_rerun_protect_last(
     [
         ({"head_sha": "moved"}, False, False),
         ({"failed_runs": []}, False, False),
-        ({"base_sha": "moved"}, True, False),
+        ({"base_sha": "moved"}, True, True),
         ({"base_sha": "moved"}, False, True),
     ],
 )
@@ -283,7 +283,8 @@ def test_refresh_before_apply(
     select.assert_called_once()
     output = tmp_path / "output"
     if eligible:
-        assert output.read_text() == "eligible=true\noperation=rerun\n"
+        operation = "merge_base" if merge else "rerun"
+        assert output.read_text() == f"eligible=true\noperation={operation}\n"
     else:
         assert not output.exists()
 
@@ -294,6 +295,30 @@ MERGE_PLAN = {
     "commit_message": "Fix regression",
     "run_ids": [],
 }
+
+
+@pytest.mark.parametrize("mergeable", ["CONFLICTING", "UNKNOWN"])
+@pytest.mark.parametrize(
+    ("plan", "operation"), [(MERGE_PLAN, "patch"), (PLAN | {"run_ids": []}, "")]
+)
+def test_refresh_conflict_after_base_push(
+    cli: ModuleType,
+    args: argparse.Namespace,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mergeable: str,
+    plan: dict[str, Any],
+    operation: str,
+) -> None:
+    pr = PR | {"mergeable": "CONFLICTING"}
+    (context,) = cli.select_candidates([pr], max_retries=3)
+    args.context_path.write_text(json.dumps(context))
+    updated = pr | {"mergeable": mergeable, "baseRef": {"target": {"oid": "new"}}}
+    monkeypatch.setattr(cli, "fetch_prs", Mock(return_value=[updated]))
+    monkeypatch.setattr(cli, "load_plan", Mock(return_value=plan))
+    assert cli.validate(args) == 0
+    assert (tmp_path / "output").read_text() == f"eligible=true\noperation={operation}\n"
+    assert cli.context_hash(context) == cli.context_hash(context | {"base_sha": "new"})
 
 
 def git(repo: Path, *args: str | Path) -> str:
@@ -432,6 +457,34 @@ def test_reject_modify_delete_conflict(
     context["head_sha"] = git(checkout, "rev-parse", "HEAD")
     with pytest.raises(ValueError, match="Unsupported merge conflict"):
         cli.prepare_merge(checkout, context)
+
+
+@pytest.mark.parametrize("keep_unique", [True, False])
+def test_preserve_tests_in_merge_conflict(
+    cli: ModuleType, checkout: Path, context: dict[str, Any], tmp_path: Path, keep_unique: bool
+) -> None:
+    path = checkout / "tests/test_impl.py"
+    shared = "def test_impl():\n"
+    unique = "def test_unique(): pass\n"
+    git(checkout, "checkout", "master")
+    path.write_text(f"# upstream\n{shared}    assert 2\n{unique}")
+    git(checkout, "commit", "-am", "Update tests upstream")
+    context["base_sha"] = git(checkout, "rev-parse", "HEAD")
+    git(checkout, "checkout", "--detach", context["head_sha"])
+    path.write_text(f"# PR\n{shared}    assert 1\n")
+    git(checkout, "commit", "-am", "Update test on PR")
+    context["head_sha"] = git(checkout, "rev-parse", "HEAD")
+
+    tree, _ = cli.prepare_merge(checkout, context)
+    assert path.read_text().count(shared) == 2
+    (checkout / "mlflow/conflict.py").write_text("resolved\n")
+    path.write_text(f"{shared}    assert 1\n    assert 2\n" + (unique if keep_unique else ""))
+    save_patch(checkout, tree)
+    if keep_unique:
+        cli.patch_action(context, MERGE_PLAN, dry_run=True, out_dir=tmp_path)
+    else:
+        with pytest.raises(ValueError, match="removes tests.*test_unique"):
+            cli.patch_action(context, MERGE_PLAN, dry_run=True, out_dir=tmp_path)
 
 
 @pytest.mark.parametrize("merge_base", [False, True])
