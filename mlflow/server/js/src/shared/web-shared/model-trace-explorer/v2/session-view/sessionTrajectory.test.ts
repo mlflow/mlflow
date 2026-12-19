@@ -125,6 +125,53 @@ describe('extractSessionTurnTrajectory', () => {
     ]);
   });
 
+  it("keeps a tool's own child spans out of the trajectory", () => {
+    const nested = (name: string, parent: string, time: [number, number], type: string) =>
+      span(name, parent, time, { 'mlflow.spanType': type, 'mlflow.spanOutputs': { reasoning: 'inner thinking' } });
+    const { steps } = extractSessionTurnTrajectory(
+      createTrace([
+        root({ query: 'Q' }, { answer: 'A' }),
+        tool('research_agent', [1, 5]),
+        nested('inner_llm', 'research_agent', [2, 3], 'CHAT_MODEL'),
+        nested('web_search', 'research_agent', [3, 4], 'TOOL'),
+        tool('summarize', [6, 7]),
+      ]),
+    );
+
+    expect(steps).toMatchObject([
+      { kind: 'tool_group', group: { isParallel: false, items: [{ name: 'research_agent' }, { name: 'summarize' }] } },
+    ]);
+  });
+
+  it('splits chat-message tool calls around each round of reasoning', () => {
+    const call = (id: string, name: string) => ({ id, type: 'function', function: { name, arguments: '{}' } });
+    const { steps } = extractSessionTurnTrajectory(
+      createTrace([
+        root(
+          { query: 'Q' },
+          { answer: 'A' },
+          {
+            'mlflow.chat.messages': [
+              { role: 'user', content: 'Q' },
+              { role: 'assistant', content: '', reasoning: 'first search', tool_calls: [call('c1', 'search')] },
+              { role: 'tool', tool_call_id: 'c1', content: 'found' },
+              { role: 'assistant', content: '', reasoning: 'now fetch', tool_calls: [call('c2', 'fetch')] },
+              { role: 'tool', tool_call_id: 'c2', content: 'page' },
+              { role: 'assistant', content: 'A' },
+            ],
+          },
+        ),
+      ]),
+    );
+
+    expect(steps).toMatchObject([
+      { kind: 'thought', text: 'first search' },
+      { kind: 'tool_group', group: { items: [{ name: 'search' }] } },
+      { kind: 'thought', text: 'now fetch' },
+      { kind: 'tool_group', group: { items: [{ name: 'fetch' }] } },
+    ]);
+  });
+
   it('builds bubble previews from key-value inputs and outputs', () => {
     const result = extractSessionTurnTrajectory(
       createTrace([root({ user_id: 'u1', query: 'What is MLflow?' }, { answer: 'An ML platform.' })]),

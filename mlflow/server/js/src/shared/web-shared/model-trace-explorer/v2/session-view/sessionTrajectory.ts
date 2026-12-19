@@ -129,6 +129,8 @@ function extractTrajectoryStepsFromTree(rootSpan: ModelTraceSpanNode, traceId: s
   const walk = (node: ModelTraceSpanNode) => {
     if (node !== rootSpan && (node.type === ModelSpanType.TOOL || isLlmSpan(node))) {
       relevantSpans.push(node);
+      // A tool is a leaf of the trajectory; its own child spans stay in the span tree.
+      if (node.type === ModelSpanType.TOOL) return;
     }
     node.children?.forEach(walk);
   };
@@ -182,17 +184,17 @@ function extractTrajectoryStepsFromTree(rootSpan: ModelTraceSpanNode, traceId: s
   chatMessages.forEach((msg) => {
     if (msg.role === 'tool' && msg.tool_call_id) toolOutputByCallId.set(msg.tool_call_id, serializeValue(msg.content));
   });
-  const fallbackTools: SessionToolCallItem[] = [];
   chatMessages.forEach((msg, mIdx) => {
     if (msg.role !== 'assistant') return;
     if (msg.reasoning?.trim()) {
+      flushTools();
       steps.push({ kind: 'thought', key: `${traceId}-chat-thought-${mIdx}`, text: msg.reasoning.trim() });
     }
     msg.tool_calls?.forEach((call, idx) => {
       const argsJson = call.function.arguments ?? '';
       const outputText = call.id ? (toolOutputByCallId.get(call.id) ?? '') : '';
-      fallbackTools.push({
-        id: call.id || `${traceId}-tc-${fallbackTools.length}-${idx}`,
+      pendingTools.push({
+        id: call.id || `${traceId}-tc-${mIdx}-${idx}`,
         name: call.function.name || 'tool',
         argsJson,
         outputText,
@@ -202,7 +204,7 @@ function extractTrajectoryStepsFromTree(rootSpan: ModelTraceSpanNode, traceId: s
       });
     });
   });
-  if (fallbackTools.length > 0) steps.push(toolGroupStep(`${traceId}-tg-0`, fallbackTools));
+  flushTools();
 
   return steps;
 }
