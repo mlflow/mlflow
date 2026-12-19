@@ -281,10 +281,14 @@ class GeminiAdapter(ProviderAdapter):
 
         # Mirror Google's OpenAI compatibility layer: https://ai.google.dev/gemini-api/docs/openai
         if (reasoning_effort := payload.pop("reasoning_effort", None)) is not None:
+            level = {"none": "minimal", "xhigh": "high", "max": "high"}.get(
+                reasoning_effort, reasoning_effort
+            )
+            # Gemini Pro models do not support the "minimal" thinking level.
+            if level == "minimal" and "pro" in (config.model.name or "").lower():
+                level = "low"
             generation_config = gemini_payload.setdefault("generationConfig", {})
-            generation_config["thinkingConfig"] = {
-                "thinkingLevel": "minimal" if reasoning_effort == "none" else reasoning_effort
-            }
+            generation_config["thinkingConfig"] = {"thinkingLevel": level}
 
         # Transform response_format for Gemini structured outputs
         if response_format := payload.pop("response_format", None):
