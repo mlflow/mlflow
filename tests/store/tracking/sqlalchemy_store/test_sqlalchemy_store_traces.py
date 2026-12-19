@@ -12992,3 +12992,17 @@ def test_log_spans_links_genai_semconv_prompts(store: SqlAlchemyStore) -> None:
     # Logging the spans again doesn't duplicate the link.
     store.log_spans(experiment_id, spans[:1])
     assert store.get_trace_info(trace_id).tags[TraceTagKey.LINKED_PROMPTS] == tag
+
+
+def test_log_spans_skips_semconv_prompt_link_for_dropped_trace(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("test_semconv_prompts_dropped")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    span = create_test_span(
+        trace_id, attributes={"gen_ai.prompt.name": "greeting", "gen_ai.prompt.version": "2"}
+    )
+    # With no create attempts, the new trace is dropped and its spans aren't stored.
+    with mock.patch("mlflow.store.tracing.sqlalchemy_store._LOG_SPANS_MAX_TRACE_CREATE_RETRIES", 0):
+        store.log_spans(experiment_id, [span])
+
+    traces, _ = store.search_traces([experiment_id], filter_string='prompt = "greeting/2"')
+    assert traces == []

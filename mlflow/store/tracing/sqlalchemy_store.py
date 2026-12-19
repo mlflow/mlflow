@@ -3018,9 +3018,11 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         # The `prompt` search filter reads entity associations, which live in the tracking store.
         # Their ids are capped in length, so a longer "name/version" is linked by the tag only.
         max_id_length = SqlEntityAssociation.destination_id.type.length
-        for trace_id, agg in trace_aggregates.items():
+        for trace_id in all_trace_ids:
             if prompts := [
-                p for p in agg.linked_prompts if len(f"{p.name}/{p.version}") <= max_id_length
+                p
+                for p in trace_aggregates[trace_id].linked_prompts
+                if len(f"{p.name}/{p.version}") <= max_id_length
             ]:
                 self._tracking_store.link_prompts_to_trace(trace_id, prompts)
 
