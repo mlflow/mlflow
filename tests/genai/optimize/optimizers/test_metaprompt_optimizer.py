@@ -1,12 +1,16 @@
 import json
+from functools import partial
 from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
+import requests
 
 from mlflow.exceptions import MlflowException
 from mlflow.genai.optimize.optimizers.metaprompt_optimizer import MetaPromptOptimizer
 from mlflow.genai.optimize.types import EvaluationResultRecord, PromptOptimizerOutput
+from mlflow.genai.utils.llm_utils import _call_llm
+from mlflow.protos.databricks_pb2 import REQUEST_LIMIT_EXCEEDED
 
 _CALL_LLM = "mlflow.genai.utils.llm_utils._call_llm"
 
@@ -399,7 +403,8 @@ def test_optimize_strips_extra_vars_from_no_variable_prompt(sample_train_data):
         assert result.optimized_prompts["instruction"] == "Please answer: {{question}}"
 
 
-def test_optimize_preserves_template_variables(sample_train_data):
+@pytest.mark.parametrize("use_train_data", [False, True], ids=["zero_shot", "few_shot"])
+def test_optimize_raises_when_template_variables_are_dropped(sample_train_data, use_train_data):
     # Mock response that drops the {{question}} variable
     mock_response = Mock()
     mock_response.choices = [Mock()]
@@ -413,16 +418,124 @@ def test_optimize_preserves_template_variables(sample_train_data):
     with patch(_CALL_LLM, return_value=mock_response):
         optimizer = MetaPromptOptimizer(reflection_model="openai:/gpt-4o")
 
-        result = optimizer.optimize(
+        # The original prompts are not returned, because the caller would register them as
+        # optimized prompts.
+        with pytest.raises(MlflowException, match="Template variables mismatch"):
+            optimizer.optimize(
+                eval_fn=mock_eval_fn,
+                train_data=sample_train_data if use_train_data else [],
+                target_prompts=prompts,
+                enable_tracking=False,
+            )
+
+
+@pytest.mark.parametrize("use_train_data", [False, True], ids=["zero_shot", "few_shot"])
+def test_optimize_raises_when_the_reflection_call_fails(
+    sample_train_data, sample_target_prompts, use_train_data
+):
+    rejection = MlflowException(
+        "Budget limit exceeded. Request rejected.", error_code=REQUEST_LIMIT_EXCEEDED
+    )
+
+    with patch(_CALL_LLM, side_effect=rejection):
+        optimizer = MetaPromptOptimizer(reflection_model="gateway:/my-endpoint")
+        with pytest.raises(MlflowException, match="Budget limit exceeded") as exc_info:
+            optimizer.optimize(
+                eval_fn=mock_eval_fn,
+                train_data=sample_train_data if use_train_data else [],
+                target_prompts=sample_target_prompts,
+                enable_tracking=False,
+            )
+
+    assert exc_info.value.error_code == "REQUEST_LIMIT_EXCEEDED"
+
+
+def test_optimize_keeps_the_http_status_of_a_litellm_rejection(sample_target_prompts):
+    # Like `litellm.RateLimitError`, which LiteLLM raises when the gateway rejects a request
+    # with HTTP 429.
+    class RateLimitError(Exception):
+        status_code = 429
+
+    with patch(_CALL_LLM, side_effect=RateLimitError("Budget limit exceeded. Request rejected.")):
+        optimizer = MetaPromptOptimizer(reflection_model="gateway:/my-endpoint")
+        with pytest.raises(MlflowException, match="Budget limit exceeded") as exc_info:
+            optimizer.optimize(
+                eval_fn=mock_eval_fn,
+                train_data=[],
+                target_prompts=sample_target_prompts,
+                enable_tracking=False,
+            )
+
+    assert exc_info.value.get_http_status_code() == 429
+
+
+@pytest.mark.parametrize("use_train_data", [False, True], ids=["zero_shot", "few_shot"])
+def test_optimize_keeps_gateway_rejection_status_without_litellm(
+    monkeypatch, sample_train_data, sample_target_prompts, use_train_data
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_URI", "http://127.0.0.1:5000")
+    response = requests.Response()
+    response.status_code = 429
+    response._content = b'{"error": "Budget limit exceeded"}'
+
+    with (
+        patch("mlflow.genai.utils.llm_utils._is_litellm_available", return_value=False),
+        patch("requests.post", return_value=response) as post,
+        patch(_CALL_LLM, side_effect=partial(_call_llm, num_retries=0)),
+        pytest.raises(MlflowException, match="Budget limit exceeded") as exc_info,
+    ):
+        MetaPromptOptimizer(reflection_model="gateway:/my-endpoint").optimize(
             eval_fn=mock_eval_fn,
-            train_data=sample_train_data,
-            target_prompts=prompts,
+            train_data=sample_train_data if use_train_data else [],
+            target_prompts=sample_target_prompts,
             enable_tracking=False,
         )
 
-        # Should keep original prompts due to validation failure
-        # (caught as exception and logged as warning)
-        assert "{{question}}" in result.optimized_prompts["instruction"]
+    post.assert_called_once()
+    assert exc_info.value.get_http_status_code() == 429
+
+
+@pytest.mark.parametrize("use_train_data", [False, True], ids=["zero_shot", "few_shot"])
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("not JSON", "Failed to parse reflection model response as JSON"),
+        ("[]", "Expected JSON object"),
+        ('{"instruction": 1}', "must be a string"),
+        ("{}", "Prompts missing"),
+        ('{"unexpected": "Answer {{question}}"}', "Unexpected prompts"),
+    ],
+)
+def test_optimize_raises_on_invalid_reflection_response(
+    sample_train_data, sample_target_prompts, use_train_data, content, message
+):
+    response = Mock(choices=[Mock(message=Mock(content=content))])
+    with (
+        patch(_CALL_LLM, return_value=response),
+        pytest.raises(MlflowException, match=message),
+    ):
+        MetaPromptOptimizer(reflection_model="gateway:/my-endpoint").optimize(
+            eval_fn=mock_eval_fn,
+            train_data=sample_train_data if use_train_data else [],
+            target_prompts=sample_target_prompts,
+            enable_tracking=False,
+        )
+
+
+@pytest.mark.parametrize("use_train_data", [False, True], ids=["zero_shot", "few_shot"])
+def test_optimize_keeps_a_valid_unchanged_response(
+    sample_train_data, sample_target_prompts, use_train_data
+):
+    response = Mock(choices=[Mock(message=Mock(content=json.dumps(sample_target_prompts)))])
+    with patch(_CALL_LLM, return_value=response):
+        result = MetaPromptOptimizer(reflection_model="gateway:/my-endpoint").optimize(
+            eval_fn=mock_eval_fn,
+            train_data=sample_train_data if use_train_data else [],
+            target_prompts=sample_target_prompts,
+            enable_tracking=False,
+        )
+
+    assert result.optimized_prompts == sample_target_prompts
 
 
 def test_optimize_with_multiple_prompts(sample_train_data, sample_target_prompts_multiple):
