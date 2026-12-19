@@ -113,6 +113,10 @@ def test_media_parts_become_openai_content_parts():
                 },
             },
             {"type": "video", "source": {"uri": "blobs/sha256/cd", "media_type": "video/mp4"}},
+            {
+                "type": "video",
+                "source": {"uri": "data:video/mp4;base64,AAAA", "media_type": "video/mp4"},
+            },
         ],
     }
     trace = _import([user, _agent_step()])
@@ -130,6 +134,7 @@ def test_media_parts_become_openai_content_parts():
             {"type": "input_audio", "input_audio": {"data": audio_data, "format": "wav"}},
             {"type": "text", "text": "[image: x.png]"},
             {"type": "text", "text": "[video: blobs/sha256/cd]"},
+            {"type": "text", "text": "[video: video/mp4]"},
         ],
     }
 
