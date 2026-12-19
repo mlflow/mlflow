@@ -420,6 +420,8 @@ class GenAiSemconvKey:
     USAGE_CACHE_WRITE_INPUT_TOKENS = "gen_ai.usage.cache_write.input_tokens"
     INPUT_MESSAGES = "gen_ai.input.messages"
     OUTPUT_MESSAGES = "gen_ai.output.messages"
+    RETRIEVAL_QUERY_TEXT = "gen_ai.retrieval.query.text"
+    RETRIEVAL_DOCUMENTS = "gen_ai.retrieval.documents"
     SYSTEM_INSTRUCTIONS = "gen_ai.system_instructions"
     REQUEST_TEMPERATURE = "gen_ai.request.temperature"
     REQUEST_MAX_TOKENS = "gen_ai.request.max_tokens"
@@ -431,3 +433,4 @@ class GenAiSemconvKey:
     TOOL_CALL_ARGUMENTS = "gen_ai.tool.call.arguments"
     TOOL_CALL_RESULT = "gen_ai.tool.call.result"
     AGENT_NAME = "gen_ai.agent.name"
+    WORKFLOW_NAME = "gen_ai.workflow.name"

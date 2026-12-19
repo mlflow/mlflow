@@ -44,11 +44,25 @@ from tests.tracing.helper import create_otlp_ingested_span
         (TraceloopTranslator, "tool", SpanType.TOOL),
         (GenAiTranslator, "chat", SpanType.CHAT_MODEL),
         (GenAiTranslator, "create_agent", SpanType.AGENT),
+        (GenAiTranslator, "create_memory", SpanType.MEMORY),
+        (GenAiTranslator, "create_memory_store", SpanType.MEMORY),
+        (GenAiTranslator, "delete_memory", SpanType.MEMORY),
+        (GenAiTranslator, "delete_memory_store", SpanType.MEMORY),
         (GenAiTranslator, "embeddings", SpanType.EMBEDDING),
         (GenAiTranslator, "execute_tool", SpanType.TOOL),
         (GenAiTranslator, "generate_content", SpanType.LLM),
         (GenAiTranslator, "invoke_agent", SpanType.AGENT),
+        (GenAiTranslator, "fetch_response", SpanType.TASK),
+        (GenAiTranslator, "invoke_runner", SpanType.CHAIN),
+        (GenAiTranslator, "invoke_workflow", SpanType.WORKFLOW),
+        (GenAiTranslator, "plan", SpanType.TASK),
+        (GenAiTranslator, "realtime_inference", SpanType.CHAT_MODEL),
+        (GenAiTranslator, "retrieval", SpanType.RETRIEVER),
+        (GenAiTranslator, "search_memory", SpanType.MEMORY),
         (GenAiTranslator, "text_completion", SpanType.LLM),
+        (GenAiTranslator, "update_memory", SpanType.MEMORY),
+        (GenAiTranslator, "upsert_memory", SpanType.MEMORY),
+        (GenAiTranslator, "user_speech", SpanType.TASK),
         (LangfuseTranslator, "generation", SpanType.LLM),
         (LangfuseTranslator, "embedding", SpanType.EMBEDDING),
         (LangfuseTranslator, "tool", SpanType.TOOL),
@@ -72,6 +86,57 @@ def test_translate_span_type_from_otel(
     attributes = {translator.SPAN_KIND_ATTRIBUTE_KEY: otel_kind}
     result = translate_span_type_from_otel(attributes)
     assert result == expected_type
+
+
+@pytest.mark.parametrize("query", [' {"language":"python"} ', '["python"]'])
+@pytest.mark.parametrize("encoded", [False, True], ids=["otlp", "mlflow"])
+def test_translate_genai_retrieval_query_as_text(query, encoded):
+    key = "gen_ai.retrieval.query.text"
+    span = create_otlp_ingested_span({
+        "gen_ai.operation.name": "retrieval",
+        key: json.dumps(query) if encoded else query,
+    })
+
+    stored = Span.from_dict(translate_span_when_storing(span))
+    assert stored.inputs == query
+    assert stored.get_attribute(key) == (query if encoded else json.loads(query))
+
+
+def test_translate_genai_empty_retrieval_results():
+    span = create_otlp_ingested_span({
+        "gen_ai.operation.name": "retrieval",
+        "gen_ai.retrieval.documents": [],
+    })
+    span = Span.from_dict(translate_span_when_storing(span))
+    assert span.outputs == []
+
+
+@pytest.mark.parametrize("has_query", [False, True])
+@pytest.mark.parametrize("has_documents", [False, True])
+def test_gemini_cli_retrieval_preserves_messages_without_retrieval_attributes(
+    has_query, has_documents
+):
+    inputs = [{"role": "user", "parts": [{"text": "Find the docs"}]}]
+    output = {"role": "model", "parts": [{"text": "Found them"}]}
+    attributes = {
+        "gen_ai.agent.name": "gemini-cli",
+        "gen_ai.operation.name": "retrieval",
+        "gen_ai.input.messages": inputs,
+        "gen_ai.output.messages": [output],
+    }
+    if has_query:
+        attributes["gen_ai.retrieval.query.text"] = "Find the docs"
+    if has_documents:
+        attributes["gen_ai.retrieval.documents"] = []
+    span = create_otlp_ingested_span(attributes)
+
+    stored = Span.from_dict(translate_span_when_storing(span))
+    assert stored.span_type == SpanType.RETRIEVER
+    assert stored.inputs == ("Find the docs" if has_query else {"contents": inputs})
+    assert stored.outputs == ([] if has_documents else {"candidates": [{"content": output}]})
+    assert stored.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) == (
+        None if has_query and has_documents else "gemini"
+    )
 
 
 @pytest.mark.parametrize(
@@ -109,10 +174,176 @@ def test_gemini_cli_translator_does_not_map(attributes):
     assert translator.translate_span_type(attributes) is None
 
 
+@pytest.mark.parametrize(
+    ("name_key", "type_attributes"),
+    [
+        ("gen_ai.workflow.name", {"gen_ai.operation.name": "invoke_workflow"}),
+        ("gen_ai.agent.name", {"gen_ai.operation.name": "invoke_workflow"}),
+        ("gen_ai.workflow.name", {SpanAttributeKey.SPAN_TYPE: SpanType.WORKFLOW}),
+    ],
+)
+def test_workflow_named_gemini_cli_uses_genai_messages(name_key, type_attributes):
+    messages = [{"role": "user", "parts": [{"type": "text", "content": "hello"}]}]
+    span = create_otlp_ingested_span({
+        **type_attributes,
+        name_key: "gemini-cli",
+        "gen_ai.input.messages": messages,
+        "gen_ai.output.messages": messages,
+    })
+
+    stored = Span.from_dict(translate_span_when_storing(span))
+    assert stored.span_type == SpanType.WORKFLOW
+    assert stored.get_attribute("gen_ai.agent.name") == "gemini-cli"
+    assert stored.inputs == messages
+    assert stored.outputs == messages
+    assert stored.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) is None
+
+
+@pytest.mark.parametrize(
+    ("type_attributes", "expected_type"),
+    [
+        (
+            {"gen_ai.operation.name": "generate_content", "gen_ai.agent.name": "gemini-cli"},
+            SpanType.LLM,
+        ),
+        (
+            {
+                "gen_ai.operation.name": "invoke_workflow",
+                "gen_ai.agent.name": "gemini-cli",
+                "gen_ai.workflow.name": "another-workflow",
+            },
+            SpanType.WORKFLOW,
+        ),
+        (
+            {"gen_ai.operation.name": "invoke_workflow", "gen_ai.workflow.name": "gemini-cli"},
+            SpanType.WORKFLOW,
+        ),
+        (
+            {SpanAttributeKey.SPAN_TYPE: SpanType.WORKFLOW, "gen_ai.workflow.name": "gemini-cli"},
+            SpanType.WORKFLOW,
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("gemini_input", "gemini_output"), [(True, True), (True, False), (False, True), (False, False)]
+)
+def test_gemini_cli_preserves_message_shapes_for_standard_operation(
+    gemini_input, gemini_output, type_attributes, expected_type
+):
+    input_part = {"text": "hello"} if gemini_input else {"type": "text", "content": "hello"}
+    output_part = (
+        {"function_call": {"name": "lookup", "args": {}}}
+        if gemini_output
+        else {"type": "text", "content": "hi"}
+    )
+    inputs = [{"role": "user", "parts": [input_part]}]
+    output = {"role": "model" if gemini_output else "assistant", "parts": [output_part]}
+    span = create_otlp_ingested_span({
+        **type_attributes,
+        "gen_ai.input.messages": inputs,
+        "gen_ai.output.messages": [output],
+    })
+
+    stored = Span.from_dict(translate_span_when_storing(span))
+    assert stored.span_type == expected_type
+    assert stored.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) == (
+        "gemini" if gemini_input or gemini_output else None
+    )
+    assert stored.inputs == ({"contents": inputs} if gemini_input else inputs)
+    assert stored.outputs == ({"candidates": [{"content": output}]} if gemini_output else [output])
+
+
+@pytest.mark.parametrize(
+    ("operation", "input_key", "output_key"),
+    [
+        ("generate_content", "gen_ai.input.messages", "gen_ai.output.messages"),
+        ("execute_tool", "gen_ai.tool.call.arguments", "gen_ai.tool.call.result"),
+    ],
+)
+def test_gemini_cli_wraps_native_parts_with_type_metadata(operation, input_key, output_key):
+    inputs = [{"role": "user", "parts": [{"type": "text", "text": "Find the docs"}]}]
+    output = {"role": "model", "parts": [{"type": "text", "text": "Found them"}]}
+    span = create_otlp_ingested_span({
+        "gen_ai.agent.name": "gemini-cli",
+        "gen_ai.operation.name": operation,
+        input_key: inputs,
+        output_key: [output],
+    })
+
+    stored = Span.from_dict(translate_span_when_storing(span))
+    assert stored.inputs == {"contents": inputs}
+    assert stored.outputs == {"candidates": [{"content": output}]}
+    assert stored.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) == "gemini"
+
+
+def test_gemini_cli_wraps_streaming_output_with_chunks_without_parts():
+    output = {"role": "model", "parts": [{"text": "Found them"}]}
+    span = create_otlp_ingested_span({
+        "gen_ai.agent.name": "gemini-cli",
+        "gen_ai.operation.name": "generate_content",
+        "gen_ai.output.messages": [{"role": "model"}, output, {"role": "model", "parts": None}],
+    })
+
+    stored = Span.from_dict(translate_span_when_storing(span))
+    assert stored.outputs == {"candidates": [{"content": output}]}
+    assert stored.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) == "gemini"
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [["Caption this"], [{"text": "Caption this"}], ["Caption this", {"text": "More context"}]],
+)
+def test_gemini_cli_preserves_flat_inputs_for_standard_operation(inputs):
+    span = create_otlp_ingested_span({
+        "gen_ai.agent.name": "gemini-cli",
+        "gen_ai.operation.name": "generate_content",
+        "gen_ai.input.messages": inputs,
+    })
+
+    stored = Span.from_dict(translate_span_when_storing(span))
+    assert stored.inputs == {"contents": inputs}
+    assert stored.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) == "gemini"
+
+
+def test_gemini_cli_detects_preformatted_messages_for_standard_operation():
+    inputs = {"config": {}, "contents": [{"role": "user", "parts": [{"text": "hello"}]}]}
+    span = create_otlp_ingested_span({
+        "gen_ai.agent.name": "gemini-cli",
+        "gen_ai.operation.name": "generate_content",
+        "gen_ai.input.messages": json.dumps(inputs, indent=2),
+    })
+
+    stored = Span.from_dict(translate_span_when_storing(span))
+    assert stored.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) == "gemini"
+    assert stored.inputs == inputs
+
+
+@pytest.mark.parametrize("operation", [None, "custom_operation"])
+def test_gemini_cli_preserves_message_format_without_mapped_operation(operation):
+    messages = [{"role": "user", "parts": [{"text": "hello"}]}]
+    output = {"role": "model", "parts": [{"text": "hi"}]}
+    attributes = {
+        "gen_ai.agent.name": "gemini-cli",
+        "gen_ai.input.messages": messages,
+        "gen_ai.output.messages": [output],
+    }
+    if operation is not None:
+        attributes["gen_ai.operation.name"] = operation
+    span = create_otlp_ingested_span(attributes)
+
+    stored = Span.from_dict(translate_span_when_storing(span))
+    assert stored.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) == "gemini"
+    assert stored.inputs == {"contents": messages}
+    assert stored.outputs == {"candidates": [{"content": output}]}
+
+
 def test_gemini_cli_translator_message_format():
     translator = GeminiCliTranslator()
     attrs = {"gen_ai.agent.name": "gemini-cli", "gen_ai.operation.name": "llm_call"}
     assert translator.get_message_format(attrs) == "gemini"
+    assert (
+        translator.get_message_format(attrs | {"gen_ai.agent.name": ' "gemini-cli" '}) == "gemini"
+    )
     assert translator.get_message_format({"gen_ai.agent.name": "other"}) is None
 
 
@@ -120,6 +351,7 @@ def test_gemini_cli_translator_wraps_input():
     translator = GeminiCliTranslator()
     attrs = {
         "gen_ai.agent.name": "gemini-cli",
+        "gen_ai.operation.name": "user_prompt",
         "gen_ai.input.messages": '[{"role": "user", "parts": [{"text": "hello"}]}]',
     }
     result = translator.get_input_value(attrs)
@@ -127,22 +359,22 @@ def test_gemini_cli_translator_wraps_input():
 
 
 def test_gemini_cli_translator_rewrites_system_prompt_role():
-    translator = GeminiCliTranslator()
-    messages = json.dumps([{"role": "user", "parts": [{"text": "You are helpful"}]}])
-    attrs = {
+    span = create_otlp_ingested_span({
         "gen_ai.agent.name": "gemini-cli",
         "gen_ai.operation.name": "system_prompt",
-        "gen_ai.input.messages": messages,
-    }
-    result = translator.get_input_value(attrs)
-    parsed = json.loads(result)
-    assert parsed["contents"][0]["role"] == "system"
+        "gen_ai.input.messages": [{"role": "user", "parts": [{"text": "You are helpful"}]}],
+    })
+
+    stored = Span.from_dict(translate_span_when_storing(span))
+    assert stored.get_attribute(SpanAttributeKey.MESSAGE_FORMAT) == "gemini"
+    assert stored.inputs["contents"][0]["role"] == "system"
 
 
 def test_gemini_cli_translator_wraps_output():
     translator = GeminiCliTranslator()
     attrs = {
         "gen_ai.agent.name": "gemini-cli",
+        "gen_ai.operation.name": "llm_call",
         "gen_ai.output.messages": '[{"role": "model", "parts": [{"text": "hi"}]}]',
     }
     result = translator.get_output_value(attrs)

@@ -12,7 +12,7 @@ import logging
 from typing import Any
 
 from mlflow.entities.span import Span, SpanType
-from mlflow.tracing.constant import CostKey, SpanAttributeKey, TokenUsageKey
+from mlflow.tracing.constant import CostKey, GenAiSemconvKey, SpanAttributeKey, TokenUsageKey
 from mlflow.tracing.otel.translation.base import OtelSchemaTranslator
 from mlflow.tracing.otel.translation.claude_code import ClaudeCodeTranslator
 from mlflow.tracing.otel.translation.gemini_cli import GeminiCliTranslator
@@ -87,6 +87,14 @@ def translate_span_when_storing(span: Span) -> dict[str, Any]:
     ):
         span_type = mlflow_type
         attributes[SpanAttributeKey.SPAN_TYPE] = dump_span_attribute_value(mlflow_type)
+
+    # Resolve legacy workflow names before detecting Gemini CLI messages.
+    if (
+        span_type == SpanType.WORKFLOW
+        and GenAiSemconvKey.AGENT_NAME not in attributes
+        and (workflow_name := attributes.get(GenAiSemconvKey.WORKFLOW_NAME))
+    ):
+        attributes[GenAiSemconvKey.AGENT_NAME] = workflow_name
 
     # Translate inputs and outputs (check both attributes and events)
     if SpanAttributeKey.INPUTS not in attributes and (
