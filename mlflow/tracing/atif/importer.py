@@ -10,7 +10,7 @@ from os import PathLike
 from pathlib import Path
 from typing import Any
 
-from mlflow.entities import LiveSpan, SpanStatusCode, SpanType
+from mlflow.entities import LiveSpan, NoOpSpan, SpanStatusCode, SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.constant import (
     CostKey,
@@ -18,7 +18,7 @@ from mlflow.tracing.constant import (
     TokenUsageKey,
     TraceMetadataKey,
 )
-from mlflow.tracing.fluent import start_span_no_context
+from mlflow.tracing.fluent import _set_sampling_ratio_override, start_span_no_context
 from mlflow.tracking.fluent import flush_trace_async_logging
 
 TRAJECTORY_ID_METADATA = "mlflow.atif.trajectoryId"
@@ -62,11 +62,22 @@ def import_atif(
                 steps.setdefault(tid, []).append(step)
             # Other row types (session, extension, unknown) carry nothing a trace holds yet.
 
-    trace_ids = [
-        _log_trajectory(record, steps.get(tid, []), experiment_id, tags, run_id)
-        for tid, record in trajectories.items()
-    ]
-    flush_trace_async_logging()
+    trace_ids = []
+    # The trajectories already happened, so log them all rather than sampling them.
+    with _set_sampling_ratio_override(1.0):
+        try:
+            for tid, record in trajectories.items():
+                try:
+                    trace_ids.append(
+                        _log_trajectory(record, steps.get(tid, []), experiment_id, tags, run_id)
+                    )
+                except (KeyError, TypeError, ValueError) as e:
+                    raise MlflowException.invalid_parameter_value(
+                        f"Invalid ATIF trajectory {tid!r}: {e}. "
+                        f"Traces logged for the trajectories before it: {trace_ids}"
+                    ) from e
+        finally:
+            flush_trace_async_logging()
     return trace_ids
 
 
@@ -133,24 +144,34 @@ def _log_trajectory(
         experiment_id=experiment_id,
         start_time_ns=start_ns,
     )
+    if isinstance(root, NoOpSpan):
+        raise MlflowException(
+            "Tracing is disabled, so ATIF trajectories can't be imported. "
+            "Enable it with `mlflow.tracing.enable()`."
+        )
 
-    messages: list[dict[str, Any]] = []
-    if instructions := agent.get("system_instructions"):
-        messages.append({"role": "system", "content": instructions})
-    end_ns = start_ns
-    for step in steps:
-        step_start = _parse_time(step.get("start_time")) or end_ns
-        step_end = _parse_time(step.get("end_time")) or step_start
-        if step.get("source") == "agent":
-            step_end = max(
-                step_end,
-                _log_agent_step(root, step, messages, agent.get("model"), step_start, step_end),
-            )
-        elif text := _text(step.get("content")):
-            messages.append({"role": step.get("source"), "content": text})
-        end_ns = max(end_ns, step_end)
+    try:
+        messages: list[dict[str, Any]] = []
+        if instructions := agent.get("system_instructions"):
+            messages.append({"role": "system", "content": instructions})
+        end_ns = start_ns
+        for step in steps:
+            step_start = _parse_time(step.get("start_time")) or end_ns
+            step_end = _parse_time(step.get("end_time")) or step_start
+            if step.get("source") == "agent":
+                step_end = max(
+                    step_end,
+                    _log_agent_step(root, step, messages, agent.get("model"), step_start, step_end),
+                )
+            elif text := _text(step.get("content")):
+                messages.append({"role": step.get("source"), "content": text})
+            end_ns = max(end_ns, step_end)
+        end_ns = max(end_ns, _parse_time(trajectory.get("end_time")) or end_ns)
+    except Exception:
+        # Don't leave the trace open; it is logged as a failed import.
+        root.end(status=SpanStatusCode.ERROR)
+        raise
 
-    end_ns = max(end_ns, _parse_time(trajectory.get("end_time")) or end_ns)
     status = SpanStatusCode.ERROR if trajectory.get("status") in _FAILED_STATUSES else None
     root.end(outputs=_last_text(steps, "agent"), status=status, end_time_ns=end_ns)
     return root.trace_id

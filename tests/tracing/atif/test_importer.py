@@ -182,3 +182,38 @@ def test_import_ndjson_text():
 def test_import_rejects_invalid_documents(records, match):
     with pytest.raises(MlflowException, match=match):
         import_atif(records)
+
+
+def test_import_ignores_trace_sampling(monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_SAMPLING_RATIO", "0")
+    mlflow.tracing.reset()
+    records = [_META, *(r for i in range(3) for r in _trajectory(f"t{i}", _STEPS[:1]))]
+
+    trace_ids = import_atif(records)
+
+    assert [mlflow.get_trace(t).info.trace_metadata[TRAJECTORY_ID_METADATA] for t in trace_ids] == [
+        "t0",
+        "t1",
+        "t2",
+    ]
+
+
+def test_import_raises_when_tracing_disabled():
+    mlflow.tracing.disable()
+    try:
+        with pytest.raises(MlflowException, match="Tracing is disabled"):
+            import_atif([_META, *_trajectory("t", _STEPS[:1])])
+    finally:
+        mlflow.tracing.enable()
+
+
+def test_import_rejects_malformed_trajectory():
+    bad_step = {**_STEPS[2], "end_time": "not-a-time"}
+    records = [_META, *_trajectory("good", _STEPS[:1]), *_trajectory("bad", [bad_step])]
+
+    with pytest.raises(MlflowException, match=r"Invalid ATIF trajectory 'bad'.*Invalid isoformat"):
+        import_atif(records)
+
+    traces = mlflow.search_traces(return_type="list")
+    states = {t.info.trace_metadata[TRAJECTORY_ID_METADATA]: t.info.state for t in traces}
+    assert states == {"good": TraceState.OK, "bad": TraceState.ERROR}
