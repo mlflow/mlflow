@@ -96,6 +96,7 @@ from mlflow.environment_variables import (
     MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD,
     MLFLOW_ENABLE_PROXY_MULTIPART_UPLOAD,
     MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE,
     MLFLOW_PRESIGNED_DOWNLOAD_URL_TTL_SECONDS,
     MLFLOW_SERVER_ENABLE_JOB_EXECUTION,
     MLFLOW_SERVER_INFO_TRACKING_AUTH,
@@ -8921,6 +8922,13 @@ def _import_atif():
     "Import trajectories" action.
     """
     _validate_content_type(request, ["application/json"])
+    # Same cap as OTLP trace ingest. shortcut: a chunked body has no length and isn't capped.
+    max_size = MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE.get()
+    if (request.content_length or 0) > max_size:
+        raise MlflowException.invalid_parameter_value(
+            f"The import request exceeds {max_size} bytes. Set "
+            f"{MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE.name} to raise this limit."
+        )
     args = request.json
     experiment_id = args.get("experiment_id")
     content = args.get("content")
