@@ -664,7 +664,16 @@ def test_expectation_from_proto_v4():
     assert expectation.metadata == {"dataset": "test_set_v1", "version": "1.0"}
 
 
-def test_expectation_round_trip_preserves_rationale_overrides_and_valid():
+@pytest.mark.parametrize(
+    ("restore", "serialize"),
+    [
+        (Expectation.from_proto, Expectation.to_proto),
+        (Expectation.from_dictionary, Expectation.to_dictionary),
+        (Assessment.from_proto, Expectation.to_proto),
+        (Assessment.from_dictionary, Expectation.to_dictionary),
+    ],
+)
+def test_expectation_round_trip_preserves_rationale_overrides_and_valid(restore, serialize):
     expectation = Expectation(
         name="should_escalate",
         value="no",
@@ -674,16 +683,11 @@ def test_expectation_round_trip_preserves_rationale_overrides_and_valid():
         valid=False,
     )
 
-    for restored in (
-        Expectation.from_proto(expectation.to_proto()),
-        Expectation.from_dictionary(expectation.to_dictionary()),
-        Assessment.from_proto(expectation.to_proto()),
-        Assessment.from_dictionary(expectation.to_dictionary()),
-    ):
-        assert isinstance(restored, Expectation)
-        assert restored.rationale == "Changed my mind."
-        assert restored.overrides == "a-previous"
-        assert restored.valid is False
+    restored = restore(serialize(expectation))
+    assert isinstance(restored, Expectation)
+    assert restored.rationale == "Changed my mind."
+    assert restored.overrides == "a-previous"
+    assert restored.valid is False
 
 
 def test_feedback_converts_string_error_to_assessment_error():
