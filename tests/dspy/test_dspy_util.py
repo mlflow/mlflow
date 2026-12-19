@@ -163,6 +163,11 @@ def test_sanitize_params():
         "api-key",
         "private_key",
         "base_url",
+        "aws_bedrock_runtime_endpoint",
+        "aws_sts_endpoint",
+        "gigachat_auth_url",
+        "oauth_token_url",
+        "sagemaker_base_url",
     ],
 )
 def test_sanitize_params_removes_provider_credentials(key):

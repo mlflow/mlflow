@@ -167,6 +167,36 @@ def test_autolog_lm_does_not_record_provider_credentials():
         assert span.attributes["max_tokens"] == 1000
 
 
+def test_autolog_module_does_not_record_provider_credentials():
+    mlflow.dspy.autolog()
+
+    class StaticLM(DummyLM):
+        @with_callbacks
+        def __call__(self, prompt=None, *, cache=None, rollout_id=None, **options):
+            return ["test output"]
+
+    class Wrapper(dspy.Module):
+        def __init__(self):
+            super().__init__()
+            self.lm = StaticLM([])
+
+        def forward(self, question, api_key, config):
+            return self.lm(question, api_key=api_key, **config)
+
+    Wrapper()(
+        question="How are you?",
+        api_key="secret-per-call-key",
+        config={"aws_session_token": "secret-token", "temperature": 0.5},
+    )
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    spans = trace.data.spans
+    assert [s.name for s in spans] == ["Wrapper.forward", "StaticLM.__call__"]
+    assert spans[0].inputs == {"question": "How are you?", "config": {"temperature": 0.5}}
+    for span in spans:
+        assert "secret" not in json.dumps({"inputs": span.inputs, "attributes": span.attributes})
+
+
 @pytest.mark.skipif(
     not DSPY_3_5_0_OR_NEWER, reason="XMLAdapter is the default adapter in DSPy 3.5+"
 )

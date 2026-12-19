@@ -94,7 +94,8 @@ class MlflowCallback(BaseCallback):
             call_id,
             name=f"{instance.__class__.__name__}.forward",
             span_type=span_type,
-            inputs=self._unpack_kwargs(inputs),
+            # Modules can forward per-call client settings to the LM, e.g. via `config`
+            inputs=sanitize_params(self._unpack_kwargs(inputs)),
             attributes=attributes,
         )
         self._call_id_to_module[call_id] = instance
