@@ -8929,7 +8929,9 @@ def _import_atif():
             f"The import request exceeds {max_size} bytes. Set "
             f"{MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE.name} to raise this limit."
         )
-    args = request.json
+    args = request.get_json(silent=True)
+    if not isinstance(args, dict):
+        raise MlflowException.invalid_parameter_value("The request body must be a JSON object.")
     experiment_id = args.get("experiment_id")
     content = args.get("content")
     tags = args.get("tags") or {}

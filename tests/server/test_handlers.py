@@ -14410,3 +14410,13 @@ def test_import_atif_rejects_oversized_request(mock_tracking_store, monkeypatch)
     assert response.status_code == 400
     assert "exceeds 10 bytes" in response.json["message"]
     mock_tracking_store.get_experiment.assert_not_called()
+
+
+@pytest.mark.parametrize("body", ["[1, 2]", "null", "{"])
+def test_import_atif_rejects_non_object_body(mock_tracking_store, body):
+    with app.test_client() as c:
+        response = c.post(
+            "/ajax-api/3.0/mlflow/traces/import-atif", data=body, content_type="application/json"
+        )
+    assert response.status_code == 400
+    assert response.json["message"] == "The request body must be a JSON object."
