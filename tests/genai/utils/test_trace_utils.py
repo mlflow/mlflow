@@ -2007,10 +2007,11 @@ def test_get_assessment_values_same_name_precedence(assessments, expected):
 @pytest.mark.parametrize(
     "value",
     [
-        # Lists and dicts are carried as a JSON string in `serialized_value`
+        # Lists, dicts and ints are carried as a JSON string in `serialized_value`
         ["fact 1", "fact 2"],
         [],
         {"city": "Paris", "ids": [1, 2]},
+        42,
         "text",
         0.5,
         True,

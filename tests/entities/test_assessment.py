@@ -340,6 +340,36 @@ def test_expectation_value_serialization(value):
     assert result.value == expectation.value
 
 
+@pytest.mark.parametrize("value", [42, 0, -7, 2**53 + 1, 12345678901234567])
+def test_expectation_int_keeps_its_value_and_type(value):
+    expectation = ExpectationValue(value)
+    proto = expectation.to_proto()
+    # A protobuf `Value` holds every number as a double, so an int is sent as JSON text instead
+    assert proto.HasField("serialized_value")
+    assert proto.serialized_value.value == str(value)
+
+    for result in (
+        ExpectationValue.from_proto(proto),
+        ExpectationValue.from_dictionary(expectation.to_dictionary()),
+    ):
+        assert result.value == value
+        assert isinstance(result.value, int)
+
+
+@pytest.mark.parametrize("value", [True, False, 3.14, 4.0, "42", None])
+def test_expectation_other_scalars_are_not_serialized(value):
+    expectation = ExpectationValue(value)
+    proto = expectation.to_proto()
+    assert proto.HasField("value")
+
+    for result in (
+        ExpectationValue.from_proto(proto),
+        ExpectationValue.from_dictionary(expectation.to_dictionary()),
+    ):
+        assert result.value == value
+        assert type(result.value) is type(value)
+
+
 def test_expectation_invalid_values():
     class CustomObject:
         pass

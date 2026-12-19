@@ -126,7 +126,8 @@ def commands():
     info.assessments.*.feedback.value       # Feedback scores/values
     info.assessments.*.feedback.rationale   # Feedback explanations
     info.assessments.*.expectation.name     # Ground truth names
-    info.assessments.*.expectation.value    # Expected values
+    info.assessments.*.expectation.value    # Expected values (floats, booleans, strings)
+    info.assessments.*.expectation.serialized_value.value  # Expected ints, lists, dicts as JSON
     info.assessments.*.source.source_type   # HUMAN, LLM_JUDGE, CODE
     info.assessments.*.source.source_id     # Source identifier
     info.token_usage                        # Token usage (property, not searchable via fields)
