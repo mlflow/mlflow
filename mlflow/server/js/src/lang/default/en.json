@@ -9791,6 +9791,10 @@
     "defaultMessage": "Retry",
     "description": "Retry button in the traces refresh-error alert"
   },
+  "SbGdVe": {
+    "defaultMessage": "Scorer rationale",
+    "description": "Trace filter field for text in an evaluation scorer rationale"
+  },
   "SbMdmm": {
     "defaultMessage": "{spanName} was called",
     "description": "Label for an intermediate node in the trace explorer summary view, indicating that a span/function was called in the course of execution."
@@ -12418,6 +12422,10 @@
   "akmaST": {
     "defaultMessage": "Irrelevant",
     "description": "Evaluation results > retrieval relevancy assessment > negative value label. Displayed if evaluation result is considered as irrelevant to the query."
+  },
+  "amgWOD": {
+    "defaultMessage": "Searching assessments. {count, plural, one {# trace checked} other {# traces checked}}.",
+    "description": "Progress while searching an evaluation run by assessment"
   },
   "an4yfn": {
     "defaultMessage": "Your changes will be lost if you leave this panel without saving.",
@@ -19286,6 +19294,10 @@
   "vfJdto": {
     "defaultMessage": "This experiment has reached the limit of {maxViews} custom views. Delete a view before creating a new one.",
     "description": "Explains that no more custom trace views can be created because the per-experiment limit is reached"
+  },
+  "vgBfqN": {
+    "defaultMessage": "Scorer name",
+    "description": "Placeholder for the scorer name in a rationale filter"
   },
   "vgfy8y": {
     "defaultMessage": "Add assessment",

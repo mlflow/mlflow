@@ -126,6 +126,7 @@ export const useMlflowTraceFilterFields = (
   assessmentNames: string[] = [],
   /** Rows on the current page, used for value suggestions with the new evaluation runs UI. */
   traces?: ModelTraceInfoV3[],
+  includeScorerRationale = false,
 ): FilterFieldDef[] => {
   const intl = useIntl();
   const enhanced = shouldEnableNewEvalRunsUi();
@@ -187,7 +188,7 @@ export const useMlflowTraceFilterFields = (
       description: 'Trace filter field dropdown section for feedback and expectation fields',
     });
 
-    return [
+    const fields: FilterFieldDef[] = [
       {
         id: 'state',
         group: traceGroup,
@@ -357,7 +358,27 @@ export const useMlflowTraceFilterFields = (
         }),
       },
     ];
-  }, [intl, assessmentNames, enhanced, traceSuggestions, availableAssessmentNames]);
+    if (includeScorerRationale) {
+      fields.push({
+        id: 'rationale',
+        group: assessmentsGroup,
+        label: intl.formatMessage({
+          defaultMessage: 'Scorer rationale',
+          description: 'Trace filter field for text in an evaluation scorer rationale',
+        }),
+        operators: [FilterOp.CONTAINS],
+        valueInput: 'text',
+        requiresKey: true,
+        keyInput: 'combobox',
+        keyOptions: availableAssessmentNames,
+        keyPlaceholder: intl.formatMessage({
+          defaultMessage: 'Scorer name',
+          description: 'Placeholder for the scorer name in a rationale filter',
+        }),
+      });
+    }
+    return fields;
+  }, [intl, assessmentNames, enhanced, traceSuggestions, availableAssessmentNames, includeScorerRationale]);
 };
 
 /**

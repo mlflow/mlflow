@@ -31,6 +31,7 @@ const NO_ASSESSMENT_NAMES: string[] = [];
 
 export interface TracesV4SearchProps {
   traces: ModelTraceInfoV3[];
+  filterFields?: FilterFieldDef[];
   value: string;
   onChange: (value: string) => void;
   onClear: () => void;
@@ -99,6 +100,7 @@ const FilterQueryLabel = ({ field, fieldKey, operator, value, displayValue, suff
 
 export const TracesV4Search = ({
   traces,
+  filterFields,
   value,
   onChange,
   onClear,
@@ -115,7 +117,8 @@ export const TracesV4Search = ({
 }: TracesV4SearchProps) => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
-  const fields = useMlflowTraceFilterFields(NO_ASSESSMENT_NAMES, traces);
+  const defaultFields = useMlflowTraceFilterFields(NO_ASSESSMENT_NAMES, traces);
+  const fields = filterFields ?? defaultFields;
   const searchFields = useMemo(() => buildTraceSearchFields(fields, traces), [fields, traces]);
   const [open, setOpen] = useState(false);
   const pillRailRef = useRef<HTMLDivElement>(null);

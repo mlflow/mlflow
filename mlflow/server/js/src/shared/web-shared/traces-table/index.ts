@@ -129,6 +129,7 @@ export {
 export {
   useTracesPageQuery,
   buildSearchTracesPagePayload,
+  fetchTracesPage,
   type UseTracesPageQueryParams,
   type TracesPageQueryResult,
   type TracesQueryIdentity,
