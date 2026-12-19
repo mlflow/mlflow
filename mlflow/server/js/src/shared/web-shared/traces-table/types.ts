@@ -9,6 +9,9 @@ export type TraceColumnId = (typeof TRACE_COLUMN_IDS)[number];
 
 export type SortDirection = 'asc' | 'desc';
 
+/** How skeleton rows animate while the table loads. */
+export type TracesTableSkeletonAnimation = 'shimmer' | 'pulse';
+
 /** A sortable standard column or a dynamic trace-level assessment column. */
 export type TraceSortColumnId = TraceColumnId | `assessment:${string}`;
 
