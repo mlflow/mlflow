@@ -279,6 +279,13 @@ class GeminiAdapter(ProviderAdapter):
         if generation_config := {k: v for k, v in payload.items() if k in GENERATION_CONFIGS}:
             gemini_payload["generationConfig"] = generation_config
 
+        # Mirror Google's OpenAI compatibility layer: https://ai.google.dev/gemini-api/docs/openai
+        if (reasoning_effort := payload.pop("reasoning_effort", None)) is not None:
+            generation_config = gemini_payload.setdefault("generationConfig", {})
+            generation_config["thinkingConfig"] = {
+                "thinkingLevel": "minimal" if reasoning_effort == "none" else reasoning_effort
+            }
+
         # Transform response_format for Gemini structured outputs
         if response_format := payload.pop("response_format", None):
             response_format_type = response_format.get("type")

@@ -2776,3 +2776,37 @@ def test_gemini_chunk_without_candidates_or_block_reason_has_no_choices(method, 
     result = getattr(GeminiAdapter, method)(resp, EndpointConfig(**config_fn()))
 
     assert result.choices == []
+
+
+@pytest.mark.parametrize(
+    ("reasoning_effort", "expected_level"),
+    [
+        ("none", "minimal"),
+        ("minimal", "minimal"),
+        ("low", "low"),
+        ("medium", "medium"),
+        ("high", "high"),
+    ],
+)
+def test_chat_to_model_translates_reasoning_effort(reasoning_effort, expected_level):
+    payload = chat.RequestPayload(
+        messages=[{"role": "user", "content": "hi"}],
+        max_tokens=100,
+        reasoning_effort=reasoning_effort,
+    )
+
+    result = GeminiAdapter.chat_to_model(
+        jsonable_encoder(payload, exclude_none=True), EndpointConfig(**chat_config())
+    )
+
+    assert result["generationConfig"]["maxOutputTokens"] == 100
+    assert result["generationConfig"]["thinkingConfig"] == {"thinkingLevel": expected_level}
+    assert "reasoning_effort" not in result
+
+
+def test_chat_to_model_without_reasoning_effort_omits_thinking_config():
+    payload = {"messages": [{"role": "user", "content": "hi"}]}
+
+    result = GeminiAdapter.chat_to_model(payload, EndpointConfig(**chat_config()))
+
+    assert "generationConfig" not in result
