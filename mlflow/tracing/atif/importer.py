@@ -1,4 +1,4 @@
-"""Import ATIF v2.0 `trajectories` documents (https://atif.harborframework.com) as traces."""
+"""Import ATIF v2.0 and v1.x trajectories (https://atif.harborframework.com) as traces."""
 
 import json
 import time
@@ -9,6 +9,7 @@ from typing import Any
 
 from mlflow.entities import LiveSpan, NoOpSpan, SpanStatusCode, SpanType
 from mlflow.exceptions import MlflowException
+from mlflow.tracing.atif.v1 import is_v1_document, upgrade_v1
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TokenUsageKey, TraceMetadataKey
 from mlflow.tracing.fluent import _set_sampling_ratio_override, start_span_no_context
 from mlflow.tracking.client import MlflowClient
@@ -27,16 +28,20 @@ _METRIC_TO_USAGE = {
 
 
 def import_atif(
-    source: str | PathLike[str] | list[dict[str, Any]],
+    source: str | PathLike[str] | dict[str, Any] | list[dict[str, Any]],
     experiment_id: str | None = None,
     tags: dict[str, str] | None = None,
     run_id: str | None = None,
 ) -> list[str]:
     """
-    Log each trajectory of an ATIF v2.0 `trajectories` document as an MLflow trace.
+    Log each trajectory of an ATIF document as an MLflow trace.
+
+    Accepts ATIF v2.0 `trajectories` documents and ATIF v1.x trajectories (such as Harbor's
+    ``trajectory.json``), whose embedded subagent trajectories are logged as separate traces.
 
     Args:
-        source: Path to an ``.atif.jsonl`` file, the NDJSON text itself, or the parsed records.
+        source: Path to an ``.atif.jsonl`` or v1.x ``.json`` file, its text, or the parsed
+            v2.0 records or v1.x document.
         experiment_id: Experiment to log the traces to. Defaults to the active experiment.
         tags: Tags to set on every imported trace.
         run_id: Run to link the imported traces to.
@@ -77,14 +82,24 @@ def import_atif(
     return trace_ids
 
 
-def _load_records(source: str | PathLike[str] | list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if isinstance(source, list):
+def _load_records(
+    source: str | PathLike[str] | dict[str, Any] | list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if isinstance(source, (list, dict)):
         records = source
     else:
         text = str(source)
         if isinstance(source, PathLike) or not text.lstrip().startswith("{"):
             text = Path(source).read_text(encoding="utf-8")
-        records = [json.loads(line) for line in text.splitlines() if line.strip()]
+        try:
+            # ATIF v1.x is one (often pretty-printed) JSON document; v2.0 is NDJSON.
+            records = json.loads(text)
+        except json.JSONDecodeError:
+            records = [json.loads(line) for line in text.splitlines() if line.strip()]
+    if is_v1_document(records):
+        return upgrade_v1(records)
+    if isinstance(records, dict):
+        records = [records]
 
     match records:
         case [{"type": "meta", "meta": {"schema_version": str(version)} as meta}, *_]:
