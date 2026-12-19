@@ -846,3 +846,61 @@ def test_download_artifacts_directory_with_percent_encoded_names(
     dst = tmp_path_factory.mktemp("dst")
     result = local_artifact_repo.download_artifacts("eval_set", dst_path=str(dst))
     assert (pathlib.Path(result) / "city=New%20York" / "part-0.parquet").read_text() == "ny"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "file:?/../secret.txt",
+        "file:?/../sub/inner.txt",
+        "file:?/../sub",
+    ],
+)
+def test_download_artifacts_rejects_parent_segments_in_literal_path(tmp_path, path):
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (root / "secret.txt").write_text("secret")
+    (root / "sub" / "inner.txt").write_text("inner")
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    repo = LocalArtifactRepository(str(root))
+    with pytest.raises(MlflowException, match="Invalid path"):
+        repo.get_local_path(path)
+    with pytest.raises(MlflowException, match="Invalid path"):
+        repo.download_artifacts(path, dst_path=str(dst))
+
+
+@pytest.mark.parametrize("path", ["file:?/../secret.txt", "file:?/../sub/inner.txt"])
+def test_download_file_rejects_parent_segments_in_literal_path(tmp_path, path):
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (root / "secret.txt").write_text("secret")
+    (root / "sub" / "inner.txt").write_text("inner")
+    repo = LocalArtifactRepository(str(root))
+    dst = tmp_path / "downloaded.txt"
+    with pytest.raises(MlflowException, match="Invalid path"):
+        repo._download_file(path, str(dst))
+    assert not dst.exists()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "file:?/../sub",
+        pytest.param(
+            r"folder\..\sub",
+            marks=pytest.mark.skipif(not is_windows(), reason="Windows paths only"),
+        ),
+    ],
+)
+def test_directory_artifact_operations_reject_parent_segments_in_literal_path(tmp_path, path):
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (root / "sub" / "inner.txt").write_text("inner")
+    repo = LocalArtifactRepository(str(root))
+    with pytest.raises(MlflowException, match="Invalid path"):
+        repo.list_artifacts(path)
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    with pytest.raises(MlflowException, match="Invalid path"):
+        repo.download_artifacts(path, dst_path=str(dst))
