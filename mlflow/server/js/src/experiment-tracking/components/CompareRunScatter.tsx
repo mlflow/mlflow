@@ -13,9 +13,10 @@ import { FormUI, SimpleSelect, SimpleSelectOption, SimpleSelectOptionGroup, Spac
 import Utils from '../../common/utils/Utils';
 import { getLatestMetrics } from '../reducers/MetricReducer';
 import CompareRunUtil from './CompareRunUtil';
-import { FormattedMessage } from 'react-intl';
+import { FormattedMessage, injectIntl, type IntlShape } from 'react-intl';
 import { LazyPlot } from './LazyPlot';
 import { CompareRunPlotContainer } from './CompareRunPlotContainer';
+import { getStableColorForRun } from '../utils/RunNameUtils';
 
 type CompareRunScatterImplProps = {
   runUuids: string[];
@@ -23,6 +24,8 @@ type CompareRunScatterImplProps = {
   metricLists: any[][];
   paramLists: any[][];
   runDisplayNames: string[];
+  runColors: string[];
+  intl: IntlShape;
 };
 
 type CompareRunScatterImplState = any;
@@ -78,6 +81,13 @@ export class CompareRunScatterImpl extends Component<CompareRunScatterImplProps,
     return value === undefined ? value : (value as any).value;
   }
 
+  getLegendLabel(index: number) {
+    const shortId = (this.props.runUuids[index] ?? '').slice(0, 8);
+    const startTime = this.props.runInfos[index]?.startTime;
+    const timestamp = startTime ? Utils.formatTimestamp(startTime, this.props.intl) : '';
+    return timestamp ? `${shortId} · ${timestamp}` : shortId;
+  }
+
   render() {
     // @ts-expect-error TS(4111): Property 'disabled' comes from an index signature,... Remove this comment to see the full error message
     if (this.state.disabled) {
@@ -86,9 +96,7 @@ export class CompareRunScatterImpl extends Component<CompareRunScatterImplProps,
 
     const keyLength = CompareRunScatterImpl.MAX_PLOT_KEY_LENGTH;
 
-    const xs: any = [];
-    const ys: any = [];
-    const tooltips: any = [];
+    const points: { x: any; y: any; tooltip: string; index: number }[] = [];
 
     this.props.runInfos.forEach((_, index) => {
       // @ts-expect-error TS(4111): Property 'x' comes from an index signature, so it ... Remove this comment to see the full error message
@@ -98,10 +106,23 @@ export class CompareRunScatterImpl extends Component<CompareRunScatterImplProps,
       if (x === undefined || y === undefined) {
         return;
       }
-      xs.push(x);
-      ys.push(y);
-      tooltips.push(this.getPlotlyTooltip(index));
+      points.push({ x, y, tooltip: this.getPlotlyTooltip(index), index });
     });
+
+    const data = points.map((point) => ({
+      x: [point.x],
+      y: [point.y],
+      text: [point.tooltip],
+      name: this.getLegendLabel(point.index),
+      hoverinfo: 'text',
+      type: 'scattergl',
+      mode: 'markers',
+      marker: {
+        size: 10,
+        color: this.props.runColors[point.index],
+      },
+      showlegend: true,
+    }));
 
     return (
       <CompareRunPlotContainer
@@ -130,23 +151,19 @@ export class CompareRunScatterImpl extends Component<CompareRunScatterImplProps,
         }
       >
         <LazyPlot
-          data={[
-            {
-              x: xs,
-              y: ys,
-              text: tooltips,
-              hoverinfo: 'text',
-              type: 'scattergl',
-              mode: 'markers',
-              marker: {
-                size: 10,
-                color: 'rgba(200, 50, 100, .75)',
-              },
-            },
-          ]}
+          data={data}
           layout={{
             margin: {
               t: 30,
+            },
+            showlegend: true,
+            legend: {
+              title: {
+                text: this.props.intl.formatMessage({
+                  defaultMessage: 'Run ID',
+                  description: 'Title above the run color legend on the scatter plot in MLflow compare runs',
+                }),
+              },
             },
             hovermode: 'closest',
             xaxis: {
@@ -246,13 +263,16 @@ const mapStateToProps = (state: any, ownProps: any) => {
   const runInfos: any = [];
   const metricLists: any = [];
   const paramLists: any = [];
+  const runColors: string[] = [];
   const { runUuids } = ownProps;
+  const colorByRunUuid = state.entities.colorByRunUuid || {};
   runUuids.forEach((runUuid: any) => {
     runInfos.push(getRunInfo(runUuid, state));
     metricLists.push(Object.values(getLatestMetrics(runUuid, state)));
     paramLists.push(Object.values(getParams(runUuid, state)));
+    runColors.push(colorByRunUuid[runUuid] || getStableColorForRun(runUuid));
   });
-  return { runInfos, metricLists, paramLists };
+  return { runInfos, metricLists, paramLists, runColors };
 };
 
-export const CompareRunScatter = connect(mapStateToProps)(CompareRunScatterImpl);
+export const CompareRunScatter = connect(mapStateToProps)(injectIntl(CompareRunScatterImpl));
