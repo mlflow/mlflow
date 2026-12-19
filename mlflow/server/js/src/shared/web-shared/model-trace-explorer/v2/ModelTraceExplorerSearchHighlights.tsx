@@ -145,8 +145,14 @@ export function useTraceSearchHighlights(query: string, activeMatch: SearchMatch
     setRoot,
     styles: useMemo(
       () => ({
-        [`& ::highlight(${name})`]: { backgroundColor: theme.colors[INACTIVE_HIGHLIGHT_COLOR] },
-        [`& ::highlight(${activeName})`]: { backgroundColor: theme.colors[ACTIVE_HIGHLIGHT_COLOR] },
+        [`& ::highlight(${name})`]: {
+          backgroundColor: theme.colors[INACTIVE_HIGHLIGHT_COLOR],
+          color: theme.colors.grey800,
+        },
+        [`& ::highlight(${activeName})`]: {
+          backgroundColor: theme.colors[ACTIVE_HIGHLIGHT_COLOR],
+          color: theme.colors.grey800,
+        },
       }),
       [activeName, name, theme.colors],
     ),

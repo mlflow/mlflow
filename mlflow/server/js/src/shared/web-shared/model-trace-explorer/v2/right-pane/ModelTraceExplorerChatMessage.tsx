@@ -337,7 +337,6 @@ export function ModelTraceExplorerChatMessage({
   const { theme } = useDesignSystemTheme();
   const [expanded, setExpanded] = useState(false);
   useRevealTraceSearchMatch(message.content, setExpanded);
-  useRevealTraceSearchMatch(message.content, setExpanded);
   const { content, isJson } = tryGetJsonContent(message.content ?? '');
 
   const isToolResponse = message.role === 'tool' || message.role === 'function';

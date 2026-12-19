@@ -211,7 +211,6 @@ export const ModelTraceExplorerFieldRenderer = ({
 }): React.ReactElement | null => {
   const { theme } = useDesignSystemTheme();
   const [messagesExpanded, setMessagesExpanded] = useState(false);
-  useRevealTraceSearchMatch(data, setMessagesExpanded);
   const parsedData = useMemo(() => {
     try {
       return data === undefined ? undefined : JSON.parse(data);
@@ -223,6 +222,8 @@ export const ModelTraceExplorerFieldRenderer = ({
   useEffect(() => {
     setMessagesExpanded(false);
   }, [data]);
+  // Reveal a match after resetting the preview when search navigation mounts the field.
+  useRevealTraceSearchMatch(data, setMessagesExpanded);
 
   if (comparisonEnabled && comparisonRole) {
     const baseline = normalizeComparisonValue(comparisonRole === 'baseline' ? data : comparisonData);
