@@ -484,7 +484,13 @@ def test_span_ingest_succeeds_when_attaching_pending_records_fails(
     assert _pending_event_count(store) == 1
 
 
-def test_resent_span_keeps_events_appended_from_log_records(client, store, experiment_id):
+@pytest.mark.parametrize("ttl_seconds", [None, "0"])
+def test_resent_span_keeps_events_appended_from_log_records(
+    client, store, experiment_id, monkeypatch, ttl_seconds
+):
+    if ttl_seconds is not None:
+        # Held events must come back regardless of the buffer TTL for early log records.
+        monkeypatch.setenv("MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS", ttl_seconds)
     _ingest_trace(client, experiment_id)
     _post_logs(
         client,

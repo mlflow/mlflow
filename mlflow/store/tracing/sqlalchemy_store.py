@@ -2346,6 +2346,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         """
         # Retry on DB deadlocks so a concurrent start_trace()/log_spans() race does not
         # drop metadata. Each attempt opens a fresh managed session.
+        started_ms = get_current_time_millis()
         logged = self._tracking_store._run_with_deadlock_retry(
             self._log_spans_once, location, spans, tracking_uri=tracking_uri
         )
@@ -2354,7 +2355,9 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         if logged:
             try:
                 self._drain_pending_span_events(
-                    location, list(dict.fromkeys(s.trace_id for s in spans))
+                    location,
+                    list(dict.fromkeys(s.trace_id for s in spans)),
+                    held_since_ms=started_ms,
                 )
             except Exception:
                 # The spans are committed and the events stay pending for the next drain.
@@ -3085,9 +3088,15 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 for event in events[incoming_count:]
             )
 
-    def _drain_pending_span_events(self, location: str, trace_ids: list[str]) -> None:
+    def _drain_pending_span_events(
+        self, location: str, trace_ids: list[str], held_since_ms: int | None = None
+    ) -> None:
         self._tracking_store._run_with_deadlock_retry(
-            self._append_span_events_once, location, [], drain_trace_ids=trace_ids
+            self._append_span_events_once,
+            location,
+            [],
+            drain_trace_ids=trace_ids,
+            held_since_ms=held_since_ms,
         )
 
     def _append_span_events_once(
@@ -3095,24 +3104,33 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         location: str,
         events: list[SpanEventAppend],
         drain_trace_ids: list[str] | None = None,
+        held_since_ms: int | None = None,
     ) -> tuple[int, list[str]]:
         """
         Append ``events`` to their stored spans, holding events whose span hasn't been logged yet
         in the pending table. With ``drain_trace_ids``, append those traces' pending events
-        instead and remove the ones that landed. Returns the number of rejected events and the
+        instead and remove the ones that landed, including any held since ``held_since_ms`` by
+        a re-send regardless of the TTL. Returns the number of rejected events and the
         IDs of traces with newly pending events.
         """
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
             if drain_trace_ids is not None:
+                cutoff_ms = (
+                    get_current_time_millis()
+                    - MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS.get() * 1000
+                )
+                if held_since_ms is not None:
+                    # shortcut: a concurrent early-record purge can still delete held rows between
+                    # commit and this drain when the TTL is shorter than that gap; mark held rows
+                    # if that shows up.
+                    cutoff_ms = min(cutoff_ms, held_since_ms)
                 pending_rows = (
                     session
                     .query(SqlPendingSpanEvent)
                     .filter(
                         SqlPendingSpanEvent.experiment_id == int(location),
                         SqlPendingSpanEvent.trace_id.in_(drain_trace_ids),
-                        SqlPendingSpanEvent.created_timestamp_ms
-                        >= get_current_time_millis()
-                        - MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS.get() * 1000,
+                        SqlPendingSpanEvent.created_timestamp_ms >= cutoff_ms,
                     )
                     .all()
                 )
