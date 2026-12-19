@@ -47,6 +47,7 @@ from mlflow.tracing.utils import dump_span_attribute_value
 from mlflow.tracing.utils.otlp import (
     MLFLOW_EXPERIMENT_ID_HEADER,
     MLFLOW_RUN_ID_HEADER,
+    OTLP_LOGS_PATH,
     OTLP_TRACES_PATH,
     _decode_otel_proto_anyvalue,
     decompress_otlp_body,
@@ -112,20 +113,32 @@ def _convert_otlp_json_ids_to_base64(body: bytes) -> bytes:
 otel_router = APIRouter(prefix=OTLP_TRACES_PATH, tags=["OpenTelemetry"])
 
 
-def log_missing_experiment_id_header() -> None:
+_OTLP_HEADERS_ENV_VARS = {
+    OTLP_TRACES_PATH: "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
+    OTLP_LOGS_PATH: "OTEL_EXPORTER_OTLP_LOGS_HEADERS",
+}
+
+
+def _match_otlp_path(path: str) -> str | None:
+    return next((p for p in _OTLP_HEADERS_ENV_VARS if path.rstrip("/").endswith(p)), None)
+
+
+def log_missing_experiment_id_header(path: str = OTLP_TRACES_PATH) -> None:
     # OTel exporters don't print response bodies, so without this the server logs only the
     # access line for a rejected export.
+    otlp_path = _match_otlp_path(path) or OTLP_TRACES_PATH
     _logger.warning(
-        "Rejecting OTLP trace export request to %s: missing or empty required '%s' header. "
-        "Set it on the exporter, e.g. OTEL_EXPORTER_OTLP_TRACES_HEADERS=%s=<experiment id>.",
-        OTLP_TRACES_PATH,
+        "Rejecting OTLP export request to %s: missing or empty required '%s' header. "
+        "Set it on the exporter, e.g. %s=%s=<experiment id>.",
+        otlp_path,
         MLFLOW_EXPERIMENT_ID_HEADER,
+        _OTLP_HEADERS_ENV_VARS[otlp_path],
         MLFLOW_EXPERIMENT_ID_HEADER,
     )
 
 
 def is_missing_experiment_id_header_error(path: str, errors: Sequence[Mapping[str, Any]]) -> bool:
-    return path.rstrip("/").endswith(OTLP_TRACES_PATH) and any(
+    return _match_otlp_path(path) is not None and any(
         tuple(error.get("loc", ())) == ("header", MLFLOW_EXPERIMENT_ID_HEADER) for error in errors
     )
 

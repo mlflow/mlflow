@@ -541,6 +541,7 @@ _MISSING_EXPERIMENT_HEADER = {"loc": ("header", "x-mlflow-experiment-id")}
         ("/v1/traces", [_MISSING_EXPERIMENT_HEADER], True),
         ("/v1/traces/", [_MISSING_EXPERIMENT_HEADER], True),
         ("/prefix/v1/traces", [_MISSING_EXPERIMENT_HEADER], True),
+        ("/v1/logs", [_MISSING_EXPERIMENT_HEADER], True),
         ("/v1/traces", [{"loc": ["header", "x-mlflow-experiment-id"]}], True),
         ("/v1/traces", [{"loc": ("header", "content-type")}], False),
         ("/v1/traces", [], False),

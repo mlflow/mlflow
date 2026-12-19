@@ -892,6 +892,13 @@ MLFLOW_OTLP_MAX_SPANS_PER_REQUEST = _EnvironmentVariable(
     "MLFLOW_OTLP_MAX_SPANS_PER_REQUEST", int, 10000
 )
 
+#: Maximum number of log records accepted in a single OTLP log-ingest request (``POST /v1/logs``).
+#: Requests with more records are rejected with HTTP 413 before any trace is read or written.
+#: (default: ``10000``)
+MLFLOW_OTLP_MAX_LOG_RECORDS_PER_REQUEST = _EnvironmentVariable(
+    "MLFLOW_OTLP_MAX_LOG_RECORDS_PER_REQUEST", int, 10000
+)
+
 #: If True, MLflow fluent logging APIs, e.g., `mlflow.log_metric` will log asynchronously.
 MLFLOW_ENABLE_ASYNC_LOGGING = _BooleanEnvironmentVariable("MLFLOW_ENABLE_ASYNC_LOGGING", False)
 

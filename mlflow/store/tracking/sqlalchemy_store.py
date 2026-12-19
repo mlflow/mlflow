@@ -105,6 +105,7 @@ from mlflow.protos.databricks_pb2 import (
 )
 from mlflow.store.db.db_types import MSSQL, MYSQL, SQLITE
 from mlflow.store.entities.paged_list import PagedList
+from mlflow.store.tracing.abstract_store import SpanEventAppend
 from mlflow.store.tracing.sqlalchemy_store import SqlAlchemyTraceStore
 from mlflow.store.tracking import (
     MAX_RESULTS_QUERY_TRACE_METRICS,
@@ -558,6 +559,9 @@ class SqlAlchemyStore(
 
     def log_spans(self, location: str, spans: list[Span], tracking_uri=None) -> list[Span]:
         return self.trace_store.log_spans(location=location, spans=spans, tracking_uri=tracking_uri)
+
+    def append_span_events(self, location: str, events: list[SpanEventAppend]) -> int:
+        return self.trace_store.append_span_events(location=location, events=events)
 
     def get_trace(self, trace_id: str, *, allow_partial: bool = False) -> Trace:
         return self.trace_store.get_trace(trace_id=trace_id, allow_partial=allow_partial)

@@ -54,6 +54,7 @@ from mlflow.server.otel_api import (
     log_missing_experiment_id_header,
     otel_router,
 )
+from mlflow.server.otel_logs_api import otel_logs_router
 from mlflow.server.server_info_api import server_info_router
 from mlflow.server.skill_registry_api import (
     get_skill_registry_api_route_prefixes,
@@ -245,7 +246,7 @@ def add_registry_exception_handlers(fastapi_app: FastAPI) -> None:
         if is_mcp_server_api_path(path) or is_skill_registry_api_path(path):
             return _request_validation_error_response(exc)
         if is_missing_experiment_id_header_error(path, exc.errors()):
-            log_missing_experiment_id_header()
+            log_missing_experiment_id_header(path)
         return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
     @fastapi_app.exception_handler(HTTPException)
@@ -399,6 +400,7 @@ def create_fastapi_app(flask_app: Flask = flask_app):
     # Include OpenTelemetry API router BEFORE mounting Flask app
     # This ensures FastAPI routes take precedence over the catch-all Flask mount
     fastapi_app.include_router(otel_router, prefix=static_prefix)
+    fastapi_app.include_router(otel_logs_router, prefix=static_prefix)
 
     fastapi_app.include_router(job_api_router, prefix=static_prefix)
 
