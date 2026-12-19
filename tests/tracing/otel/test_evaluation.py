@@ -16,6 +16,11 @@ from mlflow.tracing.otel.evaluation import feedback_from_evaluation_event
             {"gen_ai.evaluation.score.label": "pass"},
         ),
         (
+            {"gen_ai.evaluation.score.value": float("nan"), "gen_ai.evaluation.score.label": "ok"},
+            "ok",
+            None,
+        ),
+        (
             {"gen_ai.evaluation.score.label": "pass", "gen_ai.response.id": "chatcmpl-1"},
             "pass",
             {"gen_ai.response.id": "chatcmpl-1"},
@@ -63,6 +68,7 @@ def test_feedback_from_failed_evaluation_event():
         {"gen_ai.evaluation.name": " ", "gen_ai.evaluation.score.value": 1.0},
         {"gen_ai.evaluation.name": "Relevance"},
         {"gen_ai.evaluation.name": "Relevance", "gen_ai.evaluation.score.value": True},
+        {"gen_ai.evaluation.name": "Relevance", "gen_ai.evaluation.score.value": float("inf")},
     ],
 )
 def test_events_without_a_name_or_result_are_ignored(attributes):

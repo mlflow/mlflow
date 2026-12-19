@@ -3,6 +3,7 @@
 Spec: https://github.com/open-telemetry/semantic-conventions-genai (``gen_ai.evaluation.result``).
 """
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -36,7 +37,8 @@ def feedback_from_evaluation_event(
 
     score = attributes.get(EVALUATION_SCORE_VALUE)
     label = attributes.get(EVALUATION_SCORE_LABEL)
-    if isinstance(score, (int, float)) and not isinstance(score, bool):
+    # NaN and infinity can't be stored as feedback values, so fall back to the label.
+    if isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score):
         value = score
     else:
         value = str(label) if label is not None else None

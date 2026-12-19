@@ -119,7 +119,11 @@ def log_evaluation_assessments(store, spans: Sequence[Span]) -> None:
         for event in span.events:
             if event.name == EVALUATION_RESULT_EVENT and (
                 feedback := feedback_from_evaluation_event(
-                    event.attributes, span.trace_id, span.span_id, event.timestamp
+                    event.attributes,
+                    span.trace_id,
+                    span.span_id,
+                    # A deterministic fallback time keeps the retry dedup below working.
+                    event.timestamp or span.start_time_ns,
                 )
             ):
                 feedbacks_by_trace.setdefault(span.trace_id, []).append(feedback)

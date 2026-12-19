@@ -1269,6 +1269,14 @@ def test_otlp_evaluation_events_become_assessments(monkeypatch, db_uri, tmp_path
         ),
         # No evaluation name, which the spec requires, so it stays a span event only.
         _evaluation_event(1_700_000_000, {"gen_ai.evaluation.score.value": {"doubleValue": 1.0}}),
+        # No timestamp, so the feedback takes the span's start time.
+        _evaluation_event(
+            0,
+            {
+                "gen_ai.evaluation.name": {"stringValue": "Groundedness"},
+                "gen_ai.evaluation.score.value": {"doubleValue": 1.0},
+            },
+        ),
     ]
 
     # Sending twice mimics an exporter retry, which must not duplicate assessments.
@@ -1278,11 +1286,12 @@ def test_otlp_evaluation_events_become_assessments(monkeypatch, db_uri, tmp_path
     trace = store.get_trace("tr-0af7651916cd43dd8448eb211c80319c")
     assessments = sorted(trace.info.assessments, key=lambda a: a.name)
     assert [(a.name, a.value, a.rationale, a.span_id) for a in assessments] == [
+        ("Groundedness", 1.0, None, "b7ad6b7169203331"),
         ("Relevance", 0.9, "On topic", "b7ad6b7169203331"),
         ("Toxicity", "safe", None, "b7ad6b7169203331"),
     ]
-    assert [a.create_time_ms for a in assessments] == [1_500, 1_600]
-    assert len(trace.data.spans[0].events) == 3
+    assert [a.create_time_ms for a in assessments] == [1_000, 1_500, 1_600]
+    assert len(trace.data.spans[0].events) == 4
 
 
 def test_otlp_evaluation_assessment_failure_does_not_fail_ingest(monkeypatch, db_uri, tmp_path):
