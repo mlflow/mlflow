@@ -7,8 +7,8 @@ Levels:
   as a strict xfail, so closing the gap fails the suite until the entry is flipped to "mapped".
 - "raw": no MLflow feature consumes the item yet. The suite only checks that it is stored verbatim.
 
-Every manifest item must resolve to an expectation, either explicitly or through a raw namespace
-prefix, so a spec bump that adds an item outside known namespaces fails until it is classified.
+Every manifest item needs an explicit entry here, so a spec bump that adds an item fails until it
+is classified.
 """
 
 import json
@@ -28,8 +28,6 @@ class Expectation:
     check: Check | None = None
     # Extra span attributes the item needs to be meaningful (e.g. prompt.version needs a name).
     context: dict[str, Any] = field(default_factory=dict)
-    # Set when the item is consumed at the trace level (sessions), not on the span itself.
-    trace_level: bool = False
     note: str = ""
 
 
@@ -64,6 +62,29 @@ def _contains(mlflow_key: str, needle: str) -> Check:
     return check
 
 
+def _message(mlflow_key: str, role: str, text: str) -> Check:
+    def check(attributes: dict[str, Any], sample: Any) -> None:
+        match _load(attributes, mlflow_key):
+            case [{"role": r, "parts": [{"type": "text", "content": c}]}]:
+                assert (r, c) == (role, text)
+            case other:
+                raise AssertionError(f"Unexpected messages: {other!r}")
+
+    return check
+
+
+def _chat_tool(name: str) -> Check:
+    # The chat view only renders the nested OpenAI tool shape (isModelTraceChatTool in
+    # ModelTraceExplorer.utils.tsx), so the flat semconv shape must be converted to count.
+    def check(attributes: dict[str, Any], sample: Any) -> None:
+        tools = _load(attributes, SpanAttributeKey.CHAT_TOOLS)
+        assert [(t.get("type"), t.get("function", {}).get("name")) for t in tools] == [
+            ("function", name)
+        ]
+
+    return check
+
+
 def _span_type(expected: str) -> Check:
     def check(attributes: dict[str, Any], sample: Any) -> None:
         assert _load(attributes, SpanAttributeKey.SPAN_TYPE) == expected
@@ -89,16 +110,20 @@ ATTRIBUTES: dict[str, Expectation] = {
     "gen_ai.usage.cache_write.input_tokens": Expectation(
         "mapped", _usage(TokenUsageKey.CACHE_CREATION_INPUT_TOKENS), context=_USAGE_CONTEXT
     ),
-    "gen_ai.input.messages": Expectation("mapped", _contains(SpanAttributeKey.INPUTS, "Hello")),
-    "gen_ai.output.messages": Expectation("mapped", _contains(SpanAttributeKey.OUTPUTS, "Hi!")),
+    "gen_ai.input.messages": Expectation(
+        "mapped", _message(SpanAttributeKey.INPUTS, "user", "Hello")
+    ),
+    "gen_ai.output.messages": Expectation(
+        "mapped", _message(SpanAttributeKey.OUTPUTS, "assistant", "Hi!")
+    ),
     "gen_ai.tool.call.arguments": Expectation("mapped", _equals(SpanAttributeKey.INPUTS)),
     "gen_ai.tool.call.result": Expectation("mapped", _equals(SpanAttributeKey.OUTPUTS)),
     "gen_ai.tool.definitions": Expectation(
-        "mapped",
-        _contains(SpanAttributeKey.CHAT_TOOLS, "get_weather"),
-        note="Stored, but the chat view drops the flat semconv tool shape.",
+        "gap",
+        _chat_tool("get_weather"),
+        note="Stored as mlflow.chat.tools, but the chat view drops the flat semconv tool shape.",
     ),
-    "gen_ai.conversation.id": Expectation("mapped", trace_level=True, note="Trace session."),
+    "gen_ai.conversation.id": Expectation("mapped", note="Trace session; tested via the store."),
     "gen_ai.system_instructions": Expectation(
         "gap", _contains(SpanAttributeKey.INPUTS, "helpful assistant"), note=_TRACKED
     ),
@@ -151,26 +176,70 @@ ATTRIBUTES: dict[str, Expectation] = {
     },
 }
 
-# Everything else in the manifest is kept as a raw span attribute only.
-RAW_ATTRIBUTE_PREFIXES = (
-    "gen_ai.agent.",
-    "gen_ai.main_agent.",
-    "gen_ai.conversation.compacted",
-    "gen_ai.data_source.",
-    "gen_ai.embeddings.",
-    "gen_ai.evaluation.",
-    "gen_ai.memory.",
-    "gen_ai.output.type",
-    "gen_ai.prompt.variables",
-    "gen_ai.realtime_session.",
-    "gen_ai.request.",
-    "gen_ai.response.",
-    "gen_ai.retrieval.top_k",
-    "gen_ai.skill.",
-    "gen_ai.token.modality",
-    "gen_ai.tool.",
-    "gen_ai.transfer.",
+# Kept as raw span attributes only: no MLflow feature consumes them yet.
+ATTRIBUTES.update(
+    dict.fromkeys(
+        (
+            "gen_ai.agent.description",
+            "gen_ai.agent.id",
+            "gen_ai.agent.invocation.root",
+            "gen_ai.agent.name",
+            "gen_ai.agent.version",
+            "gen_ai.conversation.compacted",
+            "gen_ai.data_source.id",
+            "gen_ai.embeddings.dimension.count",
+            "gen_ai.evaluation.explanation",
+            "gen_ai.evaluation.name",
+            "gen_ai.evaluation.score.label",
+            "gen_ai.evaluation.score.value",
+            "gen_ai.main_agent.description",
+            "gen_ai.main_agent.id",
+            "gen_ai.main_agent.name",
+            "gen_ai.memory.record.count",
+            "gen_ai.memory.record.id",
+            "gen_ai.memory.store.id",
+            "gen_ai.output.type",
+            "gen_ai.prompt.variables",
+            "gen_ai.realtime_session.id",
+            "gen_ai.request.choice.count",
+            "gen_ai.request.encoding_formats",
+            "gen_ai.request.frequency_penalty",
+            "gen_ai.request.max_tokens",
+            "gen_ai.request.presence_penalty",
+            "gen_ai.request.previous_response.id",
+            "gen_ai.request.reasoning.level",
+            "gen_ai.request.seed",
+            "gen_ai.request.service_tier",
+            "gen_ai.request.stop_sequences",
+            "gen_ai.request.stream",
+            "gen_ai.request.stream_cursor",
+            "gen_ai.request.temperature",
+            "gen_ai.request.top_k",
+            "gen_ai.request.top_p",
+            "gen_ai.response.finish_reasons",
+            "gen_ai.response.id",
+            "gen_ai.response.service_tier",
+            "gen_ai.response.status",
+            "gen_ai.response.time_to_first_chunk",
+            "gen_ai.retrieval.top_k",
+            "gen_ai.skill.description",
+            "gen_ai.skill.name",
+            "gen_ai.skill.resource.name",
+            "gen_ai.skill.source.uri",
+            "gen_ai.token.modality",
+            "gen_ai.tool.call.id",
+            "gen_ai.tool.description",
+            "gen_ai.tool.name",
+            "gen_ai.tool.type",
+            "gen_ai.transfer.mode",
+            "gen_ai.transfer.target.name",
+        ),
+        Expectation("raw"),
+    )
 )
+
+# Mapped items without a `check` are proven by a dedicated test instead.
+CHECKED_ELSEWHERE = {"gen_ai.operation.name", "gen_ai.conversation.id"}
 
 _MAPPED_OPERATIONS = {
     "chat": SpanType.CHAT_MODEL,
@@ -230,11 +299,3 @@ EVENTS: dict[str, Expectation] = {
         )
     },
 }
-
-
-def attribute_expectation(key: str) -> Expectation | None:
-    if key in ATTRIBUTES:
-        return ATTRIBUTES[key]
-    if key.startswith(RAW_ATTRIBUTE_PREFIXES):
-        return Expectation("raw")
-    return None

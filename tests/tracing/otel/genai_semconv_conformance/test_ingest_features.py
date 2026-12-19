@@ -8,10 +8,10 @@ from mlflow.tracing.constant import TraceMetadataKey
 
 from tests.tracing.otel.genai_semconv_conformance.expectations import (
     ATTRIBUTES,
+    CHECKED_ELSEWHERE,
     EVENTS,
     OPERATION_NAMES,
     Expectation,
-    attribute_expectation,
 )
 from tests.tracing.otel.genai_semconv_conformance.samples import (
     ATTRIBUTE_SPECS,
@@ -36,8 +36,7 @@ def _params(expectations: dict[str, Expectation]) -> list[Any]:
 
 
 def test_every_manifest_item_is_classified():
-    assert [k for k in ATTRIBUTE_SPECS if attribute_expectation(k) is None] == []
-    assert set(ATTRIBUTES) - set(ATTRIBUTE_SPECS) == set()
+    assert set(ATTRIBUTES) == set(ATTRIBUTE_SPECS)
     assert set(OPERATION_NAMES) == set(MANIFEST["operation_names"])
     assert set(EVENTS) == set(MANIFEST["events"])
 
@@ -46,6 +45,10 @@ def test_only_mapped_and_gap_items_define_a_check():
     items = [*ATTRIBUTES.values(), *OPERATION_NAMES.values(), *EVENTS.values()]
     assert [e for e in items if e.level == "raw" and e.check is not None] == []
     assert [e for e in items if e.level == "gap" and e.check is None] == []
+    unchecked = {k for k, e in ATTRIBUTES.items() if e.level == "mapped" and e.check is None}
+    assert unchecked == CHECKED_ELSEWHERE
+    assert all(e.check is not None for e in OPERATION_NAMES.values() if e.level == "mapped")
+    assert all(e.check is not None for e in EVENTS.values() if e.level == "mapped")
 
 
 @pytest.mark.parametrize(("key", "expectation"), _params(ATTRIBUTES))
