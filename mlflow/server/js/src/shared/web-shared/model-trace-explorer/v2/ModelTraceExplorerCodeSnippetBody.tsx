@@ -1,5 +1,6 @@
 import { isNil, isString } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRevealTraceSearchMatch } from './ModelTraceExplorerSearchHighlights';
 
 import { Button, ChevronDownIcon, ChevronUpIcon, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
@@ -89,6 +90,8 @@ export function ModelTraceExplorerCodeSnippetBody({
 
     return data;
   }, [data, renderMode, yamlData, isYamlRenderMode, language]);
+
+  useRevealTraceSearchMatch(dataToTruncate, setExpanded);
 
   const maxLinesForPreview = isYamlRenderMode ? YAML_MAX_LINES_FOR_PREVIEW : MAX_LINES_FOR_PREVIEW;
   const maxCharsForPreview = isYamlRenderMode ? YAML_MAX_CHARS_FOR_PREVIEW : MAX_CHARS_FOR_PREVIEW;
