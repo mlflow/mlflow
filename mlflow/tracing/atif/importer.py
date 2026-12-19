@@ -111,6 +111,8 @@ class _Document:
             (tid, action.get("action_id"))
             for tid, steps in self.steps.items()
             for step in steps
+            # Only agent steps get tool spans that subagents can nest under.
+            if step.get("source") == "agent"
             for action in step.get("actions") or []
         }
         # Subagents to nest, keyed by (parent trajectory ID, spawning action ID). The action ID
