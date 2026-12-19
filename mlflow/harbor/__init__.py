@@ -135,7 +135,8 @@ class MlflowHarborPlugin:
     def _log_trial(self, trial: "TrialResult", job_result: "JobResult") -> str | None:
         trace_id = trace_id_for_trial(trial.trial_name)
         try:
-            trace = self._client.get_trace(trace_id, display=False)
+            # Only the assessments are needed, so skip loading the trajectory's spans.
+            trace_info = self._client._tracing_client.get_trace_info(trace_id)
         except MlflowException:
             return None
 
@@ -149,7 +150,7 @@ class MlflowHarborPlugin:
         for key, value in tags.items():
             self._client.set_trace_tag(trace_id, key, value)
 
-        logged = {a.name for a in trace.info.assessments if a.source == VERIFIER_SOURCE}
+        logged = {a.name for a in trace_info.assessments if a.source == VERIFIER_SOURCE}
         # Harbor excludes rewards of trials that failed for reasons such as API errors.
         rewards = trial.verifier_result.rewards if trial.reward_valid else {}
         for name, value in rewards.items():
