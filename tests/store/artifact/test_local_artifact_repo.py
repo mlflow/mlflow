@@ -619,14 +619,15 @@ _SKIP_DOTDOT_ON_WINDOWS = pytest.mark.skipif(
         pytest.param("leak/../a.txt", marks=_SKIP_DOTDOT_ON_WINDOWS),
     ],
 )
-def test_delete_artifacts_through_symlink_outside_artifact_dir_blocked(
-    local_artifact_repo, tmp_path_factory, access_path
-):
-    outside = tmp_path_factory.mktemp("outside")
-    (outside / "subdir").mkdir()
+def test_delete_artifacts_through_symlink_outside_artifact_dir_blocked(tmp_path, access_path):
+    # Keep both directories under tmp_path so a regression can't delete other tests' files.
+    artifact_dir = tmp_path / "artifacts"
+    artifact_dir.mkdir()
+    local_artifact_repo = LocalArtifactRepository(path_to_local_file_uri(str(artifact_dir)))
+    outside = tmp_path / "outside"
+    (outside / "subdir").mkdir(parents=True)
     (outside / "secret.txt").write_text("secret")
     (outside / "subdir" / "file.txt").write_text("file")
-    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
     link_parent = artifact_dir / "nested" if access_path.startswith("nested/") else artifact_dir
     link_parent.mkdir(exist_ok=True)
     (link_parent / "leak").symlink_to(outside)
@@ -657,6 +658,28 @@ def test_delete_artifacts_removes_symlink_not_target(
 
     assert not link.is_symlink()
     assert target.exists()
+
+
+def test_delete_artifacts_trailing_separator_skips_file(local_artifact_repo):
+    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
+    (artifact_dir / "checkpoints").write_text("keep")
+    (artifact_dir / "link").symlink_to(artifact_dir / "checkpoints")
+
+    local_artifact_repo.delete_artifacts("checkpoints/")
+    local_artifact_repo.delete_artifacts("link/")
+
+    assert (artifact_dir / "checkpoints").read_text() == "keep"
+    assert (artifact_dir / "link").is_symlink()
+
+
+def test_delete_artifacts_trailing_separator_deletes_directory(local_artifact_repo):
+    artifact_dir = pathlib.Path(local_artifact_repo.artifact_dir)
+    (artifact_dir / "checkpoints").mkdir()
+    (artifact_dir / "checkpoints" / "file.txt").write_text("content")
+
+    local_artifact_repo.delete_artifacts("checkpoints/")
+
+    assert not (artifact_dir / "checkpoints").exists()
 
 
 def test_delete_artifacts_through_symlink_within_artifact_dir_allowed(local_artifact_repo):

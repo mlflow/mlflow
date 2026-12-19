@@ -308,6 +308,9 @@ class LocalArtifactRepository(ArtifactRepository, StreamUploadMixin):
             # Don't normalize the path lexically: the OS follows a symlink before applying a later
             # "..", so "link/../x" can refer to a different entry than "x".
             target = os.path.join(self._artifact_dir, artifact_path)
+            # A trailing separator only matches a directory, so keep that constraint after
+            # stripping it.
+            directory_only = target.endswith((os.sep, os.altsep or os.sep))
             target = target.rstrip(os.sep + (os.altsep or "")) or target
             parent, name = os.path.split(target)
             if name in ("", os.curdir, os.pardir):
@@ -316,6 +319,8 @@ class LocalArtifactRepository(ArtifactRepository, StreamUploadMixin):
                 # Resolve symlinks in the parent directories only, so a symlink as the last
                 # component is removed itself instead of the target it points to.
                 validate_path_within_directory(self._artifact_dir, parent)
+                if directory_only and not os.path.isdir(target):
+                    return
                 if os.path.islink(target):
                     os.remove(target)
                     return
