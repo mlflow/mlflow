@@ -1,7 +1,13 @@
 import json
+import logging
 import posixpath
 import warnings
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Iterator
+from urllib.parse import urlsplit
+
+import requests
 
 from mlflow.deployments import BaseDeploymentClient
 from mlflow.deployments.constants import (
@@ -17,10 +23,38 @@ from mlflow.utils import AttrDict
 from mlflow.utils.annotations import deprecated
 from mlflow.utils.databricks_utils import get_databricks_host_creds
 from mlflow.utils.rest_utils import (
+    MlflowHostCreds,
     augmented_raise_for_status,
+    get_workspace_client,
     http_request,
     validate_deployment_timeout_config,
 )
+
+_logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _DataPlaneTarget:
+    """
+    What is needed to query a route-optimized serving endpoint, which is served from its own
+    data plane URL and only accepts OAuth tokens issued for that endpoint.
+    """
+
+    endpoint_url: str
+    authorization_details: str
+    token_source: Any
+
+
+@lru_cache(maxsize=5)
+def _get_data_plane_token_source(ws_client):
+    try:
+        from databricks.sdk.data_plane import DataPlaneTokenSource
+    except ImportError as e:
+        raise MlflowException(
+            "Querying a route-optimized serving endpoint requires `databricks-sdk>=0.45.0`. "
+            "Run `pip install --upgrade databricks-sdk` to upgrade."
+        ) from e
+    return DataPlaneTokenSource(ws_client.config.host, ws_client.config.oauth_token)
 
 
 class DatabricksEndpoint(AttrDict):
@@ -82,6 +116,11 @@ class DatabricksDeploymentClient(BaseDeploymentClient):
         ]
     """
 
+    def __init__(self, target_uri):
+        super().__init__(target_uri)
+        # Keyed by endpoint name. `None` marks an endpoint that is not route-optimized.
+        self._data_plane_targets: dict[str, _DataPlaneTarget | None] = {}
+
     def create_deployment(self, name, model_uri, flavor=None, config=None, endpoint=None):
         """
         .. warning::
@@ -122,6 +161,167 @@ class DatabricksDeploymentClient(BaseDeploymentClient):
         """
         raise NotImplementedError
 
+    def _request(
+        self,
+        *,
+        method: str,
+        prefix: str = "/api/2.0",
+        route: str | None = None,
+        json_body: dict[str, Any] | None = None,
+        timeout: int | None = None,
+        retry_timeout_seconds: int | None = None,
+        stream: bool = False,
+        query_endpoint: str | None = None,
+        route_optimized: bool = False,
+    ) -> requests.Response:
+        """
+        Args:
+            method: HTTP method (GET, POST, etc.).
+            prefix: API prefix path.
+            route: Endpoint route.
+            json_body: Request payload.
+            timeout: Maximum time (in seconds) for a single HTTP request.
+            retry_timeout_seconds: Maximum time (in seconds) for all retry attempts combined.
+            stream: Whether to receive the response content in a streaming way.
+            query_endpoint: Name of the serving endpoint, when the request queries one. The
+                request is then sent to the data plane URL of the endpoint if the endpoint is
+                route-optimized.
+            route_optimized: Whether the caller states that ``query_endpoint`` is route-optimized.
+                If so, the endpoint is looked up before the first request. Otherwise it is
+                looked up only after the workspace URL rejects a request.
+        """
+        validate_deployment_timeout_config(timeout, retry_timeout_seconds)
+
+        call_kwargs = {}
+        if method.lower() == "get":
+            call_kwargs["params"] = json_body
+        else:
+            call_kwargs["json"] = json_body
+        if stream:
+            call_kwargs["stream"] = True
+
+        request_kwargs = {
+            "method": method,
+            "timeout": MLFLOW_HTTP_REQUEST_TIMEOUT.get() if timeout is None else timeout,
+            "retry_timeout_seconds": retry_timeout_seconds,
+            "raise_on_status": False,
+            "retry_codes": MLFLOW_DEPLOYMENT_CLIENT_REQUEST_RETRY_CODES,
+            "extra_headers": {"X-Databricks-Endpoints-API-Client": "Databricks Deployment Client"},
+            **call_kwargs,
+        }
+
+        target = self._data_plane_targets.get(query_endpoint)
+        if target is None:
+            host_creds = get_databricks_host_creds(self.target_uri)
+            lookup_kwargs = {
+                "timeout": request_kwargs["timeout"],
+                "retry_timeout_seconds": retry_timeout_seconds,
+            }
+            if route_optimized:
+                target = self._resolve_data_plane_target(
+                    query_endpoint, host_creds, required=True, **lookup_kwargs
+                )
+        if target is None:
+            response = http_request(
+                host_creds=host_creds,
+                endpoint=posixpath.join(prefix, "serving-endpoints", route or ""),
+                **request_kwargs,
+            )
+            # The workspace URL rejects a query to a route-optimized endpoint with a 400.
+            if (
+                query_endpoint is not None
+                and response.status_code == 400
+                and query_endpoint not in self._data_plane_targets
+            ):
+                target = self._resolve_data_plane_target(
+                    query_endpoint, host_creds, required=False, **lookup_kwargs
+                )
+        if target is not None:
+            response = self._request_data_plane(query_endpoint, target, request_kwargs)
+
+        augmented_raise_for_status(response)
+        return response
+
+    def _resolve_data_plane_target(
+        self,
+        endpoint: str,
+        host_creds: MlflowHostCreds,
+        *,
+        required: bool,
+        timeout: int | None,
+        retry_timeout_seconds: int | None,
+    ) -> _DataPlaneTarget | None:
+        """
+        Looks up how to query ``endpoint`` at its data plane URL. If the endpoint can't be queried
+        that way, raises when ``required`` is true and returns ``None`` otherwise.
+        """
+        # The token for the data plane URL is exchanged from an OAuth token of the SDK.
+        if not host_creds.use_databricks_sdk:
+            if required:
+                raise MlflowException(
+                    f"Cannot query serving endpoint '{endpoint}' as a route-optimized endpoint "
+                    "because the client is not authenticated through the Databricks SDK."
+                )
+            return None
+        ws_client = get_workspace_client(
+            host_creds.use_secret_scope_token,
+            host_creds.host,
+            host_creds.token,
+            host_creds.databricks_auth_profile,
+            retry_timeout_seconds=retry_timeout_seconds,
+            timeout=timeout,
+        )
+        token_source = _get_data_plane_token_source(ws_client) if required else None
+        try:
+            details = ws_client.serving_endpoints.get(endpoint)
+        except Exception as e:
+            if required:
+                raise MlflowException(
+                    f"Failed to look up serving endpoint '{endpoint}': {e}"
+                ) from e
+            _logger.debug(f"Failed to look up serving endpoint '{endpoint}': {e!r}")
+            return None
+
+        query_info = getattr(getattr(details, "data_plane_info", None), "query_info", None)
+        if query_info is None or not query_info.endpoint_url:
+            self._data_plane_targets[endpoint] = None
+            if required:
+                raise MlflowException(f"Serving endpoint '{endpoint}' is not route-optimized.")
+            return None
+
+        target = _DataPlaneTarget(
+            endpoint_url=query_info.endpoint_url,
+            authorization_details=query_info.authorization_details,
+            token_source=token_source or _get_data_plane_token_source(ws_client),
+        )
+        self._data_plane_targets[endpoint] = target
+        return target
+
+    def _request_data_plane(
+        self, endpoint: str, target: _DataPlaneTarget, request_kwargs: dict[str, Any]
+    ) -> requests.Response:
+        try:
+            token = target.token_source.token(target.endpoint_url, target.authorization_details)
+        except Exception as e:
+            raise MlflowException(
+                f"Failed to get an OAuth token to query the route-optimized serving endpoint "
+                f"'{endpoint}': {e}. Route-optimized endpoints only accept OAuth tokens, so "
+                "the client must authenticate with OAuth and not with a personal access token."
+            ) from e
+
+        url = urlsplit(target.endpoint_url)
+        host_creds = MlflowHostCreds(f"{url.scheme}://{url.netloc}", token=token.access_token)
+        try:
+            response = http_request(host_creds=host_creds, endpoint=url.path, **request_kwargs)
+        except Exception:
+            self._data_plane_targets.pop(endpoint, None)
+            raise
+        # The endpoint may have been deleted or recreated with a different URL. Forget it so
+        # that the next query looks it up again.
+        if response.status_code in (401, 403, 404):
+            self._data_plane_targets.pop(endpoint, None)
+        return response
+
     def _call_endpoint(
         self,
         *,
@@ -131,36 +331,19 @@ class DatabricksDeploymentClient(BaseDeploymentClient):
         json_body: dict[str, Any] | None = None,
         timeout: int | None = None,
         retry_timeout_seconds: int | None = None,
+        query_endpoint: str | None = None,
+        route_optimized: bool = False,
     ):
-        """
-        Args:
-            method: HTTP method (GET, POST, etc.).
-            prefix: API prefix path.
-            route: Endpoint route.
-            json_body: Request payload.
-            timeout: Maximum time (in seconds) for a single HTTP request.
-            retry_timeout_seconds: Maximum time (in seconds) for all retry attempts combined.
-        """
-        validate_deployment_timeout_config(timeout, retry_timeout_seconds)
-
-        call_kwargs = {}
-        if method.lower() == "get":
-            call_kwargs["params"] = json_body
-        else:
-            call_kwargs["json"] = json_body
-
-        response = http_request(
-            host_creds=get_databricks_host_creds(self.target_uri),
-            endpoint=posixpath.join(prefix, "serving-endpoints", route or ""),
+        response = self._request(
             method=method,
-            timeout=MLFLOW_HTTP_REQUEST_TIMEOUT.get() if timeout is None else timeout,
+            prefix=prefix,
+            route=route,
+            json_body=json_body,
+            timeout=timeout,
             retry_timeout_seconds=retry_timeout_seconds,
-            raise_on_status=False,
-            retry_codes=MLFLOW_DEPLOYMENT_CLIENT_REQUEST_RETRY_CODES,
-            extra_headers={"X-Databricks-Endpoints-API-Client": "Databricks Deployment Client"},
-            **call_kwargs,
+            query_endpoint=query_endpoint,
+            route_optimized=route_optimized,
         )
-        augmented_raise_for_status(response)
         return DatabricksEndpoint(response.json())
 
     def _call_endpoint_stream(
@@ -172,28 +355,20 @@ class DatabricksDeploymentClient(BaseDeploymentClient):
         json_body: dict[str, Any] | None = None,
         timeout: int | None = None,
         retry_timeout_seconds: int | None = None,
+        query_endpoint: str | None = None,
+        route_optimized: bool = False,
     ) -> Iterator[str]:
-        validate_deployment_timeout_config(timeout, retry_timeout_seconds)
-
-        call_kwargs = {}
-        if method.lower() == "get":
-            call_kwargs["params"] = json_body
-        else:
-            call_kwargs["json"] = json_body
-
-        response = http_request(
-            host_creds=get_databricks_host_creds(self.target_uri),
-            endpoint=posixpath.join(prefix, "serving-endpoints", route or ""),
+        response = self._request(
             method=method,
-            timeout=MLFLOW_HTTP_REQUEST_TIMEOUT.get() if timeout is None else timeout,
+            prefix=prefix,
+            route=route,
+            json_body=json_body,
+            timeout=timeout,
             retry_timeout_seconds=retry_timeout_seconds,
-            raise_on_status=False,
-            retry_codes=MLFLOW_DEPLOYMENT_CLIENT_REQUEST_RETRY_CODES,
-            extra_headers={"X-Databricks-Endpoints-API-Client": "Databricks Deployment Client"},
-            stream=True,  # Receive response content in streaming way.
-            **call_kwargs,
+            stream=True,
+            query_endpoint=query_endpoint,
+            route_optimized=route_optimized,
         )
-        augmented_raise_for_status(response)
 
         # Streaming response content are composed of multiple lines.
         # Each line format depends on specific endpoint
@@ -206,16 +381,27 @@ class DatabricksDeploymentClient(BaseDeploymentClient):
             if line.strip()  # filter out keep-alive new lines
         )
 
-    def predict(self, deployment_name=None, inputs=None, endpoint=None):
+    def predict(self, deployment_name=None, inputs=None, endpoint=None, *, route_optimized=False):
         """
         Query a serving endpoint with the provided model inputs.
         See https://docs.databricks.com/api/workspace/servingendpoints/query for request/response
         schema.
 
+        .. note::
+
+            A `route-optimized <https://docs.databricks.com/aws/en/machine-learning/model-serving/route-optimization>`_
+            endpoint is queried through its own URL, which the client looks up once and then
+            reuses. This requires OAuth authentication and ``databricks-sdk>=0.45.0``.
+
         Args:
             deployment_name: Unused.
             inputs: A dictionary containing the model inputs to query.
             endpoint: The name of the serving endpoint to query.
+            route_optimized: Set to ``True`` if the endpoint is route-optimized. The client then
+                looks up the URL of the endpoint before the first query, and raises an error if
+                the endpoint is not route-optimized. If ``False``, the client queries the
+                workspace URL first and switches to the URL of the endpoint only if the workspace
+                URL rejects the query, which costs one extra request on the first query.
 
         Returns:
             A :py:class:`DatabricksEndpoint` object containing the query response.
@@ -264,10 +450,12 @@ class DatabricksDeploymentClient(BaseDeploymentClient):
             json_body=inputs,
             timeout=MLFLOW_DEPLOYMENT_PREDICT_TIMEOUT.get(),
             retry_timeout_seconds=MLFLOW_DEPLOYMENT_PREDICT_TOTAL_TIMEOUT.get(),
+            query_endpoint=endpoint,
+            route_optimized=route_optimized,
         )
 
     def predict_stream(
-        self, deployment_name=None, inputs=None, endpoint=None
+        self, deployment_name=None, inputs=None, endpoint=None, *, route_optimized=False
     ) -> Iterator[dict[str, Any]]:
         """
         Submit a query to a configured provider endpoint, and get streaming response
@@ -276,6 +464,8 @@ class DatabricksDeploymentClient(BaseDeploymentClient):
             deployment_name: Unused.
             inputs: The inputs to the query, as a dictionary.
             endpoint: The name of the endpoint to query.
+            route_optimized: Set to ``True`` if the endpoint is route-optimized. See
+                :py:meth:`predict` for details.
 
         Returns:
             An iterator of dictionary containing the response from the endpoint.
@@ -324,6 +514,8 @@ class DatabricksDeploymentClient(BaseDeploymentClient):
             json_body={**inputs, "stream": True},
             timeout=MLFLOW_DEPLOYMENT_PREDICT_TIMEOUT.get(),
             retry_timeout_seconds=MLFLOW_DEPLOYMENT_PREDICT_TOTAL_TIMEOUT.get(),
+            query_endpoint=endpoint,
+            route_optimized=route_optimized,
         )
 
         for line in chunk_line_iter:
