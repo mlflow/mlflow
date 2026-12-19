@@ -1,7 +1,12 @@
 import type { RunEntity } from '../../types';
 import type { ExperimentRunsSelectorResult } from '../../components/experiment-page/utils/experimentRuns.selector';
 import type { KeyValueEntity } from '../../../common/types';
-import { EvalRunsTableKeyedColumnPrefix } from './ExperimentEvaluationRunsTable.constants';
+import {
+  EvalRunsTableKeyedColumnPrefix,
+  getExperimentEvalRunsDefaultColumns,
+} from './ExperimentEvaluationRunsTable.constants';
+import { KeyedValueCell, SortableHeaderCell } from './ExperimentEvaluationRunsTableCellRenderers';
+import type { ExperimentEvaluationRunsPageMode } from './hooks/useExperimentEvaluationRunsPageMode';
 
 export const createEvalRunsTableKeyedColumnKey = (columnType: EvalRunsTableKeyedColumnPrefix, key: string): string =>
   [columnType, key].join('.');
@@ -36,6 +41,43 @@ export const getEvalRunCellValueBasedOnColumn = (columnId: string, rowData: RunE
     default:
       return undefined;
   }
+};
+
+export const getVisibleEvalRunsColumns = (
+  viewMode: ExperimentEvaluationRunsPageMode,
+  enableNewEvalRunsUi: boolean | undefined,
+  uniqueColumns: string[],
+  selectedColumns: Record<string, boolean>,
+) => {
+  const allColumns = getExperimentEvalRunsDefaultColumns(viewMode, enableNewEvalRunsUi);
+
+  // add a column for each available metric, param, or tag
+  uniqueColumns.forEach((column) => {
+    const parsedColumn = parseEvalRunsTableKeyedColumnKey(column);
+    const isMetricColumn = parsedColumn?.columnType === EvalRunsTableKeyedColumnPrefix.METRIC;
+
+    allColumns.push({
+      id: column,
+      accessorFn: (row) => {
+        if ('subRuns' in row) {
+          return undefined;
+        }
+        return getEvalRunCellValueBasedOnColumn(column, row);
+      },
+      cell: KeyedValueCell,
+      header: SortableHeaderCell,
+      enableSorting: true,
+      // Use 'basic' (numeric) sorting for metrics, 'alphanumeric' for params/tags
+      sortingFn: isMetricColumn ? 'basic' : 'alphanumeric',
+      meta: {
+        styles: {
+          minWidth: 100,
+          maxWidth: 200,
+        },
+      },
+    });
+  });
+  return allColumns.filter((column) => selectedColumns[column.id ?? '']);
 };
 
 // Mirror the legacy `ExperimentRunsSelectorResult` shape so the shared RunsSearchAutoComplete /
