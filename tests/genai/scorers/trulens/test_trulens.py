@@ -116,10 +116,39 @@ def test_trulens_scorer_unparsable_judge_reply(monkeypatch):
         result = scorer(outputs="The the report report is.")
     mock_complete.assert_called_once()
 
-    # TruLens < 2.17 returns a -1.0 sentinel score; newer versions raise ParseError instead
     assert result.value is None
-    assert result.error is not None
+    assert result.error_code == "MlflowException"
+    # TruLens 2.17 raises ParseError and this scorer stores -1.0. Older TruLens
+    # returns its own negative score for the same reply, so only require that
+    # the stored score is negative and the message names that score.
+    score = result.metadata["score"]
+    assert score < 0
+    assert f"unparsable judge score: {score}" in result.error_message
+    assert "The judge could not decide on a rating." in result.rationale
     assert result.metadata["mlflow.scorer.framework"] == "trulens"
+    assert result.metadata["threshold"] == 0.5
+
+
+def test_trulens_scorer_out_of_range_judge_reply(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    scorer = Coherence(model="openai:/gpt-4")
+    # Coherence asks for a 0-3 rating. A plain reply with no in-range number
+    # makes TruLens raise ParseError and keep this text.
+    judge_reply = "The judge scored this above the scale: 11"
+    with patch(
+        "mlflow.genai.scorers.llm_backend.ScorerLLMClient.complete", return_value=judge_reply
+    ):
+        result = scorer(outputs="The the report report is.")
+
+    assert result.value is None
+    assert result.error_code == "MlflowException"
+    assert "unparsable judge score: -1.0" in result.error_message
+    assert result.rationale == judge_reply
+    assert result.metadata == {
+        "mlflow.scorer.framework": "trulens",
+        "score": -1.0,
+        "threshold": 0.5,
+    }
 
 
 def test_trulens_scorer_custom_threshold(mock_provider):

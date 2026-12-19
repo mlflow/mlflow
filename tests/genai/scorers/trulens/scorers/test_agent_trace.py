@@ -135,6 +135,37 @@ def test_scorer_rationale_formatting(
     assert result.rationale == expected_rationale
 
 
+def test_agent_scorer_parse_error(mock_provider):
+    from trulens.feedback.generated import ParseError
+
+    with patch(
+        "mlflow.genai.scorers.trulens.scorers.agent_trace.create_trulens_provider",
+        return_value=mock_provider,
+    ):
+        from mlflow.genai.scorers.trulens import LogicalConsistency
+
+        scorer = LogicalConsistency(model="openai:/gpt-4")
+
+    judge_reply = "The judge scored this above the scale: 11"
+    mock_provider.logical_consistency_with_cot_reasons.side_effect = ParseError(
+        "0-3 rating", judge_reply
+    )
+    result = scorer(trace='{"info": {}, "data": {"spans": []}}')
+
+    assert result.value is None
+    assert result.error_code == "MlflowException"
+    assert result.error_message == (
+        "TruLens metric logical_consistency returned an unparsable judge score: -1.0"
+    )
+    assert result.rationale == judge_reply
+    assert result.source.source_type == AssessmentSourceType.LLM_JUDGE
+    assert result.source.source_id == "openai:/gpt-4"
+    assert result.metadata == {
+        "mlflow.scorer.framework": "trulens",
+        "score": -1.0,
+    }
+
+
 def test_scorer_error_handling(mock_provider, sample_agent_trace):
     with patch(
         "mlflow.genai.scorers.trulens.scorers.agent_trace.create_trulens_provider",
