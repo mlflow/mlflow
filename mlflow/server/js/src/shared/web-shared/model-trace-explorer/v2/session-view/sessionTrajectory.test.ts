@@ -81,6 +81,11 @@ describe('extractSessionTurnTrajectory', () => {
       createTrace([
         root({ query: 'Q' }, { answer: 'A' }),
         llm('llm-1', [0.5, 1], { reasoning: 'Need to search first' }),
+        // A nested chat span repeating its parent's reasoning doesn't add a second thought.
+        span('llm-1-inner', 'llm-1', [0.6, 0.9], {
+          'mlflow.spanType': 'CHAT_MODEL',
+          'mlflow.spanOutputs': { reasoning: 'Need to search first' },
+        }),
         tool('search', [1, 2]),
         llm('llm-2', [2, 2.5], { reasoning: 'Now fetch the page' }),
         tool('fetch', [3, 4]),

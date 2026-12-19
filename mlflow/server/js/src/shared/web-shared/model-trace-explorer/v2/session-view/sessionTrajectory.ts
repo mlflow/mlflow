@@ -170,7 +170,10 @@ function extractTrajectoryStepsFromTree(rootSpan: ModelTraceSpanNode, traceId: s
 
     // LLM spans only surface explicit reasoning, so they don't add a row between tool calls.
     const reasoning = extractSpanReasoning(node);
-    if (reasoning) {
+    const lastStep = steps[steps.length - 1];
+    // Nested LLM spans (e.g. a traced wrapper around an autologged client call) repeat the same reasoning.
+    const repeatsLastThought = pendingTools.length === 0 && lastStep?.kind === 'thought' && lastStep.text === reasoning;
+    if (reasoning && !repeatsLastThought) {
       flushTools();
       steps.push({ kind: 'thought', key: `${traceId}-thought-${node.key}`, text: reasoning, durationUs });
     }
