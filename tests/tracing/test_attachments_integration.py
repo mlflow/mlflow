@@ -1,7 +1,13 @@
+import io
 from unittest import mock
 
+import pytest
+from databricks.sdk.errors import PermissionDenied
+
 import mlflow
+from mlflow.exceptions import MlflowException
 from mlflow.tracing.attachments import Attachment
+from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION
 from mlflow.version import IS_TRACING_SDK_ONLY
@@ -173,3 +179,112 @@ def test_volume_file_reference_on_trace_outside_uc_is_kept_with_a_warning(monkey
     stored = mlflow.get_trace(span.trace_id).data.spans[0].inputs
     assert Attachment.parse_ref(stored["photo"])["volume_path"] == path
     assert _logged_referenced_volumes(span.trace_id) == ["main.claims.photos", "main.claims.scans"]
+
+
+def _log_trace_with_attachments():
+    image, audio, pdf = b"image bytes", b"audio bytes", b"%PDF pdf bytes"
+    with mlflow.start_span(name="root") as root:
+        root.set_inputs({"image": Attachment(content_type="image/png", content_bytes=image)})
+        root.set_outputs({"audio": Attachment(content_type="audio/wav", content_bytes=audio)})
+        with mlflow.start_span(name="child") as child:
+            child.set_inputs({
+                "report": Attachment(content_type="application/pdf", content_bytes=pdf)
+            })
+    mlflow.flush_trace_async_logging()
+    return root, child, {"image/png": image, "audio/wav": audio, "application/pdf": pdf}
+
+
+def test_get_trace_attachments_downloads_attachments_from_every_span():
+    root, child, expected = _log_trace_with_attachments()
+
+    attachments = mlflow.get_trace_attachments(root.trace_id)
+
+    assert {(a.span_id, a.content_type) for a in attachments} == {
+        (root.span_id, "image/png"),
+        (root.span_id, "audio/wav"),
+        (child.span_id, "application/pdf"),
+    }
+    for attachment in attachments:
+        assert attachment.content == expected[attachment.content_type]
+        assert attachment.error is None
+        assert attachment.volume_path is None
+        assert Attachment.parse_ref(attachment.ref)["content_type"] == attachment.content_type
+
+
+def test_get_trace_attachments_accepts_a_trace_and_one_span():
+    root, child, expected = _log_trace_with_attachments()
+    trace = mlflow.get_trace(root.trace_id)
+
+    attachments = mlflow.get_trace_attachments(trace, span_id=child.span_id)
+
+    assert [(a.span_id, a.content) for a in attachments] == [
+        (child.span_id, expected["application/pdf"])
+    ]
+
+
+def test_get_trace_attachments_rejects_unknown_trace_and_span():
+    root, _, _ = _log_trace_with_attachments()
+
+    with pytest.raises(MlflowException, match="Span 'missing' not found in trace"):
+        mlflow.get_trace_attachments(root.trace_id, span_id="missing")
+    with pytest.raises(MlflowException, match="Trace 'tr-0000' not found"):
+        mlflow.get_trace_attachments("tr-0000")
+
+
+def test_get_trace_attachments_reports_errors_per_attachment():
+    readable_path = "/Volumes/main/claims/photos/claim_1.png"
+    denied_path = "/Volumes/main/claims/scans/claim_1.pdf"
+    with mlflow.start_span(name="root") as span:
+        # A reference whose file was never stored with the trace.
+        missing_ref = Attachment(content_type="image/png", content_bytes=b"x").ref(span.trace_id)
+        span.set_inputs({
+            "stored": Attachment(content_type="image/png", content_bytes=b"stored bytes"),
+            "missing": missing_ref,
+            "readable": Attachment.from_uc_volume(readable_path),
+            "denied": Attachment.from_uc_volume(denied_path),
+        })
+    mlflow.flush_trace_async_logging()
+
+    # The Files API is an external Databricks service, so it's mocked here.
+    files = mock.MagicMock()
+
+    def download(path):
+        if path != readable_path:
+            raise PermissionDenied("denied")
+        return mock.MagicMock(contents=io.BytesIO(b"volume bytes"))
+
+    files.download.side_effect = download
+    with mock.patch.object(TracingClient, "_volume_files", files):
+        attachments = mlflow.get_trace_attachments(span.trace_id)
+
+    by_ref = {a.ref: a for a in attachments}
+    assert len(attachments) == 4
+    stored = next(a for a in attachments if a.content == b"stored bytes")
+    assert stored.error is None
+    assert by_ref[missing_ref].content is None
+    assert by_ref[missing_ref].error.startswith("Can't read attachment ")
+    readable = next(a for a in attachments if a.volume_path == readable_path)
+    assert (readable.content, readable.error) == (b"volume bytes", None)
+    denied = next(a for a in attachments if a.volume_path == denied_path)
+    assert denied.content is None
+    assert "needs READ VOLUME on the Unity Catalog Volume main.claims.scans" in denied.error
+
+
+def test_get_trace_attachments_downloads_a_file_referenced_twice_once():
+    path = "/Volumes/main/claims/photos/claim_1.png"
+    with mlflow.start_span(name="root") as root:
+        root.set_inputs({"photo": Attachment.from_uc_volume(path)})
+        with mlflow.start_span(name="child") as child:
+            child.set_inputs({"photo": Attachment.from_uc_volume(path)})
+    mlflow.flush_trace_async_logging()
+    files = mock.MagicMock()
+    files.download.return_value = mock.MagicMock(contents=io.BytesIO(b"volume bytes"))
+
+    with mock.patch.object(TracingClient, "_volume_files", files):
+        attachments = mlflow.get_trace_attachments(root.trace_id)
+
+    assert [(a.span_id, a.content) for a in attachments] == [
+        (root.span_id, b"volume bytes"),
+        (child.span_id, b"volume bytes"),
+    ]
+    files.download.assert_called_once_with(path)
