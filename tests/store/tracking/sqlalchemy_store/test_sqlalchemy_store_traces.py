@@ -12928,6 +12928,7 @@ def test_log_spans_retries_on_deadlock(store: SqlAlchemyStore):
 
 def test_log_spans_links_genai_semconv_prompts(store: SqlAlchemyStore) -> None:
     experiment_id = store.create_experiment("test_semconv_prompts")
+    long_name = "customer-support-agent-system-prompt"
     trace_id = f"tr-{uuid.uuid4().hex}"
     store.start_trace(
         TraceInfo(
@@ -12958,6 +12959,20 @@ def test_log_spans_links_genai_semconv_prompts(store: SqlAlchemyStore) -> None:
             parent_id=1,
             attributes={"gen_ai.prompt.name": "external", "gen_ai.prompt.version": "v3"},
         ),
+        # `str.isdigit` accepts superscripts, which `int` rejects.
+        create_test_span(
+            trace_id,
+            span_id=4,
+            parent_id=1,
+            attributes={"gen_ai.prompt.name": "external", "gen_ai.prompt.version": "²"},
+        ),
+        # Too long for an entity association id, so it's linked by the tag only.
+        create_test_span(
+            trace_id,
+            span_id=5,
+            parent_id=1,
+            attributes={"gen_ai.prompt.name": long_name, "gen_ai.prompt.version": "1"},
+        ),
     ]
     store.log_spans(experiment_id, spans)
 
@@ -12965,9 +12980,12 @@ def test_log_spans_links_genai_semconv_prompts(store: SqlAlchemyStore) -> None:
     assert json.loads(tag) == [
         {"name": "sdk-prompt", "version": "1"},
         {"name": "greeting", "version": "2"},
+        {"name": long_name, "version": "1"},
     ]
     traces, _ = store.search_traces([experiment_id], filter_string='prompt = "greeting/2"')
     assert [t.trace_id for t in traces] == [trace_id]
+    traces, _ = store.search_traces([experiment_id], filter_string=f'prompt = "{long_name}/1"')
+    assert traces == []
     traces, _ = store.search_traces([experiment_id], filter_string='prompt = "external/v3"')
     assert traces == []
 

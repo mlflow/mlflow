@@ -2396,7 +2396,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     prompt_version = str(
                         _try_parse_json_string(span_attributes.get(GenAiSemconvKey.PROMPT_VERSION))
                     )
-                    if isinstance(prompt_name, str) and prompt_name and prompt_version.isdigit():
+                    if isinstance(prompt_name, str) and prompt_name and prompt_version.isascii() and prompt_version.isdigit():
                         linked_prompts[(prompt_name, int(prompt_version))] = None
                     # Get cost for span metrics
                     span_cost = span_attributes.get(SpanAttributeKey.LLM_COST)
@@ -3009,8 +3009,13 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     )
 
         # The `prompt` search filter reads entity associations, which live in the tracking store.
+        # Their ids are capped in length, so a longer "name/version" is linked by the tag only.
+        max_id_length = SqlEntityAssociation.destination_id.type.length
         for trace_id, agg in trace_aggregates.items():
-            self._tracking_store.link_prompts_to_trace(trace_id, agg.linked_prompts)
+            if prompts := [
+                p for p in agg.linked_prompts if len(f"{p.name}/{p.version}") <= max_id_length
+            ]:
+                self._tracking_store.link_prompts_to_trace(trace_id, prompts)
 
         return spans
 
