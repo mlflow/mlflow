@@ -236,8 +236,9 @@ def _log_agent_step(
 
     last_ns = end_ns
     for action in actions:
-        action_start = _parse_time(action.get("start_time")) or end_ns
-        action_end = _parse_time(action.get("end_time")) or action_start
+        action_end = _parse_time(action.get("end_time"))
+        action_start = _parse_time(action.get("start_time")) or min(end_ns, action_end or end_ns)
+        action_end = action_end or action_start
         output = _text(action.get("output"))
         tool = start_span_no_context(
             name=action.get("name") or "tool",

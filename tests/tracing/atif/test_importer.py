@@ -34,7 +34,7 @@ _STEPS = [
         "step_id": 2,
         "source": "agent",
         "start_time": "2026-10-30T18:00:02Z",
-        "end_time": "2026-10-30T18:00:03Z",
+        "end_time": "2026-10-30T18:00:04Z",
         "model": {"name": "claude-sonnet-4-5", "provider": "anthropic"},
         "content": [
             {"type": "reasoning", "reasoning": {"text": "I'll run pytest."}},
@@ -48,8 +48,7 @@ _STEPS = [
                 "name": "Bash",
                 "arguments": {"command": "pytest test_auth.py"},
                 "output": [{"type": "text", "text": "1 passed in 0.12s"}],
-                "start_time": "2026-10-30T18:00:03Z",
-                "end_time": "2026-10-30T18:00:04Z",
+                "end_time": "2026-10-30T18:00:03Z",
             }
         ],
         "stop_reason": "tools",
@@ -123,6 +122,7 @@ def test_import_trajectory_as_trace(tmp_path):
     assert llm1.get_attribute(SpanAttributeKey.LLM_COST) == {"total_cost": 0.0015}
 
     assert (tool.span_type, tool.name) == (SpanType.TOOL, "Bash")
+    assert tool.start_time_ns == tool.end_time_ns
     assert (tool.inputs, tool.outputs) == ({"command": "pytest test_auth.py"}, "1 passed in 0.12s")
 
     assert [m["role"] for m in llm2.inputs["messages"]] == ["user", "assistant", "tool"]
