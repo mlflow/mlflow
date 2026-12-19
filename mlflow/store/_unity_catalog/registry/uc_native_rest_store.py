@@ -479,18 +479,26 @@ class UcNativeModelRegistryStore(UcModelRegistryStore):
         # field) and the URL path segment are well-typed regardless of the source proto's Python
         # type.
         created_version = int(model_version.version)
-        store = self._get_artifact_repo(
-            model_version,
-            full_name,
-            storage_location=model_version.storage_location,
-        )
-        self._upload_model_version_files(
-            full_name=full_name,
-            version=created_version,
-            store=store,
-            local_model_dir=local_model_dir,
-            source=source,
-        )
+        try:
+            store = self._get_artifact_repo(
+                model_version,
+                full_name,
+                storage_location=model_version.storage_location,
+            )
+            self._upload_model_version_files(
+                full_name=full_name,
+                version=created_version,
+                store=store,
+                local_model_dir=local_model_dir,
+                source=source,
+            )
+        except Exception:
+            self._delete_model_version_after_failed_upload(
+                full_name=full_name,
+                version=created_version,
+                delete=lambda: self.delete_model_version(full_name, created_version),
+            )
+            raise
         finalize_req = message_to_json(
             FinalizeModelVersion(full_name=full_name, version=created_version)
         )
