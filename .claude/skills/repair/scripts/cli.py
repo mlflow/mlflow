@@ -274,7 +274,8 @@ def context_hash(context: dict[str, Any]) -> str:
 
 
 def skip_reason(context: dict[str, Any], history: dict[str, Any]) -> str | None:
-    if entry := history.get(context_hash(context)):
+    entry = history.get(context_hash(context))
+    if entry and os.environ.get("REPAIR_FORCE") != "true":
         return f"context already processed: {entry['run_url']}"
     if len(history) >= PR_BUDGET:
         return f"PR budget exhausted ({PR_BUDGET} successful runs)"
@@ -493,7 +494,11 @@ def record(args: argparse.Namespace) -> int:
     context = json.loads(args.context_path.read_text())
     pr = fetch_pr_comments(context["number"])
     comment_id, history = read_history(pr)
-    history[context_hash(context)] = {
+    key = context_hash(context)
+    # Keep the latest run under the context hash and count each live replay toward the budget.
+    if (previous := history.get(key)) and previous["run_url"] != args.run_url:
+        history[previous["run_url"]] = previous
+    history[key] = {
         "run_url": args.run_url,
         "head_sha": context["head_sha"],
         "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
