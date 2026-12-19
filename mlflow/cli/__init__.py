@@ -36,6 +36,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import InvalidUrlException, MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
+from mlflow.store.artifact.utils.models import _parse_model_uri, is_models_uri
 from mlflow.store.tracking import (
     DEFAULT_ARTIFACTS_URI,
     DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH,
@@ -45,6 +46,7 @@ from mlflow.telemetry.events import TrackingServerStartEvent
 from mlflow.telemetry.track import _record_event
 from mlflow.tracing.trace_archival_config import load_trace_archival_server_config
 from mlflow.tracking import _get_store
+from mlflow.tracking._model_registry.utils import _get_store as _get_registry_store
 from mlflow.tracking._tracking_service.utils import (
     _get_default_tracking_uri,
     is_tracking_uri_set,
@@ -852,6 +854,46 @@ def server(
         sys.exit(1)
 
 
+def _find_model_versions_using_logged_models(registry_store, logged_models):
+    """
+    Map the ID of each given logged model to the registered model versions (as
+    ``"<name>/<version>"``) whose artifacts are stored in that logged model.
+    """
+    locations = {m.model_id: m.artifact_location.rstrip("/") for m in logged_models}
+    references = {}
+    page_token = None
+    while True:
+        page = registry_store.search_model_versions(page_token=page_token)
+        for mv in page:
+            parsed = None
+            if is_models_uri(mv.source):
+                try:
+                    parsed = _parse_model_uri(mv.source)
+                except MlflowException:
+                    pass
+            model_id = mv.model_id or (parsed.model_id if parsed else None)
+            if model_id in locations:
+                matched = [model_id]
+            else:
+                # The version was copied from another version or registered from an artifact
+                # path, so compare where its artifacts are stored instead.
+                location = (
+                    registry_store.get_model_version_download_uri(mv.name, mv.version)
+                    if parsed
+                    else mv.source
+                ).rstrip("/")
+                matched = [
+                    m_id
+                    for m_id, m_location in locations.items()
+                    if location == m_location or location.startswith(m_location + "/")
+                ]
+            for m_id in matched:
+                references.setdefault(m_id, []).append(f"{mv.name}/{mv.version}")
+        page_token = page.token
+        if not page_token:
+            return references
+
+
 def _gc_tracking_resources(
     backend_store,
     run_ids: list[str] | None,
@@ -862,6 +904,7 @@ def _gc_tracking_resources(
     skip_experiments: bool,
     skip_logged_models: bool,
     ignore_not_found: bool = False,
+    registry_store_uri: str | None = None,
 ):
     """
     Perform garbage collection of tracking resources (runs, experiments, logged models).
@@ -879,6 +922,8 @@ def _gc_tracking_resources(
         skip_logged_models: Whether to skip logged model deletion.
         ignore_not_found: If True, skip RESOURCE_DOES_NOT_EXIST errors for explicit IDs
             that may not exist (e.g., when iterating over multiple workspaces).
+        registry_store_uri: URI of the model registry store that is checked for model versions
+            that still use the artifacts of logged models to be deleted.
     """
     from mlflow.utils.time import get_current_time_millis
 
@@ -966,6 +1011,17 @@ def _gc_tracking_resources(
 
             run_ids_to_delete.extend([run.info.run_id for run in fetch_runs()])
 
+    # Logged models are owned by their experiment, so purging an experiment also purges its
+    # logged models, whatever their lifecycle stage. The FileStore, which is in maintenance mode,
+    # does not support this.
+    experiment_logged_model_ids = (
+        set(backend_store._get_logged_models_in_experiments(experiment_ids_to_delete))
+        if experiment_ids_to_delete
+        and not skip_logged_models
+        and hasattr(backend_store, "_get_logged_models_in_experiments")
+        else set()
+    )
+
     for run_id in set(run_ids_to_delete):
         try:
             run = backend_store.get_run(run_id)
@@ -1009,8 +1065,10 @@ def _gc_tracking_resources(
         backend_store._hard_delete_run(run_id)
         click.echo(f"Run with ID {run_id} has been permanently deleted.")
 
+    experiments_to_keep = set()
     if not skip_logged_models:
-        for model_id in set(logged_model_ids_to_delete):
+        logged_models = []
+        for model_id in set(logged_model_ids_to_delete) | experiment_logged_model_ids:
             # First, check if the model exists (handles non-existent models correctly)
             try:
                 logged_model = backend_store.get_logged_model(model_id, allow_deleted=True)
@@ -1018,19 +1076,43 @@ def _gc_tracking_resources(
                 if ignore_not_found and exc.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
                     continue
                 raise
-            # Model exists - now check if it's in the deleted lifecycle stage
-            # (never skip active models, even with ignore_not_found)
-            if model_id not in deleted_logged_model_ids:
-                raise MlflowException(
-                    f"Logged model {model_id} is not in `deleted` lifecycle stage. "
-                    "Only logged models in `deleted` lifecycle stage can be deleted."
+            if model_id not in experiment_logged_model_ids:
+                # Model exists - now check if it's in the deleted lifecycle stage
+                # (never skip active models, even with ignore_not_found)
+                if model_id not in deleted_logged_model_ids:
+                    raise MlflowException(
+                        f"Logged model {model_id} is not in `deleted` lifecycle stage. "
+                        "Only logged models in `deleted` lifecycle stage can be deleted."
+                    )
+                if older_than and model_id not in deleted_logged_model_ids_older_than:
+                    raise MlflowException(
+                        f"Logged model {model_id} is not older than the required age. "
+                        f"Only logged models older than {older_than} can be deleted.",
+                        error_code=INVALID_PARAMETER_VALUE,
+                    )
+            logged_models.append(logged_model)
+
+        model_version_references = (
+            _find_model_versions_using_logged_models(
+                _get_registry_store(registry_store_uri), logged_models
+            )
+            if logged_models
+            else {}
+        )
+        for logged_model in logged_models:
+            model_id = logged_model.model_id
+            if model_versions := model_version_references.get(model_id):
+                # Keep the experiment too, since purging it would also delete this model.
+                experiments_to_keep.add(logged_model.experiment_id)
+                click.echo(
+                    click.style(
+                        f"Logged model {model_id} was not deleted because its artifacts are "
+                        f"used by registered model versions {', '.join(model_versions)}. Delete "
+                        "these model versions and rerun the gc command to delete it.",
+                        fg="yellow",
+                    )
                 )
-            if older_than and model_id not in deleted_logged_model_ids_older_than:
-                raise MlflowException(
-                    f"Logged model {model_id} is not older than the required age. "
-                    f"Only logged models older than {older_than} can be deleted.",
-                    error_code=INVALID_PARAMETER_VALUE,
-                )
+                continue
             artifact_repo = get_artifact_repository(logged_model.artifact_location)
             try:
                 artifact_repo.delete_artifacts()
@@ -1055,6 +1137,15 @@ def _gc_tracking_resources(
 
     if not skip_experiments:
         for experiment_id in experiment_ids_to_delete:
+            if experiment_id in experiments_to_keep:
+                click.echo(
+                    click.style(
+                        f"Experiment with ID {experiment_id} was not deleted because it contains "
+                        "logged models used by registered model versions.",
+                        fg="yellow",
+                    )
+                )
+                continue
             backend_store._hard_delete_experiment(experiment_id)
             click.echo(f"Experiment with ID {experiment_id} has been permanently deleted.")
 
@@ -1148,6 +1239,14 @@ def _resolve_gc_workspaces(
     ),
 )
 @click.option(
+    "--registry-store-uri",
+    metavar="URI",
+    default=None,
+    help="URI of the model registry store that is checked for registered model versions that "
+    "still use the artifacts of logged models to be deleted. Such logged models are kept and "
+    "reported. Defaults to the value of --backend-store-uri.",
+)
+@click.option(
     "--run-ids",
     default=None,
     help="Optional comma separated list of runs to be permanently deleted. If run ids"
@@ -1210,6 +1309,7 @@ def gc(
     older_than,
     backend_store_uri,
     artifacts_destination,
+    registry_store_uri,
     run_ids,
     experiment_ids,
     logged_model_ids,
@@ -1242,14 +1342,17 @@ def gc(
     - **Artifacts**: All files stored in the run's artifact location (models, plots, data
       files, etc.)
     - **Experiment metadata**: When deleting experiments, removes the experiment record and
-      all associated data
+      all associated data, including its runs and logged models
+    - **Logged models**: Logged models in the `deleted` lifecycle stage or in a deleted
+      experiment, with their artifacts. Logged models whose artifacts are still used by a
+      registered model version are kept and reported.
     - **Job records**: When using the --jobs flag, removes historical job records from the
       jobs table
 
     .. note::
 
         This command only considers lifecycle stage and the specified deletion criteria.
-        It does **not** check for pinned runs, registered models, or tags. Pinning is a
+        It does **not** check for pinned runs or tags. Pinning is a
         UI-only feature that has no effect on garbage collection. Runs must be in the
         `deleted` lifecycle stage before they can be permanently deleted.
 
@@ -1394,6 +1497,7 @@ def gc(
                 skip_experiments=skip_experiments,
                 skip_logged_models=skip_logged_models,
                 ignore_not_found=all_workspaces,
+                registry_store_uri=registry_store_uri or backend_store_uri,
             )
 
             # Clean up jobs within the same workspace context

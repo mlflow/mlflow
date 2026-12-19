@@ -1130,6 +1130,18 @@ class SqlAlchemyStore(
             runs = self._list_run_infos(session, experiment_id)
             for run in runs:
                 self._mark_run_deleted(session, run)
+            # Stamp the logged models with the experiment's deletion time so that
+            # ``restore_experiment`` restores only the ones deleted here.
+            self._get_query(session, SqlLoggedModel).filter(
+                SqlLoggedModel.experiment_id == experiment.experiment_id,
+                SqlLoggedModel.lifecycle_stage != LifecycleStage.DELETED,
+            ).update(
+                {
+                    SqlLoggedModel.lifecycle_stage: LifecycleStage.DELETED,
+                    SqlLoggedModel.last_updated_timestamp_ms: experiment.last_update_time,
+                },
+                synchronize_session=False,
+            )
             session.add(experiment)
         try:
             self.on_experiment_deleted(str(experiment_id))
@@ -1203,11 +1215,23 @@ class SqlAlchemyStore(
     def restore_experiment(self, experiment_id):
         with self.ManagedSessionMaker(read_only=False) as session:
             experiment = self._get_experiment(session, experiment_id, ViewType.DELETED_ONLY)
+            deletion_time = experiment.last_update_time
             experiment.lifecycle_stage = LifecycleStage.ACTIVE
             experiment.last_update_time = get_current_time_millis()
             runs = self._list_run_infos(session, experiment_id)
             for run in runs:
                 self._mark_run_active(session, run)
+            self._get_query(session, SqlLoggedModel).filter(
+                SqlLoggedModel.experiment_id == experiment.experiment_id,
+                SqlLoggedModel.lifecycle_stage == LifecycleStage.DELETED,
+                SqlLoggedModel.last_updated_timestamp_ms == deletion_time,
+            ).update(
+                {
+                    SqlLoggedModel.lifecycle_stage: LifecycleStage.ACTIVE,
+                    SqlLoggedModel.last_updated_timestamp_ms: experiment.last_update_time,
+                },
+                synchronize_session=False,
+            )
             session.add(experiment)
 
     def rename_experiment(self, experiment_id, new_name):
@@ -2961,6 +2985,24 @@ class SqlAlchemyStore(
                 .filter(
                     SqlLoggedModel.lifecycle_stage == LifecycleStage.DELETED,
                     SqlLoggedModel.last_updated_timestamp_ms <= (current_time - older_than),
+                )
+                .all()
+            )
+            return [m.model_id for m in models]
+
+    def _get_logged_models_in_experiments(self, experiment_ids):
+        """
+        Return the IDs of all logged models in the given experiments, in any lifecycle stage.
+        This is used by the ``mlflow gc`` command line and is not intended to be used elsewhere.
+        """
+        with self.ManagedSessionMaker() as session:
+            models = (
+                self
+                ._get_query(session, SqlLoggedModel)
+                .filter(
+                    SqlLoggedModel.experiment_id.in_([
+                        _parse_experiment_id(exp_id) for exp_id in experiment_ids
+                    ])
                 )
                 .all()
             )
