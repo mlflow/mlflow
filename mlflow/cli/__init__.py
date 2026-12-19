@@ -36,6 +36,7 @@ from mlflow.environment_variables import (
 from mlflow.exceptions import InvalidUrlException, MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
+from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri, is_models_uri
 from mlflow.store.model_registry import SEARCH_MODEL_VERSION_MAX_RESULTS_DEFAULT
 from mlflow.store.tracking import (
@@ -55,6 +56,7 @@ from mlflow.tracking._tracking_service.utils import (
 )
 from mlflow.tracking._workspace.registry import get_workspace_store
 from mlflow.utils import cli_args, workspace_context
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.logging_utils import eprint
 from mlflow.utils.os import is_windows
 from mlflow.utils.plugins import get_entry_points
@@ -65,6 +67,7 @@ from mlflow.utils.server_cli_utils import (
     assert_server_workspace_env_unset,
     resolve_default_artifact_root,
 )
+from mlflow.utils.uri import is_local_uri
 from mlflow.utils.workspace_utils import resolve_workspace_store_uri
 
 _logger = logging.getLogger(__name__)
@@ -855,13 +858,27 @@ def server(
         sys.exit(1)
 
 
+def _normalize_artifact_location(uri: str) -> str:
+    # Local paths and ``file:`` URIs can refer to the same directory in different forms.
+    if is_local_uri(uri, is_tracking_or_registry_uri=False):
+        return Path(local_file_uri_to_path(uri)).resolve().as_posix()
+    return uri.rstrip("/")
+
+
 def _find_model_versions_using_logged_models(registry_store, logged_models):
     """
-    Map the ID of each given logged model to the registered model versions (as
-    ``"<name>/<version>"``) whose artifacts are stored in that logged model.
+    Find the registered model versions that still use the artifacts of the given logged models.
+
+    Returns:
+        A tuple of a dict mapping the ID of each used logged model to the versions (as
+        ``"<name>/<version>"``) that use it, and the set of IDs of runs that must be kept so that
+        ``runs:/<run_id>/<model_name>`` version sources still resolve to these logged models.
     """
-    locations = {m.model_id: m.artifact_location.rstrip("/") for m in logged_models}
+    locations = {
+        m.model_id: _normalize_artifact_location(m.artifact_location) for m in logged_models
+    }
     references = {}
+    run_ids_to_keep = set()
     page_token = None
     while True:
         page = registry_store.search_model_versions(
@@ -876,14 +893,29 @@ def _find_model_versions_using_logged_models(registry_store, logged_models):
                     pass
             if model_id := mv.model_id or (parsed.model_id if parsed else None):
                 matched = [model_id] if model_id in locations else []
+            elif RunsArtifactRepository.is_runs_uri(mv.source):
+                # ``RunsArtifactRepository`` resolves ``runs:/<run_id>/<name>`` to the logged model
+                # with that name and source run.
+                try:
+                    run_id, artifact_path = RunsArtifactRepository.parse_runs_uri(mv.source)
+                except MlflowException:
+                    continue
+                name = artifact_path.split("/", 1)[0] if artifact_path else None
+                matched = [
+                    m.model_id
+                    for m in logged_models
+                    if m.source_run_id == run_id and m.name == name
+                ]
+                if matched:
+                    run_ids_to_keep.add(run_id)
             else:
                 # The version was registered from an artifact path (directly or via a copied
                 # version), so compare where its artifacts are stored instead.
-                location = (
+                location = _normalize_artifact_location(
                     registry_store.get_model_version_download_uri(mv.name, mv.version)
                     if parsed
                     else mv.source
-                ).rstrip("/")
+                )
                 matched = [
                     m_id
                     for m_id, m_location in locations.items()
@@ -893,7 +925,7 @@ def _find_model_versions_using_logged_models(registry_store, logged_models):
                 references.setdefault(m_id, []).append(f"{mv.name}/{mv.version}")
         page_token = page.token
         if not page_token:
-            return references
+            return references, run_ids_to_keep
 
 
 def _gc_tracking_resources(
@@ -1024,52 +1056,13 @@ def _gc_tracking_resources(
         else set()
     )
 
-    for run_id in set(run_ids_to_delete):
-        try:
-            run = backend_store.get_run(run_id)
-        except MlflowException as exc:
-            if ignore_not_found and exc.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
-                continue
-            raise
-        if run.info.lifecycle_stage != LifecycleStage.DELETED:
-            raise MlflowException(
-                f"Run {run_id} is not in `deleted` lifecycle stage. Only runs in"
-                " `deleted` lifecycle stage can be deleted."
-            )
-        # Raise MlflowException if run_id is newer than older_than parameter
-        if older_than and run_id not in deleted_run_ids_older_than:
-            raise MlflowException(
-                f"Run {run_id} is not older than the required age. "
-                f"Only runs older than {older_than} can be deleted.",
-                error_code=INVALID_PARAMETER_VALUE,
-            )
-        artifact_repo = get_artifact_repository(run.info.artifact_uri)
-
-        try:
-            artifact_repo.delete_artifacts()
-        except InvalidUrlException as iue:
-            click.echo(
-                click.style(
-                    f"An exception {iue!r} was raised during the deletion of a model artifact",
-                    fg="yellow",
-                )
-            )
-            click.echo(
-                click.style(
-                    f"Unable to resolve the provided artifact URL: '{artifact_repo}'. "
-                    "The gc process will continue and bypass artifact deletion. "
-                    "Please ensure that the artifact exists "
-                    "and consider manually deleting any unused artifacts. ",
-                    fg="yellow",
-                ),
-            )
-
-        backend_store._hard_delete_run(run_id)
-        click.echo(f"Run with ID {run_id} has been permanently deleted.")
-
+    # Check the registry before purging any run, since a version with a
+    # ``runs:/<run_id>/<model_name>`` source needs the run to resolve to its logged model.
     experiments_to_keep = set()
+    logged_models = []
+    model_version_references = {}
+    run_ids_to_keep = set()
     if not skip_logged_models:
-        logged_models = []
         for model_id in set(logged_model_ids_to_delete) | experiment_logged_model_ids:
             # First, check if the model exists (handles non-existent models correctly)
             try:
@@ -1094,13 +1087,65 @@ def _gc_tracking_resources(
                     )
             logged_models.append(logged_model)
 
-        model_version_references = (
-            _find_model_versions_using_logged_models(
+        if logged_models:
+            model_version_references, run_ids_to_keep = _find_model_versions_using_logged_models(
                 _get_registry_store(registry_store_uri), logged_models
             )
-            if logged_models
-            else {}
-        )
+
+    for run_id in set(run_ids_to_delete):
+        try:
+            run = backend_store.get_run(run_id)
+        except MlflowException as exc:
+            if ignore_not_found and exc.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                continue
+            raise
+        if run.info.lifecycle_stage != LifecycleStage.DELETED:
+            raise MlflowException(
+                f"Run {run_id} is not in `deleted` lifecycle stage. Only runs in"
+                " `deleted` lifecycle stage can be deleted."
+            )
+        # Raise MlflowException if run_id is newer than older_than parameter
+        if older_than and run_id not in deleted_run_ids_older_than:
+            raise MlflowException(
+                f"Run {run_id} is not older than the required age. "
+                f"Only runs older than {older_than} can be deleted.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if run_id in run_ids_to_keep:
+            experiments_to_keep.add(run.info.experiment_id)
+            click.echo(
+                click.style(
+                    f"Run {run_id} was not deleted because registered model versions use its "
+                    "logged models through a runs:/ URI.",
+                    fg="yellow",
+                )
+            )
+            continue
+        artifact_repo = get_artifact_repository(run.info.artifact_uri)
+
+        try:
+            artifact_repo.delete_artifacts()
+        except InvalidUrlException as iue:
+            click.echo(
+                click.style(
+                    f"An exception {iue!r} was raised during the deletion of a model artifact",
+                    fg="yellow",
+                )
+            )
+            click.echo(
+                click.style(
+                    f"Unable to resolve the provided artifact URL: '{artifact_repo}'. "
+                    "The gc process will continue and bypass artifact deletion. "
+                    "Please ensure that the artifact exists "
+                    "and consider manually deleting any unused artifacts. ",
+                    fg="yellow",
+                ),
+            )
+
+        backend_store._hard_delete_run(run_id)
+        click.echo(f"Run with ID {run_id} has been permanently deleted.")
+
+    if not skip_logged_models:
         for logged_model in logged_models:
             model_id = logged_model.model_id
             if model_versions := model_version_references.get(model_id):
@@ -1242,11 +1287,12 @@ def _resolve_gc_workspaces(
 )
 @click.option(
     "--registry-store-uri",
+    envvar="MLFLOW_REGISTRY_STORE_URI",
     metavar="URI",
     default=None,
     help="URI of the model registry store that is checked for registered model versions that "
     "still use the artifacts of logged models to be deleted. Such logged models are kept and "
-    "reported. Defaults to the value of --backend-store-uri.",
+    "reported. Defaults to the value of MLFLOW_REGISTRY_STORE_URI, then --backend-store-uri.",
 )
 @click.option(
     "--run-ids",

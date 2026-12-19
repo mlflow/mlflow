@@ -1365,9 +1365,11 @@ def test_mlflow_gc_deleted_experiment_deletes_logged_model_artifacts(
 
 
 @pytest.mark.parametrize("workspace_mode", [False, True])
-@pytest.mark.parametrize("use_models_uri", [False, True])
+@pytest.mark.parametrize(
+    "source_kind", ["models_uri", "artifact_location", "local_path", "file_uri", "runs_uri"]
+)
 def test_mlflow_gc_keeps_logged_model_used_by_model_version(
-    monkeypatch, db_uri, tmp_path, workspace_mode, use_models_uri
+    monkeypatch, db_uri, tmp_path, workspace_mode, source_kind
 ):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(workspace_mode).lower())
     monkeypatch.setenv("MLFLOW_TRACKING_URI", db_uri)
@@ -1380,12 +1382,23 @@ def test_mlflow_gc_keeps_logged_model_used_by_model_version(
     try:
         with WorkspaceContext("default" if workspace_mode else None):
             exp_id = store.create_experiment("exp")
-            model = store.create_logged_model(experiment_id=exp_id)
+            run = store.create_run(exp_id, user_id="user", start_time=0, tags=[], run_name="run")
+            run_id = run.info.run_id
+            model = store.create_logged_model(
+                experiment_id=exp_id, name="model", source_run_id=run_id
+            )
             unused_model = store.create_logged_model(experiment_id=exp_id)
             artifact_file = _create_logged_model_artifact(model)
             unused_artifact_file = _create_logged_model_artifact(unused_model)
             registry_store.create_registered_model("champion")
-            source = f"models:/{model.model_id}" if use_models_uri else model.artifact_location
+            local_path = Path(local_file_uri_to_path(model.artifact_location))
+            source = {
+                "models_uri": f"models:/{model.model_id}",
+                "artifact_location": model.artifact_location,
+                "local_path": str(local_path),
+                "file_uri": f"file:{local_path.as_posix()}",
+                "runs_uri": f"runs:/{run_id}/model",
+            }[source_kind]
             registry_store.create_model_version("champion", source)
             store.delete_experiment(exp_id)
 
@@ -1398,6 +1411,12 @@ def test_mlflow_gc_keeps_logged_model_used_by_model_version(
             assert not unused_artifact_file.exists()
             assert store.get_experiment(exp_id).lifecycle_stage == LifecycleStage.DELETED
             assert store.get_logged_model(model.model_id, allow_deleted=True)
+            if source_kind == "runs_uri":
+                assert f"Run {run_id} was not deleted" in result.output
+                assert store.get_run(run_id).info.lifecycle_stage == LifecycleStage.DELETED
+            else:
+                with pytest.raises(MlflowException, match="not found"):
+                    store.get_run(run_id)
 
             registry_store.delete_model_version("champion", "1")
             result = CliRunner().invoke(gc, ["--backend-store-uri", db_uri], catch_exceptions=False)
@@ -1406,6 +1425,29 @@ def test_mlflow_gc_keeps_logged_model_used_by_model_version(
             assert not artifact_file.exists()
             with pytest.raises(MlflowException, match="No Experiment with id"):
                 store.get_experiment(exp_id)
+    finally:
+        store._dispose_engine()
+        registry_store._dispose_engine()
+
+
+def test_mlflow_gc_uses_registry_store_uri_env_var(monkeypatch, db_uri, tmp_path):
+    registry_db_uri = f"sqlite:///{tmp_path / 'registry.db'}"
+    monkeypatch.setenv("MLFLOW_REGISTRY_STORE_URI", registry_db_uri)
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    registry_store = RegistrySqlAlchemyStore(registry_db_uri)
+    try:
+        exp_id = store.create_experiment("exp")
+        model = store.create_logged_model(experiment_id=exp_id)
+        artifact_file = _create_logged_model_artifact(model)
+        registry_store.create_registered_model("champion")
+        registry_store.create_model_version("champion", f"models:/{model.model_id}")
+        store.delete_experiment(exp_id)
+
+        result = CliRunner().invoke(gc, ["--backend-store-uri", db_uri], catch_exceptions=False)
+
+        assert result.exit_code == 0
+        assert f"Logged model {model.model_id} was not deleted" in result.output
+        assert artifact_file.exists()
     finally:
         store._dispose_engine()
         registry_store._dispose_engine()
@@ -1426,9 +1468,12 @@ def test_find_model_versions_using_logged_models_with_registry_file_store(
             "champion", f"models:/{model.model_id}", model_id=model.model_id
         )
 
-        references = _find_model_versions_using_logged_models(registry_store, [model, unused_model])
+        references, run_ids = _find_model_versions_using_logged_models(
+            registry_store, [model, unused_model]
+        )
 
         assert references == {model.model_id: ["champion/1"]}
+        assert run_ids == set()
     finally:
         store._dispose_engine()
 
@@ -1451,9 +1496,10 @@ def test_find_model_versions_using_logged_models_skips_lookup_for_versions_with_
             "get_model_version_download_uri",
             wraps=registry_store.get_model_version_download_uri,
         ) as mock_download_uri:
-            references = _find_model_versions_using_logged_models(registry_store, [model])
+            references, run_ids = _find_model_versions_using_logged_models(registry_store, [model])
 
         assert references == {}
+        assert run_ids == set()
         mock_download_uri.assert_not_called()
     finally:
         store._dispose_engine()
