@@ -21,10 +21,10 @@ const codePatterns: [CodeSnippetLanguage, RegExp][] = [
     'sql',
     /^SELECT\s+[^;]+?\s+FROM\s+\S|^select\s+(?:\*\s+from\b|[^;]+?\s+from\s+[^;]+;\s*$)|^(?:insert into\s|update \S+ set\s|delete from\s|with \w+ as\s*\()/,
   ],
-  ['python', /^(?:async )?def \w+\([^\n]*\).*:\s*$|^from [\w.]+ import \w/m],
-  ['javascript', /^(?:export )?(?:async )?function\s+\w+\s*\([^\n]*\)\s*\{|^(?:const|let) \w+\s*=\s*[^\n]*=>/m],
-  ['go', /^func\s+\w+\s*\([^\n]*\).*\{/m],
-  ['java', /^(?:public |private |protected )?(?:final )?class \w+[^\n]*\{/m],
+  ['python', /^(?:async )?def \w+\([^\n]*\).*:[ \t]*(?:\r?\n|$)|^from [\w.]+ import \w/],
+  ['javascript', /^(?:export )?(?:async )?function\s+\w+\s*\([^\n]*\)\s*\{|^(?:const|let) \w+\s*=\s*[^\n]*=>/],
+  ['go', /^func\s+\w+\s*\([^\n]*\).*\{/],
+  ['java', /^(?:public |private |protected )?(?:final )?class \w+[^\n]*\{/],
   ['bash', /^#!.*\b(?:bash|sh)\b/],
 ];
 
@@ -38,6 +38,9 @@ export const getToolCallCode = (value: string): { code: string; language: CodeSn
   if (trimmed.startsWith('```')) {
     const language = fence && fenceLanguages.get(fence[1].toLowerCase());
     return fence && language && !/^```/m.test(fence[2]) ? { code: fence[2], language } : undefined;
+  }
+  if (/^[ \t]*(?:```|~~~)/m.test(trimmed)) {
+    return undefined;
   }
   const match = codePatterns.find(([, pattern]) => pattern.test(trimmed));
   return match && { code: value, language: match[0] };

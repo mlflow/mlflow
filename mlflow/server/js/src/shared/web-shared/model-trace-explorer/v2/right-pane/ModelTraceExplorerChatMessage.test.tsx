@@ -126,17 +126,38 @@ describe('ModelTraceExplorerChatMessage tool call syntax', () => {
     expect(screen.getByText('null')).toBeVisible();
   });
 
-  it('highlights fenced tool output without showing the fence', () => {
+  it.each(['```py\ndef report():\n    return 3\n```', 'def report():\n    return 3'])(
+    'highlights Python tool output without showing fences',
+    (content) => {
+      const { container } = renderWithProviders(
+        <ModelTraceExplorerChatMessage message={{ role: 'tool', tool_call_id: 'call-1', content }} />,
+      );
+
+      const snippet = container.querySelector('code');
+      expect(snippet?.querySelector('.token')).toHaveTextContent('def');
+      expect(snippet).toHaveTextContent('return 3');
+      expect(snippet).not.toHaveTextContent('```');
+    },
+  );
+
+  it('renders markdown around a fenced example in tool output', () => {
+    const content = '# Quickstart\n\n```python\nfrom inventory import report\n```\n\n**Example**';
+    renderWithProviders(<ModelTraceExplorerChatMessage message={{ role: 'tool', content }} />);
+
+    expect(screen.getByRole('heading', { name: 'Quickstart' })).toBeVisible();
+    expect(screen.getByText('Example', { selector: 'strong' })).toBeVisible();
+  });
+
+  it.each([
+    'Example import:\nfrom inventory import report',
+    'from inventory import report\n\n```python\nreport()\n```',
+  ])('does not treat mixed tool output as a code snippet', (content) => {
     const { container } = renderWithProviders(
-      <ModelTraceExplorerChatMessage
-        message={{ role: 'tool', tool_call_id: 'call-1', content: '```py\ndef report():\n    return 3\n```' }}
-      />,
+      <ModelTraceExplorerChatMessage message={{ role: 'tool', tool_call_id: 'call-1', content }} />,
     );
 
-    const snippet = container.querySelector('code');
-    expect(snippet?.querySelector('.token')).toHaveTextContent('def');
-    expect(snippet).toHaveTextContent('return 3');
-    expect(snippet).not.toHaveTextContent('```');
+    expect(container.querySelector('code')).toBeNull();
+    expect(screen.getByText(/from inventory import report/)).toBeVisible();
   });
 
   it('preserves plain tool output', () => {
