@@ -149,16 +149,19 @@ def test_skips_invalid_rewards():
     assert trace.info.tags["harbor.exception_type"] == "ApiRateLimitError"
 
 
-def test_multiple_evals_prefix_pass_at_k():
+def test_multiple_evals_prefix_per_eval_metrics():
     evals = {
-        "a__m__d": SimpleNamespace(pass_at_k={1: 1.0}),
-        "b__m__d": SimpleNamespace(pass_at_k={1: 0.0}),
+        "a__m__d": SimpleNamespace(pass_at_k={1: 1.0}, metrics=[{"mean": 1.0}]),
+        "b__m__bench@2.0": SimpleNamespace(pass_at_k={1: 0.0}, metrics=[{"mean": 0.0}]),
     }
     run_id = _run_plugin(_job(), _job_result([], evals=evals), {})
 
     metrics = MlflowClient().get_run(run_id).data.metrics
     assert metrics["a__m__d/pass_at_1"] == 1.0
-    assert metrics["b__m__d/pass_at_1"] == 0.0
+    # "@" isn't allowed in metric names.
+    assert metrics["b__m__bench_2.0/pass_at_1"] == 0.0
+    assert metrics["a__m__d/mean"] == 1.0
+    assert metrics["b__m__bench_2.0/mean"] == 0.0
 
 
 @pytest.mark.parametrize(("env_value", "expected"), [("from-env", "from-env"), (None, "my-job")])

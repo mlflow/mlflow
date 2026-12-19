@@ -20,6 +20,7 @@ missing, so it also backfills jobs that ran without it.
 import asyncio
 import hashlib
 import logging
+import re
 import statistics
 from collections import defaultdict
 from typing import TYPE_CHECKING
@@ -46,6 +47,9 @@ VERIFIER_SOURCE = AssessmentSource(
 )
 # MlflowClient.link_traces_to_run accepts at most 100 trace IDs per call.
 _LINK_BATCH_SIZE = 100
+# Characters MLflow rejects in metric names, such as the "@" in Harbor dataset names like
+# "terminal-bench@2.0".
+_INVALID_METRIC_CHARS = re.compile(r"[^\w./\- :]")
 
 
 def trace_id_for_trial(trial_name: str) -> str:
@@ -189,6 +193,14 @@ def _job_metrics(job_result: "JobResult") -> list[Metric]:
         # Prefix with the agent/model/dataset key only when the job has several of them.
         prefix = f"{eval_name}/" if len(stats.evals) > 1 else ""
         values |= {f"{prefix}pass_at_{k}": v for k, v in eval_stats.pass_at_k.items()}
+        if prefix:
+            # Harbor's per-eval metrics (e.g. mean), since `<reward>/mean` covers the whole job.
+            for metric in eval_stats.metrics:
+                values |= {f"{prefix}{name}": v for name, v in metric.items()}
 
     timestamp = get_current_time_millis()
-    return [Metric(k, v, timestamp, 0) for k, v in values.items() if v is not None]
+    return [
+        Metric(_INVALID_METRIC_CHARS.sub("_", k), v, timestamp, 0)
+        for k, v in values.items()
+        if v is not None
+    ]
