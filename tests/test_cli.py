@@ -1430,9 +1430,10 @@ def test_mlflow_gc_keeps_logged_model_used_by_model_version(
         registry_store._dispose_engine()
 
 
-def test_mlflow_gc_uses_registry_store_uri_env_var(monkeypatch, db_uri, tmp_path):
+@pytest.mark.parametrize("env_var", ["MLFLOW_REGISTRY_STORE_URI", "MLFLOW_REGISTRY_URI"])
+def test_mlflow_gc_uses_registry_store_uri_env_var(monkeypatch, db_uri, tmp_path, env_var):
     registry_db_uri = f"sqlite:///{tmp_path / 'registry.db'}"
-    monkeypatch.setenv("MLFLOW_REGISTRY_STORE_URI", registry_db_uri)
+    monkeypatch.setenv(env_var, registry_db_uri)
     store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
     registry_store = RegistrySqlAlchemyStore(registry_db_uri)
     try:

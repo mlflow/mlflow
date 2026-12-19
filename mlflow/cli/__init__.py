@@ -27,6 +27,7 @@ from mlflow.environment_variables import (
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_EXPERIMENT_ID,
     MLFLOW_EXPERIMENT_NAME,
+    MLFLOW_REGISTRY_URI,
     MLFLOW_SERVER_ENABLE_MCP,
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
     MLFLOW_TRACE_STORE_URI,
@@ -1292,7 +1293,8 @@ def _resolve_gc_workspaces(
     default=None,
     help="URI of the model registry store that is checked for registered model versions that "
     "still use the artifacts of logged models to be deleted. Such logged models are kept and "
-    "reported. Defaults to the value of MLFLOW_REGISTRY_STORE_URI, then --backend-store-uri.",
+    "reported. Defaults to the value of MLFLOW_REGISTRY_STORE_URI, then MLFLOW_REGISTRY_URI, "
+    "then --backend-store-uri.",
 )
 @click.option(
     "--run-ids",
@@ -1545,7 +1547,9 @@ def gc(
                 skip_experiments=skip_experiments,
                 skip_logged_models=skip_logged_models,
                 ignore_not_found=all_workspaces,
-                registry_store_uri=registry_store_uri or backend_store_uri,
+                registry_store_uri=(
+                    registry_store_uri or MLFLOW_REGISTRY_URI.get() or backend_store_uri
+                ),
             )
 
             # Clean up jobs within the same workspace context
