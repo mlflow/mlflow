@@ -7,6 +7,10 @@ import pandas as pd
 import pyspark
 import pytest
 from packaging.version import Version
+
+if Version(pyspark.__version__) < Version("3.5"):
+    pytest.skip("Spark Connect ML requires PySpark 3.5 or later", allow_module_level=True)
+
 from pyspark.ml.connect.feature import MaxAbsScaler, MaxAbsScalerModel
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
