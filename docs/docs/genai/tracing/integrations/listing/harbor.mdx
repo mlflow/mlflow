@@ -1,0 +1,153 @@
+---
+title: Harbor
+description: Log Harbor agent evaluation jobs to MLflow as evaluation runs, with each trial's ATIF trajectory as a trace and verifier rewards as feedback.
+sidebar_label: Harbor
+keywords: [harbor, atif, agent evaluation, tracing, mlflow, benchmarks, rewards]
+---
+
+import ImageBox from "@site/src/components/ImageBox";
+import StepHeader from "@site/src/components/StepHeader";
+import TilesGrid from "@site/src/components/TilesGrid";
+import TileCard from "@site/src/components/TileCard";
+import { Scale, Users, GitCompare } from "lucide-react";
+
+# Harbor
+
+[Harbor](https://harborframework.com) runs agent evaluations and benchmarks in containerized environments, and records each trial's trajectory in the [Agent Trajectory Interchange Format (ATIF)](https://docs.harborframework.com/agents/atif). Two Harbor job plugins bring Harbor jobs into MLflow:
+
+- **`atif2otel`**, published by Harbor, uploads each trial's trajectory to MLflow as a trace.
+- **`mlflow`**, included in the `mlflow` package, logs each Harbor job as one MLflow run, attaches every verifier reward to the trial's trace as feedback, links the traces to the run, and logs aggregate metrics.
+
+<ImageBox src="/images/llms/harbor/harbor-run-traces.png" alt="Harbor job as an MLflow run, with each trial's trace and reward" />
+
+For each Harbor job, MLflow records:
+
+- **One run**, named after the job and tagged with `harbor.job_id`. Its parameters are the `agent`, `model` and `dataset`.
+- **Metrics**: the mean of each reward (for example `reward/mean`) over trials whose rewards Harbor counts as valid, `pass_at_k`, `n_trials`, `n_errors`, token counts and cost.
+- **One trace per trial**, linked to the run and tagged with `harbor.trial_name`, `harbor.task_name` and, for failed trials, `harbor.exception_type`.
+- **Feedback on each trace** for every verifier reward, with the source `harbor-verifier`.
+
+## Setup
+
+<StepHeader number={1} title="Install Harbor, the atif2otel plugin and MLflow" />
+
+```bash
+pip install mlflow harbor harbor-atif2otel
+```
+
+Harbor discovers the `mlflow` plugin through the `harbor.plugins` entry point, so no other setup is needed. The plugin supports Harbor 0.28 and later.
+
+<StepHeader number={2} title="Start MLflow Server" />
+
+[Start an MLflow server](/genai/getting-started/connect-environment/) if you haven't already.
+
+```bash
+mlflow server --port 5000
+```
+
+<StepHeader number={3} title="Set Environment Variables" />
+
+Both plugins read the MLflow server and experiment from environment variables:
+
+```bash
+export MLFLOW_TRACKING_URI=http://localhost:5000
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:5000
+export MLFLOW_EXPERIMENT_NAME=harbor-evals
+```
+
+<StepHeader number={4} title="Run a Harbor Job" />
+
+Add both plugins to `harbor run`. List `atif2otel` first so the traces exist when the `mlflow` plugin links them.
+
+```bash
+harbor run -d <dataset> -a <agent> -m <model> \
+  --plugin atif2otel --pk atif2otel.workspace= \
+  --plugin mlflow
+```
+
+:::warning[harbor-atif2otel 0.1.1]
+
+`harbor-atif2otel` 0.1.1 can only upload traces to an experiment that doesn't exist yet, so it skips the traces when the `mlflow` plugin has already created the experiment. Until a fixed release is available, [upload the traces first and backfill the run](#known-issues-with-harbor-atif2otel-011) instead.
+
+:::
+
+When the job finishes, the `mlflow` plugin prints a link to the run. Open it to see the job's metrics and parameters, and open its **Traces** tab to see each trial's trajectory with its reward.
+
+<ImageBox src="/images/llms/harbor/harbor-run.png" alt="Harbor job metrics and parameters on the MLflow run page" />
+
+Click a trace to inspect the trial step by step, alongside the reward the verifier gave it.
+
+<ImageBox src="/images/llms/harbor/harbor-trace-reward.png" alt="A Harbor trial's trace with its verifier reward" />
+
+## Log Existing Jobs
+
+To log a job that ran without the `mlflow` plugin, or to fill in traces that were uploaded later, resume the job with the plugin:
+
+```bash
+harbor job resume -p jobs/<job_name> --plugin mlflow
+```
+
+Resuming a finished job runs no trials. The plugin finds the job's run by its `harbor.job_id` tag (or creates it), links any traces that are now in MLflow, and only logs rewards that aren't already on a trace, so you can run it repeatedly.
+
+To upload the trajectories of an existing job as well, add `atif2otel` in batch mode before it:
+
+```bash
+harbor job resume -p jobs/<job_name> \
+  --plugin atif2otel --pk atif2otel.workspace= \
+  --pk atif2otel.mode=batch --pk atif2otel.output_dir=otel \
+  --plugin mlflow
+```
+
+## Plugin Options
+
+Pass options to the `mlflow` plugin with `--pk mlflow.<option>=<value>`.
+
+| Option            | Description                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `experiment_name` | The MLflow experiment to log to. Defaults to `MLFLOW_EXPERIMENT_NAME`, then to the job name, the same fallbacks as `atif2otel`. |
+
+The plugin never fails a Harbor job. If MLflow is unreachable or a call fails, it logs a warning and the job continues.
+
+## Known Issues with harbor-atif2otel 0.1.1
+
+- **Workspace header**: `atif2otel` sends an `X-Mlflow-Workspace: default` header, which MLflow servers without [workspaces](/self-hosting/workspaces) reject. Pass `--pk atif2otel.workspace=` to omit it.
+- **Existing experiments**: `atif2otel` fails to find an existing experiment by name and then fails to create it, so it only uploads to a new experiment. Until a fixed release is available, use a new `MLFLOW_EXPERIMENT_NAME` for each job, run the job with `atif2otel` alone, then backfill the run:
+
+  ```bash
+  harbor run -d <dataset> -a <agent> -m <model> --plugin atif2otel --pk atif2otel.workspace=
+  harbor job resume -p jobs/<job_name> --plugin mlflow
+  ```
+
+- **ATIF v1.8 warning**: `atif2otel` warns `unsupported schema_version: ATIF-v1.8` for trajectories from Harbor 0.28 and later, but still converts them.
+
+## Next Steps
+
+<TilesGrid>
+  <TileCard
+    icon={Scale}
+    iconSize={48}
+    title="Evaluate Traces"
+    description="Score Harbor trajectories with LLM judges in addition to the verifier's rewards."
+    href="/genai/eval-monitor/running-evaluation/traces"
+    linkText="Evaluate traces →"
+    containerHeight={64}
+  />
+  <TileCard
+    icon={GitCompare}
+    iconSize={48}
+    title="Compare Runs"
+    description="Compare agents, models and datasets across Harbor jobs."
+    href="/genai/eval-monitor"
+    linkText="Learn about evaluation →"
+    containerHeight={64}
+  />
+  <TileCard
+    icon={Users}
+    iconSize={48}
+    title="Collect Feedback"
+    description="Add human feedback to the same traces."
+    href="/genai/tracing/collect-user-feedback"
+    linkText="Learn about feedback →"
+    containerHeight={64}
+  />
+</TilesGrid>
