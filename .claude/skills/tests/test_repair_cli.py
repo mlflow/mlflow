@@ -39,6 +39,8 @@ def test_record_replay_preserves_previous_run(
     cli: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool
 ) -> None:
     monkeypatch.setenv("REPAIR_FORCE", "true")
+    monkeypatch.setenv("REPAIR_ACTION", "fix")
+    monkeypatch.setenv("REPAIR_OUTCOME", "success")
     summary = tmp_path / "summary"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     context_path = tmp_path / "context.json"
@@ -64,8 +66,26 @@ def test_record_replay_preserves_previous_run(
     else:
         assert graphql.call_count == 2
         comment["body"] = graphql.call_args_list[0].kwargs["body"]
+    assert "| Unknown | [View run](original)" in comment["body"]
+    assert "| `fix` | [View run](replay)" in comment["body"]
     _, updated = cli.read_history(pr)
     assert len(updated) == 2
     assert {entry["run_url"] for entry in updated.values()} == {"original", "replay"}
     monkeypatch.setenv("REPAIR_FORCE", "false")
     assert cli.skip_reason(CONTEXT, updated) == "context already processed: replay"
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        ({"action": "rerun", "outcome": "success"}, "`rerun`"),
+        ({"action": "push", "outcome": "success"}, "`push`"),
+        ({"action": "fix", "outcome": "failure"}, "`fix` (failure)"),
+        ({"action": "fix", "outcome": "skipped"}, "`fix` (skipped)"),
+        ({"action": "fix", "outcome": "cancelled"}, "`fix` (cancelled)"),
+        ({"action": "", "outcome": "success"}, "No action"),
+        ({"action": "unexpected"}, "Unknown"),
+    ],
+)
+def test_history_action(cli: ModuleType, entry: dict[str, str], expected: str) -> None:
+    assert cli.history_action(entry) == expected

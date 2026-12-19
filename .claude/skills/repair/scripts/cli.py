@@ -490,6 +490,18 @@ def check_budget(args: argparse.Namespace) -> int:
     return 0
 
 
+def history_action(entry: dict[str, Any]) -> str:
+    action = entry.get("action")
+    if action == "":
+        return "No action"
+    if not isinstance(action, str) or action not in ACTION_HANDLERS:
+        return "Unknown"
+    outcome = entry.get("outcome")
+    if outcome in ("failure", "cancelled", "skipped"):
+        return f"`{action}` ({outcome})"
+    return f"`{action}`"
+
+
 def record(args: argparse.Namespace) -> int:
     context = json.loads(args.context_path.read_text())
     pr = fetch_pr_comments(context["number"])
@@ -501,9 +513,11 @@ def record(args: argparse.Namespace) -> int:
     history[key] = {
         "run_url": args.run_url,
         "head_sha": context["head_sha"],
+        "action": os.environ.get("REPAIR_ACTION"),
+        "outcome": os.environ.get("REPAIR_OUTCOME"),
         "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    rows = ["| Recorded (UTC) | PR head | Workflow run |", "| --- | --- | --- |"]
+    rows = ["| Recorded (UTC) | PR head | Action | Workflow run |", "| --- | --- | --- | --- |"]
     for entry in sorted(
         history.values(), key=lambda entry: entry.get("recorded_at", ""), reverse=True
     ):
@@ -514,7 +528,10 @@ def record(args: argparse.Namespace) -> int:
                 f"[`{head_sha[:7]}`](https://github.com/{REPO}/pull/{context['number']}"
                 f"/commits/{head_sha})"
             )
-        rows.append(f"| {recorded_at or '—'} | {head_link} | [View run]({entry['run_url']}) |")
+        rows.append(
+            f"| {recorded_at or '—'} | {head_link} | {history_action(entry)} "
+            f"| [View run]({entry['run_url']}) |"
+        )
     table = "\n".join(rows)
     workflow = "`repair.yml`"
     if workflow_sha := os.environ.get("GITHUB_WORKFLOW_SHA"):
@@ -825,7 +842,7 @@ def main() -> int:
     budget = commands.add_parser("check-budget", help="Check the PR history before repairing")
     budget.add_argument("--context", dest="context_path", type=Path, required=True)
     budget.set_defaults(func=check_budget)
-    recording = commands.add_parser("record", help="Record a successful repair in the PR history")
+    recording = commands.add_parser("record", help="Record a repair attempt in the PR history")
     recording.add_argument("--context", dest="context_path", type=Path, required=True)
     recording.add_argument("--run-url", required=True)
     recording.add_argument("--dry-run", action=argparse.BooleanOptionalAction, default=False)
