@@ -180,19 +180,28 @@ def test_autolog_module_does_not_record_provider_credentials():
             super().__init__()
             self.lm = StaticLM([])
 
-        def forward(self, question, api_key, config):
-            return self.lm(question, api_key=api_key, **config)
+        def forward(self, question, table_headers, config):
+            return self.lm(question, **config)
 
     Wrapper()(
         question="How are you?",
-        api_key="secret-per-call-key",
-        config={"aws_session_token": "secret-token", "temperature": 0.5},
+        table_headers=["name", "age"],
+        config={
+            "api_key": "secret-per-call-key",
+            "aws_session_token": "secret-token",
+            "temperature": 0.5,
+        },
     )
 
     trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
     spans = trace.data.spans
     assert [s.name for s in spans] == ["Wrapper.forward", "StaticLM.__call__"]
-    assert spans[0].inputs == {"question": "How are you?", "config": {"temperature": 0.5}}
+    # Signature inputs are recorded as-is; only `config` is sanitized
+    assert spans[0].inputs == {
+        "question": "How are you?",
+        "table_headers": ["name", "age"],
+        "config": {"temperature": 0.5},
+    }
     for span in spans:
         assert "secret" not in json.dumps({"inputs": span.inputs, "attributes": span.attributes})
 
