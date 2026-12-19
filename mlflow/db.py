@@ -357,6 +357,13 @@ def move_resources(
     unchanged, so everything already logged keeps resolving at its current
     location while new runs land under the new root.
 
+    The tracking server uploads only to object-store locations under its configured
+    artifact roots or listed in MLFLOW_ALLOWED_ARTIFACT_LOCATIONS. When the source
+    and target workspaces have different default_artifact_root values, add the source
+    workspace's root to MLFLOW_ALLOWED_ARTIFACT_LOCATIONS on the server before the
+    move. Otherwise uploads for moved experiments (with --artifact-policy preserve) and
+    for their existing runs and logged models (with either policy) are refused.
+
     **IMPORTANT**: Always take a backup of your database before running this command.
     """
     import sqlalchemy as sa
