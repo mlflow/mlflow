@@ -23,7 +23,12 @@ _METRIC_TO_USAGE = {
     "output_tokens": TokenUsageKey.OUTPUT_TOKENS,
     "cache_read_tokens": TokenUsageKey.CACHE_READ_INPUT_TOKENS,
     "cache_write_tokens": TokenUsageKey.CACHE_CREATION_INPUT_TOKENS,
+    # Same key as OTel GenAI ingest uses for `gen_ai.usage.reasoning.output_tokens`.
+    "reasoning_tokens": "reasoning_output_tokens",
 }
+_MEDIA_TYPES = {"image", "audio", "video", "document"}
+# The chat view plays only wav and mp3 `input_audio` parts.
+_AUDIO_FORMATS = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/mpeg": "mp3", "audio/mp3": "mp3"}
 
 
 def import_atif(
@@ -161,9 +166,23 @@ def _log_trajectory(
                     step_end,
                     _log_agent_step(root, step, messages, agent.get("model"), step_start, step_end),
                 )
-            elif text := _text(step.get("content")):
-                messages.append({"role": step.get("source"), "content": text})
+            elif content := _content(step.get("content")):
+                messages.append({"role": step.get("source"), "content": content})
             end_ns = max(end_ns, step_end)
+
+        # final_metrics is a rollup of the step and action metrics, which MLflow aggregates from
+        # the spans itself, so it only fills the families (tokens, cost) that no span carries.
+        span_keys = {
+            key
+            for step in steps
+            for metrics in (
+                step.get("metrics"),
+                *(a.get("metrics") for a in step.get("actions") or []),
+            )
+            for key in _metric_attributes(metrics, "")
+        }
+        final = _metric_attributes(trajectory.get("final_metrics"), "total_")
+        root.set_attributes({k: v for k, v in final.items() if k not in span_keys})
         end_ns = max(end_ns, _parse_time(trajectory.get("end_time")) or end_ns)
     except Exception:
         root.end(status=SpanStatusCode.ERROR, end_time_ns=end_ns)
@@ -190,18 +209,10 @@ def _log_agent_step(
         attributes[SpanAttributeKey.MODEL] = name
     if provider := model.get("provider"):
         attributes[SpanAttributeKey.MODEL_PROVIDER] = provider
-    metrics = step.get("metrics") or {}
-    if usage := {k: int(metrics[m]) for m, k in _METRIC_TO_USAGE.items() if m in metrics}:
-        if TokenUsageKey.INPUT_TOKENS in usage and TokenUsageKey.OUTPUT_TOKENS in usage:
-            usage[TokenUsageKey.TOTAL_TOKENS] = (
-                usage[TokenUsageKey.INPUT_TOKENS] + usage[TokenUsageKey.OUTPUT_TOKENS]
-            )
-        attributes[SpanAttributeKey.CHAT_USAGE] = usage
-    if (cost := metrics.get("cost_usd")) is not None:
-        attributes[SpanAttributeKey.LLM_COST] = {CostKey.TOTAL_COST: cost}
+    attributes |= _metric_attributes(step.get("metrics"), "")
 
     actions = step.get("actions") or []
-    message: dict[str, Any] = {"role": "assistant", "content": _text(step.get("content"))}
+    message: dict[str, Any] = {"role": "assistant", "content": _content(step.get("content"))}
     if reasoning := "\n\n".join(
         p["reasoning"]["text"]
         for p in step.get("content") or []
@@ -238,13 +249,16 @@ def _log_agent_step(
     for action in actions:
         action_start = _parse_time(action.get("start_time")) or end_ns
         action_end = _parse_time(action.get("end_time")) or action_start
-        output = _text(action.get("output"))
+        output = _content(action.get("output"))
         tool = start_span_no_context(
             name=action.get("name") or "tool",
             span_type=SpanType.TOOL,
             parent_span=root,
             inputs=action.get("arguments"),
-            attributes={"atif.action_id": action["action_id"]},
+            attributes={
+                "atif.action_id": action["action_id"],
+                **_metric_attributes(action.get("metrics"), ""),
+            },
             start_time_ns=action_start,
         )
         status = SpanStatusCode.ERROR if action.get("errored") or action.get("error") else None
@@ -256,6 +270,70 @@ def _log_agent_step(
 
 def _text(parts: list[dict[str, Any]] | None) -> str:
     return "\n".join(p["text"] for p in parts or [] if p.get("type") == "text" and "text" in p)
+
+
+def _metric_attributes(metrics: dict[str, Any] | None, prefix: str) -> dict[str, Any]:
+    """
+    Map ATIF `StepMetrics` (prefix ``""``) or `FinalMetrics` (prefix ``"total_"``) to the token
+    usage and cost span attributes. Token counts are inclusive in ATIF, as in MLflow.
+    """
+    metrics = metrics or {}
+    attributes: dict[str, Any] = {}
+    # Readers must accept protojson decimal-string numbers.
+    if usage := {
+        key: int(metrics[prefix + metric])
+        for metric, key in _METRIC_TO_USAGE.items()
+        if metrics.get(prefix + metric) is not None
+    }:
+        if TokenUsageKey.INPUT_TOKENS in usage and TokenUsageKey.OUTPUT_TOKENS in usage:
+            usage[TokenUsageKey.TOTAL_TOKENS] = (
+                usage[TokenUsageKey.INPUT_TOKENS] + usage[TokenUsageKey.OUTPUT_TOKENS]
+            )
+        attributes[SpanAttributeKey.CHAT_USAGE] = usage
+    # The reported cost is a total; it isn't split into input and output cost.
+    if (cost := metrics.get(f"{prefix}cost_usd")) is not None:
+        attributes[SpanAttributeKey.LLM_COST] = {CostKey.TOTAL_COST: float(cost)}
+    return attributes
+
+
+def _content(parts: list[dict[str, Any]] | None) -> str | list[dict[str, Any]]:
+    """
+    Convert ATIF content parts to OpenAI message content: a plain string for text-only content,
+    or a list of content parts when there is media.
+    """
+    parts = parts or []
+    if not any(p.get("type") in _MEDIA_TYPES for p in parts):
+        return _text(parts)
+    content = []
+    for part in parts:
+        match part:
+            case {"type": "text", "text": str(text)}:
+                content.append({"type": "text", "text": text})
+            case {"type": "image", "source": {"uri": str(uri)}} if uri.startswith((
+                "http://",
+                "https://",
+                "data:image/",
+            )):
+                content.append({"type": "image_url", "image_url": {"url": uri}})
+            case {"type": "audio", "source": {"uri": str(uri)}} if audio := _inline_audio(uri):
+                content.append({"type": "input_audio", "input_audio": audio})
+            case {"type": str(kind), "source": dict(source)} if kind in _MEDIA_TYPES:
+                # shortcut: blobs and relative paths aren't resolved; a placeholder keeps the part.
+                name = next(
+                    (source[k] for k in ("filename", "uri", "digest") if source.get(k)),
+                    source.get("media_type"),
+                )
+                content.append({"type": "text", "text": f"[{kind}: {name}]"})
+    return content
+
+
+def _inline_audio(uri: str) -> dict[str, str] | None:
+    header, sep, data = uri.partition(",")
+    media_type, _, encoding = header.removeprefix("data:").partition(";")
+    if uri.startswith("data:") and sep and encoding == "base64":
+        if audio_format := _AUDIO_FORMATS.get(media_type):
+            return {"data": data, "format": audio_format}
+    return None
 
 
 def _first_text(steps: list[dict[str, Any]], source: str) -> str | None:
