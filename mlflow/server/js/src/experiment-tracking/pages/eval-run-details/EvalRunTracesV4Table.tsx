@@ -37,6 +37,7 @@ import {
   useTracesV4CustomColumnHeaderActions,
   useTracesV4CustomColumns,
 } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4CustomColumns';
+import { useMlflowTraceFilterFields } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import { useTracesV4UnifiedSearch } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4UnifiedSearch';
 import {
   getSessionAssessmentNames,
@@ -377,7 +378,9 @@ export const EvalRunTracesV4Table = ({
     searchInput,
   });
 
+  const filterFields = useMlflowTraceFilterFields(assessments.candidateNames, page.traces, true);
   const toolbarSlots = useTracesV4ToolbarSlots({
+    filterFields,
     filterModel: unifiedSearch.searchFilterModel,
     onFilterChange: unifiedSearch.setSearchFilters,
     hideFilterButton: true,
@@ -475,6 +478,7 @@ export const EvalRunTracesV4Table = ({
     searchControl: unifiedSearch.renderSearchControl({
       renderFilterEditor: toolbarSlots.renderFilterEditor,
       traces: page.traces,
+      filterFields,
       inputRef: searchInputRef,
       resetKey: runUuid,
       isSearchPending: controller.isResultsPending,

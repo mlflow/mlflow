@@ -32,6 +32,7 @@ const RUN_FILTER = `attributes.run_id = '${RUN_UUID}' AND tags.\`mlflow.trace.so
 interface SearchCall {
   filter?: string;
   max_results?: number;
+  page_token?: string;
   locations?: { type?: string; mlflow_experiment?: { experiment_id?: string } }[];
 }
 
@@ -316,6 +317,45 @@ describe('EvalRunTracesV4Table', () => {
     expect(state.searchCalls[state.searchCalls.length - 1]?.filter).toBe(RUN_FILTER);
     expect(await screen.findByRole('button', { name: "Edit filter feedback.relevance = 'yes'" })).toBeInTheDocument();
     expect(await findTraceRow('tr-000')).toBeInTheDocument();
+  });
+
+  test('searches later pages for the named scorer rationale from this run', async () => {
+    const feedback = (name: string, rationale: string, runId = RUN_UUID) =>
+      makeFeedbackAssessment(name, 'yes', { rationale, metadata: { 'mlflow.assessment.sourceRunId': runId } });
+    const nonMatch = makeRunTrace('tr-foreign', {
+      assessments: [
+        feedback('correctness', 'Supported claim', 'other-run'),
+        { ...feedback('correctness', 'Supported claim'), assessment_id: 'overridden-correctness', valid: false },
+        feedback('correctness', 'Unverified claim'),
+        feedback('relevance', 'Supported claim'),
+      ],
+    });
+    const match = makeRunTrace('tr-own', { assessments: [feedback('correctness', 'SUPPORTED claim')] });
+    server.use(
+      rest.post(SEARCH_ENDPOINT, async (req, res, ctx) => {
+        const body = (await req.json()) as SearchCall;
+        state.searchCalls.push(body);
+        return res(
+          ctx.json(body.page_token === 'next' ? { traces: [match] } : { traces: [nonMatch], next_page_token: 'next' }),
+        );
+      }),
+    );
+    renderTable();
+    await findTraceRow('tr-foreign');
+
+    const searchBox = screen.getByRole('combobox', { name: 'Type something to use full text search' });
+    fireEvent.change(searchBox, { target: { value: "rationale.correctness contains 'supported'" } });
+    fireEvent.keyDown(searchBox, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13 });
+
+    expect(await findTraceRow('tr-own')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Open trace tr-foreign — input')).not.toBeInTheDocument();
+    expect(state.searchCalls).toContainEqual(
+      expect.objectContaining({
+        filter: RUN_FILTER,
+        max_results: 500,
+        page_token: 'next',
+      }),
+    );
   });
 
   test('pages through the feedback matches on the page', async () => {

@@ -19,6 +19,7 @@ import {
 import {
   countActiveFilters,
   EMPTY_FILTER_MODEL,
+  fetchTracesPage,
   useBulkTraceSelection,
   useTraceTokenCache,
   useTracesPageQuery,
@@ -53,6 +54,7 @@ const EXCLUDE_SCORER_TRACES_CLAUSE = 'tags.`mlflow.trace.sourceScorer` IS NULL';
 // (one page at the OSS search limit, like grouped mode).
 export const ASSESSMENT_FILTER_SCAN_LIMIT = GROUPED_TRACES_LIMIT;
 const EVAL_RUN_DEFAULT_HIDDEN_COLUMNS: ReadonlySet<TraceColumnId> = new Set(['start_time']);
+const EMPTY_TRACES: ModelTraceInfoV3[] = [];
 
 interface UseEvalRunTracesV4ControllerParams {
   experimentId: string;
@@ -152,6 +154,7 @@ export const useEvalRunTracesV4Controller = ({
     [filterModel],
   );
   const hasAssessmentFilters = assessmentFilters.length > 0;
+  const hasRationaleFilters = assessmentFilters.some((clause) => clause.field === 'rationale');
   const filter = useMemo(
     () =>
       buildEvalRunTraceFilter({
@@ -176,17 +179,62 @@ export const useEvalRunTracesV4Controller = ({
     [locations, filter, orderBy, queryPageSize, hasAssessmentFilters],
   );
   const tokenCache = useTraceTokenCache();
-  const searchPage = useTracesPageQuery({
+  const pagedSearch = useTracesPageQuery({
     identity,
     pageIndex: hasAssessmentFilters ? 1 : url.pageIndex,
     tokenCache,
-    enabled: true,
+    enabled: !hasRationaleFilters,
     onPageIndexChange: url.setPageIndex,
   });
+  const rationaleSearch = useQuery({
+    queryKey: [SEARCH_MLFLOW_TRACES_QUERY_KEY, 'eval-run-rationale', identity, runUuid, assessmentFilters],
+    enabled: hasRationaleFilters,
+    refetchOnWindowFocus: false,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const matches: ModelTraceInfoV3[] = [];
+      const seenTokens = new Set<string>();
+      let token: string | undefined;
+      do {
+        if (token) {
+          if (seenTokens.has(token)) {
+            throw new Error('Trace search returned a repeated page token');
+          }
+          seenTokens.add(token);
+        }
+        const response = await fetchTracesPage(identity, token, signal);
+        const scoped = filterTracesByAssessmentSourceRunId(response.trace_infos, runUuid) ?? [];
+        matches.push(
+          ...scoped.filter((trace) =>
+            assessmentFilters.every((clause) => matchesEvalRunAssessmentFilter(trace, clause)),
+          ),
+        );
+        token = response.next_page_token;
+      } while (token);
+      return matches;
+    },
+  });
+  const searchPage = useMemo<TracesPageQueryResult>(
+    () =>
+      hasRationaleFilters
+        ? {
+            ...pagedSearch,
+            traces: rationaleSearch.data ?? EMPTY_TRACES,
+            isLoading: rationaleSearch.isLoading,
+            isFetching: rationaleSearch.isFetching,
+            isPreviousData: false,
+            error: rationaleSearch.error,
+            refetch: rationaleSearch.refetch,
+            dataUpdatedAt: rationaleSearch.dataUpdatedAt,
+          }
+        : pagedSearch,
+    [hasRationaleFilters, pagedSearch, rationaleSearch],
+  );
   // Show only the assessments this run produced; feedback other runs logged on a linked trace stays out.
   const runScopedTraces = useMemo(
-    () => filterTracesByAssessmentSourceRunId(searchPage.traces, runUuid) ?? [],
-    [searchPage.traces, runUuid],
+    () =>
+      hasRationaleFilters ? searchPage.traces : (filterTracesByAssessmentSourceRunId(searchPage.traces, runUuid) ?? []),
+    [hasRationaleFilters, searchPage.traces, runUuid],
   );
   useEffect(() => recordTraces(runScopedTraces), [runScopedTraces, recordTraces]);
   const { setPageIndex: setUrlPageIndex } = url;
@@ -194,11 +242,12 @@ export const useEvalRunTracesV4Controller = ({
     if (!hasAssessmentFilters) {
       return { ...searchPage, traces: runScopedTraces };
     }
-    // Feedback and expectation filters match the run's own assessments, so they apply after run scoping,
-    // and the page pages through the matches itself.
-    const matches = runScopedTraces.filter((trace) =>
-      assessmentFilters.every((clause) => matchesEvalRunAssessmentFilter(trace, clause)),
-    );
+    // Rationale search has already matched run-scoped assessments on each server page.
+    const matches = hasRationaleFilters
+      ? runScopedTraces
+      : runScopedTraces.filter((trace) =>
+          assessmentFilters.every((clause) => matchesEvalRunAssessmentFilter(trace, clause)),
+        );
     const pageStart = (url.pageIndex - 1) * queryPageSize;
     return {
       ...searchPage,
@@ -215,6 +264,7 @@ export const useEvalRunTracesV4Controller = ({
     searchPage,
     runScopedTraces,
     hasAssessmentFilters,
+    hasRationaleFilters,
     assessmentFilters,
     url.pageIndex,
     queryPageSize,
