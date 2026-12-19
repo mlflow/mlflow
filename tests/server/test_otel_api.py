@@ -1220,3 +1220,92 @@ def test_otlp_span_kind_preserved_in_batch_get(monkeypatch, tmp_path, db_uri):
         "server-request": "SPAN_KIND_SERVER",
         "outgoing-call": "SPAN_KIND_CLIENT",
     }
+
+
+def _evaluation_event(time_unix_nano, attributes):
+    return {
+        "timeUnixNano": str(time_unix_nano),
+        "name": "gen_ai.evaluation.result",
+        "attributes": [{"key": key, "value": value} for key, value in attributes.items()],
+    }
+
+
+def _post_span_with_events(experiment_id, events):
+    span = {
+        "traceId": "0af7651916cd43dd8448eb211c80319c",
+        "spanId": "b7ad6b7169203331",
+        "name": "chat gpt-5",
+        "startTimeUnixNano": "1000000000",
+        "endTimeUnixNano": "2000000000",
+        "events": events,
+    }
+    return _make_test_client().post(
+        OTLP_TRACES_PATH,
+        content=json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}),
+        headers={"Content-Type": "application/json", "X-MLflow-Experiment-Id": experiment_id},
+    )
+
+
+def test_otlp_evaluation_events_become_assessments(monkeypatch, db_uri, tmp_path):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    experiment_id = store.create_experiment("otlp-evaluation-events")
+    monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
+    events = [
+        _evaluation_event(
+            1_500_000_000,
+            {
+                "gen_ai.evaluation.name": {"stringValue": "Relevance"},
+                "gen_ai.evaluation.score.value": {"doubleValue": 0.9},
+                "gen_ai.evaluation.explanation": {"stringValue": "On topic"},
+            },
+        ),
+        _evaluation_event(
+            1_600_000_000,
+            {
+                "gen_ai.evaluation.name": {"stringValue": "Toxicity"},
+                "gen_ai.evaluation.score.label": {"stringValue": "safe"},
+            },
+        ),
+        # No evaluation name, which the spec requires, so it stays a span event only.
+        _evaluation_event(1_700_000_000, {"gen_ai.evaluation.score.value": {"doubleValue": 1.0}}),
+    ]
+
+    # Sending twice mimics an exporter retry, which must not duplicate assessments.
+    for _ in range(2):
+        assert _post_span_with_events(experiment_id, events).status_code == 200
+
+    trace = store.get_trace("tr-0af7651916cd43dd8448eb211c80319c")
+    assessments = sorted(trace.info.assessments, key=lambda a: a.name)
+    assert [(a.name, a.value, a.rationale, a.span_id) for a in assessments] == [
+        ("Relevance", 0.9, "On topic", "b7ad6b7169203331"),
+        ("Toxicity", "safe", None, "b7ad6b7169203331"),
+    ]
+    assert [a.create_time_ms for a in assessments] == [1_500, 1_600]
+    assert len(trace.data.spans[0].events) == 3
+
+
+def test_otlp_evaluation_assessment_failure_does_not_fail_ingest(monkeypatch, db_uri, tmp_path):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    experiment_id = store.create_experiment("otlp-evaluation-failure")
+    monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
+    events = [
+        _evaluation_event(
+            1_500_000_000,
+            {
+                "gen_ai.evaluation.name": {"stringValue": "Relevance"},
+                "gen_ai.evaluation.score.value": {"doubleValue": 0.9},
+            },
+        )
+    ]
+
+    with (
+        mock.patch.object(store, "create_assessment", side_effect=RuntimeError("boom")),
+        mock.patch("mlflow.server.otel_api._logger.exception") as log_exception,
+    ):
+        response = _post_span_with_events(experiment_id, events)
+
+    assert response.status_code == 200
+    log_exception.assert_called_once()
+    assert len(store.get_trace("tr-0af7651916cd43dd8448eb211c80319c").data.spans) == 1
