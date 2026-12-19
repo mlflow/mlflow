@@ -6,6 +6,7 @@ import pytest
 from mlflow.entities.span import SpanType
 from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.tracing.otel.translation import translate_span_when_storing
+from mlflow.tracing.utils import try_json_loads
 
 from tests.tracing.helper import create_otlp_ingested_span
 
@@ -124,3 +125,81 @@ def test_legacy_prompt_and_completion_attributes():
     attributes = _translate({"gen_ai.prompt": "Weather in Paris?", "gen_ai.completion": "Sunny."})
     assert _inputs(attributes) == "Weather in Paris?"
     assert _outputs(attributes) == "Sunny."
+
+
+@pytest.mark.parametrize(
+    ("attributes", "events", "expected_inputs"),
+    [
+        pytest.param(
+            {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.call.arguments": '{"x": 1}'},
+            None,
+            {"x": 1},
+            id="tool_call_arguments",
+        ),
+        pytest.param({"gen_ai.prompt": "Weather?"}, None, "Weather?", id="legacy_prompt"),
+        pytest.param(
+            {"traceloop.entity.input": json.dumps({"q": "Weather?"})},
+            None,
+            {"q": "Weather?"},
+            id="traceloop",
+        ),
+        pytest.param({"lk.user_input": "Weather?"}, None, "Weather?", id="livekit"),
+        pytest.param(
+            {},
+            [{"name": "gen_ai.user.message", "attributes": {"content": "Weather?"}}],
+            [{"role": "user", "content": "Weather?"}],
+            id="legacy_user_message_event",
+        ),
+        pytest.param(
+            {},
+            [{"name": "gen_ai.content.prompt", "attributes": {"gen_ai.prompt": "Weather?"}}],
+            "Weather?",
+            id="spring_ai_prompt_event",
+        ),
+    ],
+)
+def test_system_instructions_do_not_hide_other_inputs(attributes, events, expected_inputs):
+    result = _translate(
+        {"gen_ai.system_instructions": json.dumps(_SYSTEM_PARTS), **attributes}, events
+    )
+    # Some translators (e.g. Spring AI) store plain-string inputs without JSON encoding.
+    assert try_json_loads(result[SpanAttributeKey.INPUTS]) == expected_inputs
+
+
+def test_system_instructions_with_empty_input_messages_fall_back_to_system_only():
+    attributes = _translate({
+        "gen_ai.system_instructions": json.dumps(_SYSTEM_PARTS),
+        "gen_ai.input.messages": "[]",
+    })
+    assert _inputs(attributes) == [{"role": "system", "parts": _SYSTEM_PARTS}]
+
+
+def test_span_wins_over_operation_details_per_field_group():
+    event = {
+        "name": "gen_ai.client.inference.operation.details",
+        "attributes": {
+            "gen_ai.response.model": "gpt-4o-2024-08-06",
+            "gen_ai.usage.input_tokens": 100,
+            "gen_ai.usage.output_tokens": 50,
+        },
+    }
+    attributes = _translate(
+        {"gen_ai.request.model": "gpt-4o", "gen_ai.usage.input_tokens": 12}, [event]
+    )
+
+    # The span's request.model is kept even though the event has the higher-priority
+    # response.model, and usage comes from the span alone rather than being mixed.
+    assert json.loads(attributes[SpanAttributeKey.MODEL]) == "gpt-4o"
+    assert json.loads(attributes[SpanAttributeKey.CHAT_USAGE]) == {"input_tokens": 12}
+
+
+@pytest.mark.parametrize("tool_calls", ["not json", json.dumps({"id": "call_1"}), "[]"])
+def test_malformed_legacy_tool_calls_are_dropped(tool_calls):
+    events = [
+        {"name": "gen_ai.user.message", "attributes": {"content": "Weather?"}},
+        {"name": "gen_ai.assistant.message", "attributes": {"tool_calls": tool_calls}},
+        {"name": "gen_ai.choice", "attributes": {"content": "Sunny.", "tool_calls": tool_calls}},
+    ]
+    attributes = _translate({}, events)
+    assert _inputs(attributes) == [{"role": "user", "content": "Weather?"}]
+    assert _outputs(attributes) == [{"role": "assistant", "content": "Sunny."}]

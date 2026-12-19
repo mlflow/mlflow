@@ -5,6 +5,7 @@ Reference: https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-a
 """
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from mlflow.entities.span import SpanType
@@ -73,27 +74,37 @@ class GenAiTranslator(OtelSchemaTranslator):
         Get input messages, with `gen_ai.system_instructions` prepended as a system message.
 
         The spec records system instructions separately from `gen_ai.input.messages`, so
-        without merging them the system prompt would be missing from the span inputs.
+        without merging them the system prompt would be missing from the span inputs. They are
+        merged only into a non-empty message list; otherwise other input sources are tried, and
+        `get_system_instructions_input` is the caller's last resort.
         """
-        if not (system := self._get_system_instructions(attributes)):
+        messages = self._decode_json_value(attributes.get(self.INPUT_MESSAGES_KEY))
+        system = self._get_system_instructions(attributes)
+        if not (system and isinstance(messages, list) and messages):
             return super().get_input_value(attributes)
-        messages = self._decode_json_value(attributes.get(self.INPUT_MESSAGES_KEY)) or []
-        if not isinstance(messages, list):
-            return super().get_input_value(attributes)
-        has_system_message = (
-            messages and isinstance(messages[0], dict) and messages[0].get("role") == "system"
-        )
-        if not has_system_message:
+        first = messages[0]
+        if not (isinstance(first, dict) and first.get("role") == "system"):
             messages = [{"role": "system", "parts": system}, *messages]
         return json.dumps(messages)
 
-    def _get_system_instructions(self, attributes: dict[str, Any]) -> list[Any] | None:
+    def get_system_instructions_input(self, attributes: Mapping[str, Any]) -> str | None:
+        """Get `gen_ai.system_instructions` alone as a single system message."""
+        if system := self._get_system_instructions(attributes):
+            return json.dumps([{"role": "system", "parts": system}])
+        return None
+
+    def _get_system_instructions(self, attributes: Mapping[str, Any]) -> list[Any] | None:
         system = self._decode_json_value(attributes.get(self.SYSTEM_INSTRUCTIONS_KEY))
         if isinstance(system, str) and system:
             return [{"type": "text", "content": system}]
         if isinstance(system, list) and system:
             return system
         return None
+
+    def _get_tool_calls(self, attributes: Mapping[str, Any]) -> list[Any] | None:
+        # Malformed tool calls are dropped rather than passed through to the chat view.
+        tool_calls = self._decode_json_value(attributes.get("tool_calls"))
+        return tool_calls if isinstance(tool_calls, list) and tool_calls else None
 
     def _decode_json_value(self, value: Any) -> Any:
         """Decode JSON-serialized string values."""
@@ -139,7 +150,7 @@ class GenAiTranslator(OtelSchemaTranslator):
 
             elif event_name == "gen_ai.assistant.message":
                 content = event_attrs.get("content")
-                tool_calls = self._decode_json_value(event_attrs.get("tool_calls"))
+                tool_calls = self._get_tool_calls(event_attrs)
                 if content or tool_calls:
                     message = {"role": "assistant", "content": self._decode_json_value(content)}
                     if tool_calls:
@@ -184,7 +195,7 @@ class GenAiTranslator(OtelSchemaTranslator):
                 if not isinstance(body, dict):
                     body = event_attrs
                 content = body.get("content")
-                tool_calls = self._decode_json_value(body.get("tool_calls"))
+                tool_calls = self._get_tool_calls(body)
                 if content or tool_calls:
                     role = body.get("role") or event_attrs.get("role", "assistant")
                     message = {
