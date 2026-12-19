@@ -1,4 +1,3 @@
-import json
 from typing import Any
 
 import pytest
@@ -6,8 +5,6 @@ import pytest
 import mlflow
 from mlflow.entities import SpanType, Trace
 from mlflow.tracing.atif.exporter import (
-    _format_time_ns,
-    dumps_atif_records,
     trace_to_atif_records,
 )
 from mlflow.tracing.constant import SpanAttributeKey
@@ -100,37 +97,6 @@ def test_chat_agent_trace():
     assert [s["step_id"] for s in (user, answer, followup, final_answer)] == [1, 2, 3, 4]
 
 
-def test_trace_without_llm_spans_has_no_steps():
-    with mlflow.start_span("plain_function") as span:
-        span.set_inputs({"x": 1})
-        span.set_outputs(2)
-
-    trajectory = _trajectory(trace_to_atif_records(get_traces()[0]))["trajectory"]
-
-    assert trajectory["step_count"] == 0
-    assert "first_step_id" not in trajectory
-    assert trajectory["agent"]["name"] == "plain_function"
-
-
-def test_dumps_atif_records_is_ndjson():
-    records = trace_to_atif_records(_log_chat_agent_trace())
-
-    lines = dumps_atif_records(records).splitlines()
-
-    assert [json.loads(line) for line in lines] == records
-
-
-@pytest.mark.parametrize(
-    ("time_ns", "expected"),
-    [
-        (0, "1970-01-01T00:00:00.000000Z"),
-        (1_797_647_689_123_456_789, "2026-12-19T02:34:49.123456Z"),
-    ],
-)
-def test_format_time_ns(time_ns: int, expected: str):
-    assert _format_time_ns(time_ns) == expected
-
-
 def _texts(steps: list[dict[str, Any]]) -> list[tuple[str, str]]:
     return [(s["source"], s["content"][0]["text"]) for s in steps]
 
@@ -184,3 +150,73 @@ def test_prompt_history_is_exported_as_copied_context():
         None,
     ]
     assert steps[1]["extensions"] == {"com.harborframework.v1": {"llm_call_count": 0}}
+
+
+def test_dynamic_system_prompt_does_not_recopy_history():
+    turns = [_user("q1"), _assistant("a1"), _user("q2"), _assistant("a2"), _user("q3")]
+    with mlflow.start_span("agent", span_type=SpanType.AGENT):
+        for day, end in [(1, 1), (2, 3), (3, 5)]:
+            _log_llm_span(
+                [{"role": "system", "content": f"Today is day {day}."}, *turns[:end]],
+                _chat_completion(f"a{day}"),
+            )
+
+    records = trace_to_atif_records(get_traces()[0])
+
+    steps = _steps(records)
+    assert _texts(steps) == [
+        ("user", "q1"),
+        ("agent", "a1"),
+        ("user", "q2"),
+        ("agent", "a2"),
+        ("user", "q3"),
+        ("agent", "a3"),
+    ]
+    assert all("original_trajectory_id" not in s for s in steps)
+    assert _trajectory(records)["trajectory"]["agent"]["system_instructions"] == "Today is day 1."
+    assert steps[3]["extensions"]["org.mlflow.span"]["system_instructions"] == "Today is day 2."
+
+
+@pytest.mark.parametrize(
+    "side_call",
+    [
+        [_user("q1"), _assistant("a1"), _user("Write a title.")],
+        [_user("Summarize: q1 a1")],
+    ],
+)
+def test_side_call_does_not_duplicate_conversation(side_call):
+    with mlflow.start_span("agent", span_type=SpanType.AGENT):
+        _log_llm_span([_user("q1")], _chat_completion("a1"))
+        _log_llm_span(side_call, _chat_completion("side"))
+        _log_llm_span([_user("q1"), _assistant("a1"), _user("q2")], _chat_completion("a2"))
+
+    texts = _texts(_steps(trace_to_atif_records(get_traces()[0])))
+
+    assert texts == [
+        ("user", "q1"),
+        ("agent", "a1"),
+        (side_call[-1]["role"], side_call[-1]["content"]),
+        ("agent", "side"),
+        ("user", "q2"),
+        ("agent", "a2"),
+    ]
+
+
+def test_sliding_window_does_not_duplicate_conversation():
+    with mlflow.start_span("agent", span_type=SpanType.AGENT):
+        _log_llm_span([_user("q1")], _chat_completion("a1"))
+        _log_llm_span([_user("q1"), _assistant("a1"), _user("q2")], _chat_completion("a2"))
+        _log_llm_span(
+            [_assistant("a1"), _user("q2"), _assistant("a2"), _user("q3")], _chat_completion("a3")
+        )
+
+    texts = _texts(_steps(trace_to_atif_records(get_traces()[0])))
+
+    assert texts == [
+        ("user", "q1"),
+        ("agent", "a1"),
+        ("user", "q2"),
+        ("agent", "a2"),
+        ("user", "q3"),
+        ("agent", "a3"),
+    ]

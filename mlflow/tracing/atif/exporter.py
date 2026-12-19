@@ -34,7 +34,9 @@ class _TrajectoryBuilder:
     steps: list[dict[str, Any]] = field(default_factory=list)
     model: dict[str, Any] | None = None
     system_instructions: str | None = None
-    seen_messages: list[str] = field(default_factory=list)
+    # Fingerprints of each LLM call's messages plus its output, and of the conversation so far.
+    sequences: list[list[str]] = field(default_factory=list)
+    conversation: list[str] = field(default_factory=list)
 
     def add_step(self, step: dict[str, Any]) -> None:
         step["step_id"] = len(self.steps) + 1
@@ -140,38 +142,40 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
     if system_parts := _safe_convert(converter.convert_system_instructions, inputs):
         input_messages = [{"role": "system", "parts": system_parts}, *input_messages]
 
-    # LLM calls usually resend the conversation so far, so only messages after the part shared
-    # with the previous call and its output become steps. Assistant turns in that new part were
-    # generated outside this trajectory, so they and the messages before them are marked as
-    # copied context.
     history = [
         (message["role"], _converted_parts(message))
         for message in input_messages
         if message.get("role") in ("user", "system", "assistant")
     ]
+    # Leading system messages are the system prompt, which often changes per call (dates,
+    # memory), so they are kept out of the history comparison.
+    num_system = next((i for i, (role, _) in enumerate(history) if role != "system"), len(history))
+    system_prompt = "\n".join(
+        p["text"] for _, parts in history[:num_system] for p in parts if p["type"] == "text"
+    )
+    if system_prompt and builder.system_instructions is None:
+        builder.system_instructions = system_prompt
+    history = history[num_system:]
+
+    # LLM calls usually resend the conversation, so only messages the trajectory doesn't hold
+    # yet become steps. Assistant turns among them were generated outside this trajectory, so
+    # they and the messages before them are marked as copied context.
     fingerprints = [_fingerprint(m) for m in history]
-    shared = 0
-    for current, seen in zip(fingerprints, builder.seen_messages):
-        if current != seen:
-            break
-        shared += 1
+    shared = _num_known_messages(builder, fingerprints)
     new_messages = history[shared:]
     last_copied = max(
         (i for i, (role, _) in enumerate(new_messages) if role == "assistant"), default=-1
     )
     for i, (role, content) in enumerate(new_messages):
-        if role == "system" and not builder.steps and builder.system_instructions is None:
-            builder.system_instructions = "\n".join(
-                p["text"] for p in content if p["type"] == "text"
-            )
-        elif content:
-            step = {"source": "agent" if role == "assistant" else role, "content": content}
-            if i <= last_copied:
-                step["original_trajectory_id"] = "(unknown)"
-                step["original_trajectory_reason"] = "continuation"
-                if role == "assistant":
-                    step["extensions"] = {ATIF_V1_EXTENSION: {"llm_call_count": 0}}
-            builder.add_step(step)
+        if not content:
+            continue
+        step = {"source": "agent" if role == "assistant" else role, "content": content}
+        if i <= last_copied:
+            step["original_trajectory_id"] = "(unknown)"
+            step["original_trajectory_reason"] = "continuation"
+            if role == "assistant":
+                step["extensions"] = {ATIF_V1_EXTENSION: {"llm_call_count": 0}}
+        builder.add_step(step)
 
     model = _span_model(span)
     if builder.model is None:
@@ -185,9 +189,11 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
         if outputs is not None
         else []
     )
-    builder.seen_messages = fingerprints + [
+    output_fingerprints = [
         _fingerprint(("assistant", _converted_parts(m))) for m in output_messages
     ]
+    builder.sequences.append(fingerprints + output_fingerprints)
+    builder.conversation.extend(fingerprints[shared:] + output_fingerprints)
     for message in output_messages:
         content.extend(_converted_parts(message))
 
@@ -203,7 +209,26 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
         step["content"] = content
     step["stop_reason"] = "completed"
     step["extensions"] = {MLFLOW_SPAN_EXTENSION: _span_extension(span)}
+    if system_prompt and system_prompt != builder.system_instructions:
+        step["extensions"][MLFLOW_SPAN_EXTENSION]["system_instructions"] = system_prompt
     builder.add_step(step)
+
+
+def _num_known_messages(builder: _TrajectoryBuilder, fingerprints: list[str]) -> int:
+    # The longest leading run of messages the trajectory already holds: a prefix of an earlier
+    # call's messages and output (side calls, retries), or the end of the conversation so far
+    # (growing history, sliding windows). An identical repeated prompt therefore counts as a
+    # retry: its user turn is exported once.
+    known = max((_common_prefix_len(fingerprints, seq) for seq in builder.sequences), default=0)
+    conversation = builder.conversation
+    for n in range(min(len(fingerprints), len(conversation)), known, -1):
+        if fingerprints[:n] == conversation[-n:]:
+            return n
+    return known
+
+
+def _common_prefix_len(a: list[str], b: list[str]) -> int:
+    return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
 
 
 def _converted_parts(message: dict[str, Any]) -> list[dict[str, Any]]:
