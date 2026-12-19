@@ -123,6 +123,16 @@ class _Document:
                 if key not in action_ids:
                     key = (key[0], None)
                 self.subagents.setdefault(key, []).append(tid)
+                # A subagent cycle has no top-level trajectory, so it would be dropped silently.
+                ancestors = {tid}
+                while self.is_nested(trajectory):
+                    parent_tid = trajectory["parent_trajectory_id"]
+                    if parent_tid in ancestors:
+                        raise MlflowException.invalid_parameter_value(
+                            f"ATIF trajectory {parent_tid!r} is its own ancestor."
+                        )
+                    ancestors.add(parent_tid)
+                    trajectory = self.trajectories[parent_tid]["trajectory"]
 
     def is_nested(self, trajectory: dict[str, Any]) -> bool:
         return (

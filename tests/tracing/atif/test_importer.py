@@ -321,11 +321,17 @@ def test_import_principal_falls_back_to_parent_then_session():
     assert users == ["bob", "alice", "alice"]
 
 
-def test_import_rejects_lineage_cycles():
-    records = [
-        _META,
-        *_trajectory("a", _STEPS[:1], parent_trajectory_id="b", parent_reason="retry"),
-        *_trajectory("b", _STEPS[:1], parent_trajectory_id="a", parent_reason="retry"),
-    ]
+@pytest.mark.parametrize(
+    ("a_parent", "b_parent"),
+    [
+        (("b", "retry"), ("a", "retry")),
+        (("b", "subagent"), ("a", "subagent")),
+        (("a", "subagent"), ("a", "retry")),
+    ],
+)
+def test_import_rejects_lineage_cycles(a_parent, b_parent):
+    records = [_META]
+    for tid, (parent, reason) in [("a", a_parent), ("b", b_parent)]:
+        records += _trajectory(tid, _STEPS[:1], parent_trajectory_id=parent, parent_reason=reason)
     with pytest.raises(MlflowException, match="is its own ancestor"):
         import_atif(records)
