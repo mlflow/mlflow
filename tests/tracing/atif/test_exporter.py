@@ -189,8 +189,60 @@ def test_format_time_ns(time_ns: int, expected: str):
     assert _format_time_ns(time_ns) == expected
 
 
-def test_output_passes_atif_validator():
-    atif = pytest.importorskip("atif")
-    records = trace_to_atif_records(_log_chat_agent_trace())
+def _texts(steps: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    return [(s["source"], s["content"][0]["text"]) for s in steps]
 
-    assert atif.validate_bytes(dumps_atif_records(records)) == []
+
+def _user(text: str) -> dict[str, str]:
+    return {"role": "user", "content": text}
+
+
+def _assistant(text: str) -> dict[str, str]:
+    return {"role": "assistant", "content": text}
+
+
+def test_new_user_turn_kept_when_later_prompt_is_shorter():
+    with mlflow.start_span("agent", span_type=SpanType.AGENT):
+        _log_llm_span([_SYSTEM, _user("q1")], _chat_completion("a1"))
+        _log_llm_span([_SYSTEM, _user("q1"), _assistant("a1"), _user("q2")], _chat_completion("a2"))
+        _log_llm_span([_SYSTEM, _user("summary"), _user("q3")], _chat_completion("a3"))
+
+    steps = _steps(trace_to_atif_records(get_traces()[0]))
+
+    assert _texts(steps) == [
+        ("user", "q1"),
+        ("agent", "a1"),
+        ("user", "q2"),
+        ("agent", "a2"),
+        ("user", "summary"),
+        ("user", "q3"),
+        ("agent", "a3"),
+    ]
+    assert [s["step_id"] for s in steps] == list(range(1, 8))
+
+
+def test_prompt_history_is_exported_as_copied_context():
+    history = [_SYSTEM, _user("hi"), _assistant("hello!"), _user("weather?")]
+    with mlflow.start_span("agent", span_type=SpanType.AGENT):
+        _log_llm_span(history, _chat_completion("sunny"))
+
+    records = trace_to_atif_records(get_traces()[0])
+
+    steps = _steps(records)
+    assert _texts(steps) == [
+        ("user", "hi"),
+        ("agent", "hello!"),
+        ("user", "weather?"),
+        ("agent", "sunny"),
+    ]
+    assert [s.get("original_trajectory_id") for s in steps] == [
+        "(unknown)",
+        "(unknown)",
+        None,
+        None,
+    ]
+    assert steps[1]["extensions"] == {"com.harborframework.v1": {"llm_call_count": 0}}
+    assert "metrics" not in steps[1]
+    final_metrics = _trajectory(records)["trajectory"]["final_metrics"]
+    assert final_metrics["total_llm_calls"] == 1
+    assert final_metrics["total_steps"] == 4

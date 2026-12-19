@@ -22,6 +22,8 @@ from mlflow.tracing.export.genai_semconv.translator import _get_converter
 ATIF_SCHEMA_VERSION = "ATIF-v2.0"
 MLFLOW_TRACE_EXTENSION = "org.mlflow.trace"
 MLFLOW_SPAN_EXTENSION = "org.mlflow.span"
+# Standard ATIF namespace for v1.x fields such as `llm_call_count`.
+ATIF_V1_EXTENSION = "com.harborframework.v1"
 
 _LLM_SPAN_TYPES = {SpanType.CHAT_MODEL, SpanType.LLM}
 _TRACE_STATE_TO_STATUS = {
@@ -38,7 +40,7 @@ class _TrajectoryBuilder:
     steps: list[dict[str, Any]] = field(default_factory=list)
     model: dict[str, Any] | None = None
     system_instructions: str | None = None
-    num_seen_prompt_messages: int = 0
+    seen_messages: list[str] = field(default_factory=list)
 
     def add_step(self, step: dict[str, Any]) -> None:
         step["step_id"] = len(self.steps) + 1
@@ -150,18 +152,38 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
     if system_parts := _safe_convert(converter.convert_system_instructions, inputs):
         input_messages = [{"role": "system", "parts": system_parts}, *input_messages]
 
-    # Each LLM call repeats the whole conversation, so only the prompt messages beyond the
-    # ones already emitted become new steps. Assistant turns come from span outputs instead.
-    prompt_messages = [m for m in input_messages if m.get("role") in ("user", "system")]
-    for message in prompt_messages[builder.num_seen_prompt_messages :]:
-        content = [p for part in message.get("parts", []) if (p := _convert_part(part))]
-        if message["role"] == "system" and not builder.steps:
+    # LLM calls usually resend the conversation so far, so only messages after the part shared
+    # with the previous call and its output become steps. Assistant turns in that new part were
+    # generated outside this trajectory, so they and the messages before them are marked as
+    # copied context.
+    history = [
+        (message["role"], _converted_parts(message))
+        for message in input_messages
+        if message.get("role") in ("user", "system", "assistant")
+    ]
+    fingerprints = [_fingerprint(m) for m in history]
+    shared = 0
+    for current, seen in zip(fingerprints, builder.seen_messages):
+        if current != seen:
+            break
+        shared += 1
+    new_messages = history[shared:]
+    last_copied = max(
+        (i for i, (role, _) in enumerate(new_messages) if role == "assistant"), default=-1
+    )
+    for i, (role, content) in enumerate(new_messages):
+        if role == "system" and not builder.steps and builder.system_instructions is None:
             builder.system_instructions = "\n".join(
                 p["text"] for p in content if p["type"] == "text"
             )
         elif content:
-            builder.add_step({"source": message["role"], "content": content})
-    builder.num_seen_prompt_messages = max(builder.num_seen_prompt_messages, len(prompt_messages))
+            step = {"source": "agent" if role == "assistant" else role, "content": content}
+            if i <= last_copied:
+                step["original_trajectory_id"] = "(unknown)"
+                step["original_trajectory_reason"] = "continuation"
+                if role == "assistant":
+                    step["extensions"] = {ATIF_V1_EXTENSION: {"llm_call_count": 0}}
+            builder.add_step(step)
 
     model = _span_model(span)
     if builder.model is None:
@@ -175,8 +197,11 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
         if outputs is not None
         else []
     )
+    builder.seen_messages = fingerprints + [
+        _fingerprint(("assistant", _converted_parts(m))) for m in output_messages
+    ]
     for message in output_messages:
-        content.extend(p for part in message.get("parts", []) if (p := _convert_part(part)))
+        content.extend(_converted_parts(message))
 
     step: dict[str, Any] = {
         "source": "agent",
@@ -193,10 +218,18 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
         step["stop_reason"] = "errored"
     else:
         step["stop_reason"] = "completed"
-    if metrics := _build_step_metrics(span, converter, outputs):
+    if metrics := _build_step_metrics(span, outputs):
         step["metrics"] = metrics
     step["extensions"] = {MLFLOW_SPAN_EXTENSION: _span_extension(span)}
     builder.add_step(step)
+
+
+def _converted_parts(message: dict[str, Any]) -> list[dict[str, Any]]:
+    return [p for part in message.get("parts", []) if (p := _convert_part(part))]
+
+
+def _fingerprint(message: tuple[str, list[dict[str, Any]]]) -> str:
+    return json.dumps(message, sort_keys=True, default=str)
 
 
 def _safe_convert(fn, value: Any) -> list[dict[str, Any]]:
@@ -224,7 +257,7 @@ def _span_model(span: Span) -> dict[str, Any] | None:
     return model
 
 
-def _build_step_metrics(span: Span, converter, outputs: Any) -> dict[str, Any]:
+def _build_step_metrics(span: Span, outputs: Any) -> dict[str, Any]:
     metrics: dict[str, Any] = {}
     usage = span.get_attribute(SpanAttributeKey.CHAT_USAGE) or {}
     # MLflow already counts cache reads/writes inside input_tokens, matching ATIF's
@@ -250,7 +283,7 @@ def _build_step_metrics(span: Span, converter, outputs: Any) -> dict[str, Any]:
 
 
 def _build_final_metrics(steps: list[dict[str, Any]], duration_ms: int | None) -> dict[str, Any]:
-    llm_steps = [s for s in steps if s["source"] == "agent"]
+    llm_steps = [s for s in steps if _is_llm_step(s)]
     final: dict[str, Any] = {"total_steps": len(steps), "total_llm_calls": len(llm_steps)}
     for step_key, total_key in (
         ("input_tokens", "total_input_tokens"),
@@ -268,6 +301,14 @@ def _build_final_metrics(steps: list[dict[str, Any]], duration_ms: int | None) -
     if duration_ms is not None:
         final["total_duration_ms"] = duration_ms
     return final
+
+
+def _is_llm_step(step: dict[str, Any]) -> bool:
+    # Mirrors how ATIF derives `total_llm_calls` for a step.
+    match step.get("extensions", {}).get(ATIF_V1_EXTENSION):
+        case {"llm_call_count": int(count)}:
+            return count > 0
+    return step["source"] == "agent"
 
 
 def _span_error(span: Span) -> dict[str, Any] | None:
