@@ -156,8 +156,12 @@ def should_block_cors_request(origin: str, method: str, allowed_origins: list[st
         if "*" in allowed_origins:
             return False
 
+        # Scheme and host are case-insensitive, matching the CORS header patterns.
+        origin = origin.lower()
         return not any(
-            fnmatch.fnmatch(origin, allowed) if "*" in allowed else origin == allowed
+            fnmatch.fnmatchcase(origin, allowed.lower())
+            if "*" in allowed
+            else origin == allowed.lower()
             for allowed in allowed_origins
         )
 

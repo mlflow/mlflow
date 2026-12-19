@@ -325,6 +325,9 @@ def test_wildcard_hosts(
         ("http://*.example.com", "http://app.example.com", 200),
         ("http://*.example.com", "http://sub.app.example.com", 200),
         ("http://*.example.com", "http://evil.com", 403),
+        ("http://*.EXAMPLE.COM", "http://app.example.com", 200),
+        ("http://App.Example.com", "http://app.example.com", 200),
+        ("http://*.EXAMPLE.COM", "http://evil.com", 403),
     ],
 )
 def test_wildcard_origins(
@@ -349,6 +352,7 @@ def test_wildcard_origins(
         ("https://*.example.com", "https://app.example.com:8443", None),
         ("https://*.example.com", "http://app.example.com", None),
         ("https://*.example.com", "https://other.com", None),
+        ("https://*.EXAMPLE.COM", "https://app.example.com", "https://app.example.com"),
         (
             "https://app.example.com:*",
             "https://app.example.com:8443",
