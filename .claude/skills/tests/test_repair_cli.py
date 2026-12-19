@@ -15,7 +15,8 @@ BOT = {"__typename": "Bot", "login": "mlflow-app"}
 
 
 @pytest.fixture
-def cli() -> ModuleType:
+def cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     script = Path(__file__).resolve().parents[1] / "repair/scripts/cli.py"
     spec = importlib.util.spec_from_file_location("repair_cli", script)
     assert spec is not None
@@ -337,7 +338,6 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # https://github.com/git/git/commit/6fc023ccfb6114d4bd9d8f0a82df9864aaca7c88
     monkeypatch.setenv("GIT_AUTHOR_DATE", "1700000000 +0000")
     monkeypatch.setenv("GIT_COMMITTER_DATE", "1700000000 +0000")
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     git(tmp_path, "init", "-b", "master", repo)
     git(repo, "config", "core.hooksPath", os.devnull)
     git(repo, "config", "user.name", "Test")
@@ -662,8 +662,6 @@ def test_record_replay_preserves_previous_run(
 ) -> None:
     monkeypatch.setenv("REPAIR_FORCE", "true")
     monkeypatch.setenv("REPAIR_OUTCOME", outcome)
-    summary = tmp_path / "summary"
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     context_path = tmp_path / "context.json"
     context_path.write_text(json.dumps(CONTEXT))
     key = cli.context_hash(CONTEXT)
@@ -703,7 +701,7 @@ def test_record_replay_preserves_previous_run(
     fetch.assert_called_once_with(123)
     if dry_run:
         graphql.assert_not_called()
-        body = summary.read_text()
+        body = (tmp_path / "summary").read_text()
     else:
         assert graphql.call_count == 2
         assert graphql.call_args_list[0].kwargs["id"] == "comment"
