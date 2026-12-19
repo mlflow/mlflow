@@ -16,6 +16,7 @@ AVAILABLE COMMANDS:
     get-assessment      Retrieve assessment details
     update-assessment   Modify existing assessments
     delete-assessment   Remove assessments from traces
+    import-atif         Import ATIF trajectory files as traces
 
 EXAMPLE USAGE:
     # Search traces across multiple experiments
@@ -74,6 +75,7 @@ import click
 
 from mlflow.entities import AssessmentSource, AssessmentSourceType
 from mlflow.environment_variables import MLFLOW_EXPERIMENT_ID
+from mlflow.exceptions import MlflowException
 from mlflow.mcp.decorator import mlflow_mcp
 from mlflow.tracing.assessment import (
     log_expectation as _log_expectation,
@@ -81,6 +83,7 @@ from mlflow.tracing.assessment import (
 from mlflow.tracing.assessment import (
     log_feedback as _log_feedback,
 )
+from mlflow.tracing.atif import import_atif as _import_atif
 from mlflow.tracing.client import TracingClient
 from mlflow.utils.jsonpath_utils import (
     filter_json_by_fields,
@@ -938,3 +941,58 @@ def evaluate_traces(
     from mlflow.cli.eval import evaluate_traces as run_evaluation
 
     run_evaluation(experiment_id, trace_ids, scorers, output_format)
+
+
+# Not exposed over MCP: the command reads arbitrary local file paths.
+@commands.command("import-atif")
+@click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    "--experiment-id",
+    "-x",
+    envvar=MLFLOW_EXPERIMENT_ID.name,
+    type=click.STRING,
+    required=True,
+    help="Experiment ID to import the traces into. Can be set via MLFLOW_EXPERIMENT_ID env var.",
+)
+@click.option(
+    "--tag",
+    "tags",
+    multiple=True,
+    help="Tag to set on every imported trace, as KEY=VALUE. Can be repeated.",
+)
+@click.option("--run-id", type=click.STRING, help="Run to link the imported traces to.")
+def import_atif(
+    paths: tuple[str, ...], experiment_id: str, tags: tuple[str, ...], run_id: str | None
+) -> None:
+    """
+    Import ATIF (Agent Trajectory Interchange Format) v2.0 files as traces.
+
+    Each trajectory in each file becomes one trace. The IDs of the created traces are
+    printed one per line, in file order. If a file fails to import, the command stops
+    with an error; traces from earlier files stay imported.
+
+    \b
+    Examples:
+    # Import a Harbor job's trajectories
+    mlflow traces import-atif jobs/*/*/agent/trajectory.atif.jsonl --experiment-id 1
+
+    \b
+    # Tag the imported traces and link them to a run
+    mlflow traces import-atif session.atif.jsonl -x 1 --tag source=claude-code --run-id abc123
+    """
+    tag_dict = {}
+    for tag in tags:
+        key, sep, value = tag.partition("=")
+        if not sep or not key:
+            raise click.BadParameter(f"Expected KEY=VALUE, got {tag!r}.", param_hint="--tag")
+        tag_dict[key] = value
+
+    for path in paths:
+        try:
+            trace_ids = _import_atif(
+                path, experiment_id=experiment_id, tags=tag_dict or None, run_id=run_id
+            )
+        except (MlflowException, OSError, ValueError) as e:
+            raise click.ClickException(f"Failed to import {path}: {e}") from e
+        for trace_id in trace_ids:
+            click.echo(trace_id)
