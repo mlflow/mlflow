@@ -206,6 +206,56 @@ def test_autolog_module_does_not_record_provider_credentials():
         assert "secret" not in json.dumps({"inputs": span.inputs, "attributes": span.attributes})
 
 
+@pytest.mark.skipif(not DSPY_3_5_0_OR_NEWER, reason="lm15 `Request` is passed in DSPy 3.5+")
+def test_autolog_lm_records_tool_arguments_named_like_credentials():
+    from dspy._vendor.lm15.types import (
+        Config,
+        FunctionTool,
+        Message,
+        Request,
+        TextPart,
+        ToolCallPart,
+    )
+
+    mlflow.dspy.autolog()
+
+    class StaticLM(DummyLM):
+        @with_callbacks
+        def __call__(self, prompt=None, *, cache=None, rollout_id=None, **options):
+            return ["test output"]
+
+    tool_parameters = {
+        "type": "object",
+        "properties": {
+            "table": {"type": "string"},
+            "page_token": {"type": "string"},
+            "table_headers": {"type": "array"},
+        },
+    }
+    tool_input = {"table": "t", "page_token": "p2", "table_headers": ["a"]}
+    request = Request(
+        model="openai/gpt-4o-mini",
+        messages=(
+            Message(role="user", parts=(TextPart(text="List rows"),)),
+            Message(
+                role="assistant",
+                parts=(ToolCallPart(id="call_1", name="list_rows", input=tool_input),),
+            ),
+        ),
+        tools=(FunctionTool(name="list_rows", parameters=tool_parameters),),
+        config=Config(temperature=0.1, extensions={"api_key": "secret-per-call-key"}),
+    )
+    StaticLM([])(request)
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    span = trace.data.spans[0]
+    prompt = span.inputs["prompt"]
+    assert prompt["tools"][0]["parameters"] == tool_parameters
+    assert prompt["messages"][1]["parts"][0]["input"] == tool_input
+    assert prompt["config"]["temperature"] == 0.1
+    assert "secret" not in json.dumps(span.inputs)
+
+
 @pytest.mark.skipif(
     not DSPY_3_5_0_OR_NEWER, reason="XMLAdapter is the default adapter in DSPy 3.5+"
 )
