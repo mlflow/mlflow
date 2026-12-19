@@ -105,7 +105,7 @@ const CodingAgentsCard = ({ compact }: { compact?: boolean }) => {
               cursor: 'pointer',
               transition: 'background-color 0.15s',
               '&:hover': {
-                backgroundColor: theme.colors.actionTertiaryBackgroundHover,
+                backgroundColor: theme.isDarkMode ? 'rgba(189, 205, 219, 0.04)' : 'rgba(82, 82, 82, 0.04)',
               },
             }}
           >
@@ -202,7 +202,7 @@ const ProviderCard = ({ template, componentId, compact }: ProviderCardProps) => 
               cursor: 'pointer',
               transition: 'background-color 0.15s',
               '&:hover': {
-                backgroundColor: theme.colors.actionTertiaryBackgroundHover,
+                backgroundColor: theme.isDarkMode ? 'rgba(189, 205, 219, 0.04)' : 'rgba(82, 82, 82, 0.04)',
               },
             }}
           >
