@@ -23,7 +23,7 @@ def _chat_completion(content: str, response_id="resp") -> dict[str, Any]:
     return {"id": response_id, "choices": [{"message": message}]}
 
 
-def _log_llm_span(messages, outputs, usage=None, cost=None, name="chat", fmt="openai", error=None):
+def _log_llm_span(messages, outputs, name="chat", fmt="openai"):
     with mlflow.start_span(name, span_type=SpanType.CHAT_MODEL) as span:
         span.set_inputs({"model": "gpt-5", "messages": messages})
         attributes = {
@@ -31,13 +31,7 @@ def _log_llm_span(messages, outputs, usage=None, cost=None, name="chat", fmt="op
             SpanAttributeKey.MODEL: "gpt-5",
             SpanAttributeKey.MODEL_PROVIDER: "openai",
         }
-        if usage:
-            attributes[SpanAttributeKey.CHAT_USAGE] = usage
-        if cost:
-            attributes[SpanAttributeKey.LLM_COST] = cost
         span.set_attributes(attributes)
-        if error:
-            raise error
         span.set_outputs(outputs)
 
 
@@ -51,19 +45,10 @@ def _log_chat_agent_trace() -> Trace:
         _log_llm_span(
             [_SYSTEM, _USER],
             _chat_completion("It is sunny.", response_id="resp_1"),
-            usage={
-                "input_tokens": 120,
-                "output_tokens": 20,
-                "total_tokens": 140,
-                "cache_read_input_tokens": 100,
-            },
-            cost={"input_cost": 0.001, "output_cost": 0.002, "total_cost": 0.003},
         )
         _log_llm_span(
             [_SYSTEM, _USER, {"role": "assistant", "content": "It is sunny."}, followup],
             _chat_completion("Rain tomorrow.", response_id="resp_2"),
-            usage={"input_tokens": 160, "output_tokens": 10, "total_tokens": 170},
-            cost={"input_cost": 0.001, "output_cost": 0.001, "total_cost": 0.002},
         )
         root.set_outputs("Rain tomorrow.")
     return get_traces()[0]
@@ -109,53 +94,10 @@ def test_chat_agent_trace():
     assert answer["source"] == "agent"
     assert answer["stop_reason"] == "completed"
     assert answer["content"] == [{"type": "text", "text": "It is sunny."}]
-    assert answer["metrics"]["input_tokens"] == 120
-    assert answer["metrics"]["output_tokens"] == 20
-    assert answer["metrics"]["cache_read_tokens"] == 100
-    assert answer["metrics"]["cost_usd"] == 0.003
-    assert answer["metrics"]["cost_source"] == "estimated"
-    assert answer["metrics"]["response_id"] == "resp_1"
     assert answer["extensions"]["org.mlflow.span"]["span_type"] == SpanType.CHAT_MODEL
     assert followup["content"] == [{"type": "text", "text": "And tomorrow?"}]
     assert final_answer["content"] == [{"type": "text", "text": "Rain tomorrow."}]
     assert [s["step_id"] for s in (user, answer, followup, final_answer)] == [1, 2, 3, 4]
-
-    final_metrics = trajectory["final_metrics"]
-    assert final_metrics["total_steps"] == 4
-    assert final_metrics["total_llm_calls"] == 2
-    assert final_metrics["total_input_tokens"] == 280
-    assert final_metrics["total_output_tokens"] == 30
-    assert final_metrics["total_cache_read_tokens"] == 100
-    assert final_metrics["total_cost_usd"] == pytest.approx(0.005)
-    assert final_metrics["total_duration_ms"] == trace.info.execution_duration
-
-
-def test_failed_llm_call_and_trace():
-    with pytest.raises(ValueError, match="rate limited"):
-        with mlflow.start_span("agent", span_type=SpanType.AGENT):
-            _log_llm_span([_USER], None, error=ValueError("rate limited"))
-
-    records = trace_to_atif_records(get_traces()[0])
-
-    trajectory = _trajectory(records)["trajectory"]
-    assert trajectory["status"] == "failed"
-    assert trajectory["error"] == {"code": "ValueError", "message": "rate limited"}
-    [_, step] = _steps(records)
-    assert step["stop_reason"] == "errored"
-    assert step["error"] == {"code": "ValueError", "message": "rate limited"}
-
-
-def test_total_cost_omitted_when_any_llm_call_lacks_cost():
-    with mlflow.start_span("agent", span_type=SpanType.AGENT):
-        _log_llm_span([_USER], _chat_completion("a"), cost={"total_cost": 0.1})
-        _log_llm_span([_USER], _chat_completion("b"))
-
-    final_metrics = _trajectory(trace_to_atif_records(get_traces()[0]))["trajectory"][
-        "final_metrics"
-    ]
-
-    assert "total_cost_usd" not in final_metrics
-    assert final_metrics["total_llm_calls"] == 2
 
 
 def test_trace_without_llm_spans_has_no_steps():
@@ -242,7 +184,3 @@ def test_prompt_history_is_exported_as_copied_context():
         None,
     ]
     assert steps[1]["extensions"] == {"com.harborframework.v1": {"llm_call_count": 0}}
-    assert "metrics" not in steps[1]
-    final_metrics = _trajectory(records)["trajectory"]["final_metrics"]
-    assert final_metrics["total_llm_calls"] == 1
-    assert final_metrics["total_steps"] == 4

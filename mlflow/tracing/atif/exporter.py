@@ -9,14 +9,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from mlflow.entities import Span, SpanStatusCode, SpanType, Trace, TraceState
-from mlflow.tracing.constant import (
-    CostKey,
-    SpanAttributeKey,
-    TokenUsageKey,
-    TraceMetadataKey,
-    TraceTagKey,
-)
+from mlflow.entities import Span, SpanType, Trace, TraceState
+from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey, TraceTagKey
 from mlflow.tracing.export.genai_semconv.translator import _get_converter
 
 ATIF_SCHEMA_VERSION = "ATIF-v2.0"
@@ -113,17 +107,11 @@ def _build_trajectory(builder: _TrajectoryBuilder, spans: list[Span]) -> dict[st
         trajectory["principal"] = {"identifier": user}
     if status := _TRACE_STATE_TO_STATUS.get(info.state):
         trajectory["status"] = status
-    if info.state == TraceState.ERROR and root and (error := _span_error(root)):
-        trajectory["error"] = error
 
     start_ns = info.request_time * 1_000_000
     trajectory["start_time"] = _format_time_ns(start_ns)
     if info.execution_duration is not None:
         trajectory["end_time"] = _format_time_ns(start_ns + info.execution_duration * 1_000_000)
-        final_metrics = _build_final_metrics(builder.steps, info.execution_duration)
-    else:
-        final_metrics = _build_final_metrics(builder.steps, None)
-    trajectory["final_metrics"] = final_metrics
 
     trajectory["extensions"] = {
         MLFLOW_TRACE_EXTENSION: {
@@ -213,13 +201,7 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
         step["model"] = model
     if content:
         step["content"] = content
-    if error := _span_error(span):
-        step["error"] = error
-        step["stop_reason"] = "errored"
-    else:
-        step["stop_reason"] = "completed"
-    if metrics := _build_step_metrics(span, outputs):
-        step["metrics"] = metrics
+    step["stop_reason"] = "completed"
     step["extensions"] = {MLFLOW_SPAN_EXTENSION: _span_extension(span)}
     builder.add_step(step)
 
@@ -255,75 +237,6 @@ def _span_model(span: Span) -> dict[str, Any] | None:
     if provider := span.get_attribute(SpanAttributeKey.MODEL_PROVIDER):
         model["provider"] = provider
     return model
-
-
-def _build_step_metrics(span: Span, outputs: Any) -> dict[str, Any]:
-    metrics: dict[str, Any] = {}
-    usage = span.get_attribute(SpanAttributeKey.CHAT_USAGE) or {}
-    # MLflow already counts cache reads/writes inside input_tokens, matching ATIF's
-    # inclusive token accounting.
-    for mlflow_key, atif_key in (
-        (TokenUsageKey.INPUT_TOKENS, "input_tokens"),
-        (TokenUsageKey.OUTPUT_TOKENS, "output_tokens"),
-        (TokenUsageKey.CACHE_READ_INPUT_TOKENS, "cache_read_tokens"),
-        (TokenUsageKey.CACHE_CREATION_INPUT_TOKENS, "cache_write_tokens"),
-    ):
-        if isinstance(value := usage.get(mlflow_key), int):
-            metrics[atif_key] = value
-    cost = span.get_attribute(SpanAttributeKey.LLM_COST) or {}
-    if isinstance(total_cost := cost.get(CostKey.TOTAL_COST), (int, float)):
-        metrics["cost_usd"] = total_cost
-        metrics["cost_source"] = "estimated"
-    if span.end_time_ns:
-        metrics["duration_ms"] = (span.end_time_ns - span.start_time_ns) // 1_000_000
-    if isinstance(outputs, dict):
-        if response_id := outputs.get("id"):
-            metrics["response_id"] = str(response_id)
-    return metrics
-
-
-def _build_final_metrics(steps: list[dict[str, Any]], duration_ms: int | None) -> dict[str, Any]:
-    llm_steps = [s for s in steps if _is_llm_step(s)]
-    final: dict[str, Any] = {"total_steps": len(steps), "total_llm_calls": len(llm_steps)}
-    for step_key, total_key in (
-        ("input_tokens", "total_input_tokens"),
-        ("output_tokens", "total_output_tokens"),
-        ("cache_read_tokens", "total_cache_read_tokens"),
-        ("cache_write_tokens", "total_cache_write_tokens"),
-    ):
-        if values := [m[step_key] for s in llm_steps if step_key in (m := s.get("metrics", {}))]:
-            final[total_key] = sum(values)
-    # ATIF only allows a total cost when every LLM call reports one.
-    costs = [s.get("metrics", {}).get("cost_usd") for s in llm_steps]
-    if costs and all(c is not None for c in costs):
-        final["total_cost_usd"] = sum(costs)
-        final["cost_source"] = "estimated"
-    if duration_ms is not None:
-        final["total_duration_ms"] = duration_ms
-    return final
-
-
-def _is_llm_step(step: dict[str, Any]) -> bool:
-    # Mirrors how ATIF derives `total_llm_calls` for a step.
-    match step.get("extensions", {}).get(ATIF_V1_EXTENSION):
-        case {"llm_call_count": int(count)}:
-            return count > 0
-    return step["source"] == "agent"
-
-
-def _span_error(span: Span) -> dict[str, Any] | None:
-    if span.status.status_code != SpanStatusCode.ERROR:
-        return None
-    error: dict[str, Any] = {}
-    exception = next((e for e in span.events if e.name == "exception"), None)
-    if exception and (exc_type := exception.attributes.get("exception.type")):
-        error["code"] = str(exc_type)
-    message = (exception and exception.attributes.get("exception.message")) or (
-        span.status.description
-    )
-    if message:
-        error["message"] = str(message)
-    return error
 
 
 def _span_extension(span: Span) -> dict[str, Any]:
