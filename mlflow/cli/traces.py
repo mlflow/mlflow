@@ -985,6 +985,9 @@ def import_atif(
     # Tag the imported traces and link them to a run
     mlflow traces import-atif session.atif.jsonl -x 1 --tag source=claude-code --run-id abc123
     """
+    # An empty value would otherwise fall back to the active (or Default) experiment.
+    if not experiment_id.strip():
+        raise click.BadParameter("Must not be empty.", param_hint="--experiment-id")
     tag_dict = {}
     for tag in tags:
         key, sep, value = tag.partition("=")

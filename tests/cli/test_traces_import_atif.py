@@ -102,6 +102,17 @@ def test_import_atif_bad_file_names_the_file(tmp_path, experiment_id):
     assert result.output.splitlines()[0].startswith("tr-")
 
 
+@pytest.mark.parametrize("value", ["", " "])
+def test_import_atif_blank_experiment_id_fails(tmp_path, value):
+    doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
+
+    result = CliRunner().invoke(commands, ["import-atif", str(doc), "-x", value])
+
+    assert result.exit_code == 2
+    assert "Must not be empty" in result.output
+    assert mlflow.search_traces(locations=["0"], return_type="list") == []
+
+
 def test_import_atif_unknown_experiment_fails(tmp_path):
     doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
 
