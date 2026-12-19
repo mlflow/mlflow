@@ -744,9 +744,13 @@ describe('EvalRunsRecentRunsChart', () => {
     expect(screen.getByTestId('line-B')).toBeInTheDocument();
     expect(screen.queryByTestId('line-A')).not.toBeInTheDocument();
 
+    rerender(chartTree({ ...props, selectedMetricKeys: ['B'] }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Select all' }));
+    expect(onChange).toHaveBeenLastCalledWith(['B', 'A']);
+
     rerender(chartTree(props));
-    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'All assessments' }));
-    expect(onChange).toHaveBeenLastCalledWith(['B']);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Unselect all' }));
+    expect(onChange).toHaveBeenLastCalledWith([]);
   });
 
   test('offers assessment-axis bars with table run colors and correct hover values', async () => {
@@ -789,7 +793,7 @@ describe('EvalRunsRecentRunsChart', () => {
     expect(screen.queryByRole('radio', { name: 'Runs' })).not.toBeInTheDocument();
   });
 
-  test('All assessments selects every assessment column', async () => {
+  test('Select all selects every assessment column', async () => {
     const onSelectedMetricKeysChange = jest.fn();
     renderChart({
       metricKeys: ['first', 'second', 'third'],
@@ -798,12 +802,12 @@ describe('EvalRunsRecentRunsChart', () => {
     });
 
     await userEvent.click(screen.getByRole('button', { name: 'first' }));
-    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'All assessments' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Select all' }));
 
     expect(onSelectedMetricKeysChange).toHaveBeenCalledWith(['first', 'second', 'third']);
   });
 
-  test('All assessments clears every assessment when all are already selected', async () => {
+  test('Unselect all clears every assessment when all are already selected', async () => {
     const onSelectedMetricKeysChange = jest.fn();
     renderChart({
       metricKeys: ['first', 'second', 'third'],
@@ -812,7 +816,8 @@ describe('EvalRunsRecentRunsChart', () => {
     });
 
     await userEvent.click(screen.getByRole('button', { name: 'All assessments' }));
-    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'All assessments' }));
+    expect(screen.getByRole('menuitem', { name: 'Select all' })).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Unselect all' }));
 
     expect(onSelectedMetricKeysChange).toHaveBeenCalledWith([]);
   });
