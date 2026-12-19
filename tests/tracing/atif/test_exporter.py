@@ -97,126 +97,97 @@ def test_chat_agent_trace():
     assert [s["step_id"] for s in (user, answer, followup, final_answer)] == [1, 2, 3, 4]
 
 
-def _texts(steps: list[dict[str, Any]]) -> list[tuple[str, str]]:
-    return [(s["source"], s["content"][0]["text"]) for s in steps]
+_ROLES = {"s": "system", "u": "user", "a": "assistant"}
 
 
-def _user(text: str) -> dict[str, str]:
-    return {"role": "user", "content": text}
-
-
-def _assistant(text: str) -> dict[str, str]:
-    return {"role": "assistant", "content": text}
-
-
-def test_new_user_turn_kept_when_later_prompt_is_shorter():
+def _export_calls(calls: list[tuple[str, str]]) -> str:
+    # Each call is ("u:q1|a:a1|u:q2", answer); returns the exported steps in the same shorthand,
+    # with "*" marking copied context.
     with mlflow.start_span("agent", span_type=SpanType.AGENT):
-        _log_llm_span([_SYSTEM, _user("q1")], _chat_completion("a1"))
-        _log_llm_span([_SYSTEM, _user("q1"), _assistant("a1"), _user("q2")], _chat_completion("a2"))
-        _log_llm_span([_SYSTEM, _user("summary"), _user("q3")], _chat_completion("a3"))
-
+        for prompt, answer in calls:
+            messages = [{"role": _ROLES[m[0]], "content": m[2:]} for m in prompt.split("|")]
+            _log_llm_span(messages, _chat_completion(answer))
     steps = _steps(trace_to_atif_records(get_traces()[0]))
-
-    assert _texts(steps) == [
-        ("user", "q1"),
-        ("agent", "a1"),
-        ("user", "q2"),
-        ("agent", "a2"),
-        ("user", "summary"),
-        ("user", "q3"),
-        ("agent", "a3"),
-    ]
-    assert [s["step_id"] for s in steps] == list(range(1, 8))
+    return " ".join(
+        f"{s['source'][0]}:{s['content'][0]['text']}{'*' if 'original_trajectory_id' in s else ''}"
+        for s in steps
+    )
 
 
-def test_prompt_history_is_exported_as_copied_context():
-    history = [_SYSTEM, _user("hi"), _assistant("hello!"), _user("weather?")]
-    with mlflow.start_span("agent", span_type=SpanType.AGENT):
-        _log_llm_span(history, _chat_completion("sunny"))
-
-    records = trace_to_atif_records(get_traces()[0])
-
-    steps = _steps(records)
-    assert _texts(steps) == [
-        ("user", "hi"),
-        ("agent", "hello!"),
-        ("user", "weather?"),
-        ("agent", "sunny"),
-    ]
-    assert [s.get("original_trajectory_id") for s in steps] == [
-        "(unknown)",
-        "(unknown)",
-        None,
-        None,
-    ]
-    assert steps[1]["extensions"] == {"com.harborframework.v1": {"llm_call_count": 0}}
-
-
-def test_dynamic_system_prompt_does_not_recopy_history():
-    turns = [_user("q1"), _assistant("a1"), _user("q2"), _assistant("a2"), _user("q3")]
-    with mlflow.start_span("agent", span_type=SpanType.AGENT):
-        for day, end in [(1, 1), (2, 3), (3, 5)]:
-            _log_llm_span(
-                [{"role": "system", "content": f"Today is day {day}."}, *turns[:end]],
-                _chat_completion(f"a{day}"),
-            )
-
-    records = trace_to_atif_records(get_traces()[0])
-
-    steps = _steps(records)
-    assert _texts(steps) == [
-        ("user", "q1"),
-        ("agent", "a1"),
-        ("user", "q2"),
-        ("agent", "a2"),
-        ("user", "q3"),
-        ("agent", "a3"),
-    ]
-    assert all("original_trajectory_id" not in s for s in steps)
-    assert _trajectory(records)["trajectory"]["agent"]["system_instructions"] == "Today is day 1."
-    assert steps[3]["extensions"]["org.mlflow.span"]["system_instructions"] == "Today is day 2."
-
-
+# Rule 1: a prompt message is skipped only when the prompt extends an earlier call's complete
+# messages and output; a duplicated step is better than a lost one.
 @pytest.mark.parametrize(
-    "side_call",
+    ("calls", "expected"),
     [
-        [_user("q1"), _assistant("a1"), _user("Write a title.")],
-        [_user("Summarize: q1 a1")],
+        ([("u:q1", "a1"), ("u:q1|a:a1|u:q2", "a2")], "u:q1 a:a1 u:q2 a:a2"),
+        (
+            [("u:q1", "a1"), ("u:q1|a:a1|u:title?", "t"), ("u:q1|a:a1|u:q2", "a2")],
+            "u:q1 a:a1 u:title? a:t u:q2 a:a2",
+        ),
+        (
+            [("s:sys|u:q1", "a1"), ("s:sys|u:q1|a:a1|u:q2", "a2"), ("s:sys|u:sum|u:q3", "a3")],
+            "u:q1 a:a1 u:q2 a:a2 u:sum u:q3 a:a3",
+        ),
+        (
+            [("u:q1", "a1"), ("u:q1|a:a1|u:continue", "a2"), ("u:sum|u:continue", "a3")],
+            "u:q1 a:a1 u:continue a:a2 u:sum u:continue a:a3",
+        ),
+        ([("u:hello|u:q1", "a1"), ("u:hello|u:q2", "a2")], "u:hello u:q1 a:a1 u:hello u:q2 a:a2"),
+        ([("s:sys|u:hi|a:hello!|u:weather?", "sunny")], "u:hi* a:hello!* u:weather? a:sunny"),
+        (
+            [("u:q1", "a1"), ("u:q1|a:a1|u:q2", "a2"), ("u:q1!|a:a1|u:q2|a:a2|u:q3", "a3")],
+            "u:q1 a:a1 u:q2 a:a2 u:q1!* a:a1* u:q2* a:a2* u:q3 a:a3",
+        ),
+    ],
+    ids=[
+        "growing",
+        "side-call",
+        "shorter",
+        "continue",
+        "same-opening",
+        "history",
+        "edited-history",
     ],
 )
-def test_side_call_does_not_duplicate_conversation(side_call):
-    with mlflow.start_span("agent", span_type=SpanType.AGENT):
-        _log_llm_span([_user("q1")], _chat_completion("a1"))
-        _log_llm_span(side_call, _chat_completion("side"))
-        _log_llm_span([_user("q1"), _assistant("a1"), _user("q2")], _chat_completion("a2"))
-
-    texts = _texts(_steps(trace_to_atif_records(get_traces()[0])))
-
-    assert texts == [
-        ("user", "q1"),
-        ("agent", "a1"),
-        (side_call[-1]["role"], side_call[-1]["content"]),
-        ("agent", "side"),
-        ("user", "q2"),
-        ("agent", "a2"),
-    ]
+def test_history_never_drops_unproven_repeats(calls, expected):
+    assert _export_calls(calls) == expected
 
 
-def test_sliding_window_does_not_duplicate_conversation():
-    with mlflow.start_span("agent", span_type=SpanType.AGENT):
-        _log_llm_span([_user("q1")], _chat_completion("a1"))
-        _log_llm_span([_user("q1"), _assistant("a1"), _user("q2")], _chat_completion("a2"))
-        _log_llm_span(
-            [_assistant("a1"), _user("q2"), _assistant("a2"), _user("q3")], _chat_completion("a3")
-        )
+# Rule 2: only an identical repeat of the previous call's prompt is a retry. Its user turn is
+# exported once and both answers are kept, so every LLM call stays in the trajectory.
+@pytest.mark.parametrize(
+    ("calls", "expected"),
+    [
+        ([("u:ok", "A1"), ("u:ok", "A2")], "u:ok a:A1 a:A2"),
+        (
+            [("u:q1", "a1"), ("u:q1|a:a1|u:q2", "a2"), ("u:q1|a:a1|u:q2", "a2b")],
+            "u:q1 a:a1 u:q2 a:a2 a:a2b",
+        ),
+        (
+            [("s:sys|u:ok", "A1"), ("s:sys|u:hi", "A2"), ("s:sys|u:ok", "A3")],
+            "u:ok a:A1 u:hi a:A2 u:ok a:A3",
+        ),
+    ],
+    ids=["retry", "retry-with-history", "repeat-after-other-prompt"],
+)
+def test_retry_is_only_a_repeat_of_the_previous_prompt(calls, expected):
+    assert _export_calls(calls) == expected
 
-    texts = _texts(_steps(trace_to_atif_records(get_traces()[0])))
 
-    assert texts == [
-        ("user", "q1"),
-        ("agent", "a1"),
-        ("user", "q2"),
-        ("agent", "a2"),
-        ("user", "q3"),
-        ("agent", "a3"),
-    ]
+# Sliding windows: a prompt starting with the end of the conversation so far continues it.
+@pytest.mark.parametrize(
+    ("calls", "expected"),
+    [
+        (
+            [("u:q1", "a1"), ("u:q1|a:a1|u:q2", "a2"), ("a:a1|u:q2|a:a2|u:q3", "a3")],
+            "u:q1 a:a1 u:q2 a:a2 u:q3 a:a3",
+        ),
+        (
+            [("s:d1|u:q1", "a1"), ("s:d2|u:q1|a:a1|u:q2", "a2"), ("s:d3|a:a2|u:q3", "a3")],
+            "u:q1 a:a1 u:q2 a:a2 u:q3 a:a3",
+        ),
+    ],
+    ids=["window", "window-with-new-system-prompt"],
+)
+def test_sliding_window_continues_the_conversation(calls, expected):
+    assert _export_calls(calls) == expected

@@ -4,6 +4,7 @@ Convert MLflow traces to ATIF v2.0 `trajectories` documents.
 Spec: https://atif.harborframework.com/spec/v2.0.md
 """
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -34,9 +35,12 @@ class _TrajectoryBuilder:
     steps: list[dict[str, Any]] = field(default_factory=list)
     model: dict[str, Any] | None = None
     system_instructions: str | None = None
-    # Fingerprints of each LLM call's messages plus its output, and of the conversation so far.
-    sequences: list[list[str]] = field(default_factory=list)
+    # Message fingerprints of the conversation so far, where each one occurs in it, the
+    # hashes of each LLM call's full messages-plus-output sequence, and the last call's prompt.
     conversation: list[str] = field(default_factory=list)
+    positions: dict[str, list[int]] = field(default_factory=dict)
+    sequence_hashes: set[str] = field(default_factory=set)
+    last_prompt: list[str] | None = None
 
     def add_step(self, step: dict[str, Any]) -> None:
         step["step_id"] = len(self.steps) + 1
@@ -148,7 +152,8 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
         if message.get("role") in ("user", "system", "assistant")
     ]
     # Leading system messages are the system prompt, which often changes per call (dates,
-    # memory), so they are kept out of the history comparison.
+    # memory), so they are kept out of the history comparison. Later versions are only recorded
+    # on the step's span extension.
     num_system = next((i for i, (role, _) in enumerate(history) if role != "system"), len(history))
     system_prompt = "\n".join(
         p["text"] for _, parts in history[:num_system] for p in parts if p["type"] == "text"
@@ -159,7 +164,8 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
 
     # LLM calls usually resend the conversation, so only messages the trajectory doesn't hold
     # yet become steps. Assistant turns among them were generated outside this trajectory, so
-    # they and the messages before them are marked as copied context.
+    # they and the messages before them are marked as copied context. Editing an earlier message
+    # therefore re-exports the history after it as copied context.
     fingerprints = [_fingerprint(m) for m in history]
     shared = _num_known_messages(builder, fingerprints)
     new_messages = history[shared:]
@@ -192,8 +198,11 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
     output_fingerprints = [
         _fingerprint(("assistant", _converted_parts(m))) for m in output_messages
     ]
-    builder.sequences.append(fingerprints + output_fingerprints)
-    builder.conversation.extend(fingerprints[shared:] + output_fingerprints)
+    builder.sequence_hashes.add(_prefix_hashes(fingerprints + output_fingerprints)[-1])
+    builder.last_prompt = fingerprints
+    for fingerprint in fingerprints[shared:] + output_fingerprints:
+        builder.positions.setdefault(fingerprint, []).append(len(builder.conversation))
+        builder.conversation.append(fingerprint)
     for message in output_messages:
         content.extend(_converted_parts(message))
 
@@ -215,20 +224,37 @@ def _add_llm_span(builder: _TrajectoryBuilder, span: Span) -> None:
 
 
 def _num_known_messages(builder: _TrajectoryBuilder, fingerprints: list[str]) -> int:
-    # The longest leading run of messages the trajectory already holds: a prefix of an earlier
-    # call's messages and output (side calls, retries), or the end of the conversation so far
-    # (growing history, sliding windows). An identical repeated prompt therefore counts as a
-    # retry: its user turn is exported once.
-    known = max((_common_prefix_len(fingerprints, seq) for seq in builder.sequences), default=0)
+    """
+    Count the leading prompt messages the trajectory already holds. A message is only skipped
+    when that is certain, since a duplicated step is better than a lost one:
+
+    - an identical repeat of the previous call's prompt is a retry;
+    - the prompt extends an earlier call's complete messages and output (growing history,
+      side calls);
+    - the prompt starts with the end of the conversation so far (sliding windows).
+    """
+    if fingerprints == builder.last_prompt:
+        return len(fingerprints)
+    prefix_hashes = _prefix_hashes(fingerprints)
+    known = max(
+        (i + 1 for i, h in enumerate(prefix_hashes) if h in builder.sequence_hashes), default=0
+    )
     conversation = builder.conversation
-    for n in range(min(len(fingerprints), len(conversation)), known, -1):
-        if fingerprints[:n] == conversation[-n:]:
-            return n
+    for start in builder.positions.get(fingerprints[0], []) if fingerprints else []:
+        n = len(conversation) - start
+        if known < n <= len(fingerprints) and conversation[start:] == fingerprints[:n]:
+            known = n
     return known
 
 
-def _common_prefix_len(a: list[str], b: list[str]) -> int:
-    return next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+def _prefix_hashes(fingerprints: list[str]) -> list[str]:
+    # Hash of every prefix of the sequence, so earlier sequences are matched in linear time.
+    digest = hashlib.sha256()
+    hashes = []
+    for fingerprint in fingerprints:
+        digest.update(fingerprint.encode())
+        hashes.append(digest.hexdigest())
+    return hashes
 
 
 def _converted_parts(message: dict[str, Any]) -> list[dict[str, Any]]:
@@ -236,7 +262,7 @@ def _converted_parts(message: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _fingerprint(message: tuple[str, list[dict[str, Any]]]) -> str:
-    return json.dumps(message, sort_keys=True, default=str)
+    return hashlib.sha256(json.dumps(message, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _safe_convert(fn, value: Any) -> list[dict[str, Any]]:
