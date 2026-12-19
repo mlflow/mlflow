@@ -415,6 +415,7 @@ from mlflow.store.tracking.scorer_list_scope import (
     ScorerListScope,
     reject_unsupported_scorer_scope,
 )
+from mlflow.store.tracking.skill_registry.artifact_paths import SKILL_UPLOAD_ROOT
 from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
 from mlflow.telemetry import get_telemetry_client
 from mlflow.telemetry.installation_id import get_or_create_installation_id
@@ -509,7 +510,7 @@ from mlflow.utils.validation import (
     invalid_value,
     missing_value,
 )
-from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
+from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME, WORKSPACES_DIR_NAME
 from mlflow.webhooks.delivery import deliver_webhook, test_webhook
 from mlflow.webhooks.types import (
     ModelVersionAliasCreatedPayload,
@@ -1944,6 +1945,12 @@ def _delete_workspace_handler(workspace_name: str):
     supports_trace_stores = tracking_store.supports_trace_stores()
     if supports_trace_stores:
         tracking_store.before_workspace_deleted(workspace_name, mode)
+    reclaims_artifacts = mode == WorkspaceDeletionMode.CASCADE and _is_serving_proxied_artifacts()
+    deleted_experiments = (
+        _list_workspace_experiment_artifact_locations(tracking_store, workspace_name)
+        if reclaims_artifacts
+        else []
+    )
     try:
         store.delete_workspace(workspace_name, mode=mode)
     except NotImplementedError:
@@ -1955,7 +1962,106 @@ def _delete_workspace_handler(workspace_name: str):
             _logger.exception(
                 "Trace store hook failed after cascading workspace deletion %s.", workspace_name
             )
+    if reclaims_artifacts:
+        _delete_workspace_proxied_artifacts(workspace_name, deleted_experiments)
     return Response(status=204)
+
+
+def _list_workspace_experiment_artifact_locations(
+    tracking_store, workspace_name: str
+) -> list[tuple[str, str]]:
+    experiments = []
+    page_token = None
+    with workspace_context.ServerWorkspaceContext(workspace_name):
+        while True:
+            page = tracking_store.search_experiments(
+                view_type=ViewType.ALL,
+                max_results=SEARCH_MAX_RESULTS_DEFAULT,
+                page_token=page_token,
+            )
+            experiments.extend(
+                (experiment.experiment_id, experiment.artifact_location) for experiment in page
+            )
+            page_token = page.token
+            if not page_token:
+                return experiments
+
+
+def _get_owned_proxied_experiment_artifact_path(
+    workspace_name: str, experiment_id: str, artifact_location: str | None
+) -> str | None:
+    """
+    Resolve an experiment's artifact location to the proxied storage path it owns, or ``None``.
+
+    The location is read instead of rebuilt from the workspace name because experiments moved
+    between workspaces with ``--artifact-policy preserve`` keep their source workspace's prefix.
+    Only trees named after the experiment's own ID are returned, so a location shared with other
+    data (e.g. a custom location set before workspaces were enabled) is never removed wholesale.
+    """
+    if not artifact_location or not _is_servable_proxied_run_artifact_root(artifact_location):
+        return None
+    path = _get_proxied_run_artifact_destination_path(artifact_location).rstrip("/")
+    segments = path.split("/")
+    if segments[-1] != experiment_id or any(s in ("", ".", "..") for s in segments):
+        return None
+    if segments[0].lower() == WORKSPACES_DIR_NAME:
+        return path
+    # A workspace with its own `default_artifact_root` (e.g. `mlflow-artifacts:/custom`) stores
+    # locations without the workspace prefix; the proxy adds it when serving them, as in
+    # `_get_workspace_scoped_repo_path_if_enabled`.
+    return posixpath.join(WORKSPACES_DIR_NAME, workspace_name, path)
+
+
+def _delete_workspace_proxied_artifacts(
+    workspace_name: str, experiments: list[tuple[str, str]]
+) -> None:
+    """
+    Best-effort removal of the proxied artifacts owned by a workspace deleted in CASCADE mode.
+
+    The artifact proxy scopes a workspace's content by its name, so a workspace later created
+    with the same name would otherwise serve this content to its own members. Only the trees of
+    the deleted experiments and the skill upload tree are removed: experiments moved to the
+    default workspace by an earlier SET_DEFAULT deletion keep their artifacts under this prefix.
+    """
+    paths = [posixpath.join("workspaces", workspace_name, SKILL_UPLOAD_ROOT)]
+    for experiment_id, artifact_location in experiments:
+        try:
+            path = _get_owned_proxied_experiment_artifact_path(
+                workspace_name, experiment_id, artifact_location
+            )
+        except Exception as e:
+            _logger.warning(
+                "Failed to resolve the artifact location '%s' of experiment %s after deleting "
+                "workspace '%s'; remove its artifacts manually: %s",
+                artifact_location,
+                experiment_id,
+                workspace_name,
+                e,
+            )
+            continue
+        if path is not None:
+            paths.append(path)
+    try:
+        repo = _get_artifact_repo_mlflow_artifacts()
+    except Exception as e:
+        _logger.warning(
+            "Failed to initialize artifact storage after deleting workspace '%s'; remove its "
+            "artifacts manually: %s",
+            workspace_name,
+            e,
+        )
+        return
+    for path in paths:
+        try:
+            repo.delete_artifacts(path)
+        except Exception as e:
+            _logger.warning(
+                "Failed to delete artifacts at '%s' after deleting workspace '%s'; remove them "
+                "manually: %s",
+                path,
+                workspace_name,
+                e,
+            )
 
 
 @catch_mlflow_exception
