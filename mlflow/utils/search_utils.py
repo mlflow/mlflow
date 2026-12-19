@@ -1815,7 +1815,19 @@ class SearchTraceUtils(SearchUtils):
         "end_time",
     }
 
-    VALID_TAG_COMPARATORS = {"!=", "=", "LIKE", "ILIKE", "RLIKE", "IS NULL", "IS NOT NULL"}
+    # IN / NOT IN are accepted only for the tag-backed trace name (`attributes.name`); see
+    # `parse_search_filter_for_search_traces`.
+    VALID_TAG_COMPARATORS = {
+        "!=",
+        "=",
+        "LIKE",
+        "ILIKE",
+        "RLIKE",
+        "IS NULL",
+        "IS NOT NULL",
+        "IN",
+        "NOT IN",
+    }
     VALID_STRING_ATTRIBUTE_COMPARATORS = {"!=", "=", "IN", "NOT IN", "LIKE", "ILIKE", "RLIKE"}
     VALID_SPAN_ATTRIBUTE_COMPARATORS = {"!=", "=", "IN", "NOT IN", "LIKE", "ILIKE", "RLIKE"}
     # The SQL store matches `span.attributes.<key>` against the serialized span content,
@@ -1972,8 +1984,21 @@ class SearchTraceUtils(SearchUtils):
 
     @classmethod
     def parse_search_filter_for_search_traces(cls, filter_string):
-        parsed = cls.parse_search_filter(filter_string)
-        return [cls._replace_key_to_tag_or_metadata(p) for p in parsed]
+        parsed = [
+            cls._replace_key_to_tag_or_metadata(p) for p in cls.parse_search_filter(filter_string)
+        ]
+        for p in parsed:
+            if (
+                p["type"] == cls._TAG_IDENTIFIER
+                and p["comparator"].upper() in ("IN", "NOT IN")
+                and p["key"] != TraceTagKey.TRACE_NAME
+            ):
+                raise MlflowException(
+                    f"Invalid comparator '{p['comparator']}' for tag '{p['key']}'. "
+                    f"Tags support {sorted(cls.VALID_TAG_COMPARATORS - {'IN', 'NOT IN'})}.",
+                    error_code=INVALID_PARAMETER_VALUE,
+                )
+        return parsed
 
     @classmethod
     def _replace_key_to_tag_or_metadata(cls, parsed: dict[str, Any]):
@@ -2259,6 +2284,8 @@ class SearchTraceUtils(SearchUtils):
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
+                if key == TraceTagKey.TRACE_NAME:
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             raise MlflowException(
                 "Expected a quoted string value for "
@@ -2276,6 +2303,8 @@ class SearchTraceUtils(SearchUtils):
                         "supports comparison with a list of quoted string values.",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
+                if key.lower() in cls.SEARCH_KEY_TO_TAG:
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             elif token.ttype in cls.NUMERIC_VALUE_TYPES:
                 if key not in cls.NUMERIC_ATTRIBUTES:
@@ -2307,19 +2336,11 @@ class SearchTraceUtils(SearchUtils):
         elif identifier_type == cls._SPAN_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
                 if key in {"name", "type"}:
-                    return cls._parse_span_filter_literal(token.value)
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
                 if key in {"name", "type"}:
-                    # Normalize SQL literals before the existing Python-literal list validator.
-                    value = "".join(
-                        repr(cls._parse_span_filter_literal(item.value))
-                        if item.ttype
-                        in (TokenType.Literal.String.Single, TokenType.Literal.String.Symbol)
-                        else item.value
-                        for item in token.flatten()
-                    )
-                    token = Token(token.ttype, value)
+                    return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             else:
                 raise MlflowException(
@@ -2362,9 +2383,20 @@ class SearchTraceUtils(SearchUtils):
             )
 
     @classmethod
-    def _parse_span_filter_literal(cls, literal):
+    def _parse_trace_filter_literal(cls, literal):
         value = cls._strip_quotes(literal, expect_quoted_value=True)
         return value.replace("''", "'") if literal.startswith("'") else value
+
+    @classmethod
+    def _parse_trace_filter_literal_list(cls, token):
+        # Decode SQL strings before passing them to the Python-literal list validator.
+        value = "".join(
+            repr(cls._parse_trace_filter_literal(item.value))
+            if item.ttype in (TokenType.Literal.String.Single, TokenType.Literal.String.Symbol)
+            else item.value
+            for item in token.flatten()
+        )
+        return cls._parse_attribute_lists(Token(token.ttype, value))
 
     @classmethod
     def _parse_attribute_lists(cls, token):
