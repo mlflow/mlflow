@@ -86,9 +86,11 @@ For example, if the PR adds a serialized field with a documented default, add th
 field and default to the expected dictionary. Cite the evidence in the rationale.
 The failing output alone is insufficient.
 
-When resolving conflicts in tests, preserve the tests from both branches. Limit
-other test edits to expected values. Preserve test inputs and coverage. Never skip,
-xfail or delete a test, remove an assertion, or weaken a check.
+When resolving conflicts in tests, preserve each original test name in its file.
+If both sides use the same name for different cases, keep one under the original
+name and rename only the other, or combine their assertions. Limit other test edits
+to expected values. Preserve test inputs and coverage. Never skip, xfail or delete
+a test, remove an assertion, or weaken a check.
 
 Run the failing tests and pre-commit on the changed files. From `$pr_checkout`,
 stage only your edits (including all conflict resolutions) and write the patch.
