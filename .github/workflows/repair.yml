@@ -445,6 +445,8 @@ jobs:
         working-directory: trusted
         env:
           GH_TOKEN: ${{ steps.history-token.outputs.token || secrets.GITHUB_TOKEN }}
+          REPAIR_ACTION: ${{ steps.validate.outputs.action_type }}
+          REPAIR_OUTCOME: ${{ steps.execute.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           DRY_RUN_FLAG: ${{ env.DRY_RUN == 'true' && '--dry-run' || '--no-dry-run' }}
         run: |
