@@ -213,6 +213,25 @@ describe('RunDetailsSidebar layout', () => {
     expect(screen.getByRole('link', { name: 'View prompt router version 5' })).toBeInTheDocument();
   });
 
+  it('links at most ten top-level artifacts and the full artifacts tab in new tabs', async () => {
+    const artifacts = [
+      { path: 'my report%.json', is_dir: false, file_size: 12 },
+      { path: 'outputs', is_dir: true, file_size: 0 },
+      ...Array.from({ length: 9 }, (_, index) => ({ path: `extra-${index}.txt`, is_dir: false, file_size: 1 })),
+    ];
+    await renderSidebar({ runUuid: 'run-123', artifacts });
+
+    const fileLink = screen.getByRole('link', { name: 'my report%.json' });
+    expect(fileLink).toHaveAttribute('href', expect.stringContaining('/runs/run-123/artifacts/my%20report%25.json'));
+    expect(fileLink).toHaveAttribute('target', '_blank');
+    expect(screen.getByRole('link', { name: 'outputs' })).toHaveAttribute('target', '_blank');
+    expect(screen.queryByRole('link', { name: 'extra-8.txt' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View all' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/runs\/run-123\/artifacts$/),
+    );
+  });
+
   it('links a scorer to the registered scorer that produced its assessments', async () => {
     await renderSidebar({
       scorers: [
