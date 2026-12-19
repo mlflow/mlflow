@@ -160,3 +160,44 @@ def test_text_only_content_stays_a_string():
     trace = _import([_USER, _agent_step()])
     [message] = _span(trace, SpanType.CHAT_MODEL).inputs["messages"]
     assert message == {"role": "user", "content": "Hi"}
+
+
+@pytest.mark.parametrize(
+    ("step_metrics", "action_metrics", "final_metrics", "key", "expected"),
+    [
+        # A tool's own usage doesn't stand in for the trajectory's token totals.
+        (
+            None,
+            {"input_tokens": 250, "output_tokens": 20},
+            {"total_input_tokens": 5000, "total_output_tokens": 300},
+            TraceMetadataKey.TOKEN_USAGE,
+            {"input_tokens": 5000, "output_tokens": 300, "total_tokens": 5300},
+        ),
+        # A step reporting only reasoning tokens doesn't cover input and output tokens.
+        (
+            {"reasoning_tokens": 30},
+            None,
+            {"total_input_tokens": 500, "total_output_tokens": 40},
+            TraceMetadataKey.TOKEN_USAGE,
+            {"input_tokens": 500, "output_tokens": 40, "total_tokens": 540},
+        ),
+        # The sender's total cost wins over a partial tool cost.
+        (
+            {"input_tokens": 100, "output_tokens": 10},
+            {"cost_usd": 0.0006},
+            {"total_cost_usd": 0.5},
+            TraceMetadataKey.COST,
+            {"total_cost": 0.5},
+        ),
+    ],
+)
+def test_final_metrics_win_when_steps_report_a_family_partially(
+    step_metrics, action_metrics, final_metrics, key, expected
+):
+    action = {"action_id": "a1", "name": "subquery", "metrics": action_metrics}
+    trace = _import(
+        [_USER, _agent_step(actions=[action], metrics=step_metrics)],
+        final_metrics=final_metrics,
+    )
+    stored = json.loads(trace.info.trace_metadata[key])
+    assert {k: v for k, v in stored.items() if k in expected} == expected

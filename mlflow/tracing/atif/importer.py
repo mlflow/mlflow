@@ -23,8 +23,13 @@ _METRIC_TO_USAGE = {
     "output_tokens": TokenUsageKey.OUTPUT_TOKENS,
     "cache_read_tokens": TokenUsageKey.CACHE_READ_INPUT_TOKENS,
     "cache_write_tokens": TokenUsageKey.CACHE_CREATION_INPUT_TOKENS,
-    # Same key as OTel GenAI ingest uses for `gen_ai.usage.reasoning.output_tokens`.
+    # MLflow has no reasoning-token key yet; this follows `gen_ai.usage.reasoning.output_tokens`.
     "reasoning_tokens": "reasoning_output_tokens",
+}
+# The StepMetrics fields that mean a step reports a metric family.
+_FAMILY_FIELDS = {
+    SpanAttributeKey.CHAT_USAGE: ("input_tokens", "output_tokens"),
+    SpanAttributeKey.LLM_COST: ("cost_usd",),
 }
 _MEDIA_TYPES = {"image", "audio", "video", "document"}
 # The chat view plays only wav and mp3 `input_audio` parts.
@@ -171,19 +176,19 @@ def _log_trajectory(
                 messages.append({"role": step.get("source"), "content": content})
             end_ns = max(end_ns, step_end)
 
-        # final_metrics is a rollup of the step and action metrics, which MLflow aggregates from
-        # the spans itself, so it only fills the families (tokens, cost) that no span carries.
-        span_keys = {
-            key
-            for step in steps
-            for metrics in (
-                step.get("metrics"),
-                *(a.get("metrics") for a in step.get("actions") or []),
-            )
-            for key in _metric_attributes(metrics, "")
-        }
+        # final_metrics is a rollup of the step and action metrics. The spans supply a family only
+        # when every agent step reports it; otherwise the rollup goes on the root, and trace
+        # aggregation skips the descendants of a span that carries the family.
+        agent_metrics = [s.get("metrics") or {} for s in steps if s.get("source") == "agent"]
         final = _metric_attributes(trajectory.get("final_metrics"), "total_")
-        root.set_attributes({k: v for k, v in final.items() if k not in span_keys})
+        root.set_attributes({
+            key: value
+            for key, value in final.items()
+            if not agent_metrics
+            or not all(
+                any(m.get(f) is not None for f in _FAMILY_FIELDS[key]) for m in agent_metrics
+            )
+        })
         end_ns = max(end_ns, _parse_time(trajectory.get("end_time")) or end_ns)
     except Exception:
         root.end(status=SpanStatusCode.ERROR, end_time_ns=end_ns)
