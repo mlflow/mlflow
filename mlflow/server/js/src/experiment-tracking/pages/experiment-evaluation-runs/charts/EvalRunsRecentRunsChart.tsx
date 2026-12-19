@@ -487,7 +487,7 @@ export const EvalRunsRecentRunsChart = ({
 
   const allAssessmentsLabel = intl.formatMessage({
     defaultMessage: 'All assessments',
-    description: 'Eval-runs chart: metric picker option for charting every assessment column',
+    description: 'Eval-runs chart: metric picker label when every assessment is selected',
   });
   const selectedMetricSet = useMemo(() => new Set(selectedMetrics), [selectedMetrics]);
   const allAssessmentsSelected = metricKeys.length > 0 && selectedMetrics.length === metricKeys.length;
@@ -867,20 +867,37 @@ export const EvalRunsRecentRunsChart = ({
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="end">
               {metricKeys.length > 0 && (
-                <DropdownMenu.CheckboxItem
-                  componentId="mlflow.eval-runs.chart.metric-all-toggle"
-                  checked={allAssessmentsSelected}
-                  onSelect={(event) => {
-                    event.preventDefault();
-                    const hiddenKeys = (selectedMetricKeys ?? []).filter((key) => !metricKeys.includes(key));
-                    onSelectedMetricKeysChange(allAssessmentsSelected ? hiddenKeys : [...hiddenKeys, ...metricKeys]);
-                  }}
-                >
-                  <DropdownMenu.ItemIndicator />
-                  {allAssessmentsLabel}
-                </DropdownMenu.CheckboxItem>
+                <>
+                  <DropdownMenu.Item
+                    componentId="mlflow.eval-runs.chart.metric-select-all"
+                    disabled={allAssessmentsSelected}
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      const hiddenKeys = (selectedMetricKeys ?? []).filter((key) => !metricKeys.includes(key));
+                      onSelectedMetricKeysChange([...hiddenKeys, ...metricKeys]);
+                    }}
+                  >
+                    <FormattedMessage
+                      defaultMessage="Select all"
+                      description="Select all available assessments in the evaluation runs chart"
+                    />
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    componentId="mlflow.eval-runs.chart.metric-unselect-all"
+                    disabled={selectedMetrics.length === 0 && !selectedMetricKeys?.length}
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      onSelectedMetricKeysChange([]);
+                    }}
+                  >
+                    <FormattedMessage
+                      defaultMessage="Unselect all"
+                      description="Clear all selected assessments in the evaluation runs chart"
+                    />
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator />
+                </>
               )}
-              {metricKeys.length > 0 && <DropdownMenu.Separator />}
               {metricKeys.map((key) => (
                 <DropdownMenu.CheckboxItem
                   key={key}
