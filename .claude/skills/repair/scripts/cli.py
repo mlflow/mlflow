@@ -724,11 +724,11 @@ def prepare_merge(checkout: Path, context: dict[str, Any]) -> tuple[str, list[st
     if git("rev-parse", "HEAD") != context["head_sha"]:
         raise ValueError("The PR checkout does not match the captured head")
     if git("rev-parse", "--is-shallow-repository") == "true":
-        # Fetch only the histories needed for this merge, on demand in both checkouts.
+        # A fixed depth can hide the common ancestor of an older PR. Defer blobs until needed.
         git(
             "fetch",
             "--no-tags",
-            "--depth=512",
+            "--unshallow",
             "--filter=blob:none",
             "origin",
             context["head_sha"],

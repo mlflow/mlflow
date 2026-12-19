@@ -449,6 +449,28 @@ def test_reject_unsafe_merge_patch(
         cli.patch_action(context, MERGE_PLAN, dry_run=True, out_dir=tmp_path)
 
 
+def test_prepare_merge_for_old_pr_in_shallow_checkout(
+    cli: ModuleType, checkout: Path, context: dict[str, Any], tmp_path: Path
+) -> None:
+    # Advance master by 600 commits without spawning one Git process per commit.
+    commit = (
+        "commit refs/heads/master\ncommitter Test <test@example.com> 1700000000 +0000\ndata 0\n\n"
+    )
+    subprocess.run(
+        ["git", "-C", checkout, "fast-import", "--quiet"],
+        input=commit + f"from {context['base_sha']}\n" + commit * 599,
+        text=True,
+        check=True,
+    )
+    context["base_sha"] = git(checkout, "rev-parse", "master")
+    shallow = tmp_path / "shallow"
+    git(checkout, "config", "uploadpack.allowFilter", "true")
+    git(tmp_path, "clone", "--depth=1", "-b", context["head_ref"], checkout.as_uri(), shallow)
+    assert git(shallow, "rev-parse", "--is-shallow-repository") == "true"
+    _, conflicts = cli.prepare_merge(shallow, context)
+    assert conflicts == ["mlflow/conflict.py"]
+
+
 def test_reject_modify_delete_conflict(
     cli: ModuleType, checkout: Path, context: dict[str, Any]
 ) -> None:
