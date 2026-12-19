@@ -794,7 +794,7 @@ class MlflowClient:
         # OSS approach using RegisteredModel with special tags
         is_new_prompt = False
         rm = None
-        tags = tags or {}
+        tags = dict(tags or {})
         try:
             rm = registry_client.get_registered_model(name)
         except MlflowException:
@@ -816,6 +816,9 @@ class MlflowClient:
         # Update the prompt tags
         if not is_new_prompt:
             for key, value in tags.items():
+                # The existing prompt already has the marker, and the server refuses to change it
+                if key == IS_PROMPT_TAG_KEY:
+                    continue
                 registry_client.set_registered_model_tag(name, key, value)
 
         # Version metadata is represented as ModelVersion tags in the registry
