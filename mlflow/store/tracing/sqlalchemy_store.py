@@ -3983,19 +3983,21 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 .filter(SqlSpan.trace_id == trace_id)
                 .update({SqlSpan.content: ""}, synchronize_session=False)
             )
-            session.merge(
-                SqlTraceTag(
-                    request_id=trace_id,
-                    key=TraceTagKey.SPANS_LOCATION,
-                    value=SpansLocation.ARCHIVE_REPO.value,
-                )
-            )
-            session.merge(
-                SqlTraceTag(
-                    request_id=trace_id,
-                    key=TraceTagKey.ARCHIVE_LOCATION,
-                    value=artifact_uri,
-                )
+            _bulk_upsert(
+                session,
+                SqlTraceTag,
+                [
+                    {
+                        "request_id": trace_id,
+                        "key": TraceTagKey.SPANS_LOCATION,
+                        "value": SpansLocation.ARCHIVE_REPO.value,
+                    },
+                    {
+                        "request_id": trace_id,
+                        "key": TraceTagKey.ARCHIVE_LOCATION,
+                        "value": artifact_uri,
+                    },
+                ],
             )
             (
                 session
