@@ -51,12 +51,18 @@ class GenAiTranslator(OtelSchemaTranslator):
     # Input/Output attribute keys from OTEL GenAI semantic conventions
     # Reference: https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/#gen-ai-input-messages
     INPUT_MESSAGES_KEY = "gen_ai.input.messages"
-    INPUT_VALUE_KEYS = [INPUT_MESSAGES_KEY, "gen_ai.tool.call.arguments"]
+    MEMORY_QUERY_KEY = "gen_ai.memory.query.text"
+    INPUT_VALUE_KEYS = [INPUT_MESSAGES_KEY, "gen_ai.tool.call.arguments", MEMORY_QUERY_KEY]
     OUTPUT_VALUE_KEYS = ["gen_ai.output.messages", "gen_ai.tool.call.result"]
     # Pre-1.28 keys, still sent by older OpenLLMetry and Datadog senders. The caller reads them
     # only after every other translator and event source, so they never hide richer inputs.
     LEGACY_INPUT_VALUE_KEYS = ["gen_ai.prompt"]
     LEGACY_OUTPUT_VALUE_KEYS = ["gen_ai.completion"]
+    # Memory records are what `search_memory` returns and what the write operations store.
+    # Reference: https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md#gen-ai-memory-records
+    MEMORY_RECORDS_KEY = "gen_ai.memory.records"
+    MEMORY_READ_OPERATIONS = {"search_memory"}
+    MEMORY_WRITE_OPERATIONS = {"create_memory", "update_memory", "upsert_memory"}
     # Reference: https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/registry/attributes/gen-ai.md#gen-ai-system-instructions
     SYSTEM_INSTRUCTIONS_KEY = "gen_ai.system_instructions"
 
@@ -96,11 +102,22 @@ class GenAiTranslator(OtelSchemaTranslator):
         messages = self._decode_json_value(attributes.get(self.INPUT_MESSAGES_KEY))
         system = self._get_system_instructions(attributes)
         if not (system and isinstance(messages, list) and messages):
-            return super().get_input_value(attributes)
+            return super().get_input_value(attributes) or self._get_memory_records(
+                attributes, self.MEMORY_WRITE_OPERATIONS
+            )
         first = messages[0]
         if not (isinstance(first, dict) and first.get("role") == "system"):
             messages = [{"role": "system", "parts": system}, *messages]
         return json.dumps(messages)
+
+    def get_output_value(self, attributes: dict[str, Any]) -> Any:
+        return super().get_output_value(attributes) or self._get_memory_records(
+            attributes, self.MEMORY_READ_OPERATIONS
+        )
+
+    def _get_memory_records(self, attributes: Mapping[str, Any], operations: set[str]) -> Any:
+        operation = self._try_decode_if_json(attributes.get(self.SPAN_KIND_ATTRIBUTE_KEY))
+        return attributes.get(self.MEMORY_RECORDS_KEY) if operation in operations else None
 
     def get_system_instructions_input(self, attributes: Mapping[str, Any]) -> str | None:
         """Get `gen_ai.system_instructions` alone as a single system message."""
