@@ -1,6 +1,8 @@
 import json
 from typing import Any
 
+import pytest
+
 from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.tracing.otel.translation import translate_span_when_storing
 
@@ -58,3 +60,35 @@ def test_span_system_instructions_merged_into_operation_details_messages():
         {"role": "system", "parts": _SYSTEM_PARTS},
         _USER_MESSAGE,
     ]
+
+
+_RECORDS = [{"id": "mem-1", "content": "User prefers metric units", "score": 0.8}]
+
+
+def test_search_memory_reads_query_and_returns_records():
+    attributes = _translate({
+        "gen_ai.operation.name": "search_memory",
+        "gen_ai.memory.query.text": "unit preferences",
+        "gen_ai.memory.records": json.dumps(_RECORDS),
+    })
+    assert json.loads(attributes[SpanAttributeKey.INPUTS]) == "unit preferences"
+    assert json.loads(attributes[SpanAttributeKey.OUTPUTS]) == _RECORDS
+
+
+@pytest.mark.parametrize("operation", ["create_memory", "update_memory", "upsert_memory"])
+def test_memory_writes_take_records_as_input(operation):
+    attributes = _translate({
+        "gen_ai.operation.name": operation,
+        "gen_ai.memory.records": json.dumps(_RECORDS),
+    })
+    assert json.loads(attributes[SpanAttributeKey.INPUTS]) == _RECORDS
+    assert SpanAttributeKey.OUTPUTS not in attributes
+
+
+def test_memory_records_ignored_outside_memory_operations():
+    attributes = _translate({
+        "gen_ai.operation.name": "chat",
+        "gen_ai.memory.records": json.dumps(_RECORDS),
+    })
+    assert SpanAttributeKey.INPUTS not in attributes
+    assert SpanAttributeKey.OUTPUTS not in attributes
