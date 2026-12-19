@@ -1656,6 +1656,7 @@ module.exports = {
   "mlflow.genai-overview.tracing-quickstart.manual-setup.open": "",
   "mlflow.genai-overview.tracing-quickstart.quick-setup.copy": "",
   "mlflow.genai-overview.tracing-quickstart.tabs": "",
+  "mlflow.genai-overview.view-all-traces": "",
 
   // -- mlflow.genai-traces-table --
   "mlflow.genai-traces-table.actions-disabled-tooltip": "",

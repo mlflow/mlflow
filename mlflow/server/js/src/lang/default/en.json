@@ -3119,6 +3119,10 @@
     "defaultMessage": "Sort",
     "description": "Display menu item opening the evaluation-runs sort submenu"
   },
+  "7p9q1X": {
+    "defaultMessage": "Trace activity. Use arrow keys to select a period.",
+    "description": "Accessible label for the interactive year chart"
+  },
   "7pRcdg": {
     "defaultMessage": "Edit description",
     "description": "Label for the edit description button on the logged models details page"
@@ -6174,6 +6178,10 @@
   "HXhGPv": {
     "defaultMessage": "Tags",
     "description": "Header for the tags column in the MCP servers table"
+  },
+  "HY1ivp": {
+    "defaultMessage": "traces in last year",
+    "description": "Trace stage caption for the previous year"
   },
   "HYQHVk": {
     "defaultMessage": "See more",
@@ -16999,6 +17007,10 @@
     "defaultMessage": "Structured Output",
     "description": "Filter option for structured JSON output support"
   },
+  "oNyzz1": {
+    "defaultMessage": "View all traces",
+    "description": "Open the Traces tab without a start time"
+  },
   "oPNOOz": {
     "defaultMessage": "MCP",
     "description": "MCP Registry breadcrumb link"
@@ -19406,6 +19418,10 @@
   "wDMTm8": {
     "defaultMessage": "Rationale",
     "description": "Field label for assessment rationale in a creation form"
+  },
+  "wDlgxx": {
+    "defaultMessage": "No traces in the last year.",
+    "description": "The experiment has older traces"
   },
   "wDwAdX": {
     "defaultMessage": "Description",
