@@ -890,7 +890,11 @@ def _load_model(model_uri, dfs_tmpdir_base=None, local_model_path=None):
     return PipelineModel.load(model_uri)
 
 
-def _load_spark_connect_model(model_class, local_path):
+def _is_spark_connect_model_class(model_class):
+    return model_class is not None and model_class.startswith("pyspark.ml.connect.")
+
+
+def _check_spark_connect_model_loading_allowed():
     # `loadFromLocal` imports and instantiates the class named in the model's `metadata.json`,
     # and some models (e.g. `LogisticRegressionModel`) load their core model with `torch.load`,
     # so it can execute arbitrary code from the model artifact.
@@ -902,6 +906,9 @@ def _load_spark_connect_model(model_class, local_path):
             "models from trusted sources; set 'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to "
             "allow loading." + _deprecated_pickle_variable_hint()
         )
+
+
+def _load_spark_connect_model(model_class, local_path):
     return _get_class_from_string(model_class).loadFromLocal(local_path)
 
 
@@ -954,10 +961,14 @@ def load_model(model_uri, dfs_tmpdir=None, dst_path=None):
         artifact_uri=model_uri, output_path=dst_path
     )
     flavor_conf = Model.load(local_mlflow_model_path).flavors[FLAVOR_NAME]
+    model_class = flavor_conf.get("model_class")
+    is_spark_connect_model = _is_spark_connect_model_class(model_class)
+    if is_spark_connect_model:
+        # Refuse before the model's code directory is added to `sys.path`.
+        _check_spark_connect_model_loading_allowed()
     _add_code_from_conf_to_system_path(local_mlflow_model_path, flavor_conf)
 
-    model_class = flavor_conf.get("model_class")
-    if model_class is not None and model_class.startswith("pyspark.ml.connect."):
+    if is_spark_connect_model:
         spark_model_local_path = os.path.join(local_mlflow_model_path, flavor_conf["model_data"])
         return _load_spark_connect_model(model_class, spark_model_local_path)
 
@@ -997,7 +1008,8 @@ def _load_pyfunc(path):
     model_meta = Model.load(model_meta_path)
 
     model_class = model_meta.flavors[FLAVOR_NAME].get("model_class")
-    if model_class is not None and model_class.startswith("pyspark.ml.connect."):
+    if _is_spark_connect_model_class(model_class):
+        _check_spark_connect_model_loading_allowed()
         # Note:
         # Spark connect ML models don't require a spark session for running inference.
         spark = None

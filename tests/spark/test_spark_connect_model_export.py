@@ -192,10 +192,16 @@ def _write_spark_connect_model(model_dir):
     (data_dir / "metadata.json").write_text(json.dumps(metadata))
 
 
+# `pyfunc.load_model` refuses every model under `MLFLOW_ALLOW_MODEL_CODE_EXECUTION=false` before
+# reaching the spark flavor, so that combination doesn't exercise the Spark Connect check.
 @pytest.mark.parametrize(
-    "env_var", ["MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "MLFLOW_ALLOW_PICKLE_DESERIALIZATION"]
+    ("env_var", "load_fn"),
+    [
+        ("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", mlflow.spark.load_model),
+        ("MLFLOW_ALLOW_PICKLE_DESERIALIZATION", mlflow.spark.load_model),
+        ("MLFLOW_ALLOW_PICKLE_DESERIALIZATION", pyfunc.load_model),
+    ],
 )
-@pytest.mark.parametrize("load_fn", [mlflow.spark.load_model, pyfunc.load_model])
 def test_load_spark_connect_model_disallowed_when_pickle_loading_disallowed(
     tmp_path, monkeypatch, env_var, load_fn
 ):
@@ -204,11 +210,13 @@ def test_load_spark_connect_model_disallowed_when_pickle_loading_disallowed(
 
     monkeypatch.setenv(env_var, "false")
     with (
-        mock.patch.object(MaxAbsScalerModel, "loadFromLocal") as mock_load_from_local,
-        pytest.raises(MlflowException, match="MLFLOW_ALLOW_MODEL_CODE_EXECUTION"),
+        mock.patch("mlflow.spark._add_code_from_conf_to_system_path") as mock_add_code,
+        mock.patch("mlflow.spark._get_class_from_string") as mock_get_class,
+        pytest.raises(MlflowException, match="Spark Connect ML model is disallowed"),
     ):
         load_fn(str(model_dir))
-    mock_load_from_local.assert_not_called()
+    mock_add_code.assert_not_called()
+    mock_get_class.assert_not_called()
 
 
 def _save_max_abs_scaler_model(path):
