@@ -221,17 +221,26 @@ export const TracesV4TraceDrawer = ({
 
   // A trace opened from a session moves between the session's turns, as on the session page.
   // Comparison mode moves between matched comparison rows when the caller provides them.
+  const previousTraceInfo =
+    currentIndex >= 0
+      ? traces
+          .slice(0, currentIndex)
+          .reverse()
+          .find((trace) => idOf(trace) !== traceId)
+      : undefined;
+  const nextTraceInfo =
+    currentIndex >= 0 ? traces.slice(currentIndex + 1).find((trace) => idOf(trace) !== traceId) : undefined;
   const turnIndex = session && sessionTurnIds ? sessionTurnIds.indexOf(traceId) : -1;
   const isPreviousAvailable = isComparisonMode
     ? Boolean(comparisonNavigation?.onPrevious)
     : session
       ? turnIndex > 0
-      : currentIndex > 0;
+      : Boolean(previousTraceInfo);
   const isNextAvailable = isComparisonMode
     ? Boolean(comparisonNavigation?.onNext)
     : session
       ? turnIndex >= 0 && sessionTurnIds !== undefined && turnIndex < sessionTurnIds.length - 1
-      : currentIndex >= 0 && currentIndex < traces.length - 1;
+      : Boolean(nextTraceInfo);
   const selectPreviousEval = () => {
     if (!isPreviousAvailable) {
       return;
@@ -242,8 +251,8 @@ export const TracesV4TraceDrawer = ({
     }
     if (session && sessionTurnIds) {
       session.onViewTrace(sessionTurnIds[turnIndex - 1]);
-    } else {
-      onSelectTrace(idOf(traces[currentIndex - 1]));
+    } else if (previousTraceInfo) {
+      onSelectTrace(idOf(previousTraceInfo));
     }
   };
   const selectNextEval = () => {
@@ -256,8 +265,8 @@ export const TracesV4TraceDrawer = ({
     }
     if (session && sessionTurnIds) {
       session.onViewTrace(sessionTurnIds[turnIndex + 1]);
-    } else {
-      onSelectTrace(idOf(traces[currentIndex + 1]));
+    } else if (nextTraceInfo) {
+      onSelectTrace(idOf(nextTraceInfo));
     }
   };
 

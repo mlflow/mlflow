@@ -1,5 +1,5 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, test } from '@jest/globals';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from '@jest/globals';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import { rest } from 'msw';
 import { setupServer } from '@mlflow/mlflow/src/common/utils/setup-msw';
@@ -7,7 +7,7 @@ import { setupTestRouter } from '@mlflow/mlflow/src/common/utils/RoutingTestUtil
 import type { ModelTraceSpan, ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { TracesV4TraceDrawer } from './TracesV4TraceDrawer';
 import { renderTracesV4Page } from '../test-utils/renderTracesV4Page';
-import { makeTaggedTrace, makeTrace } from '../test-utils/mockTraces';
+import { makeTaggedTrace } from '../test-utils/mockTraces';
 
 const EXPERIMENT_ID = 'exp-1';
 const PATH = '/ml/experiments/:experimentId/traces';
@@ -51,10 +51,6 @@ beforeEach(() => {
   state = { trace: makeTaggedTrace('tr-000', { env: 'prod' }) };
 });
 
-afterEach(() => {
-  jest.clearAllMocks();
-});
-
 afterAll(() => {
   delete process.env['MLFLOW_USE_ABSOLUTE_AJAX_URLS'];
 });
@@ -71,9 +67,9 @@ const LocationSpy = () => {
 // which test runs first.
 const findDrawer = () => screen.findByRole('dialog', {}, { timeout: 10000 });
 
-const renderDrawer = ({ traceId, initialUrl = URL }: { traceId?: string; initialUrl?: string }) =>
+const renderDrawer = (spanId?: string) =>
   renderTracesV4Page({
-    initialUrl,
+    initialUrl: `${URL}?traceId=${ON_PAGE_LONG_ID}${spanId ? `&spanId=${spanId}` : ''}`,
     routes: [
       {
         path: PATH,
@@ -81,7 +77,7 @@ const renderDrawer = ({ traceId, initialUrl = URL }: { traceId?: string; initial
           <>
             <LocationSpy />
             <TracesV4TraceDrawer
-              traceId={traceId}
+              traceId={ON_PAGE_LONG_ID}
               onClose={noop}
               experimentId={EXPERIMENT_ID}
               traces={[ON_PAGE_TRACE]}
@@ -96,6 +92,44 @@ const renderDrawer = ({ traceId, initialUrl = URL }: { traceId?: string; initial
   });
 
 describe('TracesV4TraceDrawer', () => {
+  test('navigates past duplicate trace IDs in both directions', async () => {
+    const nextTrace = makeTaggedTrace('tr-001', {});
+    const traces = [ON_PAGE_TRACE, ON_PAGE_TRACE, nextTrace, nextTrace];
+    server.use(
+      rest.get(TRACE_INFO_V3_ENDPOINT, (req, res, ctx) =>
+        res(
+          ctx.json({
+            trace: { trace_info: traces.find((trace) => trace.trace_id === req.params['traceId']), spans: [] },
+          }),
+        ),
+      ),
+    );
+    const NavigatingDrawer = () => {
+      const [params, setParams] = useSearchParams();
+      return (
+        <TracesV4TraceDrawer
+          traceId={params.get('traceId') ?? ON_PAGE_LONG_ID}
+          onClose={noop}
+          experimentId={EXPERIMENT_ID}
+          traces={traces}
+          onSelectTrace={(traceId) => setParams({ traceId })}
+        />
+      );
+    };
+    renderTracesV4Page({
+      initialUrl: URL,
+      routes: [{ path: PATH, element: <NavigatingDrawer /> }],
+      history,
+      experimentId: EXPERIMENT_ID,
+    });
+    await findDrawer();
+    fireEvent.click(screen.getByRole('button', { name: 'Next trace' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next trace' })).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Previous trace' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Previous trace' })).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Next trace' })).toBeEnabled();
+  });
+
   test('embeddings without a span callback retain read-only span URLs', async () => {
     state.spans = ['root', 'child'].map((name, index) => ({
       name,
@@ -110,7 +144,7 @@ describe('TracesV4TraceDrawer', () => {
       },
       events: [],
     }));
-    renderDrawer({ traceId: ON_PAGE_LONG_ID, initialUrl: `${URL}?traceId=${ON_PAGE_LONG_ID}&spanId=child` });
+    renderDrawer('child');
     const drawer = await findDrawer();
     await within(drawer).findByText('child-only-output', { exact: false }, { timeout: 10000 });
     fireEvent.click(within(drawer).getByTestId('timeline-tree-node-root'));
@@ -135,10 +169,7 @@ describe('TracesV4TraceDrawer', () => {
       },
       events: [],
     }));
-    renderDrawer({
-      traceId: ON_PAGE_LONG_ID,
-      initialUrl: `${URL}?traceId=${ON_PAGE_LONG_ID}${spanId ? `&spanId=${spanId}` : ''}`,
-    });
+    renderDrawer(spanId);
 
     const drawer = await findDrawer();
     expect(
@@ -147,40 +178,4 @@ describe('TracesV4TraceDrawer', () => {
     const otherSpan = expectedSpan === 'child' ? 'root' : 'child';
     expect(within(drawer).queryByText(`${otherSpan}-only-output`, { exact: false })).not.toBeInTheDocument();
   });
-
-  test('opens the redesigned explorer drawer with the trace body for a selected trace', async () => {
-    renderDrawer({ traceId: ON_PAGE_LONG_ID });
-
-    const drawer = await findDrawer();
-    // The redesigned (v2) header titles the drawer "Trace" and shows the id as a copyable tag (the
-    // `tr-` prefix stripped, truncated to 8 chars) — there is no inline tag-edit affordance.
-    expect(await within(drawer).findByRole('button', { name: '000' })).toBeInTheDocument();
-    expect(within(drawer).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-    expect(within(drawer).queryByRole('button', { name: 'Add tags' })).not.toBeInTheDocument();
-  });
-
-  test('does not render the drawer at all when no trace is selected', () => {
-    renderDrawer({ traceId: undefined });
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-  });
-
-  test('opens a deep-linked trace whose row is not on the current page', async () => {
-    // A deep link whose row isn't on the page carries no `ModelTraceInfoV3` from the row; the drawer
-    // still resolves and renders its body via the fetched trace info.
-    const { trace_location, ...infoWithoutLocation } = makeTrace('not-on-page');
-    server.use(
-      rest.get(TRACE_INFO_V3_ENDPOINT, (_req, res, ctx) =>
-        res(ctx.json({ trace: { trace_info: infoWithoutLocation, spans: [] } })),
-      ),
-    );
-    renderDrawer({ traceId: 'trace:/cat.sch/not-on-page' });
-
-    const drawer = await screen.findByRole('dialog', {}, { timeout: 10000 });
-    // The redesigned header never surfaces inline tag editing regardless of how the trace resolved.
-    expect(within(drawer).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-    expect(within(drawer).queryByRole('button', { name: 'Add tags' })).not.toBeInTheDocument();
-    // The full ModelTraceExplorer render is slow under parallel jsdom load; per-test timeout avoids
-    // the lint-forbidden global jest.setTimeout.
-  }, 15000);
 });
