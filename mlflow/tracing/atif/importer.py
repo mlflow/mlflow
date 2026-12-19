@@ -10,6 +10,7 @@ from typing import Any
 
 from opentelemetry import trace as otel_trace
 from opentelemetry.context import Context
+from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 
@@ -84,9 +85,11 @@ def build_atif_traces(
     Convert an ATIF v2.0 document to traces in memory, without logging them, so a caller such as
     the tracking server can write them to its own store.
     """
-    records = _load_records(source)
+    # Text only: a server caller must never be able to make it read a local file.
+    records = _load_records(source, read_files=False)
     traces: list[Trace] = []
-    provider = TracerProvider()
+    # An empty resource, or the server process's `service.*` attributes become trace tags.
+    provider = TracerProvider(resource=Resource.get_empty())
     provider.add_span_processor(
         MlflowV3SpanProcessor(_CaptureExporter(traces), export_metrics=False)
     )
@@ -175,12 +178,14 @@ def _start_span(**kwargs: Any) -> LiveSpan | NoOpSpan:
     return span
 
 
-def _load_records(source: str | PathLike[str] | list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _load_records(
+    source: str | PathLike[str] | list[dict[str, Any]], read_files: bool = True
+) -> list[dict[str, Any]]:
     if isinstance(source, list):
         records = source
     else:
         text = str(source)
-        if isinstance(source, PathLike) or not text.lstrip().startswith("{"):
+        if read_files and (isinstance(source, PathLike) or not text.lstrip().startswith("{")):
             text = Path(source).read_text(encoding="utf-8")
         try:
             records = [json.loads(line) for line in text.splitlines() if line.strip()]
