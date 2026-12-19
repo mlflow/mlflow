@@ -44,6 +44,8 @@ import {
   type ModelTrace,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
+import { SingleChatTurnTrajectory } from '@databricks/web-shared/model-trace-explorer/v2/session-view/SingleChatTurnTrajectory';
+import { shouldEnableSessionTrajectoryView } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
 // Not re-exported from the model-trace-explorer barrel in OSS — import from their modules.
 import { AssessmentPaneToggle } from '@databricks/web-shared/model-trace-explorer/v2/assessments-pane/AssessmentPaneToggle';
 import {
@@ -485,7 +487,11 @@ const SessionConversation = ({
                   />
                 </Button>
               </div>
-              <SingleChatTurnMessages trace={trace} />
+              {shouldEnableSessionTrajectoryView() ? (
+                <SingleChatTurnTrajectory trace={trace} />
+              ) : (
+                <SingleChatTurnMessages trace={trace} />
+              )}
             </div>
           </div>
         );
