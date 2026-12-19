@@ -43,6 +43,21 @@ MLflow Server itself is OTel-compatible and exposes an OTLP endpoint at `/v1/tra
 
 See [Collect OpenTelemetry Traces into MLflow](/genai/tracing/opentelemetry/ingest) for setup instructions.
 
+### Evaluation Results
+
+Spans that carry a [`gen_ai.evaluation.result`](https://github.com/open-telemetry/semantic-conventions-genai) event are also turned into [feedback](/genai/assessments/feedback) on that span, so evaluation results from other tools show up in the trace's assessments:
+
+| Event attribute                 | Feedback field                                                          |
+| ------------------------------- | ----------------------------------------------------------------------- |
+| `gen_ai.evaluation.name`        | Name (required; events without it are kept only as span events)         |
+| `gen_ai.evaluation.score.value` | Value                                                                   |
+| `gen_ai.evaluation.score.label` | Value when there is no score, otherwise the metadata entry of that name |
+| `gen_ai.evaluation.explanation` | Rationale                                                               |
+| `error.type`                    | Error code                                                              |
+| `gen_ai.response.id`            | Metadata entry of that name                                             |
+
+The feedback source is `CODE` with the ID `opentelemetry`, and its time is the event time. Re-sending the same span doesn't add duplicate feedback.
+
 ## Supported Frameworks
 
 Message format conversion for GenAI semconv export is supported for the following providers and frameworks:
