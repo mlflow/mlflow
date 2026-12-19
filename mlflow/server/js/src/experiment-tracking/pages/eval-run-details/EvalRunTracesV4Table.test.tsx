@@ -325,6 +325,7 @@ describe('EvalRunTracesV4Table', () => {
     const nonMatch = makeRunTrace('tr-foreign', {
       assessments: [
         feedback('correctness', 'Supported claim', 'other-run'),
+        { ...feedback('correctness', 'Supported claim'), assessment_id: 'overridden-correctness', valid: false },
         feedback('correctness', 'Unverified claim'),
         feedback('relevance', 'Supported claim'),
       ],

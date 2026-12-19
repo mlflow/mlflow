@@ -77,7 +77,11 @@ export const matchesEvalRunAssessmentFilter = (trace: ModelTraceInfoV3, clause: 
   if (clause.field === 'rationale') {
     const needle = clause.value.toLowerCase();
     return (trace.assessments ?? []).some(
-      (assessment) => assessment.assessment_name === clause.key && assessment.rationale?.toLowerCase().includes(needle),
+      (assessment) =>
+        isAssessmentColumnEligible(assessment) &&
+        'feedback' in assessment &&
+        assessment.assessment_name === clause.key &&
+        assessment.rationale?.toLowerCase().includes(needle),
     );
   }
   const assessment = latestAssessment(trace, clause);
