@@ -13,7 +13,10 @@ import { createPortal } from 'react-dom';
 import { Global, keyframes } from '@emotion/react';
 import {
   ApplyDesignSystemContextOverrides,
+  Button,
+  ChevronDownIcon,
   Drawer,
+  DropdownMenu,
   type InputRef,
   useDesignSystemTheme,
 } from '@databricks/design-system';
@@ -53,6 +56,7 @@ import {
   TRACE_DRAWER_VIEW_MODE_QUERY_PARAM,
 } from '@mlflow/mlflow/src/experiment-tracking/constants';
 // Reuse the generic (branding-free) "/" hotkey hook from datasets-v2.
+import { useNumberSearchParam } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-evaluation-datasets-v2/hooks/useNumberSearchParam';
 import { useSlashFocusSearch } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-evaluation-datasets-v2/hooks/useSlashFocusSearch';
 import { isAssessmentColumnId } from '../utils/assessmentColumns';
 import { parseSessionHierarchyLevels, parseSessionPath } from '../utils/sessionHierarchy';
@@ -337,16 +341,23 @@ const TracesV4PageContentBody = ({
   useSlashFocusSearch(searchInputRef);
 
   const controller = useTracesV4Controller({ experimentId });
+  const levels = useMemo(() => parseSessionHierarchyLevels(sessionHierarchy), [sessionHierarchy]);
+  const maxSessionLevel = levels?.length ?? 1;
+  const [requestedSessionLevel, setSessionLevel] = useNumberSearchParam({
+    key: 'sessionLevel',
+    defaultValue: maxSessionLevel,
+  });
+  const sessionLevel = Math.min(requestedSessionLevel, maxSessionLevel);
   const getSessionTreePath = useMemo<TracesTableViewProps['getSessionTreePath']>(() => {
-    const levels = parseSessionHierarchyLevels(sessionHierarchy);
     if (!levels) {
       return undefined;
     }
+    const levelNames = levels.slice(0, sessionLevel);
     return (sessionId) => {
       const path = parseSessionPath(sessionId);
-      return path ? { path, levelNames: levels } : undefined;
+      return path ? { path, levelNames } : undefined;
     };
-  }, [sessionHierarchy]);
+  }, [levels, sessionLevel]);
 
   // A detection in flight, so this toolbar can report and end it rather than quietly starting a
   // second run on the same experiment.
@@ -740,6 +751,36 @@ const TracesV4PageContentBody = ({
     onDetectIssues: () => setIsIssueDetectionOpen(true),
     inProgressIssueDetection: issueDetectionInProgress,
     savedViewsButton: <TracesV4SavedViewsButton experimentId={experimentId} savedViews={savedViews} />,
+    sessionLevelControl: controller.isGroupedBySession && levels && maxSessionLevel > 1 && (
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <Button
+            componentId="mlflow.traces-v4.session-level"
+            endIcon={<ChevronDownIcon />}
+            aria-label={intl.formatMessage(
+              { defaultMessage: 'Session level: {level}', description: 'Current grouping depth of the Sessions table' },
+              { level: levels[sessionLevel - 1] },
+            )}
+          >
+            {levels[sessionLevel - 1]}
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start">
+          <DropdownMenu.RadioGroup
+            componentId="mlflow.traces-v4.session-level.menu"
+            value={String(sessionLevel)}
+            onValueChange={(level) => setSessionLevel(Number(level))}
+          >
+            {levels.map((level, index) => (
+              <DropdownMenu.RadioItem key={level} value={String(index + 1)}>
+                <DropdownMenu.ItemIndicator />
+                {level}
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+    ),
     isGroupedBySession: controller.isGroupedBySession,
     onToggleSessionGrouping: url.setIsGroupedBySession,
     showSessionViewSwitch: isNewEvalRunsUi,

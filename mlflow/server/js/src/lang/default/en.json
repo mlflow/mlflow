@@ -9059,6 +9059,10 @@
     "defaultMessage": "Retry",
     "description": "Link-styled button to retry saving a setting"
   },
+  "QGhkwo": {
+    "defaultMessage": "Session level: {level}",
+    "description": "Current grouping depth of the Sessions table"
+  },
   "QGiy9C": {
     "defaultMessage": "About this run",
     "description": "Title for the details/metadata section on the run details page"

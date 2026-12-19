@@ -2535,6 +2535,8 @@ module.exports = {
   "mlflow.traces-v4.session-drawer.session-id": "",
   "mlflow.traces-v4.session-drawer.session-id-tooltip": "",
   "mlflow.traces-v4.session-id-tooltip": "",
+  "mlflow.traces-v4.session-level": "",
+  "mlflow.traces-v4.session-level.menu": "",
   "mlflow.traces-v4.session-load-error.retry": "",
   "mlflow.traces-v4.session-refresh": "",
   "mlflow.traces-v4.session-toggle-turn-metric": "",
