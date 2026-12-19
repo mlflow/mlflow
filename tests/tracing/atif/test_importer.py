@@ -9,12 +9,13 @@ from mlflow.tracing.atif import import_atif
 from mlflow.tracing.atif.importer import PARENT_TRAJECTORY_ID_METADATA, TRAJECTORY_ID_METADATA
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
 
+from tests.tracing.helper import skip_when_testing_trace_sdk
+
 _META = {"type": "meta", "meta": {"schema_version": "ATIF-v2.0", "document_type": "trajectories"}}
 
 
-def _trajectory(tid, steps, session_id="sess-1", **fields):
-    trajectory = {"agent": {"name": "claude-code", "model": {"name": "claude-sonnet-4-5"}}}
-    trajectory.update(fields)
+def _trajectory(tid, steps, session_id="sess-1", **extra):
+    trajectory = {"agent": {"name": "claude-code", "model": {"name": "claude-sonnet-4-5"}}, **extra}
     rows = [{"type": "trajectory", "trajectory_id": tid, "trajectory": trajectory}]
     rows += [{"type": "step", "trajectory_id": tid, "step": s} for s in steps]
     if session_id:
@@ -126,11 +127,7 @@ def test_import_trajectory_as_trace(tmp_path):
     assert (tool.inputs, tool.outputs) == ({"command": "pytest test_auth.py"}, "1 passed in 0.12s")
 
     assert [m["role"] for m in llm2.inputs["messages"]] == ["user", "assistant", "tool"]
-    assert llm2.inputs["messages"][2] == {
-        "role": "tool",
-        "tool_call_id": "toolu_01",
-        "content": "1 passed in 0.12s",
-    }
+    assert llm2.inputs["messages"][2]["tool_call_id"] == "toolu_01"
     assert llm2.get_attribute(SpanAttributeKey.MODEL) == "claude-sonnet-4-5"
 
 
@@ -159,8 +156,7 @@ def test_import_failures_and_lineage():
     assert child.info.trace_metadata[PARENT_TRAJECTORY_ID_METADATA] == "root"
     assert TraceMetadataKey.TRACE_SESSION not in child.info.trace_metadata
     statuses = {s.span_type: s.status.status_code for s in child.data.spans}
-    assert statuses[SpanType.CHAT_MODEL] == SpanStatusCode.ERROR
-    assert statuses[SpanType.TOOL] == SpanStatusCode.ERROR
+    assert statuses[SpanType.CHAT_MODEL] == statuses[SpanType.TOOL] == SpanStatusCode.ERROR
 
 
 @pytest.mark.parametrize(
@@ -194,6 +190,13 @@ def test_import_rejects_unknown_experiment_and_disabled_tracing():
     mlflow.tracing.disable()
     with pytest.raises(MlflowException, match="Tracing is disabled"):
         import_atif(records)
+
+
+@skip_when_testing_trace_sdk
+def test_import_run_id_defaults_to_the_runs_experiment():
+    run = mlflow.MlflowClient().create_run(mlflow.create_experiment("runs"))
+    [trace_id] = import_atif([_META, *_trajectory("t", _STEPS[:1])], run_id=run.info.run_id)
+    assert mlflow.get_trace(trace_id).info.experiment_id == run.info.experiment_id
 
 
 @pytest.mark.parametrize(

@@ -11,7 +11,7 @@ from mlflow.entities import LiveSpan, NoOpSpan, SpanStatusCode, SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TokenUsageKey, TraceMetadataKey
 from mlflow.tracing.fluent import _set_sampling_ratio_override, start_span_no_context
-from mlflow.tracking.client import MlflowClient
+from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.tracking.fluent import flush_trace_async_logging
 
 TRAJECTORY_ID_METADATA = "mlflow.atif.trajectoryId"
@@ -39,15 +39,17 @@ def import_atif(
         source: Path to an ``.atif.jsonl`` file, the NDJSON text itself, or the parsed records.
         experiment_id: Experiment to log the traces to. Defaults to the active experiment.
         tags: Tags to set on every imported trace.
-        run_id: Run to link the imported traces to.
+        run_id: Run to link the imported traces to. Defaults the experiment to the run's.
 
     Returns:
         The IDs of the created traces, in the order their trajectories appear in the document.
     """
     records = _load_records(source)
+    if run_id and not experiment_id:
+        experiment_id = _get_store().get_run(run_id).info.experiment_id
     if experiment_id:
         # The async exporter only warns about a missing experiment, so the traces would be lost.
-        MlflowClient().get_experiment(experiment_id)
+        _get_store().get_experiment(experiment_id)
     trajectories: dict[str, dict[str, Any]] = {}
     steps: dict[str, list[dict[str, Any]]] = {}
     for record in records[1:]:
@@ -143,8 +145,7 @@ def _log_trajectory(
     )
     if isinstance(root, NoOpSpan):
         raise MlflowException(
-            "Tracing is disabled, so ATIF trajectories can't be imported. "
-            "Enable it with `mlflow.tracing.enable()`."
+            "Tracing is disabled; enable it with `mlflow.tracing.enable()` to import ATIF."
         )
     trace_ids.append(root.trace_id)
 
@@ -170,7 +171,7 @@ def _log_trajectory(
         raise
 
     status = SpanStatusCode.ERROR if trajectory.get("status") in _FAILED_STATUSES else None
-    root.end(outputs=_last_text(steps, "agent"), status=status, end_time_ns=end_ns)
+    root.end(outputs=_first_text(steps[::-1], "agent"), status=status, end_time_ns=end_ns)
 
 
 def _log_agent_step(
@@ -263,10 +264,6 @@ def _first_text(steps: list[dict[str, Any]], source: str) -> str | None:
     return next(
         (t for s in steps if s.get("source") == source and (t := _text(s.get("content")))), None
     )
-
-
-def _last_text(steps: list[dict[str, Any]], source: str) -> str | None:
-    return _first_text(steps[::-1], source)
 
 
 def _parse_time(value: str | None) -> int | None:
