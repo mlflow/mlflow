@@ -15,6 +15,7 @@ import {
   type SessionToolCallGroup,
   type SessionToolCallItem,
 } from './sessionTrajectory';
+import { TurnAssessmentsStrip } from './TurnAssessmentsStrip';
 import { GenAIMarkdownRenderer } from '../../../genai-markdown-renderer/GenAIMarkdownRenderer';
 import { MARKDOWN_RENDER_SIZE_LIMIT } from '../../constants';
 import { ModelIconType, type ModelTrace } from '../ModelTrace.types';
@@ -347,6 +348,7 @@ export const SingleChatTurnTrajectory = ({ trace }: { trace: ModelTrace }) => {
           </div>
         </div>
       )}
+      <TurnAssessmentsStrip trace={trace} />
     </div>
   );
 };

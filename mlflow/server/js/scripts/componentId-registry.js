@@ -2537,6 +2537,7 @@ module.exports = {
   "mlflow.traces-v4.session-load-error.retry": "",
   "mlflow.traces-v4.session-refresh": "",
   "mlflow.traces-v4.session-toggle-turn-metric": "",
+  "mlflow.traces-v4.session-trajectory.show-more-assessments": "",
   "mlflow.traces-v4.session-trajectory.toggle-message": "",
   "mlflow.traces-v4.session-turn-metric-tooltip": "",
   "mlflow.traces-v4.session-turn-settings": "",
