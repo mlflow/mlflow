@@ -173,6 +173,18 @@ def test_upgrade_v1_scopes_subagent_ids_reused_under_different_parents():
     ]
 
 
+def test_upgrade_v1_scopes_subagent_id_reused_by_a_nephew():
+    nested = {"trajectory_id": "A", "subagent_trajectories": [{"trajectory_id": "B"}]}
+    doc = {**_V1_DOC, "subagent_trajectories": [nested, {"trajectory_id": "B"}]}
+    rows = [r for r in upgrade_v1(doc) if r["type"] == "trajectory"]
+    assert [(r["trajectory_id"], r["trajectory"].get("parent_trajectory_id")) for r in rows] == [
+        ("traj-1", None),
+        ("A", "traj-1"),
+        ("B", "A"),
+        ("traj-1#B", "traj-1"),
+    ]
+
+
 @pytest.mark.parametrize(
     "steps", [[{"source": "agent", "tool_calls": [{"function_name": "x"}]}], ["oops"]]
 )
