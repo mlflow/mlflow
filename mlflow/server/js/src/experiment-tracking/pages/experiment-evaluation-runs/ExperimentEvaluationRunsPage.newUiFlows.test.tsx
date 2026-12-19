@@ -15,6 +15,8 @@ import { QueryClient, QueryClientProvider } from '@mlflow/mlflow/src/common/util
 import { saveAs } from 'file-saver';
 import Utils from '../../../common/utils/Utils';
 import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
+import { setLocalStorageItem } from '@databricks/web-shared/hooks';
+import { EVAL_RUNS_SEARCH_FILTER_QUERY_PARAM } from './hooks/useEvalRunsFilters';
 
 jest.mock('file-saver', () => ({ saveAs: jest.fn() }));
 
@@ -254,6 +256,33 @@ describe('ExperimentEvaluationRunsPage new eval runs UI flows', () => {
     await screen.findByTestId('line-judge');
     expect(screen.queryByTestId('line-quality')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'judge' })).toBeInTheDocument();
+  });
+
+  test('keeps the filtered chart cleared after a page remount', async () => {
+    const shown = createMockRun({ index: 0, metrics: [['shown', 0.8]] });
+    const hidden = createMockRun({ index: 1, metrics: [['hidden', 0.9]] });
+    useSearchHandler((req, res, ctx) =>
+      res(ctx.json({ runs: req.body.filter?.includes('Test Run 0') ? [shown] : [shown, hidden] })),
+    );
+    setLocalStorageItem('mlflow.eval-runs.chart-assessments.exp-1', 1, false, ['hidden']);
+    const initialEntry = `/experiments/exp-1/evaluation-runs?${EVAL_RUNS_SEARCH_FILTER_QUERY_PARAM}=Test%20Run%200`;
+
+    const filteredPage = renderTestComponent({ initialEntry });
+    await screen.findByTestId('line-shown');
+    await userEvent.click(screen.getByRole('button', { name: 'All assessments' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Unselect all' }));
+    expect(screen.getByRole('button', { name: 'No assessments' })).toBeInTheDocument();
+    filteredPage.unmount();
+
+    const remounted = renderTestComponent({ initialEntry });
+    await screen.findByText('Test Run 0');
+    expect(screen.getByRole('button', { name: 'No assessments' })).toBeInTheDocument();
+    expect(screen.queryByTestId('line-shown')).not.toBeInTheDocument();
+    remounted.unmount();
+
+    renderTestComponent();
+    await screen.findByTestId('line-hidden');
+    expect(screen.queryByTestId('line-shown')).not.toBeInTheDocument();
   });
 
   test('explains an empty time range and resets it to all time', async () => {

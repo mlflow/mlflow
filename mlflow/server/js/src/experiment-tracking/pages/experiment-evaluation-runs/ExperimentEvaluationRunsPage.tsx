@@ -64,7 +64,7 @@ import {
 import { ExperimentEvaluationRunsPageCharts } from './charts/ExperimentEvaluationRunsPageCharts';
 import { ExperimentEvaluationRunsRowVisibilityProvider } from './hooks/useExperimentEvaluationRunsRowVisibility';
 import { useEvalRunsGrouping, useEvalRunsSorting } from './hooks/useEvalRunsTableUrlState';
-import { EvalRunsRecentRunsChart } from './charts/EvalRunsRecentRunsChart';
+import { EvalRunsRecentRunsChart, type ChartMetricSelection } from './charts/EvalRunsRecentRunsChart';
 import { EvalRunsFilterCount } from './EvalRunsFilterCount';
 import type { EvalRunsFilterButtonHandle } from './EvalRunsFilterButton';
 import { ExperimentEvaluationRunsTableControlsV2 } from './ExperimentEvaluationRunsTableControlsV2';
@@ -90,15 +90,22 @@ const DEFAULT_EVAL_RUNS_GROUP_BY: RunsGroupByConfig = {
 const CHART_METRIC_SELECTION_STORAGE_VERSION = 1;
 const getChartMetricSelectionStorageKey = (experimentId: string) =>
   `mlflow.eval-runs.chart-assessments.${experimentId}`;
-const readChartMetricSelection = (experimentId: string): unknown =>
-  getLocalStorageItem(
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
+const readChartMetricSelection = (experimentId: string): ChartMetricSelection | undefined => {
+  const stored = getLocalStorageItem<unknown>(
     getChartMetricSelectionStorageKey(experimentId),
     CHART_METRIC_SELECTION_STORAGE_VERSION,
     false,
     undefined,
   );
-const isStringArray = (value: unknown): value is string[] =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string');
+  if (isStringArray(stored)) return { keys: stored };
+  if (stored && typeof stored === 'object' && 'keys' in stored && isStringArray(stored.keys)) {
+    const clearedMetricKeys = 'clearedMetricKeys' in stored ? stored.clearedMetricKeys : undefined;
+    return { keys: stored.keys, clearedMetricKeys: isStringArray(clearedMetricKeys) ? clearedMetricKeys : undefined };
+  }
+  return undefined;
+};
 
 // The view switch unmounts the outgoing layout, so a transition isn't possible; this softens the
 // incoming charts pane.
@@ -414,22 +421,21 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
     [uniqueColumns],
   );
   // Undefined follows defaults; an explicit empty selection stays empty across page reloads.
-  const [storedChartMetricSelection, setStoredChartMetricSelection] = useState<unknown>(() =>
+  const [chartMetricSelection, setChartMetricSelection] = useState(() =>
     enableNewEvalRunsUi ? readChartMetricSelection(experimentId) : undefined,
   );
   const setSelectedChartMetricKeys = useCallback(
-    (metricKeys: string[]) => {
-      setStoredChartMetricSelection(metricKeys);
+    (selection: ChartMetricSelection) => {
+      setChartMetricSelection(selection);
       setLocalStorageItem(
         getChartMetricSelectionStorageKey(experimentId),
         CHART_METRIC_SELECTION_STORAGE_VERSION,
         false,
-        metricKeys,
+        selection.clearedMetricKeys ? selection : selection.keys,
       );
     },
     [experimentId],
   );
-  const chartMetricSelection = isStringArray(storedChartMetricSelection) ? storedChartMetricSelection : undefined;
 
   const isEmpty =
     runUuids.length === 0 && !baselineRun && !searchFilter && !isLoading && !(enableNewEvalRunsUi && isAnyFilterActive);
@@ -917,7 +923,8 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
                 onRunClick={selectRunFromChart}
                 isLoading={isLoading}
                 metricKeys={chartMetricKeys}
-                selectedMetricKeys={chartMetricSelection}
+                selectedMetricKeys={chartMetricSelection?.keys}
+                clearedMetricKeys={chartMetricSelection?.clearedMetricKeys}
                 onSelectedMetricKeysChange={setSelectedChartMetricKeys}
               />
             )}
