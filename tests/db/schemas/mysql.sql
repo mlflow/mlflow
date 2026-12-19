@@ -121,6 +121,17 @@ CREATE TABLE mcp_servers (
 )
 
 
+CREATE TABLE pending_span_events (
+	id INTEGER NOT NULL,
+	experiment_id INTEGER NOT NULL,
+	trace_id VARCHAR(50) NOT NULL,
+	span_id VARCHAR(50),
+	event LONGTEXT NOT NULL,
+	created_timestamp_ms BIGINT NOT NULL,
+	PRIMARY KEY (id)
+)
+
+
 CREATE TABLE registered_models (
 	name VARCHAR(256) NOT NULL,
 	creation_time BIGINT,

@@ -554,14 +554,15 @@ class AbstractTraceStore(ABC):
 
     def append_span_events(self, location: str, events: list[SpanEventAppend]) -> int:
         """
-        Append events to stored spans, skipping events that already exist on the span.
+        Append events to stored spans, skipping events that already exist on the span. Events
+        whose span hasn't been logged yet are held and appended when it is.
 
         Args:
             location: Experiment ID of the MLflow experiment the traces belong to.
             events: The events to append, each naming its trace and span.
 
         Returns:
-            The number of events whose trace or span was not found in the experiment.
+            The number of events rejected because their trace can't take events.
         """
         raise MlflowNotImplementedException()
 

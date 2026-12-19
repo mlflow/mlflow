@@ -2,6 +2,7 @@
 OTLP/HTTP logs endpoint that attaches GenAI events sent as log records, such as
 ``gen_ai.client.inference.operation.details``, as span events on the spans they reference.
 The store appends them under the trace row lock and re-translates the spans as ``/v1/traces`` does.
+Events that arrive before their span are held until the span is logged.
 """
 
 import asyncio
@@ -126,7 +127,7 @@ def _build_response(media_type: str, rejected: int) -> Response:
         response_message.partial_success.rejected_log_records = rejected
         response_message.partial_success.error_message = (
             "Log records were rejected because they have no event name, no trace context, or "
-            "reference a trace or span that MLflow has not received in this experiment."
+            "reference a trace that belongs to another experiment or whose spans are archived."
         )
     # Per the OTLP spec, the response uses the same encoding as the request.
     if media_type == "application/json":

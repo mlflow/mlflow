@@ -2,6 +2,7 @@ import base64
 import gzip
 import json
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 import pytest
 from fastapi import FastAPI
@@ -18,6 +19,7 @@ from mlflow.server.fastapi_app import add_fastapi_workspace_middleware
 from mlflow.server.otel_api import otel_router
 from mlflow.server.otel_logs_api import otel_logs_router
 from mlflow.store.tracing.abstract_store import SpanEventAppend
+from mlflow.store.tracking.dbmodels.models import SqlPendingSpanEvent
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
 from mlflow.tracing.utils.otlp import OTLP_LOGS_PATH, OTLP_TRACES_PATH, _set_otel_proto_anyvalue
@@ -202,11 +204,9 @@ def test_unattachable_log_records_are_reported_as_rejected(client, store, experi
         {"event_name": "gen_ai.choice"},
         {"body": "application log line without an event name"},
         {"event_name": "gen_ai.choice", "trace_id": b"", "span_id": b""},
-        {"event_name": "gen_ai.choice", "span_id": b"\x09" * 8},
-        {"event_name": "gen_ai.choice", "trace_id": b"\x0b" * 16},
     )
 
-    assert response.partial_success.rejected_log_records == 4
+    assert response.partial_success.rejected_log_records == 2
     assert response.partial_success.error_message
     assert [name for name, _, _ in _span_events(store, "chat gpt-5")] == ["gen_ai.choice"]
 
@@ -374,3 +374,66 @@ def test_invalid_json_bodies_are_rejected(client, experiment_id, content):
     )
 
     assert response.status_code == 400
+
+
+def _pending_event_count(store):
+    with store.ManagedSessionMaker() as session:
+        return session.query(SqlPendingSpanEvent).count()
+
+
+def test_records_that_arrive_before_their_span_are_attached_when_it_is_logged(
+    client, store, experiment_id
+):
+    response = _post_logs(
+        client,
+        experiment_id,
+        {"event_name": "gen_ai.choice", "time": 1_500},
+        {"event_name": "gen_ai.user.message", "span_id": b"", "body": {"content": "hi"}},
+        {"event_name": "gen_ai.choice", "span_id": b"\x09" * 8},
+    )
+    assert response.partial_success.rejected_log_records == 0
+    assert _pending_event_count(store) == 3
+
+    _ingest_trace(client, experiment_id)
+
+    assert _span_events(store, "chat gpt-5") == [("gen_ai.choice", 1_500, {})]
+    assert _span_events(store, "invoke_agent") == [
+        ("gen_ai.user.message", 1_500, {"content": "hi"})
+    ]
+    # The event for a span that was never logged keeps waiting.
+    assert _pending_event_count(store) == 1
+
+
+def test_early_records_for_unknown_experiments_return_404(client):
+    response = client.post(
+        OTLP_LOGS_PATH,
+        content=_build_logs_request({"event_name": "gen_ai.choice"}).SerializeToString(),
+        headers=_headers("123456789"),
+    )
+    assert response.status_code == 404
+
+
+def test_expired_pending_records_are_dropped(client, store, experiment_id, monkeypatch):
+    monkeypatch.setenv("MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS", "60")
+    clock = iter([0, 61_000])
+    monkeypatch.setattr(
+        "mlflow.store.tracing.sqlalchemy_store.get_current_time_millis", lambda: next(clock)
+    )
+    _post_logs(client, experiment_id, {"event_name": "gen_ai.choice", "time": 1})
+    _post_logs(client, experiment_id, {"event_name": "gen_ai.choice", "time": 2})
+
+    assert _pending_event_count(store) == 1
+
+
+def test_span_ingest_succeeds_when_attaching_pending_records_fails(
+    client, store, experiment_id, monkeypatch
+):
+    _post_logs(client, experiment_id, {"event_name": "gen_ai.choice"})
+    monkeypatch.setattr(
+        store.trace_store, "_drain_pending_span_events", mock.Mock(side_effect=RuntimeError)
+    )
+
+    _ingest_trace(client, experiment_id)
+
+    assert _span_events(store, "chat gpt-5") == []
+    assert _pending_event_count(store) == 1
