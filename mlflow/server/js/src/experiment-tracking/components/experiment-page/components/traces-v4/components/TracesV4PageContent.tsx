@@ -55,6 +55,7 @@ import {
 // Reuse the generic (branding-free) "/" hotkey hook from datasets-v2.
 import { useSlashFocusSearch } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-evaluation-datasets-v2/hooks/useSlashFocusSearch';
 import { isAssessmentColumnId } from '../utils/assessmentColumns';
+import { parseSessionHierarchyLevels, parseSessionPath } from '../utils/sessionHierarchy';
 import { isCustomTraceColumnId } from '../utils/customColumns';
 import { useTracesV4Controller } from '../hooks/useTracesV4Controller';
 import { useTracesV4Density } from '../hooks/useTracesV4Density';
@@ -78,6 +79,7 @@ import { useExperimentPageRevampContext } from '../../../../../pages/experiment-
 
 interface TracesV4PageContentProps {
   experimentId: string;
+  sessionHierarchy?: string | null;
 }
 
 // Drawer parameters a session link drops: the destination opens the session's own drawer state.
@@ -323,6 +325,7 @@ export const TracesV4PageContent = (props: TracesV4PageContentProps) => {
 
 const TracesV4PageContentBody = ({
   experimentId,
+  sessionHierarchy,
   navigate,
 }: TracesV4PageContentProps & { navigate: (href: To) => void }) => {
   const { theme } = useDesignSystemTheme();
@@ -334,6 +337,18 @@ const TracesV4PageContentBody = ({
   useSlashFocusSearch(searchInputRef);
 
   const controller = useTracesV4Controller({ experimentId });
+  const getSessionTreePath = useMemo<TracesTableViewProps['getSessionTreePath']>(() => {
+    const levels = parseSessionHierarchyLevels(sessionHierarchy);
+    if (!levels) {
+      return undefined;
+    }
+    const depth = Math.max(1, levels.length - 1);
+    const levelNames = levels.slice(0, depth);
+    return (sessionId) => {
+      const path = parseSessionPath(sessionId, levels.length);
+      return path ? { path: path.slice(0, depth), levelNames } : undefined;
+    };
+  }, [sessionHierarchy]);
 
   // A detection in flight, so this toolbar can report and end it rather than quietly starting a
   // second run on the same experiment.
@@ -775,6 +790,7 @@ const TracesV4PageContentBody = ({
     getTraceHref,
     getSessionHref,
     onSessionSelected: handleSessionSelected,
+    getSessionTreePath,
     onFilterByTag: controller.onFilterByTag,
     renderRunName,
     onHideColumn: handleHideColumn,

@@ -54,3 +54,40 @@ describe('TracesTable grouped session totals', () => {
     expect(screen.queryByText('$0.006')).not.toBeInTheDocument();
   });
 });
+
+describe('TracesTable configured session hierarchy', () => {
+  test.each([true, false])('expands hierarchy groups in the table (column dragging: %s)', async (canReorder) => {
+    jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
+    const traces = [
+      makeSessionTrace('turn-1', '["trip","booking","first"]'),
+      makeSessionTrace('turn-2', '["trip","booking","second"]'),
+      makeSessionTrace('turn-3', '["trip","support","first"]'),
+      makeSessionTrace('legacy', 'Trip: trip'),
+    ];
+    const onSessionSelected = jest.fn();
+    await renderWithProviders(
+      <TracesTable
+        {...props(traces)}
+        onSessionSelected={onSessionSelected}
+        onReorderColumn={canReorder ? jest.fn() : undefined}
+        getSessionTreePath={(id) =>
+          id.startsWith('[') ? { path: JSON.parse(id).slice(0, 2), levelNames: ['Trip', 'Topic'] } : undefined
+        }
+      />,
+    );
+
+    expect(screen.getAllByRole('button', { name: 'Expand session Trip: trip' })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Expand session Topic: booking' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getAllByRole('button', { name: 'Expand session Trip: trip' })[0]);
+    await userEvent.click(screen.getByRole('button', { name: 'Expand session Topic: booking' }));
+    expect(screen.getByRole('button', { name: 'Collapse session Topic: booking' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Expand session Topic: support' })).toBeInTheDocument();
+    expect(screen.getByText('request for turn-2')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Collapse session Topic: booking' }));
+    expect(screen.queryByText('request for turn-2')).not.toBeInTheDocument();
+    expect(onSessionSelected).not.toHaveBeenCalled();
+  });
+});
