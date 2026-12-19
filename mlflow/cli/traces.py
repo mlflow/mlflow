@@ -69,6 +69,7 @@ For detailed help on any command, use:
 import json
 import os
 import warnings
+from pathlib import Path
 from typing import Literal
 
 import click
@@ -945,7 +946,10 @@ def evaluate_traces(
 
 # Not exposed over MCP: the command reads arbitrary local file paths.
 @commands.command("import-atif")
-@click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False))
+# Path objects are always read from disk, while a str starting with "{" is parsed as NDJSON text.
+@click.argument(
+    "paths", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path)
+)
 @click.option(
     "--experiment-id",
     "-x",
@@ -962,14 +966,15 @@ def evaluate_traces(
 )
 @click.option("--run-id", type=click.STRING, help="Run to link the imported traces to.")
 def import_atif(
-    paths: tuple[str, ...], experiment_id: str, tags: tuple[str, ...], run_id: str | None
+    paths: tuple[Path, ...], experiment_id: str, tags: tuple[str, ...], run_id: str | None
 ) -> None:
     """
     Import ATIF (Agent Trajectory Interchange Format) v2.0 files as traces.
 
     Each trajectory in each file becomes one trace. The IDs of the created traces are
     printed one per line, in file order. If a file fails to import, the command stops
-    with an error; traces from earlier files stay imported.
+    with an error; traces from earlier files stay imported, and the error lists any traces
+    already logged from the failing file.
 
     \b
     Examples:
