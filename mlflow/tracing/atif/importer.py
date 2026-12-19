@@ -7,7 +7,7 @@ from os import PathLike
 from pathlib import Path
 from typing import Any
 
-from mlflow.entities import LiveSpan, NoOpSpan, SpanStatusCode, SpanType
+from mlflow.entities import LifecycleStage, LiveSpan, NoOpSpan, SpanStatusCode, SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TokenUsageKey, TraceMetadataKey
 from mlflow.tracing.fluent import _set_sampling_ratio_override, start_span_no_context
@@ -46,8 +46,13 @@ def import_atif(
     """
     records = _load_records(source)
     if experiment_id:
-        # The async exporter only warns about a missing experiment, so the traces would be lost.
-        MlflowClient().get_experiment(experiment_id)
+        # The async exporter only warns about a missing or deleted experiment, so the traces would
+        # be lost.
+        experiment = MlflowClient().get_experiment(experiment_id)
+        if experiment.lifecycle_stage != LifecycleStage.ACTIVE:
+            raise MlflowException.invalid_parameter_value(
+                f"Experiment {experiment_id!r} is {experiment.lifecycle_stage}; restore it first."
+            )
     trajectories: dict[str, dict[str, Any]] = {}
     steps: dict[str, list[dict[str, Any]]] = {}
     for record in records[1:]:
