@@ -342,11 +342,9 @@ const TracesV4PageContentBody = ({
     if (!levels) {
       return undefined;
     }
-    const depth = Math.max(1, levels.length - 1);
-    const levelNames = levels.slice(0, depth);
     return (sessionId) => {
       const path = parseSessionPath(sessionId, levels.length);
-      return path ? { path: path.slice(0, depth), levelNames } : undefined;
+      return path ? { path, levelNames: levels } : undefined;
     };
   }, [sessionHierarchy]);
 

@@ -1,5 +1,5 @@
 export interface TraceSessionTreePath {
-  /** Ordered node-tier keys to nest the item under — one entry per grouping tier. Empty → ungrouped. */
+  /** Ordered session path. Only values with configured level names become group nodes. */
   path: string[];
   /** Display names for the corresponding path tiers, supplied by the consumer. */
   levelNames: string[];
@@ -35,13 +35,14 @@ export const buildSessionTree = <T>(items: T[], getPath: SessionTreePathGetter<T
 
   for (const item of items) {
     const resolved = getPath(item);
-    if (!resolved || resolved.path.length === 0) {
+    if (!resolved || resolved.path.length === 0 || resolved.levelNames.length === 0) {
       standalone.push(item);
       continue;
     }
     const { path } = resolved;
     let siblings = roots;
-    for (let depth = 1; depth <= path.length; depth++) {
+    const depthLimit = Math.min(path.length, resolved.levelNames.length);
+    for (let depth = 1; depth <= depthLimit; depth++) {
       const key = JSON.stringify(path.slice(0, depth));
       let node = nodesByKey.get(key);
       if (!node) {

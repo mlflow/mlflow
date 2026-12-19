@@ -363,7 +363,7 @@ export interface TracesTableProps {
 interface GroupedTraceRows {
   sessionId?: string;
   rows: Row<ModelTraceInfoV3>[];
-  hierarchy?: { key: string; depth: number; hasChildren: boolean };
+  hierarchy?: { key: string; depth: number; hasChildren: boolean; exactSessionId?: string };
 }
 
 const compareSessionTurnTime = (left: Row<ModelTraceInfoV3>, right: Row<ModelTraceInfoV3>) => {
@@ -693,15 +693,23 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
       const flatten = (nodes: SessionTreeNode<Row<ModelTraceInfoV3>>[]): GroupedTraceRows[] =>
         nodes.flatMap((node) => {
           const key = `hierarchy:${node.key}`;
+          const rows = [...node.descendantItems].sort(compareSessionTurnTime);
+          const firstSessionId = rows[0].original.trace_metadata?.[SESSION_ID_METADATA_KEY];
+          const exactSessionId =
+            firstSessionId &&
+            JSON.stringify(getSessionTreePath?.(firstSessionId)?.path) === node.key &&
+            rows.every(({ original }) => original.trace_metadata?.[SESSION_ID_METADATA_KEY] === firstSessionId)
+              ? firstSessionId
+              : undefined;
           const group = {
             sessionId: `${node.levelName}: ${node.label}`,
-            rows: [...node.descendantItems].sort(compareSessionTurnTime),
-            hierarchy: { key, depth: node.depth, hasChildren: node.childNodes.length > 0 },
+            rows,
+            hierarchy: { key, depth: node.depth, hasChildren: node.childNodes.length > 0, exactSessionId },
           };
           return expandedSessions.has(key) ? [group, ...flatten(node.childNodes)] : [group];
         });
       return [...flatten(sessionGroups.tree.roots), ...sessionGroups.flatGroups];
-    }, [expandedSessions, sessionGroups]);
+    }, [expandedSessions, getSessionTreePath, sessionGroups]);
 
     // Persist only on the falling edge of a resize (mouseup): one write per drag, none on mount. The
     // falling-edge ref avoids the redundant mount write that a plain `if (!isResizing) persist(...)`
@@ -888,11 +896,11 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
         <Typography.Text color="secondary">-</Typography.Text>
       );
 
-    const renderSessionHeaderCell = (sessionId: string, trace: ModelTraceInfoV3) => {
+    const renderSessionHeaderCell = (sessionId: string, trace: ModelTraceInfoV3, label = sessionId) => {
       const tag = (
         <Tag componentId={`${COMPONENT_ID}.session-id`} title={sessionId} css={{ maxWidth: '100%' }}>
           <SpeechBubbleIcon css={{ fontSize: theme.typography.fontSizeBase, marginRight: theme.spacing.xs }} />
-          <Typography.Text ellipsis>{sessionId}</Typography.Text>
+          <Typography.Text ellipsis>{label}</Typography.Text>
         </Tag>
       );
       const sessionHref = getSessionHref?.({ trace, sessionId });
@@ -906,6 +914,25 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
         </Link>
       ) : (
         tag
+      );
+    };
+
+    const renderGroupedSessionLabel = (
+      label: string,
+      trace: ModelTraceInfoV3,
+      hierarchy: GroupedTraceRows['hierarchy'],
+    ) => {
+      if (!hierarchy) {
+        return renderSessionHeaderCell(label, trace);
+      }
+      return (
+        <div css={{ minWidth: 0, paddingLeft: (hierarchy.depth - 1) * theme.spacing.md }}>
+          {hierarchy.exactSessionId ? (
+            renderSessionHeaderCell(hierarchy.exactSessionId, trace, label)
+          ) : (
+            <Typography.Text ellipsis>{label}</Typography.Text>
+          )}
+        </div>
       );
     };
 
@@ -1821,6 +1848,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                         return renderTraceRow(rows[0], true);
                       }
                       const groupKey = hierarchy?.key ?? `session:${sessionId}`;
+                      const exactSessionId = hierarchy ? hierarchy.exactSessionId : sessionId;
                       const isExpanded = expandedSessions.has(groupKey);
                       const tracesInSession = rows.map((row) => row.original);
                       const selectedCount = tracesInSession.filter((trace) =>
@@ -1837,10 +1865,10 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                               ...dataSelectCellAlign,
                             }}
                             onClick={
-                              hierarchy
-                                ? () => toggleSessionExpanded(groupKey)
-                                : onSessionSelected
-                                  ? () => onSessionSelected({ trace: rows[0].original, sessionId })
+                              exactSessionId && onSessionSelected
+                                ? () => onSessionSelected({ trace: rows[0].original, sessionId: exactSessionId })
+                                : hierarchy
+                                  ? () => toggleSessionExpanded(groupKey)
                                   : undefined
                             }
                           >
@@ -1902,38 +1930,31 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                                 >
                                   {/* Session summary per column: the session tag, first-turn input, last-turn
                                       output/state, first-turn time, else a product-owned aggregate (or blank). */}
-                                  {header.column.id === 'session' ? (
-                                    hierarchy ? (
-                                      <Typography.Text
-                                        ellipsis
-                                        css={{ paddingLeft: (hierarchy.depth - 1) * theme.spacing.md }}
-                                      >
-                                        {sessionId}
-                                      </Typography.Text>
-                                    ) : (
-                                      renderSessionHeaderCell(sessionId, rows[0].original)
-                                    )
-                                  ) : header.column.id === 'input' ? (
-                                    renderSessionPreview(getTraceInfoInputs(rows[0].original), 'secondary')
-                                  ) : header.column.id === 'output' ? (
-                                    renderSessionPreview(getTraceInfoOutputs(rows.at(-1)?.original ?? rows[0].original))
-                                  ) : header.column.id === 'start_time' && firstCell ? (
-                                    flexRender(firstCell.column.columnDef.cell, firstCell.getContext())
-                                  ) : header.column.id === 'state' && lastCell ? (
-                                    flexRender(lastCell.column.columnDef.cell, lastCell.getContext())
-                                  ) : // Suppress product-owned aggregates when the page may not
-                                  // contain all traces for this session — a partial total is
-                                  // more confusing than a blank. Mirrors onToggleBulkRows.
-                                  sessionsMayBeIncomplete ? null : (
-                                    (sessionCellRenderers.get(header.column.id)?.(tracesInSession) ?? null)
-                                  )}
+                                  {header.column.id === 'session'
+                                    ? renderGroupedSessionLabel(sessionId, rows[0].original, hierarchy)
+                                    : header.column.id === 'input'
+                                      ? renderSessionPreview(getTraceInfoInputs(rows[0].original), 'secondary')
+                                      : header.column.id === 'output'
+                                        ? renderSessionPreview(
+                                            getTraceInfoOutputs(rows.at(-1)?.original ?? rows[0].original),
+                                          )
+                                        : header.column.id === 'start_time' && firstCell
+                                          ? flexRender(firstCell.column.columnDef.cell, firstCell.getContext())
+                                          : header.column.id === 'state' && lastCell
+                                            ? flexRender(lastCell.column.columnDef.cell, lastCell.getContext())
+                                            : // Suppress product-owned aggregates when the page may not
+                                              // contain all traces for this session — a partial total is
+                                              // more confusing than a blank. Mirrors onToggleBulkRows.
+                                              sessionsMayBeIncomplete
+                                              ? null
+                                              : (sessionCellRenderers.get(header.column.id)?.(tracesInSession) ?? null)}
                                 </TableCell>
                               );
                             })}
                           </TableRow>
                           {isExpanded &&
                             !hierarchy?.hasChildren &&
-                            rows.map((row, index) => renderTraceRow(row, true, hierarchy ? null : index + 1))}
+                            rows.map((row, index) => renderTraceRow(row, true, exactSessionId ? index + 1 : null))}
                         </Fragment>
                       );
                     })
@@ -2038,6 +2059,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                       return renderTraceRow(rows[0], true);
                     }
                     const groupKey = hierarchy?.key ?? `session:${sessionId}`;
+                    const exactSessionId = hierarchy ? hierarchy.exactSessionId : sessionId;
                     const isExpanded = expandedSessions.has(groupKey);
                     const tracesInSession = rows.map((row) => row.original);
                     const selectedCount = tracesInSession.filter((trace) => selectedForBulk.has(trace.trace_id)).length;
@@ -2052,10 +2074,10 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                             ...dataSelectCellAlign,
                           }}
                           onClick={
-                            hierarchy
-                              ? () => toggleSessionExpanded(groupKey)
-                              : onSessionSelected
-                                ? () => onSessionSelected({ trace: rows[0].original, sessionId })
+                            exactSessionId && onSessionSelected
+                              ? () => onSessionSelected({ trace: rows[0].original, sessionId: exactSessionId })
+                              : hierarchy
+                                ? () => toggleSessionExpanded(groupKey)
                                 : undefined
                           }
                         >
@@ -2117,35 +2139,28 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                               >
                                 {/* Session summary per column: the session tag, first-turn input, last-turn
                                     output/state, first-turn time, else a product-owned aggregate (or blank). */}
-                                {header.column.id === 'session' ? (
-                                  hierarchy ? (
-                                    <Typography.Text
-                                      ellipsis
-                                      css={{ paddingLeft: (hierarchy.depth - 1) * theme.spacing.md }}
-                                    >
-                                      {sessionId}
-                                    </Typography.Text>
-                                  ) : (
-                                    renderSessionHeaderCell(sessionId, rows[0].original)
-                                  )
-                                ) : header.column.id === 'input' ? (
-                                  renderSessionPreview(getTraceInfoInputs(rows[0].original), 'secondary')
-                                ) : header.column.id === 'output' ? (
-                                  renderSessionPreview(getTraceInfoOutputs(rows.at(-1)?.original ?? rows[0].original))
-                                ) : header.column.id === 'start_time' && firstCell ? (
-                                  flexRender(firstCell.column.columnDef.cell, firstCell.getContext())
-                                ) : header.column.id === 'state' && lastCell ? (
-                                  flexRender(lastCell.column.columnDef.cell, lastCell.getContext())
-                                ) : sessionsMayBeIncomplete ? null : (
-                                  (sessionCellRenderers.get(header.column.id)?.(tracesInSession) ?? null)
-                                )}
+                                {header.column.id === 'session'
+                                  ? renderGroupedSessionLabel(sessionId, rows[0].original, hierarchy)
+                                  : header.column.id === 'input'
+                                    ? renderSessionPreview(getTraceInfoInputs(rows[0].original), 'secondary')
+                                    : header.column.id === 'output'
+                                      ? renderSessionPreview(
+                                          getTraceInfoOutputs(rows.at(-1)?.original ?? rows[0].original),
+                                        )
+                                      : header.column.id === 'start_time' && firstCell
+                                        ? flexRender(firstCell.column.columnDef.cell, firstCell.getContext())
+                                        : header.column.id === 'state' && lastCell
+                                          ? flexRender(lastCell.column.columnDef.cell, lastCell.getContext())
+                                          : sessionsMayBeIncomplete
+                                            ? null
+                                            : (sessionCellRenderers.get(header.column.id)?.(tracesInSession) ?? null)}
                               </TableCell>
                             );
                           })}
                         </TableRow>
                         {isExpanded &&
                           !hierarchy?.hasChildren &&
-                          rows.map((row, index) => renderTraceRow(row, true, hierarchy ? null : index + 1))}
+                          rows.map((row, index) => renderTraceRow(row, true, exactSessionId ? index + 1 : null))}
                       </Fragment>
                     );
                   })

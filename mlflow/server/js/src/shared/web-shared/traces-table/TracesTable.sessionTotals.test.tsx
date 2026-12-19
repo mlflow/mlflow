@@ -61,7 +61,7 @@ describe('TracesTable configured session hierarchy', () => {
     const traces = [
       makeSessionTrace('turn-1', '["trip","booking","first"]'),
       makeSessionTrace('turn-2', '["trip","booking","second"]'),
-      makeSessionTrace('turn-3', '["trip","support","first"]'),
+      makeSessionTrace('turn-3', '["trip", "support"]'),
       makeSessionTrace('legacy', 'Trip: trip'),
     ];
     const onSessionSelected = jest.fn();
@@ -71,7 +71,7 @@ describe('TracesTable configured session hierarchy', () => {
         onSessionSelected={onSessionSelected}
         onReorderColumn={canReorder ? jest.fn() : undefined}
         getSessionTreePath={(id) =>
-          id.startsWith('[') ? { path: JSON.parse(id).slice(0, 2), levelNames: ['Trip', 'Topic'] } : undefined
+          id.startsWith('[') ? { path: JSON.parse(id), levelNames: ['Trip', 'Topic'] } : undefined
         }
       />,
     );
@@ -89,5 +89,8 @@ describe('TracesTable configured session hierarchy', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Collapse session Topic: booking' }));
     expect(screen.queryByText('request for turn-2')).not.toBeInTheDocument();
     expect(onSessionSelected).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByText('Topic: support'));
+    expect(onSessionSelected).toHaveBeenCalledWith({ trace: traces[2], sessionId: '["trip", "support"]' });
   });
 });

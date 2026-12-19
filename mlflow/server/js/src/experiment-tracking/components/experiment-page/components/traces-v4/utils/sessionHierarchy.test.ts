@@ -8,6 +8,7 @@ describe('session hierarchy', () => {
       'Topic',
     ]);
     expect(parseSessionPath('["trip","topic"]', 2)).toEqual(['trip', 'topic']);
+    expect(parseSessionPath('["trip","topic","turn"]', 2)).toEqual(['trip', 'topic', 'turn']);
   });
 
   test.each([
