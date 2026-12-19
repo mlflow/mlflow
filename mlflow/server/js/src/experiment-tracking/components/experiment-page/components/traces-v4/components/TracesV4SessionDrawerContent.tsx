@@ -28,6 +28,7 @@ import {
 } from '@databricks/design-system';
 import { FormattedMessage, useIntl, type IntlShape } from '@databricks/i18n';
 import {
+  AssessmentSchemaContextProvider,
   AssessmentsPane,
   formatCostUSD,
   getModelTraceId,
@@ -893,17 +894,24 @@ export const TracesV4SessionDrawerBody = ({
   const sessionMetrics = useExperimentSingleChatMetrics({ traceInfos: sortedTraceInfos });
   useRegisterAssistantContext('sessionId', sessionId);
 
+  const assessments = useMemo(
+    () => traces.flatMap((trace) => (isV3ModelTraceInfo(trace.info) ? (trace.info.assessments ?? []) : [])),
+    [traces],
+  );
+
   return (
-    <TracesV4SessionDrawerContent
-      sessionId={sessionId}
-      selectedTraceId={selectedTraceId}
-      onRefreshSession={refreshSession}
-      traces={traces}
-      isLoading={isLoadingTraceInfos || isLoadingTraces}
-      error={traces.length === 0 ? error : undefined}
-      getAssessmentTitle={getAssessmentTitle}
-      onViewTrace={onViewTrace}
-      sessionMetrics={sessionMetrics}
-    />
+    <AssessmentSchemaContextProvider assessments={assessments} experimentId={experimentId}>
+      <TracesV4SessionDrawerContent
+        sessionId={sessionId}
+        selectedTraceId={selectedTraceId}
+        onRefreshSession={refreshSession}
+        traces={traces}
+        isLoading={isLoadingTraceInfos || isLoadingTraces}
+        error={traces.length === 0 ? error : undefined}
+        getAssessmentTitle={getAssessmentTitle}
+        onViewTrace={onViewTrace}
+        sessionMetrics={sessionMetrics}
+      />
+    </AssessmentSchemaContextProvider>
   );
 };

@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { FormattedMessage } from 'react-intl';
 import {
+  AssessmentSchemaContextProvider,
   createTraceV4LongIdentifier,
   isV3ModelTraceInfo,
   ModelTraceExplorer,
@@ -137,6 +138,15 @@ export const TracesV4TraceDrawer = ({
   // `useGetTrace` parses the `trace:/…` long id itself, so it also serves deep-links where the row
   // isn't on the current page. Passing the row's info lets it derive BatchGetTraces time hints.
   const { data: traceData, isLoading, error } = useGetTrace(traceId ?? '', undefined, currentInfo);
+  const traceInfo = traceData?.info;
+  const assessments = useMemo(() => {
+    if (!traceId) {
+      return [];
+    }
+    const otherAssessments = traces.flatMap((trace) => (idOf(trace) === traceId ? [] : (trace.assessments ?? [])));
+    const selectedInfo = traceInfo && isV3ModelTraceInfo(traceInfo) ? traceInfo : currentInfo;
+    return [...(selectedInfo?.assessments ?? []), ...otherAssessments];
+  }, [currentInfo, traceId, traceInfo, traces]);
 
   // With the new eval runs UI, `baselineTraceId` + `candidateTraceId` in the URL open the drawer as a
   // comparison of the two traces; the open trace is one side and its counterpart is loaded alongside it.
@@ -399,12 +409,17 @@ export const TracesV4TraceDrawer = ({
     return <TraceNoData traceId={isComparisonMode ? (counterpartTraceId ?? '') : traceId} />;
   };
 
+  const explorerBody = (
+    <AssessmentSchemaContextProvider assessments={assessments} experimentId={experimentId}>
+      {renderBody()}
+    </AssessmentSchemaContextProvider>
+  );
   const body = runJudgeConfiguration ? (
     <ModelTraceExplorerRunJudgesContextProvider {...runJudgeConfiguration}>
-      {renderBody()}
+      {explorerBody}
     </ModelTraceExplorerRunJudgesContextProvider>
   ) : (
-    renderBody()
+    explorerBody
   );
 
   // Header title mirrors v3: the trace's input preview (falling back to the id) rather than the raw
