@@ -17,13 +17,12 @@ const fenceLanguages = new Map<string, CodeSnippetLanguage>([
 ]);
 
 const codePatterns: [CodeSnippetLanguage, RegExp][] = [
-  [
-    'sql',
-    /^SELECT\s+[^;]+?\s+FROM\s+\S|^select\s+(?:\*\s+from\b|[^;]+?\s+from\s+[^;]+;\s*$)|^(?:insert into\s|update \S+ set\s|delete from\s|with \w+ as\s*\()/,
-  ],
-  ['python', /^(?:async )?def \w+\([^\n]*\).*:[ \t]*(?:\r?\n|$)|^from [\w.]+ import \w/],
+  ['sql', /^SELECT\s+[^\s;][^;]*\sFROM\s+\S|^select\s+\*\s+from\b/],
+  ['sql', /^select\s(?=[^;]*;$)[^;]*\sfrom\s+[^\s;]/],
+  ['sql', /^(?:insert into\s|update \S+ set\s|delete from\s|with \w+ as\s*\()/],
+  ['python', /^(?:async )?def \w+\([^\r\n]*\)[^)\r\n]*:[ \t]*(?:\r?\n|$)|^from [\w.]+ import \w/],
   ['javascript', /^(?:export )?(?:async )?function\s+\w+\s*\([^\n]*\)\s*\{|^(?:const|let) \w+\s*=\s*[^\n]*=>/],
-  ['go', /^func\s+\w+\s*\([^\n]*\).*\{/],
+  ['go', /^func\s+\w+\s*\([^\r\n]*\)[^)\r\n]*\{/],
   ['java', /^(?:public |private |protected )?(?:final )?class \w+[^\n]*\{/],
   ['bash', /^#!.*\b(?:bash|sh)\b/],
 ];
