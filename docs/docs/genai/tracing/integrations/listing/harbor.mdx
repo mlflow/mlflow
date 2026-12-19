@@ -25,7 +25,7 @@ For each Harbor job, MLflow records:
 - **One run**, named after the job and tagged with `harbor.job_id`. Its parameters are the `agent`, `model` and `dataset`.
 - **Metrics**: the mean of each reward (for example `reward/mean`) over trials whose rewards Harbor counts as valid, `pass_at_k`, `n_trials`, `n_errors`, token counts and cost.
 - **One trace per trial**, linked to the run and tagged with `harbor.trial_name`, `harbor.task_name` and, for failed trials, `harbor.exception_type`.
-- **Feedback on each trace** for every verifier reward, with the source `harbor-verifier`.
+- **Feedback on each trace** for every verifier reward that Harbor counts as valid, with the source `harbor-verifier`.
 
 ## Setup
 
@@ -88,6 +88,8 @@ harbor job resume -p jobs/<job_name> --plugin mlflow
 ```
 
 Resuming a finished job runs no trials. The plugin finds the job's run by its `harbor.job_id` tag (or creates it), links any traces that are now in MLflow, and only logs rewards that aren't already on a trace, so you can run it repeatedly.
+
+If the resume reruns failed trials, for example with `-f <error type>`, the traces of the trials it replaces stay linked to the run next to the new trials' traces. The run's metrics only count the new trials.
 
 To upload the trajectories of an existing job as well, export them with `atif2otel` in batch mode first, then resume the job with the `mlflow` plugin. With `harbor-atif2otel` 0.1.1, use a new `MLFLOW_EXPERIMENT_NAME` (see [Known Issues](#known-issues-with-harbor-atif2otel-011)):
 
