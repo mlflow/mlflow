@@ -85,7 +85,8 @@ def _flatten(
         sub_id = v1_id or f"{tid}#sub-{index}"
         # v1 IDs are only unique among siblings, but v2.0 needs them unique per file.
         # Rescan each time so IDs from earlier siblings' subtrees count too.
-        if sub_id in {r["trajectory_id"] for r in records if r["type"] == "trajectory"}:
+        taken = {r["trajectory_id"] for r in records if r["type"] == "trajectory"}
+        while sub_id in taken:
             sub_id = f"{tid}#{sub_id}"
         sub_session = sub.get("session_id") or session_id
         _flatten(sub, sub_id, sub_session, (tid, spawned_by.get(v1_id)), records)
