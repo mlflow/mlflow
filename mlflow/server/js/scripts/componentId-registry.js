@@ -879,6 +879,7 @@ module.exports = {
   "mlflow.eval-runs.actions-button": "",
   "mlflow.eval-runs.actions.compare": "",
   "mlflow.eval-runs.actions.delete": "",
+  "mlflow.eval-runs.actions.download-selected": "",
   "mlflow.eval-runs.actions.filter-chart-to-selected": "",
   "mlflow.eval-runs.actions.rename": "",
   "mlflow.eval-runs.baseline-action": "",

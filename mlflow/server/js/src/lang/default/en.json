@@ -3523,6 +3523,10 @@
     "defaultMessage": "Budget",
     "description": "Budget amount column header"
   },
+  "911lRU": {
+    "defaultMessage": "Could not download all selected runs. Try again.",
+    "description": "Error when exporting selected evaluation runs to CSV"
+  },
   "915mRE": {
     "defaultMessage": "Group skills with an organization by adding it to the name, e.g. @my-org/my-skill-name.",
     "description": "Hint for the skill registration name field"
@@ -9258,6 +9262,10 @@
   "Qv7cZx": {
     "defaultMessage": "Promote model",
     "description": "Button text to promote the model to a different registered model"
+  },
+  "QwqlzS": {
+    "defaultMessage": "Download {numRuns, plural, one {# selected run} other {# selected runs}}",
+    "description": "Action to download selected evaluation runs as CSV"
   },
   "QyA0SZ": {
     "defaultMessage": "Clear filters",
