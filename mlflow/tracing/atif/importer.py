@@ -46,7 +46,12 @@ def import_atif(
     """
     records = _load_records(source)
     if run_id:
-        run_experiment_id = _get_store().get_run(run_id).info.experiment_id
+        run_info = _get_store().get_run(run_id).info
+        if run_info.lifecycle_stage != LifecycleStage.ACTIVE:
+            raise MlflowException.invalid_parameter_value(
+                f"Run {run_id!r} is {run_info.lifecycle_stage}; restore it first."
+            )
+        run_experiment_id = run_info.experiment_id
         if experiment_id and experiment_id != run_experiment_id:
             raise MlflowException.invalid_parameter_value(
                 f"Run {run_id!r} belongs to experiment {run_experiment_id!r}, "

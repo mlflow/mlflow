@@ -127,6 +127,21 @@ def test_import_atif_rejects_run_outside_the_experiment(tmp_path, experiment_id)
     assert mlflow.search_traces(locations=[experiment_id], return_type="list") == []
 
 
+def test_import_atif_rejects_deleted_run(tmp_path, experiment_id):
+    doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
+    with mlflow.start_run(experiment_id=experiment_id) as run:
+        pass
+    mlflow.delete_run(run.info.run_id)
+
+    result = CliRunner().invoke(
+        commands, ["import-atif", str(doc), "-x", experiment_id, "--run-id", run.info.run_id]
+    )
+
+    assert result.exit_code == 1
+    assert f"Run '{run.info.run_id}' is deleted; restore it first." in result.output
+    assert mlflow.search_traces(locations=[experiment_id], return_type="list") == []
+
+
 def test_import_atif_unknown_experiment_fails(tmp_path):
     doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
 
