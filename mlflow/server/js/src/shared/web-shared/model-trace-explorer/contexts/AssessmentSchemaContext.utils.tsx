@@ -15,8 +15,10 @@ export const isRecentHumanFeedback = (assessment: Assessment) =>
   Boolean(assessment.assessment_name) &&
   assessment.assessment_name !== NOTES_ASSESSMENT_NAME;
 
-const assessmentTime = (assessment: Assessment) =>
-  Date.parse(assessment.last_update_time) || Date.parse(assessment.create_time) || 0;
+const assessmentTime = (assessment: Assessment) => {
+  const updatedAt = Date.parse(assessment.last_update_time);
+  return Number.isNaN(updatedAt) ? Date.parse(assessment.create_time) || 0 : updatedAt;
+};
 
 export const getRecentFeedbackNames = (assessments: Assessment[]) =>
   [
