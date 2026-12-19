@@ -1219,6 +1219,34 @@ def test_search_trace_utils_filter_tag_is_null():
     assert {t.trace_id for t in result} == {"t2"}
 
 
+def test_search_trace_utils_filter_trace_name_in():
+    loc = trace_location.TraceLocation.from_experiment_id("0")
+    traces = [
+        TraceInfo(
+            trace_id=f"t{i}",
+            trace_location=loc,
+            request_time=0,
+            state=TraceState.OK,
+            tags={"mlflow.traceName": name},
+        )
+        for i, name in enumerate(["chat", "plan", "summarize", r"O'Reilly\new"])
+    ]
+
+    result = SearchTraceUtils.filter(traces, "attributes.name IN ('chat', 'plan')")
+    assert {t.trace_id for t in result} == {"t0", "t1"}
+
+    result = SearchTraceUtils.filter(traces, "trace.name NOT IN ('chat')")
+    assert {t.trace_id for t in result} == {"t1", "t2", "t3"}
+
+    for field in ("attributes.name", "tag.`mlflow.traceName`"):
+        result = SearchTraceUtils.filter(traces, rf"{field} IN ('O''Reilly\new')")
+        assert {t.trace_id for t in result} == {"t3"}
+
+    for operator in ("IN", "in"):
+        with pytest.raises(MlflowException, match=r"Invalid comparator .* for tag 'env'"):
+            SearchTraceUtils.filter(traces, f"tag.env {operator} ('prod')")
+
+
 def test_search_trace_utils_filter_metadata_is_null():
     loc = trace_location.TraceLocation.from_experiment_id("0")
     trace1 = TraceInfo(
