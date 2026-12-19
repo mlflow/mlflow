@@ -221,6 +221,31 @@ describe('readIssueDetectionScheduleFromTags', () => {
     expect(read({ cadence: 'daily' }).startTime).toBe(DEFAULT_ISSUE_DETECTION_START_TIME);
   });
 
+  test.each(['gateway', 'Gateway', 'GATEWAY'])('reads the %s provider as the endpoint it calls', (provider) => {
+    expect(read({ cadence: 'daily', model: { provider, model: 'prod-gateway', secretId: 'sec-1' } }).model).toEqual({
+      endpointName: 'prod-gateway',
+    });
+  });
+
+  test.each([
+    { provider: 'gateway', model: '/prod-gateway' },
+    { provider: 'gateway', model: '//prod-gateway' },
+    { endpointName: '/prod-gateway' },
+  ])('reads %j as the endpoint a run calls, without leading slashes', (model) => {
+    expect(read({ cadence: 'daily', model }).model).toEqual({ endpointName: 'prod-gateway' });
+  });
+
+  test.each([{ provider: 'gateway', model: '//' }, { endpointName: '/' }])('reads %j as no model', (model) => {
+    expect(read({ cadence: 'daily', model }).model).toBeUndefined();
+  });
+
+  test('keeps a provider that only starts with gateway as a provider selection', () => {
+    expect(read({ cadence: 'daily', model: { provider: 'gateways', model: 'm' } }).model).toEqual({
+      provider: 'gateways',
+      model: 'm',
+    });
+  });
+
   test('a schedule with no readable envelope still reads as a usable start time', () => {
     expect(readIssueDetectionScheduleFromTags([]).startTime).toBe(DEFAULT_ISSUE_DETECTION_START_TIME);
   });

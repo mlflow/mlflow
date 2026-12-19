@@ -10252,6 +10252,21 @@ def test_issue_detection_schedule_requires_use_permission_on_endpoint(client):
         == 403
     )
 
+    # Naming the endpoint as the gateway provider's model is the same endpoint.
+    for provider in ("gateway", "GATEWAY"):
+        as_provider = _detection_schedule({"provider": provider, "model": "judge"})
+        assert _set_experiment_tag(base, experiment_id, as_provider, editor_auth).status_code == 403
+        assert (
+            _create_experiment_with_tags(
+                base,
+                f"born-as-{provider}",
+                editor_auth,
+                tags=[{"key": MLFLOW_ISSUE_DETECTION_SCHEDULE, "value": as_provider}],
+            ).status_code
+            == 403
+        )
+    assert MLFLOW_ISSUE_DETECTION_SCHEDULE not in _experiment_tags(base, experiment_id)
+
     # READ on the endpoint is not enough.
     grant_role_permission(base, editor, "gateway_endpoint", endpoint["endpoint_id"], "READ")
     assert _set_experiment_tag(base, experiment_id, on_endpoint, editor_auth).status_code == 403
@@ -10265,6 +10280,17 @@ def test_issue_detection_schedule_requires_use_permission_on_endpoint(client):
     assert _set_experiment_tag(base, experiment_id, on_endpoint, editor_auth).status_code == 200
     assert _schedule_owner(base, experiment_id) == DetectionScheduleOwner(editor, "judge")
     resp = _create_experiment_with_tags(base, "born-2", editor_auth, tags=born_scheduled)
+    assert resp.status_code == 200
+    assert _schedule_owner(base, resp.json()["experiment_id"]) == DetectionScheduleOwner(
+        editor, "judge"
+    )
+    as_provider = _detection_schedule({"provider": "gateway", "model": "judge"})
+    resp = _create_experiment_with_tags(
+        base,
+        "born-as-provider",
+        editor_auth,
+        tags=[{"key": MLFLOW_ISSUE_DETECTION_SCHEDULE, "value": as_provider}],
+    )
     assert resp.status_code == 200
     assert _schedule_owner(base, resp.json()["experiment_id"]) == DetectionScheduleOwner(
         editor, "judge"
