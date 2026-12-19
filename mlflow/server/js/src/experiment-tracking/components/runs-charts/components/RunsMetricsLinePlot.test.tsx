@@ -52,6 +52,36 @@ describe('RunsMetricsLinePlot', () => {
     cleanup();
   });
 
+  test('keeps metric X and Y points aligned on a log axis', () => {
+    const props: RunsMetricsLinePlotProps = {
+      ...defaultProps,
+      xAxisKey: RunsChartsLineChartXAxisType.METRIC,
+      selectedXAxisMetricKey: 'xMetric',
+      runsData: [
+        {
+          ...defaultProps.runsData[0],
+          metricsHistory: {
+            ...defaultProps.runsData[0].metricsHistory,
+            xMetric: [-1, 10, 100, 1000].map((value, step) => ({
+              value,
+              step,
+              key: 'xMetric',
+              timestamp: 1100 + step * 100,
+            })),
+          },
+        },
+      ],
+    };
+
+    renderWithIntl(<RunsMetricsLinePlot {...props} xAxisScaleType="log" />);
+
+    expect(getLastRenderedPlotProps().data[0]).toEqual(
+      expect.objectContaining({ x: [10, 100, 1000], y: [10, 20, 30] }),
+    );
+    expect(getLastRenderedPlotProps().layout.xaxis).toEqual(expect.objectContaining({ type: 'log' }));
+    cleanup();
+  });
+
   test('it should clear zoom ranges after autoscale', () => {
     const { rerender } = renderWithIntl(<RunsMetricsLinePlot {...defaultProps} xRange={[1, 2]} yRange={[10, 20]} />);
 
