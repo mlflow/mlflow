@@ -99,9 +99,12 @@ jobs:
               *) echo "::error::$1 needs the admin or maintain role (has $role)"; exit 1 ;;
             esac
           }
+          # A maintainer's request covers any PR, including one from an untrusted author.
           if [[ "$GITHUB_EVENT_NAME" != issue_comment || "$REQUESTER" != 'mlflow-app[bot]' ]]; then
             check_role "$REQUESTER"
+            exit 0
           fi
+          # No maintainer requested this review, so the PR author must be trusted instead.
           IFS=$'\t' read -r author type head_repo head_ref < <(
             gh api "repos/$REPO/pulls/$PR_NUMBER" \
               --jq '[.user.login, .user.type, .head.repo.full_name // "", .head.ref] | @tsv'
