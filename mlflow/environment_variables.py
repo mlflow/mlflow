@@ -892,6 +892,20 @@ MLFLOW_OTLP_MAX_SPANS_PER_REQUEST = _EnvironmentVariable(
     "MLFLOW_OTLP_MAX_SPANS_PER_REQUEST", int, 10000
 )
 
+#: Maximum number of log records accepted in a single OTLP log-ingest request (``POST /v1/logs``).
+#: Requests with more records are rejected with HTTP 413 before any trace is read or written.
+#: (default: ``10000``)
+MLFLOW_OTLP_MAX_LOG_RECORDS_PER_REQUEST = _EnvironmentVariable(
+    "MLFLOW_OTLP_MAX_LOG_RECORDS_PER_REQUEST", int, 10000
+)
+
+#: How long, in seconds, the MLflow server keeps GenAI events received as OTLP log records
+#: before the span they reference. Events whose span hasn't arrived by then are dropped.
+#: (default: ``3600``)
+MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS = _EnvironmentVariable(
+    "MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS", int, 3600
+)
+
 #: If True, MLflow fluent logging APIs, e.g., `mlflow.log_metric` will log asynchronously.
 MLFLOW_ENABLE_ASYNC_LOGGING = _BooleanEnvironmentVariable("MLFLOW_ENABLE_ASYNC_LOGGING", False)
 

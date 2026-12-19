@@ -2417,6 +2417,34 @@ class SqlSpan(Base):
     )
 
 
+class SqlPendingSpanEvent(Base):
+    """
+    GenAI events received as OTLP log records before the span they reference was logged. They
+    are moved onto the span when it arrives and dropped once they are older than
+    ``MLFLOW_OTLP_PENDING_LOG_EVENT_TTL_SECONDS``.
+    """
+
+    __tablename__ = "pending_span_events"
+
+    id = Column(Integer, autoincrement=True)
+    # No foreign keys: the trace and span don't exist yet, and expired rows are purged on write.
+    experiment_id = Column(Integer, nullable=False)
+    trace_id = Column(String(50), nullable=False)
+    # NULL targets the trace's root span.
+    span_id = Column(String(50), nullable=True)
+    event = Column(Text().with_variant(LONGTEXT(), "mysql"), nullable=False)
+    """
+    The span event as JSON: `name`, `time_unix_nano` and `attributes`.
+    """
+    created_timestamp_ms = Column(BigInteger, nullable=False)
+
+    __table_args__ = (
+        PrimaryKeyConstraint("id", name="pending_span_events_pk"),
+        Index("index_pending_span_events_trace_id", "trace_id"),
+        Index("index_pending_span_events_created_timestamp_ms", "created_timestamp_ms"),
+    )
+
+
 class SqlEntityAssociation(Base):
     """
     DB model for entity associations.
