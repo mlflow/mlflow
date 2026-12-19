@@ -1,0 +1,101 @@
+---
+title: Tracing AWS Strands Box
+description: Forward OpenTelemetry traces from agents running in AWS Strands Box to MLflow for monitoring and evaluation.
+sidebar_label: AWS Strands Box
+keywords: [strands box, aws, tracing, mlflow, opentelemetry, agents]
+---
+
+import { OTelIntegrationCard } from "@site/src/components/TracingIntegrations/OTelIntegrationCard";
+
+# Tracing AWS Strands Box
+
+<OTelIntegrationCard name="AWS Strands Box" logoPath="/images/logos/strands-logo.png" />
+
+[AWS Strands Box](https://strandsagents.com/docs/user-guide/box/) runs an agent in a contained process and applies policy to its network requests. Box can receive the agent's OpenTelemetry (OTel) traces and forward them to an OTLP destination. ClickHouse [reported](https://clickhouse.com/blog/aws-reinvent-2026) that Box added a native Langfuse telemetry target; this guide shows how to use Box's generic OTLP target to send traces to [MLflow Tracing](/genai/tracing).
+
+This is different from tracing the [Strands Agents SDK directly with MLflow autologging](/genai/tracing/integrations/listing/strands): the SDK page uses `mlflow.strands.autolog()` in your Python process, while this page configures Box to relay OTLP traces to MLflow.
+
+## Prerequisites
+
+- A Strands Box profile and an agent instrumented to emit OpenTelemetry traces. See the [Strands Box installation guide](https://strandsagents.com/docs/user-guide/box/install/) and the [Strands Box telemetry guide](https://strandsagents.com/docs/user-guide/box/guides/record-telemetry/).
+- An MLflow Tracking Server reachable from Box. OpenTelemetry ingestion requires MLflow 3.6.0 or later and a SQL-backed store. See [Collect OpenTelemetry traces into MLflow](/genai/tracing/opentelemetry/ingest).
+- An MLflow experiment ID for the traces.
+
+## Step 1: Start the MLflow Tracking Server
+
+Start an MLflow Tracking Server:
+
+```bash
+mlflow server --backend-store-uri sqlite:///mlflow.db --port 5000
+```
+
+In another terminal, create an experiment and note its ID:
+
+```bash
+export MLFLOW_TRACKING_URI=http://localhost:5000
+mlflow experiments create --experiment-name strands-box
+```
+
+For a Box process running on another host or in a deployed environment, replace the example endpoint below with an MLflow Tracking Server URL that Box can reach. Use HTTPS for a remote server.
+
+## Step 2: Enable OpenTelemetry Export in the Agent
+
+Install the Strands Agents OpenTelemetry extra in the agent's Python environment:
+
+```bash
+pip install -U "strands-agents[otel]"
+```
+
+Initialize the Strands telemetry exporter before invoking your existing agent. Flush the provider before the agent process exits so buffered spans are exported:
+
+```python
+from strands.telemetry import StrandsTelemetry
+
+telemetry = StrandsTelemetry().setup_otlp_exporter(timeout=5)
+
+try:
+    result = agent("Your prompt")  # Your existing Strands Agent instance
+    print(result)
+finally:
+    telemetry.tracer_provider.force_flush(timeout_millis=10_000)
+    telemetry.tracer_provider.shutdown()
+```
+
+## Step 3: Configure Box to Forward Traces
+
+Add the following to your existing `box.toml`. If it already has an `[agent.env]` table, merge `OTEL_TRACES_EXPORTER` into it rather than adding a second table. Replace the endpoint and experiment ID with your values:
+
+```toml
+[agent.env]
+OTEL_TRACES_EXPORTER = "otlp"
+
+[telemetry.mlflow]
+kind = "otlp"
+destination = "https://<your-mlflow-host>"
+accepts = ["traces"]
+headers = { "x-mlflow-experiment-id" = "<your-experiment-id>" }
+```
+
+Set `destination` to the base URL of your MLflow Tracking Server, without a path: Box appends the OTLP signal path itself, so traces are sent to MLflow's `/v1/traces` endpoint. `accepts = ["traces"]` limits the target to spans, which is the signal MLflow ingests. The `x-mlflow-experiment-id` header routes incoming traces to the experiment. Box owns the `OTEL_EXPORTER_OTLP_*` variables it gives the agent, including its loopback receiver endpoint and `http/protobuf` protocol; do not set those variables in `[agent.env]`. The `[telemetry.mlflow]` target tells Box where to forward the received traces.
+
+If your MLflow server requires authentication, configure credentials using Box's supported `secret.ref` settings rather than putting a credential in the fixed `headers` table. See the [Box telemetry configuration reference](https://strandsagents.com/docs/user-guide/box/reference/configuration/) for supported secret sources and OTLP target options.
+
+## View and evaluate traces
+
+Run your agent through Box as usual. Open the corresponding experiment in MLflow and select the **Traces** tab to inspect the agent, model, and tool spans. You can use MLflow's [trace search](/genai/tracing/search-traces) and [trace-based evaluation](/genai/eval-monitor/running-evaluation/traces) to monitor and evaluate the captured runs.
+
+To diagnose failed exports, set `STRANDS_BOX_TELEMETRY_DEBUG` to a non-empty value in the environment used to launch Box, then run the agent again. Box prints export failures and their causes. Also verify the endpoint is reachable from Box and that the experiment ID exists.
+
+## Next steps
+
+- [Trace Strands Agents SDK with MLflow autologging](/genai/tracing/integrations/listing/strands)
+- [Collect OpenTelemetry traces into MLflow](/genai/tracing/opentelemetry/ingest)
+- [Evaluate traces](/genai/eval-monitor/running-evaluation/traces)
+
+## References
+
+- [ClickHouse: ClickHouse announcements at AWS re:Invent 2026](https://clickhouse.com/blog/aws-reinvent-2026) — announces the native Langfuse telemetry target and describes Box forwarding agent OpenTelemetry traces.
+- [AWS: Get started with Strands Box on AgentCore Runtime](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-get-started-box.html) — describes Box running an agent in a sandbox within an AgentCore Runtime session.
+- [Strands Box: Record telemetry](https://strandsagents.com/docs/user-guide/box/guides/record-telemetry/) and [configuration reference](https://strandsagents.com/docs/user-guide/box/reference/configuration/) — document workload OTLP export, Box telemetry targets, and configuration.
+- [Langfuse: Integrate Langfuse with Strands Box](https://langfuse.com/integrations/frameworks/strands-box) — documents Strands instrumentation and Box's native Langfuse configuration.
+- [MLflow: OpenTelemetry trace ingestion](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/ingest/) — documents the `/v1/traces` endpoint and `x-mlflow-experiment-id` header.

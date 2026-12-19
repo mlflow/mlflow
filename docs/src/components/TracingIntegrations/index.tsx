@@ -138,6 +138,13 @@ const TRACING_INTEGRATIONS: TracingIntegration[] = [
     category: 'Agent Frameworks (Python)',
   },
   {
+    id: 'strands-box',
+    name: 'AWS Strands Box',
+    logoPath: '/images/logos/strands-logo.png',
+    link: '/genai/tracing/integrations/listing/strands-box',
+    category: 'Agent Frameworks (Python)',
+  },
+  {
     id: 'livekit',
     name: 'LiveKit Agents',
     logoPath: '/images/logos/livekit-logo.png',

@@ -363,6 +363,11 @@ const sidebarsGenAI: SidebarsConfig = {
                 },
                 {
                   type: 'doc',
+                  id: 'tracing/integrations/listing/strands-box',
+                  label: 'AWS Strands Box',
+                },
+                {
+                  type: 'doc',
                   id: 'tracing/integrations/listing/txtai',
                   label: 'Txtai',
                 },
