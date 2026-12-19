@@ -445,8 +445,8 @@ def test_enforce_datetime_array(data, container):
 @pytest.mark.parametrize(
     ("dtype", "expected"),
     [
-        (DataType.string, ["Question 1", "None", "Question 2"]),
-        (DataType.binary, [b"Question 1", b"None", b"Question 2"]),
+        (DataType.string, ["Question 1", None, "Question 2"]),
+        (DataType.binary, [b"Question 1", None, b"Question 2"]),
     ],
 )
 @pytest.mark.parametrize("container", [list, lambda d: np.array(d, dtype=object)])
