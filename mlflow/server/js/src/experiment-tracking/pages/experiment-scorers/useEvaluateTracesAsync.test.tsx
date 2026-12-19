@@ -348,6 +348,7 @@ describe('useEvaluateTracesAsync', () => {
     // Wait for both the trace fetch and the mutation response to settle.
     await waitFor(() => expect(queryClient.isMutating()).toBe(0));
     expect(result.current[1].allEvaluations).toEqual({});
+    expect(result.current[1].error).toBeNull();
     expect(result.current[1].isLoading).toBe(false);
     expect(onScorerFinished).not.toHaveBeenCalled();
   });

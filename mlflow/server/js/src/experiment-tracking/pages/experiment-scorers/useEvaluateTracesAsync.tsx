@@ -276,11 +276,7 @@ export const useEvaluateTracesAsync = ({
     }
   }, [evaluations]);
 
-  const {
-    mutate: startEvaluationJob,
-    isLoading: isJobStarting,
-    error: startEvaluationJobError,
-  } = useMutation<
+  const { mutate: startEvaluationJob, isLoading: isJobStarting } = useMutation<
     { jobs: { job_id: string }[] },
     Error,
     { evaluateParams: EvaluateTracesParams; traceIds: string[]; requestKey: string }
@@ -426,7 +422,7 @@ export const useEvaluateTracesAsync = ({
     {
       latestEvaluation: latestEvaluation?.results ?? null,
       isLoading: isJobStarting || (latestEvaluation && !latestEvaluation.results && !latestEvaluation.error) || false,
-      error: startEvaluationJobError ?? latestEvaluation?.error ?? null,
+      error: latestEvaluation?.error ?? null,
       reset,
       allEvaluations: evaluations,
     },
