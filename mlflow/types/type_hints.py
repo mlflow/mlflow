@@ -400,27 +400,29 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
         type_hint: The type hint to validate against
     """
     if _is_pydantic_type_hint(type_hint):
-        # if data is a pydantic model instance, convert it to a dictionary for validation
-        if isinstance(data, pydantic.BaseModel):
-            data_dict = data.model_dump()
+        if isinstance(data, type_hint):
+            # A serialization round trip can lose validation aliases and change field values.
+            data_to_validate = data
+        elif isinstance(data, pydantic.BaseModel):
+            data_to_validate = data.model_dump()
         elif isinstance(data, dict):
-            data_dict = data
+            data_to_validate = data
         else:
             raise MlflowException.invalid_parameter_value(
                 "Expecting example to be a dictionary or pydantic model instance for "
                 f"Pydantic type hint, got {type(data)}"
             )
         try:
-            model_validate(type_hint, data_dict)
+            model_validate(type_hint, data_to_validate)
         except pydantic.ValidationError as e:
             raise MlflowException.invalid_parameter_value(
                 message=f"Data doesn't match type hint, error: {e}. Expected fields in the "
-                f"type hint: {model_fields(type_hint)}; passed data: {data_dict}. Check "
+                f"type hint: {model_fields(type_hint)}; passed data: {data_to_validate}. Check "
                 "https://mlflow.org/docs/latest/model/python_model.html#pydantic-model-type-hints-data-conversion"
                 " for more details.",
             ) from e
         else:
-            return type_hint(**data_dict) if isinstance(data, dict) else data
+            return type_hint(**data_to_validate) if isinstance(data, dict) else data
     elif type_hint == Any:
         return data
     elif type_hint in TYPE_HINTS_TO_DATATYPE_MAPPING:

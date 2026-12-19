@@ -594,6 +594,19 @@ def test_python_model_local_testing():
         model2.predict(["a"])
 
 
+@pytest.mark.parametrize("use_instance", [True, False])
+def test_python_model_local_testing_with_pydantic_aliases(use_instance):
+    class Request(pydantic.BaseModel):
+        text: str = pydantic.Field(alias="input_text")
+
+    class Model(mlflow.pyfunc.PythonModel):
+        def predict(self, model_input: list[Request]) -> list[str]:
+            return [request.text.upper() for request in model_input]
+
+    request = Request(input_text="hello") if use_instance else {"input_text": "hello"}
+    assert Model().predict([request]) == ["HELLO"]
+
+
 def test_python_model_with_optional_input_local_testing():
     class Model(mlflow.pyfunc.PythonModel):
         def predict(self, model_input: list[dict[str, str | None]], params=None) -> Any:
