@@ -335,8 +335,7 @@ const TracesV4PageContentBody = ({
 
   const controller = useTracesV4Controller({ experimentId });
 
-  // A detection in flight, so this toolbar can report and end it rather than quietly starting a
-  // second run on the same experiment.
+  // Track the latest detection so the toolbar can report and cancel the most recently submitted run.
   const detection = useLatestIssueDetection(experimentId);
   const { cancelJobAsync } = useCancelJob();
   const isDetecting = Boolean(detection.run) && !isJobComplete(detection.status);
