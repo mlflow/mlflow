@@ -7467,6 +7467,10 @@
     "defaultMessage": "Key-value labels for organizing and finding this experiment.",
     "description": "Description for the experiment tags setting"
   },
+  "LUVRYj": {
+    "defaultMessage": "v{version}",
+    "description": "Recorded version number of the scorer that produced an assessment"
+  },
   "LWkwgO": {
     "defaultMessage": "Added {count, plural, one {# trace} other {# traces}} to review.",
     "description": "Add to review queue: success toast after traces are added"
@@ -12218,6 +12222,10 @@
   "aFk+k/": {
     "defaultMessage": "Usage breakdown",
     "description": "Header for token usage breakdown"
+  },
+  "aHCFdK": {
+    "defaultMessage": "Scorer",
+    "description": "Label for the scorer that produced an assessment"
   },
   "aHlSLu": {
     "defaultMessage": "These insights cover only the fetched trace window. At least one run reached the search limit; results may not represent the full run.",

@@ -2002,6 +2002,7 @@ module.exports = {
   "mlflow.model_registry.version_view.source_run_link": "",
 
   // -- mlflow.model_trace_explorer --
+  "mlflow.model_trace_explorer.assessment_scorer_link": "",
   "mlflow.model_trace_explorer.drawer.custom_view_selector": "",
   "mlflow.model_trace_explorer.feedback_item.judge_trace_link": "",
   "mlflow.model_trace_explorer.header.session_id_link": "",

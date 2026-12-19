@@ -5,9 +5,10 @@ import {
   type Assessment,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
-// These three aren't re-exported from the model-trace-explorer barrel, so import them from their
+// These components aren't re-exported from the model-trace-explorer barrel, so import them from their
 // subpaths rather than editing the generated index.ts.
 import { AssessmentDisplayValue } from '@databricks/web-shared/model-trace-explorer/assessments-pane/AssessmentDisplayValue';
+import { AssessmentScorerDetails } from '@databricks/web-shared/model-trace-explorer/assessments-pane/AssessmentScorerDetails';
 import { AssessmentSourceName } from '@databricks/web-shared/model-trace-explorer/assessments-pane/AssessmentSourceName';
 import { AssessmentSourceAvatar } from '@databricks/web-shared/model-trace-explorer/assessments-pane/AssessmentSourceAvatar';
 import { GenAIMarkdownRenderer } from '@databricks/web-shared/genai-markdown-renderer';
@@ -98,6 +99,7 @@ export const TraceAssessmentHoverContent = ({ assessment }: { assessment: Assess
           </div>
         </div>
       )}
+      <AssessmentScorerDetails assessment={assessment} />
       <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
         <Typography.Text size="sm" color="secondary">
           <FormattedMessage
