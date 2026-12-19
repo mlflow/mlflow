@@ -154,6 +154,10 @@ from mlflow.tracing.constant import (
     TraceSizeStatsKey,
     TraceTagKey,
 )
+from mlflow.tracing.otel.evaluation import (
+    EVALUATION_RESULT_EVENT,
+    feedback_from_evaluation_event,
+)
 from mlflow.tracing.otel.otel_archival import TRACE_ARCHIVAL_FILENAME, spans_to_traces_data_pb
 from mlflow.tracing.otel.translation import (
     _get_input_value,
@@ -3009,9 +3013,10 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
     def append_span_events(self, location: str, events: list[SpanEventAppend]) -> int:
         if not events:
             return 0
-        rejected, deferred_trace_ids = self._tracking_store._run_with_deadlock_retry(
+        rejected, deferred_trace_ids, evaluations = self._tracking_store._run_with_deadlock_retry(
             self._append_span_events_once, location, events
         )
+        self._log_evaluation_feedback(evaluations)
         if deferred_trace_ids:
             # A log_spans() call that committed after the span lookup drained the pending table
             # before these events were in it, so drain again.
@@ -3019,21 +3024,36 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         return rejected
 
     def _drain_pending_span_events(self, location: str, trace_ids: list[str]) -> None:
-        self._tracking_store._run_with_deadlock_retry(
+        _, _, evaluations = self._tracking_store._run_with_deadlock_retry(
             self._append_span_events_once, location, [], drain_trace_ids=trace_ids
         )
+        self._log_evaluation_feedback(evaluations)
+
+    def _log_evaluation_feedback(self, evaluations: list[tuple[str, str, dict[str, Any]]]) -> None:
+        # Runs after the events are committed, so a failure here loses only the feedback.
+        for trace_id, span_id, event in evaluations:
+            if feedback := feedback_from_evaluation_event(
+                event.get("attributes") or {}, trace_id, span_id, event.get("time_unix_nano", 0)
+            ):
+                try:
+                    self.create_assessment(feedback)
+                except Exception:
+                    _logger.exception(
+                        "Failed to log an OpenTelemetry evaluation result as feedback"
+                    )
 
     def _append_span_events_once(
         self,
         location: str,
         events: list[SpanEventAppend],
         drain_trace_ids: list[str] | None = None,
-    ) -> tuple[int, list[str]]:
+    ) -> tuple[int, list[str], list[tuple[str, str, dict[str, Any]]]]:
         """
         Append ``events`` to their stored spans, holding events whose span hasn't been logged yet
         in the pending table. With ``drain_trace_ids``, append those traces' pending events
-        instead and remove the ones that landed. Returns the number of rejected events and the
-        IDs of traces with newly pending events.
+        instead and remove the ones that landed. Returns the number of rejected events, the
+        IDs of traces with newly pending events, and the newly stored evaluation result events
+        with their trace and span IDs.
         """
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
             if drain_trace_ids is not None:
@@ -3050,7 +3070,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     .all()
                 )
                 if not pending_rows:
-                    return 0, []
+                    return 0, [], []
                 events = [
                     SpanEventAppend(row.trace_id, row.span_id, json.loads(row.event))
                     for row in pending_rows
@@ -3134,6 +3154,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     unmatched.append(item)
 
             updated_trace_ids = set()
+            evaluations = []
             for key, new_events in pending.items():
                 row = rows_by_key[key]
                 span_dict = json.loads(row.content)
@@ -3142,6 +3163,11 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 _extend_with_new_span_events(stored_events, new_events)
                 if len(stored_events) == len(previous_events):
                     continue
+                evaluations.extend(
+                    (row.trace_id, row.span_id, event)
+                    for event in stored_events[len(previous_events) :]
+                    if event["name"] == EVALUATION_RESULT_EVENT
+                )
 
                 # The translator only fills absent inputs/outputs, so drop the ones it derived from
                 # the previous events to recompute them from all of them. Explicit values stay.
@@ -3211,7 +3237,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     session.query(SqlPendingSpanEvent).filter(
                         SqlPendingSpanEvent.id.in_(landed)
                     ).delete(synchronize_session=False)
-                return 0, []
+                return 0, [], evaluations
 
             if deferred:
                 # Raises if the experiment doesn't exist in the current workspace.
@@ -3231,7 +3257,11 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     )
                     for item in deferred
                 )
-        return len(unmatched) - len(deferred), list(dict.fromkeys(i.trace_id for i in deferred))
+        return (
+            len(unmatched) - len(deferred),
+            list(dict.fromkeys(i.trace_id for i in deferred)),
+            evaluations,
+        )
 
     def _update_trace_info_attributes(
         self, sql_trace_info: SqlTraceInfo, span_dict: dict[str, Any]

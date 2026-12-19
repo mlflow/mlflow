@@ -58,6 +58,8 @@ Spans that carry a [`gen_ai.evaluation.result`](https://github.com/open-telemetr
 
 The feedback source is `CODE` with the ID `opentelemetry`, and its time is the event time. Re-sending the same span doesn't add duplicate feedback.
 
+The same applies to `gen_ai.evaluation.result` events sent as OTLP log records to `/v1/logs` with the evaluated span's trace and span IDs. A record that arrives before its span becomes feedback once the span is logged.
+
 ## Supported Frameworks
 
 Message format conversion for GenAI semconv export is supported for the following providers and frameworks:

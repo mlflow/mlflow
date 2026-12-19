@@ -482,3 +482,64 @@ def test_span_ingest_succeeds_when_attaching_pending_records_fails(
 
     assert _span_events(store, "chat gpt-5") == []
     assert _pending_event_count(store) == 1
+
+
+_EVALUATION_RECORD = {
+    "event_name": "gen_ai.evaluation.result",
+    "time": 3_000_000_000,
+    "attributes": {
+        "gen_ai.evaluation.name": "Relevance",
+        "gen_ai.evaluation.score.value": 0.9,
+        "gen_ai.evaluation.explanation": "On topic",
+    },
+}
+
+
+def _feedback(store):
+    return [
+        (a.name, a.value, a.rationale, a.span_id, a.create_time_ms)
+        for a in store.get_trace(_MLFLOW_TRACE_ID).info.assessments
+    ]
+
+
+def test_evaluation_records_become_feedback_once(client, store, experiment_id):
+    _ingest_trace(client, experiment_id)
+
+    for _ in range(2):
+        _post_logs(client, experiment_id, _EVALUATION_RECORD)
+
+    assert _feedback(store) == [("Relevance", 0.9, "On topic", _CHILD_SPAN_ID.hex(), 3_000)]
+    assert [name for name, _, _ in _span_events(store, "chat gpt-5")] == [
+        "gen_ai.evaluation.result"
+    ]
+
+
+def test_early_evaluation_records_become_feedback_when_the_span_is_logged(
+    client, store, experiment_id
+):
+    _post_logs(client, experiment_id, _EVALUATION_RECORD)
+    assert _pending_event_count(store) == 1
+
+    _ingest_trace(client, experiment_id)
+
+    assert _pending_event_count(store) == 0
+    assert _feedback(store) == [("Relevance", 0.9, "On topic", _CHILD_SPAN_ID.hex(), 3_000)]
+
+
+def test_feedback_failure_keeps_the_evaluation_event(client, store, experiment_id):
+    _ingest_trace(client, experiment_id)
+
+    with (
+        mock.patch.object(
+            store._sql_trace_store, "create_assessment", side_effect=RuntimeError("boom")
+        ),
+        mock.patch("mlflow.store.tracing.sqlalchemy_store._logger.exception") as log_exception,
+    ):
+        response = _post_logs(client, experiment_id, _EVALUATION_RECORD)
+
+    assert response.partial_success.rejected_log_records == 0
+    log_exception.assert_called_once()
+    assert _feedback(store) == []
+    assert [name for name, _, _ in _span_events(store, "chat gpt-5")] == [
+        "gen_ai.evaluation.result"
+    ]
