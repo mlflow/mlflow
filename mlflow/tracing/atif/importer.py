@@ -329,13 +329,16 @@ def _content(parts: list[dict[str, Any]] | None) -> str | list[dict[str, Any]]:
                 content.append({"type": "input_audio", "input_audio": audio})
             case {"type": str(kind), "source": dict(source)} if kind in _MEDIA_TYPES:
                 # shortcut: blobs and relative paths aren't resolved; a placeholder keeps the part.
-                # An inline `data:` URI would copy the whole payload into the placeholder.
-                uri = None if str(source.get("uri")).startswith("data:") else source.get("uri")
+                # An inline `data:` URI would copy the whole payload; name it by its media type.
+                uri = str(source.get("uri") or "")
+                if uri.startswith("data:"):
+                    uri = uri.removeprefix("data:").partition(",")[0].partition(";")[0]
                 name = (
                     source.get("filename")
                     or uri
                     or source.get("digest")
                     or source.get("media_type")
+                    or "unnamed"
                 )
                 content.append({"type": "text", "text": f"[{kind}: {name}]"})
     return content

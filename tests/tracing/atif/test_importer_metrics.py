@@ -115,7 +115,7 @@ def test_media_parts_become_openai_content_parts():
             {"type": "video", "source": {"uri": "blobs/sha256/cd", "media_type": "video/mp4"}},
             {
                 "type": "video",
-                "source": {"uri": "data:video/mp4;base64,AAAA", "media_type": "video/mp4"},
+                "source": {"uri": "data:video/mp4;base64,AAAA"},
             },
         ],
     }
