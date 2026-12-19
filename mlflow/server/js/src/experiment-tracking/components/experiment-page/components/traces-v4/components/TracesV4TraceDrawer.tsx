@@ -26,18 +26,16 @@ import {
 import { useQueryClient } from '@databricks/web-shared/query-client';
 import {
   convertTraceInfoV3ToRunEvalEntry,
-  createTraceLocationForExperiment,
   doesTraceSupportV4API,
   getTraceV4QueryKey,
   invalidateMlflowSearchTracesCache,
-  useSearchMlflowTraces,
 } from '@databricks/web-shared/genai-traces-table';
 import { useRegisterAssistantContext } from '@mlflow/mlflow/src/assistant';
-import { getChatSessionsFilter } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-chat-sessions/utils';
 // Not re-exported from the genai-traces-table barrel in OSS — import from its module.
 import { EvaluationsReviewDetailsHeader } from '@databricks/web-shared/genai-traces-table/components/EvaluationsReviewDetails';
 import { useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import { pruneTraceCache, subscribeToTraceCachePruning, useGetTrace } from '../hooks/useGetTrace';
+import { useTracesV4SessionTurns } from '../hooks/useTracesV4SessionTurns';
 import type { TracesV4TraceActions } from '../hooks/useTracesV4TraceActions';
 import {
   BASELINE_TRACE_ID_PARAM,
@@ -147,6 +145,14 @@ export const TracesV4TraceDrawer = ({
     const selectedInfo = traceInfo && isV3ModelTraceInfo(traceInfo) ? traceInfo : currentInfo;
     return [...(selectedInfo?.assessments ?? []), ...otherAssessments];
   }, [currentInfo, traceId, traceInfo, traces]);
+  const traceTime = currentInfo?.request_time ?? (isV3ModelTraceInfo(traceInfo) ? traceInfo.request_time : undefined);
+  const sessionId = session?.sessionId;
+  const [sessionAnchor, setSessionAnchor] = useState({ sessionId, time: traceTime });
+  // Keep the loaded pages when moving between the conversation and its individual traces.
+  if (sessionAnchor.sessionId !== sessionId || (!sessionAnchor.time && traceTime)) {
+    setSessionAnchor({ sessionId, time: traceTime });
+  }
+  const sessionAnchorTime = sessionAnchor.sessionId === sessionId ? (sessionAnchor.time ?? traceTime) : traceTime;
 
   // With the new eval runs UI, `baselineTraceId` + `candidateTraceId` in the URL open the drawer as a
   // comparison of the two traces; the open trace is one side and its counterpart is loaded alongside it.
@@ -215,6 +221,8 @@ export const TracesV4TraceDrawer = ({
         experimentId={experimentId}
       >
         <TracesV4SessionDrawerBody
+          key={session.sessionId}
+          anchorTime={sessionAnchorTime}
           experimentId={experimentId}
           sessionId={session.sessionId}
           selectedTraceId={traceId}
@@ -396,6 +404,8 @@ export const TracesV4TraceDrawer = ({
       return (
         <div css={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
           <SessionTurnsLoader
+            key={session.sessionId}
+            anchorTime={sessionAnchorTime}
             experimentId={experimentId}
             sessionId={session.sessionId}
             traceId={traceId}
@@ -542,22 +552,18 @@ const SessionTurnsLoader = ({
   sessionId,
   traceId,
   onTurnsLoaded,
+  anchorTime,
 }: {
   experimentId: string;
+  anchorTime?: string;
   sessionId: string;
   traceId: string;
   onTurnsLoaded: (turnIds: string[]) => void;
 }) => {
-  const locations = useMemo(() => [createTraceLocationForExperiment(experimentId)], [experimentId]);
-  const filters = useMemo(() => getChatSessionsFilter({ sessionId }), [sessionId]);
-  const { data: traceInfos } = useSearchMlflowTraces({ locations, filters });
+  const { traces } = useTracesV4SessionTurns(experimentId, sessionId, anchorTime);
   useEffect(() => {
-    if (traceInfos) {
-      onTurnsLoaded(
-        [...traceInfos].sort((left, right) => Date.parse(left.request_time) - Date.parse(right.request_time)).map(idOf),
-      );
-    }
-  }, [traceInfos, onTurnsLoaded]);
+    onTurnsLoaded(traces.map(idOf));
+  }, [traces, onTurnsLoaded]);
   useRegisterAssistantContext('sessionId', sessionId);
   useRegisterAssistantContext('traceId', traceId);
   return null;

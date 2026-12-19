@@ -10411,6 +10411,10 @@
     "defaultMessage": "No questions defined for this experiment yet.",
     "description": "Manage review questions: empty state"
   },
+  "UU4BgN": {
+    "defaultMessage": "Load older",
+    "description": "Load earlier turns in this trace session"
+  },
   "UW6FuF": {
     "defaultMessage": "Copy trace ID",
     "description": "Tooltip for copying a linked trace ID"
@@ -15963,6 +15967,10 @@
     "defaultMessage": "Ask MLflow about this agent",
     "description": "Overview assistant input label"
   },
+  "kw5TaH": {
+    "defaultMessage": "Retry",
+    "description": "Retry searching for turns in this trace session"
+  },
   "kwXUSF": {
     "defaultMessage": "Search MCP servers by name",
     "description": "Placeholder for MCP server search filter input"
@@ -18590,6 +18598,10 @@
   "t0oYFv": {
     "defaultMessage": "Last updated by",
     "description": "Column selector label for the last-updated-by column"
+  },
+  "t1GvXM": {
+    "defaultMessage": "Load newer",
+    "description": "Load later turns in this trace session"
   },
   "t1M50H": {
     "defaultMessage": "Field",
