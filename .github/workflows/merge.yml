@@ -224,6 +224,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      id-token: write
       issues: read
       pull-requests: read
     steps:
@@ -245,7 +246,6 @@ jobs:
           (needs.collect.outputs.candidates != '[]' || needs.collect.outputs.cached_verdicts != '[]')
         with:
           client-id: ${{ secrets.REVIEW_CLIENT_ID }}
-          private-key: ${{ secrets.REVIEW_PRIVATE_KEY }}
           owner: mlflow
           repositories: mlflow
           permission-contents: write
