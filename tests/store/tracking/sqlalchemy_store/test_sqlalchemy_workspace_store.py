@@ -3905,3 +3905,24 @@ def test_search_mcp_access_endpoints_is_workspace_scoped(store):
 
     assert [e.id for e in endpoints] == [endpoint.id]
     assert [e.url for e in endpoints] == ["https://team-b.example.com"]
+
+
+def test_log_spans_links_genai_semconv_prompts_in_workspace(workspace_tracking_store):
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    span = create_test_span(
+        trace_id, attributes={"gen_ai.prompt.name": "greeting", "gen_ai.prompt.version": "2"}
+    )
+    filter_string = 'prompt = "greeting/2"'
+
+    with WorkspaceContext("team-a"):
+        exp_a = workspace_tracking_store.create_experiment("semconv-prompt-exp-a")
+        workspace_tracking_store.log_spans(exp_a, [span])
+        traces, _ = workspace_tracking_store.search_traces([exp_a], filter_string=filter_string)
+        assert [t.trace_id for t in traces] == [trace_id]
+        tags = workspace_tracking_store.get_trace_info(trace_id).tags
+        assert json.loads(tags["mlflow.linkedPrompts"]) == [{"name": "greeting", "version": "2"}]
+
+    with WorkspaceContext("team-b"):
+        exp_b = workspace_tracking_store.create_experiment("semconv-prompt-exp-b")
+        traces, _ = workspace_tracking_store.search_traces([exp_b], filter_string=filter_string)
+        assert traces == []

@@ -34,6 +34,7 @@ from mlflow.entities.assessment import (
 )
 from mlflow.entities.entity_type import EntityAssociationType
 from mlflow.entities.lifecycle_stage import LifecycleStage
+from mlflow.entities.model_registry import PromptVersion
 from mlflow.entities.span import LazySpan, SpanType
 from mlflow.entities.span_status import SpanStatusCode
 from mlflow.entities.trace import Span
@@ -165,6 +166,7 @@ from mlflow.tracing.utils import (
     generate_request_id_v2,
     try_json_loads,
 )
+from mlflow.tracing.utils.prompt import update_linked_prompts_tag
 from mlflow.tracing.utils.artifact_utils import (
     get_archive_uri_for_trace,
 )
@@ -2354,6 +2356,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             cost_nodes: list[SpanAggregationNode] = []
             session_id = None
             user_id = None
+            linked_prompts: dict[tuple[str, int], None] = {}
             root_span_dict = None
             trace_tags_from_root_attr: dict[str, str] = {}
             for span in trace_spans:
@@ -2385,6 +2388,16 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     # user id used by OTel semantic conventions: https://opentelemetry.io/docs/specs/semconv/registry/attributes/user/#user-id
                     if user_id is None and (span_user_id := span_attributes.get("user.id")):
                         user_id = _try_parse_json_string(span_user_id)
+                    # Prompt from OTel GenAI semconv. MLflow prompt versions are integers, so
+                    # other version schemes name a prompt from another registry and aren't linked.
+                    prompt_name = _try_parse_json_string(
+                        span_attributes.get(GenAiSemconvKey.PROMPT_NAME)
+                    )
+                    prompt_version = str(
+                        _try_parse_json_string(span_attributes.get(GenAiSemconvKey.PROMPT_VERSION))
+                    )
+                    if isinstance(prompt_name, str) and prompt_name and prompt_version.isdigit():
+                        linked_prompts[(prompt_name, int(prompt_version))] = None
                     # Get cost for span metrics
                     span_cost = span_attributes.get(SpanAttributeKey.LLM_COST)
 
@@ -2468,6 +2481,10 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 aggregated_cost=aggregate_cost_from_span_nodes(cost_nodes) or {},
                 session_id=session_id,
                 user_id=user_id,
+                linked_prompts=[
+                    PromptVersion(name=name, version=version, template="")
+                    for name, version in linked_prompts
+                ],
                 root_span_dict=root_span_dict,
                 trace_tags=trace_tags_from_root_attr,
                 usage_nodes=usage_nodes,
@@ -2969,6 +2986,31 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                         session.merge(
                             SqlTraceTag(request_id=trace_id, key=tag_key, value=tag_value)
                         )
+
+                # The trace view reads linked prompts from this tag.
+                if agg.linked_prompts:
+                    current = (
+                        agg.trace_tags.get(TraceTagKey.LINKED_PROMPTS)
+                        or session
+                        .query(SqlTraceTag.value)
+                        .filter(
+                            SqlTraceTag.request_id == trace_id,
+                            SqlTraceTag.key == TraceTagKey.LINKED_PROMPTS,
+                        )
+                        .scalar()
+                    )
+                    try:
+                        value = update_linked_prompts_tag(current, agg.linked_prompts)
+                    except MlflowException:
+                        _logger.debug("Replacing malformed linked prompts tag on %s", trace_id)
+                        value = update_linked_prompts_tag(None, agg.linked_prompts)
+                    session.merge(
+                        SqlTraceTag(request_id=trace_id, key=TraceTagKey.LINKED_PROMPTS, value=value)
+                    )
+
+        # The `prompt` search filter reads entity associations, which live in the tracking store.
+        for trace_id, agg in trace_aggregates.items():
+            self._tracking_store.link_prompts_to_trace(trace_id, agg.linked_prompts)
 
         return spans
 
@@ -4998,6 +5040,8 @@ class _TraceAggregate:
     aggregated_cost: dict[str, Any] = field(default_factory=dict)
     session_id: str | None = None
     user_id: str | None = None
+    # Prompt versions named by `gen_ai.prompt.name` and `gen_ai.prompt.version`
+    linked_prompts: list[PromptVersion] = field(default_factory=list)
     root_span_dict: dict[str, Any] | None = None
     # User-defined tags from mlflow.update_current_trace(tags=...) carried via OTLP export
     trace_tags: dict[str, str] = field(default_factory=dict)
