@@ -37,17 +37,30 @@ const DesignTokenCompatibilityStyles = () => {
     <Global
       styles={{
         ':root': {
+          '--db-space-0-5': `${theme.spacing.xs / 2}px`,
           '--db-space-1': `${theme.spacing.xs}px`,
           '--db-space-2': `${theme.spacing.sm}px`,
           '--db-space-4': `${theme.spacing.md}px`,
           '--db-space-6': `${theme.spacing.lg}px`,
+          '--db-size-2': '8px',
+          '--db-size-3': `${theme.typography.fontSizeSm}px`,
+          '--db-size-5': '20px',
           '--db-border-base': theme.colors.border,
+          '--db-shape-control': `${theme.borders.borderRadiusSm}px`,
           '--db-shape-container-small': `${theme.borders.borderRadiusMd}px`,
+          '--db-shape-pill': `${theme.borders.borderRadiusFull}px`,
           '--db-font-size-sm': `${theme.typography.fontSizeSm}px`,
+          '--db-mono-font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace',
           '--db-surface-base': theme.colors.backgroundPrimary,
           '--db-surface-subtle': theme.colors.backgroundSecondary,
+          '--db-accent-surface': theme.colors.actionPrimaryBackgroundDefault,
+          '--db-accent-surface-subtle': theme.colors.actionDefaultBackgroundHover,
           '--db-text-subtle': theme.colors.textSecondary,
+          '--db-positive-text': theme.colors.textValidationSuccess,
+          '--db-caution-text': theme.colors.textValidationWarning,
           '--db-negative-text': theme.colors.textValidationDanger,
+          '--db-elevation-low':
+            '0px 2px 3px -1px rgba(0, 0, 0, 0.05), 0px 1px 0px 0px rgba(0, 0, 0, 0.02)',
         },
       }}
     />
