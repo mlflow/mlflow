@@ -308,7 +308,11 @@ class LocalArtifactRepository(ArtifactRepository, StreamUploadMixin):
         artifact_path = local_file_uri_to_path(
             os.path.join(self._artifact_dir, artifact_path) if artifact_path else self._artifact_dir
         )
-        if os.path.normpath(artifact_path) != os.path.normpath(root):
+        if os.path.normpath(artifact_path) == os.path.normpath(root):
+            # A path like "link/.." normalizes to the root, but the OS follows "link" first,
+            # so validate the unnormalized path before deleting it.
+            validate_path_within_directory(self._artifact_dir, artifact_path)
+        else:
             artifact_path = os.path.normpath(artifact_path)
             # Resolve symlinks in the parent directories only, so a symlink as the last
             # component is removed itself instead of the target it points to.

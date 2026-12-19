@@ -604,7 +604,7 @@ def test_delete_artifacts_with_nonexistent_path_succeeds(local_artifact_repo):
 
 
 @pytest.mark.parametrize(
-    "access_path", ["leak/secret.txt", "leak/subdir", "nested/leak/secret.txt"]
+    "access_path", ["leak/secret.txt", "leak/subdir", "nested/leak/secret.txt", "leak/.."]
 )
 def test_delete_artifacts_through_symlink_outside_artifact_dir_blocked(
     local_artifact_repo, tmp_path_factory, access_path
