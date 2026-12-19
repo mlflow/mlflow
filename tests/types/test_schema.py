@@ -35,6 +35,7 @@ from mlflow.types.utils import (
     MULTIPLE_TYPES_ERROR_MSG,
     _get_tensor_shape,
     _infer_colspec_type,
+    _infer_input_schema,
     _infer_param_schema,
     _infer_schema,
     _validate_input_dictionary_contains_only_strings_and_lists_of_strings,
@@ -1812,6 +1813,36 @@ def test_schema_inference_on_lists(data, data_type):
         ColSpec(DataType.string, name="string", required=False),
     ])
     assert inferred_schema == expected_schema
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (
+            [[1, 2], [3, 4]],
+            Schema([ColSpec(DataType.long, 0), ColSpec(DataType.long, 1)]),
+        ),
+        (
+            [[1.0, None], [2.0, 3.0]],
+            Schema([ColSpec(DataType.double, 0), ColSpec(DataType.double, 1, required=False)]),
+        ),
+        (
+            [["a", True]],
+            Schema([ColSpec(DataType.string, 0), ColSpec(DataType.boolean, 1)]),
+        ),
+        # Ragged or nested lists can't be split into columns, so they stay a single array column
+        ([["a", "b"], ["c"]], Schema([ColSpec(Array(DataType.string))])),
+        ([[[1], [2]], [[3], [4]]], Schema([ColSpec(Array(Array(DataType.long)))])),
+        ([[None, 1], [None, 2]], Schema([ColSpec(Array(DataType.long))])),
+    ],
+)
+def test_input_schema_inference_on_list_of_lists(data, expected):
+    assert _infer_input_schema(data) == expected
+
+
+def test_schema_inference_on_list_of_lists_keeps_array_column():
+    # Outputs such as embeddings or per-class scores are still inferred as a single array column
+    assert _infer_schema([[0.1, 0.2], [0.3, 0.4]]) == Schema([ColSpec(Array(DataType.double))])
 
 
 def test_schema_inference_with_empty_lists():
