@@ -580,6 +580,8 @@ class S3ArtifactRepository(
             local_path: Absolute path where the file should be saved locally.
                 The parent directory must exist.
         """
+        from botocore.exceptions import ClientError
+
         (bucket, s3_root_path) = self.parse_s3_compliant_uri(self.artifact_uri)
         s3_full_path = posixpath.join(s3_root_path, remote_file_path)
         s3_client = self._get_s3_client()
@@ -591,7 +593,16 @@ class S3ArtifactRepository(
         })
         download_args.update(self._bucket_owner_params)
         download_kwargs = {"ExtraArgs": download_args} if download_args else {}
-        s3_client.download_file(bucket, s3_full_path, local_path, **download_kwargs)
+        try:
+            s3_client.download_file(bucket, s3_full_path, local_path, **download_kwargs)
+        except ClientError as error:
+            error_code = error.response["Error"]["Code"]
+            mlflow_error_code = BOTO_TO_MLFLOW_ERROR.get(error_code, INTERNAL_ERROR)
+            error_message = error.response["Error"]["Message"]
+            raise MlflowException(
+                f"Failed to download s3://{bucket}/{s3_full_path}: {error_message}",
+                error_code=mlflow_error_code,
+            ) from error
 
     def delete_artifacts(self, artifact_path=None):
         (bucket, dest_path) = self.parse_s3_compliant_uri(self.artifact_uri)
