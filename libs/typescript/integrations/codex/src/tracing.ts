@@ -28,6 +28,8 @@ import {
   type LiveSpan,
 } from '@mlflow/core';
 
+import { calculateCost, loadPricing, type LlmCost } from './pricing.js';
+
 import type {
   ChatMessage,
   EventMsgPayload,
@@ -39,6 +41,8 @@ import {
   parseTimestampToNs,
   extractTextFromContent,
   getTokenUsage,
+  getRequestUsage,
+  type RequestUsage,
   getModel,
   buildToolResultMap,
   findTranscriptForThread,
@@ -73,12 +77,14 @@ export async function processNotify(payload: NotifyPayload): Promise<void> {
   const transcriptPath = findTranscriptForThread(sessionId);
   let turnRecords: RolloutLine[] | null = null;
   let model = 'unknown';
+  let requests: RequestUsage[] = [];
 
   if (transcriptPath) {
     const records = readTranscript(transcriptPath);
     if (records.length > 0) {
       turnRecords = getLastTurnRecords(records);
       model = getModel(records);
+      requests = getRequestUsage(records);
     }
   }
 
@@ -89,6 +95,13 @@ export async function processNotify(payload: NotifyPayload): Promise<void> {
   // scale to ~turn_duration + hook_delay with the root as a sliver at the
   // right edge. Opencode uses the same pattern with message.time.created /
   // .completed.
+  const catalog = requests.length ? await loadPricing() : undefined;
+  const costs = new Map(
+    requests.map((request) => [
+      request.record,
+      calculateCost(catalog, request.model, request.usage),
+    ]),
+  );
   const rootStartNs = turnRecords ? findTaskStartedNs(turnRecords) : null;
   const rootEndNs = turnRecords ? findTaskCompleteNs(turnRecords) : null;
 
@@ -99,13 +112,13 @@ export async function processNotify(payload: NotifyPayload): Promise<void> {
     name: 'codex_conversation',
     spanType: SpanType.AGENT,
     inputs: userPrompt,
-    attributes: { model, 'service.name': 'codex' },
+    attributes: { model, 'mlflow.llm.model': model, 'service.name': 'codex' },
     ...(rootStartNs != null ? { startTimeNs: rootStartNs } : {}),
   });
 
   // If we have transcript data, create detailed child spans
   if (turnRecords && turnRecords.length > 0) {
-    createChildSpans(rootSpan, turnRecords, model);
+    createChildSpans(rootSpan, turnRecords, model, requests, costs);
 
     const tokenUsage = getTokenUsage(turnRecords);
     if (tokenUsage) {
@@ -113,6 +126,8 @@ export async function processNotify(payload: NotifyPayload): Promise<void> {
         [TokenUsageKey.INPUT_TOKENS]: tokenUsage.input_tokens,
         [TokenUsageKey.OUTPUT_TOKENS]: tokenUsage.output_tokens,
         [TokenUsageKey.TOTAL_TOKENS]: tokenUsage.total_tokens,
+        cache_read_input_tokens: tokenUsage.cached_input_tokens ?? 0,
+        cache_creation_input_tokens: tokenUsage.cache_write_input_tokens ?? 0,
       });
     }
   } else {
@@ -126,7 +141,7 @@ export async function processNotify(payload: NotifyPayload): Promise<void> {
         model,
         messages: [{ role: 'user', content: userPrompt }],
       },
-      attributes: { model },
+      attributes: { model, 'mlflow.llm.model': model },
     });
     llmSpan.end({
       outputs: {
@@ -149,6 +164,19 @@ export async function processNotify(payload: NotifyPayload): Promise<void> {
         [TraceMetadataKey.TRACE_SESSION]: sessionId,
         [TraceMetadataKey.TRACE_USER]: getCurrentUser(),
       };
+      const priced = [...costs.values()].filter((cost): cost is LlmCost => cost != null);
+      if (!rootSpan.parentId && priced.length === requests.length && priced.length > 0) {
+        trace.info.traceMetadata['mlflow.trace.cost'] = JSON.stringify(
+          priced.reduce(
+            (total, cost) => ({
+              input_cost: total.input_cost + cost.input_cost,
+              output_cost: total.output_cost + cost.output_cost,
+              total_cost: total.total_cost + cost.total_cost,
+            }),
+            { input_cost: 0, output_cost: 0, total_cost: 0 },
+          ),
+        );
+      }
     }
   }
 
@@ -234,6 +262,8 @@ export function createChildSpans(
   parentSpan: LiveSpan,
   turnRecords: RolloutLine[],
   model: string,
+  requests: RequestUsage[] = [],
+  costs = new Map<RolloutLine, LlmCost | undefined>(),
 ): void {
   const toolResults = buildToolResultMap(turnRecords);
   const toolEndTimes = buildToolEndTimes(turnRecords);
@@ -243,7 +273,67 @@ export function createChildSpans(
   // if present. Falls back to null so the LLM span omits startTimeNs.
   let prevBoundaryNs: number | null = findTaskStartedNs(turnRecords);
 
+  const usageByResponse = new Map<RolloutLine, RequestUsage>();
+  const usageByRecord = new Map(requests.map((request) => [request.record, request]));
+  let reply: RolloutLine | undefined;
+  let toolCall: RolloutLine | undefined;
+  for (const record of turnRecords) {
+    const payload = record.payload as ResponseItemPayload;
+    if (record.type === 'response_item') {
+      if (
+        payload.type === 'message' &&
+        payload.role === 'assistant' &&
+        extractTextFromContent(payload.content).trim()
+      ) {
+        reply = record;
+      }
+      if (payload.type === 'function_call' && !toolCall) {
+        toolCall = record;
+      }
+    }
+    const request = usageByRecord.get(record);
+    if (request) {
+      const target = reply ?? toolCall;
+      if (target) {
+        usageByResponse.set(target, request);
+      }
+      reply = toolCall = undefined;
+    }
+  }
+
   const responseItems = turnRecords.filter((record) => record.type === 'response_item');
+
+  function llmCall(record: RolloutLine, index: number, now: number, message: ChatMessage): void {
+    const request = usageByResponse.get(record);
+    const actualModel = request?.model ?? model;
+    const span = startSpan({
+      name: 'llm_call',
+      parent: parentSpan,
+      spanType: SpanType.LLM,
+      startTimeNs: prevBoundaryNs ?? now,
+      inputs: { model: actualModel, messages: reconstructMessages(responseItems, index) },
+      attributes: { model: actualModel, 'mlflow.llm.model': actualModel },
+    });
+    if (request) {
+      span.setAttribute(SpanAttributeKey.TOKEN_USAGE, {
+        input_tokens: request.usage.input_tokens,
+        output_tokens: request.usage.output_tokens,
+        total_tokens: request.usage.total_tokens,
+        cache_read_input_tokens: request.usage.cached_input_tokens ?? 0,
+        cache_creation_input_tokens: request.usage.cache_write_input_tokens ?? 0,
+      });
+      const cost = costs.get(request.record);
+      if (cost) {
+        span.setAttribute('mlflow.llm.cost', cost);
+      }
+    }
+    const end =
+      request?.record.type === 'token_usage_record'
+        ? (parseTimestampToNs(request.record.timestamp) ?? now)
+        : now;
+    span.end({ outputs: { choices: [{ message }] }, endTimeNs: end });
+    prevBoundaryNs = end;
+  }
 
   for (let i = 0; i < responseItems.length; i++) {
     const record = responseItems[i];
@@ -256,24 +346,31 @@ export function createChildSpans(
     if (payload.type === 'message' && payload.role === 'assistant') {
       const text = extractTextFromContent(payload.content);
       if (text.trim()) {
-        const messages = reconstructMessages(responseItems, i);
-        const llmSpan = startSpan({
-          name: 'llm_call',
-          parent: parentSpan,
-          spanType: SpanType.LLM,
-          startTimeNs: prevBoundaryNs ?? timestampNs,
-          inputs: { model, messages },
-          attributes: { model },
-        });
-        llmSpan.end({
-          outputs: {
-            choices: [{ message: { role: 'assistant', content: text } }],
-          },
-          endTimeNs: timestampNs,
-        });
-        prevBoundaryNs = timestampNs;
+        llmCall(record, i, timestampNs, { role: 'assistant', content: text });
       }
     } else if (payload.type === 'function_call') {
+      const request = usageByResponse.get(record);
+      if (request) {
+        const calls = turnRecords
+          .slice(turnRecords.indexOf(record), turnRecords.indexOf(request.record))
+          .filter(
+            (item) =>
+              item.type === 'response_item' &&
+              (item.payload as ResponseItemPayload).type === 'function_call',
+          );
+        llmCall(record, i, timestampNs, {
+          role: 'assistant',
+          content: null,
+          tool_calls: calls.map((item) => {
+            const call = item.payload as ResponseItemPayload;
+            return {
+              id: call.call_id ?? '',
+              type: 'function' as const,
+              function: { name: call.name ?? 'unknown', arguments: call.arguments ?? '{}' },
+            };
+          }),
+        });
+      }
       const callId = payload.call_id ?? '';
       const funcName = payload.name ?? 'unknown';
       let args: Record<string, unknown> = {};

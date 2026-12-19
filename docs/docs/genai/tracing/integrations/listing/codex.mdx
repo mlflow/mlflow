@@ -147,7 +147,7 @@ The OTLP traces can be useful for debugging Codex internals or monitoring perfor
 
 ## Token Usage and Cost
 
-MLflow automatically tracks token usage for each LLM call within Codex conversations. See the [Token Usage and Cost Tracking](/genai/tracing/token-usage-cost) documentation for details.
+MLflow tracks request token usage and calculates cost from its OpenAI model catalog, including cached input and long-context pricing. Repeated usage events are counted once. Cost is omitted for models without a listed price or when the catalog cannot be loaded; set `MLFLOW_MODEL_CATALOG_URI` to a catalog base URL or `file://` directory to use custom or offline prices. See the [Token Usage and Cost Tracking](/genai/tracing/token-usage-cost) documentation for details.
 
 :::note
 Cost is computed based on API pricing. If you are using Codex with a subscription plan rather than per-API-call billing, the computed cost may not reflect your actual spend.

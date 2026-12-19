@@ -1,5 +1,6 @@
 // Track mock spans
 let spanCounter = 0;
+let mockParentId: string | null = null;
 const mockSpans: Record<string, any> = {};
 const mockTraceInfo: {
   traceMetadata: Record<string, string>;
@@ -12,7 +13,7 @@ jest.mock('@mlflow/core', () => {
     init: jest.fn(),
     startSpan: jest.fn((options: any) => {
       const id = `span-${++spanCounter}`;
-      const parentId = options.parent ? options.parent.spanId : null;
+      const parentId = options.parent ? options.parent.spanId : mockParentId;
       const span = {
         name: options.name,
         traceId: 'mock-trace-id',
@@ -81,6 +82,9 @@ jest.mock('@mlflow/core', () => {
 });
 
 import { resolve } from 'path';
+import { mkdtempSync, mkdirSync, copyFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 
 import {
   buildToolStatuses,
@@ -127,10 +131,55 @@ function makeNotifyPayload(overrides?: Partial<NotifyPayload>): NotifyPayload {
 describe('processNotify', () => {
   beforeEach(() => {
     spanCounter = 0;
+    mockParentId = null;
     Object.keys(mockSpans).forEach((key) => delete mockSpans[key]);
     mockTraceInfo.traceMetadata = {};
     jest.clearAllMocks();
   });
+
+  it.each([null, 'existing-parent'])(
+    'prices tool-only and text responses once (parent: %s)',
+    async (parentId) => {
+      mockParentId = parentId;
+      mockTraceInfo.traceMetadata['mlflow.trace.cost'] = 'outer-cost';
+      const directory = mkdtempSync(resolve(tmpdir(), 'mlflow-codex-cost-'));
+      const oldHome = process.env.CODEX_HOME;
+      const oldCatalog = process.env.MLFLOW_MODEL_CATALOG_URI;
+      try {
+        const sessions = resolve(directory, 'sessions/2026/04/05');
+        mkdirSync(sessions, { recursive: true });
+        copyFileSync(
+          resolve(FIXTURES_DIR, 'priced-turn.jsonl'),
+          resolve(sessions, 'rollout-priced-thread.jsonl'),
+        );
+        process.env.CODEX_HOME = directory;
+        process.env.MLFLOW_MODEL_CATALOG_URI = pathToFileURL(FIXTURES_DIR).href;
+        await processNotify(makeNotifyPayload({ 'thread-id': 'priced-thread' }));
+        const llms = getSpansByType('LLM');
+        expect(llms).toHaveLength(2);
+        expect(llms[0].outputs.choices[0].message.tool_calls).toHaveLength(2);
+        expect(llms[0].attributes['mlflow.llm.model']).toBe('priced-model');
+        expect(llms[0].attributes['mlflow.llm.cost'].total_cost).toBeCloseTo(0.00228, 10);
+        expect(llms[1].attributes['mlflow.llm.cost'].total_cost).toBeCloseTo(0.00561, 10);
+        const root = getSpansByType('AGENT')[0];
+        expect(root.attributes['mlflow.chat.tokenUsage'].total_tokens).toBe(3400);
+        if (parentId) {
+          expect(mockTraceInfo.traceMetadata['mlflow.trace.cost']).toBe('outer-cost');
+        } else {
+          expect(
+            JSON.parse(mockTraceInfo.traceMetadata['mlflow.trace.cost']).total_cost,
+          ).toBeCloseTo(0.00789, 10);
+        }
+        expect(flushTraces).toHaveBeenCalled();
+      } finally {
+        if (oldHome === undefined) delete process.env.CODEX_HOME;
+        else process.env.CODEX_HOME = oldHome;
+        if (oldCatalog === undefined) delete process.env.MLFLOW_MODEL_CATALOG_URI;
+        else process.env.MLFLOW_MODEL_CATALOG_URI = oldCatalog;
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('creates an AGENT root span with LLM child', async () => {
     await processNotify(makeNotifyPayload());
