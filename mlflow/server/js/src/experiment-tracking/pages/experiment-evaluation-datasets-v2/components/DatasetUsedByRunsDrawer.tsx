@@ -24,7 +24,10 @@ import { useExperimentEvaluationRunsData } from '../../../components/experiment-
 import { ExperimentPageTabName } from '../../../constants';
 import Routes from '../../../routes';
 import { EvalRunsFilterOperator, quoteFilterValue } from '../../experiment-evaluation-runs/evalRunsFilterFields';
-import { EvalRunsRecentRunsChart } from '../../experiment-evaluation-runs/charts/EvalRunsRecentRunsChart';
+import {
+  EvalRunsRecentRunsChart,
+  type ChartMetricSelection,
+} from '../../experiment-evaluation-runs/charts/EvalRunsRecentRunsChart';
 import { formatEvalRunsNumericValue } from '../../experiment-evaluation-runs/ExperimentEvaluationRunsNumberFormat';
 import { EVAL_RUNS_FILTER_CLAUSES_QUERY_PARAM } from '../../experiment-evaluation-runs/hooks/useEvalRunsFilters';
 import {
@@ -65,7 +68,7 @@ export const DatasetUsedByRunsPanel = ({ datasetName, experimentId, open, onClos
   const navigate = useNavigate();
   const [committedNameFilter, setCommittedNameFilter] = useState('');
   const [createdSortDirection, setCreatedSortDirection] = useState<'asc' | 'desc'>('desc');
-  const [selectedChartMetricKeys, setSelectedChartMetricKeys] = useState<string[] | undefined>();
+  const [chartMetricSelection, setChartMetricSelection] = useState<ChartMetricSelection>();
   const nameSearch = useDebouncedSearchInput({
     committedValue: committedNameFilter,
     onCommit: setCommittedNameFilter,
@@ -298,8 +301,9 @@ export const DatasetUsedByRunsPanel = ({ datasetName, experimentId, open, onClos
               compact
               runs={runs}
               metricKeys={chartMetricKeys}
-              selectedMetricKeys={selectedChartMetricKeys}
-              onSelectedMetricKeysChange={setSelectedChartMetricKeys}
+              selectedMetricKeys={chartMetricSelection?.keys}
+              clearedMetricKeys={chartMetricSelection?.clearedMetricKeys}
+              onSelectedMetricKeysChange={setChartMetricSelection}
             />
             <div
               css={{

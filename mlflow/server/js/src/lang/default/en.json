@@ -727,6 +727,10 @@
     "defaultMessage": "This trace is already in this queue, and you don't have permission to remove it.",
     "description": "Add to review queue: queue option locked because the trace is a member the reviewer cannot remove"
   },
+  "0Nqy3A": {
+    "defaultMessage": "All assessments",
+    "description": "Eval-runs chart: metric picker label when every assessment is selected"
+  },
   "0OljzO": {
     "defaultMessage": "Edit description",
     "description": "experiment page > edit description modal > title"
@@ -1030,6 +1034,10 @@
   "1SDubG": {
     "defaultMessage": "Access endpoint",
     "description": "Quick connect modal access endpoint label"
+  },
+  "1SvLaY": {
+    "defaultMessage": "Unselect all",
+    "description": "Clear all selected assessments in the evaluation runs chart"
   },
   "1T2RpQ": {
     "defaultMessage": "Prompts",
@@ -5799,10 +5807,6 @@
     "defaultMessage": "server.json editor",
     "description": "Aria label for server.json JSON editor"
   },
-  "GHJCu0": {
-    "defaultMessage": "All assessments",
-    "description": "Eval-runs chart: metric picker option for charting every assessment column"
-  },
   "GJWVBA": {
     "defaultMessage": "Inputs",
     "description": "Table subtitle for schema inputs in the model comparison page"
@@ -7179,6 +7183,10 @@
     "defaultMessage": "Inputs / Outputs",
     "description": "Label for the inputs and outputs tab of the model trace explorer."
   },
+  "KWfCHc": {
+    "defaultMessage": "Select all",
+    "description": "Show all toggleable evaluation run columns"
+  },
   "KYJxmN": {
     "defaultMessage": "Machine learning",
     "description": "A short label for custom experiments automatically identified as being focused on machine learning"
@@ -7526,6 +7534,10 @@
   "LiW/yM": {
     "defaultMessage": "Download as SVG",
     "description": "Experiment page > compare runs tab > chart header > download as SVG option"
+  },
+  "LkHwJe": {
+    "defaultMessage": "Select all",
+    "description": "Select all available assessments in the evaluation runs chart"
   },
   "Ll6vbT": {
     "defaultMessage": "Model versions in the `{currentStage}` stage will be moved to the `Archived` stage.",
@@ -8470,6 +8482,10 @@
   "OUR8+0": {
     "defaultMessage": "Permissions",
     "description": "Tab trigger for the user's permissions"
+  },
+  "OVYR/z": {
+    "defaultMessage": "Unselect all",
+    "description": "Hide all toggleable evaluation run columns"
   },
   "OW3pF8": {
     "defaultMessage": "Show {count} more intermediate {count, plural, =1 {step} other {steps}}",
