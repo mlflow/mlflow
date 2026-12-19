@@ -380,7 +380,11 @@ def _log_agent_step(
             attributes={"atif.action_id": action["action_id"]},
             start_time_ns=action_start,
         )
-        action_end = max(action_end, log_subagents(tool, action_id=action["action_id"]))
+        try:
+            action_end = max(action_end, log_subagents(tool, action_id=action["action_id"]))
+        except Exception:
+            tool.end(status=SpanStatusCode.ERROR, end_time_ns=action_end)
+            raise
         status = SpanStatusCode.ERROR if action.get("errored") or action.get("error") else None
         tool.end(outputs=output, status=status, end_time_ns=action_end)
         messages.append({"role": "tool", "tool_call_id": action["action_id"], "content": output})

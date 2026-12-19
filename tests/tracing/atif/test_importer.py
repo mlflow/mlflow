@@ -275,6 +275,21 @@ def test_import_nests_subagents_under_spawning_tool_span():
     assert spans["Bash"].parent_id == sub.span_id
 
 
+def test_import_keeps_partial_trace_when_a_nested_subagent_fails():
+    bad_step = {**_STEPS[2], "end_time": "not-a-time"}
+    sub = _trajectory("sub", [bad_step], parent_trajectory_id="root", parent_reason="subagent")
+    sub[0]["trajectory"]["parent_action_id"] = "spawn_1"
+    records = [_META, *_trajectory("root", [_spawn_step("spawn_1")]), *sub]
+
+    with pytest.raises(MlflowException, match="Invalid ATIF trajectory 'root'"):
+        import_atif(records)
+
+    [trace] = mlflow.search_traces(return_type="list")
+    assert trace.info.state == TraceState.ERROR
+    spans = {s.name: s.status.status_code for s in trace.data.spans}
+    assert spans["Task"] == spans["claude-code"] == SpanStatusCode.ERROR
+
+
 def test_import_links_branch_trajectories_to_parent_trace():
     records = [
         _META,
