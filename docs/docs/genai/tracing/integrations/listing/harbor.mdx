@@ -89,7 +89,7 @@ harbor job resume -p jobs/<job_name> --plugin mlflow
 
 Resuming a finished job runs no trials. The plugin finds the job's run by its `harbor.job_id` tag (or creates it), links any traces that are now in MLflow, and only logs rewards that aren't already on a trace, so you can run it repeatedly.
 
-If the resume reruns failed trials, for example with `-f <error type>`, the traces of the trials it replaces stay linked to the run next to the new trials' traces. The run's metrics only count the new trials.
+If the resume reruns failed trials, for example with `-f <error type>`, the traces of the trials it replaces stay linked to the run next to the new trials' traces. The run's metrics cover the job's current trials, so they leave out the replaced ones.
 
 To upload the trajectories of an existing job as well, export them with `atif2otel` in batch mode first, then resume the job with the `mlflow` plugin. With `harbor-atif2otel` 0.1.1, use a new `MLFLOW_EXPERIMENT_NAME` (see [Known Issues](#known-issues-with-harbor-atif2otel-011)):
 
