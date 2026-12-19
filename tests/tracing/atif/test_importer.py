@@ -6,7 +6,12 @@ import mlflow
 from mlflow.entities import SpanStatusCode, SpanType, TraceState
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.atif import import_atif
-from mlflow.tracing.atif.importer import PARENT_TRAJECTORY_ID_METADATA, TRAJECTORY_ID_METADATA
+from mlflow.tracing.atif.importer import (
+    PARENT_REASON_METADATA,
+    PARENT_TRACE_ID_METADATA,
+    PARENT_TRAJECTORY_ID_METADATA,
+    TRAJECTORY_ID_METADATA,
+)
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
 
 from tests.tracing.helper import skip_when_testing_trace_sdk
@@ -215,3 +220,112 @@ def test_import_rejects_malformed_trajectory(bad_field, error):
     assert all(t.trace_id in str(e.value) for t in traces.values())
     assert (traces["good"].state, traces["bad"].state) == (TraceState.OK, TraceState.ERROR)
     assert traces["bad"].execution_duration == 0
+
+
+def _spawn_step(action_id):
+    return {
+        "step_id": 1,
+        "source": "agent",
+        "start_time": "2026-10-30T18:00:01Z",
+        "end_time": "2026-10-30T18:00:02Z",
+        "actions": [
+            {
+                "action_id": action_id,
+                "name": "Task",
+                "start_time": "2026-10-30T18:00:02Z",
+                "end_time": "2026-10-30T18:00:03Z",
+            }
+        ],
+    }
+
+
+def test_import_nests_subagents_under_spawning_tool_span():
+    records = [
+        _META,
+        *_trajectory("root", [_spawn_step("spawn_1")]),
+        *_trajectory(
+            "sub",
+            _STEPS,
+            parent_trajectory_id="root",
+            parent_reason="subagent",
+            parent_action_id="spawn_1",
+            agent={"name": "reviewer"},
+        ),
+        *_trajectory(
+            "orphan",
+            _STEPS[:1],
+            parent_trajectory_id="root",
+            parent_reason="subagent",
+            parent_action_id="missing",
+            agent={"name": "helper"},
+        ),
+    ]
+
+    [trace_id] = import_atif(records)
+
+    spans = {s.name: s for s in mlflow.get_trace(trace_id).data.spans}
+    root = spans["claude-code"]
+    tool = spans["Task"]
+    sub = spans["reviewer"]
+    orphan = spans["helper"]
+    assert sub.span_type == SpanType.AGENT
+    assert sub.parent_id == tool.span_id
+    assert orphan.parent_id == root.span_id
+    assert sub.get_attribute("atif.trajectory_id") == "sub"
+    assert sub.get_attribute("atif.parent_reason") == "subagent"
+    # The spawning tool span and the root span cover the subagent's run.
+    assert tool.end_time_ns == sub.end_time_ns == root.end_time_ns
+    assert spans["Bash"].parent_id == sub.span_id
+
+
+def test_import_links_branch_trajectories_to_parent_trace():
+    records = [
+        _META,
+        *_trajectory("root", [_spawn_step("spawn_1")]),
+        *_trajectory("sub", _STEPS[:1], parent_trajectory_id="root", parent_reason="subagent"),
+        *_trajectory("sub#retry", _STEPS[2:], parent_trajectory_id="sub", parent_reason="retry"),
+        *_trajectory("fork", _STEPS[:1], parent_trajectory_id="gone", parent_reason="fork"),
+    ]
+
+    root_id, retry_id, fork_id = import_atif(records)
+
+    retry = mlflow.get_trace(retry_id).info.trace_metadata
+    assert retry[PARENT_REASON_METADATA] == "retry"
+    assert retry[PARENT_TRAJECTORY_ID_METADATA] == "sub"
+    # The retried subagent is nested, so the link points at the trace that holds it.
+    assert retry[PARENT_TRACE_ID_METADATA] == root_id
+    assert retry[TraceMetadataKey.TRACE_SESSION] == "sess-1"
+    fork = mlflow.get_trace(fork_id).info.trace_metadata
+    assert fork[PARENT_REASON_METADATA] == "fork"
+    assert PARENT_TRACE_ID_METADATA not in fork
+
+
+def test_import_principal_falls_back_to_parent_then_session():
+    records = [
+        _META,
+        {
+            "type": "session",
+            "session_id": "sess-1",
+            "session": {"principal": {"identifier": "bob"}},
+        },
+        *_trajectory("root", _STEPS[:1]),
+        *_trajectory("alice-root", _STEPS[:1], principal={"identifier": "alice"}),
+        *_trajectory("retry", _STEPS[:1], parent_trajectory_id="alice-root", parent_reason="retry"),
+    ]
+
+    users = [
+        mlflow.get_trace(t).info.trace_metadata[TraceMetadataKey.TRACE_USER]
+        for t in import_atif(records)
+    ]
+
+    assert users == ["bob", "alice", "alice"]
+
+
+def test_import_rejects_lineage_cycles():
+    records = [
+        _META,
+        *_trajectory("a", _STEPS[:1], parent_trajectory_id="b", parent_reason="retry"),
+        *_trajectory("b", _STEPS[:1], parent_trajectory_id="a", parent_reason="retry"),
+    ]
+    with pytest.raises(MlflowException, match="is its own ancestor"):
+        import_atif(records)

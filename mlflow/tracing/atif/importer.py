@@ -1,7 +1,9 @@
 """Import ATIF v2.0 `trajectories` documents (https://atif.harborframework.com) as traces."""
 
+import functools
 import json
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from os import PathLike
 from pathlib import Path
@@ -16,6 +18,8 @@ from mlflow.tracking.fluent import flush_trace_async_logging
 
 TRAJECTORY_ID_METADATA = "mlflow.atif.trajectoryId"
 PARENT_TRAJECTORY_ID_METADATA = "mlflow.atif.parentTrajectoryId"
+PARENT_REASON_METADATA = "mlflow.atif.parentReason"
+PARENT_TRACE_ID_METADATA = "mlflow.atif.parentTraceId"
 _FAILED_STATUSES = {"failed", "cancelled"}
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _METRIC_TO_USAGE = {
@@ -35,6 +39,11 @@ def import_atif(
     """
     Log each trajectory of an ATIF v2.0 `trajectories` document as an MLflow trace.
 
+    Subagent trajectories (``parent_reason: "subagent"``) whose parent is in the same document
+    are nested in the parent's trace, under the tool span that spawned them. Other child
+    trajectories, such as retries and forks, are logged as separate traces that record their
+    parent's trace ID in the ``mlflow.atif.parentTraceId`` metadata.
+
     Args:
         source: Path to an ``.atif.jsonl`` file, the NDJSON text itself, or the parsed records.
         experiment_id: Experiment to log the traces to. Defaults to the active experiment.
@@ -43,6 +52,7 @@ def import_atif(
 
     Returns:
         The IDs of the created traces, in the order their trajectories appear in the document.
+        Nested subagent trajectories don't get a trace of their own.
     """
     records = _load_records(source)
     if run_id and not experiment_id:
@@ -50,33 +60,122 @@ def import_atif(
     if experiment_id:
         # The async exporter only warns about a missing experiment, so the traces would be lost.
         _get_store().get_experiment(experiment_id)
-    trajectories: dict[str, dict[str, Any]] = {}
-    steps: dict[str, list[dict[str, Any]]] = {}
-    for record in records[1:]:
-        match record:
-            case {"type": "trajectory", "trajectory_id": str(tid), "trajectory": dict()}:
-                trajectories[tid] = record
-            case {"type": "step", "trajectory_id": str(tid), "step": dict(step)}:
-                steps.setdefault(tid, []).append(step)
-            # Other row types (session, extension, unknown) carry nothing a trace holds yet.
-
+    doc = _Document(records, experiment_id, tags, run_id)
     trace_ids = []
     # The trajectories already happened, so log them all rather than sampling them.
     with _set_sampling_ratio_override(1.0):
         try:
-            for tid, record in trajectories.items():
+            for tid, record in doc.trajectories.items():
+                if doc.is_nested(record["trajectory"]):
+                    continue
                 try:
-                    _log_trajectory(
-                        record, steps.get(tid, []), experiment_id, tags, run_id, trace_ids
-                    )
+                    trace_ids.append(doc.log_trace(tid))
                 except (AttributeError, KeyError, TypeError, ValueError) as e:
                     raise MlflowException.invalid_parameter_value(
                         f"Invalid ATIF trajectory {tid!r}: {e}. Traces logged so far, with any "
-                        f"partial trace of this trajectory marked ERROR: {trace_ids}"
+                        f"partial trace of this trajectory marked ERROR: {doc.logged}"
                     ) from e
         finally:
             flush_trace_async_logging()
     return trace_ids
+
+
+class _Document:
+    def __init__(
+        self,
+        records: list[dict[str, Any]],
+        experiment_id: str | None,
+        tags: dict[str, str] | None,
+        run_id: str | None,
+    ):
+        self.experiment_id = experiment_id
+        self.tags = tags
+        self.run_id = run_id
+        self.trajectories: dict[str, dict[str, Any]] = {}
+        self.steps: dict[str, list[dict[str, Any]]] = {}
+        self.sessions: dict[str, dict[str, Any]] = {}
+        self.trace_ids: dict[str, str] = {}
+        # Every trace started so far, including a partial one, for error messages.
+        self.logged: list[str] = []
+        self._logging: set[str] = set()
+        for record in records[1:]:
+            match record:
+                case {"type": "trajectory", "trajectory_id": str(tid), "trajectory": dict()}:
+                    self.trajectories[tid] = record
+                case {"type": "step", "trajectory_id": str(tid), "step": dict(step)}:
+                    self.steps.setdefault(tid, []).append(step)
+                case {"type": "session", "session_id": str(sid), "session": dict(session)}:
+                    self.sessions[sid] = session
+                # Extension and unknown rows carry nothing a trace holds yet.
+        action_ids = {
+            (tid, action.get("action_id"))
+            for tid, steps in self.steps.items()
+            for step in steps
+            for action in step.get("actions") or []
+        }
+        # Subagents to nest, keyed by (parent trajectory ID, spawning action ID). The action ID
+        # is None when the parent has no such action; those nest under the parent's root span.
+        self.subagents: dict[tuple[str, str | None], list[str]] = {}
+        for tid, record in self.trajectories.items():
+            trajectory = record["trajectory"]
+            if self.is_nested(trajectory):
+                key = (trajectory["parent_trajectory_id"], trajectory.get("parent_action_id"))
+                if key not in action_ids:
+                    key = (key[0], None)
+                self.subagents.setdefault(key, []).append(tid)
+
+    def is_nested(self, trajectory: dict[str, Any]) -> bool:
+        return (
+            trajectory.get("parent_reason") == "subagent"
+            and trajectory.get("parent_trajectory_id") in self.trajectories
+        )
+
+    def principal(self, record: dict[str, Any]) -> str | None:
+        # Per the spec, a missing principal falls back to the parent trajectory, then the session.
+        seen = set()
+        while record and record["trajectory_id"] not in seen:
+            seen.add(record["trajectory_id"])
+            trajectory = record["trajectory"]
+            if user := (trajectory.get("principal") or {}).get("identifier"):
+                return user
+            parent = self.trajectories.get(trajectory.get("parent_trajectory_id"))
+            if parent is None:
+                session = self.sessions.get(record.get("session_id")) or {}
+                return (session.get("principal") or {}).get("identifier")
+            record = parent
+        return None
+
+    def log_trace(self, tid: str) -> str:
+        if trace_id := self.trace_ids.get(tid):
+            return trace_id
+        record = self.trajectories[tid]
+        if self.is_nested(record["trajectory"]):
+            # A nested subagent lives in the trace of its parent.
+            return self.log_trace(record["trajectory"]["parent_trajectory_id"])
+        if tid in self._logging:
+            raise MlflowException.invalid_parameter_value(
+                f"ATIF trajectory {tid!r} is its own ancestor."
+            )
+        self._logging.add(tid)
+        parent_tid = record["trajectory"].get("parent_trajectory_id")
+        # Log the parent first so this trace can point at the parent's trace ID.
+        parent_trace_id = self.log_trace(parent_tid) if parent_tid in self.trajectories else None
+        root, _ = _log_trajectory(self, record, None, parent_trace_id)
+        self.trace_ids[tid] = root.trace_id
+        return root.trace_id
+
+    def log_subagents(self, parent: LiveSpan, parent_tid: str, action_id: str | None) -> int:
+        # Logs the subagents spawned by `action_id` under `parent` and returns their latest end.
+        end_ns = 0
+        for tid in self.subagents.get((parent_tid, action_id), []):
+            if tid in self._logging:
+                raise MlflowException.invalid_parameter_value(
+                    f"ATIF trajectory {tid!r} is its own ancestor."
+                )
+            self._logging.add(tid)
+            _, child_end = _log_trajectory(self, self.trajectories[tid], parent, None)
+            end_ns = max(end_ns, child_end)
+        return end_ns
 
 
 def _load_records(source: str | PathLike[str] | list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -107,47 +206,58 @@ def _load_records(source: str | PathLike[str] | list[dict[str, Any]]) -> list[di
 
 
 def _log_trajectory(
+    doc: _Document,
     record: dict[str, Any],
-    steps: list[dict[str, Any]],
-    experiment_id: str | None,
-    tags: dict[str, str] | None,
-    run_id: str | None,
-    trace_ids: list[str],
-) -> None:
+    parent_span: LiveSpan | None,
+    parent_trace_id: str | None,
+) -> tuple[LiveSpan, int]:
+    tid = record["trajectory_id"]
     trajectory = record["trajectory"]
     agent = trajectory.get("agent") or {}
     # Readers must accept protojson decimal-string integers.
-    steps = sorted(steps, key=lambda s: int(s.get("step_id") or 0))
+    steps = sorted(doc.steps.get(tid, []), key=lambda s: int(s.get("step_id") or 0))
     start_ns = (
         _first_time(trajectory.get("start_time"), *(s.get("start_time") for s in steps))
+        or (parent_span and parent_span.start_time_ns)
         or time.time_ns()
     )
 
-    metadata = {TRAJECTORY_ID_METADATA: record["trajectory_id"]}
-    if session_id := record.get("session_id"):
-        metadata[TraceMetadataKey.TRACE_SESSION] = session_id
-    if user := (trajectory.get("principal") or {}).get("identifier"):
-        metadata[TraceMetadataKey.TRACE_USER] = user
-    if parent_id := trajectory.get("parent_trajectory_id"):
-        metadata[PARENT_TRAJECTORY_ID_METADATA] = parent_id
-    if run_id:
-        metadata[TraceMetadataKey.SOURCE_RUN] = run_id
+    attributes = {f"atif.agent.{k}": agent[k] for k in ("name", "version") if agent.get(k)}
+    if parent_span:
+        attributes["atif.trajectory_id"] = tid
+        attributes["atif.parent_reason"] = trajectory["parent_reason"]
+        trace_kwargs = {"parent_span": parent_span}
+    else:
+        metadata = {TRAJECTORY_ID_METADATA: tid}
+        if session_id := record.get("session_id"):
+            metadata[TraceMetadataKey.TRACE_SESSION] = session_id
+        if user := doc.principal(record):
+            metadata[TraceMetadataKey.TRACE_USER] = user
+        if parent_id := trajectory.get("parent_trajectory_id"):
+            metadata[PARENT_TRAJECTORY_ID_METADATA] = parent_id
+        if reason := trajectory.get("parent_reason"):
+            metadata[PARENT_REASON_METADATA] = reason
+        if parent_trace_id:
+            metadata[PARENT_TRACE_ID_METADATA] = parent_trace_id
+        if doc.run_id:
+            metadata[TraceMetadataKey.SOURCE_RUN] = doc.run_id
+        trace_kwargs = {"tags": doc.tags, "metadata": metadata, "experiment_id": doc.experiment_id}
 
     root = start_span_no_context(
         name=trajectory.get("title") or agent.get("name") or "atif-trajectory",
         span_type=SpanType.AGENT,
         inputs=_first_text(steps, "user"),
-        attributes={f"atif.agent.{k}": agent[k] for k in ("name", "version") if agent.get(k)},
-        tags=tags,
-        metadata=metadata,
-        experiment_id=experiment_id,
+        attributes=attributes,
         start_time_ns=start_ns,
+        **trace_kwargs,
     )
     if isinstance(root, NoOpSpan):
         raise MlflowException(
             "Tracing is disabled; enable it with `mlflow.tracing.enable()` to import ATIF."
         )
-    trace_ids.append(root.trace_id)
+    if parent_span is None:
+        doc.logged.append(root.trace_id)
+    log_subagents = functools.partial(doc.log_subagents, parent_tid=tid)
 
     end_ns = start_ns
     try:
@@ -160,11 +270,21 @@ def _log_trajectory(
             if step.get("source") == "agent":
                 step_end = max(
                     step_end,
-                    _log_agent_step(root, step, messages, agent.get("model"), step_start, step_end),
+                    _log_agent_step(
+                        root,
+                        step,
+                        messages,
+                        agent.get("model"),
+                        step_start,
+                        step_end,
+                        log_subagents,
+                    ),
                 )
             elif text := _text(step.get("content")):
                 messages.append({"role": step.get("source"), "content": text})
             end_ns = max(end_ns, step_end)
+        # Subagents whose spawning action is unknown hang off the trajectory's root span.
+        end_ns = max(end_ns, log_subagents(root, action_id=None))
         end_ns = max(end_ns, _parse_time(trajectory.get("end_time")) or end_ns)
     except Exception:
         root.end(status=SpanStatusCode.ERROR, end_time_ns=end_ns)
@@ -172,6 +292,7 @@ def _log_trajectory(
 
     status = SpanStatusCode.ERROR if trajectory.get("status") in _FAILED_STATUSES else None
     root.end(outputs=_first_text(steps[::-1], "agent"), status=status, end_time_ns=end_ns)
+    return root, end_ns
 
 
 def _log_agent_step(
@@ -181,6 +302,7 @@ def _log_agent_step(
     default_model: dict[str, Any] | None,
     start_ns: int,
     end_ns: int,
+    log_subagents: Callable[..., int],
 ) -> int:
     model = step.get("model") or default_model or {}
     attributes: dict[str, Any] = {
@@ -249,6 +371,7 @@ def _log_agent_step(
             attributes={"atif.action_id": action["action_id"]},
             start_time_ns=action_start,
         )
+        action_end = max(action_end, log_subagents(tool, action_id=action["action_id"]))
         status = SpanStatusCode.ERROR if action.get("errored") or action.get("error") else None
         tool.end(outputs=output, status=status, end_time_ns=action_end)
         messages.append({"role": "tool", "tool_call_id": action["action_id"], "content": output})
