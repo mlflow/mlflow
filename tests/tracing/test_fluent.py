@@ -3489,3 +3489,17 @@ def test_span_description_default_none():
         for span in trace.data.spans:
             assert span.description is None
             assert SpanAttributeKey.DESCRIPTION not in span.attributes
+
+
+@pytest.mark.skipif(IS_TRACING_SDK_ONLY, reason="Requires the tracking store")
+def test_search_sessions_keeps_apostrophe_lookalikes_separate():
+    expected = {
+        session_id: {_create_trace_with_session(session_id, "turn")}
+        for session_id in ["user's-session", "user''s-session"]
+    }
+
+    sessions = mlflow.search_sessions()
+
+    assert {
+        session.id: {trace.info.trace_id for trace in session} for session in sessions
+    } == expected

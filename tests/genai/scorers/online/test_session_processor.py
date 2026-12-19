@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import mlflow
 from mlflow.entities import AssessmentSource, AssessmentSourceType, Trace, TraceData, TraceInfo
 from mlflow.entities.assessment import Assessment, Feedback
 from mlflow.entities.trace_location import (
@@ -32,6 +33,7 @@ from mlflow.genai.scorers.online.session_processor import (
 )
 from mlflow.genai.scorers.online.trace_loader import OnlineTraceLoader
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
+from mlflow.tracking._tracking_service.utils import _get_store
 
 
 def make_online_scorer(scorer, sample_rate: float = 1.0, filter_string: str | None = None):
@@ -992,3 +994,51 @@ def test_process_sessions_no_session_level_warning_without_level(
         processor.process_sessions()
 
     assert not [c for c in mock_warning.call_args_list if "session_level" in str(c)]
+
+
+@pytest.mark.parametrize(
+    "session_id",
+    [
+        "plain-session",
+        "user's-session",
+        "user''s-session",
+        'user\'s "session"',
+        r"team\user's-session",
+        "équipe's-session",
+    ],
+)
+def test_fetch_session_traces_matches_exact_session_id(db_uri, monkeypatch, session_id):
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "false")
+    mlflow.set_tracking_uri(db_uri)
+    experiment_id = mlflow.set_experiment("quoted-sessions").experiment_id
+
+    def log_turn(value, evaluation_run=False):
+        with mlflow.start_span(name="turn") as span:
+            metadata = {TraceMetadataKey.TRACE_SESSION: value}
+            if evaluation_run:
+                metadata[TraceMetadataKey.SOURCE_RUN] = "evaluation-run"
+            mlflow.update_current_trace(metadata=metadata)
+            span.set_inputs({"message": "hello"})
+            span.set_outputs("hello")
+        return span.trace_id
+
+    expected_ids = [log_turn(session_id), log_turn(session_id)]
+    log_turn(session_id + "-other")
+    log_turn(session_id.replace("'", "''") if "'" in session_id else "unrelated")
+    log_turn(session_id, evaluation_run=True)
+    traces = [mlflow.get_trace(trace_id) for trace_id in expected_ids]
+    session = make_completed_session(
+        session_id,
+        min(trace.info.timestamp_ms for trace in traces),
+        max(trace.info.timestamp_ms for trace in traces) + 10000,
+    )
+    processor = OnlineSessionScoringProcessor.create(
+        experiment_id=experiment_id, online_scorers=[], tracking_store=_get_store(db_uri)
+    )
+
+    result = processor._fetch_session_traces(session)
+
+    assert [trace.info.trace_id for trace in result] == expected_ids
+    assert all(
+        trace.info.trace_metadata[TraceMetadataKey.TRACE_SESSION] == session_id for trace in result
+    )
