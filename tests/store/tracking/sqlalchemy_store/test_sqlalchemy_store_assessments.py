@@ -481,6 +481,37 @@ def test_create_assessment_with_overrides(store_and_trace_info):
     assert retrieved_original.value == "poor"
 
 
+def test_create_expectation_with_rationale_and_overrides(store_and_trace_info):
+    store, trace_info = store_and_trace_info
+
+    original = store.create_assessment(
+        Expectation(
+            trace_id=trace_info.request_id,
+            name="should_escalate",
+            value="yes",
+            rationale="Asked for a human twice.",
+        )
+    )
+    override = store.create_assessment(
+        Expectation(
+            trace_id=trace_info.request_id,
+            name="should_escalate",
+            value="no",
+            rationale="Changed my mind.",
+            overrides=original.assessment_id,
+        )
+    )
+
+    retrieved_override = store.get_assessment(trace_info.request_id, override.assessment_id)
+    assert retrieved_override.rationale == "Changed my mind."
+    assert retrieved_override.overrides == original.assessment_id
+    assert retrieved_override.valid is True
+
+    retrieved_original = store.get_assessment(trace_info.request_id, original.assessment_id)
+    assert retrieved_original.rationale == "Asked for a human twice."
+    assert retrieved_original.valid is False
+
+
 def test_create_assessment_override_nonexistent(store_and_trace_info):
     store, trace_info = store_and_trace_info
 
