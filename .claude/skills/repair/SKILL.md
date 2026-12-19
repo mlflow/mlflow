@@ -36,10 +36,19 @@ Do not change files in `$trusted_checkout`, create commits, or execute repair ac
 ## Fixing failures the PR causes
 
 On a triage PR (`author` is `mlflow-app`, `head_ref` starts with `triage/`, and
-`cross_repository` is false), propose a `fix` when the PR's changes cause a failure. Fix the
-code, not the test: never skip, xfail or delete a test, loosen an assertion, or change what a
-test checks. If the test is wrong or the fix needs a design decision, choose no action and say
-why. Only change files under the paths in `$trusted_checkout/.claude/skills/patch-paths.txt`.
+`cross_repository` is false), propose a `fix` when the PR's changes cause a failure.
+Prefer fixing the implementation.
+
+You may update a stale expected value only when the PR explicitly establishes the new
+behavior. For example, if the PR adds a serialized field with a documented default, add
+that field and default to the expected dictionary. Cite the evidence in the rationale.
+The failing output alone is insufficient.
+
+Limit test edits to the expected value. Preserve test inputs and coverage. Never skip,
+xfail or delete a test, remove an assertion, or weaken a check. If the intended behavior
+is unclear or the fix requires a design decision, choose no action and explain why.
+
+Only change files under the paths in `$trusted_checkout/.claude/skills/patch-paths.txt`.
 Run the failing tests and pre-commit on the changed files, then write the patch from
 `$pr_checkout`:
 
