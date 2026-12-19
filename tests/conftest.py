@@ -31,6 +31,7 @@ from mlflow.environment_variables import (
     _MLFLOW_TESTING,
     MLFLOW_ENABLE_ASYNC_TRACE_LOGGING,
     MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_ENV_ROOT,
     MLFLOW_TRACKING_URI,
     MLFLOW_WORKSPACE,
     MLFLOW_WORKSPACE_STORE_URI,
@@ -223,6 +224,22 @@ def pytest_configure(config: pytest.Config):
     except ImportError:
         pass
 
+    if worker := os.environ.get("PYTEST_XDIST_WORKER"):
+        # Workers share `$HOME`. Without separate directories, two workers would build the same
+        # virtualenv or conda environment at once, `clean_up_envs` would delete environments
+        # another worker is using, and conda's package cache can corrupt under concurrent use
+        # (https://github.com/conda/conda/issues/8870). Inherited values are overridden because
+        # they would be shared by every worker.
+        worker_root = Path.home() / ".mlflow" / "xdist" / worker
+        os.environ[MLFLOW_ENV_ROOT.name] = str(worker_root / "envs")
+        os.environ["CONDA_ENVS_PATH"] = str(worker_root / "conda_envs")
+        os.environ["CONDA_PKGS_DIRS"] = str(worker_root / "conda_pkgs")
+        # conda lists environments from the shared `~/.conda/environments.txt` as well as from
+        # `CONDA_ENVS_PATH`. Without this, `get_or_create_conda_env` would find another worker's
+        # environment by name, skip creating it, and fail to activate it from this worker's
+        # `CONDA_ENVS_PATH`.
+        os.environ["CONDA_REGISTER_ENVS"] = "false"
+
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_cmdline_main(config: pytest.Config):
@@ -263,7 +280,9 @@ _test_results: list[TestResult] = []
 @dataclass
 class ProfileResult:
     nodeid: str
-    stats: pstats.Stats
+    # Formatted rather than `pstats.Stats` so that pytest-xdist workers can send it to the
+    # controller (see `pytest_sessionfinish`).
+    formatted_stats: str
 
 
 _profile_tests: set[str] = set()
@@ -556,13 +575,39 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
 
     # Store profile results
     if profiler:
-        stats = pstats.Stats(profiler)
-        _profile_results.append(ProfileResult(nodeid=item.nodeid, stats=stats))
+        formatted_stats = _format_profile_stats(pstats.Stats(profiler))
+        _profile_results.append(ProfileResult(nodeid=item.nodeid, formatted_stats=formatted_stats))
 
     _test_results.append(
         TestResult(path=item.path, test_name=item.name, execution_time=total_duration)
     )
     return True  # Indicate that we handled this protocol
+
+
+def pytest_sessionfinish(session: pytest.Session):
+    # Under pytest-xdist, tests run in workers but `pytest_terminal_summary` runs in the
+    # controller, so each worker sends its results there (see `pytest_testnodedown`).
+    if (workeroutput := getattr(session.config, "workeroutput", None)) is not None:
+        workeroutput["mlflow_test_results"] = [
+            (str(r.path), r.test_name, r.execution_time) for r in _test_results
+        ]
+        workeroutput["mlflow_profile_results"] = [
+            (r.nodeid, r.formatted_stats) for r in _profile_results
+        ]
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    # A worker that crashed may not have sent any output.
+    workeroutput = getattr(node, "workeroutput", {})
+    _test_results.extend(
+        TestResult(path=Path(path), test_name=test_name, execution_time=execution_time)
+        for path, test_name, execution_time in workeroutput.get("mlflow_test_results", [])
+    )
+    _profile_results.extend(
+        ProfileResult(nodeid=nodeid, formatted_stats=formatted_stats)
+        for nodeid, formatted_stats in workeroutput.get("mlflow_profile_results", [])
+    )
 
 
 def pytest_runtest_setup(item):
@@ -723,8 +768,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         for profile_result in _profile_results:
             terminalreporter.write(f"\nProfile for: {profile_result.nodeid}\n")
             terminalreporter.write("-" * 80 + "\n")
-            formatted_stats = _format_profile_stats(profile_result.stats)
-            terminalreporter.write(formatted_stats)
+            terminalreporter.write(profile_result.formatted_stats)
             terminalreporter.write("\n")
 
         terminalreporter.write("::endgroup::\n")
@@ -1095,6 +1139,11 @@ def clean_up_mlruns_directory(request):
     if "GITHUB_ACTIONS" not in os.environ:
         return
 
+    # Experiments other than Default keep artifacts under the shared `./mlruns`, so deleting it
+    # here would remove artifacts that other pytest-xdist workers are still using.
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        return
+
     mlruns_dir = os.path.join(request.config.rootpath, "mlruns")
     if os.path.exists(mlruns_dir):
         shutil.rmtree(mlruns_dir, onerror=_log_rmtree_error)
@@ -1131,6 +1180,8 @@ def clean_up_envs():
             conda_info = json.loads(subprocess.check_output(["conda", "info", "--json"], text=True))
             root_prefix = conda_info["root_prefix"]
             regex = re.compile(r"mlflow-\w{32,}")
+            # Under pytest-xdist, `conda info` lists only this worker's environments (see
+            # `CONDA_REGISTER_ENVS` in `pytest_configure`).
             for env in conda_info["envs"]:
                 if env == root_prefix:
                     continue
