@@ -166,10 +166,10 @@ from mlflow.tracing.utils import (
     generate_request_id_v2,
     try_json_loads,
 )
-from mlflow.tracing.utils.prompt import update_linked_prompts_tag
 from mlflow.tracing.utils.artifact_utils import (
     get_archive_uri_for_trace,
 )
+from mlflow.tracing.utils.prompt import update_linked_prompts_tag
 from mlflow.tracing.utils.truncation import _get_truncated_preview, _replace_nul
 from mlflow.utils import chunk_list
 from mlflow.utils.mlflow_tags import (
@@ -2396,7 +2396,12 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     prompt_version = str(
                         _try_parse_json_string(span_attributes.get(GenAiSemconvKey.PROMPT_VERSION))
                     )
-                    if isinstance(prompt_name, str) and prompt_name and prompt_version.isascii() and prompt_version.isdigit():
+                    if (
+                        isinstance(prompt_name, str)
+                        and prompt_name
+                        and prompt_version.isascii()
+                        and prompt_version.isdigit()
+                    ):
                         linked_prompts[(prompt_name, int(prompt_version))] = None
                     # Get cost for span metrics
                     span_cost = span_attributes.get(SpanAttributeKey.LLM_COST)
@@ -3005,7 +3010,9 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                         _logger.debug("Replacing malformed linked prompts tag on %s", trace_id)
                         value = update_linked_prompts_tag(None, agg.linked_prompts)
                     session.merge(
-                        SqlTraceTag(request_id=trace_id, key=TraceTagKey.LINKED_PROMPTS, value=value)
+                        SqlTraceTag(
+                            request_id=trace_id, key=TraceTagKey.LINKED_PROMPTS, value=value
+                        )
                     )
 
         # The `prompt` search filter reads entity associations, which live in the tracking store.
