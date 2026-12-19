@@ -542,6 +542,12 @@ describe('IN list typeahead', () => {
     expect(parseTraceSearchQuery('lost in thought', fields, searchFields).structured).toBe(false);
   });
 
+  test('closes the list when the selected suggestion matches the current item', () => {
+    const [option] = getTraceSearchQuerySuggestions("state IN ('OK', 'error'", fields, searchFields);
+    expect(option.query).toBe("state IN ('OK', 'ERROR')");
+    expect(parseTraceSearchQuery(option.query, fields, searchFields).clause?.values).toEqual(['OK', 'ERROR']);
+  });
+
   test('offers the matching unused candidate and keeps the list editable', () => {
     expect(getTraceSearchQuerySuggestions('state I', fields, searchFields)).toEqual([
       expect.objectContaining({ kind: 'operator', query: 'state IN (' }),

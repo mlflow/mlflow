@@ -669,11 +669,13 @@ export const getTraceSearchQuerySuggestions = (
         )
         .map(({ value }) => {
           const list = formatTraceSearchValueList([...selected, value]);
+          const completesItem =
+            field.valueInput === 'select' ? prefix === value.toLocaleLowerCase() : parsed.prefix === value;
           return {
             id: `query-value:${field.id}:IN:${value}`,
             kind: 'value' as const,
             label: `${displayLabel} IN ${list}`,
-            query: `${queryPrefix} IN ${list.slice(0, -1)}`,
+            query: `${queryPrefix} IN ${completesItem ? list : list.slice(0, -1)}`,
           };
         }),
     );
