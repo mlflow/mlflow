@@ -558,36 +558,93 @@ def test_force_only_bypasses_duplicate_check(
 
 
 @pytest.mark.parametrize(
-    ("previous", "elapsed", "retry"),
+    ("elapsed", "attempts", "expected"),
     [
-        ({"base_sha": "old", "actions": []}, timedelta(hours=8), True),
-        ({"base_sha": "old", "actions": []}, timedelta(hours=8, seconds=-1), False),
-        ({"base_sha": "tip", "actions": []}, timedelta(days=1), False),
-        ({"actions": []}, timedelta(days=1), False),
-        ({"base_sha": "old", "actions": ["rerun"]}, timedelta(days=1), False),
-        ({"base_sha": "old", "actions": ["patch"]}, timedelta(days=1), False),
+        (timedelta(hours=24, seconds=-1), 1, "context already processed: original"),
+        (timedelta(hours=24), 1, None),
+        (timedelta(hours=24), 5, "PR budget exhausted (5 attempts)"),
     ],
 )
 def test_no_action_cooldown(
     cli: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
-    previous: dict[str, Any],
     elapsed: timedelta,
-    retry: bool,
+    attempts: int,
+    expected: str | None,
 ) -> None:
     monkeypatch.delenv("REPAIR_FORCE", raising=False)
     recorded_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    clock = Mock(wraps=datetime)
-    clock.now.return_value = recorded_at + elapsed
+    clock = Mock(wraps=datetime, now=Mock(return_value=recorded_at + elapsed))
     monkeypatch.setattr(cli, "datetime", clock)
-    entry = previous | {"run_url": "original", "recorded_at": recorded_at.isoformat()}
+    entry = {
+        "run_url": "original",
+        "recorded_at": recorded_at.isoformat(),
+        "base_sha": "old",
+        "actions": [],
+    }
     history = {cli.context_hash(CONTEXT): entry}
-    if retry:
-        assert cli.skip_reason(CONTEXT, history) is None
-        history.update({str(i): {} for i in range(cli.PR_BUDGET - 1)})
-        assert "budget exhausted" in cli.skip_reason(CONTEXT, history)
-    else:
-        assert cli.skip_reason(CONTEXT, history) == "context already processed: original"
+    history.update({str(i): {} for i in range(attempts - 1)})
+    assert cli.skip_reason(CONTEXT, history) == expected
+    clock.now.assert_called_once_with(timezone.utc)
+    clock.fromisoformat.assert_called_once_with(entry["recorded_at"])
+
+
+@pytest.mark.parametrize(
+    "previous",
+    [
+        {"base_sha": "tip", "actions": []},
+        {"actions": []},
+        {"base_sha": "old", "actions": ["rerun"]},
+        {"base_sha": "old", "actions": ["patch"]},
+        {"base_sha": "old", "actions": ["merge_base"]},
+    ],
+)
+def test_skip_duplicate_without_checking_time(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, previous: dict[str, Any]
+) -> None:
+    monkeypatch.delenv("REPAIR_FORCE", raising=False)
+    clock = Mock()
+    monkeypatch.setattr(cli, "datetime", clock)
+    history = {cli.context_hash(CONTEXT): previous | {"run_url": "original"}}
+    assert cli.skip_reason(CONTEXT, history) == "context already processed: original"
+    clock.now.assert_not_called()
+    clock.fromisoformat.assert_not_called()
+
+
+def test_no_action_retry_leaves_budget_for_new_failures(
+    cli: ModuleType, args: argparse.Namespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("REPAIR_FORCE", raising=False)
+    monkeypatch.setenv("REPAIR_OUTCOME", "success")
+    comment = {
+        "id": "comment",
+        "author": BOT,
+        "body": f"{cli.HISTORY_MARKER}\n```json\n{{}}\n```",
+    }
+    pr = {"id": "pr", "comments": {"nodes": [comment], "pageInfo": {"hasNextPage": False}}}
+    fetch = Mock(return_value=pr)
+    graphql = Mock()
+    monkeypatch.setattr(cli, "fetch_pr_comments", fetch)
+    monkeypatch.setattr(cli, "graphql", graphql)
+    args.result_path.write_text(json.dumps({"actions": [], "head_after": CONTEXT["head_sha"]}))
+    history: dict[str, Any] = {}
+    for base in ("first", "second"):
+        context = CONTEXT | {"base_sha": base}
+        assert cli.skip_reason(context, history) is None
+        args.context_path.write_text(json.dumps(context))
+        args.run_url = f"run-{base}"
+        assert cli.record(args) == 0
+        comment["body"] = graphql.call_args_list[-2].kwargs["body"]
+        _, history = cli.read_history(pr)
+        history[cli.context_hash(context)]["recorded_at"] = "2020-01-01T00:00:00+00:00"
+
+    assert fetch.call_count == 2
+    assert graphql.call_count == 4
+    assert len(history) == 2
+    assert cli.skip_reason(CONTEXT, history) == "context already processed: run-second"
+    assert cli.skip_reason(CONTEXT | {"head_sha": "new"}, history) is None
+    new_failure = CONTEXT | {"failed_runs": [{"run_id": 4, "job_runs": []}]}
+    assert cli.skip_reason(new_failure, history) is None
 
 
 @pytest.mark.parametrize(

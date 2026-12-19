@@ -21,7 +21,7 @@ CHECK_PAGE_SIZE = 20
 CONNECTION_BATCH_SIZE = 20
 REPO = "mlflow/mlflow"
 PR_BUDGET = 5
-NO_ACTION_COOLDOWN = timedelta(hours=8)
+NO_ACTION_COOLDOWN = timedelta(hours=24)
 HISTORY_MARKER = "<!-- repair-history-v2 -->"
 APP = "mlflow-app[bot]"
 APP_ID = 191841109
@@ -280,9 +280,10 @@ def context_hash(context: dict[str, Any]) -> str:
 def skip_reason(context: dict[str, Any], history: dict[str, Any]) -> str | None:
     entry = history.get(context_hash(context))
     if entry and os.environ.get("REPAIR_FORCE") != "true":
-        # An upstream change may unblock a previous no-action plan. Older entries lack a base SHA.
+        # Give the same failure one more attempt after an upstream change.
         retry_no_action = (
             entry.get("actions") == []
+            and not entry.get("replayed")
             and "base_sha" in entry
             and entry["base_sha"] != context["base_sha"]
             and datetime.now(timezone.utc) - datetime.fromisoformat(entry["recorded_at"])
@@ -522,6 +523,7 @@ def record(args: argparse.Namespace) -> int:
         "run_url": args.run_url,
         "head_sha": context["head_sha"],
         "base_sha": context["base_sha"],
+        "replayed": previous is not None,
         "outcome": os.environ["REPAIR_OUTCOME"],
         "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
