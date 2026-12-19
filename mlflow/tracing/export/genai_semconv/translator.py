@@ -52,12 +52,15 @@ _TOKEN_USAGE_TO_GENAI_KEY: dict[str, str] = {
 }
 
 
-def translate_span_to_genai(span: ReadableSpan) -> ReadableSpan:
+def translate_span_to_genai(span: ReadableSpan, conversation_id: str | None = None) -> ReadableSpan:
     """
     Translate a single MLflow span to GenAI Semantic Convention format.
 
     Args:
         span: The original OTel ReadableSpan with mlflow.* attributes.
+        conversation_id: The session ID of the trace the span belongs to, emitted as
+            ``gen_ai.conversation.id``. The session is trace metadata, not a span attribute,
+            so the caller must look it up.
 
     Returns:
         A new ReadableSpan with GenAI semconv attributes.
@@ -69,6 +72,9 @@ def translate_span_to_genai(span: ReadableSpan) -> ReadableSpan:
     if not genai_attrs:
         # No GenAI mapping — strip mlflow.* attrs and pass through
         return _create_passthrough_span(span, original_attrs)
+
+    if conversation_id:
+        genai_attrs[GenAiSemconvKey.CONVERSATION_ID] = conversation_id
 
     # Phase 2: Format-specific message translation via converter
     message_format = get_otel_attribute(span, SpanAttributeKey.MESSAGE_FORMAT)

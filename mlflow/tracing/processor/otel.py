@@ -11,9 +11,14 @@ from mlflow.environment_variables import (
     MLFLOW_ENABLE_OTEL_GENAI_SEMCONV,
     MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT,
 )
-from mlflow.tracing.constant import TRACE_SCHEMA_VERSION, TRACE_SCHEMA_VERSION_KEY, SpanAttributeKey
+from mlflow.tracing.constant import (
+    TRACE_SCHEMA_VERSION,
+    TRACE_SCHEMA_VERSION_KEY,
+    SpanAttributeKey,
+    TraceMetadataKey,
+)
 from mlflow.tracing.processor.otel_metrics_mixin import OtelMetricsMixin
-from mlflow.tracing.trace_manager import InMemoryTraceManager
+from mlflow.tracing.trace_manager import InMemoryTraceManager, ManagerTrace
 from mlflow.tracing.utils import generate_trace_id_v3
 
 _logger = logging.getLogger(__name__)
@@ -67,6 +72,7 @@ class OtelSpanProcessor(OtelMetricsMixin, BatchSpanProcessor):
         if self._export_metrics:
             self.record_metrics_for_span(span)
 
+        manager_trace = None
         if self._should_register_traces and not span.parent:
             manager_trace = self._trace_manager.pop_trace(span.context.trace_id)
             # Emit user-defined tags as individual span attributes so they survive OTLP export
@@ -78,7 +84,7 @@ class OtelSpanProcessor(OtelMetricsMixin, BatchSpanProcessor):
                     _logger.debug("Failed to emit trace tags as span attributes", exc_info=True)
 
         if MLFLOW_ENABLE_OTEL_GENAI_SEMCONV.get():
-            span = self._translate_span(span)
+            span = self._translate_span(span, manager_trace)
 
         super().on_end(span)
 
@@ -107,11 +113,29 @@ class OtelSpanProcessor(OtelMetricsMixin, BatchSpanProcessor):
         span._attributes = attributes
         return span
 
-    def _translate_span(self, span: OTelReadableSpan) -> OTelReadableSpan:
+    def _get_session_id(
+        self, span: OTelReadableSpan, manager_trace: ManagerTrace | None
+    ) -> str | None:
+        # The root span's trace is already popped, while child spans end before the root
+        # and can still read the live trace.
+        if manager_trace is not None:
+            return manager_trace.trace.info.trace_metadata.get(TraceMetadataKey.TRACE_SESSION)
+        trace_manager = InMemoryTraceManager.get_instance()
+        if trace_id := trace_manager.get_mlflow_trace_id_from_otel_id(span.context.trace_id):
+            with trace_manager.get_trace(trace_id) as trace:
+                if trace is not None:
+                    return trace.info.trace_metadata.get(TraceMetadataKey.TRACE_SESSION)
+        return None
+
+    def _translate_span(
+        self, span: OTelReadableSpan, manager_trace: ManagerTrace | None = None
+    ) -> OTelReadableSpan:
         try:
             from mlflow.tracing.export.genai_semconv.translator import translate_span_to_genai
 
-            return translate_span_to_genai(span)
+            return translate_span_to_genai(
+                span, conversation_id=self._get_session_id(span, manager_trace)
+            )
         except Exception:
             _logger.debug("Failed to translate span to GenAI semconv", exc_info=True)
             return span
