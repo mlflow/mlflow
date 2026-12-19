@@ -645,6 +645,27 @@
       },
       "last_updated_at": "2026-12-17"
     },
+    "databricks-deepseek-v4-1-flash-1214-fast": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 384000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.3,
+        "output_per_million_tokens": 1.2,
+        "cache_read_per_million_tokens": 0.006,
+        "cache_write_per_million_tokens": 0.3
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-19"
+    },
     "databricks-deepseek-v4-flash-0731": {
       "mode": "chat",
       "context_window": {
