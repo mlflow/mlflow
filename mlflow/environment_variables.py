@@ -85,10 +85,12 @@ class _BooleanEnvironmentVariable(_EnvironmentVariable):
             )
             return val.lower() in ["true", "1"]
 
-        if not self.defined:
+        if (val := os.environ.get(self.name)) is None:
             return self.default
 
-        val = os.environ.get(self.name)
+        return self.parse(val)
+
+    def parse(self, val: str) -> bool:
         lowercased = val.lower()
         if lowercased not in ["true", "false", "1", "0"]:
             raise ValueError(
@@ -619,6 +621,16 @@ MLFLOW_AUTH_ADMIN_USERNAME = _EnvironmentVariable("MLFLOW_AUTH_ADMIN_USERNAME", 
 #: longer accepts, it is also used once at startup to replace that password.
 #: (default: ``None``)
 MLFLOW_AUTH_ADMIN_PASSWORD = _EnvironmentVariable("MLFLOW_AUTH_ADMIN_PASSWORD", str, None)
+
+#: Specifies the key that MLflow Authentication encrypts page tokens with when a registered model
+#: or model version search can match rows the caller may not read. It must be 32 random bytes,
+#: base64-encoded (for example, the output of ``openssl rand -base64 32``), and the same on every
+#: server and worker. Without it those searches return the same pages, but every request reads
+#: the listing again from its start.
+#: (default: ``None``)
+MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY = _EnvironmentVariable(
+    "MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY", str, None
+)
 
 #: Specifies and takes precedence for setting the UC OSS basic/bearer auth on http requests.
 #: (default: ``None``)

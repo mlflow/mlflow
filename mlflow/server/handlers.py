@@ -144,6 +144,7 @@ from mlflow.prompt.registry_utils import validate_prompt_version_tag_key_is_muta
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
+    ENDPOINT_NOT_FOUND,
     FEATURE_DISABLED,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
@@ -706,6 +707,11 @@ def _get_servable_proxied_artifact_repo(artifact_uri: str) -> ArtifactRepository
             f"artifacts but {ARTIFACTS_DESTINATION_ENV_VAR} is unset."
         )
     path = _get_proxied_run_artifact_destination_path(artifact_uri)
+    # A workspace whose `default_artifact_root` is itself proxied stores locations without the
+    # `workspaces/<name>` prefix, but the upload routes add it; scope the path the same way so
+    # reads find what was written.
+    if MLFLOW_ENABLE_WORKSPACES.get() and workspace_context.get_request_workspace():
+        path = _get_workspace_scoped_repo_path_if_enabled(path)
     return get_artifact_repository(posixpath.join(root, path))
 
 
@@ -1543,13 +1549,17 @@ def _disable_unless_serve_artifacts(func):
     @wraps(func)
     def wrapper(*args, **kwargs):
         if not _is_serving_proxied_artifacts():
+            # 404 rather than 503: the client retries 503 as a transient failure.
+            e = MlflowException(
+                f"Endpoint: {request.url_rule} disabled due to the mlflow server running "
+                "with `--no-serve-artifacts`. To enable artifacts server functionality, "
+                "run `mlflow server` with `--serve-artifacts`",
+                error_code=ENDPOINT_NOT_FOUND,
+            )
             return Response(
-                (
-                    f"Endpoint: {request.url_rule} disabled due to the mlflow server running "
-                    "with `--no-serve-artifacts`. To enable artifacts server functionality, "
-                    "run `mlflow server` with `--serve-artifacts`"
-                ),
-                503,
+                e.serialize_as_json(),
+                status=e.get_http_status_code(),
+                mimetype="application/json",
             )
         return func(*args, **kwargs)
 
@@ -3526,6 +3536,20 @@ def _resolve_registered_model_source_lineage(
     )
 
 
+def _is_registered_model_version_source(source: str) -> bool:
+    return (
+        urllib.parse.urlparse(source).scheme == "models"
+        and _parse_model_version_source(source).model_id is None
+    )
+
+
+def _validate_source_model_run(source: str, run_id: str, model_id: str) -> None:
+    # A logged model records the run that produced it, so a run_id declared alongside it must be
+    # that run, as `_validate_source_run` requires when no model_id is given.
+    if _get_source_model(model_id, source).source_run_id != run_id:
+        _raise_invalid_model_version_source(source, "run_id")
+
+
 def _raise_invalid_model_version_source(source: str, source_id_name: str) -> None:
     raise MlflowException(
         f"Invalid model version source: '{source}'. The {source_id_name} request parameter must "
@@ -3576,6 +3600,9 @@ def _create_model_version():
         )
         if model_id:
             _validate_source_model(source, model_id)
+            # Lineage copied from a registered model version was already matched against it.
+            if run_id and not _is_registered_model_version_source(source):
+                _validate_source_model_run(source, run_id, model_id)
         else:
             _validate_source_run(source, run_id)
     store = _get_model_registry_store()
@@ -8940,17 +8967,18 @@ def _delete_demo():
     from mlflow.demo.base import DEMO_EXPERIMENT_NAME
     from mlflow.demo.registry import demo_registry
 
-    deleted_features = []
-    for name in demo_registry.list_generators():
-        generator = demo_registry.get(name)()
-        if generator._data_exists():
-            generator.delete_demo()
-            deleted_features.append(name)
+    with _demo_generate_lock:
+        deleted_features = []
+        for name in demo_registry.list_generators():
+            generator = demo_registry.get(name)()
+            if generator._data_exists():
+                generator.delete_demo()
+                deleted_features.append(name)
 
-    store = _get_tracking_store()
-    experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
-    if experiment and experiment.lifecycle_stage == "active":
-        store.delete_experiment(experiment.experiment_id)
+        store = _get_tracking_store()
+        experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+        if experiment and experiment.lifecycle_stage == "active":
+            store.delete_experiment(experiment.experiment_id)
 
     return jsonify({
         "status": "deleted",

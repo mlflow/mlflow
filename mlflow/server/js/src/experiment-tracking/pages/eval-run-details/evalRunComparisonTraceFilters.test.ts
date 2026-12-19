@@ -131,6 +131,19 @@ describe('filterEvalRunComparisonRows', () => {
     expect(matches(trace, clause('assessment', '0.0', FilterOp.EQUALS, 'quality'))).toBe(true);
     expect(matches(trace, clause('expectation', '10', FilterOp.EQUALS, 'quality'))).toBe(true);
     expect(matches(trace, clause('assessment', '00', FilterOp.EQUALS, 'quality'))).toBe(false);
+    expect(matches(trace, clause('assessment', '0', FilterOp.GREATER_THAN, 'quality'))).toBe(false);
+    expect(matches(trace, clause('assessment', '0', FilterOp.GREATER_THAN_OR_EQUALS, 'quality'))).toBe(true);
+    expect(matches(trace, clause('assessment', '1', FilterOp.LESS_THAN, 'quality'))).toBe(true);
+    expect(matches(trace, clause('assessment', '0', FilterOp.LESS_THAN_OR_EQUALS, 'quality'))).toBe(true);
+    expect(matches(trace, clause('expectation', '10', FilterOp.GREATER_THAN_OR_EQUALS, 'quality'))).toBe(true);
+    expect(matches(trace, clause('expectation', '10', FilterOp.LESS_THAN, 'quality'))).toBe(false);
+    expect(matches(trace, clause('assessment', 'abc', FilterOp.LESS_THAN, 'quality'))).toBe(false);
+    expect(
+      matches(
+        makeTrace('str', { assessments: [makeFeedbackAssessment('quality', '0.4')] }),
+        clause('assessment', '0.5', FilterOp.LESS_THAN, 'quality'),
+      ),
+    ).toBe(false);
   });
 
   it.each([
@@ -206,6 +219,34 @@ describe('validateComparisonFilters', () => {
     { id: 'duration', label: 'Duration', operators: [FilterOp.EQUALS], valueInput: 'number' },
     { id: 'input', label: 'Input', operators: [FilterOp.RLIKE], valueInput: 'text' },
     { id: 'tag', label: 'Tag', operators: [FilterOp.EQUALS], valueInput: 'text', requiresKey: true },
+    {
+      id: 'assessment',
+      label: 'Feedback',
+      operators: [
+        FilterOp.EQUALS,
+        FilterOp.NOT_EQUALS,
+        FilterOp.GREATER_THAN,
+        FilterOp.LESS_THAN,
+        FilterOp.GREATER_THAN_OR_EQUALS,
+        FilterOp.LESS_THAN_OR_EQUALS,
+      ],
+      valueInput: 'combobox',
+      requiresKey: true,
+    },
+    {
+      id: 'expectation',
+      label: 'Expectation',
+      operators: [
+        FilterOp.EQUALS,
+        FilterOp.NOT_EQUALS,
+        FilterOp.GREATER_THAN,
+        FilterOp.LESS_THAN,
+        FilterOp.GREATER_THAN_OR_EQUALS,
+        FilterOp.LESS_THAN_OR_EQUALS,
+      ],
+      valueInput: 'combobox',
+      requiresKey: true,
+    },
   ];
   it.each([
     clause('span_name', 'ignored'),
@@ -217,6 +258,9 @@ describe('validateComparisonFilters', () => {
     clause('input', '[', FilterOp.RLIKE),
     clause('input', '\\Ahello', FilterOp.RLIKE),
     clause('input', '(?i)hello', FilterOp.RLIKE),
+    clause('assessment', 'abc', FilterOp.GREATER_THAN, 'quality'),
+    clause('assessment', '+1', FilterOp.LESS_THAN, 'quality'),
+    clause('expectation', 'Infinity', FilterOp.GREATER_THAN_OR_EQUALS, 'target'),
   ])('rejects invalid $field $operator $value', (filter) =>
     expect(validateComparisonFilters([filter], fields, intl)).toEqual(expect.any(String)),
   );
@@ -227,6 +271,8 @@ describe('validateComparisonFilters', () => {
           clause('duration', '1e3'),
           clause('tag', 'prod', FilterOp.EQUALS, 'env'),
           clause('input', '你好.*', FilterOp.RLIKE),
+          clause('assessment', '0.4', FilterOp.LESS_THAN, 'quality'),
+          clause('expectation', '10', FilterOp.GREATER_THAN_OR_EQUALS, 'target'),
         ],
         fields,
         intl,

@@ -57,12 +57,15 @@ def _convert_like_pattern_to_regex(pattern: str, flags: int = 0):
     regex = re.escape(pattern)
     regex = regex.replace("%", ".*").replace("_", ".")
 
+    # SQL LIKE wildcards match any character, including newlines, and a pattern must match the
+    # whole string. `re.DOTALL` lets `.` match newlines, and `\Z` (unlike `$`) does not match
+    # before a trailing newline.
     if not pattern.startswith("%"):
-        regex = "^" + regex
+        regex = r"\A" + regex
     if not pattern.endswith("%"):
-        regex = regex + "$"
+        regex = regex + r"\Z"
 
-    return re.compile(regex, flags)
+    return re.compile(regex, flags | re.DOTALL)
 
 
 def _like(string, pattern):
@@ -2911,6 +2914,10 @@ class SearchLoggedModelsPaginationToken:
         filter_string: str | None,
         order_by: list[dict[str, Any]] | None,
     ) -> None:
+        # `decode` turns an empty filter string or order-by list into None, so normalize the
+        # request the same way; otherwise `""` and `[]` never match their own page token.
+        filter_string = filter_string or None
+        order_by = order_by or None
         if self.experiment_ids != experiment_ids:
             raise MlflowException.invalid_parameter_value(
                 f"Experiment IDs in the page token do not match the requested experiment IDs. "

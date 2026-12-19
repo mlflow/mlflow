@@ -6,6 +6,7 @@ from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import numpy as np
 import pytest
 import zstandard
 from databricks.sdk.oauth import OidcEndpoints
@@ -78,6 +79,7 @@ from mlflow.server.gateway_api import (
     openai_passthrough_embeddings,
     openai_passthrough_responses,
     openai_passthrough_responses_compact,
+    raw_proxy,
 )
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, GatewayModelConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
@@ -884,6 +886,38 @@ def test_upstream_ssrf_protection_not_enabled_for_provider_default_on_typed_rout
     assert upstream_ssrf_protection.get() is True
     with pytest.raises(Exception, match="not a public IP address"):
         assert_public_upstream_url("http://127.0.0.1:11434/v1")
+
+
+@pytest.mark.parametrize("path", ["../other/v1/chat/completions", "v1/..%2F..%2Fother"])
+@pytest.mark.asyncio
+async def test_raw_proxy_rejects_dot_segments_before_guardrails_and_provider(path):
+    with (
+        mock.patch("mlflow.server.gateway_api._create_provider_from_endpoint_name") as mock_create,
+        mock.patch("mlflow.server.gateway_api.run_pre_llm_guardrails") as mock_guardrails,
+        pytest.raises(HTTPException, match="segments are not allowed") as exc_info,
+    ):
+        await raw_proxy("my-endpoint", path, create_mock_request())
+
+    assert exc_info.value.status_code == 400
+    mock_create.assert_not_called()
+    mock_guardrails.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["%2e%2e/other", "%252e%252e/other", "v1/..%252F..%252Fother"])
+def test_raw_proxy_rejects_encoded_dot_segments_over_http(path):
+    app = FastAPI()
+    app.include_router(gateway_router)
+    with (
+        mock.patch("mlflow.server.gateway_api._create_provider_from_endpoint_name") as mock_create,
+        mock.patch("mlflow.server.gateway_api.run_pre_llm_guardrails") as mock_guardrails,
+        TestClient(app) as client,
+    ):
+        response = client.post(f"/gateway/proxy/my-endpoint/{path}", json={})
+
+    assert response.status_code == 400
+    assert "segments are not allowed" in response.json()["detail"]
+    mock_create.assert_not_called()
+    mock_guardrails.assert_not_called()
 
 
 def test_create_provider_from_endpoint_name_litellm_ignores_api_base_in_secret_value(
@@ -4906,3 +4940,49 @@ def test_invocations_passes_caller_and_trace_metadata_to_budget_enforcement(
     check_kwargs = mock_check.call_args.kwargs
     assert check_kwargs["request_headers"]["x-mlflow-gateway-caller"] == "judge"
     assert check_kwargs["metadata"][TraceMetadataKey.AUTH_USERNAME] == "alice@example.com"
+
+
+@pytest.mark.parametrize(
+    ("weights", "expected"),
+    [
+        ([0.995, 0.005], [0.995, 0.005]),
+        ([0.001, 0.003], [0.25, 0.75]),
+        ([1, 3], [0.25, 0.75]),
+        ([1e308, 1e308], [0.5, 0.5]),
+        ([1e-300, 3e-300], [0.25, 0.75]),
+        ([1e-50, 1], [1e-50, 1]),
+        ([0, 1], [0, 1]),
+    ],
+)
+def test_create_provider_preserves_traffic_weights(weights, expected):
+    models = [_make_model_config(model_name=f"model-{i}") for i in range(len(weights))]
+    for model, weight in zip(models, weights):
+        model.weight = weight
+    config = GatewayEndpointConfig(
+        endpoint_id="test",
+        endpoint_name="traffic-split",
+        models=models,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+    provider = _create_provider(config, EndpointType.LLM_V1_CHAT)
+    np.testing.assert_allclose(provider._weights, expected, rtol=1e-14, atol=0)
+    assert provider._get_provider() in provider._providers
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [[0, 0], [-1, 2], [float("inf"), 1], [-float("inf"), 1], [float("nan"), 1]],
+)
+def test_create_provider_rejects_invalid_traffic_weights(weights):
+    models = [_make_model_config(model_name=f"model-{i}") for i in range(len(weights))]
+    for model, weight in zip(models, weights):
+        model.weight = weight
+    config = GatewayEndpointConfig(
+        endpoint_id="test",
+        endpoint_name="traffic-split",
+        models=models,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+    with pytest.raises(MlflowException, match="finite, non-negative.*positive total") as exc:
+        _create_provider(config, EndpointType.LLM_V1_CHAT)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"

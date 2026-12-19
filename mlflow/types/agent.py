@@ -2,12 +2,12 @@ from typing import Any
 
 from pydantic import ConfigDict, model_validator
 
-from mlflow.types.chat import BaseModel, ChatUsage, ToolCall
-from mlflow.types.llm import (
+from mlflow.types._llm_schemas import (
     _custom_inputs_col_spec,
     _custom_outputs_col_spec,
     _token_usage_stats_col_spec,
 )
+from mlflow.types.chat import BaseModel, ChatUsage, ToolCall
 from mlflow.types.schema import (
     Array,
     ColSpec,

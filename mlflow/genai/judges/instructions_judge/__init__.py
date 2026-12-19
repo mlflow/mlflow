@@ -1066,6 +1066,8 @@ class InstructionsJudge(Judge):
         # deserialization defaults this back to False when the key is absent.
         if self._generate_rationale_first:
             pydantic_data["generate_rationale_first"] = self._generate_rationale_first
+        if self._include_timing_in_conversation:
+            pydantic_data["include_timing_in_conversation"] = self._include_timing_in_conversation
 
         serialized_scorer = SerializedScorer(
             name=self.name,

@@ -947,7 +947,7 @@ jobs:
             --max-budget-usd 5 \
             --permission-mode auto \
             --settings .claude/skills/triage/settings.json \
-            --disallowed-tools "WebSearch,WebFetch" \
+            --disallowed-tools "WebSearch,WebFetch,Monitor,ScheduleWakeup" \
             --print \
             --verbose \
             --output-format stream-json \
