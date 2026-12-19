@@ -1,3 +1,4 @@
+import base64
 import gzip
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -5,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.protobuf.json_format import MessageToDict
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
     ExportLogsServiceResponse,
@@ -336,3 +338,39 @@ def test_concurrent_appends_to_one_span_keep_every_event(client, store, experime
 
     assert unmatched == [0] * 16
     assert sorted(ts for _, ts, _ in _span_events(store, "chat gpt-5")) == list(range(16))
+
+
+def _json_logs_body(*records):
+    body = MessageToDict(_build_logs_request(*records))
+    # OTLP JSON uses hex for IDs instead of protobuf's base64.
+    for record in body["resourceLogs"][0]["scopeLogs"][0]["logRecords"]:
+        for field in ("traceId", "spanId"):
+            if field in record:
+                record[field] = base64.b64decode(record[field]).hex()
+    return json.dumps(body)
+
+
+def test_json_encoded_log_records(client, store, experiment_id):
+    _ingest_trace(client, experiment_id)
+
+    response = client.post(
+        OTLP_LOGS_PATH,
+        content=_json_logs_body(
+            {"event_name": "gen_ai.choice", "attributes": {"index": 0}},
+            {"event_name": "gen_ai.choice", "trace_id": b"", "span_id": b""},
+        ),
+        headers=_headers(experiment_id, "application/json; charset=utf-8"),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["partialSuccess"]["rejectedLogRecords"] == "1"
+    assert _span_events(store, "chat gpt-5") == [("gen_ai.choice", 1_500, {"index": 0})]
+
+
+@pytest.mark.parametrize("content", ["[]", "{not json", '{"resourceLogs": [{"scopeLogs": 1}]}'])
+def test_invalid_json_bodies_are_rejected(client, experiment_id, content):
+    response = client.post(
+        OTLP_LOGS_PATH, content=content, headers=_headers(experiment_id, "application/json")
+    )
+
+    assert response.status_code == 400

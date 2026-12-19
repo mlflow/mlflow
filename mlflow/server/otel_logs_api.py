@@ -12,6 +12,9 @@ from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
+from google.protobuf.json_format import Error as ProtoJsonError
+from google.protobuf.json_format import MessageToDict
+from google.protobuf.json_format import Parse as ParseJsonProto
 from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import (
     ExportLogsServiceRequest,
@@ -35,10 +38,23 @@ from mlflow.tracing.utils.otlp import (
 # Older OTel SDKs carry the event name in this attribute instead of ``LogRecord.event_name``.
 _EVENT_NAME_ATTRIBUTE = "event.name"
 _PRIMITIVE_TYPES = (str, bool, int, float)
+_OTLP_JSON_HEX_ID_FIELDS = ("traceId", "spanId")
 
 _logger = logging.getLogger(__name__)
 
 otel_logs_router = APIRouter(prefix=OTLP_LOGS_PATH, tags=["OpenTelemetry"])
+
+
+def _convert_otlp_json_log_ids_to_base64(body: bytes) -> bytes:
+    # OTLP JSON encodes IDs as hex, but protobuf's JSON mapping expects base64 for bytes fields.
+    data = json.loads(body)
+    for resource_logs in data.get("resourceLogs", []):
+        for scope_logs in resource_logs.get("scopeLogs", []):
+            for record in scope_logs.get("logRecords", []):
+                for field in _OTLP_JSON_HEX_ID_FIELDS:
+                    if hex_val := record.get(field):
+                        record[field] = base64.b64encode(bytes.fromhex(hex_val)).decode("ascii")
+    return json.dumps(data).encode("utf-8")
 
 
 def _to_event_attribute_value(value: Any) -> Any:
@@ -104,7 +120,7 @@ def _collect_pending_events(
     return pending, rejected
 
 
-def _build_response(rejected: int) -> Response:
+def _build_response(media_type: str, rejected: int) -> Response:
     response_message = ExportLogsServiceResponse()
     if rejected:
         response_message.partial_success.rejected_log_records = rejected
@@ -112,6 +128,9 @@ def _build_response(rejected: int) -> Response:
             "Log records were rejected because they have no event name, no trace context, or "
             "reference a trace or span that MLflow has not received in this experiment."
         )
+    # Per the OTLP spec, the response uses the same encoding as the request.
+    if media_type == "application/json":
+        return JSONResponse(content=MessageToDict(response_message), status_code=200)
     return Response(
         content=response_message.SerializeToString(),
         media_type="application/x-protobuf",
@@ -126,7 +145,7 @@ async def export_logs(
     content_type: str | None = Header(default=None),
     content_encoding: str | None = Header(default=None),
 ) -> Response:
-    """Attach GenAI events sent as OTLP/HTTP protobuf log records to spans in the experiment."""
+    """Attach GenAI events sent as OTLP/HTTP log records (protobuf or JSON) to existing spans."""
     if not x_mlflow_experiment_id.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -134,10 +153,11 @@ async def export_logs(
         )
 
     media_type = content_type.split(";")[0].strip() if content_type else None
-    if media_type != "application/x-protobuf":
+    if media_type not in ("application/x-protobuf", "application/json"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid Content-Type: {content_type}. Expected: application/x-protobuf",
+            detail=f"Invalid Content-Type: {content_type}. "
+            "Expected: application/x-protobuf or application/json",
         )
 
     body = await request.body()
@@ -146,8 +166,19 @@ async def export_logs(
 
     parsed_request = ExportLogsServiceRequest()
     try:
-        parsed_request.ParseFromString(body)
-    except DecodeError:
+        if media_type == "application/json":
+            body = _convert_otlp_json_log_ids_to_base64(body)
+            ParseJsonProto(body, parsed_request, ignore_unknown_fields=True)
+        else:
+            parsed_request.ParseFromString(body)
+    except (
+        DecodeError,
+        ProtoJsonError,
+        json.JSONDecodeError,
+        ValueError,
+        AttributeError,
+        TypeError,
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid OpenTelemetry format"
         )
@@ -179,7 +210,7 @@ async def export_logs(
 
     pending, rejected = _collect_pending_events(parsed_request)
     if not pending:
-        return _build_response(rejected)
+        return _build_response(media_type, rejected)
 
     store = _get_tracking_store()
     try:
@@ -196,4 +227,4 @@ async def export_logs(
             status_code=e.get_http_status_code(), content=json.loads(e.serialize_as_json())
         )
 
-    return _build_response(rejected + unmatched)
+    return _build_response(media_type, rejected + unmatched)
