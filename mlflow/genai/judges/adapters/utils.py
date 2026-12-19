@@ -5,7 +5,9 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any, Iterator
 from urllib.parse import urlparse, urlunparse
 
 import requests
@@ -20,6 +22,24 @@ from mlflow.gateway.constants import (
     MLFLOW_GATEWAY_CLIENT_QUERY_RETRY_CODES,
 )
 from mlflow.protos.databricks_pb2 import BAD_REQUEST, INTERNAL_ERROR
+
+_DISABLE_GATEWAY_RATE_LIMIT_RETRIES = ContextVar(
+    "_DISABLE_GATEWAY_RATE_LIMIT_RETRIES", default=False
+)
+
+
+@contextmanager
+def disable_gateway_rate_limit_retries(disabled: bool = True) -> Iterator[None]:
+    token = _DISABLE_GATEWAY_RATE_LIMIT_RETRIES.set(disabled)
+    try:
+        yield
+    finally:
+        _DISABLE_GATEWAY_RATE_LIMIT_RETRIES.reset(token)
+
+
+def is_gateway_rate_limit_retries_disabled() -> bool:
+    return _DISABLE_GATEWAY_RATE_LIMIT_RETRIES.get()
+
 
 _logger = logging.getLogger(__name__)
 
@@ -99,6 +119,20 @@ class ChatCompletionError(Exception):
         # endpoint) that did not answer, e.g. "http://host/v1/chat/completions returned HTTP 404".
         self.other_url_failure = other_url_failure
         super().__init__(message)
+
+
+def _should_propagate_gateway_rate_limit_error(exc: BaseException) -> bool:
+    if not is_gateway_rate_limit_retries_disabled():
+        return False
+
+    # Only this transport has yielded its inner retries to evaluation.
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, ChatCompletionError) and exc.status_code == 429:
+            return True
+        exc = exc.__cause__
+    return False
 
 
 def redact_url(url: str) -> str:
@@ -294,7 +328,9 @@ def send_chat_request(
                     endpoint=endpoint,
                     other_url_failure=other_url_failure,
                 )
-                if attempt < num_retries:
+                if attempt < num_retries and not (
+                    resp.status_code == 429 and is_gateway_rate_limit_retries_disabled()
+                ):
                     _sleep_with_backoff(attempt)
                     continue
                 raise last_exception

@@ -4,6 +4,7 @@ from typing import Callable
 
 from mlflow.entities.assessment import Feedback
 from mlflow.entities.assessment_source import AssessmentSource, AssessmentSourceType
+from mlflow.genai.judges.adapters.utils import _should_propagate_gateway_rate_limit_error
 from mlflow.genai.judges.builtin import _MODEL_API_DOC
 from mlflow.genai.judges.constants import USE_CASE_CUSTOM_PROMPT_JUDGE
 from mlflow.genai.judges.utils import (
@@ -147,6 +148,8 @@ def custom_prompt_judge(
             return feedback
 
         except Exception as e:
+            if _should_propagate_gateway_rate_limit_error(e):
+                raise
             return Feedback(name=name, source=source, error=e)
 
     return judge

@@ -23,6 +23,7 @@ from mlflow.genai.judges.adapters.litellm_adapter import (
     _is_litellm_available,
     disable_litellm_rate_limit_retries,
 )
+from mlflow.genai.judges.adapters.utils import disable_gateway_rate_limit_retries
 from mlflow.utils.rest_utils import disable_429_retry
 
 
@@ -84,5 +85,15 @@ register_retry_adapter(
         name="databricks-sdk",
         is_adapter_active=_is_databricks_tracking_uri,
         disable_internal_retries=disable_429_retry,
+    )
+)
+
+
+# Native Gateway judges do not require an optional provider SDK.
+register_retry_adapter(
+    RateLimitRetryAdapter(
+        name="gateway",
+        is_adapter_active=lambda: True,
+        disable_internal_retries=disable_gateway_rate_limit_retries,
     )
 )
