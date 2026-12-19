@@ -26,9 +26,10 @@ def test_flat_tool_definitions_are_nested_in_openai_shape():
         "parameters": _PARAMETERS,
     }
     nested = {"type": "function", "function": {"name": "get_time"}}
+    hosted = {"type": "web_search", "name": "web_search"}
     attributes = _translate({
         "gen_ai.operation.name": "chat",
-        "gen_ai.tool.definitions": json.dumps([flat, nested]),
+        "gen_ai.tool.definitions": json.dumps([flat, nested, hosted]),
     })
     assert json.loads(attributes[SpanAttributeKey.CHAT_TOOLS]) == [
         {
@@ -40,6 +41,7 @@ def test_flat_tool_definitions_are_nested_in_openai_shape():
             },
         },
         nested,
+        hosted,
     ]
 
 

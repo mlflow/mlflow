@@ -118,7 +118,13 @@ class GenAiTranslator(OtelSchemaTranslator):
 
     @staticmethod
     def _to_openai_tool(tool: Any) -> Any:
-        if not isinstance(tool, dict) or "function" in tool or "name" not in tool:
+        # Provider-hosted tools such as `{"type": "web_search"}` keep their own shape.
+        if (
+            not isinstance(tool, dict)
+            or "function" in tool
+            or "name" not in tool
+            or tool.get("type", "function") != "function"
+        ):
             return tool
         function = {k: tool[k] for k in ("name", "description", "parameters") if k in tool}
         return {"type": "function", "function": function}
