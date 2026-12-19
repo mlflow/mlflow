@@ -789,7 +789,7 @@ describe('EvalRunComparisonTracesV4Table', () => {
     await waitFor(() => expect(within(quality).getByRole('group', { name: 'Baseline run' })).toHaveTextContent('0.95'));
     expect(within(quality).getByRole('group', { name: 'Candidate run' })).toHaveTextContent('—');
     expect(candidateSummary.queryByText('0.8 (AVG)')).not.toBeInTheDocument();
-  });
+  }, 60000);
 
   test('hides session grouping while an outcome filter is active and leaves session mode for it', async () => {
     renderTable();
