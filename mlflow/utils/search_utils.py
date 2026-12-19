@@ -2282,6 +2282,8 @@ class SearchTraceUtils(SearchUtils):
     def _get_value(cls, identifier_type, key, token):
         if identifier_type == cls._TAG_IDENTIFIER:
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                if key == TraceTagKey.TRACE_NAME:
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
                 if key == TraceTagKey.TRACE_NAME:
@@ -2294,7 +2296,10 @@ class SearchTraceUtils(SearchUtils):
                 error_code=INVALID_PARAMETER_VALUE,
             )
         elif identifier_type == cls._ATTRIBUTE_IDENTIFIER:
+            is_trace_name = cls.SEARCH_KEY_TO_TAG.get(key.lower()) == TraceTagKey.TRACE_NAME
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
+                if is_trace_name:
+                    return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):
                 if key not in cls.SUPPORT_IN_COMPARISON_ATTRIBUTE_KEYS:
@@ -2303,7 +2308,7 @@ class SearchTraceUtils(SearchUtils):
                         "supports comparison with a list of quoted string values.",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
-                if key.lower() in cls.SEARCH_KEY_TO_TAG:
+                if is_trace_name:
                     return cls._parse_trace_filter_literal_list(token)
                 return cls._parse_attribute_lists(token)
             elif token.ttype in cls.NUMERIC_VALUE_TYPES:

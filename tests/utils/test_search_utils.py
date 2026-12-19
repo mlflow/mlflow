@@ -1219,7 +1219,18 @@ def test_search_trace_utils_filter_tag_is_null():
     assert {t.trace_id for t in result} == {"t2"}
 
 
-def test_search_trace_utils_filter_trace_name_in():
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ("attributes.name IN ('chat', 'plan')", {"t0", "t1"}),
+        ("trace.name NOT IN ('chat')", {"t1", "t2", "t3"}),
+        (r"attributes.name IN ('O''Reilly\new')", {"t3"}),
+        (r"attributes.name = 'O''Reilly\new'", {"t3"}),
+        (r"tag.`mlflow.traceName` IN ('O''Reilly\new')", {"t3"}),
+        (r"tag.`mlflow.traceName` = 'O''Reilly\new'", {"t3"}),
+    ],
+)
+def test_search_trace_utils_filter_trace_name(filter_string, expected_trace_ids):
     loc = trace_location.TraceLocation.from_experiment_id("0")
     traces = [
         TraceInfo(
@@ -1232,19 +1243,14 @@ def test_search_trace_utils_filter_trace_name_in():
         for i, name in enumerate(["chat", "plan", "summarize", r"O'Reilly\new"])
     ]
 
-    result = SearchTraceUtils.filter(traces, "attributes.name IN ('chat', 'plan')")
-    assert {t.trace_id for t in result} == {"t0", "t1"}
+    result = SearchTraceUtils.filter(traces, filter_string)
+    assert {t.trace_id for t in result} == expected_trace_ids
 
-    result = SearchTraceUtils.filter(traces, "trace.name NOT IN ('chat')")
-    assert {t.trace_id for t in result} == {"t1", "t2", "t3"}
 
-    for field in ("attributes.name", "tag.`mlflow.traceName`"):
-        result = SearchTraceUtils.filter(traces, rf"{field} IN ('O''Reilly\new')")
-        assert {t.trace_id for t in result} == {"t3"}
-
-    for operator in ("IN", "in"):
-        with pytest.raises(MlflowException, match=r"Invalid comparator .* for tag 'env'"):
-            SearchTraceUtils.filter(traces, f"tag.env {operator} ('prod')")
+@pytest.mark.parametrize("operator", ["IN", "in", "NOT IN"])
+def test_search_trace_utils_rejects_other_tag_lists(operator):
+    with pytest.raises(MlflowException, match=r"Invalid comparator .* for tag 'env'"):
+        SearchTraceUtils.parse_search_filter_for_search_traces(f"tag.env {operator} ('prod')")
 
 
 def test_search_trace_utils_filter_metadata_is_null():
