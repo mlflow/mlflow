@@ -1,5 +1,4 @@
 import argparse
-import importlib.util
 import json
 from pathlib import Path
 from types import ModuleType
@@ -7,18 +6,20 @@ from unittest.mock import Mock
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "repair/scripts/cli.py"
 CONTEXT = {"number": 123, "head_sha": "abc", "failed_runs": [{"run_id": 1, "job_runs": []}]}
+BOT = {"__typename": "Bot", "login": "mlflow-app"}
 
 
-@pytest.fixture
-def cli() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("repair_cli", SCRIPT)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def test_read_history_ignores_old_and_untrusted_comments(cli: ModuleType) -> None:
+    comments = [
+        {"author": BOT, "body": "<!-- repair-ledger -->\n"},
+        {"author": BOT, "body": "<!-- repair-history -->\n"},
+        {"author": BOT, "body": f"Quoted marker\n{cli.HISTORY_MARKER}\n"},
+        {"author": {**BOT, "__typename": "User"}, "body": f"{cli.HISTORY_MARKER}\n"},
+        {"author": {**BOT, "login": "other-bot"}, "body": f"{cli.HISTORY_MARKER}\n"},
+    ]
+    pr = {"id": "pr", "comments": {"nodes": comments, "pageInfo": {"hasNextPage": False}}}
+    assert cli.read_history(pr) == (None, {})
 
 
 def test_force_only_bypasses_duplicate_check(
@@ -34,22 +35,33 @@ def test_force_only_bypasses_duplicate_check(
     assert "budget exhausted" in cli.skip_reason(CONTEXT, history)
 
 
-@pytest.mark.parametrize("dry_run", [False, True])
+@pytest.mark.parametrize(
+    ("dry_run", "outcome"), [(False, "success"), (False, "failure"), (True, "success")]
+)
 def test_record_replay_preserves_previous_run(
-    cli: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool
+    cli: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool, outcome: str
 ) -> None:
     monkeypatch.setenv("REPAIR_FORCE", "true")
-    monkeypatch.setenv("REPAIR_ACTION", "fix")
-    monkeypatch.setenv("REPAIR_OUTCOME", "success")
+    monkeypatch.setenv("REPAIR_OUTCOME", outcome)
     summary = tmp_path / "summary"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     context_path = tmp_path / "context.json"
     context_path.write_text(json.dumps(CONTEXT))
     key = cli.context_hash(CONTEXT)
-    history = {key: {"run_url": "original"}}
+    previous = {
+        "run_url": "original",
+        "recorded_at": "2026-01-01T00:00:00+00:00",
+        "head_sha": "abc",
+        "head_after": None,
+        "actions": ["rerun"],
+        "run_ids": [1],
+        "rationale": "Transient failure",
+        "outcome": "failure",
+    }
+    history = {key: previous}
     comment = {
         "id": "comment",
-        "author": {"__typename": "Bot"},
+        "author": BOT,
         "body": f"{cli.HISTORY_MARKER}\n```json\n{json.dumps(history)}\n```",
     }
     pr = {"id": "pr", "comments": {"nodes": [comment], "pageInfo": {"hasNextPage": False}}}
@@ -57,35 +69,48 @@ def test_record_replay_preserves_previous_run(
     graphql = Mock()
     monkeypatch.setattr(cli, "fetch_pr_comments", fetch)
     monkeypatch.setattr(cli, "graphql", graphql)
-    args = argparse.Namespace(context_path=context_path, run_url="replay", dry_run=dry_run)
+    result = {
+        "actions": ["merge_base", "resolve_conflicts", "fix"],
+        "head_after": "def" if outcome == "success" else None,
+        "rationale": "See `f`\n```\n</details>\n@someone | extra |",
+        "run_ids": [],
+    }
+    result_path = tmp_path / "result.json"
+    result_path.write_text(json.dumps(result))
+    args = argparse.Namespace(
+        context_path=context_path, result_path=result_path, run_url="replay", dry_run=dry_run
+    )
     assert cli.record(args) == 0
     fetch.assert_called_once_with(123)
     if dry_run:
         graphql.assert_not_called()
-        comment["body"] = summary.read_text()
+        body = summary.read_text()
     else:
         assert graphql.call_count == 2
-        comment["body"] = graphql.call_args_list[0].kwargs["body"]
-    assert "| Unknown | [View run](original)" in comment["body"]
-    assert "| `fix` | [View run](replay)" in comment["body"]
+        assert graphql.call_args_list[0].kwargs["id"] == "comment"
+        body = graphql.call_args_list[0].kwargs["body"]
+    assert "| `rerun` | failure | [View run](original)" in body
+    assert f"| `merge_base` + `resolve_conflicts` + `fix` | {outcome} | [View run](replay)" in body
+    if outcome == "success":
+        assert "/commits/abc) | [`def`]" in body
+    assert body.count("```") == 2
+    assert body.count("</details>") == 1
+    assert "@someone" not in body
+    comment["body"] = body
     _, updated = cli.read_history(pr)
     assert len(updated) == 2
-    assert {entry["run_url"] for entry in updated.values()} == {"original", "replay"}
+    assert updated["original"] == previous
+    assert updated[key].items() >= result.items()
     monkeypatch.setenv("REPAIR_FORCE", "false")
     assert cli.skip_reason(CONTEXT, updated) == "context already processed: replay"
 
 
-@pytest.mark.parametrize(
-    ("entry", "expected"),
-    [
-        ({"action": "rerun", "outcome": "success"}, "`rerun`"),
-        ({"action": "push", "outcome": "success"}, "`push`"),
-        ({"action": "fix", "outcome": "failure"}, "`fix` (failure)"),
-        ({"action": "fix", "outcome": "skipped"}, "`fix` (skipped)"),
-        ({"action": "fix", "outcome": "cancelled"}, "`fix` (cancelled)"),
-        ({"action": "", "outcome": "success"}, "No action"),
-        ({"action": "unexpected"}, "Unknown"),
-    ],
-)
-def test_history_action(cli: ModuleType, entry: dict[str, str], expected: str) -> None:
-    assert cli.history_action(entry) == expected
+@pytest.mark.parametrize("login", ["mlflow-app", "mlflow-app[bot]"])
+def test_read_history_trusts_app(cli: ModuleType, login: str) -> None:
+    comment = {
+        "id": "comment",
+        "author": {**BOT, "login": login},
+        "body": f"{cli.HISTORY_MARKER}\n```json\n{{}}\n```",
+    }
+    pr = {"id": "pr", "comments": {"nodes": [comment], "pageInfo": {"hasNextPage": False}}}
+    assert cli.read_history(pr) == ("comment", {})
