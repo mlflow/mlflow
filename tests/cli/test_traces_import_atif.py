@@ -109,6 +109,17 @@ def test_import_atif_unknown_experiment_fails(tmp_path):
     assert "No Experiment with id=99999" in result.output
 
 
+def test_import_atif_deleted_experiment_fails(tmp_path, experiment_id):
+    doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
+    mlflow.delete_experiment(experiment_id)
+
+    result = CliRunner().invoke(commands, ["import-atif", str(doc), "-x", experiment_id])
+
+    assert result.exit_code == 1
+    assert f"Experiment '{experiment_id}' is deleted; restore it first." in result.output
+    assert mlflow.search_traces(locations=[experiment_id], return_type="list") == []
+
+
 def test_import_atif_malformed_row_names_the_file(tmp_path, experiment_id):
     doc = _write_doc(tmp_path / "a.atif.jsonl", "traj-a")
     rows = doc.read_text().splitlines()
