@@ -978,8 +978,8 @@ def import_atif(
 
     \b
     Examples:
-    # Import a Harbor job's trajectories
-    mlflow traces import-atif jobs/*/*/agent/trajectory.atif.jsonl --experiment-id 1
+    # Import every trajectory file in a folder
+    mlflow traces import-atif runs/*.atif.jsonl --experiment-id 1
 
     \b
     # Tag the imported traces and link them to a run
