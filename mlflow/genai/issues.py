@@ -7,7 +7,7 @@ from mlflow.entities.issue import Issue, IssueCategory, IssueSeverity, IssueStat
 from mlflow.entities.issue_detection_run import IssueDetectionRun
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.tracing.client import TracingClient
-from mlflow.tracking.fluent import _get_experiment_id
+from mlflow.tracking.fluent import _get_experiment_id, _resolve_experiment_id
 from mlflow.utils.annotations import experimental
 
 
@@ -24,6 +24,7 @@ def create_issue(
     metadata: dict[str, str] | None = None,
     issue_id: str | None = None,
     experiment_id: str | None = None,
+    agent_id: str | None = None,
 ) -> Issue:
     """
     Create an issue in an experiment.
@@ -39,10 +40,13 @@ def create_issue(
         metadata: Additional string metadata.
         issue_id: Optional caller-assigned issue ID.
         experiment_id: Experiment that owns the issue. Defaults to the active experiment.
+        agent_id: ID of the agent whose experiment to use. Cannot be specified together with
+            ``experiment_id``.
 
     Returns:
         The created :py:class:`mlflow.entities.Issue`.
     """
+    experiment_id = _resolve_experiment_id(experiment_id, agent_id)
     if experiment_id is None:
         experiment_id = _get_experiment_id()
     return TracingClient()._create_issue(
@@ -60,17 +64,22 @@ def create_issue(
 
 
 @experimental(version="3.18.0")
-def get_issue(issue_id: str, *, experiment_id: str | None = None) -> Issue:
+def get_issue(
+    issue_id: str, *, experiment_id: str | None = None, agent_id: str | None = None
+) -> Issue:
     """
     Get an issue by ID.
 
     Args:
         issue_id: Issue ID.
         experiment_id: Parent experiment for Databricks routing. Defaults to the active experiment.
+        agent_id: ID of the agent whose experiment to use. Cannot be specified together with
+            ``experiment_id``.
 
     Returns:
         The :py:class:`mlflow.entities.Issue`.
     """
+    experiment_id = _resolve_experiment_id(experiment_id, agent_id)
     if experiment_id is None:
         experiment_id = _get_experiment_id()
     return TracingClient()._get_issue(issue_id, experiment_id=experiment_id)
@@ -89,6 +98,7 @@ def update_issue(
     metadata: dict[str, str] | None = None,
     delete_metadata_keys: list[str] | None = None,
     experiment_id: str | None = None,
+    agent_id: str | None = None,
 ) -> Issue:
     """
     Update issue fields. Arguments set to ``None`` retain their values.
@@ -104,10 +114,13 @@ def update_issue(
         metadata: Metadata entries to add or replace.
         delete_metadata_keys: Metadata keys to remove.
         experiment_id: Parent experiment for Databricks routing. Defaults to the active experiment.
+        agent_id: ID of the agent whose experiment to use. Cannot be specified together with
+            ``experiment_id``.
 
     Returns:
         The updated :py:class:`mlflow.entities.Issue`.
     """
+    experiment_id = _resolve_experiment_id(experiment_id, agent_id)
     if experiment_id is None:
         experiment_id = _get_experiment_id()
     return TracingClient()._update_issue(
@@ -129,6 +142,7 @@ def search_issues(
     filter_string: str | None = None,
     *,
     experiment_id: str | None = None,
+    agent_id: str | None = None,
     name: str | None = None,
     severities: list[IssueSeverity] | None = None,
     categories: list[IssueCategory | str] | None = None,
@@ -146,6 +160,8 @@ def search_issues(
             joined with AND, such as ``"status = 'pending'"``. Databricks supports only
             ``status`` filters.
         experiment_id: Experiment to search. Defaults to the active experiment.
+        agent_id: ID of the agent whose experiment to use. Cannot be specified together with
+            ``experiment_id``.
         name: Name filter. SQL stores match a case-insensitive literal substring;
             Databricks uses its text search query.
         severities: Match any of these severities. Databricks supports low, medium, and high.
@@ -167,6 +183,7 @@ def search_issues(
         A list of :py:class:`mlflow.entities.Issue` objects with a continuation ``token``
         and ``total_count`` when supplied by the store.
     """
+    experiment_id = _resolve_experiment_id(experiment_id, agent_id)
     if experiment_id is None:
         experiment_id = _get_experiment_id()
     return TracingClient()._search_issues(
@@ -190,6 +207,7 @@ def detect_issues(
     trace_ids: list[str] | None = None,
     model: str | None = None,
     experiment_id: str | None = None,
+    agent_id: str | None = None,
     idempotency_token: str | None = None,
 ) -> IssueDetectionRun:
     """
@@ -250,6 +268,8 @@ def detect_issues(
             ``"gateway:/<endpoint>"`` model uses the key saved with the AI Gateway endpoint. Not
             supported on Databricks, which chooses the model.
         experiment_id: The experiment whose traces to analyze. Defaults to the active experiment.
+        agent_id: ID of the agent whose experiment to use. Cannot be specified together with
+            ``experiment_id``.
         idempotency_token: Makes the call safe to retry. A call with the same token as one of
             your earlier calls on the experiment returns the run that call started, instead of
             starting another. Generate a new token, such as ``str(uuid.uuid4())``, for each run to
@@ -261,6 +281,7 @@ def detect_issues(
         The :py:class:`mlflow.entities.IssueDetectionRun` that started, or that an earlier call
         with the same ``idempotency_token`` started.
     """
+    experiment_id = _resolve_experiment_id(experiment_id, agent_id)
     if experiment_id is None:
         experiment_id = _get_experiment_id()
     return TracingClient()._detect_issues(
@@ -273,7 +294,9 @@ def detect_issues(
 
 
 @experimental(version="3.19.0")
-def get_issue_detection_run(run_id: str, *, experiment_id: str | None = None) -> IssueDetectionRun:
+def get_issue_detection_run(
+    run_id: str, *, experiment_id: str | None = None, agent_id: str | None = None
+) -> IssueDetectionRun:
     """
     Get an issue detection run.
 
@@ -281,10 +304,13 @@ def get_issue_detection_run(run_id: str, *, experiment_id: str | None = None) ->
         run_id: ID of the run, from :py:func:`detect_issues`.
         experiment_id: Parent experiment for Databricks routing. Defaults to the active
             experiment.
+        agent_id: ID of the agent whose experiment to use. Cannot be specified together with
+            ``experiment_id``.
 
     Returns:
         The :py:class:`mlflow.entities.IssueDetectionRun`.
     """
+    experiment_id = _resolve_experiment_id(experiment_id, agent_id)
     if experiment_id is None:
         experiment_id = _get_experiment_id()
     return TracingClient()._get_issue_detection_run(run_id, experiment_id=experiment_id)
@@ -292,7 +318,7 @@ def get_issue_detection_run(run_id: str, *, experiment_id: str | None = None) ->
 
 @experimental(version="3.19.0")
 def cancel_issue_detection_run(
-    run_id: str, *, experiment_id: str | None = None
+    run_id: str, *, experiment_id: str | None = None, agent_id: str | None = None
 ) -> IssueDetectionRun:
     """
     Cancel an issue detection run. Canceling a run that has ended returns it unchanged.
@@ -305,10 +331,13 @@ def cancel_issue_detection_run(
         run_id: ID of the run, from :py:func:`detect_issues`.
         experiment_id: Parent experiment for Databricks routing. Defaults to the active
             experiment.
+        agent_id: ID of the agent whose experiment to use. Cannot be specified together with
+            ``experiment_id``.
 
     Returns:
         The :py:class:`mlflow.entities.IssueDetectionRun`.
     """
+    experiment_id = _resolve_experiment_id(experiment_id, agent_id)
     if experiment_id is None:
         experiment_id = _get_experiment_id()
     return TracingClient()._cancel_issue_detection_run(run_id, experiment_id=experiment_id)
