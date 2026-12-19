@@ -210,6 +210,8 @@ const matchesValue = (value: ReturnType<typeof getFieldValue>, clause: FilterCla
       return String(value).toLowerCase().includes(clause.value.toLowerCase());
     case FilterOp.RLIKE:
       return regex?.test(String(value)) ?? false;
+    case FilterOp.IN:
+      return clause.values?.includes(String(value)) ?? false;
     default:
       return false;
   }

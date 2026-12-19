@@ -180,7 +180,7 @@ describe('filters with the new evaluation runs UI', () => {
         FilterOp.GREATER_THAN_OR_EQUALS,
         FilterOp.LESS_THAN_OR_EQUALS,
       ];
-      expect(operatorsOf('state')).toEqual([FilterOp.EQUALS, FilterOp.NOT_EQUALS]);
+      expect(operatorsOf('state')).toEqual([FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.IN]);
       expect(operatorsOf('user')).toEqual([FilterOp.EQUALS, FilterOp.NOT_EQUALS]);
       expect(operatorsOf('session')).toEqual([FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS]);
       expect(operatorsOf('assessment')).toEqual(expectedAssessmentOperators);
@@ -353,6 +353,42 @@ describe('filters with the new evaluation runs UI off', () => {
     const { result } = renderHook(() => useMlflowTraceFilterFields(), { wrapper });
     expect(
       isSupportedFilterClause(result.current, { field: 'state', operator: FilterOp.NOT_EQUALS, value: 'OK' }),
+    ).toBe(false);
+  });
+});
+
+describe('IN operator', () => {
+  beforeEach(() => {
+    jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
+  });
+
+  test.each([
+    ['state', 'attributes.status'],
+    ['trace_name', 'attributes.name'],
+    ['span_name', 'span.name'],
+    ['span_type', 'span.type'],
+    ['span_status', 'span.status'],
+  ])('%s compiles to an exact-match IN list', (field, column) => {
+    expect(compileFilterModel([{ field, operator: FilterOp.IN, value: '', values: ['a', "it's"] }])).toEqual([
+      `${column} IN ('a', 'it''s')`,
+    ]);
+  });
+
+  test('an empty list or a field without IN support compiles to nothing', () => {
+    expect(compileFilterModel([{ field: 'state', operator: FilterOp.IN, value: '', values: [] }])).toEqual([]);
+    expect(compileFilterModel([{ field: 'input', operator: FilterOp.IN, value: '', values: ['a'] }])).toEqual([]);
+  });
+
+  test('is offered only on fields whose search column accepts IN', () => {
+    const { result } = renderHook(() => useMlflowTraceFilterFields(), { wrapper });
+    const inFields = result.current.filter((field) => field.operators.includes(FilterOp.IN)).map((field) => field.id);
+    expect(inFields).toEqual(['state', 'trace_name', 'span_name', 'span_type', 'span_status']);
+    expect(
+      isSupportedFilterClause(result.current, { field: 'state', operator: FilterOp.IN, value: '', values: ['OK'] }),
+    ).toBe(true);
+    expect(isSupportedFilterClause(result.current, { field: 'state', operator: FilterOp.IN, value: 'OK' })).toBe(false);
+    expect(
+      isSupportedFilterClause(result.current, { field: 'input', operator: FilterOp.IN, value: '', values: ['a'] }),
     ).toBe(false);
   });
 });

@@ -16,6 +16,7 @@ import {
   buildTraceSearchFields,
   formatTraceSearchFieldName,
   formatTraceSearchValue,
+  formatTraceSearchValueList,
   getTraceSearchExamples,
 } from '../utils/traceSearchSuggestions';
 import { getTraceSearchQuerySuggestions, parseTraceSearchQuery } from '../utils/traceSearchQuery';
@@ -85,15 +86,31 @@ interface FilterQueryLabelProps {
   fieldKey?: string;
   operator?: FilterOp;
   value?: string;
+  /** An `IN` clause's value list; shown instead of `value`. */
+  values?: string[];
   displayValue?: string;
   suffix?: string;
 }
 
-const FilterQueryLabel = ({ field, fieldKey, operator, value, displayValue, suffix }: FilterQueryLabelProps) => (
+const FilterQueryLabel = ({
+  field,
+  fieldKey,
+  operator,
+  value,
+  values,
+  displayValue,
+  suffix,
+}: FilterQueryLabelProps) => (
   <QueryLabel
     field={formatTraceSearchFieldName(typeof field === 'string' ? field : field.id, fieldKey)}
     operator={operator}
-    value={value ? formatTraceSearchValue(field, value, displayValue, operator) : undefined}
+    value={
+      values
+        ? formatTraceSearchValueList(values)
+        : value
+          ? formatTraceSearchValue(field, value, displayValue, operator)
+          : undefined
+    }
     suffix={suffix}
   />
 );
@@ -166,18 +183,18 @@ export const TracesV4Search = ({
   const [inputFocused, setInputFocused] = useState(false);
   const fieldDefinition = (clause: FilterClause) => fields.find((field) => field.id === clause.field) ?? clause.field;
   const clauseText = (clause: FilterClause) =>
-    `${formatTraceSearchFieldName(clause.field, clause.key)} ${clause.operator} ${formatTraceSearchValue(
-      fieldDefinition(clause),
-      clause.value,
-      undefined,
-      clause.operator,
-    )}`;
+    `${formatTraceSearchFieldName(clause.field, clause.key)} ${clause.operator} ${
+      clause.values
+        ? formatTraceSearchValueList(clause.values)
+        : formatTraceSearchValue(fieldDefinition(clause), clause.value, undefined, clause.operator)
+    }`;
   const clauseLabel = (clause: FilterClause) => (
     <FilterQueryLabel
       field={fieldDefinition(clause)}
       fieldKey={clause.key}
       operator={clause.operator}
       value={clause.value}
+      values={clause.values}
     />
   );
   const remember = (entry: RecentSearch) => {

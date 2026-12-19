@@ -97,6 +97,15 @@ const NUMERIC_OPERATORS: FilterOp[] = [
   FilterOp.LESS_THAN_OR_EQUALS,
 ];
 
+/** Search columns that accept `IN` (exact match against any listed value), offered with the new evaluation runs UI. */
+const IN_OPERATOR_COLUMNS = new Map<string, string>([
+  ['state', 'attributes.status'],
+  ['trace_name', 'attributes.name'],
+  ['span_name', 'span.name'],
+  ['span_type', 'span.type'],
+  ['span_status', 'span.status'],
+]);
+
 /** Session operators with the new evaluation runs UI (the server has no null checks for them here). */
 const SESSION_OPERATORS: FilterOp[] = [FilterOp.EQUALS, FilterOp.NOT_EQUALS, FilterOp.CONTAINS];
 
@@ -377,7 +386,11 @@ export const useMlflowTraceFilterFields = (
         }),
       });
     }
-    return fields;
+    return enhanced
+      ? fields.map((field) =>
+          IN_OPERATOR_COLUMNS.has(field.id) ? { ...field, operators: [...field.operators, FilterOp.IN] } : field,
+        )
+      : fields;
   }, [intl, assessmentNames, enhanced, traceSuggestions, availableAssessmentNames, includeScorerRationale]);
 };
 
@@ -393,6 +406,8 @@ export const isSupportedFilterClause = (fields: FilterFieldDef[], clause: Filter
     (field) =>
       field.id === clause.field &&
       field.operators.includes(clause.operator) &&
+      (clause.operator !== FilterOp.IN ||
+        (Array.isArray(clause.values) && clause.values.every((item) => typeof item === 'string'))) &&
       (!field.requiresKey || (typeof clause.key === 'string' && clause.key.trim() !== '')) &&
       (!(
         (clause.field === 'assessment' || clause.field === 'expectation') &&
@@ -507,6 +522,12 @@ const compileClause = (
     return undefined;
   }
   const { field, operator, value, key } = clause;
+  if (operator === FilterOp.IN) {
+    const column = enhanced ? IN_OPERATOR_COLUMNS.get(field) : undefined;
+    return column
+      ? `${column} IN (${(clause.values ?? []).map((item) => `'${escapeFilterValue(item)}'`).join(', ')})`
+      : undefined;
+  }
   // Every clause below wraps `value` in a single-quoted literal, so escape it once up front (the
   // numeric `duration` case doesn't quote and simply doesn't use this).
   const v = escapeFilterValue(value);

@@ -38,6 +38,17 @@ const matches = (trace: ModelTraceInfoV3, filter: FilterClause) =>
   filterEvalRunComparisonRows([group(trace)], [filter], '').length === 1;
 
 describe('filterEvalRunComparisonRows', () => {
+  it('matches IN against any selected trace name or state', () => {
+    const trace = makeTrace('a', { state: 'ERROR', tags: { 'mlflow.traceName': 'agent' } });
+    const matchesList = (field: string, values: string[]) =>
+      matches(trace, { field, operator: FilterOp.IN, value: '', values });
+
+    expect(matchesList('state', ['OK', 'ERROR'])).toBe(true);
+    expect(matchesList('state', ['OK', 'IN_PROGRESS'])).toBe(false);
+    expect(matchesList('trace_name', ['chat', 'agent'])).toBe(true);
+    expect(matchesList('trace_name', ['Chat', 'Agent'])).toBe(false);
+  });
+
   it('requires search and every condition on the same trace, retaining complete matched duplicates', () => {
     const baseline = [
       makeTrace('a1', { request_preview: 'same', state: 'OK', tags: { env: 'prod' } }),
