@@ -2014,15 +2014,15 @@ _MLFLOW_ENABLE_UC_TRACE_UPSELL = _BooleanEnvironmentVariable("_MLFLOW_ENABLE_UC_
 
 
 #: (Deprecated, use ``MLFLOW_ALLOW_MODEL_CODE_EXECUTION``) Specifies whether to allow unsafe
-#: pickle deserialization for loading model. Setting it to ``false`` refuses only pickle and
-#: cloudpickle models.
+#: pickle deserialization for loading models. Setting it to ``false`` refuses pickle and
+#: cloudpickle models and all Spark Connect ML models.
 MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
     "MLFLOW_ALLOW_PICKLE_DESERIALIZATION", True
 )
 
 #: Specifies whether to allow loading models that run code supplied by the model: pickle or
-#: cloudpickle artifacts (including Spark Connect ML models, which name a class to import and
-#: can call ``torch.load``), code directories logged with ``code_paths``, models from code,
+#: cloudpickle artifacts, Spark Connect ML models (which name a class to import and can call
+#: ``torch.load``), code directories logged with ``code_paths``, models from code,
 #: models on the Python path, Transformers custom code, LlamaIndex settings that name classes to
 #: construct, John Snow Labs models that start a Spark session with their own JARs and license,
 #: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (Keras 2
