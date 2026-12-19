@@ -469,6 +469,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      id-token: write
       pull-requests: read
     # Keep absolute media references from the review payload valid on this runner.
     env:
@@ -502,7 +503,6 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
         with:
           client-id: ${{ secrets.REVIEW_CLIENT_ID }}
-          private-key: ${{ secrets.REVIEW_PRIVATE_KEY }}
           owner: mlflow
           repositories: mlflow
           permission-pull-requests: write
