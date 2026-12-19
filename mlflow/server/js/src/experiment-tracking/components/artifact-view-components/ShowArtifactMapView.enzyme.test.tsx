@@ -8,8 +8,14 @@
 import { describe, beforeEach, jest, test, expect } from '@jest/globals';
 import React from 'react';
 import { shallow, mount } from 'enzyme';
-import ShowArtifactMapView from './ShowArtifactMapView';
+import ShowArtifactMapView, { getFeatureStyle } from './ShowArtifactMapView';
 import { mountWithIntl } from '../../../common/utils/TestUtils.enzyme';
+
+// jsdom does not implement SVG geometry, so Leaflet would find no renderer for vector layers.
+jest.mock('leaflet', () => {
+  (globalThis as any).SVGSVGElement.prototype.createSVGRect = () => ({});
+  return jest.requireActual<typeof import('leaflet')>('leaflet');
+});
 
 describe('ShowArtifactMapView', () => {
   let wrapper: any;
@@ -112,5 +118,58 @@ describe('ShowArtifactMapView', () => {
     expect(wrapper.instance().state.error).toBeUndefined();
     expect(wrapper.instance().state.loading).toBe(false);
     expect(wrapper.instance().state.features).toEqual({ type: 'FeatureCollection', features: [] });
+  });
+
+  test.each([
+    ['Point', { type: 'Point', coordinates: [125.6, 10.1] }],
+    [
+      'Polygon',
+      {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [125, 10],
+            [126, 10],
+            [126, 11],
+            [125, 10],
+          ],
+        ],
+      },
+    ],
+  ])('applies only styling options from properties.style to a %s feature', async (_, geometry) => {
+    const geojson = {
+      type: 'Feature',
+      geometry,
+      properties: {
+        style: { color: '#c00', radius: 8, attribution: '<b class="injected-attribution">x</b>', pane: 'popupPane' },
+      },
+    };
+    const getArtifact = jest.fn(() => Promise.resolve(JSON.stringify(geojson)));
+    wrapper = mountWithIntl(<ShowArtifactMapView {...minimalProps} getArtifact={getArtifact} />);
+    await new Promise(setImmediate);
+    wrapper.update();
+
+    const container: HTMLElement = wrapper.instance().leafletMap.getContainer();
+    const attributionControl = container.querySelector('.leaflet-control-attribution');
+    expect(attributionControl).not.toBeNull();
+    expect(attributionControl?.querySelector('.injected-attribution')).toBeNull();
+    expect(container.querySelector('.leaflet-popup-pane path')).toBeNull();
+    const paths = container.querySelectorAll('.leaflet-overlay-pane path');
+    expect(paths).toHaveLength(1);
+    expect(paths[0].getAttribute('stroke')).toBe('#c00');
+    wrapper.unmount();
+  });
+
+  test('getFeatureStyle keeps only Leaflet styling options', () => {
+    expect(
+      getFeatureStyle({
+        properties: {
+          style: { color: 'red', weight: 2, radius: 5, fillOpacity: 0.5, attribution: '<b>x</b>', pane: 'p', other: 1 },
+        },
+      }),
+    ).toEqual({ color: 'red', weight: 2, radius: 5, fillOpacity: 0.5 });
+    expect(getFeatureStyle({ properties: {} })).toBeUndefined();
+    expect(getFeatureStyle({ properties: { style: 'color: red' } })).toBeUndefined();
+    expect(getFeatureStyle({})).toBeUndefined();
   });
 });
