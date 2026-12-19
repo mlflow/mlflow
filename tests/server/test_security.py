@@ -9,10 +9,12 @@ from werkzeug.test import Client
 from mlflow.server import security
 from mlflow.server.fastapi_security import init_fastapi_security
 from mlflow.server.security_utils import (
+    get_cors_origin_patterns,
     is_allowed_host_header,
     is_api_endpoint,
     is_health_endpoint,
     is_notebook_trace_renderer_asset,
+    should_block_cors_request,
 )
 
 
@@ -332,6 +334,10 @@ def test_wildcard_hosts(
         ("http://[fd00::1]*", "http://[fd00::1]:3000", 200),
         ("http://[fd00::1]:*", "http://1:3000", 403),
         ("http://[fd00::1]*", "http://frontend.attacker.com", 403),
+        ("https://*.*.example.com:*", "https://a.b.example.com:8443", 200),
+        ("https://*.*.example.com:*", "https://a.b.example.com.evil.org:8443", 403),
+        ("https://*-*.example.com", "https://app-dev.example.com", 200),
+        ("https://*-*.example.com", "https://app.example.com", 403),
     ],
 )
 def test_wildcard_origins(
@@ -386,6 +392,16 @@ def test_wildcard_origins_cors_headers(
         headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
     )
     assert response.headers.get("Access-Control-Allow-Origin") == expected_cors_header
+
+
+def test_multi_wildcard_origin_rejection_does_not_backtrack():
+    allowed_origins = ["https://*.*.*.example.com"]
+    origin = "https://" + "." * 10_000
+
+    # A regex with chained `.*` takes tens of minutes to reject this origin.
+    assert should_block_cors_request(origin, "POST", allowed_origins)
+    [pattern] = get_cors_origin_patterns(allowed_origins)
+    assert pattern.match(origin) is None
 
 
 @pytest.mark.parametrize(
@@ -777,6 +793,12 @@ def test_fastapi_cors_allows_configured_origin(monkeypatch: pytest.MonkeyPatch):
         ("http://[fd00::1]*", "http://frontend.attacker.com", None),
         ("https://*.example.com", "http://localhost:3000", "http://localhost:3000"),
         ("https://App.Example.com", "https://app.example.com", "https://app.example.com"),
+        (
+            "https://*.*.example.com:*",
+            "https://a.b.example.com:8443",
+            "https://a.b.example.com:8443",
+        ),
+        ("https://*.*.example.com:*", "https://a.b.example.com.evil.org:8443", None),
     ],
 )
 def test_fastapi_wildcard_origins_cors_headers(

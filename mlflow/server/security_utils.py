@@ -117,7 +117,14 @@ def get_cors_origin_regex(origin: str) -> str:
     ``*`` matches any sequence of characters and every other character matches literally, so
     brackets in IPv6 origins such as ``http://[fd00::1]:*`` are not read as character classes.
     """
-    return ".*".join(re.escape(part) for part in origin.split("*")) + r"\Z"
+    *head, tail = map(re.escape, origin.split("*"))
+    if not head:
+        return tail + r"\Z"
+    first, *middle = head
+    # Like `fnmatch.translate`, every `*` but the last matches up to the earliest occurrence of
+    # the following literal inside an atomic group, so a rejected origin can't trigger
+    # combinatorial backtracking across several wildcards.
+    return first + "".join(f"(?>.*?{part})" for part in middle) + f".*{tail}\\Z"
 
 
 def get_cors_origin_patterns(allowed_origins: list[str]) -> list[str | re.Pattern[str]]:
