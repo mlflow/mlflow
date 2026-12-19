@@ -464,8 +464,10 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # OIDC applies to every step in a job, so previews need a separate read-only job.
   publish:
     needs: [gate, review]
+    if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -473,9 +475,9 @@ jobs:
       id-token: write
       pull-requests: read
     # Keep absolute media references from the review payload valid on this runner.
-    env:
+    env: &publish-env
       REVIEW_TMP_DIR: /tmp/review
-    steps:
+    steps: &publish-steps
       - name: Checkout trusted workflow files
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -527,8 +529,19 @@ jobs:
           fi
           python3 .claude/skills/review/scripts/cli.py publish "${args[@]}"
 
+  preview:
+    needs: [gate, review]
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    env: *publish-env
+    steps: *publish-steps
+
   report-failure:
-    needs: [gate, review, publish]
+    needs: [gate, review, publish, preview]
     if: >-
       always() && (needs.gate.outputs.allowed == 'true' || needs.gate.outputs.conflict != '') &&
       (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
