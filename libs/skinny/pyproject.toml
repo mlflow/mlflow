@@ -125,6 +125,9 @@ http = "mlflow.deployments.mlflow"
 https = "mlflow.deployments.mlflow"
 openai = "mlflow.deployments.openai"
 
+[project.entry-points."harbor.plugins"]
+mlflow = "mlflow.harbor:MlflowHarborPlugin"
+
 [tool.setuptools.package-data]
 mlflow = [
   "store/db_migrations/alembic.ini",
