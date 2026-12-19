@@ -93,3 +93,68 @@ describe('ModelTraceExplorerChatMessage attachments', () => {
     expect(blobsByUrl.get(src)?.type).toBe('audio/wav');
   });
 });
+
+describe('ModelTraceExplorerChatMessage tool call syntax', () => {
+  it('renders structured arguments and highlights SQL while preserving scalar values', () => {
+    const { container } = renderWithProviders(
+      <ModelTraceExplorerChatMessage
+        message={{
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'call-1',
+              function: {
+                name: 'query_inventory',
+                arguments: JSON.stringify({
+                  options: { limit: 10, cached: false },
+                  query: 'SELECT id\nFROM inventory',
+                  region: 'west',
+                  cursor: null,
+                }),
+              },
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(container.querySelector('code .token')).toHaveTextContent('SELECT');
+    expect(screen.getByText('"cached"')).toBeVisible();
+    expect(screen.getByText('false')).toBeVisible();
+    expect(screen.getByText('west')).toBeVisible();
+    expect(screen.getByText('null')).toBeVisible();
+  });
+
+  it('highlights fenced tool output without showing the fence', () => {
+    const { container } = renderWithProviders(
+      <ModelTraceExplorerChatMessage
+        message={{ role: 'tool', tool_call_id: 'call-1', content: '```py\ndef report():\n    return 3\n```' }}
+      />,
+    );
+
+    const snippet = container.querySelector('code');
+    expect(snippet?.querySelector('.token')).toHaveTextContent('def');
+    expect(snippet).toHaveTextContent('return 3');
+    expect(snippet).not.toHaveTextContent('```');
+  });
+
+  it('preserves plain tool output', () => {
+    const { container } = renderWithProviders(
+      <ModelTraceExplorerChatMessage
+        message={{ role: 'tool', tool_call_id: 'call-1', content: 'Select items from the list first.' }}
+      />,
+    );
+
+    expect(screen.getByText('Select items from the list first.')).toBeVisible();
+    expect(container.querySelector('pre')).toBeNull();
+  });
+
+  it('preserves structured tool output', () => {
+    renderWithProviders(
+      <ModelTraceExplorerChatMessage message={{ role: 'tool', tool_call_id: 'call-1', content: '{"count": 3}' }} />,
+    );
+
+    expect(screen.getByText('"count"')).toBeVisible();
+  });
+});

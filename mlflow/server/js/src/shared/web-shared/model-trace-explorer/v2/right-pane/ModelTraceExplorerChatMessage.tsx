@@ -20,6 +20,7 @@ import {
 } from '../../attachment-utils';
 import { ModelTraceExplorerAttachmentRenderer } from '../field-renderers/ModelTraceExplorerAttachmentRenderer';
 
+import { getToolCallCode } from './toolCallCode';
 import { ModelTraceExplorerChatMessageHeader } from './ModelTraceExplorerChatMessageHeader';
 import {
   CONTENT_TRUNCATION_LIMIT,
@@ -125,9 +126,11 @@ const tryGetJsonContent = (content: string) => {
 function ModelTraceExplorerChatMessageContent({
   content,
   shouldDisplayCodeSnippet,
+  code,
 }: {
   content: string;
   shouldDisplayCodeSnippet: boolean;
+  code?: ReturnType<typeof getToolCallCode>;
 }): React.ReactElement | null {
   const { theme } = useDesignSystemTheme();
 
@@ -138,11 +141,9 @@ function ModelTraceExplorerChatMessageContent({
   if (shouldDisplayCodeSnippet) {
     return (
       <ModelTraceExplorerCodeSnippetBody
-        data={content}
-        searchFilter=""
-        activeMatch={null}
-        containsActiveMatch={false}
-        renderMode={CodeSnippetRenderMode.JSON}
+        data={code?.code ?? content}
+        language={code?.language}
+        renderMode={code ? CodeSnippetRenderMode.TEXT : CodeSnippetRenderMode.JSON}
       />
     );
   }
@@ -335,11 +336,10 @@ export function ModelTraceExplorerChatMessage({
   const [expanded, setExpanded] = useState(false);
   const { content, isJson } = tryGetJsonContent(message.content ?? '');
 
-  // tool call responses can be JSON, and in these cases
-  // it's more helpful to display the message as JSON
-  const shouldDisplayCodeSnippet = isJson && (message.role === 'tool' || message.role === 'function');
-  // if the content is JSON, truncation will be handled by the code
-  // snippet. otherwise, we need to truncate the content manually.
+  const isToolResponse = message.role === 'tool' || message.role === 'function';
+  const code = isToolResponse && !isJson ? getToolCallCode(content) : undefined;
+  const shouldDisplayCodeSnippet = isToolResponse && (isJson || Boolean(code));
+  // Code snippets manage their own previews.
   // Increase truncation limit when attachment refs are present since the refs themselves
   // are lightweight (~120 chars each) and truncating mid-ref breaks markdown rendering.
   const attachmentRefCount = content.split('mlflow-attachment://').length - 1;
@@ -348,7 +348,6 @@ export function ModelTraceExplorerChatMessage({
 
   const displayedContent = isExpandable && !expanded ? truncatePreservingImages(content, effectiveLimit) : content;
   const toolCallId = message.tool_call_id;
-  const isToolResponse = (message.role === 'tool' || message.role === 'function') && toolCallId;
 
   if (isToolResponse && toolCallId) {
     const displayName =
@@ -398,6 +397,7 @@ export function ModelTraceExplorerChatMessage({
           <ModelTraceExplorerChatMessageContent
             content={displayedContent}
             shouldDisplayCodeSnippet={shouldDisplayCodeSnippet}
+            code={code}
           />
         )}
         {isExpandable && (
@@ -474,6 +474,7 @@ export function ModelTraceExplorerChatMessage({
         <ModelTraceExplorerChatMessageContent
           content={displayedContent}
           shouldDisplayCodeSnippet={shouldDisplayCodeSnippet}
+          code={code}
         />
         {message.audioParts && message.audioParts.length > 0 && (
           <ModelTraceExplorerAudioPlayer audioParts={message.audioParts} />
