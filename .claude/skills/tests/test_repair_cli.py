@@ -560,9 +560,9 @@ def test_force_only_bypasses_duplicate_check(
 @pytest.mark.parametrize(
     ("elapsed", "attempts", "expected"),
     [
-        (timedelta(hours=24, seconds=-1), 1, "context already processed: original"),
-        (timedelta(hours=24), 1, None),
-        (timedelta(hours=24), 5, "PR budget exhausted (5 attempts)"),
+        (timedelta(hours=8, seconds=-1), 1, "context already processed: original"),
+        (timedelta(hours=8), 1, None),
+        (timedelta(hours=8), 5, "PR budget exhausted (5 attempts)"),
     ],
 )
 def test_no_action_cooldown(
@@ -597,6 +597,7 @@ def test_no_action_cooldown(
         {"base_sha": "old", "actions": ["rerun"]},
         {"base_sha": "old", "actions": ["patch"]},
         {"base_sha": "old", "actions": ["merge_base"]},
+        {"base_sha": "old", "actions": [], "replay_count": 2},
     ],
 )
 def test_skip_duplicate_without_checking_time(
@@ -611,7 +612,7 @@ def test_skip_duplicate_without_checking_time(
     clock.fromisoformat.assert_not_called()
 
 
-def test_no_action_retry_leaves_budget_for_new_failures(
+def test_no_action_retries_leave_budget_for_new_failures(
     cli: ModuleType, args: argparse.Namespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("REPAIR_FORCE", raising=False)
@@ -628,7 +629,7 @@ def test_no_action_retry_leaves_budget_for_new_failures(
     monkeypatch.setattr(cli, "graphql", graphql)
     args.result_path.write_text(json.dumps({"actions": [], "head_after": CONTEXT["head_sha"]}))
     history: dict[str, Any] = {}
-    for base in ("first", "second"):
+    for retries, base in enumerate(("first", "second", "third")):
         context = CONTEXT | {"base_sha": base}
         assert cli.skip_reason(context, history) is None
         args.context_path.write_text(json.dumps(context))
@@ -636,12 +637,14 @@ def test_no_action_retry_leaves_budget_for_new_failures(
         assert cli.record(args) == 0
         comment["body"] = graphql.call_args_list[-2].kwargs["body"]
         _, history = cli.read_history(pr)
-        history[cli.context_hash(context)]["recorded_at"] = "2020-01-01T00:00:00+00:00"
+        entry = history[cli.context_hash(context)]
+        assert entry["replay_count"] == retries
+        entry["recorded_at"] = "2020-01-01T00:00:00+00:00"
 
-    assert fetch.call_count == 2
-    assert graphql.call_count == 4
-    assert len(history) == 2
-    assert cli.skip_reason(CONTEXT, history) == "context already processed: run-second"
+    assert fetch.call_count == 3
+    assert graphql.call_count == 6
+    assert len(history) == 3
+    assert cli.skip_reason(CONTEXT, history) == "context already processed: run-third"
     assert cli.skip_reason(CONTEXT | {"head_sha": "new"}, history) is None
     new_failure = CONTEXT | {"failed_runs": [{"run_id": 4, "job_runs": []}]}
     assert cli.skip_reason(new_failure, history) is None
