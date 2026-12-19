@@ -358,6 +358,57 @@ describe('EvalRunTracesV4Table', () => {
     );
   });
 
+  test('renders rationale matches during the scan and fetches more only when the next page is requested', async () => {
+    const match = (id: string) =>
+      makeRunTrace(id, {
+        assessments: [
+          makeFeedbackAssessment('correctness', 'yes', {
+            rationale: 'Supported claim',
+            metadata: { 'mlflow.assessment.sourceRunId': RUN_UUID },
+          }),
+        ],
+      });
+    const restOfFirstPage = Array.from({ length: 24 }, (_, index) => match(`tr-match-${index}`));
+    let releaseBatch: () => void = () => {};
+    const delayedBatch = new Promise<void>((resolve) => {
+      releaseBatch = resolve;
+    });
+    server.use(
+      rest.post(SEARCH_ENDPOINT, async (req, res, ctx) => {
+        const body = (await req.json()) as SearchCall;
+        state.searchCalls.push(body);
+        if (body.page_token === 'second') {
+          await delayedBatch;
+          return res(ctx.json({ traces: restOfFirstPage, next_page_token: 'third' }));
+        }
+        if (body.page_token === 'third') {
+          return res(ctx.json({ traces: [match('tr-next-page')] }));
+        }
+        return res(ctx.json({ traces: [match('tr-first')], next_page_token: 'second' }));
+      }),
+    );
+    renderTable();
+    await findTraceRow('tr-first');
+
+    const searchBox = screen.getByRole('combobox', { name: 'Type something to use full text search' });
+    fireEvent.change(searchBox, { target: { value: "rationale.correctness contains 'supported'" } });
+    fireEvent.keyDown(searchBox, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13 });
+
+    try {
+      expect(await screen.findByText('Searching assessments. 1 trace checked.')).toBeInTheDocument();
+      expect(await findTraceRow('tr-first')).toBeInTheDocument();
+    } finally {
+      releaseBatch();
+    }
+
+    expect(await findTraceRow('tr-match-23')).toBeInTheDocument();
+    expect(state.searchCalls.some(({ page_token }) => page_token === 'third')).toBe(false);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await findTraceRow('tr-next-page')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  }, 60000);
+
   test('pages through the feedback matches on the page', async () => {
     const ofThisRun = { metadata: { 'mlflow.assessment.sourceRunId': RUN_UUID } };
     state.traces = Array.from({ length: 30 }, (_, i) =>

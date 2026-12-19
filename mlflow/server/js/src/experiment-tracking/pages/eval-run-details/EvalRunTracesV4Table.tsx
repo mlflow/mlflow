@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { type InputRef, useDesignSystemTheme } from '@databricks/design-system';
-import { useIntl } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
 import { createTraceV4LongIdentifier, type ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import {
   doesTraceSupportV4API,
@@ -423,8 +423,11 @@ export const EvalRunTracesV4Table = ({
           ? 'no-results'
           : 'ready';
   const getErrorDescription = useMemo(() => makeTracesV4ErrorDescription(intl), [intl]);
-  // The cursor API returns no total, so the footer count shows only when the run fits on one page.
-  const isTotalKnown = !page.hasNext && !page.hasPrev;
+  const isSearchingAssessments = controller.assessmentTracesScanned !== undefined;
+  const sessionsMayBeIncomplete =
+    controller.isGroupedBySession && (page.hasNext || page.hasPrev || isSearchingAssessments);
+  // The cursor API returns no total, so the footer count shows only when the results fit on one page.
+  const isTotalKnown = !isSearchingAssessments && !page.hasNext && !page.hasPrev;
   const extraColumns = useMemo(
     () => [...customColumns.columnDefs, ...assessmentColumnDefs],
     [customColumns.columnDefs, assessmentColumnDefs],
@@ -444,7 +447,7 @@ export const EvalRunTracesV4Table = ({
     columnOrder: tableColumnOrder,
     initialColumnSizing: evalRunColumnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,
-    isLoading: controller.isResultsPending,
+    isLoading: controller.isResultsPending && (!isSearchingAssessments || !hasRows),
     isFetching: controller.isResultsPending,
     skeletonRowCount: url.pageSize,
     onTraceSelected: handleTraceSelected,
@@ -454,7 +457,7 @@ export const EvalRunTracesV4Table = ({
     isAllOnPageSelected: bulk.isAllVisibleChecked,
     isSomeOnPageSelected: bulk.isSomeVisibleChecked,
     onToggleBulkRow: bulk.toggle,
-    onToggleBulkRows: controller.isGroupedBySession && (page.hasNext || page.hasPrev) ? undefined : bulk.toggleMany,
+    onToggleBulkRows: sessionsMayBeIncomplete ? undefined : bulk.toggleMany,
     onToggleBulkAll: bulk.toggleAll,
     sort: url.sort,
     dir: url.dir,
@@ -466,7 +469,7 @@ export const EvalRunTracesV4Table = ({
     onHideColumn: handleHideColumn,
     headerBottomOverlay: assessmentHeaderBottomOverlay,
     isGroupedBySession: controller.isGroupedBySession,
-    sessionsMayBeIncomplete: controller.isGroupedBySession && (page.hasNext || page.hasPrev),
+    sessionsMayBeIncomplete,
     onReorderColumn: reorderColumn,
     searchValue: searchInput.input,
     onSearchChange: searchInput.setInput,
@@ -487,6 +490,15 @@ export const EvalRunTracesV4Table = ({
     rightControls: toolbarSlots.rightControls,
     bannerSlot: (
       <>
+        {controller.assessmentTracesScanned !== undefined && (
+          <div role="status" css={{ padding: theme.spacing.sm }}>
+            <FormattedMessage
+              defaultMessage="Searching assessments. {count, plural, one {# trace checked} other {# traces checked}}."
+              description="Progress while searching an evaluation run by assessment"
+              values={{ count: controller.assessmentTracesScanned }}
+            />
+          </div>
+        )}
         {actions.runJudges?.JudgesStatusBanner}
         {controller.selectedTraceValidation.error ? (
           <EvalRunSelectedTraceErrorAlert onRetry={controller.selectedTraceValidation.refetch} />

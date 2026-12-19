@@ -12391,6 +12391,10 @@
     "defaultMessage": "Irrelevant",
     "description": "Evaluation results > retrieval relevancy assessment > negative value label. Displayed if evaluation result is considered as irrelevant to the query."
   },
+  "amgWOD": {
+    "defaultMessage": "Searching assessments. {count, plural, one {# trace checked} other {# traces checked}}.",
+    "description": "Progress while searching an evaluation run by assessment"
+  },
   "an4yfn": {
     "defaultMessage": "Your changes will be lost if you leave this panel without saving.",
     "description": "Body text for the discard-unsaved-changes prompt on the dataset record side panel"
