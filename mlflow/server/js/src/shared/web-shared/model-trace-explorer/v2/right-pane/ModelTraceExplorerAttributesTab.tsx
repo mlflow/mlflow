@@ -193,6 +193,7 @@ export function ModelTraceExplorerAttributesTab({
         withBorder
         initialExpanded={!comparisonRole || attributesHaveDifferences}
         sectionKey="attributes"
+        searchContent={attributes}
         headerPadding={`${theme.spacing.xs}px 0`}
         contentPadding={`${theme.spacing.xs}px 0`}
         title={
@@ -213,20 +214,27 @@ export function ModelTraceExplorerAttributesTab({
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
           {effectiveRenderMode === 'pretty' ? (
             sortedAttributeKeys.map((key) => (
-              <ModelTraceExplorerFieldRenderer
+              <div
                 key={key}
-                title={key}
-                data={JSON.stringify(attributes[key], null, 2)}
-                comparisonData={JSON.stringify(comparisonAttributes[key], null, 2)}
-                comparisonRole={comparisonRole}
-                comparisonEnabled={Boolean(comparisonRole)}
-                renderMode="default"
-                searchFilter={searchFilter}
-                activeMatch={activeMatch}
-                containsActiveMatch={
-                  isActiveMatchSpan && activeMatch.section === 'attributes' && activeMatch.key === key
-                }
-              />
+                css={{ display: 'contents' }}
+                data-trace-search-section="attributes"
+                data-trace-search-key={key}
+                data-trace-search-field-title={key}
+              >
+                <ModelTraceExplorerFieldRenderer
+                  title={key}
+                  data={JSON.stringify(attributes[key], null, 2)}
+                  comparisonData={JSON.stringify(comparisonAttributes[key], null, 2)}
+                  comparisonRole={comparisonRole}
+                  comparisonEnabled={Boolean(comparisonRole)}
+                  renderMode="default"
+                  searchFilter={searchFilter}
+                  activeMatch={activeMatch}
+                  containsActiveMatch={
+                    isActiveMatchSpan && activeMatch.section === 'attributes' && activeMatch.key === key
+                  }
+                />
+              </div>
             ))
           ) : (
             <ModelTraceExplorerCodeSnippet

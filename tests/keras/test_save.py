@@ -4,7 +4,7 @@ import pytest
 
 import mlflow
 from mlflow.keras.utils import get_model_signature
-from mlflow.models import ModelSignature
+from mlflow.models import Model, ModelSignature
 from mlflow.types import Schema, TensorSpec
 
 
@@ -88,6 +88,16 @@ def test_keras_save_model_non_export():
         keras.ops.convert_to_numpy(model(test_input)),
         loaded_pyfunc_model.predict(test_input),
     )
+
+
+def test_save_model_with_input_example(tmp_path):
+    model = _get_keras_model()
+    path = str(tmp_path / "model")
+    input_example = np.ones((1, 28, 28, 3), dtype=np.float32)
+
+    mlflow.keras.save_model(model, path, input_example=input_example, pip_requirements=[])
+
+    np.testing.assert_array_equal(Model.load(path).load_input_example(path), input_example)
 
 
 def test_save_model_with_signature():

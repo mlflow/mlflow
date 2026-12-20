@@ -759,6 +759,9 @@ class Scorer(BaseModel):
                     model=data["model"],
                     feedback_value_type=feedback_value_type,
                     generate_rationale_first=data.get("generate_rationale_first", False),
+                    include_timing_in_conversation=data.get(
+                        "include_timing_in_conversation", False
+                    ),
                     inference_params=data.get("inference_params"),
                     model_api=data.get("model_api"),
                     aggregations=serialized.aggregations,

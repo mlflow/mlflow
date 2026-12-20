@@ -41,13 +41,13 @@ If an argument path is passed (for example in CI), use it as `tmp_dir`; otherwis
 
 ### 0. Locate the target
 
-Work on an up-to-date checkout of `master`. Confirm `.claude/skills/feature-verify/SKILL.md` and
-`.claude/skills/feature-verify/features/README.md` exist. If `## Features` in the README is empty,
+Work on an up-to-date checkout of `master`. Confirm [.claude/skills/feature-verify/SKILL.md](../feature-verify/SKILL.md) and
+[.claude/skills/feature-verify/features/README.md](../feature-verify/features/README.md) exist. If `## Features` in the README is empty,
 stop and point the user at `/create-verification` instead of inventing entries from scratch.
 
 ### 1. Index hygiene
 
-Read `.claude/skills/feature-verify/features/README.md`, glob its sibling `*.md` files, and run:
+Read [.claude/skills/feature-verify/features/README.md](../feature-verify/features/README.md), glob its sibling `*.md` files, and run:
 
 ```bash
 uv run .claude/skills/feature-verify/scripts/feature_map.py validate

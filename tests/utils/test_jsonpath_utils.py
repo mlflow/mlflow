@@ -2,6 +2,7 @@ import pytest
 
 from mlflow.utils.jsonpath_utils import (
     filter_json_by_fields,
+    has_wildcard,
     jsonpath_extract_values,
     split_path_respecting_backticks,
     validate_field_paths,
@@ -326,3 +327,21 @@ def test_complex_trace_structure():
     # Should not contain other fields
     assert "source" not in filtered["info"]["assessments"][0]
     assert "attributes" not in filtered["data"]["spans"][0]
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("*", True),
+        ("info.tags.*", True),
+        ("data.spans.*.name", True),
+        ("info.tags.`*`", False),
+        ("info.trace_i*", False),
+        ("info.tags.a*b", False),
+        ("info.tags.`a.*`", False),
+        ("info.tags.`*`.*", True),
+        ("info.trace_id", False),
+    ],
+)
+def test_has_wildcard(path, expected):
+    assert has_wildcard(path) is expected
