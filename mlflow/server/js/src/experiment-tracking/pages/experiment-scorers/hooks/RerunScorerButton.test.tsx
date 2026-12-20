@@ -34,12 +34,14 @@ it.each([true, false])('saves only a successful retry (success: %s)', async (suc
   const overrideAssessmentMutation = jest.fn();
   jest.mocked(useOverrideAssessment).mockReturnValue({ overrideAssessmentMutation, isLoading: false });
   jest.mocked(getRegisteredScorer).mockResolvedValue({
-    scorer_name: 'quality',
-    scorer_version: 2,
-    scorer_id: 'judge-id',
-    experiment_id: 1,
-    creation_time: 0,
-    serialized_scorer: JSON.stringify({ instructions_judge_pydantic_data: { instructions: 'Inspect the outputs' } }),
+    scorer: {
+      scorer_name: 'quality',
+      scorer_version: 2,
+      scorer_id: 'judge-id',
+      experiment_id: 1,
+      creation_time: 0,
+      serialized_scorer: JSON.stringify({ instructions_judge_pydantic_data: { instructions: 'Inspect the outputs' } }),
+    },
   });
   jest.mocked(invokeScorer).mockResolvedValue({ jobs: [{ job_id: 'job-id' }] });
   jest.mocked(getScorerInvokeJob).mockResolvedValue({

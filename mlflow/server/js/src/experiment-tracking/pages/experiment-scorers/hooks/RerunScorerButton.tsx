@@ -26,7 +26,7 @@ export const RerunScorerButton = ({
   const { data: scorer } = useQuery({
     queryKey: ['mlflow', 'registered-scorer', experimentId, scorerName, scorerVersion],
     queryFn: () => getRegisteredScorer(experimentId, scorerName, scorerVersion),
-    select: (registeredScorer) => {
+    select: ({ scorer: registeredScorer }) => {
       const config = transformScorerConfig(convertMLflowScorerToConfig(registeredScorer));
       return config.type === 'llm' && !config.isSessionLevelScorer ? registeredScorer : null;
     },

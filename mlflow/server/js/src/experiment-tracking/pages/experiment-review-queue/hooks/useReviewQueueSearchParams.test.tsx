@@ -22,6 +22,11 @@ describe('getReviewQueuePageRoute', () => {
       '/experiments/exp-1/review-queue?startReview=true',
     );
   });
+
+  test('keeps the personal view separate from a stored queue named my-reviews', () => {
+    expect(getReviewQueuePageRoute('exp-1', 'my-reviews')).toContain('selectedQueueId=my-reviews');
+    expect(getReviewQueuePageRoute('exp-1', undefined, { myReviews: true })).toContain('reviewView=my-reviews');
+  });
 });
 
 describe('useReviewQueueSearchParams', () => {
@@ -70,6 +75,17 @@ describe('useReviewQueueSearchParams', () => {
 
     expect(mockSearchParams.get('selectedQueueId')).toEqual('rq-1');
     expect(mockSearchParams.get('startReview')).toEqual('true');
+  });
+
+  test('selecting the personal view clears a stored queue selection', () => {
+    mockParams({ selectedQueueId: 'my-reviews' });
+
+    const { result } = renderHook(() => useReviewQueueSearchParams());
+    expect(result.current.myReviewsRequested).toBe(false);
+    act(() => result.current.selectMyReviews());
+
+    expect(mockSearchParams.get('selectedQueueId')).toBeNull();
+    expect(mockSearchParams.get('reviewView')).toEqual('my-reviews');
   });
 
   test('clearing the queue selection drops all selection params', () => {

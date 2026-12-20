@@ -14,7 +14,7 @@ import { getBasename } from '../../common/utils/FileUtils';
 import { ArtifactNode as ArtifactUtils, ArtifactNode } from '../utils/ArtifactUtils';
 // @ts-expect-error TS(7016): Could not find a declaration file for module 'byte... Remove this comment to see the full error message
 import bytes from 'bytes';
-import { RegisterModel } from '../../model-registry/components/RegisterModel';
+import { LazyRegisterModel } from '../../model-registry/components/LazyRegisterModel';
 import ShowArtifactPage from './artifact-view-components/ShowArtifactPage';
 import {
   ModelVersionStatus,
@@ -31,6 +31,7 @@ import {
   Empty,
   InfoTooltip,
   LayerIcon,
+  NewWindowIcon,
   Tooltip,
   Typography,
   WithDesignSystemThemeHoc,
@@ -105,7 +106,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
     const { activeNodeId } = this.state;
     const activeNodeRealPath = this.getActiveNodeRealPath();
     return (
-      <RegisterModel
+      <LazyRegisterModel
         runUuid={runUuid}
         modelPath={activeNodeRealPath}
         modelRelativePath={String(activeNodeId)}
@@ -661,7 +662,7 @@ function ModelVersionInfoSection(props: ModelVersionInfoSectionProps) {
         >
           <span className="model-name">{name}</span>
           <span>,&nbsp;v{version}&nbsp;</span>
-          <i className="fa fa-external-link-o" />
+          <NewWindowIcon />
         </Link>
       </span>
     </Tooltip>
