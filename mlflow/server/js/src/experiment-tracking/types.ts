@@ -417,7 +417,6 @@ export type ChartSectionConfig = {
   columns?: number;
   cardHeight?: number;
   autoFillSparse?: boolean;
-  columnsUserSet?: boolean;
 };
 
 export type RunViewMetricConfig = {

@@ -104,10 +104,7 @@ export const RunsChartsDraggableCardsGridSection = memo(
     // Otherwise, use section configuration or fall back to 3 columns.
     const isCompactMode = useMediaQuery(`(max-width: ${theme.responsive.breakpoints.md}px)`);
     const columns = isCompactMode ? 1 : (sectionConfig.columns ?? 3);
-    const displayColumns =
-      sectionConfig.autoFillSparse && !sectionConfig.columnsUserSet
-        ? Math.min(columns, Math.max(cardsConfig.length, 1))
-        : columns;
+    const displayColumns = sectionConfig.autoFillSparse ? Math.min(columns, Math.max(cardsConfig.length, 1)) : columns;
 
     // Use card height from the section configuration or fall back to 360 pixels.
     const cardHeight = sectionConfig.cardHeight ?? 360;
@@ -134,7 +131,6 @@ export const RunsChartsDraggableCardsGridSection = memo(
                 return {
                   ...s,
                   columns: columnCount,
-                  columnsUserSet: true,
                 };
               }
               return s;
@@ -330,10 +326,10 @@ export const RunsChartsDraggableCardsGridSection = memo(
     }, []);
 
     const onResizeStop = useCallback(() => {
-      setColumns(immediateColSuggestion.current ?? columns);
+      setColumns(immediateColSuggestion.current ?? displayColumns);
       setCardHeight(immediateRowSuggestion.current ?? cardHeight);
       setResizePreview(null);
-    }, [cardHeight, columns, setCardHeight, setColumns]);
+    }, [cardHeight, displayColumns, setCardHeight, setColumns]);
 
     const onResize = useCallback(
       (width: number, height: number) => {

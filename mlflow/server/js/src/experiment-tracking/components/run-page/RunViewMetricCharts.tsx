@@ -91,7 +91,7 @@ const RunViewMetricChartsImpl = ({
       modelMetricsPresentation
         ? compareRunSections?.map((section) => ({
             ...section,
-            autoFillSparse: section.columns === undefined && !section.columnsUserSet,
+            autoFillSparse: section.columns === undefined,
           }))
         : compareRunSections,
     [compareRunSections, modelMetricsPresentation],
