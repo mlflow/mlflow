@@ -6,9 +6,9 @@ required: [merge, rationale]
 properties:
   merge:
     type: boolean
-    description: Whether this PR can land without human review once required checks pass.
+    description: Whether the PR can merge without human review once required checks pass.
   rationale:
     type: string
     maxLength: 500
     pattern: '\S'
-    description: Briefly explain the decisive evidence or uncertainty.
+    description: Cite the supporting code path or reviewer observation, or explain the blocker.

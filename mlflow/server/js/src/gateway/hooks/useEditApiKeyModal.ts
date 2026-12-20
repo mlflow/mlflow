@@ -12,6 +12,10 @@ interface UseEditApiKeyModalParams {
   onSuccess?: () => void;
 }
 
+// auth_config keys naming the host the credential is sent to. The server requires
+// re-entering the credential when an update points it at a new host.
+const DESTINATION_CONFIG_KEYS = ['api_base', 'auth_url'];
+
 const INITIAL_FORM_DATA: SecretFormData = {
   name: '',
   authMode: '',
@@ -160,19 +164,29 @@ export const useEditApiKeyModal = ({ secret, onClose, onSuccess }: UseEditApiKey
     return false;
   }, [formData, initialFormData]);
 
+  const isDestinationChanged = useMemo(
+    () =>
+      DESTINATION_CONFIG_KEYS.some((key) => {
+        const value = formData.configFields[key];
+        return Boolean(value?.trim()) && value !== initialFormData.configFields[key];
+      }),
+    [formData.configFields, initialFormData.configFields],
+  );
+
   const isFormValid = useMemo(() => {
     // Must have changes to save
     if (secret && !isDirty) return false;
 
     // When editing an existing secret, required secret fields are optional
-    // (empty means "keep existing value on the backend")
-    if (!secret) {
+    // (empty means "keep existing value on the backend"), unless the destination changes
+    if (!secret || isDestinationChanged) {
       const requiredSecretFields = selectedAuthMode?.secret_fields?.filter((f) => f.required) ?? [];
       const allRequiredSecretsProvided = requiredSecretFields.every((field) =>
         Boolean(formData.secretFields[field.name]?.trim()),
       );
       if (!allRequiredSecretsProvided) return false;
     }
+    if (isDestinationChanged && !Object.values(formData.secretFields).some((v) => v.trim())) return false;
 
     if (hasNonAsciiApiKey(formData.secretFields)) return false;
 
@@ -183,7 +197,7 @@ export const useEditApiKeyModal = ({ secret, onClose, onSuccess }: UseEditApiKey
     if (!allRequiredConfigsProvided) return false;
 
     return true;
-  }, [secret, isDirty, formData.secretFields, formData.configFields, selectedAuthMode]);
+  }, [secret, isDirty, isDestinationChanged, formData.secretFields, formData.configFields, selectedAuthMode]);
 
   return {
     formData,

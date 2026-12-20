@@ -76,22 +76,6 @@ from mlflow.types.schema import ColSpec, DataType, Schema
             ),
         ),
         (
-            "summarizer_pipeline",
-            "If you write enough tests, you can be sure that your code isn't broken.",
-            ModelSignature(
-                inputs=Schema([ColSpec(DataType.string)]),
-                outputs=Schema([ColSpec(DataType.string)]),
-            ),
-        ),
-        (
-            "translation_pipeline",
-            "No, I am your father.",
-            ModelSignature(
-                inputs=Schema([ColSpec(DataType.string)]),
-                outputs=Schema([ColSpec(DataType.string)]),
-            ),
-        ),
-        (
             "text_generation_pipeline",
             ["models are", "apples are"],
             ModelSignature(

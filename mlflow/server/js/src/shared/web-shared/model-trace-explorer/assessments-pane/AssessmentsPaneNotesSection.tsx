@@ -17,7 +17,9 @@ import { getUser } from '../../global-settings/getUser';
 import { useCreateAssessment } from '../hooks/useCreateAssessment';
 import { useUpdateAssessment } from '../hooks/useUpdateAssessment';
 
-export const NOTES_ASSESSMENT_NAME = 'mlflow.notes';
+import { NOTES_ASSESSMENT_NAME } from '../constants';
+
+export { NOTES_ASSESSMENT_NAME };
 
 export const AssessmentsPaneNotesSection = ({
   traceId,

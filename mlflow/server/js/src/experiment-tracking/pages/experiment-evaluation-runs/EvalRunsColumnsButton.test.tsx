@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 
 import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.react18';
 import { EvalRunsColumnsButton } from './EvalRunsColumnsButton';
-import { EvalRunsTableKeyedColumnPrefix } from './ExperimentEvaluationRunsTable.constants';
+import { EvalRunsTableColumnId, EvalRunsTableKeyedColumnPrefix } from './ExperimentEvaluationRunsTable.constants';
 import { createEvalRunsTableKeyedColumnKey } from './ExperimentEvaluationRunsTable.utils';
 
 const metric = (key: string) => createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.METRIC, key);
@@ -11,6 +11,22 @@ const ACCURACY = metric('accuracy');
 const F1 = metric('f1');
 
 describe('EvalRunsColumnsButton', () => {
+  it('sets all toggleable columns across groups and preserves the run name', async () => {
+    const setSelectedColumns = jest.fn();
+    const param = createEvalRunsTableKeyedColumnKey(EvalRunsTableKeyedColumnPrefix.PARAM, 'temperature');
+    const selectedColumns = { [EvalRunsTableColumnId.runName]: true, [ACCURACY]: false, [param]: true };
+    renderWithDesignSystem(
+      <EvalRunsColumnsButton selectedColumns={selectedColumns} setSelectedColumns={setSelectedColumns} />,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Columns' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Select all' }));
+    expect(setSelectedColumns).toHaveBeenLastCalledWith({ ...selectedColumns, [ACCURACY]: true });
+
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Unselect all' }));
+    expect(setSelectedColumns).toHaveBeenLastCalledWith({ ...selectedColumns, [param]: false });
+  });
+
   // @ui-test-skill-generated
   it('selects every column in a group when the group is not fully selected', async () => {
     const setSelectedColumns = jest.fn();
