@@ -14943,10 +14943,6 @@
     "defaultMessage": "Scorers",
     "description": "Heading for the side-by-side evaluation run scorer table"
   },
-  "glBMwl": {
-    "defaultMessage": "Use the tracking URI for this server and register the judge to make it available on the Judges page.",
-    "description": "Registration instructions for a custom code judge"
-  },
   "glxGz2": {
     "defaultMessage": "Parallel coordinates chart does not support aggregated string values.",
     "description": "Experiment page > compare runs > parallel coordinates chart > unsupported string values warning > title"
@@ -15746,6 +15742,10 @@
   "iruFlr": {
     "defaultMessage": "Running the judge from the UI is only supported with {supportedProvider} endpoints, but the current model uses the {currentProvider} provider",
     "description": "Tooltip message when model provider is not supported. supportedProvider is the required provider type, currentProvider is what the model currently uses."
+  },
+  "isPk4O": {
+    "defaultMessage": "On a self-hosted server, your administrator must set {setting} before you can register a custom code judge.",
+    "description": "Registration instructions for a custom code judge"
   },
   "itlAT2": {
     "defaultMessage": "This experiment has reached the maximum of {max} saved views. Delete a view before saving a new one.",

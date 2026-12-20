@@ -4,6 +4,8 @@ import { FormattedMessage } from '@databricks/i18n';
 import { CodeSnippet } from '@databricks/web-shared/snippet';
 import { CopyButton } from '@mlflow/mlflow/src/shared/building_blocks/CopyButton';
 import { useWatch, type Control } from 'react-hook-form';
+import { getTrackingServerUri } from '../../../common/utils/trackingSnippetConnection';
+import { useActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import type { SCORER_TYPE } from './constants';
 import { type ScorerFormMode, SCORER_FORM_MODE } from './constants';
 import EvaluateTracesSection from './EvaluateTracesSection';
@@ -65,6 +67,7 @@ const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> 
   experimentId,
 }) => {
   const { theme } = useDesignSystemTheme();
+  const workspace = useActiveWorkspace();
 
   const code = useWatch({ control, name: 'code' });
 
@@ -79,8 +82,17 @@ const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> 
   };
 
   if (mode === SCORER_FORM_MODE.CREATE) {
-    const step1Code = `from mlflow.genai.scorers import scorer
+    const connection = [
+      `mlflow.set_tracking_uri(${JSON.stringify(getTrackingServerUri())})`,
+      ...(workspace ? [`mlflow.set_workspace(${JSON.stringify(workspace)})`] : []),
+      ...(experimentId ? [`mlflow.set_experiment(experiment_id=${JSON.stringify(experimentId)})`] : []),
+    ].join('\n');
+    const step1Code = `import mlflow
+
+from mlflow.genai.scorers import scorer
 from mlflow.entities import Feedback
+
+${connection}
 
 @scorer
 def my_custom_judge(
@@ -94,9 +106,7 @@ def my_custom_judge(
         rationale="Output is non-empty" if is_non_empty else "Output is empty",
     )`;
 
-    const step2Code = `import mlflow
-
-eval_dataset = [
+    const step2Code = `eval_dataset = [
     {
         "inputs": {"question": "What is the capital of France?"},
         "outputs": "The capital of France is Paris.",
@@ -107,9 +117,7 @@ mlflow.genai.evaluate(
     data=eval_dataset,
     scorers=[my_custom_judge],
 )`;
-    const step3Code = experimentId
-      ? `my_custom_judge.register(experiment_id=${JSON.stringify(experimentId)})`
-      : 'my_custom_judge.register()';
+    const step3Code = 'my_custom_judge.register()';
 
     return (
       <div css={{ display: 'flex', flexDirection: 'column' }}>
@@ -200,8 +208,11 @@ mlflow.genai.evaluate(
           </Typography.Title>
           <Typography.Paragraph>
             <FormattedMessage
-              defaultMessage="Use the tracking URI for this server and register the judge to make it available on the Judges page."
+              defaultMessage="On a self-hosted server, your administrator must set {setting} before you can register a custom code judge."
               description="Registration instructions for a custom code judge"
+              values={{
+                setting: <Typography.Text code>MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS=true</Typography.Text>,
+              }}
             />
           </Typography.Paragraph>
           <CodeBlockWithCopy code={step3Code} language="python" theme={theme} />

@@ -1,4 +1,4 @@
-import { jest, describe, beforeEach, it, expect } from '@jest/globals';
+import { jest, describe, beforeEach, afterEach, it, expect } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from '@databricks/i18n';
@@ -8,6 +8,7 @@ import { DesignSystemProvider } from '@databricks/design-system';
 import { useFeatureEnabled } from '../../hooks/useServerInfo';
 import ScorerFormRenderer from './ScorerFormRenderer';
 import { copyToClipboard } from '../../../common/utils/copyToClipboard';
+import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
 import { SCORER_FORM_MODE, ScorerEvaluationScope } from './constants';
 import { LLM_TEMPLATE } from './types';
@@ -25,7 +26,7 @@ jest.mock('../../../common/utils/FeatureUtils', () => ({
 }));
 
 jest.mock('../../hooks/useServerInfo', () => ({
-  SERVER_FEATURE_KEYS: { GATEWAY: 'gateway' },
+  ...jest.requireActual<typeof import('../../hooks/useServerInfo')>('../../hooks/useServerInfo'),
   useFeatureEnabled: jest.fn(),
 }));
 
@@ -117,15 +118,24 @@ describe('ScorerFormRenderer', () => {
     jest.mocked(useFeatureEnabled).mockReturnValue(true);
   });
 
-  it('copies a complete custom judge example with registration for the current experiment', async () => {
+  afterEach(() => {
+    setActiveWorkspace(null);
+  });
+
+  it('copies a complete custom judge example for the current tracking server, workspace and experiment', async () => {
+    setActiveWorkspace('team-a');
     render(<TestWrapper defaultValues={{ scorerType: 'custom-code' }} />);
 
+    expect(screen.getByText('MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS=true')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Copy full example' }));
+    expect(copyToClipboard).toHaveBeenCalledWith(
+      expect.stringContaining(
+        `mlflow.set_tracking_uri("${window.location.origin}")\nmlflow.set_workspace("team-a")\nmlflow.set_experiment(experiment_id="exp-123")`,
+      ),
+    );
     expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('@scorer'));
     expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('mlflow.genai.evaluate('));
-    expect(copyToClipboard).toHaveBeenCalledWith(
-      expect.stringContaining('my_custom_judge.register(experiment_id="exp-123")'),
-    );
+    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('my_custom_judge.register()'));
   });
 
   describe('Preset Modal Behavior', () => {
