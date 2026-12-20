@@ -65,17 +65,30 @@ function hasAnyApproval(reviews) {
 module.exports = async ({ github, context, core }) => {
   const { pull_request: pr } = context.payload;
   const authorLogin = pr?.user?.login;
-  if (["mlflow-app[bot]", "dependabot[bot]"].includes(authorLogin)) {
+  // Agent-written bot PRs still need a maintainer's approval.
+  const isAgentBotPr =
+    authorLogin === "mlflow-app[bot]" &&
+    ["triage/", "auto/maintain-verification-"].some(
+      (prefix) => pr?.head?.ref?.startsWith(prefix) === true
+    );
+  if (!isAgentBotPr && ["mlflow-app[bot]", "dependabot[bot]"].includes(authorLogin)) {
     return;
   }
 
   const maintainers = await getMaintainers({ github, context });
+  // Release PRs (e.g. version bumps) are filed by maintainers from `release/*` branches
+  // and don't need a maintainer approval. Check the repository role instead of
+  // `author_association`, which is `COLLABORATOR` for a private org member.
+  if (maintainers.includes(authorLogin) && pr?.head?.ref?.startsWith("release/")) {
+    return;
+  }
+
   const reviews = await github.paginate(github.rest.pulls.listReviews, {
     owner: context.repo.owner,
     repo: context.repo.repo,
     pull_number: context.issue.number,
   });
-  const APPROVED_BOTS = new Set(["nailaopus[bot]"]);
+  const APPROVED_BOTS = new Set(["mlflow-review[bot]"]);
   const maintainerApproved = reviews.some(
     ({ state, user }) =>
       state === "APPROVED" &&

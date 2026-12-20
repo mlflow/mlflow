@@ -27,7 +27,6 @@ from copy import deepcopy
 from typing import Any
 
 import yaml
-from packaging.version import Version
 
 import mlflow
 from mlflow import pyfunc
@@ -85,6 +84,7 @@ from mlflow.utils.model_utils import (
     _validate_and_prepare_target_save_path,
 )
 from mlflow.utils.requirements_utils import _get_pinned_requirement
+from mlflow.utils.uri import is_databricks_uri
 
 FLAVOR_NAME = "lightgbm"
 
@@ -98,6 +98,12 @@ _LIGHTGBM_SKLEARN_SKOPS_TRUSTED_TYPES = {
 }
 
 _logger = logging.getLogger(__name__)
+
+
+def _get_default_serialization_format():
+    if is_in_databricks_runtime() or is_databricks_uri(mlflow.get_tracking_uri()):
+        return "cloudpickle"
+    return "skops"
 
 
 def get_default_pip_requirements(include_cloudpickle=False, include_skops=False):
@@ -139,7 +145,7 @@ def save_model(
     pip_requirements=None,
     extra_pip_requirements=None,
     metadata=None,
-    serialization_format="skops",
+    serialization_format=None,
     skops_trusted_types=None,
     extra_files=None,
     **kwargs,
@@ -162,6 +168,9 @@ def save_model(
         serialization_format: The format in which to serialize the model if the model is not
             `lightgbm.Booster` instance. This should be one of
             the formats "skops", "cloudpickle" or "pickle".
+            For models that are not `lightgbm.Booster` instances, if not specified, the model is
+            serialized as "cloudpickle" in Databricks Runtime or when using a Databricks tracking
+            URI, and as "skops" otherwise.
             The "skops" format guarantees safe deserialization.
             The "cloudpickle" format, provides better cross-system compatibility by identifying and
             packaging code dependencies with the serialized model, but requires exercising
@@ -214,6 +223,9 @@ def save_model(
     import lightgbm as lgb
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
+
+    if serialization_format is None:
+        serialization_format = _get_default_serialization_format()
 
     path = os.path.abspath(path)
     _validate_and_prepare_target_save_path(path)
@@ -358,7 +370,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
-    serialization_format="skops",
+    serialization_format=None,
     skops_trusted_types: list[str] | None = None,
     **kwargs,
 ):
@@ -393,6 +405,9 @@ def log_model(
         serialization_format: The format in which to serialize the model if the model is not
             `lightgbm.Booster` instance. This should be one of
             the formats "skops", "cloudpickle" or "pickle".
+            For models that are not `lightgbm.Booster` instances, if not specified, the model is
+            serialized as "cloudpickle" in Databricks Runtime or when using a Databricks tracking
+            URI, and as "skops" otherwise.
             The "skops" format guarantees safe deserialization.
             The "cloudpickle" format, provides better cross-system compatibility by identifying and
             packaging code dependencies with the serialized model, but requires exercising
@@ -430,7 +445,9 @@ def log_model(
         # Log the model
         artifact_path = "model"
         with mlflow.start_run():
-            model_info = mlflow.lightgbm.log_model(model, name=artifact_path, signature=signature)
+            model_info = mlflow.lightgbm.log_model(
+                model, name=artifact_path, signature=signature, serialization_format="skops"
+            )
 
         # Fetch the logged model artifacts
         print(f"run_id: {run.info.run_id}")
@@ -447,6 +464,9 @@ def log_model(
                     'model/python_env.yaml',
                     'model/requirements.txt']
     """
+    if serialization_format is None:
+        serialization_format = _get_default_serialization_format()
+
     return Model.log(
         artifact_path=artifact_path,
         name=name,
@@ -738,10 +758,9 @@ def autolog(
                               'feature_importance_split.json',
                               'feature_importance_split.png']
         params: {'boosting_type': 'gbdt',
-                 'categorical_feature': 'auto',
                  'colsample_bytree': '1.0',
                  ...
-                 'verbose_eval': 'warn'}
+                 'random_state': '42'}
         metrics: {}
         tags: {}
     """
@@ -828,16 +847,10 @@ def autolog(
             "train_set",
             "valid_sets",
             "valid_names",
-            "fobj",
             "feval",
             "init_model",
-            "learning_rates",
             "callbacks",
         ]
-        if Version(lightgbm.__version__) <= Version("3.3.1"):
-            # The parameter `evals_result` in `lightgbm.train` is removed in this PR:
-            # https://github.com/microsoft/LightGBM/pull/4882
-            unlogged_params.append("evals_result")
 
         params_to_log_for_fn = get_mlflow_run_params_for_fn_args(
             original, args, kwargs, unlogged_params
@@ -892,10 +905,10 @@ def autolog(
             callback = record_eval_results(eval_results, metrics_logger)
             if num_pos_args >= callbacks_index + 1:
                 tmp_list = list(args)
-                tmp_list[callbacks_index] += [callback]
+                tmp_list[callbacks_index] = [*tmp_list[callbacks_index], callback]
                 args = tuple(tmp_list)
             elif "callbacks" in kwargs and kwargs["callbacks"] is not None:
-                kwargs["callbacks"] += [callback]
+                kwargs["callbacks"] = [*kwargs["callbacks"], callback]
             else:
                 kwargs["callbacks"] = [callback]
 

@@ -1,3 +1,9 @@
+import {
+  DEFAULT_TRACES_V4_TIME_LABEL,
+  getStartEndForLabel,
+  type TracesV4TimeLabel,
+} from '../../../components/experiment-page/components/traces-v4/utils/timeRange';
+
 export enum TimeUnit {
   Second = 'second',
   Minute = 'minute',
@@ -19,6 +25,33 @@ export const TIME_UNIT_SECONDS: Record<TimeUnit, number> = {
 
 // Maximum number of data points allowed for charts rendering
 export const MAX_DATA_POINTS = 1000;
+
+const GENAI_OVERVIEW_LEGACY_DAY_COUNT = 30;
+
+export interface GenAIOverviewTimeRange {
+  startTimeMs: number;
+  endTimeMs: number;
+}
+
+export function createGenAIOverviewTimeRangeForLabel(dateNow: Date, label: TracesV4TimeLabel): GenAIOverviewTimeRange {
+  const { startTime, endTime } = getStartEndForLabel(dateNow, label);
+  if (!startTime || !endTime) {
+    throw new Error('The overview chart requires both time bounds');
+  }
+  return { startTimeMs: Date.parse(startTime), endTimeMs: Date.parse(endTime) };
+}
+
+export function createGenAIOverviewTimeRange(dateNow: Date, useRollingSevenDayRange: boolean): GenAIOverviewTimeRange {
+  if (useRollingSevenDayRange) {
+    return createGenAIOverviewTimeRangeForLabel(dateNow, DEFAULT_TRACES_V4_TIME_LABEL);
+  }
+
+  const endTimeMs = Date.UTC(dateNow.getUTCFullYear(), dateNow.getUTCMonth(), dateNow.getUTCDate(), 23, 59, 59, 999);
+  return {
+    startTimeMs: endTimeMs - GENAI_OVERVIEW_LEGACY_DAY_COUNT * TIME_UNIT_SECONDS[TimeUnit.Day] * 1000 + 1,
+    endTimeMs,
+  };
+}
 
 /**
  * Calculate the expected number of data points for a given time range and unit

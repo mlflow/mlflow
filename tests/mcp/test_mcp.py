@@ -93,7 +93,6 @@ async def test_list_tools(client: Client):
         "set_trace_tag",
         "update_deployment",
         "update_deployment_endpoint",
-        "update_experiment",
         "update_model_pip_requirements",
         "update_trace_assessment",
     ]
@@ -123,10 +122,11 @@ async def test_call_tool(client: Client):
         "delete_traces",
         {
             "experiment_id": experiment.experiment_id,
-            "trace_ids": span.trace_id,
+            "trace_ids": [span.trace_id],
         },
         timeout=5,
     )
+    assert result.structured_content == {"traces_deleted": 1}
     result = await client.call_tool(
         "get_trace",
         {"trace_id": span.trace_id},
@@ -211,3 +211,42 @@ def test_fn_wrapper_converts_repeatable_custom_types():
     call_kwargs = mock_predict.call_args.kwargs
     assert call_kwargs["model_uri"] == "runs:/123/model"
     assert call_kwargs["extra_envs"] == {"FOO": "bar", "BAR": "baz"}
+
+
+def test_get_input_schema_uses_boolean_schema_for_flags():
+    @click.command()
+    @click.option("--flag", is_flag=True)
+    @click.option("--typed", type=bool)
+    def cmd(flag, typed):
+        pass
+
+    properties = server.get_input_schema(cmd.params)["properties"]
+
+    assert properties["flag"]["type"] == "boolean"
+    assert properties["typed"]["type"] == "boolean"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(False, False), (True, True), ("false", False), ("true", True), (None, None)],
+)
+def test_fn_wrapper_converts_boolean_params(value, expected):
+    captured = {}
+
+    @click.command()
+    @click.option("--flag", is_flag=True)
+    def cmd(flag):
+        captured["flag"] = flag
+
+    fn_wrapper(cmd)(flag=value)
+
+    assert captured["flag"] is expected
+
+
+@pytest.mark.asyncio
+async def test_search_traces_tool_omits_cli_only_pagination(client: Client):
+    tools = await client.list_tools()
+    tool = next(tool for tool in tools if tool.name == "search_traces")
+    assert "page_token" in tool.inputSchema["properties"]
+    assert "output" not in tool.inputSchema["properties"]
+    assert "all_pages" not in tool.inputSchema["properties"]

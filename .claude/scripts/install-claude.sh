@@ -11,9 +11,24 @@ if [ "${CI:-}" != "true" ]; then
 fi
 
 DOWNLOAD_URL="https://downloads.claude.ai/claude-code-releases"
-PLATFORM="linux-x64"
+case "$(uname -m)" in
+  x86_64) PLATFORM="linux-x64" ;;
+  aarch64 | arm64) PLATFORM="linux-arm64" ;;
+  *)
+    echo "Error: unsupported architecture $(uname -m)" >&2
+    exit 1
+    ;;
+esac
 
-VERSION="$(curl -fsSL --retry 3 --retry-delay 2 "$DOWNLOAD_URL/latest")"
+# One-day cooldown: use the newest release at least a day old. The download bucket has no
+# publish times, so read them from GitHub releases.
+VERSION="$(gh api 'repos/anthropics/claude-code/releases?per_page=20' | jq -er '
+  (now - 24 * 3600) as $cutoff
+  | map(select((.draft or .prerelease) | not)
+        | select((.published_at | fromdateiso8601) <= $cutoff))
+  | max_by(.published_at).tag_name // error("No eligible Claude Code release")
+  | ltrimstr("v")
+')"
 CHECKSUM="$(curl -fsSL --retry 3 --retry-delay 2 "$DOWNLOAD_URL/$VERSION/manifest.json" \
   | jq -r ".platforms[\"$PLATFORM\"].checksum")"
 

@@ -15,7 +15,7 @@ import { useOverviewChartContext } from '../OverviewChartContext';
 
 export interface ToolLatencyDataPoint {
   timestamp: string;
-  [toolName: string]: string | number;
+  values: Record<string, number>;
 }
 
 export interface UseToolLatencyChartDataResult {
@@ -39,14 +39,15 @@ export interface UseToolLatencyChartDataResult {
  * @returns Processed chart data, tool names, loading state, and error state
  */
 export function useToolLatencyChartData({ enabled = true }: { enabled?: boolean } = {}): UseToolLatencyChartDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets } = useOverviewChartContext();
+  const { experimentIds, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets } =
+    useOverviewChartContext();
   // Filter for TOOL type spans
   const toolFilter = useMemo(() => [createSpanFilter(SpanFilterKey.TYPE, SpanType.TOOL)], []);
 
   // Query average latency grouped by span_name and time bucket
   const { data, isLoading, error } = useTraceMetricsQuery({
     experimentIds,
-    startTimeMs,
+    startTimeMs: timeSeriesStartTimeMs,
     endTimeMs,
     viewType: MetricViewType.SPANS,
     metricName: SpanMetricKey.LATENCY,
@@ -89,12 +90,8 @@ export function useToolLatencyChartData({ enabled = true }: { enabled?: boolean 
       const toolLatencies = dataByTimestamp.get(timestampMs);
       const dataPoint: ToolLatencyDataPoint = {
         timestamp: formatTimestampForTraceMetrics(timestampMs, timeIntervalSeconds),
+        values: Object.fromEntries(sortedToolNames.map((toolName) => [toolName, toolLatencies?.get(toolName) ?? 0])),
       };
-
-      // Add latency for each tool (0 if not present)
-      for (const toolName of sortedToolNames) {
-        dataPoint[toolName] = toolLatencies?.get(toolName) ?? 0;
-      }
 
       return dataPoint;
     });

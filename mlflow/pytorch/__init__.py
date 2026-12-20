@@ -30,7 +30,6 @@ from packaging.version import Version
 import mlflow
 from mlflow import pyfunc
 from mlflow.environment_variables import (
-    MLFLOW_ALLOW_PICKLE_DESERIALIZATION,
     MLFLOW_DEFAULT_PREDICTION_DEVICE,
 )
 from mlflow.exceptions import MlflowException
@@ -46,7 +45,6 @@ from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.utils.autologging_utils import autologging_integration, safe_patch
 from mlflow.utils.checkpoint_utils import download_checkpoint_artifact
 from mlflow.utils.databricks_utils import (
-    is_in_databricks_model_serving_environment,
     is_in_databricks_runtime,
 )
 from mlflow.utils.docstring_utils import LOG_MODEL_PARAM_DOCS, format_docstring
@@ -69,11 +67,14 @@ from mlflow.utils.file_utils import (
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
     _copy_extra_files,
+    _deprecated_pickle_variable_hint,
     _get_flavor_configuration,
+    _is_pickle_loading_allowed,
     _validate_and_copy_code_paths,
     _validate_and_prepare_target_save_path,
 )
 from mlflow.utils.requirements_utils import _get_pinned_requirement
+from mlflow.utils.uri import is_databricks_uri
 
 FLAVOR_NAME = "pytorch"
 
@@ -93,6 +94,14 @@ MAX_REQ_VERSION = Version(_ML_PACKAGE_VERSIONS["pytorch-lightning"]["autologging
 
 
 _MODEL_DATA_SUBPATH = "data"
+
+
+def _get_default_serialization_format(export_model):
+    if export_model:
+        return SERIALIZATION_FORMAT_PT2
+    if is_in_databricks_runtime() or is_databricks_uri(mlflow.get_tracking_uri()):
+        return SERIALIZATION_FORMAT_PICKLE
+    return SERIALIZATION_FORMAT_PT2
 
 
 def get_default_pip_requirements():
@@ -170,7 +179,8 @@ def log_model(
     step: int = 0,
     model_id: str | None = None,
     export_model: bool = False,
-    serialization_format: Literal["pickle", "pt2"] = SERIALIZATION_FORMAT_PT2,
+    serialization_format: Literal["pickle", "pt2"] | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -226,6 +236,8 @@ def log_model(
             For details, see documentation of `serialization_format` argument.
         serialization_format: The serialization format used to save the PyTorch model.
             Accepted values are "pickle" and "pt2".
+            If not specified, the model is serialized as "pickle" in Databricks Runtime or when
+            using a Databricks tracking URI, and as "pt2" otherwise.
             When set to "pickle", the model is serialized using either pickle or cloudpickle,
             depending on the `pickle_module` parameter.
             When set to "pt2", the model is saved using torch.export.save, which exports the model
@@ -235,6 +247,7 @@ def log_model(
             virtually executing model.forward) and only supports Numpy array / Tensor or a list
             of Numpy arrays / Tensors as inputs. For details, see
             https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/export/pt2_archive.html.
+        inference: {{ inference }}
         kwargs: kwargs to pass to ``torch.save`` method.
 
     Returns:
@@ -278,7 +291,9 @@ def log_model(
 
         # Log the model
         with mlflow.start_run() as run:
-            mlflow.pytorch.log_model(model, name="model", input_example=X)
+            mlflow.pytorch.log_model(
+                model, name="model", input_example=X, serialization_format="pt2"
+            )
 
             # convert to scripted model and log the model
             scripted_pytorch_model = torch.jit.script(model)
@@ -298,8 +313,7 @@ def log_model(
         :caption: Output
 
         run_id: 1a1ec9e413ce48e9abf9aec20efd6f71
-        artifacts: ['model/data/model.pth',
-                    'model/data/pickle_module_info.txt']
+        artifacts: ['model/data/model.pt2']
         artifacts: ['scripted_model/data/model.pth',
                     'scripted_model/data/pickle_module_info.txt']
 
@@ -307,6 +321,9 @@ def log_model(
 
         PyTorch logged models
     """
+    if serialization_format is None:
+        serialization_format = _get_default_serialization_format(export_model)
+
     pickle_module = pickle_module or mlflow_pytorch_pickle_module
     return Model.log(
         artifact_path=artifact_path,
@@ -332,6 +349,7 @@ def log_model(
         export_model=export_model,
         serialization_format=serialization_format,
         **kwargs,
+        inference=inference,
     )
 
 
@@ -350,7 +368,7 @@ def save_model(
     extra_pip_requirements=None,
     metadata=None,
     export_model: bool = False,
-    serialization_format: Literal["pickle", "pt2"] = SERIALIZATION_FORMAT_PT2,
+    serialization_format: Literal["pickle", "pt2"] | None = None,
     **kwargs,
 ):
     """
@@ -387,6 +405,8 @@ def save_model(
             For details, see documentation of `serialization_format` argument.
         serialization_format: The serialization format used to save the PyTorch model.
             Accepted values are "pickle" and "pt2".
+            If not specified, the model is serialized as "pickle" in Databricks Runtime or when
+            using a Databricks tracking URI, and as "pt2" otherwise.
             When set to "pickle", the model is serialized using either pickle or cloudpickle,
             depending on the `pickle_module` parameter.
             When set to "pt2", the model is saved using torch.export.save, which exports the model
@@ -410,7 +430,12 @@ def save_model(
 
         # Save PyTorch models to current working directory
         with mlflow.start_run() as run:
-            mlflow.pytorch.save_model(model, "model", input_example=torch.ones(1, 1))
+            mlflow.pytorch.save_model(
+                model,
+                "model",
+                input_example=torch.ones(1, 1),
+                serialization_format="pt2",
+            )
 
             # Convert to a scripted model and save it
             scripted_pytorch_model = torch.jit.script(model)
@@ -449,6 +474,9 @@ def save_model(
     from torch.export import Dim as ExportDim
 
     _validate_env_arguments(conda_env, pip_requirements, extra_pip_requirements)
+
+    if serialization_format is None:
+        serialization_format = _get_default_serialization_format(export_model)
 
     if export_model:
         if serialization_format == SERIALIZATION_FORMAT_PICKLE:
@@ -546,18 +574,10 @@ def save_model(
             torch.from_numpy(v) if isinstance(v, np.ndarray) else v for v in input_example
         ]
 
-        # `torch.export` specializes size-0 and size-1 dimensions to constants. Marking such a
-        # dimension as a hard dynamic `Dim` raises a ConstraintViolation ("You marked ... as
-        # dynamic but your code specialized it to be a constant (1)"), which breaks logging a
-        # model whose `input_example` has a batch size of 1. `Dim.AUTO` (available in torch>=2.6)
-        # lets the exporter decide dynamic-vs-static per dimension and tolerates specialization,
-        # so a size-1 dimension is exported as static instead of failing. On older torch we fall
-        # back to only marking dimensions whose example size is > 1 as dynamic.
-        #
-        # Note: a size-1 dimension is exported as STATIC on every supported torch version
-        # (`Dim.AUTO` specializes it on torch>=2.6; the fallback skips it on torch 2.4-2.5), so a
-        # dynamic batch dimension requires an `input_example` with a batch size > 1. This is
-        # expected behavior, not a limitation of this code.
+        # torch.export specializes size-0 and size-1 dimensions to constants. Dim.AUTO
+        # allows this specialization. On torch 2.4, which lacks Dim.AUTO, only mark
+        # dimensions larger than 1 as dynamic to avoid a constraint violation.
+        # A dynamic batch dimension requires an input example with batch size > 1.
         dynamic_shapes = []
         # `strict=True` so a signature/`input_example` arity mismatch fails loudly instead of
         # silently truncating and misaligning `dynamic_shapes` with the exported inputs.
@@ -576,7 +596,7 @@ def save_model(
                     # requires the same-index dynamic dims to use one `Dim`. Per-input-unique
                     # names make it treat them as independent and then raise "Constraints
                     # violated" when it discovers they must be equal. `Dim.AUTO` infers this
-                    # coupling automatically on torch>=2.6.
+                    # coupling automatically.
                     dynamic_shape[dim_idx] = ExportDim(f"dim_{dim_idx}")
             dynamic_shapes.append(dynamic_shape or None)
 
@@ -676,22 +696,14 @@ def save_model(
     _PythonEnv.current().to_yaml(os.path.join(path, _PYTHON_ENV_FILE_NAME))
 
 
-def _is_pickle_deserialization_allowed() -> bool:
-    return (
-        MLFLOW_ALLOW_PICKLE_DESERIALIZATION.get()
-        or is_in_databricks_runtime()
-        or is_in_databricks_model_serving_environment()
-    )
-
-
 def _load_by_pickle_check(is_loading_state_dict: bool):
-    if not _is_pickle_deserialization_allowed():
+    if not _is_pickle_loading_allowed():
         if is_loading_state_dict:
             raise MlflowException(
                 "Deserializing model using pickle is disallowed, but this state dict is saved "
                 "in pickle format. You can set environment variable "
-                "'MLFLOW_ALLOW_PICKLE_DESERIALIZATION' to 'true' to allow deserializing state "
-                "dict using pickle."
+                "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing state "
+                "dict using pickle." + _deprecated_pickle_variable_hint()
             )
         raise MlflowException(
             "Deserializing model using pickle is disallowed, but this model is saved "
@@ -699,8 +711,8 @@ def _load_by_pickle_check(is_loading_state_dict: bool):
             "serialization_format='pt2' like "
             "`mlflow.pytorch.save_model(model, path, serialization_format='pt2')`, "
             "or you can set environment variable "
-            "'MLFLOW_ALLOW_PICKLE_DESERIALIZATION' to 'true' to allow deserializing model "
-            "using pickle."
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing model "
+            "using pickle." + _deprecated_pickle_variable_hint()
         )
 
 
@@ -827,8 +839,8 @@ def _validate_pt2_archive_is_pickle_free(model_path: str) -> None:
             "Deserializing model using pickle is disallowed, and the installed `torch` "
             f"version ({torch.__version__}) cannot safely verify that a model saved with "
             "serialization_format='pt2' is free of pickle payloads. Upgrade to `torch` >= 2.10, "
-            "or set environment variable 'MLFLOW_ALLOW_PICKLE_DESERIALIZATION' to 'true' to "
-            "allow deserializing the model using pickle."
+            "or set environment variable 'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to "
+            "allow deserializing the model using pickle." + _deprecated_pickle_variable_hint()
         )
 
     def _violation(record: str) -> MlflowException:
@@ -838,8 +850,8 @@ def _validate_pt2_archive_is_pickle_free(model_path: str) -> None:
             "models saved by `mlflow.pytorch.save_model(..., serialization_format='pt2')` "
             "whose weights, constants and example inputs are tensors or primitive containers "
             "can be loaded. You can set environment variable "
-            "'MLFLOW_ALLOW_PICKLE_DESERIALIZATION' to 'true' to allow deserializing the model "
-            "using pickle."
+            "'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true' to allow deserializing the model "
+            "using pickle." + _deprecated_pickle_variable_hint()
         )
 
     user_safe_globals = _user_registered_safe_globals(torch)
@@ -914,6 +926,10 @@ def _load_model(path, device=None, **kwargs):
         model_path = os.path.join(path, "model.pth")
         if os.path.exists(model_path):
             is_exported_model = False
+            # The pickle module name below is read from the model artifact and imported, so it
+            # must stay behind the pickle-deserialization guard: a crafted artifact could otherwise
+            # name a module shipped in its own `code` directory and run it before `torch.load`.
+            _load_by_pickle_check(False)
             pickle_module_path = os.path.join(path, _PICKLE_MODULE_INFO_FILE_NAME)
             with open(pickle_module_path) as f:
                 pickle_module_name = f.read()
@@ -943,29 +959,18 @@ def _load_model(path, device=None, **kwargs):
         is_exported_model = False
         model_path = path
 
-    if Version(torch.__version__) >= Version("1.5.0"):
-        if is_exported_model:
-            if Version(torch.__version__) < Version("2.4"):
-                raise MlflowException(
-                    "The model is exported by `torch.export` API. To load the model, "
-                    "`torch` package version must be >= 2.4"
-                )
-            if not _is_pickle_deserialization_allowed():
-                _validate_pt2_archive_is_pickle_free(model_path)
-            pytorch_model = torch.export.load(model_path, **kwargs).module()
-        else:
-            _load_by_pickle_check(False)
-            pytorch_model = torch.load(model_path, **kwargs)
+    if is_exported_model:
+        if Version(torch.__version__) < Version("2.4"):
+            raise MlflowException(
+                "The model is exported by `torch.export` API. To load the model, "
+                "`torch` package version must be >= 2.4"
+            )
+        if not _is_pickle_loading_allowed():
+            _validate_pt2_archive_is_pickle_free(model_path)
+        pytorch_model = torch.export.load(model_path, **kwargs).module()
     else:
-        try:
-            # load the model as an eager model.
-            _load_by_pickle_check(False)
-            pytorch_model = torch.load(model_path, **kwargs)
-        except Exception:
-            # If fails, assume the model as a scripted model
-            # `torch.jit.load` does not accept `pickle_module`.
-            kwargs.pop("pickle_module", None)
-            pytorch_model = torch.jit.load(model_path, **kwargs)
+        _load_by_pickle_check(False)
+        pytorch_model = torch.load(model_path, **kwargs)
 
     if not is_exported_model:
         pytorch_model.eval()
@@ -1048,6 +1053,11 @@ def load_model(model_uri, dst_path=None, **kwargs):
 
     local_model_path = _download_artifact_from_uri(artifact_uri=model_uri, output_path=dst_path)
     pytorch_conf = _get_flavor_configuration(model_path=local_model_path, flavor_name=FLAVOR_NAME)
+    torch_model_artifacts_path = os.path.join(local_model_path, pytorch_conf["model_data"])
+    # Refuse a pickle-format model before its `code` directory is prepended to `sys.path`, so a
+    # rejected load leaves nothing from the artifact importable for the rest of the process.
+    if os.path.exists(os.path.join(torch_model_artifacts_path, "model.pth")):
+        _load_by_pickle_check(False)
     _add_code_from_conf_to_system_path(local_model_path, pytorch_conf)
 
     if torch.__version__ != pytorch_conf["pytorch_version"]:
@@ -1056,7 +1066,6 @@ def load_model(model_uri, dst_path=None, **kwargs):
             pytorch_conf["pytorch_version"],
             torch.__version__,
         )
-    torch_model_artifacts_path = os.path.join(local_model_path, pytorch_conf["model_data"])
     return _load_model(path=torch_model_artifacts_path, **kwargs)
 
 
@@ -1095,12 +1104,9 @@ def _load_pyfunc(path, model_config=None, weights_only=False):
     # `False` to `True`. this can cause pickle deserialization errors when loading
     # models, unless the model classes have been explicitly marked as safe using
     # `torch.serialization.add_safe_globals()`
-    if Version(torch.__version__) >= Version("2.6.0"):
-        return _PyTorchWrapper(
-            _load_model(path, device=device, weights_only=weights_only), device=device
-        )
-
-    return _PyTorchWrapper(_load_model(path, device=device), device=device)
+    return _PyTorchWrapper(
+        _load_model(path, device=device, weights_only=weights_only), device=device
+    )
 
 
 class _PyTorchWrapper:
@@ -1354,8 +1360,7 @@ def autolog(
             new model version of the registered model with this name. The registered model is
             created if it does not already exist.
         extra_tags: A dictionary of extra tags to set on each managed run created by autologging.
-        checkpoint: Enable automatic model checkpointing, this feature only supports
-            pytorch-lightning >= 1.6.0.
+        checkpoint: Enable automatic model checkpointing.
         checkpoint_monitor: In automatic model checkpointing, the metric name to monitor if
             you set `model_checkpoint_save_best_only` to True.
         checkpoint_mode: one of {"min", "max"}. In automatic model checkpointing,

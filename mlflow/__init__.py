@@ -112,6 +112,7 @@ tensorflow = LazyLoader("mlflow.tensorflow", globals(), "mlflow.tensorflow")
 # TxtAI integration is defined at https://github.com/neuml/mlflow-txtai
 txtai = LazyLoader("mlflow.txtai", globals(), "mlflow_txtai")
 transformers = LazyLoader("mlflow.transformers", globals(), "mlflow.transformers")
+typesafe = LazyLoader("mlflow.typesafe", globals(), "mlflow.typesafe")
 xgboost = LazyLoader("mlflow.xgboost", globals(), "mlflow.xgboost")
 
 if TYPE_CHECKING:
@@ -161,6 +162,7 @@ if TYPE_CHECKING:
         strands,
         tensorflow,
         transformers,
+        typesafe,
         xgboost,
     )
 
@@ -202,13 +204,19 @@ from mlflow.tracking import (
     is_tracking_uri_set,
     set_tracking_uri,
 )
-from mlflow.tracking.fluent import active_run, flush_trace_async_logging, set_experiment
+from mlflow.tracking.fluent import (
+    active_run,
+    flush_trace_async_logging,
+    set_agent,
+    set_experiment,
+)
 
 # These are minimal set of APIs to be exposed via `mlflow-tracing` package.
 # APIs listed here must not depend on dependencies that are not part of `mlflow-tracing` package.
 __all__ = [
     "MlflowException",
     # Minimal tracking APIs required for tracing core functionality
+    "set_agent",
     "set_experiment",
     "set_tracking_uri",
     "get_tracking_uri",

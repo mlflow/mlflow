@@ -1,4 +1,5 @@
 import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter';
+import bash from 'react-syntax-highlighter/dist/cjs/languages/prism/bash';
 import go from 'react-syntax-highlighter/dist/cjs/languages/prism/go';
 import java from 'react-syntax-highlighter/dist/cjs/languages/prism/java';
 import javascript from 'react-syntax-highlighter/dist/cjs/languages/prism/javascript';
@@ -6,18 +7,21 @@ import json from 'react-syntax-highlighter/dist/cjs/languages/prism/json';
 import python from 'react-syntax-highlighter/dist/cjs/languages/prism/python';
 import yaml from 'react-syntax-highlighter/dist/cjs/languages/prism/yaml';
 import sql from 'react-syntax-highlighter/dist/cjs/languages/prism/sql';
+import toml from 'react-syntax-highlighter/dist/cjs/languages/prism/toml';
 import duotoneDarkStyle from './theme/databricks-duotone-dark';
 import lightStyle from './theme/databricks-light';
 import type { CSSProperties, ReactNode } from 'react';
 import { pick } from 'lodash';
 
 SyntaxHighlighter.registerLanguage('sql', sql);
+SyntaxHighlighter.registerLanguage('bash', bash);
 SyntaxHighlighter.registerLanguage('java', java);
 SyntaxHighlighter.registerLanguage('python', python);
 SyntaxHighlighter.registerLanguage('go', go);
 SyntaxHighlighter.registerLanguage('javascript', javascript);
 SyntaxHighlighter.registerLanguage('yaml', yaml);
 SyntaxHighlighter.registerLanguage('json', json);
+SyntaxHighlighter.registerLanguage('toml', toml);
 export type CodeSnippetTheme = 'duotoneDark' | 'light';
 export const buttonBackgroundColorDark = 'rgba(140, 203, 255, 0)';
 export const buttonColorDark = 'rgba(255, 255, 255, 0.84)';
@@ -30,7 +34,17 @@ const themesStyles: Record<CodeSnippetTheme, any> = {
   duotoneDark: duotoneDarkStyle,
 };
 
-export type CodeSnippetLanguage = 'sql' | 'java' | 'python' | 'javascript' | 'go' | 'yaml' | 'text' | 'json';
+export type CodeSnippetLanguage =
+  | 'sql'
+  | 'java'
+  | 'python'
+  | 'javascript'
+  | 'go'
+  | 'yaml'
+  | 'text'
+  | 'json'
+  | 'bash'
+  | 'toml';
 
 export interface CodeSnippetProps {
   /**

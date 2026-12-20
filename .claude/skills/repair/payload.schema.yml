@@ -1,0 +1,29 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Repair plan
+type: object
+additionalProperties: false
+required: [rationale, merge_base, commit_message, run_ids]
+properties:
+  rationale:
+    description: Explain the diagnosis and proposed repairs, or why none are safe.
+    type: string
+    minLength: 1
+    maxLength: 500
+    pattern: '\S'
+  merge_base:
+    description: Merge the captured base into the PR to resolve conflicts or pick up an upstream fix.
+    type: boolean
+  commit_message:
+    description: Subject for the commit containing fix.patch. Use null when there is no patch.
+    type: [string, "null"]
+    maxLength: 100
+    pattern: '^[^\r\n]*\S[^\r\n]*$'
+  run_ids:
+    description: >-
+      Captured runs with transient failures eligible for retry. A push starts fresh CI and
+      supersedes these reruns. Use an empty list if no reruns are warranted.
+    type: array
+    uniqueItems: true
+    items:
+      type: integer
+      minimum: 1

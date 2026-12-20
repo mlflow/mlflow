@@ -17,12 +17,14 @@ export enum FilterOp {
   LESS_THAN_OR_EQUALS = '<=',
   CONTAINS = 'CONTAINS',
   RLIKE = 'RLIKE',
+  /** Matches any of the clause's `values`. */
+  IN = 'IN',
 }
 
-/** How a clause's value input renders: a fixed single-select, a numeric input, or free text. */
-export type FilterValueInputKind = 'select' | 'number' | 'text';
+/** How a clause's value input renders: a fixed select, searchable/freeform combobox, numeric input, or free text. */
+export type FilterValueInputKind = 'select' | 'combobox' | 'number' | 'text';
 
-/** One selectable option for a `'select'`-kind value input. `label` is already localized. */
+/** One selectable option for a `'select'`- or `'combobox'`-kind value input. `label` is already localized. */
 export interface FilterFieldSelectOption {
   value: string;
   label: string;
@@ -37,13 +39,21 @@ export interface FilterFieldSelectOption {
 export interface FilterFieldDef {
   id: string;
   label: string;
+  /** Localized Field dropdown section header; ungrouped fields remain plain options. */
+  group?: string;
   /** Operators offered for this field. The first entry is the default when the field is selected. */
   operators: FilterOp[];
   valueInput: FilterValueInputKind;
-  /** Options for a `'select'` value input; ignored otherwise. */
+  /** Options for a `'select'` or `'combobox'` value input; ignored otherwise. */
   options?: FilterFieldSelectOption[];
   /**
-   * Localized placeholder for a `'text'`/`'number'` value input, letting a field surface a required
+   * Computes options for a `'select'` or `'combobox'` value input from its current key and operator. Use this
+   * when the values depend on a user-supplied tag, metadata, or assessment key. When omitted, the
+   * static `options` list is used.
+   */
+  getValueOptions?: (key: string, operator?: FilterOp) => FilterFieldSelectOption[];
+  /**
+   * Localized placeholder for a `'text'`/`'number'`/`'combobox'` value input, letting a field surface a required
    * unit or format hint (e.g. "Time in milliseconds" for a duration). Consumer-localized like
    * `label`; falls back to a generic "Value" when omitted. Ignored for a `'select'` input.
    */
@@ -71,6 +81,8 @@ export interface FilterClause {
   field: string;
   operator: FilterOp;
   value: string;
+  /** The list an `IN` clause matches; present iff the operator is `IN`, whose `value` stays empty. */
+  values?: string[];
   /**
    * Free-text key for a `requiresKey` field (e.g. the tag/metadata name). Present iff the clause's
    * field `requiresKey`; `undefined` otherwise.
@@ -84,13 +96,14 @@ export type TraceFilterModel = FilterClause[];
 export const EMPTY_FILTER_MODEL: TraceFilterModel = [];
 
 /**
- * A clause is "complete" (worth compiling / counting) once it has a field, operator, and value — and,
+ * A clause is "complete" (worth compiling / counting) once it has a field, operator, and value (at
+ * least one for `IN`) — and,
  * for a `requiresKey` field (signalled by a non-`undefined` `key`), a non-blank key too.
  */
 export const isClauseComplete = (clause: FilterClause): boolean =>
   Boolean(clause.field) &&
   Boolean(clause.operator) &&
-  clause.value.trim().length > 0 &&
+  (clause.operator === FilterOp.IN ? (clause.values?.length ?? 0) > 0 : clause.value.trim().length > 0) &&
   (clause.key === undefined || clause.key.trim().length > 0);
 
 /** Number of active (complete) clauses — shown as a badge on the Filter button. */

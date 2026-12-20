@@ -167,6 +167,10 @@ export const getTraceInfoOutputs = (traceInfo: ModelTraceInfoV3) => {
   return traceInfo.response_preview || traceInfo.response || traceInfo.trace_metadata?.['mlflow.traceOutputs'] || '';
 };
 
+// Explicit previews are authoritative, including JSON and empty strings.
+export const getTraceInfoInputPreview = (traceInfo: ModelTraceInfoV3): string =>
+  traceInfo.request_preview ?? getTraceInfoInputs(traceInfo);
+
 /**
  * Returns the "spans location" tag value if present.
  */
@@ -251,6 +255,7 @@ export const convertFeedbackAssessmentToRunEvalAssessment = (
   const error = assessment.feedback?.error || assessment.error;
   return {
     name: assessment.assessment_name,
+    timestamp: Date.parse(assessment.last_update_time || assessment.create_time) || 0,
     stringValue: typeof assessmentValue === 'string' ? assessmentValue : undefined,
     booleanValue: typeof assessmentValue === 'boolean' ? assessmentValue : undefined,
     numericValue: typeof assessmentValue === 'number' ? assessmentValue : undefined,

@@ -216,7 +216,7 @@ def test_model_skops_format_trusted_type(sklearn_knn_model, model_path):
 
 
 def test_skops_load_honors_pickle_deserialization_flag(sklearn_knn_model, model_path, monkeypatch):
-    # skops must honor MLFLOW_ALLOW_PICKLE_DESERIALIZATION=false too: its trusted-types allow-list
+    # skops must honor MLFLOW_ALLOW_MODEL_CODE_EXECUTION=false too: its trusted-types allow-list
     # is read from the (untrusted) MLmodel, so it is not a safe bypass of the deserialization guard.
     mlflow.sklearn.save_model(
         sk_model=sklearn_knn_model.model,
@@ -225,14 +225,14 @@ def test_skops_load_honors_pickle_deserialization_flag(sklearn_knn_model, model_
         skops_trusted_types=sklearn_knn_model_skops_trusted_types,
     )
     # false -> both load paths are blocked
-    monkeypatch.setenv("MLFLOW_ALLOW_PICKLE_DESERIALIZATION", "false")
-    with pytest.raises(MlflowException, match="MLFLOW_ALLOW_PICKLE_DESERIALIZATION"):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="MLFLOW_ALLOW_MODEL_CODE_EXECUTION"):
         mlflow.sklearn.load_model(model_uri=model_path)
-    with pytest.raises(MlflowException, match="MLFLOW_ALLOW_PICKLE_DESERIALIZATION"):
+    with pytest.raises(MlflowException, match="MLFLOW_ALLOW_MODEL_CODE_EXECUTION"):
         pyfunc.load_model(model_uri=model_path)
 
     # true -> the skops model still loads (guards against an accidentally-inverted condition)
-    monkeypatch.setenv("MLFLOW_ALLOW_PICKLE_DESERIALIZATION", "true")
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "true")
     mlflow.sklearn.load_model(model_uri=model_path)
     pyfunc.load_model(model_uri=model_path)
 
@@ -413,7 +413,8 @@ def test_custom_transformer_can_be_saved_and_loaded_with_cloudpickle_format(
     # we expect cloudpickle to successfully locate the transformer definition and serialize the
     # model successfully.
     pickle_format_model_path = os.path.join(tmp_path, "pickle_model")
-    with pytest.raises(AttributeError, match="Can't pickle local object"):
+    # Newer Python releases (e.g. 3.12.13, 3.13) report "Can't get local object" instead.
+    with pytest.raises(AttributeError, match="Can't (pickle|get) local object"):
         mlflow.sklearn.save_model(
             sk_model=custom_transformer_model,
             path=pickle_format_model_path,
@@ -684,6 +685,14 @@ def test_model_log_uses_skops_serialization_format_by_default(sklearn_logreg_mod
     assert sklearn_conf["serialization_format"] == mlflow.sklearn.SERIALIZATION_FORMAT_SKOPS
 
 
+def test_get_default_serialization_format_in_databricks():
+    expected = mlflow.sklearn.SERIALIZATION_FORMAT_CLOUDPICKLE
+    with mock.patch("mlflow.sklearn.is_in_databricks_runtime", return_value=True):
+        assert mlflow.sklearn._get_default_serialization_format() == expected
+    with mock.patch("mlflow.get_tracking_uri", return_value="databricks"):
+        assert mlflow.sklearn._get_default_serialization_format() == expected
+
+
 def test_model_save_with_cloudpickle_format_adds_cloudpickle_to_conda_environment(
     sklearn_knn_model, model_path
 ):
@@ -819,6 +828,13 @@ def test_pyfunc_serve_and_score(sklearn_logreg_model):
     np.testing.assert_array_almost_equal(scores, model.predict(inference_dataframe))
 
 
+@pytest.mark.skipif(
+    Version(sklearn.__version__) >= Version("1.10.0"),
+    reason=(
+        "scikit-learn>=1.10.0 requires Python>=3.12, but mlflow==2.4.0 requires pyarrow<13, "
+        "which has no wheels for Python 3.12"
+    ),
+)
 def test_sklearn_compatible_with_mlflow_2_4_0(sklearn_knn_model, tmp_path):
     model, inference_dataframe = sklearn_knn_model
     model_predict = model.predict(inference_dataframe)
@@ -922,9 +938,6 @@ def test_log_model_with_code_paths(sklearn_knn_model):
     "predict_fn", ["predict", "predict_proba", "predict_log_proba", "predict_joint_log_proba"]
 )
 def test_log_model_with_custom_pyfunc_predict_fn(sklearn_gaussian_model, predict_fn):
-    if Version(sklearn.__version__) < Version("1.2.0") and predict_fn == "predict_joint_log_proba":
-        pytest.skip("predict_joint_log_proba is not available in scikit-learn < 1.2.0")
-
     model, inference_dataframe = sklearn_gaussian_model
     expected_scores = getattr(model, predict_fn)(inference_dataframe)
     artifact_path = "model"

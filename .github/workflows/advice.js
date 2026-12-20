@@ -13,6 +13,21 @@ function hasUiChanges(files) {
   return files.some(({ filename }) => UI_FILE.test(filename) && !filename.includes(".test."));
 }
 
+// Release PRs (e.g. version bumps) are filed by maintainers from `release/*` branches
+// and don't need these checks. Check the repository role instead of `author_association`,
+// which is `COLLABORATOR` for a private org member.
+async function isMaintainerReleasePr({ github, owner, repo, pr }) {
+  if (!pr.head.ref.startsWith("release/")) {
+    return false;
+  }
+  const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+    owner,
+    repo,
+    username: pr.user.login,
+  });
+  return ["admin", "maintain"].includes(data.role_name);
+}
+
 function hasVisibleMedia(body) {
   // Strip HTML comments first. The PR template ships a "screenshot, video" hint as a comment,
   // and media pasted inside a comment block isn't rendered either.
@@ -157,8 +172,11 @@ ${activitySection}
     });
   }
 
-  // Exit early if the PR author is a bot
-  if (user.type === "Bot") {
+  // Exit early if the PR author is a bot or a maintainer filing a release PR
+  if (
+    user.type === "Bot" ||
+    (await isMaintainerReleasePr({ github, owner, repo, pr: context.payload.pull_request }))
+  ) {
     return;
   }
 

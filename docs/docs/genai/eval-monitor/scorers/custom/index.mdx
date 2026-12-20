@@ -24,9 +24,11 @@ Use custom scorers for the following scenarios:
 
 For a tutorial with many examples, see [Code-based scorer examples](/genai/eval-monitor/scorers/custom/code-examples).
 
-:::note[Custom scorers are for offline evaluation only]
+:::note[Custom scorers and automatic evaluation]
 
 Custom code-based scorers (both the [`@scorer` decorator](#define-scorers-with-the-scorer-decorator) and the [`Scorer` class](#define-scorers-with-the-scorer-class)) work with <APILink fn="mlflow.genai.evaluate">`mlflow.genai.evaluate()`</APILink> for offline evaluation. They are **not supported** for [automatic evaluation](/genai/eval-monitor/automatic-evaluations) (production monitoring), which only supports [LLM judges](/genai/eval-monitor/scorers/#llms-as-judges) such as [built-in judges](/genai/eval-monitor/scorers/llm-judge/predefined), [`make_judge()`](/genai/eval-monitor/scorers/llm-judge/custom-judges/create-custom-judge), and [Guidelines](/genai/eval-monitor/scorers/llm-judge/guidelines).
+
+The exception is a self-hosted server that its administrator has set up to [run code-based scorers in job containers](/self-hosting/job-containers) (experimental). It runs `@scorer` scorers for automatic evaluation, in containers that have no network access. The `Scorer` class is still not supported there.
 
 :::
 
@@ -235,12 +237,17 @@ Open the tabs below to see examples of custom scorers that evaluate the detailed
     ### Example 1: Evaluating Retrieved Documents Recall
 
     ```python
-    from mlflow.entities import SpanType, Trace
+    from mlflow.entities import Feedback, SpanType, Trace
     from mlflow.genai import scorer
 
 
     @scorer
     def retrieved_document_recall(trace: Trace, expectations: dict) -> Feedback:
+        # Expected documents, e.g. [{"doc_uri": "doc://a"}, {"doc_uri": "doc://b"}]
+        expected_uris = {doc["doc_uri"] for doc in expectations["expected_retrieved_context"]}
+        if not expected_uris:
+            return Feedback(error="expected_retrieved_context is empty, so recall is undefined.")
+
         # Search for retriever spans in the trace
         retriever_spans = trace.search_spans(span_type=SpanType.RETRIEVER)
 
@@ -251,18 +258,17 @@ Open the tabs below to see examples of custom scorers that evaluate the detailed
                 rationale="No retriever span found in the trace.",
             )
 
-        # Gather all retrieved document URLs from the retriever spans
-        all_document_urls = []
+        # Gather the URIs of all retrieved documents (stored in each document's metadata)
+        retrieved_uris = set()
         for span in retriever_spans:
-            all_document_urls.extend([document["doc_uri"] for document in span.outputs])
+            retrieved_uris.update(doc.get("metadata", {}).get("doc_uri") for doc in span.outputs or [])
 
         # Compute the recall
-        true_positives = len(set(all_document_urls) & set(expectations["relevant_document_urls"]))
-        expected_positives = len(expectations["relevant_document_urls"])
-        recall = true_positives / expected_positives
+        true_positives = len(expected_uris & retrieved_uris)
+        recall = true_positives / len(expected_uris)
         return Feedback(
             value=recall,
-            rationale=f"Retrieved {true_positives} relevant documents out of {expected_positives} expected.",
+            rationale=f"Retrieved {true_positives} relevant documents out of {len(expected_uris)} expected.",
         )
     ```
     </TabItem>
@@ -271,7 +277,7 @@ Open the tabs below to see examples of custom scorers that evaluate the detailed
     ### Example 2: Evaluating Tool Call Trajectory
 
     ```python
-    from mlflow.entities import SpanType, Trace
+    from mlflow.entities import Feedback, SpanType, Trace
     from mlflow.genai import scorer
 
 
@@ -302,7 +308,7 @@ Open the tabs below to see examples of custom scorers that evaluate the detailed
     ### Example 3: Evaluating Sub-Agents Routing
 
     ```python
-    from mlflow.entities import SpanType, Trace
+    from mlflow.entities import Feedback, SpanType, Trace
     from mlflow.genai import scorer
 
 

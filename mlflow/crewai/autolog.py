@@ -57,7 +57,12 @@ def _is_internal_flow(instance) -> bool:
     # Agent.execute_task. Skip span creation for it since the Agent span already
     # bounds the same work and crewai marks it with suppress_flow_events=True.
     try:
-        from crewai.experimental.agent_executor import AgentExecutor
+        import crewai
+
+        if Version(crewai.__version__) >= Version("1.15.29"):
+            from crewai.agents.agent_executor import AgentExecutor
+        else:
+            from crewai.experimental.agent_executor import AgentExecutor
     except ImportError:
         return False
     return isinstance(instance, AgentExecutor)
@@ -157,6 +162,26 @@ def patched_native_tool_call(original, self, *args, **kwargs):
         return result
 
 
+def patched_single_native_tool_call(original, self, tool_call, *args, **kwargs):
+    config = AutoLoggingConfig.init(flavor_name=mlflow.crewai.FLAVOR_NAME)
+
+    if not config.log_traces:
+        return original(self, tool_call, *args, **kwargs)
+
+    tool_name = _extract_native_tool_name([tool_call])
+    if not tool_name:
+        return original(self, tool_call, *args, **kwargs)
+
+    with mlflow.start_span(name=tool_name, span_type=SpanType.TOOL) as span:
+        span.set_inputs({
+            "tool_name": tool_name,
+            "tool_args": _extract_native_tool_args([tool_call]),
+        })
+        result = original(self, tool_call, *args, **kwargs)
+        span.set_outputs({"result": result.get("result")})
+        return result
+
+
 def _extract_native_tool_name(tool_calls):
     if not tool_calls:
         return None
@@ -185,7 +210,9 @@ def _extract_native_tool_args(tool_calls):
         args = tool_call.input
     elif isinstance(tool_call, dict):
         func_info = tool_call.get("function", {})
-        args = func_info.get("arguments", "{}") or tool_call.get("input", {})
+        args = (
+            func_info.get("arguments") or tool_call.get("arguments") or tool_call.get("input") or {}
+        )
     else:
         return {}
 
@@ -221,8 +248,9 @@ def _get_span_type(instance) -> str:
             return SpanType.AGENT
         elif isinstance(instance, LLM):
             return SpanType.LLM
-        elif isinstance(instance, Flow):
-            return SpanType.CHAIN
+        elif isinstance(instance, crewai.Knowledge):
+            return SpanType.RETRIEVER
+
         CREWAI_VERSION = Version(crewai.__version__)
         # crewai 1.14.5 renamed base_agent_executor_mixin.CrewAgentExecutorMixin to
         # base_agent_executor.BaseAgentExecutor
@@ -235,25 +263,17 @@ def _get_span_type(instance) -> str:
         if isinstance(instance, executor_cls):
             return SpanType.MEMORY
 
-        # Knowledge and Memory are not available before 0.83.0
-        if CREWAI_VERSION >= Version("0.83.0"):
-            memory_classes = (
+        if CREWAI_VERSION < Version("1.10.0") and isinstance(
+            instance,
+            (
                 crewai.memory.ShortTermMemory,
                 crewai.memory.LongTermMemory,
                 crewai.memory.EntityMemory,
-            )
-            # UserMemory was removed in 0.157.0:
-            # https://github.com/crewAIInc/crewAI/pull/3225
-            if CREWAI_VERSION < Version("0.157.0"):
-                memory_classes = (*memory_classes, crewai.memory.UserMemory)
-
-            if isinstance(instance, memory_classes):
-                return SpanType.MEMORY
-
-            if isinstance(instance, crewai.Knowledge):
-                return SpanType.RETRIEVER
+            ),
+        ):
+            return SpanType.MEMORY
     except AttributeError as e:
-        _logger.warn("An exception happens when resolving the span type. Exception: %s", e)
+        _logger.warning("An exception happens when resolving the span type. Exception: %s", e)
 
     return SpanType.UNKNOWN
 
@@ -354,14 +374,13 @@ def _set_span_attributes(span: LiveSpan, instance):
                 if value is not None:
                     _set_sanitized_attribute(span, key, value)
 
-        elif Version(crewai.__version__) >= Version("0.83.0"):
-            if isinstance(instance, crewai.Knowledge):
-                for key, value in instance.__dict__.items():
-                    if value is not None and key != "storage":
-                        _set_sanitized_attribute(span, key, value)
+        elif isinstance(instance, crewai.Knowledge):
+            for key, value in instance.__dict__.items():
+                if value is not None and key != "storage":
+                    _set_sanitized_attribute(span, key, value)
 
     except AttributeError as e:
-        _logger.warn("An exception happens when saving span attributes. Exception: %s", e)
+        _logger.warning("An exception happens when saving span attributes. Exception: %s", e)
 
 
 def _set_sanitized_attribute(span: LiveSpan, key: str, value: Any):
@@ -530,6 +549,10 @@ def _sanitize_value_impl(val, ancestors: set[int]):
             return _get_llm_summary(val)
         if isinstance(val, pydantic.BaseModel):
             return _sanitize_value_impl(val.__dict__, ancestors)
+        if callable(val):
+            # A bound method's repr embeds its owner's repr, which can include API keys
+            # (e.g. crewai-tools reading `api_key` from the environment), so emit a name only.
+            return getattr(val, "__qualname__", type(val).__name__)
         return val
     finally:
         ancestors.discard(id(val))

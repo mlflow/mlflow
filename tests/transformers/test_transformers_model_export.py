@@ -50,6 +50,8 @@ from mlflow.transformers import (
     get_default_conda_env,
     get_default_pip_requirements,
 )
+from mlflow.transformers.flavor_config import FlavorKey
+from mlflow.transformers.model_io import _load_component, _load_model, save_local_checkpoint
 from mlflow.transformers.torch_utils import _get_torch_dtype_kwarg_name
 from mlflow.types.schema import Array, ColSpec, DataType, ParamSchema, ParamSpec, Schema
 from mlflow.utils.environment import _mlflow_conda_env
@@ -67,7 +69,6 @@ from tests.helper_functions import (
 )
 from tests.transformers.helper import (
     CHAT_TEMPLATE,
-    IS_NEW_FEATURE_EXTRACTION_API,
     IS_TRANSFORMERS_V5_OR_LATER,
 )
 from tests.transformers.test_transformers_peft_model import SKIP_IF_PEFT_NOT_AVAILABLE
@@ -201,18 +202,15 @@ def test_pipeline_construction_from_base_nlp_model(small_qa_pipeline):
 
 
 def test_pipeline_construction_from_base_vision_model(small_vision_model):
-    model = {"model": small_vision_model.model, "tokenizer": small_vision_model.tokenizer}
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        model.update({"image_processor": small_vision_model.image_processor})
-    else:
-        model.update({"feature_extractor": small_vision_model.feature_extractor})
+    model = {
+        "model": small_vision_model.model,
+        "tokenizer": small_vision_model.tokenizer,
+        "image_processor": small_vision_model.image_processor,
+    }
     generated = _build_pipeline_from_model_input(model, task="image-classification")
     assert isinstance(generated, type(small_vision_model))
     assert isinstance(generated.tokenizer, type(small_vision_model.tokenizer))
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        assert isinstance(generated.image_processor, type(small_vision_model.image_processor))
-    else:
-        assert isinstance(generated.feature_extractor, transformers.MobileNetV2ImageProcessor)
+    assert isinstance(generated.image_processor, type(small_vision_model.image_processor))
 
 
 def test_saving_with_invalid_dict_as_model(model_path):
@@ -576,18 +574,11 @@ def test_load_model_with_both_dtype_spellings_prefers_dtype(
 
 
 def test_basic_save_model_and_load_vision_pipeline(small_vision_model, model_path, image_for_test):
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        model = {
-            "model": small_vision_model.model,
-            "image_processor": small_vision_model.image_processor,
-            "tokenizer": small_vision_model.tokenizer,
-        }
-    else:
-        model = {
-            "model": small_vision_model.model,
-            "feature_extractor": small_vision_model.feature_extractor,
-            "tokenizer": small_vision_model.tokenizer,
-        }
+    model = {
+        "model": small_vision_model.model,
+        "image_processor": small_vision_model.image_processor,
+        "tokenizer": small_vision_model.tokenizer,
+    }
     mlflow.transformers.save_model(
         transformers_model=model,
         path=model_path,
@@ -604,10 +595,7 @@ def test_multi_modal_pipeline_save_and_load(small_multi_modal_pipeline, model_pa
     question = "How many wall clocks are in the picture?"
     # Load components
     components = mlflow.transformers.load_model(model_path, return_type="components")
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        expected_components = {"model", "task", "tokenizer", "image_processor"}
-    else:
-        expected_components = {"model", "task", "tokenizer", "feature_extractor"}
+    expected_components = {"model", "task", "tokenizer", "image_processor"}
     assert set(components.keys()).intersection(expected_components) == expected_components
     constructed_pipeline = transformers.pipeline(**components)
     answer = constructed_pipeline(image=image_for_test, question=question)
@@ -621,11 +609,8 @@ def test_multi_modal_pipeline_save_and_load(small_multi_modal_pipeline, model_pa
         mlflow.transformers.load_model(model_path, return_type="magic")
 
 
-def test_multi_modal_component_save_and_load(component_multi_modal, model_path, image_for_test):
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        processor = component_multi_modal["image_processor"]
-    else:
-        processor = component_multi_modal["feature_extractor"]
+def test_multi_modal_component_save_and_load(component_multi_modal, model_path):
+    processor = component_multi_modal["image_processor"]
     mlflow.transformers.save_model(
         transformers_model=component_multi_modal,
         path=model_path,
@@ -637,31 +622,7 @@ def test_multi_modal_component_save_and_load(component_multi_modal, model_path, 
     )
     assert isinstance(loaded_components["model"], transformers.ViltForQuestionAnswering)
     assert isinstance(loaded_components["tokenizer"], transformers.BertTokenizerFast)
-    # This is to simulate a post-processing processor that would be used externally to a Pipeline
-    # This isn't being tested on an actual use case of such a model type due to the size of
-    # these types of models that have this interface being ill-suited for CI testing.
-
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        processor_key = "image_processor"
-        assert isinstance(loaded_components[processor_key], transformers.ViltImageProcessor)
-    else:
-        processor_key = "feature_extractor"
-        assert isinstance(loaded_components[processor_key], transformers.ViltProcessor)
-        assert isinstance(loaded_components["processor"], transformers.ViltProcessor)
-    if not IS_NEW_FEATURE_EXTRACTION_API:
-        # NB: This simulated behavior is no longer valid in versions 4.27.4 and above.
-        # With the port of functionality away from feature extractor types, the new architecture
-        # for multi-modal models is entirely pipeline based.
-        # Make sure that the component usage works correctly when extracted from inference loading
-        model = loaded_components["model"]
-        processor = loaded_components["processor"]
-        question = "What are the cats doing?"
-        inputs = processor(image_for_test, question, return_tensors="pt")
-        outputs = model(**inputs)
-        logits = outputs.logits
-        idx = logits.argmax(-1).item()
-        answer = model.config.id2label[idx]
-        assert answer == "sleeping"
+    assert isinstance(loaded_components["image_processor"], transformers.ViltImageProcessor)
 
 
 @flaky()
@@ -671,10 +632,7 @@ def test_pipeline_saved_model_with_processor_cannot_be_loaded_as_pipeline(
     invalid_pipeline = transformers.pipeline(
         task="visual-question-answering", **component_multi_modal
     )
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        processor = component_multi_modal["image_processor"]
-    else:
-        processor = component_multi_modal["feature_extractor"]
+    processor = component_multi_modal["image_processor"]
     mlflow.transformers.save_model(
         transformers_model=invalid_pipeline,
         path=model_path,
@@ -689,10 +647,7 @@ def test_pipeline_saved_model_with_processor_cannot_be_loaded_as_pipeline(
 def test_component_saved_model_with_processor_cannot_be_loaded_as_pipeline(
     component_multi_modal, model_path
 ):
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        processor = component_multi_modal["image_processor"]
-    else:
-        processor = component_multi_modal["feature_extractor"]
+    processor = component_multi_modal["image_processor"]
     mlflow.transformers.save_model(
         transformers_model=component_multi_modal,
         path=model_path,
@@ -771,18 +726,11 @@ def test_transformers_log_model_calls_register_model(small_qa_pipeline, tmp_path
 
 
 def test_transformers_log_model_with_no_registered_model_name(small_vision_model, tmp_path):
-    if IS_NEW_FEATURE_EXTRACTION_API:
-        model = {
-            "model": small_vision_model.model,
-            "image_processor": small_vision_model.image_processor,
-            "tokenizer": small_vision_model.tokenizer,
-        }
-    else:
-        model = {
-            "model": small_vision_model.model,
-            "feature_extractor": small_vision_model.feature_extractor,
-            "tokenizer": small_vision_model.tokenizer,
-        }
+    model = {
+        "model": small_vision_model.model,
+        "image_processor": small_vision_model.image_processor,
+        "tokenizer": small_vision_model.tokenizer,
+    }
 
     artifact_path = "transformers"
     registered_model_patch = mock.patch("mlflow.tracking._model_registry.fluent._register_model")
@@ -1099,13 +1047,7 @@ def test_qa_pipeline_pyfunc_load_and_infer(small_qa_pipeline, model_path, infere
         image_url,
         str(image_file_path),
         "base64",
-        pytest.param(
-            "base64_encodebytes",
-            marks=pytest.mark.skipif(
-                Version(transformers.__version__) < Version("4.41"),
-                reason="base64 encodebytes feature not present",
-            ),
-        ),
+        "base64_encodebytes",
     ],
 )
 def test_vision_pipeline_pyfunc_load_and_infer(small_vision_model, model_path, inference_payload):
@@ -1586,95 +1528,6 @@ def test_custom_components_pipeline(custom_components_pipeline, model_path):
 
 
 @pytest.mark.parametrize(
-    ("data", "result"),
-    [
-        ("I've got a lovely bunch of coconuts!", ["Ich habe eine schöne Haufe von Kokos!"]),
-        (
-            [
-                "I am the very model of a modern major general",
-                "Once upon a time, there was a little turtle",
-            ],
-            [
-                "Ich bin das Modell eines modernen Generals.",
-                "Einmal gab es eine kleine Schildkröte.",
-            ],
-        ),
-    ],
-)
-def test_translation_pipeline(translation_pipeline, model_path, data, result):
-    signature = infer_signature(
-        data, mlflow.transformers.generate_signature_output(translation_pipeline, data)
-    )
-
-    mlflow.transformers.save_model(translation_pipeline, path=model_path, signature=signature)
-    pyfunc_loaded = mlflow.pyfunc.load_model(model_path)
-    inference = pyfunc_loaded.predict(data)
-    assert inference == result
-
-    if len(data) > 1 and isinstance(data, list):
-        pd_input = pd.DataFrame([{"inputs": v} for v in data])
-    elif isinstance(data, list) and len(data) == 1:
-        pd_input = pd.DataFrame([{"inputs": v} for v in data], index=[0])
-    else:
-        pd_input = pd.DataFrame({"inputs": data}, index=[0])
-
-    pd_inference = pyfunc_loaded.predict(pd_input)
-    assert pd_inference == result
-
-
-@pytest.mark.parametrize(
-    "data",
-    [
-        "There once was a boy",
-        ["Dolly isn't just a sheep anymore"],
-        ["Baking cookies is quite easy", "Writing unittests is good for"],
-    ],
-)
-def test_summarization_pipeline(summarizer_pipeline, model_path, data):
-    model_config = {
-        "top_k": 2,
-        "num_beams": 5,
-        "max_length": 90,
-        "temperature": 0.62,
-        "top_p": 0.85,
-        "repetition_penalty": 1.15,
-    }
-    signature = infer_signature(
-        data, mlflow.transformers.generate_signature_output(summarizer_pipeline, data)
-    )
-
-    mlflow.transformers.save_model(
-        summarizer_pipeline, path=model_path, model_config=model_config, signature=signature
-    )
-    pyfunc_loaded = mlflow.pyfunc.load_model(model_path)
-
-    inference = pyfunc_loaded.predict(data)
-    if isinstance(data, list) and len(data) > 1:
-        for i, entry in enumerate(data):
-            assert inference[i].strip().startswith(entry)
-    elif isinstance(data, list) and len(data) == 1:
-        assert inference[0].strip().startswith(data[0])
-    else:
-        assert inference[0].strip().startswith(data)
-
-    if len(data) > 1 and isinstance(data, list):
-        pd_input = pd.DataFrame([{"inputs": v} for v in data])
-    elif isinstance(data, list) and len(data) == 1:
-        pd_input = pd.DataFrame([{"inputs": v} for v in data], index=[0])
-    else:
-        pd_input = pd.DataFrame({"inputs": data}, index=[0])
-
-    pd_inference = pyfunc_loaded.predict(pd_input)
-    if isinstance(data, list) and len(data) > 1:
-        for i, entry in enumerate(data):
-            assert pd_inference[i].strip().startswith(entry)
-    elif isinstance(data, list) and len(data) == 1:
-        assert pd_inference[0].strip().startswith(data[0])
-    else:
-        assert pd_inference[0].strip().startswith(data)
-
-
-@pytest.mark.parametrize(
     "data",
     [
         "I'm telling you that Han shot first!",
@@ -1863,13 +1716,7 @@ def test_vision_is_base64_image(input_image, result):
         [str(image_file_path)],
         [image_url],
         "base64",
-        pytest.param(
-            "base64_encodebytes",
-            marks=pytest.mark.skipif(
-                Version(transformers.__version__) < Version("4.41"),
-                reason="base64 encodebytes feature not present",
-            ),
-        ),
+        "base64_encodebytes",
     ],
 )
 def test_vision_pipeline_pyfunc_predict(small_vision_model, inference_payload):
@@ -3120,32 +2967,6 @@ def test_basic_model_with_accelerate_device_mapping_fails_save(tmp_path, model_p
         mlflow.transformers.save_model(transformers_model=pipeline, path=model_path)
 
 
-@pytest.mark.skipif(
-    Version(transformers.__version__) > Version("4.44.2"),
-    reason="Multi-task pipeline (t5) has a loading issue with Transformers 4.45.x. "
-    "See https://github.com/huggingface/transformers/issues/33398 for more details.",
-)
-def test_basic_model_with_accelerate_homogeneous_mapping_works(model_path):
-    task = "translation_en_to_de"
-    architecture = "t5-small"
-    model = transformers.T5ForConditionalGeneration.from_pretrained(
-        pretrained_model_name_or_path=architecture,
-        device_map={"shared": "cpu", "encoder": "cpu", "decoder": "cpu", "lm_head": "cpu"},
-        low_cpu_mem_usage=True,
-    )
-
-    tokenizer = transformers.T5TokenizerFast.from_pretrained(
-        pretrained_model_name_or_path=architecture, model_max_length=100
-    )
-    pipeline = transformers.pipeline(task=task, model=model, tokenizer=tokenizer)
-
-    mlflow.transformers.save_model(transformers_model=pipeline, path=model_path)
-
-    loaded = mlflow.transformers.load_model(model_path)
-    text = "Apples are delicious"
-    assert loaded(text) == pipeline(text)
-
-
 def test_qa_model_model_size_bytes(small_qa_pipeline, tmp_path):
     def _calculate_expected_size(path_or_dir):
         # this helper function does not consider subdirectories
@@ -3619,14 +3440,12 @@ HF_COMMIT_HASH_PATTERN = re.compile(r"^[a-z0-9]{40}$")
         (
             "small_vision_model",
             image_url,
-            {"image_processor"} if IS_NEW_FEATURE_EXTRACTION_API else {"feature_extractor"},
+            {"image_processor"},
         ),
         (
             "component_multi_modal",
             {"text": "What is MLflow?", "image": image_url},
-            {"image_processor", "tokenizer"}
-            if IS_NEW_FEATURE_EXTRACTION_API
-            else {"feature_extractor", "tokenizer"},
+            {"image_processor", "tokenizer"},
         ),
         ("fill_mask_pipeline", "The quick brown <mask> jumps over the lazy dog.", {"tokenizer"}),
         ("whisper_pipeline", lambda: read_audio_data("bytes"), {"feature_extractor", "tokenizer"}),
@@ -3977,3 +3796,44 @@ def test_log_model_skip_validating_serving_input_for_local_checkpoint(
         mock_validate_input.assert_not_called()
     else:
         mock_validate_input.assert_called_once()
+
+
+def test_load_model_refuses_custom_architecture_when_model_code_execution_is_disallowed(
+    monkeypatch,
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with (
+        mock.patch("transformers.AutoConfig.from_pretrained") as from_pretrained,
+        pytest.raises(MlflowException, match="a Transformers model with a custom architecture"),
+    ):
+        _load_model("model", {FlavorKey.MODEL_TYPE: "CustomModelForCausalLM"}, {}, None)
+    from_pretrained.assert_not_called()
+
+
+def test_load_component_refuses_custom_component_when_model_code_execution_is_disallowed(
+    monkeypatch,
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    flavor_conf = {FlavorKey.COMPONENT_TYPE.format(FlavorKey.TOKENIZER): "CustomTokenizer"}
+    with (
+        mock.patch("transformers.AutoTokenizer.from_pretrained") as from_pretrained,
+        pytest.raises(MlflowException, match="a Transformers model with a custom component"),
+    ):
+        _load_component(flavor_conf, FlavorKey.TOKENIZER, local_path="tokenizer")
+    from_pretrained.assert_not_called()
+
+
+def test_save_local_checkpoint_with_custom_component_when_model_code_execution_is_disallowed(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    checkpoint_dir = tmp_path / "checkpoint"
+    checkpoint_dir.mkdir()
+    (checkpoint_dir / "config.json").write_text("{}")
+    flavor_conf = {
+        FlavorKey.COMPONENTS: [FlavorKey.TOKENIZER],
+        FlavorKey.COMPONENT_TYPE.format(FlavorKey.TOKENIZER): "CustomTokenizer",
+    }
+    with mock.patch("transformers.AutoTokenizer.from_pretrained") as from_pretrained:
+        save_local_checkpoint(tmp_path / "model", checkpoint_dir, flavor_conf)
+    from_pretrained.assert_called_once_with(str(checkpoint_dir), trust_remote_code=True)

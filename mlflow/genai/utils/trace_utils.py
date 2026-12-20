@@ -6,6 +6,8 @@ import logging
 import math
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Callable
 
 from cachetools.func import cached
@@ -13,6 +15,7 @@ from opentelemetry.trace import NoOpTracer
 from pydantic import BaseModel, Field
 
 import mlflow
+from mlflow.entities.assessment import ExpectationValue
 from mlflow.entities.assessment_source import AssessmentSourceType
 from mlflow.entities.span import Span, SpanType
 from mlflow.entities.trace import Trace
@@ -32,6 +35,7 @@ from mlflow.models.evaluation.utils.trace import configure_autologging_for_evalu
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE
 from mlflow.tracing.constant import (
     AssessmentMetadataKey,
+    GenAiSemconvKey,
     SpanAttributeKey,
     TraceMetadataKey,
     TraceTagKey,
@@ -39,6 +43,7 @@ from mlflow.tracing.constant import (
 from mlflow.tracing.display import IPythonTraceDisplayHandler
 from mlflow.tracing.utils import TraceJSONEncoder
 from mlflow.tracing.utils.search import traces_to_df
+from mlflow.tracing.utils.session_hierarchy import parse_session_path, session_group_key
 from mlflow.tracking.client import MlflowClient
 from mlflow.utils.uri import is_databricks_uri
 
@@ -50,6 +55,12 @@ if TYPE_CHECKING:
     from mlflow.types.chat import ChatTool
 
 _logger = logging.getLogger(__name__)
+
+# A contextvar rather than a parameter so that judges nested inside built-in session
+# scorers, which call `validate_session` themselves, see the group being scored too.
+_session_level_group_key: ContextVar[str | None] = ContextVar(
+    "mlflow_session_level_group_key", default=None
+)
 
 _MESSAGE_KEY = "message"
 _MESSAGES_KEY = "messages"
@@ -200,7 +211,22 @@ def _extract_tool_name_from_span(span: Span) -> str:
         call_data = inputs.get("call")
         if isinstance(call_data, dict) and "tool_name" in call_data:
             return call_data["tool_name"]
+    if isinstance(tool_name := span.attributes.get(GenAiSemconvKey.TOOL_NAME), str):
+        return tool_name
     return span.name
+
+
+# Google ADK adds this TOOL span when a model response calls several tools at once. It merges
+# the responses of its sibling tool spans and is not a tool call itself.
+_GOOGLE_ADK_MERGED_TOOL_NAME = "(merged tools)"
+
+
+def _search_tool_call_spans(trace: Trace) -> list[Span]:
+    return [
+        span
+        for span in trace.search_spans(span_type=SpanType.TOOL)
+        if span.attributes.get(GenAiSemconvKey.TOOL_NAME) != _GOOGLE_ADK_MERGED_TOOL_NAME
+    ]
 
 
 def extract_tools_called_from_trace(trace: Trace) -> list["FunctionCall"]:
@@ -226,13 +252,13 @@ def extract_tools_called_from_trace(trace: Trace) -> list["FunctionCall"]:
     from mlflow.genai.utils.type import FunctionCall
 
     tools_called = []
-    tool_spans = trace.search_spans(span_type=SpanType.TOOL)
+    tool_spans = _search_tool_call_spans(trace)
 
     for tool_span in sorted(tool_spans, key=lambda s: s.start_time_ns or 0):
         tool_info = FunctionCall(
             name=_extract_tool_name_from_span(tool_span),
             arguments=tool_span.inputs or None,
-            outputs=tool_span.outputs or None,
+            outputs=tool_span.outputs,
             exception=_get_exception_from_span(tool_span),
         )
         tools_called.append(tool_info)
@@ -277,9 +303,27 @@ def parse_tool_call_messages_from_trace(trace: Trace) -> list[dict[str, str]]:
     return tool_messages
 
 
+@contextmanager
+def _session_level_group(group_key: str):
+    """
+    Make `validate_session` accept traces grouped at a session-hierarchy level.
+
+    Within this context, traces whose hierarchical session ID starts with the
+    ``group_key`` path count as one session even if their full IDs differ.
+    """
+    token = _session_level_group_key.set(group_key)
+    try:
+        yield
+    finally:
+        _session_level_group_key.reset(token)
+
+
 def validate_session(session: list[Trace]) -> None:
     """
     Validate that all traces in session belong to the same session.
+
+    Inside :func:`_session_level_group`, traces are compared by their session ID
+    prefix at the group's hierarchy level instead of by their full session ID.
 
     Args:
         session: List of traces to validate.
@@ -287,6 +331,7 @@ def validate_session(session: list[Trace]) -> None:
     Raises:
         MlflowException: If traces are missing session_id or belong to different sessions.
     """
+    group_path = parse_session_path(_session_level_group_key.get())
     session_id_to_trace_ids: dict[str, list[str]] = {}
     for trace in session:
         session_id = trace.info.trace_metadata.get(TraceMetadataKey.TRACE_SESSION)
@@ -298,6 +343,8 @@ def validate_session(session: list[Trace]) -> None:
                 f"for information on how to set session_id on traces.",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        if group_path is not None:
+            session_id = session_group_key(session_id, len(group_path) - 1)
         if session_id not in session_id_to_trace_ids:
             session_id_to_trace_ids[session_id] = []
         session_id_to_trace_ids[session_id].append(trace.info.trace_id)
@@ -698,16 +745,22 @@ def _is_responses_api_output(maybe_output: Any) -> bool:
 
 
 def _extract_responses_api_content(output: list[dict[str, Any]]) -> str:
-    """Extract text content from OpenAI Responses API output format."""
+    """Extract text content from Responses API and ResponsesAgent output."""
     for item in reversed(output):
         if item.get("role") == "assistant" and "content" in item:
             content = item["content"]
             if isinstance(content, str):
                 return content
             if isinstance(content, list):
-                for part in content:
-                    if isinstance(part, dict) and part.get("type") in ("text", "output_text"):
-                        return part.get("text", json.dumps(output))
+                text_parts = [
+                    part.get("text")
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") in ("text", "output_text")
+                ]
+                if text_parts:
+                    if all(isinstance(text, str) for text in text_parts):
+                        return "".join(text_parts)
+                    return json.dumps(output)
     return json.dumps(output)
 
 
@@ -873,6 +926,7 @@ def clean_up_extra_traces(
     eval_start_time: int,
     experiment_id: str,
     input_trace_ids: set[str] | None = None,
+    keep_untagged_run_traces: bool = False,
 ) -> None:
     """
     Clean up noisy traces generated outside predict function.
@@ -888,20 +942,27 @@ def clean_up_extra_traces(
         experiment_id: The experiment ID of the evaluation run.
         input_trace_ids: Set of trace IDs that were passed in the input DataFrame.
             These traces should never be deleted.
+        keep_untagged_run_traces: If True, do not delete traces that were created during
+            the evaluation run but lack ``mlflow.eval.requestId``. Use this when a
+            ``predict_fn`` row missed the eval tag so the failure is missing assessments
+            rather than deleted traces.
     """
     try:
         extra_trace_ids = [
             trace.info.trace_id
             for trace in traces
-            if not _should_keep_trace(trace, eval_start_time, input_trace_ids)
+            if not _should_keep_trace(
+                trace,
+                eval_start_time,
+                input_trace_ids,
+                keep_untagged_run_traces=keep_untagged_run_traces,
+            )
         ]
         if extra_trace_ids:
             _logger.debug(
                 f"Found {len(extra_trace_ids)} extra traces generated during evaluation run. "
                 "Deleting them."
             )
-            # Import MlflowClient locally to avoid issues with tracing-only SDK
-            from mlflow.tracking.client import MlflowClient
 
             MlflowClient().delete_traces(experiment_id=experiment_id, trace_ids=extra_trace_ids)
             for trace_id in extra_trace_ids:
@@ -919,6 +980,7 @@ def _should_keep_trace(
     trace: Trace,
     eval_start_time: int,
     input_trace_ids: set[str] | None = None,
+    keep_untagged_run_traces: bool = False,
 ) -> bool:
     # Never delete traces that were explicitly passed in the input DataFrame.
     if input_trace_ids and trace.info.trace_id in input_trace_ids:
@@ -936,7 +998,9 @@ def _should_keep_trace(
         return True
 
     # Otherwise, only keep traces from the prediction function.
-    return TraceTagKey.EVAL_REQUEST_ID in trace.info.tags
+    if TraceTagKey.EVAL_REQUEST_ID in trace.info.tags:
+        return True
+    return keep_untagged_run_traces
 
 
 def construct_eval_result_df(
@@ -984,11 +1048,12 @@ def construct_eval_result_df(
         trace_id_column = df.pop("trace_id")
         return pd.concat([trace_id_column, assessments, df], axis=1)
     except Exception as e:
-        _logger.debug(f"Failed to construct eval result DataFrame: {e}", exc_info=True)
+        _logger.warning(f"Failed to construct eval result DataFrame: {e}", exc_info=True)
 
 
 def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> dict[str, Any]:
     result = {}
+    feedback_names = set()
     for a in assessments:
         if (
             # Exclude feedbacks from other evaluation runs
@@ -998,6 +1063,7 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             continue
         name = a["assessment_name"]
         if feedback := a.get("feedback"):
+            feedback_names.add(name)
             result[f"{name}/value"] = feedback.get("value")
             # Carry the rationale and any scorer error so downstream consumers (e.g.
             # EvaluationResult.passed/reason) can surface them. Emitted only when
@@ -1007,7 +1073,10 @@ def _get_assessment_values(assessments: list[dict[str, Any]], run_id: str) -> di
             if (error := feedback.get("error")) and (msg := error.get("error_message")):
                 result[f"{name}/error_message"] = msg
         elif expectation := a.get("expectation"):
-            result[f"{name}/value"] = expectation.get("value")
+            # Feedback takes precedence over a same-name expectation. Otherwise keep
+            # last-wins, matching the expectations passed to scorers.
+            if name not in feedback_names:
+                result[f"{name}/value"] = ExpectationValue.from_dictionary(expectation).value
 
     return result
 
@@ -1094,7 +1163,11 @@ class ExtractedToolsFromTrace(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -> list["ChatTool"]:
+def extract_available_tools_from_trace(
+    trace: Trace,
+    model: str | None = None,
+    inference_params: dict[str, Any] | None = None,
+) -> list["ChatTool"]:
     """
     Extract available tools from a trace by checking all LLM spans.
 
@@ -1112,6 +1185,7 @@ def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -
         trace: MLflow trace object
         model: Optional model URI to use for LLM-based fallback extraction
                (e.g., "openai:/gpt-4"). If None, uses a default model.
+        inference_params: Optional inference parameters for the LLM fallback.
 
     Returns:
         List of unique ChatTool objects, or an empty list if no valid tools are found.
@@ -1140,7 +1214,7 @@ def extract_available_tools_from_trace(trace: Trace, model: str | None = None) -
         return all_tools
 
     # Stage 2: LLM fallback when programmatic extraction yields no results
-    return _try_extract_available_tools_with_llm(trace, model)
+    return _try_extract_available_tools_with_llm(trace, model, inference_params=inference_params)
 
 
 def _get_tool_signature(tool: "ChatTool") -> str:
@@ -1212,7 +1286,9 @@ def _parse_tools_to_chat_tool(tools_data: list[dict[str, Any]]) -> list["ChatToo
 
 
 def _try_extract_available_tools_with_llm(
-    trace: Trace, model: str | None = None
+    trace: Trace,
+    model: str | None = None,
+    inference_params: dict[str, Any] | None = None,
 ) -> list["ChatTool"]:
     """
     Attempt to extract available tools from trace using LLM with structured output.
@@ -1224,6 +1300,7 @@ def _try_extract_available_tools_with_llm(
         trace: MLflow trace object to analyze
         model: Optional model URI to use for extraction (e.g., "openai:/gpt-4").
                If None, uses a default model.
+        inference_params: Optional inference parameters to pass to the extraction model.
 
     Returns:
         List of ChatTool objects extracted by the LLM, or empty list if extraction fails.
@@ -1271,6 +1348,7 @@ def _try_extract_available_tools_with_llm(
             messages=messages,
             output_schema=ExtractedToolsFromTrace,
             trace=trace,
+            inference_params=inference_params,
         )
 
         return result.tools

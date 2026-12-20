@@ -338,6 +338,57 @@ def test_invoke_litellm_and_handle_tools_integration(mock_trace):
     assert "trace_data" in second_call_messages[2].content
 
 
+def test_invoke_litellm_and_handle_tools_sums_token_usage_across_iterations(mock_trace):
+    tool_call_response = ModelResponse(
+        choices=[
+            {
+                "message": {
+                    "tool_calls": [
+                        {"id": "call_123", "function": {"name": "test_tool", "arguments": "{}"}}
+                    ],
+                    "content": None,
+                }
+            }
+        ],
+        usage={"prompt_tokens": 1848, "completion_tokens": 17, "total_tokens": 1865},
+    )
+    final_response = ModelResponse(
+        choices=[{"message": {"content": '{"result": "yes", "rationale": "Good"}'}}],
+        usage={"prompt_tokens": 2224, "completion_tokens": 45, "total_tokens": 2269},
+    )
+
+    with (
+        mock.patch(
+            "litellm.completion",
+            side_effect=[tool_call_response, final_response],
+        ) as mock_litellm,
+        mock.patch("mlflow.genai.judges.tools.list_judge_tools") as mock_list_tools,
+        mock.patch(
+            "mlflow.genai.judges.tools.registry._judge_tool_registry.invoke",
+            return_value={"trace_data": "some data"},
+        ) as mock_invoke,
+    ):
+        mock_tool = mock.Mock()
+        mock_tool.get_definition.return_value.to_dict.return_value = {"name": "test_tool"}
+        mock_list_tools.return_value = [mock_tool]
+
+        from mlflow.genai.judges.adapters.litellm_adapter import _invoke_litellm_and_handle_tools
+
+        output = _invoke_litellm_and_handle_tools(
+            provider="openai",
+            model_name="gpt-4",
+            messages=[ChatMessage(role="user", content="Test with trace")],
+            trace=mock_trace,
+            num_retries=3,
+        )
+
+    assert mock_litellm.call_count == 2
+    mock_list_tools.assert_called_once()
+    mock_invoke.assert_called_once()
+    assert output.num_prompt_tokens == 4072
+    assert output.num_completion_tokens == 62
+
+
 def test_gateway_provider_integration():
     mock_response = ModelResponse(
         choices=[{"message": {"content": '{"result": "yes", "rationale": "Good"}'}}]
@@ -368,6 +419,36 @@ def test_gateway_provider_integration():
     assert call_kwargs["api_base"] == "http://localhost:5000/gateway/mlflow/v1/"
     assert call_kwargs["api_key"] == "mlflow-gateway-auth"
     assert call_kwargs["extra_headers"][MLFLOW_GATEWAY_CALLER_HEADER] == "judge"
+
+
+def test_gateway_provider_attributes_calls_to_the_feature_in_context():
+    from mlflow.gateway.constants import GatewayCaller
+    from mlflow.genai.judges.adapters.litellm_adapter import _invoke_litellm_and_handle_tools
+    from mlflow.genai.utils.gateway_utils import gateway_caller
+
+    mock_response = ModelResponse(
+        choices=[{"message": {"content": '{"result": "yes", "rationale": "Good"}'}}]
+    )
+
+    with (
+        mock.patch("litellm.completion", return_value=mock_response) as mock_litellm,
+        mock.patch(
+            "mlflow.genai.utils.gateway_utils.get_tracking_uri",
+            return_value="http://localhost:5000",
+        ),
+        gateway_caller(GatewayCaller.ISSUE_DETECTION),
+    ):
+        _invoke_litellm_and_handle_tools(
+            provider="gateway",
+            model_name="my-endpoint",
+            messages=[ChatMessage(role="user", content="Test")],
+            trace=None,
+            num_retries=3,
+        )
+
+    assert mock_litellm.call_args.kwargs["extra_headers"][MLFLOW_GATEWAY_CALLER_HEADER] == (
+        "issue_detection"
+    )
 
 
 def test_gateway_provider_requires_http_tracking_uri():

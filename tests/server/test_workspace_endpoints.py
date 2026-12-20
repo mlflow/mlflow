@@ -7,7 +7,13 @@ import pytest
 from flask import Flask
 
 from mlflow.entities.workspace import Workspace, WorkspaceDeletionMode
+from mlflow.exceptions import MlflowException
+from mlflow.server import handlers
 from mlflow.server.handlers import get_endpoints
+from mlflow.store.tracing.registry import TraceStoreRegistry
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+
+from tests.store.tracking.sqlalchemy_store.test_trace_store_associations import MemoryTraceStore
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +67,29 @@ def test_list_workspaces_endpoint(app, mock_workspace_store):
     assert payload["workspaces"][0] == {"name": "default", "description": "Default"}
     assert payload["workspaces"][1] == {"name": "team-a"}
     mock_workspace_store.list_workspaces.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("get", "/api/3.0/mlflow/workspaces"),
+        ("post", "/api/3.0/mlflow/workspaces"),
+        ("get", "/api/3.0/mlflow/workspaces/team-a"),
+        ("patch", "/api/3.0/mlflow/workspaces/team-a"),
+        ("delete", "/api/3.0/mlflow/workspaces/team-a"),
+    ],
+)
+def test_workspace_endpoints_reject_requests_when_workspaces_disabled(
+    app, mock_workspace_store, monkeypatch, method, path
+):
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", "false")
+    with app.test_client() as client:
+        response = getattr(client, method)(path)
+
+    assert response.status_code == 400
+    assert response.get_json()["error_code"] == "FEATURE_DISABLED"
+    assert "without workspaces support" in response.get_json()["message"]
+    assert mock_workspace_store.mock_calls == []
 
 
 def test_create_workspace_endpoint(app, mock_workspace_store, mock_tracking_store):
@@ -274,6 +303,25 @@ def test_update_workspace_with_only_trace_archival_retention(app, mock_workspace
     assert args[0].trace_archival_retention == "14d"
 
 
+def test_create_workspace_rejects_conflicting_field_aliases(
+    app, mock_workspace_store, mock_tracking_store
+):
+    with app.test_client() as client:
+        response = client.post(
+            "/api/3.0/mlflow/workspaces",
+            json={
+                "name": "team-a",
+                "default_artifact_root": "/a",
+                "defaultArtifactRoot": "/b",
+            },
+        )
+
+    assert response.status_code == 400
+    payload = _workspace_to_json(response.get_data(True))
+    assert "both 'default_artifact_root' and 'defaultArtifactRoot'" in payload["message"]
+    mock_workspace_store.create_workspace.assert_not_called()
+
+
 def test_create_workspace_rejects_invalid_trace_archival_retention(
     app, mock_workspace_store, mock_tracking_store
 ):
@@ -307,6 +355,21 @@ def test_create_workspace_rejects_invalid_trace_archival_location(
     assert response.status_code == 400
     payload = _workspace_to_json(response.get_data(True))
     assert "trace_archival_config.location" in payload["message"]
+    mock_workspace_store.create_workspace.assert_not_called()
+
+
+def test_create_workspace_rejects_host_addressed_default_artifact_root(
+    app, mock_workspace_store, mock_tracking_store
+):
+    with app.test_client() as client:
+        response = client.post(
+            "/api/3.0/mlflow/workspaces",
+            json={"name": "team-ftp", "default_artifact_root": "ftp://internal-host:21/pub"},
+        )
+
+    assert response.status_code == 400
+    payload = _workspace_to_json(response.get_data(True))
+    assert "'default_artifact_root' cannot use the 'ftp' scheme" in payload["message"]
     mock_workspace_store.create_workspace.assert_not_called()
 
 
@@ -401,7 +464,8 @@ def test_update_workspace_rejects_trace_archival_retention_longer_than_32_chars(
     mock_workspace_store.update_workspace.assert_not_called()
 
 
-def test_delete_workspace_endpoint(app, mock_workspace_store):
+def test_delete_workspace_endpoint(app, mock_workspace_store, mock_tracking_store):
+    mock_tracking_store.supports_trace_stores.return_value = False
     with app.test_client() as client:
         response = client.delete("/api/3.0/mlflow/workspaces/team-e")
 
@@ -409,6 +473,87 @@ def test_delete_workspace_endpoint(app, mock_workspace_store):
     mock_workspace_store.delete_workspace.assert_called_once_with(
         "team-e", mode=WorkspaceDeletionMode.RESTRICT
     )
+    mock_tracking_store.before_workspace_deleted.assert_not_called()
+
+
+@pytest.mark.parametrize("trace_uri", [None, "test://host/traces"], ids=["default", "explicit"])
+@pytest.mark.parametrize(
+    ("mode", "status"),
+    [
+        (WorkspaceDeletionMode.RESTRICT, 400),
+        (WorkspaceDeletionMode.SET_DEFAULT, 400),
+        (WorkspaceDeletionMode.CASCADE, 204),
+    ],
+)
+def test_backend_workspace_hooks_run_through_host(
+    app, mock_workspace_store, monkeypatch, db_uri, tmp_path, mode, status, trace_uri
+):
+    registry = TraceStoreRegistry()
+    backend = MemoryTraceStore()
+    if trace_uri is None:
+        monkeypatch.delenv("MLFLOW_TRACE_STORE_URI", raising=False)
+        registry.register("sqlite", lambda uri: backend)
+    else:
+        monkeypatch.setenv("MLFLOW_TRACE_STORE_URI", trace_uri)
+        registry.register("test", lambda uri: backend)
+    monkeypatch.setattr("mlflow.store.tracing.registry._trace_store_registry", registry)
+    monkeypatch.setattr(handlers, "_tracking_store", None)
+    store = handlers._get_tracking_store(db_uri, tmp_path.as_uri())
+    backend.traces["tr-orphan"] = ("team-e", mock.Mock())
+    try:
+        with app.test_client() as client:
+            response = client.delete(f"/api/3.0/mlflow/workspaces/team-e?mode={mode.value}")
+        assert response.status_code == status
+        if status == 204:
+            mock_workspace_store.delete_workspace.assert_called_once_with("team-e", mode=mode)
+            assert backend.traces == {}
+        else:
+            mock_workspace_store.delete_workspace.assert_not_called()
+            assert len(backend.traces) == 1
+    finally:
+        store._dispose_engine()
+
+
+def test_plugin_pre_delete_failure_is_not_reported_as_unsupported_provider(
+    app, mock_workspace_store, mock_tracking_store
+):
+    app.testing = True
+    mock_tracking_store.before_workspace_deleted.side_effect = NotImplementedError("plugin hook")
+    with app.test_client() as client, pytest.raises(NotImplementedError, match="plugin hook"):
+        client.delete("/api/3.0/mlflow/workspaces/team-e")
+    mock_tracking_store.before_workspace_deleted.assert_called_once_with(
+        "team-e", WorkspaceDeletionMode.RESTRICT
+    )
+    mock_workspace_store.delete_workspace.assert_not_called()
+
+
+def test_backend_workspace_cleanup_failure_is_logged_after_provider_success(
+    app, mock_workspace_store, monkeypatch, db_uri, tmp_path, caplog
+):
+    monkeypatch.setenv("MLFLOW_TRACE_STORE_URI", "test://host/traces")
+    backend = MemoryTraceStore()
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    store.attach_trace_store(backend)
+    try:
+        with (
+            mock.patch(
+                "mlflow.server.handlers._get_tracking_store", return_value=store
+            ) as get_store,
+            mock.patch.object(
+                backend, "on_workspace_deleted", side_effect=MlflowException("cleanup failed")
+            ) as hook,
+        ):
+            with app.test_client() as client:
+                response = client.delete("/api/3.0/mlflow/workspaces/team-e?mode=CASCADE")
+        assert response.status_code == 204
+        get_store.assert_called_once()
+        hook.assert_called_once_with("team-e")
+        mock_workspace_store.delete_workspace.assert_called_once_with(
+            "team-e", mode=WorkspaceDeletionMode.CASCADE
+        )
+        assert "cleanup failed" in caplog.text
+    finally:
+        store._dispose_engine()
 
 
 def test_delete_default_workspace_rejected_by_validation(app, mock_workspace_store):
@@ -490,3 +635,85 @@ def test_update_workspace_clear_artifact_root_fails_without_server_default(
     assert response.status_code == 400
     payload = _workspace_to_json(response.get_data(True))
     assert "artifact root" in payload["message"].lower()
+
+
+@pytest.mark.parametrize(
+    "default_artifact_root", ["team-a", "relative/path", "./team-a", "C:team-a", "a:b"]
+)
+def test_create_workspace_rejects_non_uri_default_artifact_root(
+    app, mock_workspace_store, mock_tracking_store, default_artifact_root
+):
+    with app.test_client() as client:
+        response = client.post(
+            "/api/3.0/mlflow/workspaces",
+            json={"name": "team-local", "default_artifact_root": default_artifact_root},
+        )
+
+    assert response.status_code == 400
+    payload = _workspace_to_json(response.get_data(True))
+    assert payload["message"] == (
+        "Invalid value for 'default_artifact_root'. Expected a URI (for example "
+        "'s3://bucket/prefix' or 'mlflow-artifacts:/prefix') or an absolute path, got "
+        f"'{default_artifact_root}'."
+    )
+    mock_workspace_store.create_workspace.assert_not_called()
+
+
+@pytest.mark.parametrize("default_artifact_root", [" team-a ", "C:team-a", "a:b"])
+def test_update_workspace_rejects_non_uri_default_artifact_root(
+    app, mock_workspace_store, default_artifact_root
+):
+    with app.test_client() as client:
+        response = client.patch(
+            "/api/3.0/mlflow/workspaces/team-local",
+            json={"default_artifact_root": default_artifact_root},
+        )
+
+    assert response.status_code == 400
+    payload = _workspace_to_json(response.get_data(True))
+    assert payload["message"] == (
+        "Invalid value for 'default_artifact_root'. Expected a URI (for example "
+        "'s3://bucket/prefix' or 'mlflow-artifacts:/prefix') or an absolute path, got "
+        f"'{default_artifact_root.strip()}'."
+    )
+    mock_workspace_store.update_workspace.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "default_artifact_root",
+    ["s3://bucket/prefix", "mlflow-artifacts:/team-a", "file:///mnt/artifacts", "/mnt/artifacts"],
+)
+def test_create_workspace_accepts_uri_or_absolute_default_artifact_root(
+    app, mock_workspace_store, mock_tracking_store, default_artifact_root
+):
+    created = Workspace(name="team-uri", default_artifact_root=default_artifact_root)
+    mock_workspace_store.create_workspace.return_value = created
+    with app.test_client() as client:
+        response = client.post(
+            "/api/3.0/mlflow/workspaces",
+            json={"name": "team-uri", "default_artifact_root": default_artifact_root},
+        )
+
+    assert response.status_code == 201
+    args, _ = mock_workspace_store.create_workspace.call_args
+    assert args[0].default_artifact_root == default_artifact_root
+
+
+@pytest.mark.parametrize(
+    "default_artifact_root",
+    ["s3://bucket/prefix", "mlflow-artifacts:/team-a", "file:///mnt/artifacts", "/mnt/artifacts"],
+)
+def test_update_workspace_accepts_uri_or_absolute_default_artifact_root(
+    app, mock_workspace_store, default_artifact_root
+):
+    updated = Workspace(name="team-uri", default_artifact_root=default_artifact_root)
+    mock_workspace_store.update_workspace.return_value = updated
+    with app.test_client() as client:
+        response = client.patch(
+            "/api/3.0/mlflow/workspaces/team-uri",
+            json={"default_artifact_root": default_artifact_root},
+        )
+
+    assert response.status_code == 200
+    args, _ = mock_workspace_store.update_workspace.call_args
+    assert args[0].default_artifact_root == default_artifact_root

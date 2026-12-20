@@ -4,8 +4,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-import numpy as np
-
 from mlflow.environment_variables import _MLFLOW_TESTING
 from mlflow.metrics.base import MetricValue, standard_aggregations
 
@@ -45,6 +43,8 @@ def _validate_text_data(data, metric_name, col_specifier):
 
 def _validate_array_like_id_data(data, metric_name, col_specifier):
     """Validates that the data is a list of lists/np.ndarrays of strings/ints and is non-empty"""
+    import numpy as np
+
     if data is None or len(data) == 0:
         return False
 
@@ -53,7 +53,7 @@ def _validate_array_like_id_data(data, metric_name, col_specifier):
             (isinstance(value, list) and all(isinstance(val, (str, int)) for val in value))
             or (
                 isinstance(value, np.ndarray)
-                and (np.issubdtype(value.dtype, str) or np.issubdtype(value.dtype, int))
+                and (np.issubdtype(value.dtype, np.str_) or np.issubdtype(value.dtype, np.integer))
             )
         ):
             _logger.warning(
@@ -407,21 +407,16 @@ def _precision_at_k_eval_fn(k):
 
 
 def _expand_duplicate_retrieved_docs(predictions, targets):
+    original_targets = frozenset(targets)
+    expanded_targets = {(doc_id, 1) for doc_id in original_targets}
     counter = {}
     expanded_predictions = []
-    expanded_targets = targets
     for doc_id in predictions:
-        if doc_id not in counter:
-            counter[doc_id] = 1
-            expanded_predictions.append(doc_id)
-        else:
-            counter[doc_id] += 1
-            new_doc_id = (
-                f"{doc_id}_bc574ae_{counter[doc_id]}"  # adding a random string to avoid collisions
-            )
-            expanded_predictions.append(new_doc_id)
-            if doc_id in expanded_targets:
-                expanded_targets.add(new_doc_id)
+        counter[doc_id] = counter.get(doc_id, 0) + 1
+        occurrence_id = (doc_id, counter[doc_id])
+        expanded_predictions.append(occurrence_id)
+        if doc_id in original_targets:
+            expanded_targets.add(occurrence_id)
     return expanded_predictions, expanded_targets
 
 
@@ -438,6 +433,8 @@ def _prepare_row_for_ndcg(predictions, targets):
         y_score : ndarray of shape (1, n_docs) Representing the retrieved docs.
             n_docs is the number of unique docs in union of predictions and targets.
     """
+    import numpy as np
+
     # sklearn does an internal sort of y_score, so to preserve the order of our retrieved
     # docs, we need to modify the relevance value slightly
     eps = 1e-6

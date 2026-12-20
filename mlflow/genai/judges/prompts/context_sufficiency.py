@@ -18,11 +18,20 @@ approximations, or bring in external knowledge.
 <document>{{retrieval_context}}</document>\
 """
 
+CONTEXT_SUFFICIENCY_TYPESAFE_PROMPT_INSTRUCTIONS = (
+    CONTEXT_SUFFICIENCY_PROMPT_INSTRUCTIONS
+    + """
+
+The result is "yes" if every statement in the claim is supported by the document, and "no" \
+otherwise.\
+"""
+)
+
 CONTEXT_SUFFICIENCY_PROMPT_OUTPUT = """
 
 Please indicate whether each statement in the claim is supported by the document using only the following json format. Do not use any markdown formatting or output additional lines.
 {
-  "rationale": "Reason for the assessment. If the claim is not fully supported by the document, state which parts are not supported. Start each rationale with `Let's think step by step`",
+  "rationale": "Reason for the assessment. If the claim is not fully supported by the document, state which parts are not supported.",
   "result": "yes|no"
 }\
 """  # noqa: E501

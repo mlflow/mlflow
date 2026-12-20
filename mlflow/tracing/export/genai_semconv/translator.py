@@ -15,7 +15,7 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.trace import SpanKind
 
 from mlflow.entities.span import SpanType
-from mlflow.tracing.constant import GenAiSemconvKey, SpanAttributeKey
+from mlflow.tracing.constant import GenAiSemconvKey, SpanAttributeKey, TokenUsageKey
 from mlflow.tracing.export.genai_semconv.converter import GenAiSemconvConverter
 from mlflow.tracing.utils import get_otel_attribute
 
@@ -40,6 +40,15 @@ _OPERATION_TO_SPAN_KIND: dict[str, SpanKind] = {
     "generate_content": SpanKind.CLIENT,
     "execute_tool": SpanKind.INTERNAL,
     "invoke_agent": SpanKind.INTERNAL,
+}
+
+# mlflow.chat.tokenUsage key → GenAI semconv usage attribute.
+# https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/
+_TOKEN_USAGE_TO_GENAI_KEY: dict[str, str] = {
+    TokenUsageKey.INPUT_TOKENS: GenAiSemconvKey.USAGE_INPUT_TOKENS,
+    TokenUsageKey.OUTPUT_TOKENS: GenAiSemconvKey.USAGE_OUTPUT_TOKENS,
+    TokenUsageKey.CACHE_READ_INPUT_TOKENS: GenAiSemconvKey.USAGE_CACHE_READ_INPUT_TOKENS,
+    TokenUsageKey.CACHE_CREATION_INPUT_TOKENS: GenAiSemconvKey.USAGE_CACHE_WRITE_INPUT_TOKENS,
 }
 
 
@@ -71,7 +80,11 @@ def translate_span_to_genai(span: ReadableSpan) -> ReadableSpan:
             try:
                 genai_attrs.update(converter.translate(inputs, outputs))
             except Exception:
-                _logger.debug("Failed to convert messages for format %r, skipping", message_format)
+                _logger.debug(
+                    "Failed to convert messages for format %r, skipping",
+                    message_format,
+                    exc_info=True,
+                )
 
     # Fallback: carry mlflow.chat.tools → gen_ai.tool.definitions if converter didn't set it
     if GenAiSemconvKey.TOOL_DEFINITIONS not in genai_attrs:
@@ -115,19 +128,50 @@ def _translate_universal_attributes(span: ReadableSpan) -> dict[str, Any]:
 
     # 4. Token usage
     if isinstance(usage := get_otel_attribute(span, SpanAttributeKey.CHAT_USAGE), dict):
-        if (input_tokens := usage.get("input_tokens")) is not None:
-            genai_attrs[GenAiSemconvKey.USAGE_INPUT_TOKENS] = input_tokens
-        if (output_tokens := usage.get("output_tokens")) is not None:
-            genai_attrs[GenAiSemconvKey.USAGE_OUTPUT_TOKENS] = output_tokens
+        for usage_key, genai_key in _TOKEN_USAGE_TO_GENAI_KEY.items():
+            if (count := usage.get(usage_key)) is not None:
+                genai_attrs[genai_key] = count
 
     # 5. Tool attributes (for TOOL spans)
     if span_type == SpanType.TOOL:
+        if tool_name := _get_tool_or_agent_name(span, GenAiSemconvKey.TOOL_NAME, "execute_tool"):
+            genai_attrs[GenAiSemconvKey.TOOL_NAME] = tool_name
         if (inputs := get_otel_attribute(span, SpanAttributeKey.INPUTS)) is not None:
             genai_attrs[GenAiSemconvKey.TOOL_CALL_ARGUMENTS] = json.dumps(inputs)
         if (outputs := get_otel_attribute(span, SpanAttributeKey.OUTPUTS)) is not None:
             genai_attrs[GenAiSemconvKey.TOOL_CALL_RESULT] = json.dumps(outputs)
 
+    # 6. Agent name (for AGENT spans)
+    if span_type == SpanType.AGENT:
+        if agent_name := _get_tool_or_agent_name(span, GenAiSemconvKey.AGENT_NAME, "invoke_agent"):
+            genai_attrs[GenAiSemconvKey.AGENT_NAME] = agent_name
+
     return genai_attrs
+
+
+def _get_tool_or_agent_name(span: ReadableSpan, name_key: str, operation: str) -> str | None:
+    """
+    Get the tool or agent name for a TOOL or AGENT span.
+
+    Instrumentations that follow GenAI semconv (e.g., Strands, Semantic Kernel) set the name
+    attribute and already name the span "{operation} {name}". Otherwise, the span name is the
+    tool or agent name, unless it is empty or just the operation.
+    """
+    name = (span.attributes or {}).get(name_key)
+    if isinstance(name, str):
+        # MLflow span APIs JSON-serialize attribute values, while instrumentations that write to
+        # the OTel span directly store the raw string.
+        try:
+            decoded = json.loads(name)
+        except json.JSONDecodeError:
+            decoded = None
+        if isinstance(decoded, str):
+            name = decoded
+        if name:
+            return name
+    if span.name and span.name != operation:
+        return span.name
+    return None
 
 
 def _get_converter(
@@ -163,15 +207,20 @@ def _get_converter(
 
 def _build_genai_span_name(original_name: str, genai_attrs: dict[str, Any]) -> str:
     """
-    Build GenAI semconv span name: "{operation} {model}" (e.g., "chat gpt-4o").
+    Build GenAI semconv span name: "{operation} {model}" (e.g., "chat gpt-4o"), or
+    "{operation} {name}" with the tool or agent name (e.g., "execute_tool get_weather").
 
-    Falls back to the original span name if operation or model is missing.
+    Falls back to the operation alone, or to the original span name if there is no operation.
     """
     operation = genai_attrs.get(GenAiSemconvKey.OPERATION_NAME)
-    model = genai_attrs.get(GenAiSemconvKey.REQUEST_MODEL)
+    target = (
+        genai_attrs.get(GenAiSemconvKey.TOOL_NAME)
+        or genai_attrs.get(GenAiSemconvKey.AGENT_NAME)
+        or genai_attrs.get(GenAiSemconvKey.REQUEST_MODEL)
+    )
 
-    if operation and model:
-        return f"{operation} {model}"
+    if operation and target:
+        return f"{operation} {target}"
     return operation or original_name
 
 

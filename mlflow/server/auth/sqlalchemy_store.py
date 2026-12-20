@@ -1,6 +1,7 @@
 import logging
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
+from typing import NamedTuple
 from urllib.parse import quote, unquote
 
 from sqlalchemy import and_, or_, select, text
@@ -37,6 +38,7 @@ from mlflow.server.auth.entities import (
     WorkspacePermission,
 )
 from mlflow.server.auth.permissions import (
+    DENY,
     MANAGE,
     RESOURCE_TYPE_EXPERIMENT,
     RESOURCE_TYPE_GATEWAY_ENDPOINT,
@@ -46,12 +48,19 @@ from mlflow.server.auth.permissions import (
     RESOURCE_TYPE_REGISTERED_MODEL,
     RESOURCE_TYPE_SCORER,
     RESOURCE_TYPE_WORKSPACE,
+    SKILL_REGISTRY_RESOURCE_TYPES,
     Permission,
+    _format_skill_registry_resource_key,
+    _parse_skill_registry_resource_key,
     _validate_permission_for_resource_type,
+    _validate_resource_pattern,
     _validate_resource_type,
+    canonical_resource_id,
     get_permission,
+    matches,
     max_permission,
 )
+from mlflow.store.db import db_types
 from mlflow.store.db.utils import (
     _get_managed_session_maker,
     _get_routing_session_maker,
@@ -59,7 +68,15 @@ from mlflow.store.db.utils import (
 )
 from mlflow.utils import workspace_context
 from mlflow.utils.uri import extract_db_type_from_uri
-from mlflow.utils.validation import _validate_password, _validate_username
+from mlflow.utils.validation import (
+    MAX_ROLE_DESCRIPTION_LENGTH,
+    MAX_ROLE_NAME_LENGTH,
+    MAX_USERNAME_LENGTH,
+    _parse_experiment_id,
+    _validate_password,
+    _validate_text_field,
+    _validate_username,
+)
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
 _logger = logging.getLogger(__name__)
@@ -94,6 +111,32 @@ _RETAINED_LEGACY_PERMISSION_TABLES: tuple[str, ...] = (
     "gateway_model_definition_permissions",
     "workspace_permissions",
 )
+
+
+class RoleGrantRow(NamedTuple):
+    """One role-based grant row, detached from the ORM session.
+
+    A plain tuple deliberately: the fold runs outside the store, so nothing it receives
+    should be a live SQLAlchemy instance.
+    """
+
+    resource_type: str
+    resource_pattern: str
+    permission: str
+
+
+class NamedRoleGrant(NamedTuple):
+    role_name: str
+    resource_type: str
+    resource_pattern: str
+    permission: str
+
+
+class PerUserGrant(NamedTuple):
+    username: str
+    resource_type: str
+    resource_pattern: str
+    permission: str
 
 
 class SqlAlchemyStore:
@@ -145,6 +188,7 @@ class SqlAlchemyStore:
 
     def create_user(self, username: str, password: str, is_admin: bool = False) -> User:
         _validate_username(username)
+        _validate_text_field("Username", username, MAX_USERNAME_LENGTH)
         _validate_password(password)
         pwhash = generate_password_hash(password)
         with self.ManagedSessionMaker(read_only=False) as session:
@@ -155,7 +199,7 @@ class SqlAlchemyStore:
                 return user.to_mlflow_entity()
             except IntegrityError as e:
                 raise MlflowException(
-                    f"User (username={username}) already exists. Error: {e}",
+                    f"User (username={username}) already exists.",
                     RESOURCE_ALREADY_EXISTS,
                 ) from e
 
@@ -187,23 +231,32 @@ class SqlAlchemyStore:
             users = session.query(SqlUser).all()
             return [u.to_mlflow_entity() for u in users]
 
-    def list_users_with_roles(self) -> list[tuple[User, list[Role]]]:
+    def list_users_with_roles(
+        self, workspace: str | None = None, requester: str | None = None
+    ) -> list[tuple[User, list[Role]]]:
         """
         Return every user paired with their role assignments. Eager-loads
         assignments / roles / role-permissions in batched queries so the admin
         Users tab can render per-user role info without N per-row requests.
+        With ``workspace``, only admins, ``requester`` and users with a role there.
         """
         with self.ManagedSessionMaker() as session:
-            users = (
-                session
-                .query(SqlUser)
-                .options(
-                    selectinload(SqlUser.user_role_assignments)
-                    .selectinload(SqlUserRoleAssignment.role)
-                    .selectinload(SqlRole.permissions)
-                )
-                .all()
+            query = session.query(SqlUser).options(
+                selectinload(SqlUser.user_role_assignments)
+                .selectinload(SqlUserRoleAssignment.role)
+                .selectinload(SqlRole.permissions)
             )
+            if workspace is not None:
+                query = query.filter(
+                    or_(
+                        SqlUser.is_admin,
+                        SqlUser.username == requester,
+                        SqlUser.user_role_assignments.any(
+                            SqlUserRoleAssignment.role.has(SqlRole.workspace == workspace)
+                        ),
+                    )
+                )
+            users = query.all()
             return [
                 (u.to_mlflow_entity(), [a.role.to_mlflow_entity() for a in u.user_role_assignments])
                 for u in users
@@ -254,12 +307,18 @@ class SqlAlchemyStore:
     #
     # The synthetic namespace (``__user_<int>__``) is RESERVED: ``create_role`` and
     # ``update_role`` reject names matching the pattern so an API consumer can't hijack a
-    # synthetic role to receive another user's grants. Bulk cleanup / rename helpers
-    # also restrict their scope to synthetic roles so they never touch admin-created
-    # roles that happen to hold overlapping grants.
+    # synthetic role to receive another user's grants, and the id-based role API writes
+    # (``add_role_permission``, ``update_role_permission``, ``assign_role_to_user``, and
+    # renames via ``update_role``) refuse synthetic roles for the same reason. Bulk cleanup /
+    # rename helpers also restrict their scope to synthetic roles so they never touch
+    # admin-created roles that happen to hold overlapping grants.
     _SYNTHETIC_ROLE_PREFIX = "__user_"
     _SYNTHETIC_ROLE_SUFFIX = "__"
     _SYNTHETIC_ROLE_NAME_RE = re.compile(r"^__user_\d+__$")
+    # Databases with case-insensitive collations (e.g. MySQL's default) resolve a lookup for
+    # ``__user_5__`` to a role named ``__USER_5__``, so the reservation and the role API guards
+    # match case-insensitively to agree with database equality.
+    _RESERVED_SYNTHETIC_ROLE_NAME_RE = re.compile(r"^__user_\d+__$", re.IGNORECASE)
 
     @classmethod
     def _synthetic_user_role_name(cls, user_id: int) -> str:
@@ -278,12 +337,43 @@ class SqlAlchemyStore:
         so a future change to the synthetic naming scheme can't be hijacked by
         an admin-created role that lined up with the older format.
         """
-        if name.startswith(cls._SYNTHETIC_ROLE_PREFIX):
+        if name.lower().startswith(cls._SYNTHETIC_ROLE_PREFIX):
             raise MlflowException.invalid_parameter_value(
                 f"Role name {name!r} uses the reserved '__user_' prefix, which "
                 "is held for the per-user permission representation. Choose a "
                 "different name."
             )
+
+    @classmethod
+    def _is_reserved_synthetic_role_name(cls, name: str | None) -> bool:
+        return name is not None and cls._RESERVED_SYNTHETIC_ROLE_NAME_RE.match(name) is not None
+
+    @classmethod
+    def _reject_synthetic_role(cls, role: SqlRole) -> None:
+        # The role API addresses roles by id, so the name reservation above does not cover it.
+        # Grants on a synthetic role must go through the per-user APIs, which validate them
+        # and keep them visible and revocable per user.
+        if cls._is_reserved_synthetic_role_name(role.name):
+            raise MlflowException.invalid_parameter_value(
+                f"Role {role.name!r} is the per-user role that holds a user's direct grants. "
+                "Use the per-user permission APIs for resource grants. For workspace grants, "
+                "use a named role and remove existing rows through the role API."
+            )
+
+    @staticmethod
+    def _lock_role(session, role_id: int) -> SqlRole:
+        query = session.query(SqlRole).filter(SqlRole.id == role_id)
+        dialect = session.get_bind().dialect.name
+        if dialect == db_types.SQLITE:
+            # SQLite ignores SELECT FOR UPDATE, and its driver does not begin a transaction for
+            # SELECT. A no-op UPDATE starts a write transaction that holds the database writer
+            # lock until commit.
+            query.update({SqlRole.name: SqlRole.name}, synchronize_session=False)
+            return query.one()
+        if dialect == db_types.MSSQL:
+            # SQL Server ignores SELECT FOR UPDATE.
+            return query.with_hint(SqlRole, "WITH (UPDLOCK, HOLDLOCK)", dialect_name=dialect).one()
+        return query.with_for_update().one()
 
     def _get_or_create_synthetic_user_role(self, session, user_id: int, workspace: str) -> SqlRole:
         # Race-proof: two concurrent permission mutations for the same (user, workspace)
@@ -291,6 +381,12 @@ class SqlAlchemyStore:
         # in a SAVEPOINT so the UniqueConstraint violation rolls back only that nested
         # scope and we can recover by re-querying the winner's row. Same pattern for
         # the user->role assignment.
+        #
+        # The role row is locked so per-user grant writes for the same (user, workspace)
+        # serialize; ``grant_user_resource_permissions_if_ungranted`` relies on this to check
+        # for a wildcard grant and insert without a concurrent grant landing in between. The
+        # lookup by name does not lock: on MySQL a locking read of a missing row takes a gap
+        # lock that concurrent first-time grants share, and their inserts then deadlock.
         name = self._synthetic_user_role_name(user_id)
         role = (
             session
@@ -315,7 +411,11 @@ class SqlAlchemyStore:
                     .filter(SqlRole.workspace == workspace, SqlRole.name == name)
                     .one()
                 )
+            # Lock after the savepoint too: on SQLite, releasing the outermost savepoint commits
+            # the role insert and drops the writer lock.
+            role = self._lock_role(session, role.id)
         else:
+            role = self._lock_role(session, role.id)
             # Defense-in-depth: if a role with this reserved synthetic name already
             # exists but has assignments for other users, we would leak grants
             # across accounts by attaching this user's grants to it. This shouldn't
@@ -335,8 +435,9 @@ class SqlAlchemyStore:
                 raise MlflowException.invalid_parameter_value(
                     f"Role {name!r} in workspace {workspace!r} collides with the "
                     "reserved '__user_<id>__' synthetic namespace but is already "
-                    f"assigned to user_id={other_assignee[0]}. Rename or delete "
-                    "the conflicting role before granting per-user permissions."
+                    f"assigned to user_id={other_assignee[0]}. Unassign the other "
+                    "users from the role through the role API before granting per-user "
+                    "permissions."
                 )
         assignment = (
             session
@@ -377,6 +478,50 @@ class SqlAlchemyStore:
     # CRUD methods below remain only as tombstones backing the deprecated REST
     # surface; remove them when the deprecated handlers are dropped.
 
+    @staticmethod
+    def _validate_resource_pattern(resource_type: str, resource_pattern: str) -> str:
+        if resource_type in SKILL_REGISTRY_RESOURCE_TYPES and resource_pattern != "*":
+            organization, name = _parse_skill_registry_resource_key(resource_pattern)
+            return _format_skill_registry_resource_key(organization, name)
+        return canonical_resource_id(resource_type, resource_pattern)
+
+    def grant_user_permissions(
+        self,
+        username: str,
+        grants: Iterable[tuple[str, str, str]],
+    ) -> None:
+        """Upsert a batch of user grants in one auth-store transaction."""
+        with self.ManagedSessionMaker(read_only=False) as session:
+            user = self._get_user(session, username=username)
+            workspace_name = self._get_active_workspace_name()
+            role = self._get_or_create_synthetic_user_role(session, user.id, workspace_name)
+            for resource_type, resource_pattern, permission in grants:
+                self._reject_workspace_resource_type(resource_type)
+                _validate_resource_pattern(resource_pattern, resource_type)
+                _validate_permission_for_resource_type(permission, resource_type)
+                resource_pattern = self._validate_resource_pattern(resource_type, resource_pattern)
+                existing = (
+                    session
+                    .query(SqlRolePermission)
+                    .filter(
+                        SqlRolePermission.role_id == role.id,
+                        SqlRolePermission.resource_type == resource_type,
+                        SqlRolePermission.resource_pattern == resource_pattern,
+                    )
+                    .first()
+                )
+                if existing is None:
+                    session.add(
+                        SqlRolePermission(
+                            role_id=role.id,
+                            resource_type=resource_type,
+                            resource_pattern=resource_pattern,
+                            permission=permission,
+                        )
+                    )
+                else:
+                    existing.permission = permission
+
     def grant_user_permission(
         self,
         username: str,
@@ -388,7 +533,12 @@ class SqlAlchemyStore:
         Upsert a ``permission`` grant on ``(resource_type, resource_pattern)`` for
         ``username`` via their synthetic role in the active workspace.
         """
+        # Grain is validated at every write boundary, not just the role API: a pattern the type
+        # does not declare would be stored and then silently ignored by the fold, so an operator
+        # would get a success for a per-id DENY that protects nothing.
+        _validate_resource_pattern(resource_pattern, resource_type)
         _validate_permission_for_resource_type(permission, resource_type)
+        resource_pattern = self._validate_resource_pattern(resource_type, resource_pattern)
         with self.ManagedSessionMaker(read_only=False) as session:
             user = self._get_user(session, username=username)
             workspace_name = self._get_active_workspace_name()
@@ -438,7 +588,9 @@ class SqlAlchemyStore:
         ``create_*_permission`` contract).
         """
         self._reject_workspace_resource_type(resource_type)
+        _validate_resource_pattern(resource_pattern, resource_type)
         _validate_permission_for_resource_type(permission, resource_type)
+        resource_pattern = self._validate_resource_pattern(resource_type, resource_pattern)
         duplicate_message = (
             f"Permission for user={username} on "
             f"resource_type={resource_type}, resource_id={resource_pattern} already exists."
@@ -475,6 +627,61 @@ class SqlAlchemyStore:
                 # a clean RESOURCE_ALREADY_EXISTS instead of a 500.
                 raise MlflowException(duplicate_message, RESOURCE_ALREADY_EXISTS) from e
 
+    def grant_user_resource_permissions_if_ungranted(
+        self,
+        username: str,
+        resource_type: str,
+        resource_patterns: Iterable[str],
+        permission: str,
+    ) -> list[str]:
+        """Insert ``permission`` on each of ``resource_patterns`` that has no grant on
+        ``username``'s synthetic role in the active workspace, and on none of them when the role
+        has a wildcard (``*``) grant for ``resource_type``. Existing grants are never changed.
+
+        Runs on the primary. The synthetic role row is locked first, as every per-user grant
+        write does, so a concurrent grant (including a wildcard) cannot land between the check
+        and the insert. Returns the patterns that were granted.
+        """
+        self._reject_workspace_resource_type(resource_type)
+        _validate_permission_for_resource_type(permission, resource_type)
+        patterns = []
+        for pattern in resource_patterns:
+            _validate_resource_pattern(pattern, resource_type)
+            patterns.append(self._validate_resource_pattern(resource_type, pattern))
+        with self.ManagedSessionMaker(read_only=False) as session:
+            if self.db_type != db_types.SQLITE:
+                # The role lock serializes per-user grant writers, so a READ COMMITTED scan
+                # after it sees every committed grant. Under REPEATABLE READ the scan could read
+                # a snapshot taken before the lock, and on MySQL a locking scan would take gap
+                # locks that deadlock concurrent first grants for different users.
+                session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+            user = self._get_user(session, username=username)
+            workspace_name = self._get_active_workspace_name()
+            role = self._get_or_create_synthetic_user_role(session, user.id, workspace_name)
+            existing = {
+                p
+                for (p,) in session
+                .query(SqlRolePermission.resource_pattern)
+                .filter(
+                    SqlRolePermission.role_id == role.id,
+                    SqlRolePermission.resource_type == resource_type,
+                )
+                .all()
+            }
+            if "*" in existing:
+                return []
+            granted = [p for p in dict.fromkeys(patterns) if p not in existing]
+            session.add_all(
+                SqlRolePermission(
+                    role_id=role.id,
+                    resource_type=resource_type,
+                    resource_pattern=p,
+                    permission=permission,
+                )
+                for p in granted
+            )
+            return granted
+
     def revoke_user_resource_permission(
         self,
         username: str,
@@ -487,6 +694,7 @@ class SqlAlchemyStore:
         """
         self._reject_workspace_resource_type(resource_type)
         _validate_resource_type(resource_type)
+        resource_pattern = self._validate_resource_pattern(resource_type, resource_pattern)
         not_found_message = (
             f"Permission for user={username} on "
             f"resource_type={resource_type}, resource_id={resource_pattern} not found."
@@ -532,6 +740,8 @@ class SqlAlchemyStore:
         workspace — for resources whose pattern can collide across workspaces
         (e.g. registered-model names). Admin-created roles are never touched.
         """
+        _validate_resource_type(resource_type)
+        resource_pattern = self._validate_resource_pattern(resource_type, resource_pattern)
         with self.ManagedSessionMaker(read_only=False) as session:
             workspace = self._get_active_workspace_name() if workspace_scoped else None
             role_ids = self._synthetic_role_ids(session, workspace=workspace)
@@ -556,6 +766,9 @@ class SqlAlchemyStore:
         ``(resource_type, new_pattern)``. Used for resources whose pattern is the
         primary key and can change (e.g. registered-model rename).
         """
+        _validate_resource_type(resource_type)
+        old_pattern = self._validate_resource_pattern(resource_type, old_pattern)
+        new_pattern = self._validate_resource_pattern(resource_type, new_pattern)
         with self.ManagedSessionMaker(read_only=False) as session:
             workspace = self._get_active_workspace_name() if workspace_scoped else None
             role_ids = self._synthetic_role_ids(session, workspace=workspace)
@@ -570,6 +783,85 @@ class SqlAlchemyStore:
                 synchronize_session=False,
             )
 
+    def list_named_role_grants_for_resource(
+        self,
+        resource_types: Iterable[str],
+        resource_patterns: Iterable[str],
+    ) -> list[NamedRoleGrant]:
+        """
+        Return every exact-name grant held by an admin-created role in the active workspace
+        on any of ``resource_types`` x ``resource_patterns``. Synthetic per-user roles are
+        excluded. A case-insensitive database also returns grants on other spellings of the
+        patterns, so callers that need the exact names filter the result.
+        """
+        with self.ManagedSessionMaker() as session:
+            return [
+                NamedRoleGrant(name, rp.resource_type, rp.resource_pattern, rp.permission)
+                for (name, rp) in self._exact_name_grant_rows(
+                    session, resource_types, resource_patterns
+                )
+                if not self._is_synthetic_role_name(name)
+            ]
+
+    def list_per_user_grants_for_resource(
+        self,
+        resource_types: Iterable[str],
+        resource_patterns: Iterable[str],
+    ) -> list[PerUserGrant]:
+        """
+        Return every exact-name grant held by a synthetic per-user role in the active workspace
+        on any of ``resource_types`` x ``resource_patterns``, keyed by the grantee's username.
+        """
+        with self.ManagedSessionMaker() as session:
+            rows = [
+                (self._user_id_from_synthetic_role_name(name), rp)
+                for (name, rp) in self._exact_name_grant_rows(
+                    session, resource_types, resource_patterns
+                )
+                if self._is_synthetic_role_name(name)
+            ]
+            if not rows:
+                return []
+            usernames = dict(
+                session
+                .query(SqlUser.id, SqlUser.username)
+                .filter(SqlUser.id.in_({user_id for (user_id, _) in rows}))
+                .all()
+            )
+            # A user deleted between the two queries no longer holds the grant.
+            return sorted(
+                PerUserGrant(
+                    usernames[user_id], rp.resource_type, rp.resource_pattern, rp.permission
+                )
+                for (user_id, rp) in rows
+                if user_id in usernames
+            )
+
+    def _exact_name_grant_rows(
+        self,
+        session,
+        resource_types: Iterable[str],
+        resource_patterns: Iterable[str],
+    ) -> list[tuple[str, SqlRolePermission]]:
+        resource_types = list(resource_types)
+        for resource_type in resource_types:
+            _validate_resource_type(resource_type)
+        resource_patterns = [p for p in resource_patterns if p != "*"]
+        if not resource_types or not resource_patterns:
+            return []
+        return (
+            session
+            .query(SqlRole.name, SqlRolePermission)
+            .join(SqlRolePermission, SqlRolePermission.role_id == SqlRole.id)
+            .filter(
+                SqlRole.workspace == self._get_active_workspace_name(),
+                SqlRolePermission.resource_type.in_(resource_types),
+                SqlRolePermission.resource_pattern.in_(resource_patterns),
+            )
+            .order_by(SqlRole.name, SqlRolePermission.resource_pattern)
+            .all()
+        )
+
     # ---- Legacy per-resource CRUD (tombstones) ----
     #
     # The methods below back the deprecated REST handlers in ``__init__.py``.
@@ -581,6 +873,7 @@ class SqlAlchemyStore:
         self, experiment_id: str, username: str, permission: str
     ) -> ExperimentPermission:
         _validate_permission_for_resource_type(permission, RESOURCE_TYPE_EXPERIMENT)
+        experiment_id = canonical_resource_id(RESOURCE_TYPE_EXPERIMENT, experiment_id)
         with self.ManagedSessionMaker(read_only=False) as session:
             user = self._get_user(session, username=username)
             workspace_name = self._get_active_workspace_name()
@@ -623,6 +916,7 @@ class SqlAlchemyStore:
     def _get_experiment_permission_row(
         self, session, experiment_id: str, username: str
     ) -> tuple[SqlUser, SqlRolePermission]:
+        experiment_id = canonical_resource_id(RESOURCE_TYPE_EXPERIMENT, experiment_id)
         user = self._get_user(session, username=username)
         workspace_name = self._get_active_workspace_name()
         role = (
@@ -1136,6 +1430,7 @@ class SqlAlchemyStore:
         # URL-encode the name component so the pattern ``<experiment_id>/<name>``
         # is unambiguous; the migration (``e5f6a7b8c9d0``) uses the same
         # encoding, so post-migration and live grants line up.
+        experiment_id = canonical_resource_id(RESOURCE_TYPE_EXPERIMENT, experiment_id)
         return f"{experiment_id}/{quote(scorer_name, safe='')}"
 
     def create_scorer_permission(
@@ -1738,6 +2033,8 @@ class SqlAlchemyStore:
         description: str | None = None,
     ) -> Role:
         self._reject_synthetic_role_name(name)
+        _validate_text_field("Role name", name, MAX_ROLE_NAME_LENGTH)
+        _validate_text_field("Role description", description, MAX_ROLE_DESCRIPTION_LENGTH)
         with self.ManagedSessionMaker(read_only=False) as session:
             try:
                 role = SqlRole(
@@ -1750,7 +2047,7 @@ class SqlAlchemyStore:
                 return role.to_mlflow_entity()
             except IntegrityError as e:
                 raise MlflowException(
-                    f"Role (name={name}, workspace={workspace}) already exists. Error: {e}",
+                    f"Role (name={name}, workspace={workspace}) already exists.",
                     RESOURCE_ALREADY_EXISTS,
                 ) from e
 
@@ -1826,9 +2123,13 @@ class SqlAlchemyStore:
     ) -> Role:
         if name is not None:
             self._reject_synthetic_role_name(name)
+        _validate_text_field("Role name", name, MAX_ROLE_NAME_LENGTH)
+        _validate_text_field("Role description", description, MAX_ROLE_DESCRIPTION_LENGTH)
         with self.ManagedSessionMaker(read_only=False) as session:
             role = self._get_role(session, role_id)
             if name is not None:
+                # A renamed synthetic role would escape the role API guards on its grants.
+                self._reject_synthetic_role(role)
                 # Check for name conflicts before updating
                 existing = (
                     session
@@ -1884,15 +2185,12 @@ class SqlAlchemyStore:
         permission: str,
     ) -> RolePermission:
         _validate_permission_for_resource_type(permission, resource_type)
-        # Workspace-scope and type-wildcard grants only support the "*" pattern. Any
-        # other pattern would be silently ignored by the resolver, so reject it up front.
-        if resource_type == RESOURCE_TYPE_WORKSPACE and resource_pattern != "*":
-            raise MlflowException.invalid_parameter_value(
-                f"resource_type='{resource_type}' requires resource_pattern='*'. "
-                f"Got resource_pattern='{resource_pattern}'."
-            )
+        if resource_type == RESOURCE_TYPE_EXPERIMENT and resource_pattern != "*":
+            resource_pattern = str(_parse_experiment_id(str(resource_pattern)))
+        resource_pattern = self._validate_resource_pattern(resource_type, resource_pattern)
+        _validate_resource_pattern(resource_pattern, resource_type)
         with self.ManagedSessionMaker(read_only=False) as session:
-            self._get_role(session, role_id)
+            self._reject_synthetic_role(self._get_role(session, role_id))
             try:
                 rp = SqlRolePermission(
                     role_id=role_id,
@@ -1906,7 +2204,7 @@ class SqlAlchemyStore:
             except IntegrityError as e:
                 raise MlflowException(
                     f"Role permission (role_id={role_id}, resource_type={resource_type}, "
-                    f"resource_pattern={resource_pattern}) already exists. Error: {e}",
+                    f"resource_pattern={resource_pattern}) already exists.",
                     RESOURCE_ALREADY_EXISTS,
                 ) from e
 
@@ -1950,6 +2248,7 @@ class SqlAlchemyStore:
     def update_role_permission(self, role_permission_id: int, permission: str) -> RolePermission:
         with self.ManagedSessionMaker(read_only=False) as session:
             rp = self._get_role_permission(session, role_permission_id)
+            self._reject_synthetic_role(self._get_role(session, rp.role_id))
             _validate_permission_for_resource_type(permission, rp.resource_type)
             rp.permission = permission
             return rp.to_mlflow_entity()
@@ -1965,7 +2264,17 @@ class SqlAlchemyStore:
                     f"User with id={user_id} not found",
                     RESOURCE_DOES_NOT_EXIST,
                 )
-            self._get_role(session, role_id)
+            role = self._get_role(session, role_id)
+            # A synthetic role holds its owner's direct grants; assigning it to anyone else
+            # would hand them those grants and block further grants to the owner.
+            if (
+                self._is_reserved_synthetic_role_name(role.name)
+                and self._user_id_from_synthetic_role_name(role.name) != user_id
+            ):
+                raise MlflowException.invalid_parameter_value(
+                    f"Role {role.name!r} is the per-user role of another user and cannot be "
+                    "assigned."
+                )
             # Check for duplicate assignment before insert
             existing = (
                 session
@@ -2092,6 +2401,8 @@ class SqlAlchemyStore:
                 return None
 
             best_permission_name: str | None = None
+            denied = False
+            workspace_admin = False
             for role in roles:
                 for rp in role.permissions:
                     # (workspace, *) folds into resource-type queries only for
@@ -2099,6 +2410,7 @@ class SqlAlchemyStore:
                     # create" signal and folds only for workspace-tier queries.
                     if rp.resource_type == RESOURCE_TYPE_WORKSPACE and rp.resource_pattern == "*":
                         if resource_type == RESOURCE_TYPE_WORKSPACE or rp.permission == MANAGE.name:
+                            workspace_admin = workspace_admin or rp.permission == MANAGE.name
                             best_permission_name = (
                                 max_permission(best_permission_name, rp.permission)
                                 if best_permission_name is not None
@@ -2108,13 +2420,23 @@ class SqlAlchemyStore:
                     # Resource-type-specific permission.
                     if rp.resource_type != resource_type:
                         continue
-                    if rp.resource_pattern in ("*", resource_id):
+                    if matches(rp.resource_pattern, resource_type, resource_id):
+                        # DENY is below every positive level, so folding it with
+                        # ``max_permission`` would silently lift it to the positive grant
+                        # beside it. Track it separately, as ``fold_grants_for_key`` does.
+                        if rp.permission == DENY.name:
+                            denied = True
+                            continue
                         best_permission_name = (
                             max_permission(best_permission_name, rp.permission)
                             if best_permission_name is not None
                             else rp.permission
                         )
 
+            # A workspace admin is not restrictable, so that precedes DENY -- the same
+            # ordering ``resolve_permissions`` applies.
+            if denied and not workspace_admin:
+                return DENY
             if best_permission_name is None:
                 return None
             return get_permission(best_permission_name)
@@ -2174,20 +2496,46 @@ class SqlAlchemyStore:
         with self.ManagedSessionMaker() as session:
             return workspace in self._workspace_admin_workspaces(session, user_id)
 
+    def list_grants(
+        self, user_id: int, workspace: str, resource_types: "Collection[str]"
+    ) -> list["RoleGrantRow"]:
+        """
+        The user's role-based grants in ``workspace`` for ``resource_types``, plus the
+        workspace-wide grants (which can apply to any type).
+        """
+        types = set(resource_types)
+        for resource_type in types:
+            _validate_resource_type(resource_type)
+        types.add(RESOURCE_TYPE_WORKSPACE)
+        with self.ManagedSessionMaker() as session:
+            rows = (
+                session
+                .query(
+                    SqlRolePermission.resource_type,
+                    SqlRolePermission.resource_pattern,
+                    SqlRolePermission.permission,
+                )
+                .join(SqlRole, SqlRole.id == SqlRolePermission.role_id)
+                .join(SqlUserRoleAssignment, SqlRole.id == SqlUserRoleAssignment.role_id)
+                .filter(
+                    SqlUserRoleAssignment.user_id == user_id,
+                    SqlRole.workspace == workspace,
+                    SqlRolePermission.resource_type.in_(types),
+                )
+                .all()
+            )
+            return [RoleGrantRow(rtype, pattern, permission) for rtype, pattern, permission in rows]
+
     def list_role_grants_for_user_in_workspace(
         self, user_id: int, workspace: str, resource_type: str
     ) -> list[tuple[str, str]]:
         """
-        Return the user's **role-based** permission grants in ``workspace`` that apply
-        to resources of ``resource_type``. Direct per-resource grants (e.g. rows in
-        ``experiment_permissions``) are intentionally **not** included — callers that
-        need the full authorization picture fold them in separately (see
-        ``filter_experiment_ids``, which unions the result of this query with
-        ``list_experiment_permissions`` from the legacy table).
+        Return the user's role-based permission grants in ``workspace`` that apply
+        to resources of ``resource_type``.
 
-        Includes both grants on the specific resource_type and workspace-wide grants
-        (``resource_type='workspace'``, ``resource_pattern='*'``) since those apply to
-        every resource type.
+        Workspace-wide MANAGE applies to every resource type. Workspace USE applies
+        only to workspace queries, matching ``get_role_permission_for_resource``;
+        membership does not grant read access to every resource.
 
         Returns a list of ``(resource_pattern, permission)`` tuples.
         """
@@ -2206,6 +2554,7 @@ class SqlAlchemyStore:
                         and_(
                             SqlRolePermission.resource_type == RESOURCE_TYPE_WORKSPACE,
                             SqlRolePermission.resource_pattern == "*",
+                            SqlRolePermission.permission == MANAGE.name,
                         ),
                     ),
                 )

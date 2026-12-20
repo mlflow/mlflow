@@ -1,11 +1,12 @@
 import inspect
 import json
 import logging
+from contextlib import contextmanager
 from functools import singledispatchmethod
 from typing import Any, Generator
 
-import llama_index.core
 import pydantic
+from llama_index.core.agent.workflow import BaseWorkflowAgent
 from llama_index.core.base.base_retriever import BaseRetriever
 from llama_index.core.base.embeddings.base import BaseEmbedding
 from llama_index.core.base.llms.base import BaseLLM
@@ -30,7 +31,7 @@ from llama_index.core.instrumentation.span_handlers import BaseSpanHandler
 from llama_index.core.multi_modal_llms import MultiModalLLM
 from llama_index.core.schema import NodeWithScore
 from llama_index.core.tools import BaseTool
-from packaging.version import Version
+from llama_index.core.workflow.errors import WorkflowDone
 
 import mlflow
 from mlflow.entities import LiveSpan, SpanEvent, SpanType
@@ -41,11 +42,31 @@ from mlflow.tracing.fluent import start_span_no_context
 from mlflow.tracing.provider import detach_span_from_context, set_span_in_context
 from mlflow.tracing.utils import set_span_chat_tools
 
+try:
+    from llama_index.core.instrumentation.span import active_span_id
+except ImportError:
+    # Older LlamaIndex releases do not expose the instrumentation context variable.
+    active_span_id = None
+
 _logger = logging.getLogger(__name__)
 
 
-def _get_llama_index_version() -> Version:
-    return Version(llama_index.core.__version__)
+@contextmanager
+def _stream_span_context(span: LiveSpan, llama_span_id: str | None):
+    mlflow_token = set_span_in_context(span)
+    try:
+        llama_token = (
+            active_span_id.set(llama_span_id)
+            if active_span_id and llama_span_id is not None
+            else None
+        )
+        try:
+            yield
+        finally:
+            if llama_token:
+                active_span_id.reset(llama_token)
+    finally:
+        detach_span_from_context(mlflow_token)
 
 
 def set_llama_index_tracer():
@@ -173,7 +194,10 @@ class MlflowSpanHandler(BaseSpanHandler[_LlamaSpan], extra="allow"):
         return "MlflowSpanHandler"
 
     def get_span_for_event(self, event: BaseEvent) -> LiveSpan:
-        llama_span = self.open_spans.get(event.span_id) or self._pending_spans.get(event.span_id)
+        with self.lock:
+            llama_span = self.open_spans.get(event.span_id) or self._pending_spans.get(
+                event.span_id
+            )
         return llama_span._mlflow_span if llama_span else None
 
     def new_span(
@@ -185,7 +209,11 @@ class MlflowSpanHandler(BaseSpanHandler[_LlamaSpan], extra="allow"):
         **kwargs: Any,
     ) -> _LlamaSpan:
         with self.lock:
-            parent = self.open_spans.get(parent_span_id) if parent_span_id else None
+            parent = (
+                self.open_spans.get(parent_span_id) or self._pending_spans.get(parent_span_id)
+                if parent_span_id
+                else None
+            )
 
         parent_span = parent._mlflow_span if parent else mlflow.get_current_active_span()
 
@@ -250,9 +278,12 @@ class MlflowSpanHandler(BaseSpanHandler[_LlamaSpan], extra="allow"):
                 ):
                     # If the result is a generator, we keep the span in progress for streaming
                     # and end it when the generator is exhausted.
-                    is_pended = self._stream_resolver.register_stream_span(span, result)
+                    is_pended = self._stream_resolver.register_stream_span(
+                        span, result, llama_span_id=id_
+                    )
                     if is_pended:
-                        self._pending_spans[id_] = llama_span
+                        with self.lock:
+                            self._pending_spans[id_] = llama_span
                         # We still need to detach the span from the context, otherwise it will
                         # be considered as "active"
                         detach_span_from_context(token)
@@ -291,7 +322,8 @@ class MlflowSpanHandler(BaseSpanHandler[_LlamaSpan], extra="allow"):
     def resolve_pending_stream_span(self, span: LiveSpan, event: Any):
         """End the pending streaming span(s)"""
         self._stream_resolver.resolve(span, event, open_span_ids=self._open_mlflow_span_ids())
-        self._pending_spans.pop(event.span_id, None)
+        with self.lock:
+            self._pending_spans.pop(event.span_id, None)
 
     def _open_mlflow_span_ids(self) -> set[str]:
         """MLflow span IDs of the currently open (still executing) LlamaIndex spans."""
@@ -309,13 +341,9 @@ class MlflowSpanHandler(BaseSpanHandler[_LlamaSpan], extra="allow"):
         span = llama_span._mlflow_span
         token = self._span_id_to_token.pop(span.span_id, None)
 
-        if _get_llama_index_version() >= Version("0.10.59"):
-            # LlamaIndex determines if a workflow is terminated or not by propagating an special
-            # exception WorkflowDone. We should treat this exception as a successful termination.
-            from llama_index.core.workflow.errors import WorkflowDone
-
-            if err and isinstance(err, WorkflowDone):
-                return _end_span(span=span, status=SpanStatusCode.OK, token=token)
+        # Workflows signal successful completion with WorkflowDone.
+        if isinstance(err, WorkflowDone):
+            return _end_span(span=span, status=SpanStatusCode.OK, token=token)
 
         span.add_event(SpanEvent.from_exception(err))
         _end_span(span=span, status="ERROR", token=token)
@@ -326,21 +354,11 @@ class MlflowSpanHandler(BaseSpanHandler[_LlamaSpan], extra="allow"):
         Map LlamaIndex instance type to MLflow span type. Some span type cannot be determined
         by instance type alone, rather need event info e.g. ChatModel, ReRanker
         """
-        base_agent_types = ()
-        if _get_llama_index_version() < Version("0.13.0"):
-            from llama_index.core.base.agent.types import BaseAgent, BaseAgentWorker
-
-            base_agent_types = (BaseAgent, BaseAgentWorker)
-        else:
-            from llama_index.core.agent.workflow import BaseWorkflowAgent
-
-            base_agent_types = (BaseWorkflowAgent,)
-
         if isinstance(instance, (BaseLLM, MultiModalLLM)):
             return SpanType.LLM
         elif isinstance(instance, BaseRetriever):
             return SpanType.RETRIEVER
-        elif isinstance(instance, base_agent_types):
+        elif isinstance(instance, BaseWorkflowAgent):
             return SpanType.AGENT
         elif isinstance(instance, BaseEmbedding):
             return SpanType.EMBEDDING
@@ -532,22 +550,25 @@ class MlflowEventHandler(BaseEventHandler, extra="allow"):
                         span.set_attribute(SpanAttributeKey.MODEL_PROVIDER, provider)
 
     def _extract_token_usage(self, response: ChatResponse | CompletionResponse) -> dict[str, int]:
+        raw_usage = None
         if raw := response.raw:
             # The raw response can be a Pydantic model or a dictionary
             if isinstance(raw, pydantic.BaseModel):
                 raw = raw.model_dump()
 
-            if usage := raw.get("usage"):
-                return usage
+            match raw_usage := raw.get("usage"):
+                case {"prompt_tokens": _, "completion_tokens": _}:
+                    return raw_usage
 
-        # If the usage is not found in the raw response, look for token counts
+        # If the raw response has no usage with the keys `_parse_usage` reads (e.g.,
+        # BedrockConverse returns `inputTokens`/`outputTokens`), look for token counts
         # in additional_kwargs of the completion payload
         usage = {}
         if additional_kwargs := getattr(response, "additional_kwargs", None):
             for k in ["prompt_tokens", "completion_tokens", "total_tokens"]:
                 if (v := additional_kwargs.get(k)) is not None:
                     usage[k] = v
-        return usage
+        return usage or raw_usage or {}
 
     def _parse_usage(self, span: LiveSpan):
         try:
@@ -566,14 +587,6 @@ class MlflowEventHandler(BaseEventHandler, extra="allow"):
 _StreamEndEvent = LLMChatEndEvent | LLMCompletionEndEvent | ExceptionEvent
 
 
-def _get_task_step_output_type():
-    if _get_llama_index_version() < Version("0.13.0"):
-        from llama_index.core.base.agent.types import TaskStepOutput
-
-        return TaskStepOutput
-    return ()
-
-
 class StreamResolver:
     """
     A class is responsible for closing the pending streaming spans that are waiting
@@ -583,7 +596,7 @@ class StreamResolver:
     """
 
     def __init__(self):
-        self._span_id_to_span_and_gen: dict[str, tuple[LiveSpan, Generator]] = {}
+        self._span_id_to_span_and_gen: dict[str, tuple[LiveSpan, Generator, str | None]] = {}
         # Maps a span_id -> (status, output_text) for ancestor spans whose descendant
         # stream was resolved before the ancestor exited and registered as a pending
         # stream. In llama-index-core >= 0.14.17, the LLM stream end event can fire and
@@ -591,24 +604,23 @@ class StreamResolver:
         # are closed immediately when they register instead of being left open forever.
         self._pending_parent_resolutions: dict[str, tuple[SpanStatusCode, str | None]] = {}
 
-    def is_streaming_result(self, result: Any) -> bool:
-        return (
-            inspect.isgenerator(result)  # noqa: SIM101
-            or isinstance(result, (StreamingResponse, AsyncStreamingResponse))
-            or isinstance(result, StreamingAgentChatResponse)
-            or (
-                isinstance(result, _get_task_step_output_type())
-                and self.is_streaming_result(result.output)
-            )
+    @staticmethod
+    def is_streaming_result(result: Any) -> bool:
+        return inspect.isgenerator(result) or isinstance(
+            result, (StreamingResponse, AsyncStreamingResponse, StreamingAgentChatResponse)
         )
 
-    def register_stream_span(self, span: LiveSpan, result: Any) -> bool:
+    def register_stream_span(
+        self, span: LiveSpan, result: Any, llama_span_id: str | None = None
+    ) -> bool:
         """
         Register the pending streaming span with the associated generator.
 
         Args:
             span: The span that has a streaming output.
             result: The streaming result that is being processed.
+            llama_span_id: The corresponding LlamaIndex span ID, used to restore its
+                context while a deferred response generator runs.
 
         Returns:
             True if the span is registered successfully, False otherwise.
@@ -619,8 +631,6 @@ class StreamResolver:
             stream = result.response_gen
         elif isinstance(result, StreamingAgentChatResponse):
             stream = result.chat_stream
-        elif isinstance(result, _get_task_step_output_type()):
-            stream = result.output.chat_stream
         else:
             raise ValueError(f"Unsupported streaming response type: {type(result)}")
 
@@ -635,8 +645,54 @@ class StreamResolver:
             if inspect.getgeneratorstate(stream) == inspect.GEN_CLOSED:
                 return False
 
-        self._span_id_to_span_and_gen[span.span_id] = (span, stream)
+        if isinstance(result, (StreamingResponse, AsyncStreamingResponse)):
+            # A response synthesizer can return a generator that was created by an
+            # already-pending child span. LlamaIndex resumes that generator after it
+            # has reset its span context, so work performed while streaming would
+            # otherwise start a new MLflow trace. Restore the innermost pending
+            # span's context only while advancing the generator.
+            parent_span, parent_llama_span_id = next(
+                (
+                    (pending_span, pending_llama_span_id)
+                    for pending_span, pending_stream, pending_llama_span_id in (
+                        self._span_id_to_span_and_gen.values()
+                    )
+                    if pending_stream is stream
+                ),
+                (span, llama_span_id),
+            )
+            stream = self._with_span_context(stream, parent_span, parent_llama_span_id)
+            result.response_gen = stream
+        self._span_id_to_span_and_gen[span.span_id] = (span, stream, llama_span_id)
         return True
+
+    @staticmethod
+    def _with_span_context(
+        stream: Generator, span: LiveSpan, llama_span_id: str | None
+    ) -> Generator:
+        if inspect.isasyncgen(stream):
+
+            async def async_generator():
+                while True:
+                    try:
+                        with _stream_span_context(span, llama_span_id):
+                            chunk = await stream.__anext__()
+                    except StopAsyncIteration:
+                        return
+                    yield chunk
+
+            return async_generator()
+
+        def generator():
+            while True:
+                try:
+                    with _stream_span_context(span, llama_span_id):
+                        chunk = next(stream)
+                except StopIteration:
+                    return
+                yield chunk
+
+        return generator()
 
     def _record_pending_resolution(
         self,
@@ -703,7 +759,7 @@ class StreamResolver:
         Finish the streaming span and recursively resolve the parent spans that
         returns the same (or derived) stream.
         """
-        _, stream = self._span_id_to_span_and_gen.pop(span.span_id, (None, None))
+        _, stream, _ = self._span_id_to_span_and_gen.pop(span.span_id, (None, None, None))
         if not stream:
             return
 
@@ -731,7 +787,7 @@ class StreamResolver:
         # stream to be exhausted.
         while span.parent_id in self._span_id_to_span_and_gen:
             if span_and_stream := self._span_id_to_span_and_gen.pop(span.parent_id, None):
-                span, stream = span_and_stream
+                span, stream, _ = span_and_stream
                 # We reuse the same output text for parent spans. This may not be 100% correct
                 # as token stream can be modified by callers. However, it is technically
                 # challenging to track the modified stream across multiple spans.

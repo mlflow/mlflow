@@ -3,6 +3,8 @@ name: Copilot Review
 on:
   pull_request_target:
     types: [opened, ready_for_review]
+    branches:
+      - master
 
 concurrency:
   group: ${{ github.run_id }}
@@ -20,7 +22,9 @@ jobs:
     if: >-
       github.event.pull_request.draft == false
       && (contains(fromJson('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association)
-      || (github.event.pull_request.user.login == 'Copilot' && github.event.pull_request.user.type == 'Bot'))
+      || (github.event.pull_request.user.login == 'Copilot' && github.event.pull_request.user.type == 'Bot')
+      || (github.event.pull_request.user.login == 'mlflow-app[bot]'
+      && startsWith(github.event.pull_request.head.ref, 'triage/issue-')))
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -32,5 +36,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
+          # Release PRs (e.g. version bumps) are filed by maintainers from `release/*` branches
+          # and don't need a review. Check the repository role instead of `author_association`,
+          # which is `COLLABORATOR` for a private org member.
+          if [[ "$HEAD_REF" == release/* ]]; then
+            role=$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq .role_name) || role=unknown
+            if [[ "$role" == admin || "$role" == maintain ]]; then
+              echo "Skipping a release PR from a maintainer ($role)"
+              exit 0
+            fi
+          fi
           gh pr edit "$PR_NUMBER" --repo "$REPO" --add-reviewer @copilot

@@ -1,22 +1,18 @@
-import importlib.metadata
 import json
 
 import openai
 import pytest
-from packaging.version import Version
 
 import mlflow
-from mlflow.openai.genai_semconv_converter import _convert_content, _convert_message
+from mlflow.openai.genai_semconv_converter import (
+    OpenAIChatCompletionConverter,
+    _convert_content,
+    _convert_message,
+)
 
 from tests.tracing.helper import capture_otel_export, reset_autolog_state  # noqa: F401
 
 MODEL = "gpt-4o-mini"
-
-_openai_version = Version(importlib.metadata.version("openai"))
-requires_responses_api = pytest.mark.skipif(
-    _openai_version < Version("1.66.0"),
-    reason="OpenAI < 1.66.0 does not support the Responses API",
-)
 
 MOCK_CHAT_TOOLS = [
     {
@@ -68,7 +64,7 @@ def _get_chat_span(exporter, processor):
 
 @pytest.mark.parametrize(
     "api",
-    ["chat_completions", pytest.param("responses", marks=requires_responses_api)],
+    ["chat_completions", "responses"],
 )
 @pytest.mark.usefixtures("reset_autolog_state")
 def test_autolog_basic(client, capture_otel_export, api):
@@ -112,7 +108,7 @@ def test_autolog_basic(client, capture_otel_export, api):
 
 @pytest.mark.parametrize(
     "api",
-    ["chat_completions", pytest.param("responses", marks=requires_responses_api)],
+    ["chat_completions", "responses"],
 )
 @pytest.mark.usefixtures("reset_autolog_state")
 def test_autolog_with_tool_calls(client, capture_otel_export, api):
@@ -182,7 +178,7 @@ def test_autolog_with_tool_calls(client, capture_otel_export, api):
     assert input_msgs[2]["role"] == "tool"
     assert input_msgs[2]["parts"][0]["type"] == "tool_call_response"
     assert input_msgs[2]["parts"][0]["id"] == "call_123"
-    assert input_msgs[2]["parts"][0]["result"] == "Sunny"
+    assert input_msgs[2]["parts"][0]["response"] == "Sunny"
     system_instructions = json.loads(chat_span.attributes["gen_ai.system_instructions"])
     assert system_instructions == [{"type": "text", "content": "Be helpful"}]
 
@@ -196,7 +192,7 @@ def test_autolog_with_tool_calls(client, capture_otel_export, api):
 
 @pytest.mark.parametrize(
     "api",
-    ["chat_completions", pytest.param("responses", marks=requires_responses_api)],
+    ["chat_completions", "responses"],
 )
 @pytest.mark.usefixtures("reset_autolog_state")
 def test_autolog_streaming(client, capture_otel_export, api):
@@ -313,3 +309,27 @@ def test_convert_message_no_audio_no_content():
     msg = {"role": "assistant", "content": None}
     result = _convert_message(msg)
     assert result == {"role": "assistant", "parts": []}
+
+
+@pytest.mark.parametrize(
+    "system_content",
+    [
+        "You are a pirate.",
+        [{"type": "text", "text": "You are a pirate."}],
+    ],
+)
+def test_chat_completion_system_instructions(system_content):
+    inputs = {
+        "messages": [
+            {"role": "system", "content": system_content},
+            {"role": "user", "content": "hi"},
+        ]
+    }
+    converter = OpenAIChatCompletionConverter()
+
+    assert converter.convert_system_instructions(inputs) == [
+        {"type": "text", "content": "You are a pirate."}
+    ]
+    assert converter.convert_inputs(inputs) == [
+        {"role": "user", "parts": [{"type": "text", "content": "hi"}]}
+    ]

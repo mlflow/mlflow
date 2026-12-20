@@ -8,7 +8,6 @@ import pytest
 import shap
 import sklearn
 from numba import njit
-from packaging.version import Version
 from sklearn.datasets import load_diabetes
 
 import mlflow
@@ -70,6 +69,14 @@ def test_sklearn_log_explainer():
         underlying_model_flavor = flavor_conf["underlying_model_flavor"]
 
         assert underlying_model_flavor == mlflow.sklearn.FLAVOR_NAME
+        sklearn_conf = _get_flavor_configuration(
+            model_path=Path(explainer_path, "underlying_model"),
+            flavor_name=mlflow.sklearn.FLAVOR_NAME,
+        )
+        assert sklearn_conf["serialization_format"] == (
+            mlflow.sklearn.SERIALIZATION_FORMAT_CLOUDPICKLE
+        )
+        assert sklearn_conf["skops_trusted_types"] is None
         np.testing.assert_array_equal(shap_values_original.base_values, shap_values_new.base_values)
         np.testing.assert_allclose(
             shap_values_original.values, shap_values_new.values, rtol=100, atol=100
@@ -296,7 +303,7 @@ def test_merge_environment_with_duplicates():
 
 def test_log_model_with_pip_requirements(shap_model, tmp_path):
     expected_mlflow_version = _mlflow_major_version_string()
-    sklearn_default_reqs = mlflow.sklearn.get_default_pip_requirements(include_skops=True)
+    sklearn_default_reqs = mlflow.sklearn.get_default_pip_requirements(include_cloudpickle=True)
     # Path to a requirements file
     req_file = tmp_path.joinpath("requirements.txt")
     req_file.write_text("a")
@@ -335,7 +342,7 @@ def test_log_model_with_pip_requirements(shap_model, tmp_path):
 def test_log_model_with_extra_pip_requirements(shap_model, tmp_path):
     expected_mlflow_version = _mlflow_major_version_string()
     shap_default_reqs = mlflow.shap.get_default_pip_requirements()
-    sklearn_default_reqs = mlflow.sklearn.get_default_pip_requirements(include_skops=True)
+    sklearn_default_reqs = mlflow.sklearn.get_default_pip_requirements(include_cloudpickle=True)
 
     # Path to a requirements file
     req_file = tmp_path.joinpath("requirements.txt")
@@ -377,11 +384,9 @@ def test_log_model_with_extra_pip_requirements(shap_model, tmp_path):
         )
 
 
-def test_log_model_serializes_underlying_model_with_skops(shap_model):
-    # Guard that the underlying sklearn model is serialized with skops (not cloudpickle) by
-    # default. The serialization artifact is the only discriminating signal: both skops and
-    # cloudpickle appear in the auto-inferred pip requirements regardless of format, so the
-    # requirements can't guard this default.
+def test_log_model_serializes_underlying_model_with_cloudpickle(shap_model):
+    # A SHAP explainer is already pickle-serialized, so its nested sklearn model stays on the same
+    # trust boundary instead of auto-trusting model types that skops deliberately rejects.
     with mlflow.start_run():
         model_info = mlflow.shap.log_explainer(shap_model, "model")
 
@@ -391,27 +396,13 @@ def test_log_model_serializes_underlying_model_with_skops(shap_model):
     sklearn_conf = _get_flavor_configuration(
         model_path=underlying_model_path, flavor_name=mlflow.sklearn.FLAVOR_NAME
     )
-    assert sklearn_conf["serialization_format"] == mlflow.sklearn.SERIALIZATION_FORMAT_SKOPS
-    assert (underlying_model_path / "model.skops").exists()
+    assert sklearn_conf["serialization_format"] == mlflow.sklearn.SERIALIZATION_FORMAT_CLOUDPICKLE
+    assert sklearn_conf["skops_trusted_types"] is None
+    assert (underlying_model_path / "model.pkl").exists()
 
 
-def create_identity_function():
-    def identity(x):
-        return x
-
-    def _identity_inverse(x):
-        return x
-
-    identity.inverse = _identity_inverse
-
-    return identity
-
-
-@pytest.mark.skipif(Version(shap.__version__) < Version("0.42.0"), reason="numba njit compatible")
-def test_pyfunc_serve_and_score_njit():
-    # Create a numba-compatible identify link function due to breaking changes in shap
-    # version 0.42.0. Python functions can no longer be passed to the numba jit compiler
-    # with the changes introduced in that version.
+def test_pyfunc_serve_and_score():
+    # SHAP passes the link function to Numba, so it must be JIT-compatible.
     @njit
     def identity_function(x):
         return x
@@ -423,49 +414,7 @@ def test_pyfunc_serve_and_score_njit():
         reg.predict,
         masker=X,
         algorithm="permutation",
-        # `link` defaults to `shap.links.identity` which is decorated by `numba.jit` and causes
-        # the following error when loading the explainer for serving:
-        # ```
-        # Exception: The passed link function needs to be callable and have a callable
-        # .inverse property!
-        # ```
-        # As a workaround, use an identify function that's NOT decorated by `numba.jit`.
         link=identity_function,
-    )
-    artifact_path = "model"
-    with mlflow.start_run():
-        model_info = mlflow.shap.log_explainer(model, artifact_path)
-
-    resp = pyfunc_serve_and_score_model(
-        model_info.model_uri,
-        data=pd.DataFrame(X[:3]),
-        content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
-    )
-    decoded_json = json.loads(resp.content.decode("utf-8"))
-    scores = pd.DataFrame(data=decoded_json["predictions"]).values
-    np.testing.assert_allclose(scores, model(X[:3]).values, rtol=100, atol=100)
-
-
-@pytest.mark.skipif(Version(shap.__version__) > Version("0.41.0"), reason="numba jit compatible")
-def test_pyfunc_serve_and_score():
-    # Note: this implementation of an identify function is only compatible with versions of
-    # shap <= 0.41.0. A breaking change was introduced with how numba is used with shap in version
-    # 0.42.0.
-    X, y = get_test_dataset()
-
-    reg = sklearn.ensemble.RandomForestRegressor(n_estimators=10).fit(X, y)
-    model = shap.Explainer(
-        reg.predict,
-        masker=X,
-        algorithm="permutation",
-        # `link` defaults to `shap.links.identity` which is decorated by `numba.jit` and causes
-        # the following error when loading the explainer for serving:
-        # ```
-        # Exception: The passed link function needs to be callable and have a callable
-        # .inverse property!
-        # ```
-        # As a workaround, use an identify function that's NOT decorated by `numba.jit`.
-        link=create_identity_function(),
     )
     artifact_path = "model"
     with mlflow.start_run():
@@ -520,6 +469,6 @@ def test_load_disallows_pickle_deserialization(shap_model, tmp_path, monkeypatch
     model_path = str(tmp_path.joinpath("shap_model"))
     mlflow.shap.save_explainer(shap_model, model_path, serialize_model_using_mlflow=False)
 
-    monkeypatch.setenv("MLFLOW_ALLOW_PICKLE_DESERIALIZATION", "false")
-    with pytest.raises(MlflowException, match="MLFLOW_ALLOW_PICKLE_DESERIALIZATION"):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    with pytest.raises(MlflowException, match="MLFLOW_ALLOW_MODEL_CODE_EXECUTION"):
         load_fn(model_path)

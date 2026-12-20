@@ -1,14 +1,22 @@
+import re
 from collections.abc import AsyncIterable
 from typing import Any
+from urllib.parse import unquote
 
 from mlflow.gateway.base_models import ConfigModel
 from mlflow.gateway.config import EndpointConfig, EndpointType
+from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.openai_compatible import (
     OpenAICompatibleAdapter,
     OpenAICompatibleProvider,
 )
-from mlflow.gateway.providers.utils import send_request, send_stream_request
+from mlflow.gateway.providers.utils import (
+    proxy_root_url,
+    send_proxy_request,
+    send_request,
+    send_stream_request,
+)
 from mlflow.gateway.schemas import chat
 from mlflow.gateway.utils import (
     _DATABRICKS_AI_GATEWAY_PATH,
@@ -35,12 +43,15 @@ class DatabricksConfig(ConfigModel):
         token: Databricks Personal Access Token.
         client_id: OAuth M2M client ID (Service Principal).
         client_secret: OAuth M2M client secret (Service Principal).
+        auth_type: Databricks SDK authentication type (e.g., "pat" or "oauth-m2m"). When set,
+            the SDK uses only this method instead of the default credential chain.
     """
 
     host: str | None = None
     token: str | None = None
     client_id: str | None = None
     client_secret: str | None = None
+    auth_type: str | None = None
 
 
 class DatabricksAdapter(OpenAICompatibleAdapter):
@@ -66,6 +77,20 @@ class DatabricksAdapter(OpenAICompatibleAdapter):
             if msg := choice.get("message"):
                 msg["content"] = cls._normalize_content(msg.get("content"))
         return super().model_to_chat(resp, config)
+
+    @classmethod
+    def model_to_chat_streaming(
+        cls, resp: dict[str, Any], config: EndpointConfig
+    ) -> chat.StreamResponsePayload:
+        # Streaming deltas can also carry a list of typed parts (e.g. a "reasoning"
+        # part), but the stream schema only accepts string content, so keep the text.
+        for choice in resp.get("choices", []):
+            delta = choice.get("delta") or {}
+            if isinstance(content := delta.get("content"), list):
+                delta["content"] = (
+                    "".join(p.get("text", "") for p in content if p.get("type") == "text") or None
+                )
+        return super().model_to_chat_streaming(resp, config)
 
 
 class DatabricksProvider(OpenAICompatibleProvider):
@@ -134,6 +159,44 @@ class DatabricksProvider(OpenAICompatibleProvider):
                 f"Supported: {sorted(_ROUTE_SUFFIXES)}"
             )
         return f"{self._api_base}/{_ROUTE_SUFFIXES[route_type]}"
+
+    async def _proxy(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any] | AsyncIterable[Any]:
+        if _is_unity_catalog_model_name(self.config.model.name):
+            # "<host>/ai-gateway/mlflow/v1": strip the "/v1" suffix as OpenAI-style clients
+            # put it on the path.
+            root = proxy_root_url(self._api_base)
+        else:
+            # "<host>/serving-endpoints": OpenAICompatibleProvider._proxy would strip
+            # "/serving-endpoints" and leave the workspace root, where the path could reach
+            # any workspace REST API, so keep it as the root. Accept paths that repeat it.
+            root = self._api_base
+            path = path.lstrip("/").removeprefix("serving-endpoints/")
+        # Dot segments are resolved when the URL is built, so they could climb out of the
+        # root. Decode the path first so that percent-encoded dots and slashes are caught too,
+        # and drop the query, the fragment, and the tab and newline characters that URL
+        # parsing removes, as they could otherwise hide a dot segment (e.g. ".\t." or "..#x").
+        # Drop them before decoding too, as URL parsing removes them before decoding
+        # (e.g. ".%2\tE" becomes ".%2E" and then "..").
+        path_to_check = re.sub(r"[\t\r\n]", "", re.split(r"[?#]", path, maxsplit=1)[0])
+        decoded_path = re.sub(r"[\t\r\n]", "", unquote(path_to_check))
+        segments = re.split(r"[/\\]", decoded_path)
+        if any(segment in (".", "..") for segment in segments):
+            raise AIGatewayException(
+                status_code=400,
+                detail=f"The proxy path '{path}' must not contain '.' or '..' segments.",
+            )
+        gen = send_proxy_request(self._get_headers(headers), root, path, payload)
+        meta = await gen.__anext__()
+        if meta["is_streaming"]:
+            return gen
+        body = await gen.__anext__()
+        await gen.aclose()
+        return body
 
     async def _passthrough(
         self,

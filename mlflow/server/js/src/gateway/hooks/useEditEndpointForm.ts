@@ -1,7 +1,7 @@
 import { useForm } from 'react-hook-form';
 import { useNavigate } from '../../common/utils/RoutingUtils';
-import { useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
-import { useEffect, useCallback, useMemo } from 'react';
+import { useQueries, useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
+import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useEndpointsQuery } from './useEndpointsQuery';
 import { useEndpointQuery } from './useEndpointQuery';
 import { useUpdateEndpointMutation } from './useUpdateEndpointMutation';
@@ -11,10 +11,14 @@ import { useCreateSecret } from './useCreateSecret';
 import { getReadableErrorMessage } from '../utils/errorUtils';
 import GatewayRoutes from '../routes';
 import type { Endpoint } from '../types';
+import { hasMixedTypeSafeProviders } from '../utils/gatewayUtils';
+import { isNewSecretComplete } from '../utils/secretUtils';
+import { getProviderConfigQueryOptions } from './useProviderConfigQuery';
 
 export { getReadableErrorMessage };
 
 export interface TrafficSplitModel {
+  clientId: string;
   modelDefinitionId?: string;
   modelDefinitionName: string;
   provider: string;
@@ -97,6 +101,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
         {
           name: endpoint.name ?? '',
           trafficSplitModels: primaryMappings.map((m) => ({
+            clientId: m.mapping_id,
             modelDefinitionId: m.model_definition?.model_definition_id,
             modelDefinitionName: m.model_definition?.name ?? '',
             provider: m.model_definition?.provider ?? '',
@@ -142,18 +147,34 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
     mutateAsync: updateEndpoint,
     error: updateEndpointError,
     isLoading: isUpdatingEndpoint,
+    reset: resetEndpointMutation,
   } = useUpdateEndpointMutation();
 
   const { mutateAsync: createSecret } = useCreateSecret();
   const { mutateAsync: createModelDefinition } = useCreateModelDefinitionMutation();
   const { mutateAsync: updateModelDefinition } = useUpdateModelDefinitionMutation();
 
-  const isSubmitting = isUpdatingEndpoint;
-  const mutationError = updateEndpointError as Error | null;
+  const saveInFlight = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [submissionError, setSubmissionError] = useState<Error | null>(null);
+  const isSubmitting = isSaving || isUpdatingEndpoint;
+  const mutationError = submissionError || (updateEndpointError as Error | null);
 
   const handleSubmit = useCallback(
     async (values: EditEndpointFormData) => {
-      if (!endpoint) return;
+      if (
+        saveInFlight.current ||
+        !endpoint ||
+        hasMixedTypeSafeProviders([...values.trafficSplitModels, ...values.fallbackModels])
+      ) {
+        return;
+      }
+
+      saveInFlight.current = true;
+
+      setSubmissionError(null);
+      resetEndpointMutation();
+      setIsSaving(true);
 
       try {
         const getSecretId = async (model: TrafficSplitModel | FallbackModel): Promise<string> => {
@@ -165,7 +186,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
             secret_name: model.newSecret.name,
             secret_value: model.newSecret.secretFields,
             provider: model.provider,
-            auth_config: model.newSecret.configFields,
+            auth_config: { ...model.newSecret.configFields, auth_mode: model.newSecret.authMode },
           });
 
           return secretResponse.secret.secret_id;
@@ -230,9 +251,17 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
           return modelDefResponse.model_definition.model_definition_id;
         };
 
-        const trafficSplitModelDefIds = await Promise.all(values.trafficSplitModels.map((m) => getOrCreateModelDef(m)));
+        const getModelDefinitionIds = async (models: (TrafficSplitModel | FallbackModel)[]) => {
+          // Wait for sibling mutations before allowing another save after a failure.
+          const results = await Promise.allSettled(models.map(getOrCreateModelDef));
+          return results.map((result) => {
+            if (result.status === 'rejected') throw result.reason;
+            return result.value;
+          });
+        };
 
-        const fallbackModelDefIds = await Promise.all(values.fallbackModels.map((m) => getOrCreateModelDef(m)));
+        const trafficSplitModelDefIds = await getModelDefinitionIds(values.trafficSplitModels);
+        const fallbackModelDefIds = await getModelDefinitionIds(values.fallbackModels);
 
         const totalWeightPercent = values.trafficSplitModels.reduce((sum, m) => sum + m.weight, 0);
         const trafficSplitCount = values.trafficSplitModels.length || 1;
@@ -270,21 +299,37 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
         });
 
         navigate(GatewayRoutes.getEndpointDetailsRoute(endpoint.endpoint_id));
-      } catch {
-        // Errors are captured by mutation error state
+      } catch (error) {
+        setSubmissionError(error instanceof Error ? error : new Error(String(error)));
+      } finally {
+        saveInFlight.current = false;
+        setIsSaving(false);
       }
     },
-    [endpoint, updateEndpoint, navigate, createSecret, createModelDefinition, updateModelDefinition],
+    [
+      endpoint,
+      updateEndpoint,
+      resetEndpointMutation,
+      navigate,
+      createSecret,
+      createModelDefinition,
+      updateModelDefinition,
+    ],
   );
 
   const handleCancel = useCallback(() => {
+    if (saveInFlight.current) return;
+
+    setSubmissionError(null);
+    if (!isUpdatingEndpoint) resetEndpointMutation();
     form.reset();
-  }, [form]);
+  }, [form, isUpdatingEndpoint, resetEndpointMutation]);
 
   const handleNameUpdate = useCallback(
     async (newName: string) => {
       if (!endpoint) return;
 
+      setSubmissionError(null);
       await updateEndpoint({
         endpointId: endpoint.endpoint_id,
         name: newName,
@@ -304,6 +349,7 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
       const previousValue = form.getValues('usageTracking');
       if (previousValue === enabled) return;
 
+      setSubmissionError(null);
       form.setValue('usageTracking', enabled);
 
       try {
@@ -320,9 +366,24 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
 
   const trafficSplitModels = form.watch('trafficSplitModels');
   const fallbackModels = form.watch('fallbackModels');
+  const providers = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [...trafficSplitModels, ...fallbackModels]
+            .filter((model) => model.secretMode === 'new' && model.provider)
+            .map((model) => model.provider),
+        ),
+      ),
+    [trafficSplitModels, fallbackModels],
+  );
+  const providerConfigs = useQueries({
+    queries: providers.map((provider) => getProviderConfigQueryOptions({ provider })),
+  });
 
-  const isFormComplete = useMemo(() => {
+  const checkFormComplete = () => {
     if (trafficSplitModels.length === 0) return false;
+    if (hasMixedTypeSafeProviders([...trafficSplitModels, ...fallbackModels])) return false;
 
     const totalWeight = trafficSplitModels.reduce((sum, m) => sum + m.weight, 0);
     if (Math.abs(totalWeight - 100) > 0.01) return false;
@@ -332,23 +393,17 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
 
       if (m.secretMode === 'existing') {
         return Boolean(m.existingSecretId);
-      } else {
-        if (!m.newSecret) return false;
-
-        const hasRequiredNewSecretFields = Boolean(m.newSecret.name && m.newSecret.authMode);
-        const hasAtLeastOneSecretFieldValue = m.newSecret.secretFields
-          ? Object.values(m.newSecret.secretFields).some((value) => value)
-          : false;
-
-        return hasRequiredNewSecretFields && hasAtLeastOneSecretFieldValue;
       }
+
+      return isNewSecretComplete(m.newSecret, providerConfigs[providers.indexOf(m.provider)]?.data);
     };
 
     const allTrafficSplitComplete = trafficSplitModels.every(isModelComplete);
     const allFallbackComplete = fallbackModels.every(isModelComplete);
 
     return allTrafficSplitComplete && allFallbackComplete;
-  }, [trafficSplitModels, fallbackModels]);
+  };
+  const isFormComplete = checkFormComplete();
 
   const name = form.watch('name');
   const hasChanges = useMemo(() => {

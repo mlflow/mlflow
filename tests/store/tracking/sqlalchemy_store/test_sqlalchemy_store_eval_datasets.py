@@ -1,12 +1,22 @@
 import json
+import sqlite3
 import time
 from unittest import mock
 
 import pytest
+import sqlalchemy
+from sqlalchemy.dialects import mssql, sqlite
 
 from mlflow.entities.dataset_record import DatasetRecord
 from mlflow.exceptions import MlflowException
-from mlflow.store.tracking.dbmodels.models import SqlEvaluationDatasetRecord
+from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, ErrorCode
+from mlflow.store.db.db_types import SQLITE
+from mlflow.store.tracking.dbmodels.models import SqlEntityAssociation, SqlEvaluationDatasetRecord
+from mlflow.store.tracking.sqlalchemy_store import (
+    _MAX_BOUND_EXPERIMENT_IDS,
+    _dataset_link_experiment_predicate,
+    _sqlite_packed_id_select,
+)
 from mlflow.utils import mlflow_tags
 
 from tests.store.tracking.sqlalchemy_store.conftest import (
@@ -263,6 +273,301 @@ def test_dataset_search_comprehensive(store):
 
     with pytest.raises(MlflowException, match="Invalid attribute key"):
         store.search_datasets(filter_string="invalid_field = 'value'")
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_names"),
+    [
+        ("name IN ('dataset-a', 'dataset-c')", ["dataset-a", "dataset-c"]),
+        ("name IN ('dataset-a')", ["dataset-a"]),
+        ("name IN ('missing')", []),
+        (
+            "name IN ('dataset-a', 'dataset-c') AND tags.stage = 'validation'",
+            ["dataset-a"],
+        ),
+    ],
+)
+def test_dataset_search_name_in(store, filter_string, expected_names):
+    for name, stage in [
+        ("dataset-a", "validation"),
+        ("dataset-b", "validation"),
+        ("dataset-c", "training"),
+    ]:
+        store.create_dataset(name=name, tags={"stage": stage})
+
+    results = store.search_datasets(filter_string=filter_string, order_by=["name ASC"])
+    assert [dataset.name for dataset in results] == expected_names
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_names"),
+    [
+        ("name in ('dataset-a', 'dataset-c')", ["dataset-a", "dataset-c"]),
+        ("name like 'dataset-%'", ["dataset-a", "dataset-b", "dataset-c"]),
+        ("name ilike 'DATASET-A%'", ["dataset-a"]),
+        ("tags.stage like 'valid%'", ["dataset-a", "dataset-b"]),
+        ("tags.stage ilike 'TRAIN%'", ["dataset-c"]),
+    ],
+)
+def test_dataset_search_lowercase_comparators(store, filter_string, expected_names):
+    for name, stage in [
+        ("dataset-a", "validation"),
+        ("dataset-b", "validation"),
+        ("dataset-c", "training"),
+    ]:
+        store.create_dataset(name=name, tags={"stage": stage})
+
+    results = store.search_datasets(filter_string=filter_string, order_by=["name ASC"])
+    assert [dataset.name for dataset in results] == expected_names
+
+
+@pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
+@pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
+def test_dataset_search_name_list_requires_in(store, comparator, names):
+    with pytest.raises(
+        MlflowException,
+        match="List values for 'name' are only supported with the IN comparator",
+        check=lambda e: e.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE),
+    ):
+        store.search_datasets(filter_string=f"name {comparator} {names}")
+
+
+def test_dataset_search_name_in_with_experiment_filter_and_pagination(store):
+    exp_a, exp_b = _create_experiments(store, ["exp-a", "exp-b"])
+    for name, experiment_id in [
+        ("dataset-a", exp_a),
+        ("dataset-b", exp_a),
+        ("dataset-c", exp_a),
+        ("dataset-d", exp_a),
+        ("dataset-e", exp_b),
+    ]:
+        store.create_dataset(name=name, experiment_ids=[experiment_id])
+
+    search_args = {
+        "experiment_ids": [exp_a],
+        "filter_string": "name IN ('dataset-a', 'dataset-c', 'dataset-d', 'dataset-e')",
+        "max_results": 2,
+        "order_by": ["name ASC"],
+    }
+    page1 = store.search_datasets(**search_args)
+    assert [dataset.name for dataset in page1] == ["dataset-a", "dataset-c"]
+    assert page1.token is not None
+
+    page2 = store.search_datasets(**search_args, page_token=page1.token)
+    assert [dataset.name for dataset in page2] == ["dataset-d"]
+    assert page2.token is None
+
+
+def test_dataset_search_allowed_experiment_ids_apply_before_pagination(store):
+    exp_a, exp_b, exp_c = _create_experiments(store, ["exp-a", "exp-b", "exp-c"])
+    for name, experiment_ids in [
+        ("dataset-a", [exp_a, exp_b]),
+        ("dataset-b", [exp_a]),
+        ("dataset-c", [exp_a, exp_b]),
+        ("dataset-d", [exp_a, exp_c]),
+        ("dataset-e", [exp_a, exp_b]),
+    ]:
+        store.create_dataset(name=name, experiment_ids=experiment_ids)
+
+    search_args = {
+        "experiment_ids": [exp_a],
+        "max_results": 1,
+        "order_by": ["name ASC"],
+        "allowed_experiment_ids": [exp_a, exp_c],
+    }
+    page1 = store.search_datasets(**search_args)
+    assert [dataset.name for dataset in page1] == ["dataset-b"]
+    assert page1.token is not None
+
+    # dataset-e matches and sorts after dataset-d, but it is linked to an experiment that is
+    # not allowed, so no page follows.
+    page2 = store.search_datasets(**search_args, page_token=page1.token)
+    assert [dataset.name for dataset in page2] == ["dataset-d"]
+    assert page2.token is None
+
+
+@pytest.mark.parametrize(
+    ("allowed", "expected_names"),
+    [
+        (None, ["dataset-a", "dataset-b", "dataset-c"]),
+        (["a", "b", "c"], ["dataset-a", "dataset-b", "dataset-c"]),
+        (["a", "b"], ["dataset-a", "dataset-b"]),
+        (["a"], ["dataset-a"]),
+        # Every dataset in the search scope is linked to an experiment outside the list.
+        (["b", "c"], []),
+        ([], []),
+    ],
+)
+def test_dataset_search_allowed_experiment_ids(store, allowed, expected_names):
+    experiments = dict(zip("abc", _create_experiments(store, ["exp-a", "exp-b", "exp-c"])))
+    for name, keys in [
+        ("dataset-a", "a"),
+        ("dataset-b", "ab"),
+        ("dataset-c", "abc"),
+        ("dataset-other", "b"),
+    ]:
+        store.create_dataset(name=name, experiment_ids=[experiments[key] for key in keys])
+
+    results = store.search_datasets(
+        experiment_ids=[experiments["a"]],
+        order_by=["name ASC"],
+        allowed_experiment_ids=(None if allowed is None else [experiments[key] for key in allowed]),
+    )
+    assert [dataset.name for dataset in results] == expected_names
+
+
+def test_dataset_search_with_more_allowed_experiment_ids_than_sql_server_parameters(store):
+    exp_a, exp_b = _create_experiments(store, ["exp-a", "exp-b"])
+    store.create_dataset(name="dataset-a", experiment_ids=[exp_a])
+    store.create_dataset(name="dataset-b", experiment_ids=[exp_a, exp_b])
+    # SQL Server rejects a statement with more than 2,100 parameters.
+    other_ids = [str(10**9 + index) for index in range(2200)]
+
+    results = store.search_datasets(
+        experiment_ids=[exp_a],
+        max_results=1,
+        order_by=["name ASC"],
+        allowed_experiment_ids=[exp_a, *other_ids],
+    )
+    assert [dataset.name for dataset in results] == ["dataset-a"]
+    assert results.token is None
+
+    results = store.search_datasets(
+        experiment_ids=[exp_a],
+        order_by=["name ASC"],
+        allowed_experiment_ids=[*other_ids, exp_b, exp_a],
+    )
+    assert [dataset.name for dataset in results] == ["dataset-a", "dataset-b"]
+
+
+def _restrict_like_old_sqlite(dbapi_connection, connection_record):
+    # SQLite before 3.32 allows 999 variables per statement, and its JSON functions are
+    # optional before 3.38. MLflow supports SQLite 3.31.
+    def deny_json(action, arg1, arg2, database, source):
+        if any(isinstance(arg, str) and arg.lower().startswith("json") for arg in (arg1, arg2)):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    dbapi_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+    dbapi_connection.set_authorizer(deny_json)
+
+
+def test_dataset_search_allowed_experiment_ids_work_on_old_sqlite(store):
+    if store.db_type != SQLITE:
+        pytest.skip("The variable limit and optional JSON functions are specific to SQLite")
+
+    exp_a, exp_b = _create_experiments(store, ["exp-a", "exp-b"])
+    store.create_dataset(name="dataset-a", experiment_ids=[exp_a])
+    store.create_dataset(name="dataset-b", experiment_ids=[exp_a, exp_b])
+    other_ids = [str(10**9 + index) for index in range(999)]
+
+    sqlalchemy.event.listen(store.engine, "connect", _restrict_like_old_sqlite)
+    # Drop pooled connections so the searches run on restricted ones.
+    store.engine.dispose()
+    try:
+        without_exp_b = store.search_datasets(
+            experiment_ids=[exp_a],
+            max_results=1,
+            order_by=["name ASC"],
+            allowed_experiment_ids=[exp_a, *other_ids],
+        )
+        with_exp_b = store.search_datasets(
+            experiment_ids=[exp_a],
+            order_by=["name ASC"],
+            allowed_experiment_ids=[*other_ids, exp_b, exp_a],
+        )
+    finally:
+        sqlalchemy.event.remove(store.engine, "connect", _restrict_like_old_sqlite)
+        store.engine.dispose()
+
+    assert [dataset.name for dataset in without_exp_b] == ["dataset-a"]
+    assert without_exp_b.token is None
+    assert [dataset.name for dataset in with_exp_b] == ["dataset-a", "dataset-b"]
+
+
+@pytest.mark.parametrize("size", [0, 1, 99, 100, 101, 2500])
+def test_sqlite_packed_id_select_returns_the_ids(size):
+    ids = ["", "1,2", "a'b", " padded ", "0004abcd", "%_", "日本語", "x" * 36]
+    ids += [str(index) for index in range(size)]
+    engine = sqlalchemy.create_engine("sqlite://")
+    sqlalchemy.event.listen(engine, "connect", _restrict_like_old_sqlite)
+    with engine.connect() as connection:
+        rows = connection.execute(_sqlite_packed_id_select(ids)).all()
+    engine.dispose()
+
+    assert sorted(row[0] for row in rows) == sorted(ids)
+
+
+@pytest.mark.parametrize(
+    ("dialect", "marker"),
+    [(mssql.dialect(), "OPENJSON"), (sqlite.dialect(), "RECURSIVE")],
+)
+@pytest.mark.parametrize("size", [_MAX_BOUND_EXPERIMENT_IDS, _MAX_BOUND_EXPERIMENT_IDS + 1, 2500])
+def test_allowed_experiment_ids_use_bounded_parameters(dialect, marker, size):
+    experiment_ids = [str(index) for index in range(size)]
+    query = sqlalchemy.select(SqlEntityAssociation.source_id).where(
+        ~_dataset_link_experiment_predicate(experiment_ids, dialect.name)
+    )
+    compiled = query.compile(dialect=dialect, compile_kwargs={"render_postcompile": True})
+
+    assert (marker in str(compiled)) is (size > _MAX_BOUND_EXPERIMENT_IDS)
+    assert len(compiled.params) <= _MAX_BOUND_EXPERIMENT_IDS
+
+
+def test_search_dataset_experiment_ids(store):
+    exp_a, exp_b, exp_c, exp_d = _create_experiments(store, ["exp-a", "exp-b", "exp-c", "exp-d"])
+    for name, experiment_ids in [
+        ("dataset-a", [exp_a]),
+        ("dataset-b", [exp_a, exp_b]),
+        ("other-c", [exp_a, exp_c]),
+        ("dataset-d", [exp_d]),
+    ]:
+        store.create_dataset(
+            name=name,
+            tags={"tagged": str(name == "other-c")},
+            experiment_ids=experiment_ids,
+        )
+
+    assert set(store.search_dataset_experiment_ids(experiment_ids=[exp_a])) == {
+        exp_a,
+        exp_b,
+        exp_c,
+    }
+    # Only the experiments of the datasets that the filter matches.
+    assert set(
+        store.search_dataset_experiment_ids(
+            experiment_ids=[exp_a], filter_string="name LIKE 'dataset-%'"
+        )
+    ) == {exp_a, exp_b}
+    assert set(
+        store.search_dataset_experiment_ids(
+            experiment_ids=[exp_a], filter_string="tags.tagged = 'True'"
+        )
+    ) == {exp_a, exp_c}
+    assert set(store.search_dataset_experiment_ids(experiment_ids=[exp_b])) == {exp_a, exp_b}
+    assert (
+        store.search_dataset_experiment_ids(
+            experiment_ids=[exp_a], filter_string="name = 'missing'"
+        )
+        == []
+    )
+    assert set(store.search_dataset_experiment_ids()) == {exp_a, exp_b, exp_c, exp_d}
+
+
+def test_dataset_search_rejects_non_integer_time_filter(store):
+    with pytest.raises(
+        MlflowException,
+        match=r"Invalid value for numeric attribute 'created_time': '1.5'",
+        check=lambda e: e.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE),
+    ):
+        store.search_datasets(filter_string="created_time > 1.5")
+
+    with pytest.raises(
+        MlflowException,
+        match=r"Invalid comparator for numeric attribute: LIKE",
+        check=lambda e: e.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE),
+    ):
+        store.search_datasets(filter_string="created_time LIKE 1")
 
 
 def test_dataset_schema_and_profile_computation(store):
@@ -633,6 +938,34 @@ def test_dataset_delete_records(store):
     assert len(final_records) == 0
 
 
+def test_dataset_delete_records_updates_digest(store):
+    exp_ids = _create_experiments(store, ["test_delete_records_digest_exp"])
+    dataset = store.create_dataset(
+        name="test_delete_records_digest_dataset", experiment_ids=exp_ids
+    )
+    store.upsert_dataset_records(
+        dataset.dataset_id,
+        [{"inputs": {"q": "2+2?"}}, {"inputs": {"q": "3+3?"}}],
+    )
+    before = store.get_dataset(dataset.dataset_id)
+    records, _ = store._load_dataset_records(dataset.dataset_id)
+
+    with mock.patch(
+        "mlflow.store.tracking.sqlalchemy_store.get_current_time_millis",
+        return_value=before.last_update_time + 1000,
+    ) as mock_time:
+        assert store.delete_dataset_records(dataset.dataset_id, [records[0].dataset_record_id]) == 1
+    mock_time.assert_called_once()
+
+    after = store.get_dataset(dataset.dataset_id)
+    assert after.digest != before.digest
+    assert after.last_update_time == before.last_update_time + 1000
+    assert json.loads(after.profile) == {"num_records": 1}
+
+    assert store.delete_dataset_records(dataset.dataset_id, [records[0].dataset_record_id]) == 0
+    assert store.get_dataset(dataset.dataset_id).digest == after.digest
+
+
 def test_dataset_delete_records_idempotent(store):
     test_prefix = "test_delete_idempotent_"
     exp_ids = _create_experiments(store, [f"{test_prefix}exp"])
@@ -711,6 +1044,62 @@ def test_dataset_get_experiment_ids(store):
 
     result = store.get_dataset_experiment_ids("")
     assert result == []
+
+
+def test_add_dataset_to_experiments(store):
+    experiment_ids = _create_experiments(store, ["add_exp_1", "add_exp_2", "add_exp_3"])
+    created_dataset = store.create_dataset(
+        name="add_to_experiments_dataset",
+        experiment_ids=[experiment_ids[0]],
+    )
+
+    store.add_dataset_to_experiments(
+        created_dataset.dataset_id, [experiment_ids[1], experiment_ids[2]]
+    )
+
+    fetched_experiment_ids = store.get_dataset_experiment_ids(created_dataset.dataset_id)
+    assert set(fetched_experiment_ids) == set(experiment_ids)
+
+
+def test_add_dataset_to_experiments_nonexistent_experiment_raises(store):
+    experiment_ids = _create_experiments(store, ["add_exp_missing"])
+    created_dataset = store.create_dataset(
+        name="add_to_missing_experiment_dataset",
+        experiment_ids=experiment_ids,
+    )
+
+    with pytest.raises(MlflowException, match="No Experiment with id="):
+        store.add_dataset_to_experiments(created_dataset.dataset_id, ["999999"])
+
+
+def test_add_dataset_to_experiments_non_numeric_id_raises(store):
+    # Regression test: SqlExperiment.experiment_id is an INTEGER column. Passing a
+    # non-numeric id must raise a clean validation error instead of reaching the
+    # database, where it would previously fail with a raw
+    # "operator does not exist: integer = character varying" error on
+    # PostgreSQL + psycopg v3 backends (silently coerced by SQLite/psycopg2, which
+    # is why this went unnoticed in CI).
+    experiment_ids = _create_experiments(store, ["add_exp_non_numeric"])
+    created_dataset = store.create_dataset(
+        name="add_to_non_numeric_experiment_dataset",
+        experiment_ids=experiment_ids,
+    )
+
+    with pytest.raises(MlflowException, match="must be valid integers"):
+        store.add_dataset_to_experiments(created_dataset.dataset_id, ["not-a-number"])
+
+
+def test_add_dataset_to_experiments_none_id_raises(store):
+    # Regression test: int(None) raises TypeError, not ValueError, so the
+    # except (ValueError, TypeError) clause needs both arms exercised.
+    experiment_ids = _create_experiments(store, ["add_exp_none_id"])
+    created_dataset = store.create_dataset(
+        name="add_to_none_id_experiment_dataset",
+        experiment_ids=experiment_ids,
+    )
+
+    with pytest.raises(MlflowException, match="must be valid integers"):
+        store.add_dataset_to_experiments(created_dataset.dataset_id, [None])
 
 
 def test_dataset_tags_with_sql_backend(store):

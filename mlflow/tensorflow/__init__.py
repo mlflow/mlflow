@@ -13,6 +13,7 @@ import logging
 import os
 import shutil
 import tempfile
+import zipfile
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -26,13 +27,13 @@ from mlflow.data.code_dataset_source import CodeDatasetSource
 from mlflow.data.numpy_dataset import from_numpy
 from mlflow.data.tensorflow_dataset import from_tensorflow
 from mlflow.entities import LoggedModelInput
-from mlflow.environment_variables import MLFLOW_ALLOW_PICKLE_DESERIALIZATION
+from mlflow.environment_variables import MLFLOW_ALLOW_MODEL_CODE_EXECUTION
 from mlflow.exceptions import INVALID_PARAMETER_VALUE, MlflowException
 from mlflow.models import Model, ModelInputExample, ModelSignature, infer_signature
 from mlflow.models.model import MLMODEL_FILE_NAME
 from mlflow.models.signature import _infer_signature_from_input_example
 from mlflow.models.utils import _save_example
-from mlflow.tensorflow.callback import MlflowCallback, MlflowModelCheckpointCallback  # noqa: F401
+from mlflow.tensorflow.callback import MlflowCallback, MlflowModelCheckpointCallback
 from mlflow.tracking._model_registry import DEFAULT_AWAIT_MAX_SLEEP_SECONDS
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.tracking.context import registry as context_registry
@@ -51,10 +52,6 @@ from mlflow.utils.checkpoint_utils import (
     _WEIGHT_ONLY_CHECKPOINT_SUFFIX,
     download_checkpoint_artifact,
 )
-from mlflow.utils.databricks_utils import (
-    is_in_databricks_model_serving_environment,
-    is_in_databricks_runtime,
-)
 from mlflow.utils.docstring_utils import LOG_MODEL_PARAM_DOCS, format_docstring
 from mlflow.utils.environment import (
     _CONDA_ENV_FILE_NAME,
@@ -71,7 +68,10 @@ from mlflow.utils.file_utils import TempDir, get_total_file_size, write_to
 from mlflow.utils.model_utils import (
     _add_code_from_conf_to_system_path,
     _copy_extra_files,
+    _deprecated_pickle_variable_hint,
     _get_flavor_configuration,
+    _is_model_code_loading_allowed,
+    _is_pickle_loading_allowed,
     _validate_and_copy_code_paths,
     _validate_and_prepare_target_save_path,
 )
@@ -166,6 +166,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -227,6 +228,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
         kwargs: Extra arguments to pass to :py:func:`mlflow.models.Model.log`.
 
     Returns
@@ -258,6 +260,7 @@ def log_model(
         step=step,
         model_id=model_id,
         **kwargs,
+        inference=inference,
     )
 
 
@@ -433,25 +436,14 @@ def save_model(
         with open(os.path.join(data_path, _KERAS_MODULE_SPEC_PATH), "w") as f:
             f.write(keras_module.__name__)
 
-        # Use the SavedModel format if `save_format` is unspecified
+        # Keep the legacy "tf" metadata value for the default .keras format.
         save_format = keras_model_kwargs.get("save_format", "tf")
 
         # save keras save_format to path/data/save_format.txt
         with open(os.path.join(data_path, _KERAS_SAVE_FORMAT_PATH), "w") as f:
             f.write(save_format)
 
-        # save keras model
-        # To maintain prior behavior, when the format is HDF5, we save
-        # with the h5 file extension. Otherwise, model_path is a directory
-        # where the saved_model.pb will be stored (for SavedModel format)
-        # For tensorflow 2.16.0 (including dev version),
-        # it only supports saving model in .h5 or .keras format
-        if save_format == "h5":
-            file_extension = ".h5"
-        elif Version(tf.__version__).release >= (2, 16):
-            file_extension = ".keras"
-        else:
-            file_extension = ""
+        file_extension = ".h5" if save_format == "h5" else ".keras"
         model_path = os.path.join(path, model_subpath) + file_extension
         if path.startswith("/dbfs/"):
             # The Databricks Filesystem uses a FUSE implementation that does not support
@@ -549,20 +541,46 @@ def _load_custom_objects(path, file_name):
         if os.path.isfile(os.path.join(path, file_name)):
             custom_objects_path = os.path.join(path, file_name)
     if custom_objects_path is not None:
-        if (
-            not MLFLOW_ALLOW_PICKLE_DESERIALIZATION.get()
-            and not is_in_databricks_runtime()
-            and not is_in_databricks_model_serving_environment()
-        ):
+        if not _is_pickle_loading_allowed():
             raise MlflowException(
                 "Deserializing custom objects using cloudpickle is disallowed, but this model "
                 "was saved with custom objects in pickle format. To address this issue, you need "
-                "to set environment variable 'MLFLOW_ALLOW_PICKLE_DESERIALIZATION' to 'true'."
+                "to set environment variable 'MLFLOW_ALLOW_MODEL_CODE_EXECUTION' to 'true'."
+                + _deprecated_pickle_variable_hint()
             )
         import cloudpickle
 
         with open(custom_objects_path, "rb") as f:
             return cloudpickle.load(f)
+
+
+def _check_keras_model_loading_allowed(keras_module, model_path):
+    # Keras 3.11.3+ refuses `Lambda` layer bytecode by default (`safe_mode=True`) in every format
+    # it loads. Earlier Keras 3 releases ignore `safe_mode` in the H5 loader (CVE-2025-9905), and
+    # releases before 3.11.0 also have `safe_mode` bypasses in the `.keras` loader (CVE-2025-1550,
+    # CVE-2025-9906). Keras 2 (e.g. `tf_keras`) applies `safe_mode` only to the zipped `.keras`
+    # format; its H5 and SavedModel loaders deserialize `Lambda` layer bytecode unconditionally.
+    if _is_model_code_loading_allowed():
+        return
+    keras_version = getattr(keras_module, "__version__", None)
+    keras_version = Version(keras_version) if keras_version is not None else None
+    if keras_version is not None and keras_version >= Version("3.11.3"):
+        return
+    keras_zip_is_safe = (
+        keras_version is None or keras_version.major < 3 or keras_version >= Version("3.11.0")
+    )
+    if keras_zip_is_safe and model_path.endswith(".keras") and zipfile.is_zipfile(model_path):
+        return
+    raise MlflowException(
+        "Loading this Keras model is disallowed because it can run code supplied by the model, "
+        "such as `Lambda` layers. Keras 2 runs such code in models saved in the H5 or SavedModel "
+        "format, Keras earlier than 3.11.3 in the H5 format, and Keras 3 earlier than 3.11.0 in "
+        "every format. If you trust this model, set environment variable "
+        f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to load it. Otherwise, re-save "
+        "the model in the zipped `.keras` format, which Keras 2 and Keras 3.11.0 or later load "
+        "with `safe_mode=True`. For H5 models, loading with Keras 3.11.3 or later instead of a "
+        "legacy module such as `tf_keras` is another option."
+    )
 
 
 def _load_keras_model(model_path, keras_module, save_format, **kwargs):
@@ -579,31 +597,15 @@ def _load_keras_model(model_path, keras_module, save_format, **kwargs):
     if os.path.isdir(model_path):
         model_path = os.path.join(model_path, _MODEL_SAVE_PATH)
 
-    # If the save_format is HDF5, then we save with h5 file
-    # extension to align with prior behavior of mlflow logging
     if save_format == "h5":
         model_path += ".h5"
-    # Since TF 2.16.0, it only supports saving model in .h5 or .keras format.
-    # But for backwards compatibility, we still save model without suffix
-    # for older versions of TF.
     elif os.path.exists(model_path + ".keras"):
+        # Older SavedModel artifacts use a directory without an extension.
         model_path += ".keras"
 
-    import tensorflow as tf
+    _check_keras_model_loading_allowed(keras_module, model_path)
 
-    # Using naive tuple-based comparison here rather than packaging.version.Version, because
-    # the latter consider dev version e.g. 2.16.0.dev2023010 as ahead of 2.16. While that is
-    # 'correct', we rather want to treat it is a part of 2.16 here.
-    if save_format == "h5" and (2, 2, 3) <= Version(tf.__version__).release < (2, 16):
-        # NOTE: TF 2.2.3 does not work with unicode paths in python2. Pass in h5py.File instead
-        # of string to avoid issues.
-        import h5py
-
-        with h5py.File(os.path.abspath(model_path), "r") as model_path:
-            return keras_models.load_model(model_path, custom_objects=custom_objects, **kwargs)
-    else:
-        # NOTE: Older versions of Keras only handle filepath.
-        return keras_models.load_model(model_path, custom_objects=custom_objects, **kwargs)
+    return keras_models.load_model(model_path, custom_objects=custom_objects, **kwargs)
 
 
 def _get_flavor_conf(model_conf):
@@ -979,7 +981,6 @@ def _setup_callbacks(callbacks, log_every_epoch, log_every_n_steps):
     input list, and returns the new list and appropriate log directory.
     """
     from mlflow.tensorflow.autologging import _TensorBoard
-    from mlflow.tensorflow.callback import MlflowCallback, MlflowModelCheckpointCallback
 
     tb = _get_tensorboard_callback(callbacks)
     for callback in callbacks:
@@ -1060,7 +1061,6 @@ def autolog(
 ):
     """
     Enables autologging for ``tf.keras``.
-    Note that only ``tensorflow>=2.3`` are supported.
     As an example, try running the
     `Keras/TensorFlow example <https://github.com/mlflow/mlflow/blob/master/examples/keras/train.py>`_.
 
@@ -1157,13 +1157,6 @@ def autolog(
     """
     import tensorflow as tf
 
-    if Version(tf.__version__) < Version("2.3"):
-        _logger.error(
-            "Could not log to MLflow because your Tensorflow version is below 2.3, detected "
-            f"version: {tf.__version__}."
-        )
-        return
-
     @picklable_exception_safe_function
     def _get_early_stop_callback(callbacks):
         for callback in callbacks:
@@ -1248,7 +1241,7 @@ def autolog(
                     " only log input examples and model signatures for the following"
                     " input types: numpy.ndarray, dict[string -> numpy.ndarray],"
                     " tensorflow.keras.utils.Sequence, and"
-                    " tensorflow.data.Dataset (TensorFlow >= 2.1.0 required)",
+                    " tensorflow.data.Dataset",
                     INVALID_PARAMETER_VALUE,
                 )
             return keras_input_example_slice
@@ -1519,4 +1512,5 @@ def load_checkpoint(model=None, run_id=None, epoch=None, global_step=None):
                 )
             model.load_weights(downloaded_checkpoint_filepath)
             return model
+        _check_keras_model_loading_allowed(tf.keras, downloaded_checkpoint_filepath)
         return tf.keras.models.load_model(downloaded_checkpoint_filepath)

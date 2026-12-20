@@ -27,6 +27,8 @@ export const SPAN_ATTRIBUTE_COST_KEY = 'mlflow.llm.cost';
 
 // Query parameter for selected trace ID in session pages
 export const SELECTED_TRACE_ID_QUERY_PARAM = 'selectedTraceId';
+// One-shot intent consumed by the trace drawer after entering custom-view authoring.
+export const CREATE_CUSTOM_VIEW_QUERY_PARAM = 'createCustomView';
 export const ASSESSMENT_SESSION_METADATA_KEY = 'mlflow.trace.session';
 
 // Span attribute key for linked gateway trace
@@ -42,3 +44,5 @@ export const CHUNK_INDEX_KEY = 'chunk_index';
 // Threshold (in characters) above which markdown rendering is skipped to prevent
 // browser freezes from extremely large strings (e.g., un-extracted base64 data).
 export const MARKDOWN_RENDER_SIZE_LIMIT = 1_000_000;
+
+export const NOTES_ASSESSMENT_NAME = 'mlflow.notes';

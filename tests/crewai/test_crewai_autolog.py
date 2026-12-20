@@ -1,22 +1,26 @@
 import json
+from threading import Barrier, get_ident
 from unittest.mock import ANY, Mock, patch
 
 import crewai
 import pytest
-from crewai import Agent, Crew, Task
+from crewai import LLM, Agent, Crew, Task
 from crewai.flow.flow import Flow, start
 from crewai.tools import BaseTool
 from packaging.version import Version
+from pydantic import BaseModel
 
 import mlflow
 from mlflow.crewai.autolog import (
     _construct_full_inputs,
     _get_agent_attributes,
     _get_llm_attributes,
+    _get_span_type,
     _sanitize_value,
     _set_sanitized_attribute,
     _set_span_attributes,
     patched_class_call,
+    patched_single_native_tool_call,
     patched_standalone_call,
 )
 from mlflow.entities.span import SpanType
@@ -32,7 +36,6 @@ _FINAL_ANSWER_KEYWORD = "Final Answer:"
 _LLM_ANSWER = "What about Tokyo?"
 
 _CREWAI_VERSION = Version(crewai.__version__)
-_IS_CREWAI_V1_OR_LATER = _CREWAI_VERSION.major >= 1
 # _create_long_term_memory was replaced by _save_to_memory in crewai 1.10.0
 _MEMORY_SPAN_NAME = (
     "CrewAgentExecutor._save_to_memory"
@@ -47,14 +50,8 @@ def set_api_key(monkeypatch):
 
 
 def llm():
-    # NB: CrewAI >= 1.0.0 introduced native LLM connectors that don't rely on LiteLLM. To use
-    # consistent mock between 1.x and 0.x, we opt-in to use LiteLLM for 1.x.
-    if _IS_CREWAI_V1_OR_LATER:
-        from crewai import LLM
-
-        return LLM(model="openai/gpt-4o-mini", is_litellm=True)
-    else:
-        return "openai/gpt-4o-mini"
+    # Use LiteLLM so the completion mock intercepts model calls.
+    return LLM(model="openai/gpt-4o-mini", is_litellm=True)
 
 
 def create_sample_llm_response(content, tool_calls=None):
@@ -139,20 +136,6 @@ class AnyInt(int):
 
 
 ANY_INT = AnyInt()
-
-# CrewAI >= 0.175.0 changed behavior: TaskOutput.name falls back to description when None
-# See: https://github.com/crewAIInc/crewAI/pull/3382
-_TASK_DESCRIPTION = "Analyze and select the best city for the trip"
-_TASK_DESCRIPTION_2 = "Compile an in-depth guide"
-
-
-def _get_expected_task_name(description: str) -> str | None:
-    """Get expected task name based on CrewAI version."""
-    return description if _CREWAI_VERSION >= Version("0.175.0") else None
-
-
-_TASK_NAME = _get_expected_task_name(_TASK_DESCRIPTION)
-_TASK_NAME_2 = _get_expected_task_name(_TASK_DESCRIPTION_2)
 
 _CREW_OUTPUT = {
     "json_dict": None,
@@ -261,12 +244,12 @@ def task_named(simple_agent_1):
     )
 
 
-def global_autolog():
+def global_autolog(log_traces=True):
     if IS_TRACING_SDK_ONLY:
         pytest.skip("Global autolog is not supported in tracing SDK")
 
     # Libraries used within tests or crewai library
-    mlflow.autolog(exclude_flavors=["openai", "litellm", "langchain"])
+    mlflow.autolog(log_traces=log_traces, exclude_flavors=["openai", "litellm", "langchain"])
     mlflow.utils.import_hooks.notify_module_loaded(crewai)
 
 
@@ -366,10 +349,6 @@ def test_kickoff_failure(simple_agent_1, task_1, autolog):
     assert span_3.model_name == "openai/gpt-4o-mini"
 
 
-@pytest.mark.skipif(
-    Version(crewai.__version__) < Version("0.114.0"),
-    reason=("Modern tooling feature in the current style is not available before 0.114.0"),
-)
 def test_kickoff_tool_calling(tool_agent_1, task_1_with_tool, autolog, mock_litellm_cost):
     crew = Crew(
         agents=[
@@ -407,6 +386,111 @@ def test_kickoff_tool_calling(tool_agent_1, task_1_with_tool, autolog, mock_lite
     assert token_usage[TokenUsageKey.TOTAL_TOKENS] > 0
 
 
+@pytest.mark.skipif(
+    _CREWAI_VERSION < Version("1.15.29"),
+    reason="The replacement AgentExecutor was introduced in CrewAI 1.15.29",
+)
+@pytest.mark.parametrize("log_traces", [True, False])
+def test_kickoff_multiple_native_tool_calls(
+    tool_agent_1, task_1_with_tool, autolog, mock_litellm_cost, log_traces
+):
+    crew = Crew(agents=[tool_agent_1], tasks=[task_1_with_tool])
+    tool_calls = [
+        {
+            "id": f"call_{argument}",
+            "type": "function",
+            "function": {
+                "name": "test_tool",
+                "arguments": json.dumps({"argument": argument}),
+            },
+        }
+        for argument in ["a", "b"]
+    ]
+    barrier = Barrier(2, timeout=10)
+    worker_threads = []
+
+    def tool_result(argument):
+        worker_threads.append(get_ident())
+        barrier.wait()
+        return "Tool Answer"
+
+    with (
+        patch(
+            "litellm.completion",
+            side_effect=[create_sample_llm_response("", tool_calls), _simple_chat_completion()],
+        ),
+        patch.object(SampleTool, "_run", side_effect=tool_result) as run_tool,
+    ):
+        autolog(log_traces=log_traces)
+        result = crew.kickoff()
+
+    assert result.raw == f"{_FINAL_ANSWER_KEYWORD} {_LLM_ANSWER}"
+    assert sorted(call.kwargs["argument"] for call in run_tool.call_args_list) == ["a", "b"]
+    assert len(set(worker_threads)) == 2
+    assert get_ident() not in worker_threads
+    traces = get_traces()
+    if not log_traces:
+        assert traces == []
+        return
+
+    assert len(traces) == 1
+    spans = traces[0].data.spans
+    assert not any(span.name.startswith("AgentExecutor.") for span in spans)
+    agent_span = next(span for span in spans if span.span_type == SpanType.AGENT)
+    tool_spans = [span for span in spans if span.span_type == SpanType.TOOL]
+    assert len(tool_spans) == 2
+    assert sorted(span.inputs["tool_args"]["argument"] for span in tool_spans) == ["a", "b"]
+    for span in tool_spans:
+        assert span.name == "test_tool"
+        assert span.inputs["tool_name"] == "test_tool"
+        assert span.outputs == {"result": "Tool Answer"}
+        assert span.parent_id == agent_span.span_id
+
+
+@pytest.mark.parametrize("raises", [False, True])
+@pytest.mark.parametrize(
+    "tool_call",
+    [
+        {"function": {"name": "test_tool", "arguments": '{"argument": "a"}'}},
+        {"name": "test_tool", "arguments": '{"argument": "a"}'},
+        {"name": "test_tool", "input": {"argument": "a"}},
+        {
+            "function": {"name": "test_tool", "arguments": None},
+            "arguments": '{"argument": "a"}',
+        },
+        {
+            "function": {"name": "test_tool", "arguments": '{"argument": "a"}'},
+            "arguments": '{"argument": "b"}',
+            "input": {"argument": "c"},
+        },
+    ],
+)
+def test_single_native_tool_call_preserves_result_or_exception(raises, tool_call):
+    executor = Mock()
+    result = {"result": "Tool Answer", "original_tool": object()}
+    error = RuntimeError("tool failed")
+    original = Mock(side_effect=error if raises else None, return_value=result)
+    mlflow.crewai.autolog()
+
+    if raises:
+        with pytest.raises(RuntimeError, match="tool failed") as exc_info:
+            patched_single_native_tool_call(original, executor, tool_call)
+        assert exc_info.value is error
+    else:
+        assert patched_single_native_tool_call(original, executor, tool_call) is result
+    original.assert_called_once_with(executor, tool_call)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert len(traces[0].data.spans) == 1
+    span = traces[0].data.spans[0]
+    assert span.name == "test_tool"
+    assert span.span_type == SpanType.TOOL
+    assert span.inputs == {"tool_name": "test_tool", "tool_args": {"argument": "a"}}
+    assert span.outputs == (None if raises else {"result": "Tool Answer"})
+    assert span.status.status_code == ("ERROR" if raises else "OK")
+
+
 def test_multi_tasks(simple_agent_1, simple_agent_2, task_1, task_2, autolog):
     crew = Crew(
         agents=[
@@ -434,12 +518,8 @@ def test_multi_tasks(simple_agent_1, simple_agent_2, task_1, task_2, autolog):
 
 
 @pytest.mark.skipif(
-    Version(crewai.__version__) < Version("0.83.0")
-    or Version(crewai.__version__) >= Version("1.10.0"),
-    reason=(
-        "Memory feature in the current style is not available before 0.83.0. "
-        "The memory API was redesigned in 1.10.0 and this test needs to be updated."
-    ),
+    _CREWAI_VERSION >= Version("1.10.0"),
+    reason="The memory API was redesigned in 1.10.0 and this test needs to be updated.",
 )
 def test_memory(simple_agent_1, task_1, monkeypatch, autolog):
     crew = Crew(
@@ -460,7 +540,7 @@ def test_memory(simple_agent_1, task_1, monkeypatch, autolog):
     traces = get_traces()
     assert len(traces) == 1
     assert traces[0].info.status == "OK"
-    assert len(traces[0].data.spans) == 10 if _IS_CREWAI_V1_OR_LATER else 9
+    assert len(traces[0].data.spans) == 10
     # Crew
     span_0 = traces[0].data.spans[0]
     assert span_0.name == "Crew.kickoff"
@@ -527,18 +607,12 @@ def test_memory(simple_agent_1, task_1, monkeypatch, autolog):
     assert span_7.name == "ShortTermMemory.save"
     assert span_7.span_type == SpanType.MEMORY
     assert span_7.parent_id is span_2.span_id
-    # CrewAI changed the memory save input format - agent field was removed in newer versions
-    expected_memory_inputs = {
+    assert span_7.inputs == {
         "metadata": {
             "observation": "Analyze and select the best city for the trip",
         },
         "value": f"{_FINAL_ANSWER_KEYWORD} {_LLM_ANSWER}",
     }
-    # Add agent field for older CrewAI versions
-    if _CREWAI_VERSION < Version("0.175.0"):
-        expected_memory_inputs["agent"] = "City Selection Expert"
-
-    assert span_7.inputs == expected_memory_inputs
     assert span_7.outputs is None
 
     # Create Long Term Memory
@@ -556,89 +630,9 @@ def test_memory(simple_agent_1, task_1, monkeypatch, autolog):
     assert span_8.outputs is None
 
 
-@pytest.mark.skipif(
-    Version(crewai.__version__) < Version("0.83.0")
-    or Version(crewai.__version__) >= Version("0.85.0"),
-    reason=("Knowledge feature in the current style is available only with 0.83.0"),
-)
-def test_knowledge(simple_agent_1, task_1, monkeypatch, autolog):
-    from crewai.knowledge.source.string_knowledge_source import StringKnowledgeSource
-
-    content = "Users name is John"
-    string_source = StringKnowledgeSource(content=content, metadata={"preference": "personal"})
-    crew = Crew(
-        agents=[
-            simple_agent_1,
-        ],
-        tasks=[task_1],
-        knowledge={"sources": [string_source], "metadata": {"preference": "personal"}},
-    )
-    with patch("litellm.completion", side_effect=_simple_chat_completion):
-        autolog()
-        crew.kickoff()
-
-    traces = get_traces()
-    assert len(traces) == 1
-    assert traces[0].info.status == "OK"
-    assert len(traces[0].data.spans) == 6
-    # Crew
-    span_0 = traces[0].data.spans[0]
-    assert span_0.name == "Crew.kickoff"
-    assert span_0.span_type == SpanType.CHAIN
-    assert span_0.parent_id is None
-    assert span_0.inputs == {}
-    assert span_0.outputs == _CREW_OUTPUT
-    # Task
-    span_1 = traces[0].data.spans[1]
-    assert span_1.name == "Task.execute_sync"
-    assert span_1.span_type == SpanType.CHAIN
-    assert span_1.parent_id is span_0.span_id
-    assert {"context": "", "tools": []}.items() <= span_1.inputs.items()
-    assert span_1.outputs is not None
-    # Agent
-    span_2 = traces[0].data.spans[2]
-    assert span_2.name == "City Selection Expert"
-    assert span_2.span_type == SpanType.AGENT
-    assert span_2.parent_id is span_1.span_id
-    assert {"context": "", "tools": []}.items() <= span_2.inputs.items()
-    assert span_2.outputs == _LLM_ANSWER
-
-    # Knowledge
-    span_3 = traces[0].data.spans[3]
-    assert span_3.name == "Knowledge.query"
-    assert span_3.span_type == SpanType.RETRIEVER
-    assert span_3.parent_id is span_2.span_id
-    assert span_3.inputs["query"] is not None
-    assert span_3.outputs is not None
-
-    # LLM
-    span_4 = traces[0].data.spans[4]
-    assert span_4.name == "openai/gpt-4o-mini"
-    assert span_4.span_type == SpanType.LLM
-    assert span_4.parent_id is span_2.span_id
-    assert span_4.inputs["messages"] is not None
-    assert span_4.outputs == f"{_FINAL_ANSWER_KEYWORD} {_LLM_ANSWER}"
-    assert span_4.model_name == "openai/gpt-4o-mini"
-
-    # Create Long Term Memory
-    span_5 = traces[0].data.spans[5]
-    assert span_5.name == _MEMORY_SPAN_NAME
-    assert span_5.span_type == SpanType.MEMORY
-    assert span_5.parent_id is span_2.span_id
-    assert span_5.inputs == {
-        "output": {
-            "output": _LLM_ANSWER,
-            "text": f"{_FINAL_ANSWER_KEYWORD} {_LLM_ANSWER}",
-            "thought": "",
-        }
-    }
-    assert span_5.outputs is None
-
-    assert traces[0].info.token_usage == {
-        TokenUsageKey.INPUT_TOKENS: 9,
-        TokenUsageKey.OUTPUT_TOKENS: 12,
-        TokenUsageKey.TOTAL_TOKENS: 21,
-    }
+def test_knowledge_span_type():
+    knowledge = crewai.Knowledge.model_construct()
+    assert _get_span_type(knowledge) == SpanType.RETRIEVER
 
 
 def test_kickoff_for_each(simple_agent_1, task_1, autolog):
@@ -737,10 +731,7 @@ _FAKE_API_KEY = "sk-proj-fake-crewai-provider-key"
 
 
 def llm_with_api_key():
-    from crewai import LLM
-
-    kwargs = {"is_litellm": True} if _IS_CREWAI_V1_OR_LATER else {}
-    return LLM(model="openai/gpt-4o-mini", api_key=_FAKE_API_KEY, **kwargs)
+    return LLM(model="openai/gpt-4o-mini", api_key=_FAKE_API_KEY, is_litellm=True)
 
 
 @pytest.fixture
@@ -910,3 +901,21 @@ def test_kickoff_trace_does_not_expose_llm_api_key(agent_with_api_key, autolog, 
     assert len(traces) == 1
     assert traces[0].info.status == "OK"
     assert _FAKE_API_KEY not in traces[0].to_json()
+
+
+def test_sanitize_value_does_not_expose_bound_method_owner():
+    fake_key = "tvly-fake-tool-key"
+
+    class FakeTool(BaseModel):
+        name: str = "fake_tool"
+        api_key: str = fake_key
+
+        def _run(self, query: str) -> str:
+            return query
+
+    tool = FakeTool()
+    sanitized = _sanitize_value({"tool": tool, "run": tool._run})
+
+    assert fake_key not in json.dumps(sanitized, cls=TraceJSONEncoder)
+    assert sanitized["tool"] == {"name": "fake_tool"}
+    assert sanitized["run"].endswith("FakeTool._run")

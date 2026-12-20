@@ -146,7 +146,7 @@ def test_list_scorers_json_output(
 @pytest.mark.parametrize(
     ("output_format", "expected_output"),
     [
-        ("table", ""),
+        ("table", "Scorer Name    Description  \n-------------  -------------\n"),
         ("json", {"scorers": []}),
     ],
 )
@@ -164,8 +164,7 @@ def test_list_scorers_empty_experiment(
         output_json = json.loads(result.output)
         assert output_json == expected_output
     else:
-        # Empty table produces minimal output
-        assert result.output.strip() == expected_output
+        assert result.output == expected_output
 
 
 def test_list_scorers_with_experiment_id_env_var(
@@ -335,7 +334,17 @@ def test_create_judge_basic(runner: CliRunner, experiment: str):
     assert "test_judge" in scorer_names
 
 
-def test_create_judge_with_model(runner: CliRunner, experiment: str):
+@pytest.mark.parametrize(
+    "inference_params",
+    [
+        None,
+        {"temperature": 0.5, "max_tokens": 256, "stop": ["end"], "extra_body": {"stream": False}},
+    ],
+)
+def test_create_judge_with_model(runner: CliRunner, experiment: str, inference_params):
+    extra_args = (
+        ["--inference-params", json.dumps(inference_params)] if inference_params is not None else []
+    )
     result = runner.invoke(
         commands,
         [
@@ -348,6 +357,7 @@ def test_create_judge_with_model(runner: CliRunner, experiment: str):
             "openai:/gpt-4",
             "--experiment-id",
             experiment,
+            *extra_args,
         ],
     )
 
@@ -362,6 +372,7 @@ def test_create_judge_with_model(runner: CliRunner, experiment: str):
     # Get the judge and verify it uses the specified model
     judge = next(s for s in scorers if s.name == "custom_model_judge")
     assert judge.model == "openai:/gpt-4"
+    assert judge.inference_params == inference_params
 
 
 def test_create_judge_short_options(runner: CliRunner, experiment: str):
@@ -746,7 +757,8 @@ def test_create_judge_with_base_url_and_extra_headers(runner: CliRunner, experim
     assert "Successfully created and registered" in result.output
 
 
-def test_create_judge_invalid_extra_headers_json(runner: CliRunner, experiment: str):
+@pytest.mark.parametrize("option", ["--extra-headers", "--inference-params"])
+def test_create_judge_invalid_json(runner: CliRunner, experiment: str, option: str):
     result = runner.invoke(
         commands,
         [
@@ -755,7 +767,7 @@ def test_create_judge_invalid_extra_headers_json(runner: CliRunner, experiment: 
             "bad_json_judge",
             "--instructions",
             "Evaluate {{ outputs }}",
-            "--extra-headers",
+            option,
             "not valid json",
             "--experiment-id",
             experiment,
@@ -766,7 +778,8 @@ def test_create_judge_invalid_extra_headers_json(runner: CliRunner, experiment: 
     assert "Invalid JSON" in result.output
 
 
-def test_create_judge_extra_headers_not_dict(runner: CliRunner, experiment: str):
+@pytest.mark.parametrize("option", ["--extra-headers", "--inference-params"])
+def test_create_judge_non_object_json(runner: CliRunner, experiment: str, option: str):
     result = runner.invoke(
         commands,
         [
@@ -775,7 +788,7 @@ def test_create_judge_extra_headers_not_dict(runner: CliRunner, experiment: str)
             "array_headers_judge",
             "--instructions",
             "Evaluate {{ outputs }}",
-            "--extra-headers",
+            option,
             '["not", "a", "dict"]',
             "--experiment-id",
             experiment,

@@ -4,10 +4,11 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import sys
 import uuid
 from collections import defaultdict
-from contextlib import contextmanager
-from dataclasses import dataclass, fields, is_dataclass
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, fields, is_dataclass, replace
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Generator
 
@@ -16,6 +17,7 @@ from opentelemetry import trace as trace_api
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from opentelemetry.sdk.trace import Span as OTelSpan
 
+from mlflow.environment_variables import MLFLOW_MODEL_CATALOG_URI
 from mlflow.exceptions import BAD_REQUEST, MlflowException, MlflowTracingException
 from mlflow.tracing.constant import (
     ASSESSMENT_ID_PREFIX,
@@ -30,6 +32,14 @@ from mlflow.tracing.constant import (
     CostKey as CostKey,
 )
 from mlflow.utils.mlflow_tags import IMMUTABLE_TAGS
+from mlflow.utils.providers import (
+    _cost_from_model_info,
+    _cost_per_token_from_custom_catalog,
+    _get_catalog_entry,
+    _load_bundled_provider,
+    _lookup_model_info,
+)
+from mlflow.utils.providers import cost_per_token as builtin_cost_per_token
 from mlflow.version import IS_TRACING_SDK_ONLY
 
 _logger = logging.getLogger(__name__)
@@ -49,7 +59,7 @@ def capture_function_input_args(func, args, kwargs) -> dict[str, Any] | None:
         bound_arguments.apply_defaults()
 
         # Remove `self` from bound arguments if it exists
-        if bound_arguments.arguments.get("self"):
+        if "self" in bound_arguments.arguments:
             del bound_arguments.arguments["self"]
 
         # Remove `cls` from bound arguments if it's the first parameter and it's a type
@@ -74,7 +84,15 @@ class TraceJSONEncoder(json.JSONEncoder):
 
     def default(self, obj):
         if isinstance(obj, pydantic.BaseModel):
-            return obj.model_dump()
+            return obj.model_dump(warnings=False)
+
+        # NumPy is looked up lazily so this module stays importable without it (mlflow-skinny).
+        np = sys.modules.get("numpy")
+        if np is not None and isinstance(obj, (np.ndarray, np.generic)):
+            converted = obj.tolist()
+            # Extended-precision types (e.g. np.longdouble) convert to themselves, which would
+            # re-enter default() indefinitely, so fall back to their string representation.
+            return str(obj) if isinstance(converted, np.generic) else converted
 
         # Some dataclass object defines __str__ method that doesn't return the full object
         # representation, so we use dict representation instead.
@@ -308,12 +326,28 @@ def aggregate_usage_from_spans(spans: list[LiveSpan]) -> dict[str, int] | None:
     return aggregate_usage_from_span_nodes(_to_span_nodes(spans, SpanAttributeKey.CHAT_USAGE))
 
 
+def _with_total_tokens(usage: dict[str, Any]) -> dict[str, Any]:
+    # Spans such as embeddings may report only input tokens. Derive the missing total so
+    # those tokens still reach the trace-level total. An explicit total (including 0) is kept.
+    if usage.get(TokenUsageKey.TOTAL_TOKENS) is not None:
+        return usage
+    return {
+        **usage,
+        TokenUsageKey.TOTAL_TOKENS: usage.get(TokenUsageKey.INPUT_TOKENS, 0)
+        + usage.get(TokenUsageKey.OUTPUT_TOKENS, 0),
+    }
+
+
 def aggregate_usage_from_span_nodes(nodes: list[SpanAggregationNode]) -> dict[str, int] | None:
     """Aggregate token usage information from span nodes.
 
     Used by the tracking store, which rebuilds the span tree from stored rows instead of
     holding live spans in memory.
     """
+    nodes = [
+        replace(node, data=_with_total_tokens(node.data)) if node.data is not None else node
+        for node in nodes
+    ]
     return _aggregate_from_nodes(
         nodes,
         keys=[TokenUsageKey.INPUT_TOKENS, TokenUsageKey.OUTPUT_TOKENS, TokenUsageKey.TOTAL_TOKENS],
@@ -353,7 +387,11 @@ def calculate_span_cost(span: LiveSpan) -> dict[str, float] | None:
     model_name = span.get_attribute(SpanAttributeKey.MODEL)
     usage = span.get_attribute(SpanAttributeKey.CHAT_USAGE)
     model_provider = span.get_attribute(SpanAttributeKey.MODEL_PROVIDER)
-    return calculate_cost_by_model_and_token_usage(model_name, usage, model_provider)
+    region = span.get_attribute(SpanAttributeKey.MODEL_REGION)
+    region_kwargs = {"model_region": region} if region else {}
+    return calculate_cost_by_model_and_token_usage(
+        model_name, usage, model_provider, **region_kwargs
+    )
 
 
 # Model URI prefixes that are internal routing identifiers (not real model names).
@@ -361,8 +399,20 @@ def calculate_span_cost(span: LiveSpan) -> dict[str, float] | None:
 _SKIP_COST_PREFIXES = ("gateway:/", "endpoints:/")
 
 
+@lru_cache(maxsize=8)
+def _warn_model_catalog_error(uri: str) -> None:
+    _logger.warning(
+        f"Failed to read model prices from MLFLOW_MODEL_CATALOG_URI={uri!r}; using litellm prices.",
+        exc_info=True,
+    )
+
+
 def calculate_cost_by_model_and_token_usage(
-    model_name: str | None, usage: dict[str, int] | None, model_provider: str | None = None
+    model_name: str | None,
+    usage: dict[str, int] | None,
+    model_provider: str | None = None,
+    *,
+    model_region: str | None = None,
 ) -> dict[str, float] | None:
     if not model_name or not usage:
         return None
@@ -370,7 +420,12 @@ def calculate_cost_by_model_and_token_usage(
     if model_name.startswith(_SKIP_COST_PREFIXES):
         return None
 
-    if not model_provider and model_name.startswith(("databricks-", "databricks/")):
+    # OTel attributes can carry non-string provider values. Ignore malformed hints.
+    model_provider = model_provider.lower() if isinstance(model_provider, str) else None
+
+    # Databricks endpoint names are priced from the Databricks catalog, even when the span
+    # names the upstream provider (e.g. Anthropic autolog calling the Databricks AI Gateway).
+    if model_name.startswith(("databricks-", "databricks/")):
         model_provider = "databricks"
 
     prompt_tokens = usage.get(TokenUsageKey.INPUT_TOKENS, 0)
@@ -385,14 +440,56 @@ def calculate_cost_by_model_and_token_usage(
     if (created := usage.get(TokenUsageKey.CACHE_CREATION_INPUT_TOKENS)) is not None:
         cache_kwargs["cache_creation_input_tokens"] = created
 
+    # Pricing expects input tokens to include cache tokens (OpenAI / OTel GenAI semconv), and
+    # subtracts them to get the uncached portion. Some producers report Anthropic-style disjoint
+    # counts, where input tokens exclude cache tokens. Fewer input tokens than cache tokens can
+    # only be disjoint counts, so add the cache tokens back to avoid pricing a negative count.
+    # Disjoint counts where the uncached input is at least the cache tokens are indistinguishable
+    # from inclusive counts, so they are still priced as inclusive.
+    with suppress(TypeError):  # Malformed counts are left for the pricer to reject, as before.
+        cache_tokens = (cached or 0) + (created or 0)
+        if prompt_tokens < cache_tokens:
+            prompt_tokens += cache_tokens
+
+    # The 1-hour cache-creation breakdown is only understood by MLflow's builtin cost_per_token;
+    # litellm's signature does not accept it, so only pass it to the builtin.
+    builtin_cache_kwargs = dict(cache_kwargs)
+    is_regional = isinstance(model_region, str) and model_region.lower() not in ("", "global")
+    if is_regional:
+        builtin_cache_kwargs["vertex_location"] = model_region
+    if (above_1hr := usage.get(TokenUsageKey.CACHE_CREATION_INPUT_TOKENS_ABOVE_1HR)) is not None:
+        builtin_cache_kwargs["cache_creation_input_tokens_above_1hr"] = above_1hr
+
     try:
         import litellm
         from litellm import cost_per_token
     except ImportError:
-        from mlflow.utils.providers import cost_per_token
-
+        cost_per_token = builtin_cost_per_token
         litellm = None
+        cache_kwargs = builtin_cache_kwargs
 
+    result = None
+    # litellm doesn't read MLFLOW_MODEL_CATALOG_URI and would otherwise shadow a catalog the user
+    # configured (e.g. by reporting unknown ollama models as free), so prices that catalog lists
+    # take precedence. Vertex calls also check the historical Gemini catalog before any
+    # other pricing source, even without litellm. Other builtin lookups already read the URI.
+    if model_provider and (litellm is not None or model_provider == "vertex_ai"):
+        providers = ("vertex_ai", "gemini") if model_provider == "vertex_ai" else (model_provider,)
+        for provider in providers:
+            try:
+                result = _cost_per_token_from_custom_catalog(
+                    model=model_name,
+                    provider=provider,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    **builtin_cache_kwargs,
+                )
+            except Exception:
+                _warn_model_catalog_error(MLFLOW_MODEL_CATALOG_URI.get())
+            if result is not None:
+                break
+
+    priced_by_litellm = litellm is not None and result is None
     if litellm is not None:
         original_suppress = getattr(litellm, "suppress_debug_info")
 
@@ -404,14 +501,13 @@ def calculate_cost_by_model_and_token_usage(
 
         # When provider is known, try it first — this is a fast single-provider lookup
         # and avoids the slower all-provider scan.
-        result = None
-        if model_provider:
+        if result is None and model_provider:
             try:
                 result = cost_per_token(
                     model=model_name,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
-                    custom_llm_provider=model_provider.lower(),
+                    custom_llm_provider=model_provider,
                     **cache_kwargs,
                 )
             except Exception:
@@ -433,11 +529,48 @@ def calculate_cost_by_model_and_token_usage(
         if litellm is not None:
             litellm.suppress_debug_info = original_suppress
 
+    # Keep LiteLLM's tier/modality-aware base price on every version, including versions
+    # without vertex_location. Apply the catalog uplift ourselves, exactly once.
+    if priced_by_litellm and result is not None and is_regional:
+        with suppress(Exception):
+            info = _lookup_model_info(model_name, model_provider or None)
+            multiplier = (info or {}).get("regional_endpoint_uplift_multiplier", 1.0)
+            result = tuple(cost * multiplier for cost in result)
+
+    # Relabeling Vertex Gemini calls must not lose aliases from Gemini's catalog.
+    # Limit this fallback to Vertex and these two bundled catalogs, never a cross-provider
+    # scan. Use the matched entry's multiplier (if any), without applying it a second time.
+    if litellm is not None and result is None and model_provider == "vertex_ai":
+        for provider in ("vertex_ai", "gemini"):
+            if info := _get_catalog_entry(_load_bundled_provider(provider), model_name):
+                with suppress(Exception):
+                    result = _cost_from_model_info(
+                        info,
+                        prompt_tokens,
+                        completion_tokens,
+                        cache_read_input_tokens=cache_kwargs.get("cache_read_input_tokens"),
+                        cache_creation_input_tokens=cache_kwargs.get("cache_creation_input_tokens"),
+                        cache_creation_input_tokens_above_1hr=builtin_cache_kwargs.get(
+                            "cache_creation_input_tokens_above_1hr"
+                        ),
+                        vertex_location=model_region,
+                    )
+                if result is not None:
+                    break
+
     if result is None:
         _logger.debug(f"Failed to calculate cost for model {model_name}")
         return None
 
     input_cost_usd, output_cost_usd = result
+    # A negative cost would silently cancel out other spans when costs are aggregated.
+    if input_cost_usd < 0 or output_cost_usd < 0:
+        _logger.debug(
+            f"Discarding negative cost for model {model_name}: "
+            f"input_cost={input_cost_usd}, output_cost={output_cost_usd}"
+        )
+        return None
+
     return {
         CostKey.INPUT_COST: input_cost_usd,
         CostKey.OUTPUT_COST: output_cost_usd,
@@ -905,6 +1038,22 @@ def parse_trace_id_v4(trace_id: str | None) -> tuple[str | None, str | None]:
     return None, trace_id
 
 
+def serialize_session_id(session_id: Any) -> Any:
+    """
+    Convert a session ID to its trace metadata form. A list identifies a hierarchical session
+    (outermost level first) and is stored as a compact JSON array string. Any other value is
+    returned unchanged to preserve the existing handling of non-list session IDs.
+    """
+    if not isinstance(session_id, list):
+        return session_id
+    if session_id and all(isinstance(level, str) for level in session_id):
+        return json.dumps(session_id, separators=(",", ":"), ensure_ascii=False)
+    raise MlflowException.invalid_parameter_value(
+        "The `session_id` parameter must be a string or a non-empty list of strings, "
+        f"but got {session_id!r}."
+    )
+
+
 def construct_trace_id_v4(location: str, trace_id: str) -> str:
     """
     Construct a trace ID for the given location and trace ID.
@@ -934,21 +1083,25 @@ def set_span_model_attribute(span: LiveSpan, inputs: dict[str, Any]) -> None:
 def should_compute_cost_client_side() -> bool:
     """Whether LLM cost should be computed on the client side.
 
-    Returns True only for Databricks backends where server-side
-    translate_span_when_storing() does not run. For non-Databricks backends,
-    cost is computed server-side in sqlalchemy_store.log_spans().
+    Databricks and SageMaker MLflow tracking backends need client-side cost.
+    Other backends compute it in translate_span_when_storing(), called by
+    SqlAlchemyStore._log_spans_once() before the span is saved.
     """
     from mlflow.tracking._tracking_service.utils import get_tracking_uri
-    from mlflow.utils.uri import is_databricks_uri
+    from mlflow.utils.uri import is_databricks_uri, is_sagemaker_mlflow_tracking_uri
 
-    return is_databricks_uri(get_tracking_uri())
+    tracking_uri = get_tracking_uri()
+    return is_databricks_uri(tracking_uri) or is_sagemaker_mlflow_tracking_uri(tracking_uri)
 
 
 def set_span_cost_attribute(span: LiveSpan) -> None:
     """
-    Set the cost attribute on a span using calculated cost information.
+    Set the calculated cost on a span unless a cost was already provided.
     """
     try:
+        # An explicitly set null cost should not be replaced by a calculated cost.
+        if SpanAttributeKey.LLM_COST in span._span.attributes:
+            return
         if cost := calculate_span_cost(span):
             span.set_attribute(SpanAttributeKey.LLM_COST, cost)
     except Exception as e:

@@ -127,7 +127,7 @@ def model_version_from_uc_native_proto(uc_proto: ModelVersionInfo) -> ModelVersi
         status=uc_model_version_status_to_string(uc_proto.status),
         aliases=[alias.alias_name for alias in (uc_proto.aliases or [])],
         tags=[ModelVersionTag(key=tag.key, value=tag.value) for tag in (uc_proto.tags or [])],
-        model_id=uc_proto.model_id,
+        model_id=uc_proto.model_id or None,
         params=[
             ModelParam(key=param.name, value=param.value) for param in (uc_proto.model_params or [])
         ],
@@ -484,7 +484,13 @@ class UcNativeModelRegistryStore(UcModelRegistryStore):
             full_name,
             storage_location=model_version.storage_location,
         )
-        store.log_artifacts(local_dir=local_model_dir, artifact_path="")
+        self._upload_model_version_files(
+            full_name=full_name,
+            version=created_version,
+            store=store,
+            local_model_dir=local_model_dir,
+            source=source,
+        )
         finalize_req = message_to_json(
             FinalizeModelVersion(full_name=full_name, version=created_version)
         )

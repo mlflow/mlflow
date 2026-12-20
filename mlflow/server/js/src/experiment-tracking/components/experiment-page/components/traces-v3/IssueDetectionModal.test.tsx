@@ -8,8 +8,13 @@ import { useCreateSecret } from '../../../../../gateway/hooks/useCreateSecret';
 import { useEndpointsQuery } from '../../../../../gateway/hooks/useEndpointsQuery';
 import { useModelsQuery } from '../../../../../gateway/hooks/useModelsQuery';
 import { useApiKeyConfiguration } from '../../../../../gateway/components/model-configuration/hooks/useApiKeyConfiguration';
+import { useIssueDetectionSettings } from '../../../../pages/experiment-issues/useIssueDetectionSettings';
+import { defaultIssueDetectionSettings } from '../../../../pages/experiment-issues/issueDetectionSettings';
 
 jest.mock('./hooks/useInvokeIssueDetection');
+jest.mock('../../../../pages/experiment-issues/useIssueDetectionSettings', () => ({
+  useIssueDetectionSettings: jest.fn(),
+}));
 jest.mock('../../../../../gateway/hooks/useCreateSecret');
 jest.mock('../../../../../gateway/hooks/useEndpointsQuery', () => ({
   useEndpointsQuery: jest.fn(),
@@ -25,14 +30,17 @@ jest.mock('../../../SelectTracesModal', () => ({
   SelectTracesModal: ({
     onClose,
     onSuccess,
+    maxTraceCount,
     defaultGroupBySession,
   }: {
     onClose: () => void;
     onSuccess: (traceIds: string[]) => void;
+    maxTraceCount?: number;
     defaultGroupBySession?: boolean;
   }) => (
     <div data-testid="select-traces-modal">
       <div data-testid="default-group-by-session">{String(defaultGroupBySession)}</div>
+      <div data-testid="max-trace-count">{String(maxTraceCount)}</div>
       <button data-testid="select-traces-cancel" onClick={onClose}>
         Cancel
       </button>
@@ -58,9 +66,13 @@ describe('IssueDetectionModal', () => {
     await userEvent.click(screen.getByTestId('model-option-anthropic-claude-opus-4-8'));
   };
 
+  const mockSettings = (settings = defaultIssueDetectionSettings()) =>
+    jest.mocked(useIssueDetectionSettings).mockReturnValue({ data: settings, isLoading: false, error: null } as any);
+
   beforeEach(() => {
     jest.clearAllMocks();
     clearSubmittedIssueDetectionJob();
+    mockSettings();
     jest.mocked(useEndpointsQuery).mockReturnValue({ data: [], isLoading: false, refetch: jest.fn() } as any);
     jest.mocked(useModelsQuery).mockImplementation(
       ({ provider } = {}) =>
@@ -232,23 +244,81 @@ describe('IssueDetectionModal', () => {
     expect(screen.queryByTestId('api-key-view')).not.toBeInTheDocument();
   });
 
-  test('submits all categories and the saved secret for direct providers', async () => {
+  test('submits the saved secret for direct providers, leaving categories and priorities to the server', async () => {
+    // DetectIssues reads the experiment's saved settings itself, so the dialog sends none.
+    mockSettings({ ...defaultIssueDetectionSettings(), instructions: 'Only report high severity issues.' });
     renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
 
     await userEvent.click(screen.getByText('Run Analysis').closest('button')!);
 
     await waitFor(() => {
       expect(mockInvokeIssueDetection).toHaveBeenCalledWith(
-        expect.objectContaining({
-          categories: ['correctness', 'latency', 'execution', 'adherence', 'relevance', 'safety'],
+        {
+          experimentId: 'exp-123',
+          traceIds: ['trace-1'],
           provider: 'openai',
           model: 'gpt-5.6-sol',
           secret_id: 'secret-123',
           endpoint_name: undefined,
-        }),
+        },
         expect.any(Object),
       );
     });
+  });
+
+  test('analysis can start while the settings are still loading', async () => {
+    // The server reads them when the run starts, so the dialog has nothing to wait for.
+    jest.mocked(useIssueDetectionSettings).mockReturnValue({ data: undefined, isLoading: true, error: null } as any);
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
+
+    await userEvent.click(screen.getByText('Run Analysis').closest('button')!);
+
+    await waitFor(() => expect(mockInvokeIssueDetection).toHaveBeenCalled());
+  });
+
+  test('saved settings that select nothing disclose the fallback where the run is started', async () => {
+    // Raised in review: the stored value and the sent value differ in this one case, and the
+    // settings modal is not open when someone launches a run a week after saving.
+    mockSettings({
+      instructions: '',
+      categories: {
+        correctness: false,
+        latency: false,
+        execution: false,
+        adherence: false,
+        relevance: false,
+        safety: false,
+        cost: false,
+      },
+    });
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
+
+    expect(
+      screen.getByText(
+        "This experiment's issue detection settings have no focus area selected, so this run considers all of them.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  test('ordinary settings do not claim a fallback that is not happening', async () => {
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
+
+    expect(screen.queryByText(/no focus area selected/)).not.toBeInTheDocument();
+  });
+
+  test('settings that failed to load neither block the run nor warn about it', async () => {
+    // The server reads the saved settings when the run starts, so a failed read here changes
+    // nothing about the run.
+    jest
+      .mocked(useIssueDetectionSettings)
+      .mockReturnValue({ data: undefined, isLoading: false, error: new Error('nope') } as any);
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
+
+    expect(screen.queryByText(/could not be read/)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByText('Run Analysis').closest('button')!);
+
+    await waitFor(() => expect(mockInvokeIssueDetection).toHaveBeenCalled());
   });
 
   test('shows a low-trace tip when fewer than 10 traces are selected', () => {
@@ -267,8 +337,40 @@ describe('IssueDetectionModal', () => {
     expect(screen.queryByTestId('low-trace-warning')).not.toBeInTheDocument();
   });
 
+  test('a selection over the DetectIssues limit cannot be run, and says why', async () => {
+    const ids = Array.from({ length: 501 }, (_, i) => `trace-${i}`);
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={ids} />);
+
+    expect(screen.getByTestId('too-many-traces-warning')).toHaveTextContent(
+      'You selected 501 traces. A run analyzes at most 500, so select fewer traces to continue.',
+    );
+    const runButton = screen.getByText('Run Analysis').closest('button')!;
+    expect(runButton).toBeDisabled();
+    await userEvent.click(runButton);
+    expect(mockInvokeIssueDetection).not.toHaveBeenCalled();
+  });
+
+  test('a selection at the DetectIssues limit can be run', async () => {
+    const ids = Array.from({ length: 500 }, (_, i) => `trace-${i}`);
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={ids} />);
+
+    expect(screen.queryByTestId('too-many-traces-warning')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText('Run Analysis').closest('button')!);
+
+    await waitFor(() => expect(mockInvokeIssueDetection).toHaveBeenCalled());
+    expect((mockInvokeIssueDetection.mock.calls[0][0] as { traceIds: string[] }).traceIds).toHaveLength(500);
+  });
+
+  test('trace selection is capped at the DetectIssues limit', async () => {
+    renderWithDesignSystem(<IssueDetectionModal {...defaultProps} initialSelectedTraceIds={['trace-1']} />);
+
+    await userEvent.click(screen.getByTestId('traces-card'));
+
+    expect(screen.getByTestId('max-trace-count')).toHaveTextContent('500');
+  });
+
   test('records submitted background job when form is submitted', async () => {
-    const onClose = jest.fn();
+    const onClose = jest.fn(() => expect(getSubmittedIssueDetectionJob()?.jobId).toBe('job-123'));
     renderWithDesignSystem(
       <IssueDetectionModal {...defaultProps} onClose={onClose} initialSelectedTraceIds={['trace-1']} />,
     );
@@ -281,11 +383,29 @@ describe('IssueDetectionModal', () => {
 
     expect(getSubmittedIssueDetectionJob()).toEqual({
       experimentId: 'exp-123',
+      workspace: null,
       jobId: 'job-123',
       runId: 'run-456',
       traceCount: 1,
       submittedAtMs: expect.any(Number),
     });
+  });
+
+  test('a run with no recorded job closes the dialog without recording a job', async () => {
+    mockInvokeIssueDetection.mockImplementation((_request, options) => {
+      (options as { onSuccess?: (response: { job_id?: string; run_id: string }) => void })?.onSuccess?.({
+        run_id: 'run-456',
+      });
+    });
+    const onClose = jest.fn();
+    renderWithDesignSystem(
+      <IssueDetectionModal {...defaultProps} onClose={onClose} initialSelectedTraceIds={['trace-1']} />,
+    );
+
+    await userEvent.click(screen.getByText('Run Analysis').closest('button')!);
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(getSubmittedIssueDetectionJob()).toBeNull();
   });
 
   test('passes defaultGroupBySession prop to SelectTracesModal when set to true', async () => {

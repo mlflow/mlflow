@@ -32,6 +32,7 @@ from mlflow.tracing.constant import (
     STREAM_CHUNK_EVENT_VALUE_KEY,
     SpanAttributeKey,
     TraceMetadataKey,
+    TraceTagKey,
 )
 from mlflow.tracing.context import _USER_TRACE_CONTEXT
 from mlflow.tracing.provider import (
@@ -51,6 +52,7 @@ from mlflow.tracing.utils import (
     exclude_immutable_tags,
     get_otel_attribute,
     parse_trace_id_v4,
+    serialize_session_id,
 )
 from mlflow.tracing.utils.search import traces_to_df
 from mlflow.tracking._tracking_service.utils import get_tracking_uri
@@ -1511,7 +1513,7 @@ def update_current_trace(
     response_preview: str | None = None,
     state: TraceState | str | None = None,
     model_id: str | None = None,
-    session_id: str | None = None,
+    session_id: str | list[str] | None = None,
     user: str | None = None,
 ):
     """
@@ -1538,7 +1540,10 @@ def update_current_trace(
         model_id: The ID of the model to associate with the trace. If not set, the active
             model ID is associated with the trace.
         session_id: Session ID to associate with the trace. Stored as metadata under the
-            ``mlflow.trace.session`` key.
+            ``mlflow.trace.session`` key. Pass a list of strings to identify the session at
+            multiple hierarchy levels, outermost first, e.g.
+            ``mlflow.update_current_trace(session_id=["trip-2", "ep-2"])``; it is stored as a
+            JSON array string, which counts toward the 250-character session ID limit.
         user: User identifier to associate with the trace. Stored as metadata under the
             ``mlflow.trace.user`` key.
 
@@ -1546,7 +1551,7 @@ def update_current_trace(
 
         You can use this function either within a function decorated with ``@mlflow.trace`` or
         within the scope of the `with mlflow.start_span` context manager. If there is no active
-        trace found, this function will raise an exception.
+        trace found, this function logs a warning and returns without updating any trace.
 
         Using within a function decorated with `@mlflow.trace`:
 
@@ -1635,7 +1640,7 @@ def update_current_trace(
     metadata = dict(metadata) if metadata else {}
 
     if session_id is not None:
-        metadata[TraceMetadataKey.TRACE_SESSION] = session_id
+        metadata[TraceMetadataKey.TRACE_SESSION] = serialize_session_id(session_id)
     if user is not None:
         metadata[TraceMetadataKey.TRACE_USER] = user
     if model_id:
@@ -1984,7 +1989,15 @@ def _merge_trace(
     with trace_manager.get_trace(target_trace_id) as parent_trace:
         # Order of merging is important to ensure the parent trace's metadata is
         # not overwritten by the child trace's metadata if they have the same key.
-        parent_trace.info.tags = trace.info.tags | parent_trace.info.tags
+        # MLflow system tags (e.g. mlflow.artifactLocation) describe the child trace's own
+        # storage and identity, so they must not propagate to the parent trace. Linked prompts
+        # describe the merged spans, which now belong to the parent, so they are kept.
+        child_tags = {
+            k: v
+            for k, v in trace.info.tags.items()
+            if not k.startswith("mlflow.") or k == TraceTagKey.LINKED_PROMPTS
+        }
+        parent_trace.info.tags = child_tags | parent_trace.info.tags
         parent_trace.info.trace_metadata = {
             **trace.info.request_metadata,
             **parent_trace.info.trace_metadata,

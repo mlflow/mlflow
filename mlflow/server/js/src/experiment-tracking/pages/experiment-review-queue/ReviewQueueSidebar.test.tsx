@@ -81,6 +81,12 @@ describe('ReviewQueueSidebar', () => {
     expect(screen.queryByText('Beta')).toBeNull();
   });
 
+  it('points to All queues when the My-queues filter matches nothing', () => {
+    renderSidebar({ reviewer: 'dave' });
+    fireEvent.click(screen.getByText('My queues'));
+    expect(screen.getByText("You don't own any queues yet. Switch to All queues to find other queues.")).toBeTruthy();
+  });
+
   it('sorts by name and toggles direction when the Queue header is clicked', () => {
     renderSidebar();
     const order = () => screen.getAllByText(/^(Alpha|Beta|Gamma)$/).map((el) => el.textContent);

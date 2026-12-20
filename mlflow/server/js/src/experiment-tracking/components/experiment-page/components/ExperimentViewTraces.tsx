@@ -23,12 +23,18 @@ export const ExperimentViewTraces = ({ experimentIds }: { experimentIds: string[
 };
 
 const TracesComponent = ({ experimentIds }: { experimentIds: string[] }) => {
-  const { loading: isLoadingExperiment } = useGetExperimentQuery({
+  const { data: experiment, loading: isLoadingExperiment } = useGetExperimentQuery({
     experimentId: experimentIds[0],
   });
 
   if (shouldUseTracesV4Tab()) {
-    return <TracesV4Tab experimentId={experimentIds[0]} isLoadingExperiment={isLoadingExperiment} />;
+    return (
+      <TracesV4Tab
+        experimentId={experimentIds[0]}
+        isLoadingExperiment={isLoadingExperiment}
+        sessionHierarchy={experiment?.tags?.find(({ key }) => key === 'mlflow.experiment.sessionHierarchy')?.value}
+      />
+    );
   }
 
   return <TracesV3View experimentIds={experimentIds} isLoadingExperiment={isLoadingExperiment} />;

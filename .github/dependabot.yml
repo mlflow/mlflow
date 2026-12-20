@@ -12,7 +12,14 @@ updates:
       - "/"
       - "/.github/actions/*"
     schedule:
-      interval: monthly
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Tokyo
+    labels:
+      - dependencies
+      - github-actions
+      - auto-repair
     # Match the 7-day package cooldown used for Python (exclude-newer) and
     # JavaScript (min-release-age) dependencies.
     cooldown:
