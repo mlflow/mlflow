@@ -26,6 +26,7 @@ import { useGetTracesById } from '@databricks/web-shared/model-trace-explorer';
 import { FormattedMessage, useIntl, type IntlShape } from 'react-intl';
 
 import { displayUser } from './hooks/useReviewer';
+import { ReviewQueueAutoAssignModal } from './ReviewQueueAutoAssignModal';
 import { ReviewQueueEmptyState } from './ReviewQueueEmptyState';
 import { ReviewQueueItemAssigneesModal } from './ReviewQueueItemAssigneesModal';
 import type { ReviewQueueItem, ReviewStatus } from './types';
@@ -236,6 +237,8 @@ export const ReviewQueueList = ({
   const selectionAnchor = useRef<string>();
   const selectable = Boolean(onRemoveItems);
   const [editingAssignees, setEditingAssignees] = useState<ReviewQueueItem>();
+  const [autoAssign, setAutoAssign] = useState<{ itemIds?: string[] }>();
+  const canAutoAssign = canAssignItems && Boolean(queueReviewers?.length) && items.length > 0;
 
   const [sortKey, setSortKey] = useState<ColumnKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDirection>('none');
@@ -507,6 +510,17 @@ export const ReviewQueueList = ({
                         />
                       </DropdownMenu.Item>
                     )}
+                    {canAutoAssign && (
+                      <DropdownMenu.Item
+                        componentId="mlflow.experiment-review-queue.list.auto-assign"
+                        onClick={() => setAutoAssign({})}
+                      >
+                        <FormattedMessage
+                          defaultMessage="Auto-assign items"
+                          description="Review queue settings action to automatically assign queue items"
+                        />
+                      </DropdownMenu.Item>
+                    )}
                     {onDeleteQueue && (
                       <DropdownMenu.Item danger componentId={`${CID}.delete-queue`} onClick={onDeleteQueue}>
                         <FormattedMessage
@@ -566,6 +580,18 @@ export const ReviewQueueList = ({
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Root>
+          )}
+          {canAutoAssign && selected.size > 0 && (
+            <Button
+              componentId="mlflow.experiment-review-queue.list.auto-assign-selected"
+              disabled={selected.size > 100}
+              onClick={() => setAutoAssign({ itemIds: [...selected] })}
+            >
+              <FormattedMessage
+                defaultMessage="Auto-assign selected"
+                description="Review queue action to auto-assign only selected items"
+              />
+            </Button>
           )}
           {selectable && selected.size > 0 && (
             <Tooltip
@@ -723,6 +749,14 @@ export const ReviewQueueList = ({
             </Table>
           </div>
         </>
+      )}
+      {autoAssign && queueReviewers && items[0] && (
+        <ReviewQueueAutoAssignModal
+          queueId={items[0].queue_id}
+          reviewers={queueReviewers}
+          itemIds={autoAssign.itemIds}
+          onClose={() => setAutoAssign(undefined)}
+        />
       )}
       {editingAssignees && queueReviewers && (
         <ReviewQueueItemAssigneesModal

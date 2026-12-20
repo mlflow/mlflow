@@ -1205,6 +1205,12 @@ module.exports = {
   "mlflow.experiment-page.header.docs-link-button": "",
 
   // -- mlflow.experiment-review-queue --
+  "mlflow.experiment-review-queue.auto-assign.error": "",
+  "mlflow.experiment-review-queue.auto-assign.modal": "",
+  "mlflow.experiment-review-queue.auto-assign.preview": "",
+  "mlflow.experiment-review-queue.auto-assign.reviewers": "",
+  "mlflow.experiment-review-queue.auto-assign.reviewers-per-item": "",
+  "mlflow.experiment-review-queue.auto-assign.strategy": "",
   "mlflow.experiment-review-queue.delete-queue-confirm": "",
   "mlflow.experiment-review-queue.empty-state-manage-questions": "",
   "mlflow.experiment-review-queue.empty-state-new-queue": "",
@@ -1213,6 +1219,8 @@ module.exports = {
   "mlflow.experiment-review-queue.item-assignees.modal": "",
   "mlflow.experiment-review-queue.item-assignees.reviewers": "",
   "mlflow.experiment-review-queue.list.assignees-header": "",
+  "mlflow.experiment-review-queue.list.auto-assign": "",
+  "mlflow.experiment-review-queue.list.auto-assign-selected": "",
   "mlflow.experiment-review-queue.list.edit-assignees": "",
   "mlflow.experiment-review-queue.sidebar.search": "",
 
