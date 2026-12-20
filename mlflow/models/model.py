@@ -60,7 +60,7 @@ from mlflow.utils.environment import (
     _remove_requirements,
     _write_requirements_to_file,
 )
-from mlflow.utils.file_utils import TempDir
+from mlflow.utils.file_utils import TempDir, local_file_uri_to_path
 from mlflow.utils.logging_utils import eprint
 from mlflow.utils.mlflow_tags import MLFLOW_MODEL_IS_EXTERNAL
 from mlflow.utils.uri import (
@@ -892,10 +892,12 @@ class Model:
         """
 
         # Check if the path is a local directory and not remote
-        sep = os.path.sep
-        path = str(path).rstrip(sep)
+        path = str(path)
         path_scheme = urlparse(path).scheme
-        if (not path_scheme or path_scheme == "file") and not os.path.exists(path):
+        sep = "/" if path_scheme == "file" else os.path.sep
+        local_path = local_file_uri_to_path(path) if path_scheme == "file" else path.rstrip(sep)
+        path = path.rstrip(sep)
+        if (not path_scheme or path_scheme == "file") and not os.path.exists(local_path):
             raise MlflowException(
                 f'Could not find an "{MLMODEL_FILE_NAME}" configuration file at "{path}"',
                 RESOURCE_DOES_NOT_EXIST,

@@ -86,6 +86,56 @@ def test_model_save_load():
     assert m.to_yaml() == o.to_yaml()
 
 
+@pytest.mark.parametrize("dirname", ["model", "model with spaces", "model%20name", "mødel"])
+@pytest.mark.parametrize("suffix", ["", "/", "/MLmodel"])
+def test_model_load_file_uri(tmp_path, dirname, suffix):
+    model_dir = tmp_path / dirname
+    model_dir.mkdir()
+    model = Model(flavors={"test": {"key": "value"}}, metadata={"source": dirname})
+    model.save(model_dir / "MLmodel")
+
+    assert Model.load(model_dir.as_uri() + suffix) == model
+
+
+@pytest.mark.parametrize("suffix", ["", "/MLmodel"])
+@pytest.mark.parametrize("path_type", ["str", "pathlib", "relative"])
+def test_model_load_local_path(tmp_path, monkeypatch, suffix, path_type):
+    model_dir = tmp_path / "model with spaces"
+    model_dir.mkdir()
+    model = Model(flavors={"test": {"key": "value"}})
+    model.save(model_dir / "MLmodel")
+    path = str(model_dir / "MLmodel" if suffix else model_dir)
+    if path_type == "pathlib":
+        path = pathlib.Path(path)
+    elif path_type == "relative":
+        monkeypatch.chdir(tmp_path)
+        path = os.path.relpath(path)
+
+    assert Model.load(path) == model
+
+
+@pytest.mark.parametrize("suffix", ["", "/MLmodel"])
+@pytest.mark.parametrize("as_uri", [False, True])
+def test_model_load_missing_local_path(tmp_path, suffix, as_uri):
+    missing_path = tmp_path / "missing model"
+    if suffix:
+        missing_path /= "MLmodel"
+    path = missing_path.as_uri() if as_uri else str(missing_path)
+
+    with pytest.raises(MlflowException, match='Could not find an "MLmodel"') as exc:
+        Model.load(path)
+
+    assert exc.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+    assert path in str(exc.value)
+
+
+def test_model_load_file_uri_without_mlmodel(tmp_path):
+    with pytest.raises(MlflowException, match="No such artifact: 'MLmodel'") as exc:
+        Model.load(tmp_path.as_uri())
+
+    assert exc.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+
+
 def test_model_load_remote(tmp_path, mock_s3_bucket):
     model = Model(
         artifact_path="model",
