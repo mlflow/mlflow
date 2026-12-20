@@ -1,7 +1,7 @@
+import { expect, it, jest } from '@jest/globals';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { displayErrorNotification, type FeedbackAssessment } from '@databricks/web-shared/model-trace-explorer';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
-import { expect, it, jest } from '@jest/globals';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'react-intl';
