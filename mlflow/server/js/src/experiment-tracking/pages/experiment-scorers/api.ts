@@ -151,12 +151,6 @@ export async function registerScorer(experimentId: string, scorer: ScorerConfig)
     .catch(catchNetworkErrorIfExists);
 }
 
-export async function getRegisteredScorer(experimentId: string, name: string, version: number): Promise<MLflowScorer> {
-  const params = new URLSearchParams({ experiment_id: experimentId, name, version: String(version) });
-  const { scorer } = await fetchAPI(getAjaxUrl(`ajax-api/3.0/mlflow/scorers/get?${params.toString()}`));
-  return scorer;
-}
-
 /**
  * Delete scheduled scorers for an experiment
  */

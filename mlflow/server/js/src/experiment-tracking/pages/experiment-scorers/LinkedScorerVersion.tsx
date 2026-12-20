@@ -18,10 +18,8 @@ export const LinkedScorerVersion = ({
   const { theme } = useDesignSystemTheme();
   const query = useQuery({
     queryKey: ['mlflow', 'registered-scorer', experimentId, name, version],
-    queryFn: async () => {
-      const { scorer } = await getRegisteredScorer(experimentId, name, version);
-      return transformScorerConfig(convertMLflowScorerToConfig(scorer));
-    },
+    queryFn: () => getRegisteredScorer(experimentId, name, version),
+    select: ({ scorer }) => transformScorerConfig(convertMLflowScorerToConfig(scorer)),
     retry: false,
   });
 
