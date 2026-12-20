@@ -1,10 +1,10 @@
 import json
-import time
 import uuid
 from pathlib import Path
 from unittest import mock
 
 import pytest
+import sqlalchemy
 
 from mlflow.entities import (
     BudgetAction,
@@ -66,6 +66,7 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, Gatewa
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.tracing.constant import TraceMetadataKey
+from mlflow.utils.crypto import KEKManager
 from mlflow.utils.workspace_context import WorkspaceContext
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
@@ -1343,6 +1344,113 @@ def test_detach_nonexistent_mapping_raises(store: SqlAlchemyStore):
     assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
 
 
+@pytest.mark.parametrize(
+    ("linkage_type", "expected_linkages"),
+    [
+        (None, set()),
+        ("PRIMARY", {GatewayModelLinkageType.FALLBACK}),
+        ("FALLBACK", {GatewayModelLinkageType.PRIMARY}),
+    ],
+    ids=["all-linkages", "primary-only", "fallback-only"],
+)
+def test_detach_model_with_multiple_linkages(
+    store: SqlAlchemyStore, workspaces_enabled, linkage_type, expected_linkages
+):
+    secret = store.create_gateway_secret(
+        secret_name="multi-link-key", secret_value={"api_key": "value"}
+    )
+    model = store.create_gateway_model_definition(
+        name="multi-link-model", secret_id=secret.secret_id, provider="openai", model_name="gpt-4o"
+    )
+    other_model = store.create_gateway_model_definition(
+        name="other-link-model",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="gpt-4o-mini",
+    )
+    primary_config = GatewayEndpointModelConfig(
+        model_definition_id=model.model_definition_id,
+        linkage_type=GatewayModelLinkageType.PRIMARY,
+        weight=1.0,
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="multi-link-endpoint",
+        model_configs=[
+            primary_config,
+            GatewayEndpointModelConfig(
+                model_definition_id=model.model_definition_id,
+                linkage_type=GatewayModelLinkageType.FALLBACK,
+                fallback_order=1,
+            ),
+            GatewayEndpointModelConfig(
+                model_definition_id=other_model.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+        ],
+    )
+    other_endpoint = store.create_gateway_endpoint(
+        name="other-link-endpoint", model_configs=[primary_config]
+    )
+
+    if workspaces_enabled:
+        with WorkspaceContext(f"other-workspace-{uuid.uuid4().hex}"):
+            with pytest.raises(MlflowException, match="GatewayEndpoint not found") as exc:
+                store.detach_model_from_endpoint(
+                    endpoint_id=endpoint.endpoint_id,
+                    model_definition_id=model.model_definition_id,
+                    linkage_type=linkage_type,
+                )
+            assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+    store.detach_model_from_endpoint(
+        endpoint_id=endpoint.endpoint_id,
+        model_definition_id=model.model_definition_id,
+        linkage_type=linkage_type,
+    )
+
+    remaining = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).model_mappings
+    assert {
+        mapping.linkage_type
+        for mapping in remaining
+        if mapping.model_definition_id == model.model_definition_id
+    } == expected_linkages
+    assert [
+        mapping.model_definition_id
+        for mapping in remaining
+        if mapping.model_definition_id != model.model_definition_id
+    ] == [other_model.model_definition_id]
+    other_mappings = store.get_gateway_endpoint(
+        endpoint_id=other_endpoint.endpoint_id
+    ).model_mappings
+    assert [mapping.model_definition_id for mapping in other_mappings] == [
+        model.model_definition_id
+    ]
+    assert (
+        store.get_gateway_model_definition(model.model_definition_id).model_definition_id
+        == model.model_definition_id
+    )
+
+    with pytest.raises(MlflowException, match="not attached") as exc:
+        store.detach_model_from_endpoint(
+            endpoint_id=endpoint.endpoint_id,
+            model_definition_id=model.model_definition_id,
+            linkage_type=linkage_type,
+        )
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+
+@pytest.mark.parametrize("linkage_type", [None, "PRIMARY"])
+def test_detach_model_from_missing_endpoint_raises(store: SqlAlchemyStore, linkage_type):
+    with pytest.raises(MlflowException, match="GatewayEndpoint not found") as exc:
+        store.detach_model_from_endpoint(
+            endpoint_id="missing-endpoint",
+            model_definition_id="missing-model",
+            linkage_type=linkage_type,
+        )
+    assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+
 # =============================================================================
 # Binding Operations
 # =============================================================================
@@ -1718,29 +1826,82 @@ def _create_cached_endpoint(store: SqlAlchemyStore, name: str):
 
 
 @pytest.mark.parametrize("setting", ["exclude_content", "usage_tracking"])
-def test_endpoint_config_reflects_tracing_changes_after_cache_expiry(
+def test_endpoint_config_reflects_tracing_changes_from_another_store(
     store: SqlAlchemyStore, tmp_path: Path, setting: str
 ):
     gateway_store = type(store)(store.db_uri, (tmp_path / "gateway-artifacts").as_uri())
     endpoint = _create_cached_endpoint(store, "cross-worker-endpoint")
-    cached_at = time.time()
-    with mock.patch("mlflow.store.tracking._secret_cache.time.time", return_value=cached_at):
-        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
-        assert (config.usage_tracking, config.exclude_content) == (True, False)
+    config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+    assert (config.usage_tracking, config.exclude_content) == (True, False)
 
-        store.update_gateway_endpoint(
-            endpoint_id=endpoint.endpoint_id, **{setting: setting == "exclude_content"}
-        )
-        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
-        assert (config.usage_tracking, config.exclude_content) == (True, False)
+    store.update_gateway_endpoint(
+        endpoint_id=endpoint.endpoint_id, **{setting: setting == "exclude_content"}
+    )
+    config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
+    expected_settings = (True, True) if setting == "exclude_content" else (False, False)
+    assert (config.usage_tracking, config.exclude_content) == expected_settings
 
-    with mock.patch(
-        "mlflow.store.tracking._secret_cache.time.time",
-        return_value=cached_at + gateway_store.secret_cache._ttl + 1,
-    ):
-        config = get_endpoint_config(endpoint_name=endpoint.name, store=gateway_store)
-        expected_settings = (True, True) if setting == "exclude_content" else (False, False)
-        assert (config.usage_tracking, config.exclude_content) == expected_settings
+
+def test_endpoint_config_reflects_changes_from_another_store(
+    store: SqlAlchemyStore, tmp_path: Path
+):
+    # Each server worker has its own store and cache; a mutation handled by one worker
+    # must be visible to the others on their next call.
+    other_store = type(store)(store.db_uri, (tmp_path / "other-artifacts").as_uri())
+    secret = store.create_gateway_secret(
+        secret_name="cross-store-key", secret_value={"api_key": "sk-old"}, provider="openai"
+    )
+    model_def = store.create_gateway_model_definition(
+        name="cross-store-model",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="model-a",
+    )
+    fallback_def = store.create_gateway_model_definition(
+        name="cross-store-fallback",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="model-fallback",
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="cross-store-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+            GatewayEndpointModelConfig(
+                model_definition_id=fallback_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.FALLBACK,
+                weight=1.0,
+                fallback_order=0,
+            ),
+        ],
+    )
+
+    def resolve():
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=other_store)
+        return sorted((m.model_name, m.secret_value["api_key"]) for m in config.models)
+
+    assert resolve() == [("model-a", "sk-old"), ("model-fallback", "sk-old")]
+
+    store.update_gateway_model_definition(model_def.model_definition_id, model_name="model-b")
+    assert resolve() == [("model-b", "sk-old"), ("model-fallback", "sk-old")]
+
+    store.update_gateway_secret(secret.secret_id, secret_value={"api_key": "sk-new"})
+    assert resolve() == [("model-b", "sk-new"), ("model-fallback", "sk-new")]
+
+    store.detach_model_from_endpoint(
+        endpoint.endpoint_id,
+        fallback_def.model_definition_id,
+        GatewayModelLinkageType.FALLBACK,
+    )
+    assert resolve() == [("model-b", "sk-new")]
+
+    store.delete_gateway_endpoint(endpoint.endpoint_id)
+    with pytest.raises(MlflowException, match="GatewayEndpoint not found"):
+        resolve()
 
 
 def test_get_gateway_endpoint_config_with_auth_config(store: SqlAlchemyStore):
@@ -1942,6 +2103,86 @@ def test_get_gateway_endpoint_config_skips_keyless_model_when_a_primary_has_a_ke
     )
 
 
+def test_get_gateway_endpoint_config_rate_limits_keyless_model_warning(store: SqlAlchemyStore):
+    kept_secret = store.create_gateway_secret(
+        secret_name="kept-key", secret_value={"api_key": "kept"}
+    )
+    deleted_secret = store.create_gateway_secret(
+        secret_name="deleted-key", secret_value={"api_key": "deleted"}
+    )
+    kept_model = store.create_gateway_model_definition(
+        name="kept-model", secret_id=kept_secret.secret_id, provider="openai", model_name="gpt-4"
+    )
+    keyless_model = store.create_gateway_model_definition(
+        name="keyless-model",
+        secret_id=deleted_secret.secret_id,
+        provider="openai",
+        model_name="gpt-4o",
+    )
+    endpoint = store.create_gateway_endpoint(
+        name="warn-once-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+            for model in (kept_model, keyless_model)
+        ],
+    )
+    store.delete_gateway_secret(deleted_secret.secret_id)
+
+    with mock.patch("mlflow.store.tracking.gateway.config_resolver._logger.warning") as warning:
+        for _ in range(3):
+            get_endpoint_config(endpoint_name=endpoint.name, store=store)
+
+    warning.assert_called_once()
+
+
+def test_get_gateway_endpoint_config_query_count_does_not_grow_with_models(
+    store: SqlAlchemyStore,
+):
+    def create_endpoint(name: str, num_models: int):
+        model_configs = []
+        for i in range(num_models):
+            secret = store.create_gateway_secret(
+                secret_name=f"{name}-key-{i}", secret_value={"api_key": f"sk-{i}"}
+            )
+            model_def = store.create_gateway_model_definition(
+                name=f"{name}-model-{i}",
+                secret_id=secret.secret_id,
+                provider="openai",
+                model_name="gpt-4",
+            )
+            model_configs.append(
+                GatewayEndpointModelConfig(
+                    model_definition_id=model_def.model_definition_id,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                    weight=1.0,
+                )
+            )
+        return store.create_gateway_endpoint(name=name, model_configs=model_configs)
+
+    def count_queries(endpoint_name: str) -> int:
+        statements = []
+
+        def record(conn, cursor, statement, *args):
+            statements.append(statement)
+
+        sqlalchemy.event.listen(store.engine, "before_cursor_execute", record)
+        try:
+            config = get_endpoint_config(endpoint_name=endpoint_name, store=store)
+        finally:
+            sqlalchemy.event.remove(store.engine, "before_cursor_execute", record)
+        assert config.endpoint_name == endpoint_name
+        return len(statements)
+
+    single = create_endpoint("single-model-endpoint", 1)
+    multi = create_endpoint("multi-model-endpoint", 4)
+
+    assert count_queries(multi.name) == count_queries(single.name)
+
+
 def test_get_gateway_endpoint_config_experiment_id_is_string(store: SqlAlchemyStore):
     secret = store.create_gateway_secret(
         secret_name="exp-id-test-key", secret_value={"api_key": "value"}
@@ -2047,7 +2288,7 @@ def test_gateway_endpoint_config_roundtrip_no_fallback():
     assert restored == original
 
 
-def test_endpoint_config_cache_hit_skips_db(store: SqlAlchemyStore):
+def test_endpoint_config_cache_hit_skips_decryption(store: SqlAlchemyStore):
     secret = store.create_gateway_secret(
         secret_name="cache-hit-key", secret_value={"api_key": "sk-cache"}
     )
@@ -2069,23 +2310,64 @@ def test_endpoint_config_cache_hit_skips_db(store: SqlAlchemyStore):
     )
 
     # First call populates the cache
-    with mock.patch.object(
-        store, "ManagedSessionMaker", wraps=store.ManagedSessionMaker
-    ) as mock_session:
-        config1 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
-        mock_session.assert_called_once_with()
+    config1 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
     assert config1.endpoint_name == endpoint.name
 
     with (
-        mock.patch.object(store, "ManagedSessionMaker") as mock_session,
+        mock.patch("mlflow.store.tracking.gateway.config_resolver.KEKManager") as mock_kek,
         mock.patch("mlflow.store.tracking.gateway.config_resolver._decrypt_secret") as mock_decrypt,
     ):
         config2 = get_endpoint_config(endpoint_name=endpoint.name, store=store)
-        mock_session.assert_not_called()
+        mock_kek.assert_not_called()
         mock_decrypt.assert_not_called()
 
     assert config2.endpoint_name == config1.endpoint_name
     assert config2.models[0].secret_value == config1.models[0].secret_value
+
+
+def test_endpoint_config_cold_call_derives_kek_once(store: SqlAlchemyStore):
+    model_defs = []
+    for i in range(3):
+        secret = store.create_gateway_secret(
+            secret_name=f"cold-kek-key-{i}", secret_value={"api_key": f"sk-{i}"}
+        )
+        model_defs.append(
+            store.create_gateway_model_definition(
+                name=f"cold-kek-model-{i}",
+                secret_id=secret.secret_id,
+                provider="openai",
+                model_name="gpt-4",
+            )
+        )
+    endpoint = store.create_gateway_endpoint(
+        name="cold-kek-endpoint",
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_defs[0].model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            ),
+            *(
+                GatewayEndpointModelConfig(
+                    model_definition_id=model_def.model_definition_id,
+                    linkage_type=GatewayModelLinkageType.FALLBACK,
+                    weight=1.0,
+                    fallback_order=order,
+                )
+                for order, model_def in enumerate(model_defs[1:])
+            ),
+        ],
+        fallback_config=FallbackConfig(strategy=FallbackStrategy.SEQUENTIAL, max_attempts=2),
+    )
+    store.secret_cache.clear()
+
+    with mock.patch(
+        "mlflow.store.tracking.gateway.config_resolver.KEKManager", wraps=KEKManager
+    ) as mock_kek:
+        config = get_endpoint_config(endpoint_name=endpoint.name, store=store)
+
+    mock_kek.assert_called_once_with()
+    assert sorted(m.secret_value["api_key"] for m in config.models) == ["sk-0", "sk-1", "sk-2"]
 
 
 def test_endpoint_config_cache_invalidated_on_secret_update(store: SqlAlchemyStore):
@@ -4017,3 +4299,233 @@ def test_sum_gateway_trace_cost_username_and_workspace(store: SqlAlchemyStore):
         start_time_ms=0, end_time_ms=5000, workspace="workspace-p", username="alice"
     )
     assert abs(total - 0.10) < 1e-9
+
+
+@pytest.fixture
+def traffic_weight_models(store):
+    secret = store.create_gateway_secret(
+        secret_name="weight-key", secret_value={"api_key": "value"}
+    )
+    return [
+        store.create_gateway_model_definition(
+            name=f"weight-model-{index}",
+            secret_id=secret.secret_id,
+            provider="openai",
+            model_name="gpt-4",
+        )
+        for index in range(3)
+    ]
+
+
+@pytest.mark.parametrize(
+    "linkage_type", [GatewayModelLinkageType.PRIMARY, GatewayModelLinkageType.FALLBACK]
+)
+@pytest.mark.parametrize("operation", ["create", "update", "attach"])
+@pytest.mark.parametrize("weight", [-1.0, float("nan"), float("inf"), -float("inf")])
+@pytest.mark.parametrize("routing_strategy", [None, RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT])
+def test_endpoint_rejects_invalid_weights_on_write(
+    store, traffic_weight_models, operation, weight, routing_strategy, linkage_type
+):
+    primary = GatewayEndpointModelConfig(
+        model_definition_id=traffic_weight_models[0].model_definition_id,
+        linkage_type=GatewayModelLinkageType.PRIMARY,
+        weight=1.0,
+    )
+    invalid = GatewayEndpointModelConfig(
+        model_definition_id=traffic_weight_models[1].model_definition_id,
+        linkage_type=linkage_type,
+        weight=weight,
+    )
+    endpoint = None
+    if operation != "create":
+        endpoint = store.create_gateway_endpoint(
+            name="weights",
+            model_configs=[primary],
+            routing_strategy=routing_strategy,
+            usage_tracking=False,
+        )
+    if operation == "create":
+        write = store.create_gateway_endpoint
+        kwargs = {
+            "name": "weights",
+            "model_configs": [primary, invalid],
+            "routing_strategy": routing_strategy,
+            "usage_tracking": False,
+        }
+    elif operation == "update":
+        write = store.update_gateway_endpoint
+        kwargs = {
+            "endpoint_id": endpoint.endpoint_id,
+            "name": "changed",
+            "model_configs": [primary, invalid],
+        }
+    else:
+        write = store.attach_model_to_endpoint
+        kwargs = {"endpoint_id": endpoint.endpoint_id, "model_config": invalid}
+    with pytest.raises(MlflowException, match="finite, non-negative") as error:
+        write(**kwargs)
+    assert error.value.error_code == "INVALID_PARAMETER_VALUE"
+    if endpoint is None:
+        assert store.list_gateway_endpoints() == []
+    else:
+        saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+        assert saved.name == "weights"
+        assert [(m.model_definition_id, m.weight) for m in saved.model_mappings] == [
+            (primary.model_definition_id, 1.0)
+        ]
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "strategy"])
+@pytest.mark.parametrize("primary_weights", [[], [0.0], [0.0, 0.0]])
+def test_traffic_split_requires_positive_primary_weight_on_write(
+    store, traffic_weight_models, operation, primary_weights
+):
+    configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model.model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=weight,
+        )
+        for model, weight in zip(traffic_weight_models, primary_weights)
+    ]
+    configs.append(
+        GatewayEndpointModelConfig(
+            model_definition_id=traffic_weight_models[-1].model_definition_id,
+            linkage_type=GatewayModelLinkageType.FALLBACK,
+            weight=1.0,
+            fallback_order=0,
+        )
+    )
+    endpoint = None
+    strategy = RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT
+    if operation != "create":
+        endpoint = store.create_gateway_endpoint(
+            name="weights",
+            usage_tracking=False,
+            model_configs=configs
+            if operation == "strategy"
+            else [
+                GatewayEndpointModelConfig(
+                    model_definition_id=traffic_weight_models[0].model_definition_id,
+                    linkage_type=GatewayModelLinkageType.PRIMARY,
+                    weight=1.0,
+                )
+            ],
+            routing_strategy=None if operation == "strategy" else strategy,
+        )
+    if operation == "create":
+        write = store.create_gateway_endpoint
+        kwargs = {
+            "name": "weights",
+            "model_configs": configs,
+            "routing_strategy": strategy,
+            "usage_tracking": False,
+        }
+    else:
+        write = store.update_gateway_endpoint
+        kwargs = {
+            "endpoint_id": endpoint.endpoint_id,
+            "routing_strategy": strategy,
+            "model_configs": configs if operation == "update" else None,
+        }
+    with pytest.raises(MlflowException, match="positive total") as error:
+        write(**kwargs)
+    assert error.value.error_code == "INVALID_PARAMETER_VALUE"
+    if endpoint is None:
+        assert store.list_gateway_endpoints() == []
+    else:
+        saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+        assert saved.routing_strategy == endpoint.routing_strategy
+        assert sorted((m.model_definition_id, m.weight) for m in saved.model_mappings) == sorted(
+            (m.model_definition_id, m.weight) for m in endpoint.model_mappings
+        )
+
+
+@pytest.mark.parametrize("weights", [[0.001, 0.003], [0.0, 1.0], [1e308, 1e308]])
+def test_traffic_split_preserves_weights_on_write(store, traffic_weight_models, weights):
+    configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model.model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=weight,
+        )
+        for model, weight in zip(traffic_weight_models, weights)
+    ]
+    endpoint = store.create_gateway_endpoint(
+        name="weights",
+        model_configs=configs,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+        usage_tracking=False,
+    )
+    attached = store.attach_model_to_endpoint(
+        endpoint.endpoint_id,
+        GatewayEndpointModelConfig(
+            model_definition_id=traffic_weight_models[-1].model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=0.0,
+        ),
+    )
+    assert attached.weight == 0.0
+    store.update_gateway_endpoint(endpoint.endpoint_id, model_configs=configs)
+    saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert {m.model_definition_id: m.weight for m in saved.model_mappings} == {
+        config.model_definition_id: config.weight for config in configs
+    }
+
+
+def test_traffic_split_cannot_detach_last_positive_primary(store, traffic_weight_models):
+    configs = [
+        GatewayEndpointModelConfig(
+            model_definition_id=model.model_definition_id,
+            linkage_type=GatewayModelLinkageType.PRIMARY,
+            weight=weight,
+        )
+        for model, weight in zip(traffic_weight_models, [1.0, 0.0])
+    ]
+    endpoint = store.create_gateway_endpoint(
+        name="weights",
+        model_configs=configs,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+        usage_tracking=False,
+    )
+    with pytest.raises(MlflowException, match="positive total"):
+        store.detach_model_from_endpoint(endpoint.endpoint_id, configs[0].model_definition_id)
+    assert len(store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id).model_mappings) == 2
+    store.detach_model_from_endpoint(endpoint.endpoint_id, configs[1].model_definition_id)
+    saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+    assert [(m.model_definition_id, m.weight) for m in saved.model_mappings] == [
+        (configs[0].model_definition_id, 1.0)
+    ]
+
+
+@pytest.mark.parametrize("remaining_weight", [0.0, 1.0])
+def test_traffic_split_detach_validates_all_matching_linkages(
+    store, traffic_weight_models, remaining_weight
+):
+    model_id = traffic_weight_models[0].model_definition_id
+    other_id = traffic_weight_models[1].model_definition_id
+    endpoint = store.create_gateway_endpoint(
+        name="detach-linkages",
+        model_configs=[
+            GatewayEndpointModelConfig(model_id, GatewayModelLinkageType.PRIMARY, weight=1.0),
+            GatewayEndpointModelConfig(
+                model_id, GatewayModelLinkageType.FALLBACK, weight=1.0, fallback_order=0
+            ),
+            GatewayEndpointModelConfig(
+                other_id, GatewayModelLinkageType.PRIMARY, weight=remaining_weight
+            ),
+        ],
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+        usage_tracking=False,
+    )
+    if remaining_weight == 0:
+        with pytest.raises(MlflowException, match="positive total"):
+            store.detach_model_from_endpoint(endpoint.endpoint_id, model_id)
+        saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+        assert len(saved.model_mappings) == 3
+    else:
+        store.detach_model_from_endpoint(endpoint.endpoint_id, model_id)
+        saved = store.get_gateway_endpoint(endpoint_id=endpoint.endpoint_id)
+        assert [
+            (mapping.model_definition_id, mapping.weight) for mapping in saved.model_mappings
+        ] == [(other_id, 1.0)]

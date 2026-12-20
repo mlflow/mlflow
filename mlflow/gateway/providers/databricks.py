@@ -1,14 +1,22 @@
+import re
 from collections.abc import AsyncIterable
 from typing import Any
+from urllib.parse import unquote
 
 from mlflow.gateway.base_models import ConfigModel
 from mlflow.gateway.config import EndpointConfig, EndpointType
+from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.openai_compatible import (
     OpenAICompatibleAdapter,
     OpenAICompatibleProvider,
 )
-from mlflow.gateway.providers.utils import send_request, send_stream_request
+from mlflow.gateway.providers.utils import (
+    proxy_root_url,
+    send_proxy_request,
+    send_request,
+    send_stream_request,
+)
 from mlflow.gateway.schemas import chat
 from mlflow.gateway.utils import (
     _DATABRICKS_AI_GATEWAY_PATH,
@@ -151,6 +159,44 @@ class DatabricksProvider(OpenAICompatibleProvider):
                 f"Supported: {sorted(_ROUTE_SUFFIXES)}"
             )
         return f"{self._api_base}/{_ROUTE_SUFFIXES[route_type]}"
+
+    async def _proxy(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any] | AsyncIterable[Any]:
+        if _is_unity_catalog_model_name(self.config.model.name):
+            # "<host>/ai-gateway/mlflow/v1": strip the "/v1" suffix as OpenAI-style clients
+            # put it on the path.
+            root = proxy_root_url(self._api_base)
+        else:
+            # "<host>/serving-endpoints": OpenAICompatibleProvider._proxy would strip
+            # "/serving-endpoints" and leave the workspace root, where the path could reach
+            # any workspace REST API, so keep it as the root. Accept paths that repeat it.
+            root = self._api_base
+            path = path.lstrip("/").removeprefix("serving-endpoints/")
+        # Dot segments are resolved when the URL is built, so they could climb out of the
+        # root. Decode the path first so that percent-encoded dots and slashes are caught too,
+        # and drop the query, the fragment, and the tab and newline characters that URL
+        # parsing removes, as they could otherwise hide a dot segment (e.g. ".\t." or "..#x").
+        # Drop them before decoding too, as URL parsing removes them before decoding
+        # (e.g. ".%2\tE" becomes ".%2E" and then "..").
+        path_to_check = re.sub(r"[\t\r\n]", "", re.split(r"[?#]", path, maxsplit=1)[0])
+        decoded_path = re.sub(r"[\t\r\n]", "", unquote(path_to_check))
+        segments = re.split(r"[/\\]", decoded_path)
+        if any(segment in (".", "..") for segment in segments):
+            raise AIGatewayException(
+                status_code=400,
+                detail=f"The proxy path '{path}' must not contain '.' or '..' segments.",
+            )
+        gen = send_proxy_request(self._get_headers(headers), root, path, payload)
+        meta = await gen.__anext__()
+        if meta["is_streaming"]:
+            return gen
+        body = await gen.__anext__()
+        await gen.aclose()
+        return body
 
     async def _passthrough(
         self,

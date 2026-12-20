@@ -85,10 +85,12 @@ class _BooleanEnvironmentVariable(_EnvironmentVariable):
             )
             return val.lower() in ["true", "1"]
 
-        if not self.defined:
+        if (val := os.environ.get(self.name)) is None:
             return self.default
 
-        val = os.environ.get(self.name)
+        return self.parse(val)
+
+    def parse(self, val: str) -> bool:
         lowercased = val.lower()
         if lowercased not in ["true", "false", "1", "0"]:
             raise ValueError(
@@ -187,6 +189,8 @@ MLFLOW_ASSISTANT_SANDBOX_CLI_IMAGE = _EnvironmentVariable(
 #: only containers left by a *previous* server generation, never one a sibling worker in the
 #: current generation just launched. Not intended to be set by users.
 _MLFLOW_SERVER_BOOT_ID = _EnvironmentVariable("_MLFLOW_SERVER_BOOT_ID", str, None)
+
+_MLFLOW_SERVER_FILE_STORE = _EnvironmentVariable("_MLFLOW_SERVER_FILE_STORE", str, None)
 
 #: Internal. Set by ``mlflow server --app-name basic-auth`` for its worker processes once the
 #: admin user has been bootstrapped in the CLI process, so each worker skips the redundant
@@ -617,6 +621,16 @@ MLFLOW_AUTH_ADMIN_USERNAME = _EnvironmentVariable("MLFLOW_AUTH_ADMIN_USERNAME", 
 #: longer accepts, it is also used once at startup to replace that password.
 #: (default: ``None``)
 MLFLOW_AUTH_ADMIN_PASSWORD = _EnvironmentVariable("MLFLOW_AUTH_ADMIN_PASSWORD", str, None)
+
+#: Specifies the key that MLflow Authentication encrypts page tokens with when a registered model
+#: or model version search can match rows the caller may not read. It must be 32 random bytes,
+#: base64-encoded (for example, the output of ``openssl rand -base64 32``), and the same on every
+#: server and worker. Without it those searches return the same pages, but every request reads
+#: the listing again from its start.
+#: (default: ``None``)
+MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY = _EnvironmentVariable(
+    "MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY", str, None
+)
 
 #: Specifies and takes precedence for setting the UC OSS basic/bearer auth on http requests.
 #: (default: ``None``)
@@ -1787,6 +1801,10 @@ MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY = _EnvironmentVariable(
 #: Specifies the path to the YAML config file for MLflow server-owned trace archival.
 #: (default: ``None``)
 MLFLOW_TRACE_ARCHIVAL_CONFIG = _EnvironmentVariable("MLFLOW_TRACE_ARCHIVAL_CONFIG", str, None)
+
+#: Selects a server-side trace store by URI scheme through ``mlflow.trace_stores``.
+#: The implementation receives the full URI. When unset, defaults to the resolved tracking URI.
+MLFLOW_TRACE_STORE_URI = _EnvironmentVariable("MLFLOW_TRACE_STORE_URI", str, None)
 
 #: Enables opt-in SQL daily rollups for trace analytics. When ``true``, the query planner serves
 #: eligible daily aggregate requests from precomputed rollup tables, falling back to the raw path
