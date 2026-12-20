@@ -519,6 +519,26 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "FW-Kimi-K3.1-Pro": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.5,
+        "output_per_million_tokens": 12.5,
+        "cache_read_per_million_tokens": 0.25
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-17"
+    },
     "FW-MiniMax-M2.5": {
       "mode": "chat",
       "context_window": {
@@ -717,8 +737,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-09",
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-02-09",
+      "last_updated_at": "2026-12-17"
     },
     "MAI-Code-2-Flash": {
       "mode": "chat",

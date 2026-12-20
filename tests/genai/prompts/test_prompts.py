@@ -198,7 +198,7 @@ def test_register_chat_prompt_with_messages():
         name="test_chat", template=chat_template, commit_message="Test chat prompt"
     )
 
-    not prompt.is_text_prompt
+    assert not prompt.is_text_prompt
     assert prompt.template == chat_template
     assert prompt.commit_message == "Test chat prompt"
 

@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import ENDPOINT_NOT_FOUND
 from mlflow.server.artifact_transfer import (
     reject_proxied_artifact_download,
     reject_proxied_artifact_upload,
@@ -69,6 +70,17 @@ def _get_artifact_repo():
     return _get_artifact_repo_mlflow_artifacts()
 
 
+def _artifact_serving_disabled_response() -> JSONResponse:
+    # 404 rather than 503: the client retries 503 as a transient failure.
+    e = MlflowException(
+        "Artifact serving is disabled. Run `mlflow server` with `--serve-artifacts` to enable.",
+        error_code=ENDPOINT_NOT_FOUND,
+    )
+    return JSONResponse(
+        status_code=e.get_http_status_code(), content=json.loads(e.serialize_as_json())
+    )
+
+
 def _get_workspace_scoped_path(artifact_path: str) -> str:
     from mlflow.server.handlers import _get_workspace_scoped_repo_path_if_enabled
 
@@ -91,13 +103,7 @@ def _content_disposition(filename: str) -> str:
 )
 async def download_artifact(artifact_path: str):
     if not _is_serving_proxied_artifacts():
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Artifact serving is disabled. "
-                "Run `mlflow server` with `--serve-artifacts` to enable."
-            ),
-        )
+        return _artifact_serving_disabled_response()
 
     try:
         artifact_path = validate_path_is_safe(artifact_path)
@@ -171,13 +177,7 @@ async def download_artifact(artifact_path: str):
 )
 async def upload_artifact(artifact_path: str, request: Request):
     if not _is_serving_proxied_artifacts():
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Artifact serving is disabled. "
-                "Run `mlflow server` with `--serve-artifacts` to enable."
-            ),
-        )
+        return _artifact_serving_disabled_response()
 
     try:
         artifact_path = validate_path_is_safe(artifact_path)

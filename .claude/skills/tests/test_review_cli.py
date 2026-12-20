@@ -58,6 +58,7 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         ),
     ],
 )
+@pytest.mark.parametrize("mergeable", [True, None])
 def test_collect_review_request(
     cli: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -65,8 +66,9 @@ def test_collect_review_request(
     comment: str,
     model: str,
     effort: str,
+    mergeable: bool | None,
 ) -> None:
-    context = {"state": "open", "head": {"sha": REVIEWED}}
+    context = {"state": "open", "mergeable": mergeable, "head": {"sha": REVIEWED}}
     command = Mock(return_value=json.dumps(context))
     monkeypatch.setattr(cli, "command", command)
     output = tmp_path / "output"
@@ -86,6 +88,27 @@ def test_collect_review_request(
         "model": model,
         "effort": effort,
     }
+
+
+def test_collect_rejects_merge_conflicts(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    context = {"state": "open", "mergeable": False, "head": {"sha": REVIEWED}}
+    monkeypatch.setattr(cli, "command", Mock(return_value=json.dumps(context)))
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    args = argparse.Namespace(
+        comment="/review", repo="mlflow/mlflow", pr_number="1", out_path=tmp_path / "context.json"
+    )
+
+    assert cli.collect(args) == 1
+    message = "This PR has merge conflicts. Resolve them and push the changes."
+    assert capsys.readouterr().out == f"::error::{message}\n"
+    assert output.read_text() == f"conflict={message}\n"
+    assert not args.out_path.exists()
 
 
 @pytest.mark.parametrize(

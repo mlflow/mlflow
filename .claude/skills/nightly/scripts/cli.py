@@ -86,8 +86,8 @@ def rerun(url: str, *, run_ids: set[int], selected: set[int], dry_run: bool) -> 
             f"Warning: Skipping {url}, job does not belong to run {run_id} attempt 1.\n"
         )
         return
-    if target["conclusion"] not in {"failure", "timed_out"}:
-        sys.stderr.write(f"Warning: Skipping {url}, job did not fail or time out.\n")
+    if target["conclusion"] not in {"failure", "timed_out", "cancelled"}:
+        sys.stderr.write(f"Warning: Skipping {url}, job conclusion is {target['conclusion']}.\n")
         return
     selected.add(run_id)
     if dry_run:

@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-import llama_index.core
 import nltk
 import numpy as np
 import pandas as pd
@@ -154,11 +153,7 @@ def test_format_predict_input_correct(single_index, engine_type):
 def test_format_predict_input_incorrect_schema(single_index, engine_type):
     wrapped_model = create_pyfunc_wrapper(single_index, engine_type)
 
-    exception_error = (
-        r"__init__\(\) got an unexpected keyword argument 'incorrect'"
-        if Version(llama_index.core.__version__) >= Version("0.11.0")
-        else r"missing 1 required positional argument"
-    )
+    exception_error = r"__init__\(\) got an unexpected keyword argument 'incorrect'"
 
     with pytest.raises(TypeError, match=exception_error):
         wrapped_model._format_predict_input(pd.DataFrame({"incorrect": ["hi"]}))
@@ -546,10 +541,6 @@ def test_save_engine_with_engine_type_issues_warning(model_path):
     assert "The `engine_type` argument" in mock_logger.warning.call_args[0][0]
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.asyncio
 async def test_save_load_workflow_as_code():
     from llama_index.core.workflow import Workflow

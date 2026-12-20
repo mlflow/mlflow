@@ -299,6 +299,7 @@ from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, app
 from mlflow.server import skill_registry_api as _skill_registry_api
 from mlflow.server._request_keys import (
     MCP_SERVER_ALLOWED_ACTIONS,
+    MCP_SERVER_DESCRIPTION_SOURCES,
     SCOPED_EXPERIMENT_FILTER,
     SCOPED_EXPERIMENT_IDS,
     SCOPED_MCP_ACCESS_ENDPOINT_FILTER,
@@ -1321,7 +1322,7 @@ def _artifact_proxy_child_types(artifact_path: str, *, recursive: bool) -> "tupl
 
 def _canonical_artifact_proxy_path(artifact_path: str) -> "str | None":
     try:
-        return validate_path_is_safe(
+        canonical = validate_path_is_safe(
             artifact_path,
             validate_windows_aliases=get_uri_scheme(
                 os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR, "")
@@ -1330,6 +1331,7 @@ def _canonical_artifact_proxy_path(artifact_path: str) -> "str | None":
         )
     except MlflowException:
         return None
+    return canonical
 
 
 def _without_dot_segments(path: str) -> str:
@@ -1355,6 +1357,36 @@ def _parse_artifact_auth_target(artifact_path: str | None) -> _ArtifactAuthTarge
     canonical = _canonical_artifact_proxy_path(artifact_path)
     if canonical is None:
         return _ArtifactAuthTarget(invalid=True)
+    target = _parse_canonical_artifact_auth_target(canonical)
+    if "\\" not in canonical or target.invalid:
+        return target
+    # Auth splits the path on `/` only, but some artifact stores (and Windows filesystems) treat
+    # `\` as a separator too. Judge the path both ways and refuse it unless both readings name the
+    # same workspace, experiment, Skill and child tiers, so the store's reading of `\` cannot
+    # change the decision. A `\` inside a run's or logged model's `artifacts/` subtree, such as
+    # the `inputs\mydir` that `log_artifacts` builds with `os.path.join` on Windows, still passes.
+    separator_canonical = _canonical_artifact_proxy_path(canonical.replace("\\", "/"))
+    if separator_canonical is None:
+        return _ArtifactAuthTarget(invalid=True)
+    separator_target = _parse_canonical_artifact_auth_target(separator_canonical)
+    if separator_target.invalid or _artifact_auth_decision_key(
+        target
+    ) != _artifact_auth_decision_key(separator_target):
+        return _ArtifactAuthTarget(invalid=True)
+    return target
+
+
+def _artifact_auth_decision_key(target: _ArtifactAuthTarget):
+    return (
+        target.workspace,
+        target.experiment_id,
+        target.skill,
+        target.skill_namespace,
+        *(_artifact_proxy_child_for_target(target, action) for action in _ARTIFACT_PROXY_CAN),
+    )
+
+
+def _parse_canonical_artifact_auth_target(canonical: str) -> _ArtifactAuthTarget:
     resolved = _without_dot_segments(canonical)
     segments = resolved.strip("/").split("/")
     workspace = None
@@ -1400,6 +1432,10 @@ def _artifact_proxy_child(artifact_path: "str | None", action: str):
     target = _parse_artifact_auth_target(artifact_path)
     if target.invalid:
         return _ARTIFACT_PROXY_UNPARSABLE
+    return _artifact_proxy_child_for_target(target, action)
+
+
+def _artifact_proxy_child_for_target(target: _ArtifactAuthTarget, action: str):
     if target.experiment_id is None or target.relative_path is None:
         return None
     child_types = _artifact_proxy_child_types(
@@ -5177,7 +5213,9 @@ def validate_can_create_logged_model():
     msg = _get_request_message(CreateLoggedModel())
     if not _authorize_create_in_experiment(msg.experiment_id, RESOURCE_TYPE_LOGGED_MODEL):
         return False
-    return not msg.source_run_id or _authorize_run_id(msg.source_run_id, "read")
+    # Naming a run as the model's source records the model as that run's output, which
+    # `LogOutputs` only allows a user who can update the run.
+    return not msg.source_run_id or _authorize_run_id(msg.source_run_id, "update")
 
 
 def _assessment_trace_context(trace_id: str) -> "tuple[tuple[str, str], str] | None":
@@ -7446,9 +7484,14 @@ def _withhold_denied_latest_versions(registered_models, username: str) -> bool:
     can_read = _rm_or_prompt_version_read_predicate(username)
     withheld = False
     for registered_model in registered_models:
-        if registered_model.latest_versions and not can_read(registered_model):
+        # Each alias names the version it resolves to, which `registered-models/alias` gates on the
+        # version tier, so the alias map is withheld together with the embedded versions.
+        if (registered_model.latest_versions or registered_model.aliases) and not can_read(
+            registered_model
+        ):
             withheld = True
             del registered_model.latest_versions[:]
+            del registered_model.aliases[:]
     return withheld
 
 
@@ -10109,6 +10152,16 @@ def _mcp_endpoint_filter_selects_version_status(filter_string: str) -> bool:
     return any(c.get("type") == "attribute" and c.get("key") == "status" for c in parsed)
 
 
+def _mcp_server_filter_selects_version_status(filter_string: str) -> bool:
+    try:
+        parsed = SearchMCPServerUtils.parse_search_filter(filter_string) if filter_string else []
+    except MlflowException:
+        # Unparsable: the scope step and the store parse it with the same parser and return 400
+        # before any row is read, so there is no status oracle to close here.
+        return False
+    return any(c.get("type") == "attribute" and c.get("key") == "status" for c in parsed)
+
+
 async def _mcp_request_selects_a_version(request: StarletteRequest) -> bool:
     params = request.query_params
     if params.get("server_version") or params.get("server_alias"):
@@ -10177,6 +10230,12 @@ def _get_mcp_server_validator(
             # The cross-server endpoint search accepts the same version selectors as the per-server
             # one, so it vetoes on the same tier; it just has no server to anchor on.
             if parts[:1] == ["endpoints"] and await _mcp_request_selects_a_version(request):
+                return _mcp_version_tier_not_denied_in_workspace(username)
+            # The server search resolves `status` against the latest version, so filtering on it
+            # discloses version status that the response redaction withholds.
+            if not parts and _mcp_server_filter_selects_version_status(
+                request.query_params.get("filter_string") or ""
+            ):
                 return _mcp_version_tier_not_denied_in_workspace(username)
             return True
 
@@ -10349,6 +10408,14 @@ def _skill_after_delete(username: str, request: StarletteRequest) -> None:
 _MCP_VERSION_PASSENGER_FIELDS = ("resolved_version", "tools", "server_version", "server_alias")
 
 
+def _clear_mcp_version_passengers(endpoint: "dict[str, Any]") -> None:
+    for field in _MCP_VERSION_PASSENGER_FIELDS:
+        # Only clear what the payload already carries: the nested summary has no `tools`, and
+        # adding the key would change the response shape rather than redact it.
+        if field in endpoint:
+            endpoint[field] = None
+
+
 def _withhold_denied_mcp_version_passengers(
     endpoints: "list[dict[str, Any]]", username: str
 ) -> None:
@@ -10357,20 +10424,57 @@ def _withhold_denied_mcp_version_passengers(
         server_name = endpoint.get("server_name")
         if server_name not in denied:
             denied[server_name] = not _mcp_server_version_not_denied(username, server_name)
-        if not denied[server_name]:
-            continue
-        for field in _MCP_VERSION_PASSENGER_FIELDS:
-            # Only clear what the payload already carries: the nested summary has no `tools`, and
-            # adding the key would change the response shape rather than redact it.
-            if field in endpoint:
-                endpoint[field] = None
+        if denied[server_name]:
+            _clear_mcp_version_passengers(endpoint)
 
 
-def _withhold_denied_mcp_version_passengers_on_servers(
-    servers: "list[dict[str, Any]]", username: str
+def _withhold_mcp_server_version_fields(
+    server: "dict[str, Any]", description_sources: "dict[str, str | None]"
 ) -> None:
+    # The server resolves `description`, `icons`, `status` and `latest_version` from its latest
+    # version and embeds the alias map, so all of them are version data for a denied caller.
+    # Keep the description only when the handler reports it as the server's own: comparing it with
+    # the version's would answer a caller's guesses about the withheld value.
+    if description_sources.get(server.get("name")) != "server":
+        server["description"] = None
+    if icons := server.get("icons"):
+        server["icons"] = [icon for icon in icons if icon.get("source") != "version"] or None
+    server["latest_version"] = None
+    server["status"] = None
+    server["aliases"] = []
+    for endpoint in server.get("access_endpoints", []):
+        _clear_mcp_version_passengers(endpoint)
+
+
+def _mcp_server_carries_version_fields(
+    server: "dict[str, Any]", description_sources: "dict[str, str | None]"
+) -> bool:
+    if server.get("description") and description_sources.get(server.get("name")) != "server":
+        return True
+    if any(icon.get("source") == "version" for icon in server.get("icons") or []):
+        return True
+    if server.get("latest_version") or server.get("status") or server.get("aliases"):
+        return True
+    return any(
+        endpoint.get(field) is not None
+        for endpoint in server.get("access_endpoints") or []
+        for field in _MCP_VERSION_PASSENGER_FIELDS
+    )
+
+
+def _withhold_denied_mcp_version_fields_on_servers(
+    servers: "list[dict[str, Any]]", username: str, request: StarletteRequest
+) -> None:
+    description_sources = getattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, None) or {}
+    # Only resolve the tier when a response carries something to withhold. Every server here
+    # already passed its own gate and the version tier is wildcard grain only, so one workspace
+    # veto decides all of them and their nested endpoints.
+    if not any(
+        _mcp_server_carries_version_fields(server, description_sources) for server in servers
+    ) or _mcp_version_tier_not_denied_in_workspace(username):
+        return
     for server in servers:
-        _withhold_denied_mcp_version_passengers(server.get("access_endpoints", []), username)
+        _withhold_mcp_server_version_fields(server, description_sources)
 
 
 def _enrich_search_mcp_servers(username: str, body: bytes, request: StarletteRequest) -> bytes:
@@ -10380,7 +10484,7 @@ def _enrich_search_mcp_servers(username: str, body: bytes, request: StarletteReq
         server["allowed_actions"] = _permission_to_allowed_actions(
             _get_mcp_server_permission(server["name"], username)
         )
-    _withhold_denied_mcp_version_passengers_on_servers(servers, username)
+    _withhold_denied_mcp_version_fields_on_servers(servers, username, request)
     return json.dumps(data).encode()
 
 
@@ -10666,7 +10770,7 @@ def _filter_get_mcp_server(username: str, body: bytes, request: StarletteRequest
     if name := data.get("name"):
         perm = _get_mcp_server_permission(name, username)
         data["allowed_actions"] = _permission_to_allowed_actions(perm)
-    _withhold_denied_mcp_version_passengers(data.get("access_endpoints", []), username)
+    _withhold_denied_mcp_version_fields_on_servers([data], username, request)
     return json.dumps(data).encode()
 
 
@@ -10926,6 +11030,9 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
                     _get_mcp_server_permission(name, user.username)
                 ),
             )
+        if not user.is_admin:
+            # The MCP server handlers record each response description's provenance here.
+            setattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, {})
 
         # Pre-read request body for after-request handlers that need it (the
         # body is cached by Starlette so the route handler can still read it).
