@@ -9,7 +9,10 @@ import Routes from '../../../../routes';
 import { ExperimentPageTabName } from '../../../../constants';
 import { JobStatus, isJobComplete, useFetchJobStatus } from '../../../run-page/hooks/useFetchJobStatus';
 import { getPreservedQueryString } from '../../../../pages/experiment-page-tabs/side-nav/utils';
-import { useIssueDetectionRunStatus } from '../../../../pages/experiment-issues/useIssueDetectionRunStatus';
+import {
+  isPermanentIssueDetectionRunStatusError,
+  useIssueDetectionRunStatus,
+} from '../../../../pages/experiment-issues/useIssueDetectionRunStatus';
 
 export interface IssueDetectionRunReference {
   experimentId: string;
@@ -305,12 +308,14 @@ const ObservedIssueDetectionRun = ({
   stop: (run: IssueDetectionRunReference) => void;
 }) => {
   const observedActive = useRef(false);
-  const { data, error } = useIssueDetectionRunStatus(run.runId);
+  const { data, error } = useIssueDetectionRunStatus(run.runId, { pollOnTransientError: true });
 
   useEffect(() => {
     if (error) {
-      stop(run);
-    } else if (data?.status === 'running') {
+      if (isPermanentIssueDetectionRunStatusError(error)) stop(run);
+      return;
+    }
+    if (data?.status === 'running') {
       observedActive.current = true;
     } else if (data?.status) {
       // Search can return stale RUNNING rows. The run API must have confirmed an active run.

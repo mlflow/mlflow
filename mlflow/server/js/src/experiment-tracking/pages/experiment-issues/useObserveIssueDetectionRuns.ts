@@ -5,7 +5,7 @@ import { shouldEnableIssueDetection } from '../../../common/utils/FeatureUtils';
 import { fetchAPI, getAjaxUrl } from '../../../common/utils/FetchUtils';
 import { getActiveWorkspace, useActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import { ISSUE_DETECTION_RUNS_OBSERVED_EVENT } from '../../components/experiment-page/components/traces-v3/IssueDetectionJobNotifications';
-import { DETECTION_RUN_FILTER, EXTERNAL_RUN_POLL_INTERVAL_MS, RUNNING_POLL_INTERVAL_MS } from './detectionRunHistory';
+import { DETECTION_RUN_FILTER, EXTERNAL_RUN_POLL_INTERVAL_MS } from './detectionRunHistory';
 
 interface RunningDetectionsPage {
   runs?: { info?: { run_id?: string } }[];
@@ -42,7 +42,7 @@ export const useObserveIssueDetectionRuns = (experimentId: string, enabled: bool
     cacheTime: 0,
     retry: false,
     enabled: enabled && shouldEnableIssueDetection(),
-    refetchInterval: (runs) => (runs?.length ? RUNNING_POLL_INTERVAL_MS : EXTERNAL_RUN_POLL_INTERVAL_MS),
+    refetchInterval: EXTERNAL_RUN_POLL_INTERVAL_MS,
   });
 
   useEffect(() => {

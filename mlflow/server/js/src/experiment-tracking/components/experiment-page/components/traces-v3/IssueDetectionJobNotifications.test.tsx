@@ -16,7 +16,12 @@ import { useNavigate, useSearchParams } from '../../../../../common/utils/Routin
 import { setActiveWorkspace } from '../../../../../workspaces/utils/WorkspaceUtils';
 import { useIssueDetectionRunStatus } from '../../../../pages/experiment-issues/useIssueDetectionRunStatus';
 
-jest.mock('../../../../pages/experiment-issues/useIssueDetectionRunStatus');
+jest.mock('../../../../pages/experiment-issues/useIssueDetectionRunStatus', () => ({
+  ...jest.requireActual<typeof import('../../../../pages/experiment-issues/useIssueDetectionRunStatus')>(
+    '../../../../pages/experiment-issues/useIssueDetectionRunStatus',
+  ),
+  useIssueDetectionRunStatus: jest.fn(),
+}));
 
 jest.mock('../../../run-page/hooks/useFetchJobStatus', () => ({
   ...jest.requireActual<typeof import('../../../run-page/hooks/useFetchJobStatus')>(
@@ -112,14 +117,14 @@ describe('IssueDetectionJobNotifications', () => {
     });
   };
 
-  const observedRunStatus = (status: 'running' | 'succeeded') => {
+  const observedRunStatus = (status: 'running' | 'succeeded', error: Error | null = null) => {
     jest.mocked(useIssueDetectionRunStatus).mockReturnValue({
       data: { status, start_time: '1760000000000' },
-      error: null,
+      error,
     } as ReturnType<typeof useIssueDetectionRunStatus>);
   };
 
-  test('notifies once when an observed run finishes and links to its workspace', async () => {
+  test('notifies once after a transient status error and links to the run workspace', async () => {
     setActiveWorkspace('original');
     jest
       .mocked(useSearchParams)
@@ -128,6 +133,9 @@ describe('IssueDetectionJobNotifications', () => {
     const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
     observe('original');
     expect(screen.queryByText('Issue detection started')).not.toBeInTheDocument();
+
+    observedRunStatus('running', new Error('Connection lost'));
+    rerender(<IssueDetectionJobNotifications />);
 
     observedRunStatus('succeeded');
     rerender(<IssueDetectionJobNotifications />);
@@ -148,7 +156,7 @@ describe('IssueDetectionJobNotifications', () => {
     renderWithDesignSystem(<IssueDetectionJobNotifications />);
     observe('original');
 
-    expect(useIssueDetectionRunStatus).toHaveBeenCalledWith('external-run');
+    expect(useIssueDetectionRunStatus).toHaveBeenCalledWith('external-run', { pollOnTransientError: true });
     expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
   });
 
