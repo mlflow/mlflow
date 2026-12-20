@@ -8,7 +8,7 @@ import { AssessmentEditForm } from './AssessmentEditForm';
 import { AssessmentSourceName } from '../../assessments-pane/AssessmentSourceName';
 import { getParsedExpectationValue } from '../../assessments-pane/AssessmentsPane.utils';
 import { ExpectationValuePreview } from '../../assessments-pane/ExpectationValuePreview';
-import { getSourceIcon } from '../../assessments-pane/utils';
+import { AssessmentSourceAvatar } from '../../assessments-pane/AssessmentSourceAvatar';
 import type { ExpectationAssessment } from '../ModelTrace.types';
 
 export const ExpectationItem = ({ expectation }: { expectation: ExpectationAssessment }): JSX.Element => {
@@ -17,7 +17,6 @@ export const ExpectationItem = ({ expectation }: { expectation: ExpectationAsses
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const parsedValue = getParsedExpectationValue(expectation.expectation);
-  const SourceIcon = getSourceIcon(expectation.source);
 
   return (
     <div
@@ -55,8 +54,8 @@ export const ExpectationItem = ({ expectation }: { expectation: ExpectationAsses
       ) : (
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
           <div css={{ display: 'flex', alignItems: 'center' }}>
-            <SourceIcon
-              size={theme.typography.fontSizeSm}
+            <AssessmentSourceAvatar
+              source={expectation.source}
               css={{
                 padding: 2,
                 backgroundColor: theme.colors.actionIconBackgroundHover,

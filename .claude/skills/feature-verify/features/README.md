@@ -9,7 +9,7 @@ index before driving MLflow, then use the matching feature file as the recipe.
   [Servers](../../review/references/servers.md), with a disposable data directory per run.
 - Drive the UI as described in
   [Browser checks and evidence](../../review/references/browser.md), through the skill's
-  `scripts/browser.sh` wrapper.
+  [scripts/browser.sh](../scripts/browser.sh) wrapper.
 - Never drive a server or browser session that this run did not start.
 
 ## Driving conventions
@@ -17,7 +17,7 @@ index before driving MLflow, then use the matching feature file as the recipe.
 - Start every recipe from a fresh server unless its preconditions say otherwise.
 - Create data through the public SDK, REST API, or UI, never by writing to the database.
 - Prefer accessible roles and names over CSS selectors or DOM position.
-- Run browser actions through `$browser`, the feature-verify skill's `scripts/browser.sh`. It
+- Run browser actions through `$browser`, the feature-verify skill's [scripts/browser.sh](../scripts/browser.sh). It
   supplies the verify session, human input mode, and the init script, so a recipe names only the
   action.
 - Generalized tool use is abstracted: how the harness is invoked — its sessions, flags, and init

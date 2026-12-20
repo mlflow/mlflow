@@ -15567,7 +15567,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 131072
+        "max_output": 128000
       },
       "pricing": {
         "input_per_million_tokens": 3.0,
@@ -15596,7 +15596,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2026-12-18"
     },
     "global.moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -16703,7 +16703,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 131072
+        "max_output": 128000
       },
       "pricing": {
         "input_per_million_tokens": 3.3,
@@ -16732,7 +16732,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2026-12-18"
     },
     "in.moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -18541,7 +18541,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 131072
+        "max_output": 128000
       },
       "pricing": {
         "input_per_million_tokens": 3.3,
@@ -18570,7 +18570,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2026-12-18"
     },
     "moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -25833,7 +25833,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 131072
+        "max_output": 128000
       },
       "pricing": {
         "input_per_million_tokens": 3.3,
@@ -25862,7 +25862,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-12-10"
+      "last_updated_at": "2026-12-18"
     },
     "us.moonshotai.kimi-k3.1": {
       "mode": "chat",
