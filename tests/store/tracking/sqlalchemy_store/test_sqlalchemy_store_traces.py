@@ -7597,6 +7597,26 @@ def test_get_trace_basic(store: SqlAlchemyStore) -> None:
     assert child_span.end_time_ns == 1_800_000_000
 
 
+def test_get_trace_span_outline(store: SqlAlchemyStore) -> None:
+    experiment_id = store.create_experiment("span_outline")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    root = create_test_span(trace_id=trace_id, span_id=111, trace_num=12345)
+    child = create_test_span(trace_id=trace_id, span_id=222, parent_id=111, trace_num=12345)
+    store.log_spans(experiment_id, [root, child])
+
+    outline = {span["span_id"]: span for span in store.get_trace_span_outline(trace_id)}
+    assert set(outline) == {root.span_id, child.span_id}
+    assert outline[root.span_id]["parent_span_id"] is None
+    assert outline[child.span_id]["parent_span_id"] == root.span_id
+    assert outline[child.span_id]["start_time_unix_nano"] == str(child.start_time_ns)
+    assert outline[child.span_id]["attributes"] == {"mlflow.spanType": '"LLM"'}
+    assert "events" not in outline[child.span_id]
+    assert not store.get_trace_span_outline("missing_trace")
+
+    store.set_trace_tag(trace_id, TraceTagKey.SPANS_LOCATION, SpansLocation.ARCHIVE_REPO.value)
+    assert not store.get_trace_span_outline(trace_id)
+
+
 def test_get_trace_returns_lazy_spans_that_skip_materialization_on_to_dict(
     store: SqlAlchemyStore,
 ) -> None:

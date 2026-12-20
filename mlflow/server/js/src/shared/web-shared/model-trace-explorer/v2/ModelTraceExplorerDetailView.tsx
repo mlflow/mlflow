@@ -2,7 +2,8 @@ import { Global } from '@emotion/react';
 import { clamp, isString } from 'lodash';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { useDesignSystemTheme } from '@databricks/design-system';
+import { TableSkeleton, useDesignSystemTheme } from '@databricks/design-system';
+import { FormattedMessage } from 'react-intl';
 import { useResizeObserver } from '../../hooks/useResizeObserver';
 import { ResizableBox } from 'react-resizable';
 
@@ -89,6 +90,7 @@ export const ModelTraceExplorerDetailView = ({
   modelTraceInfo,
   className,
   selectedSpanId: _selectedSpanId,
+  isSpanContentLoading,
   onSelectSpan,
   enableGraphView = true,
   showSpanTree = true,
@@ -97,6 +99,7 @@ export const ModelTraceExplorerDetailView = ({
   modelTraceInfo: ModelTrace['info'];
   className?: string;
   selectedSpanId?: string;
+  isSpanContentLoading?: boolean;
   onSelectSpan?: (selectedSpanId?: string) => void;
   /**
    * When `false`, the graph canvas and toggle button are suppressed entirely.
@@ -575,17 +578,29 @@ export const ModelTraceExplorerDetailView = ({
         }
         leftMinWidth={leftPaneMinWidth}
         rightChild={
-          <ModelTraceExplorerRightPaneTabs
-            activeSpan={selectedNode}
-            modelTraceInfo={modelTraceInfo}
-            searchFilter={displayedSearchFilter}
-            activeMatch={displayedActiveMatch}
-            activeTab={activeTab}
-            setActiveTab={setActiveTab}
-            onSelectSpan={handleSelectLinkedSpan}
-            showSpanTree={showSpanTree}
-            onShowSpanTreeChange={onShowSpanTreeChange}
-          />
+          isSpanContentLoading ? (
+            <div css={{ padding: theme.spacing.md }}>
+              <div role="status" css={{ color: theme.colors.textSecondary, marginBottom: theme.spacing.md }}>
+                <FormattedMessage
+                  defaultMessage="Loading span details…"
+                  description="Trace explorer status while the selected span's details are loading"
+                />
+              </div>
+              <TableSkeleton lines={8} />
+            </div>
+          ) : (
+            <ModelTraceExplorerRightPaneTabs
+              activeSpan={selectedNode}
+              modelTraceInfo={modelTraceInfo}
+              searchFilter={displayedSearchFilter}
+              activeMatch={displayedActiveMatch}
+              activeTab={activeTab}
+              setActiveTab={setActiveTab}
+              onSelectSpan={handleSelectLinkedSpan}
+              showSpanTree={showSpanTree}
+              onShowSpanTreeChange={onShowSpanTreeChange}
+            />
+          )
         }
         rightMinWidth={RIGHT_PANE_MIN_WIDTH}
       />

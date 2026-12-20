@@ -562,6 +562,9 @@ class SqlAlchemyStore(
     def log_spans(self, location: str, spans: list[Span], tracking_uri=None) -> list[Span]:
         return self.trace_store.log_spans(location=location, spans=spans, tracking_uri=tracking_uri)
 
+    def get_trace_span_outline(self, trace_id: str) -> list[dict[str, Any]]:
+        return self.trace_store.get_trace_span_outline(trace_id)
+
     def get_trace(self, trace_id: str, *, allow_partial: bool = False) -> Trace:
         return self.trace_store.get_trace(trace_id=trace_id, allow_partial=allow_partial)
 

@@ -3038,6 +3038,55 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     return TraceState.OK.value
         return None
 
+    def get_trace_span_outline(self, trace_id: str) -> list[dict[str, Any]]:
+        """Read span structure without selecting the stored payloads."""
+        with self._tracking_store.ManagedSessionMaker() as session:
+            eligible_trace = (
+                self
+                ._trace_query(session)
+                .with_entities(SqlTraceInfo.request_id)
+                .join(SqlTraceTag, SqlTraceTag.request_id == SqlTraceInfo.request_id)
+                .filter(
+                    SqlTraceInfo.request_id == trace_id,
+                    SqlTraceInfo.status.in_([TraceState.OK.value, TraceState.ERROR.value]),
+                    SqlTraceTag.key == TraceTagKey.SPANS_LOCATION,
+                    SqlTraceTag.value == SpansLocation.TRACKING_STORE.value,
+                )
+            )
+            spans = (
+                session
+                .query(
+                    SqlSpan.span_id,
+                    SqlSpan.parent_span_id,
+                    SqlSpan.name,
+                    SqlSpan.type,
+                    SqlSpan.status,
+                    SqlSpan.start_time_unix_nano,
+                    SqlSpan.end_time_unix_nano,
+                )
+                .filter(SqlSpan.trace_id.in_(eligible_trace), SqlSpan.content != "")
+                .order_by(SqlSpan.start_time_unix_nano, SqlSpan.span_id)
+                .all()
+            )
+        return [
+            {
+                "trace_id": trace_id,
+                "trace_state": "",
+                "span_id": span.span_id,
+                "parent_span_id": span.parent_span_id,
+                "name": span.name or "",
+                "start_time_unix_nano": str(span.start_time_unix_nano),
+                "end_time_unix_nano": str(span.end_time_unix_nano)
+                if span.end_time_unix_nano
+                else "",
+                "status": {"code": SpanStatusCode(span.status).to_otel_proto_status_code_name()},
+                "attributes": {SpanAttributeKey.SPAN_TYPE: json.dumps(span.type)}
+                if span.type
+                else {},
+            }
+            for span in spans
+        ]
+
     def get_trace(self, trace_id: str, *, allow_partial: bool = False) -> Trace:
         if not allow_partial:
             for retry_count in range(3):
