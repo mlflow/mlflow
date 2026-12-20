@@ -142,27 +142,28 @@ beforeEach(() => {
 });
 describe('Experiment Issues', () => {
   test('pages only the selected run’s issues and removing its chip preserves other filters', async () => {
+    const detectionRunId = '0123456789abcdef0123456789abcdef';
     issues = [
-      { ...makeIssue('iss-a', 'Run result A'), source_run_id: 'run-first' },
+      { ...makeIssue('iss-a', 'Run result A'), source_run_id: detectionRunId },
       { ...makeIssue('iss-b', 'Run result B'), source_run_id: 'run-other' },
-      { ...makeIssue('iss-c', 'Run result C'), source_run_id: 'run-first' },
+      { ...makeIssue('iss-c', 'Run result C'), source_run_id: detectionRunId },
     ];
     responsePageSize = 1;
-    renderPage('?issueDetectionRun=run-first&issueSearch=Run&issueSeverity=high&issueStatus=pending');
+    renderPage(`?issueDetectionRun=${detectionRunId}&issueSearch=Run&issueSeverity=high&issueStatus=pending`);
 
     expect(await screen.findByText('2 results')).toBeInTheDocument();
-    expect(screen.getByText('Run: run-first')).toBeInTheDocument();
+    expect(screen.getByText(`Run: ${detectionRunId}`)).toHaveAttribute('title', detectionRunId);
     expect(screen.queryByText('Run result B')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
     expect(await screen.findByText('Run result C')).toBeInTheDocument();
     expect(screen.queryByText('Run result B')).not.toBeInTheDocument();
     expect(searches.filter((body) => body['page_token'])).toEqual([
-      expect.objectContaining({ filter_string: "source_run_id = 'run-first'", page_token: '1' }),
+      expect.objectContaining({ filter_string: `source_run_id = '${detectionRunId}'`, page_token: '1' }),
     ]);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Remove run-first from Run filter' }));
+    await userEvent.click(screen.getByRole('button', { name: `Remove ${detectionRunId} from Run filter` }));
     expect(await screen.findByText('3 results')).toBeInTheDocument();
-    expect(screen.queryByText('Run: run-first')).not.toBeInTheDocument();
+    expect(screen.queryByText(`Run: ${detectionRunId}`)).not.toBeInTheDocument();
     expect(searches[searches.length - 1]).toMatchObject({ name: 'Run', severities: ['high'], statuses: ['pending'] });
     expect(searches[searches.length - 1]).not.toHaveProperty('filter_string');
     expect(screen.getByLabelText('Current URL')).toHaveTextContent('issueSeverity=high');

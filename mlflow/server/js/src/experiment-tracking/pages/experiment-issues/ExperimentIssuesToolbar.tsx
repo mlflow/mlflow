@@ -491,39 +491,40 @@ export const ExperimentIssuesFilterChips = ({ controls }: { controls: Experiment
     value: MessageDescriptor | string;
     color?: TagColors;
     onClose: () => void;
-  }) => (
-    <Tag
-      key={componentId}
-      componentId={componentId}
-      color={color}
-      css={TAG_MARGIN_RESET}
-      closable
-      onClose={onClose}
-      closeButtonProps={{
-        'aria-label': intl.formatMessage(
-          {
-            defaultMessage: 'Remove {value} from {dimension} filter',
-            description: 'Experiment issues tab > Accessible label for removing one selected value from a filter',
-          },
-          {
-            dimension: intl.formatMessage(dimension),
-            value: typeof value === 'string' ? value : intl.formatMessage(value),
-          },
-        ),
-      }}
-    >
-      {intl.formatMessage(
-        {
-          defaultMessage: '{dimension}: {value}',
-          description: 'Experiment issues tab > Active filter chip showing a dimension and its selected value',
-        },
-        {
-          dimension: intl.formatMessage(dimension),
-          value: typeof value === 'string' ? value : intl.formatMessage(value),
-        },
-      )}
-    </Tag>
-  );
+  }) => {
+    const dimensionLabel = intl.formatMessage(dimension);
+    const valueLabel = typeof value === 'string' ? value : intl.formatMessage(value);
+    return (
+      <Tag
+        key={componentId}
+        componentId={componentId}
+        color={color}
+        css={{ ...TAG_MARGIN_RESET, maxWidth: '100%', minWidth: 0 }}
+        closable
+        onClose={onClose}
+        closeButtonProps={{
+          style: { flexShrink: 0 },
+          'aria-label': intl.formatMessage(
+            {
+              defaultMessage: 'Remove {value} from {dimension} filter',
+              description: 'Experiment issues tab > Accessible label for removing one selected value from a filter',
+            },
+            { dimension: dimensionLabel, value: valueLabel },
+          ),
+        }}
+      >
+        <span title={valueLabel} css={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {intl.formatMessage(
+            {
+              defaultMessage: '{dimension}: {value}',
+              description: 'Experiment issues tab > Active filter chip showing a dimension and its selected value',
+            },
+            { dimension: dimensionLabel, value: valueLabel },
+          )}
+        </span>
+      </Tag>
+    );
+  };
 
   if (!hasActiveFilters) {
     return null;
