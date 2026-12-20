@@ -130,6 +130,7 @@ const renderPage = (query = '', withNotifications = false) => {
   return { ...result, client };
 };
 beforeEach(() => {
+  localStorage.clear();
   localStorage.setItem(`${DEFAULT_DETECT_ISSUES_GUIDANCE_STORAGE_KEY}_v1`, JSON.stringify(true));
   clearSubmittedIssueDetectionJob();
   jest.mocked(shouldEnableExperimentIssuesTab).mockReturnValue(true);
@@ -226,6 +227,29 @@ describe('Experiment Issues', () => {
     expect(screen.getByLabelText('Current URL')).toHaveTextContent('selectedIssueId=iss-b');
     expect(screen.getByLabelText('Current URL')).toHaveTextContent('issueSearch=Wrong');
   });
+  test('marks open issues as read after their details are viewed and remembers this on return', async () => {
+    const resolvedIssue = { ...makeIssue('iss-c', 'Fixed issue'), status: 'resolved' as const };
+    issues.push(resolvedIssue);
+    const { unmount } = renderPage('?issueStatus=all');
+    const first = await screen.findByRole('button', { name: /Slow response/ });
+    const unread = screen.getByRole('button', { name: /Wrong answer/ });
+    const resolved = screen.getByRole('button', { name: /Fixed issue/ });
+
+    await screen.findByText('Description for iss-a');
+    expect(first).not.toHaveAccessibleDescription(/Unread/);
+    expect(resolved).not.toHaveAccessibleDescription(/Unread/);
+    expect(unread).toHaveAccessibleDescription(/Unread/);
+
+    await userEvent.click(unread);
+    await screen.findByText('Description for iss-b');
+    expect(unread).not.toHaveAccessibleDescription(/Unread/);
+
+    unmount();
+    renderPage();
+    const previouslyRead = await screen.findByRole('button', { name: /Wrong answer/ });
+    expect(previouslyRead).not.toHaveAccessibleDescription(/Unread/);
+  });
+
   test('keeps a deep-linked trace open on the issue it was shared with', async () => {
     renderPage('?selectedIssueId=iss-a&selectedEvaluationId=tr-1&selectedIssueSpanId=span-1');
 
