@@ -167,6 +167,10 @@
     "defaultMessage": "{count, plural, one {# question} other {# questions}} selected",
     "description": "Queue settings: questions dropdown selected-count summary"
   },
+  "+abfDD": {
+    "defaultMessage": "No timeouts in the latest scan",
+    "description": "Experiment issues tab > Example of a repeated failure no longer detected"
+  },
   "+cu+Ai": {
     "defaultMessage": "traces",
     "description": "Trace step caption"
@@ -918,6 +922,10 @@
   "128VYg": {
     "defaultMessage": "User",
     "description": "Label for the user id section"
+  },
+  "13ogNi": {
+    "defaultMessage": "Stay fixed",
+    "description": "Experiment issues tab > Intro preview > Monitor for recurrence phase tab"
   },
   "13uH6N": {
     "defaultMessage": "Complete or remove unsupported filters before applying.",
@@ -9115,6 +9123,10 @@
     "defaultMessage": "Hide finished runs",
     "description": "Menu option for hiding all finished runs in the evaluation runs table"
   },
+  "Q8ewOs": {
+    "defaultMessage": "Add a timeout to availability searches",
+    "description": "Experiment issues tab > Example fix for a repeated tool failure"
+  },
   "QAYpoR": {
     "defaultMessage": "Dataset",
     "description": "Visible label for adding a trace to a dataset"
@@ -13023,6 +13035,10 @@
     "defaultMessage": "Maximum number of language tokens returned from evaluation.",
     "description": "Experiment page > prompt lab > max tokens parameter help text"
   },
+  "cG3WWQ": {
+    "defaultMessage": "Availability searches time out",
+    "description": "Experiment issues tab > Example issue found in traces"
+  },
   "cHCKza": {
     "defaultMessage": "{minutes}m ago",
     "description": "Review queue table: date-added cell, minutes ago"
@@ -13871,6 +13887,10 @@
     "defaultMessage": "Model version alias created",
     "description": "Webhook event label"
   },
+  "elLZ4m": {
+    "defaultMessage": "Example issue detection workflow",
+    "description": "Experiment issues tab > Accessible label for the intro preview phases"
+  },
   "els8zw": {
     "defaultMessage": "Exit full screen",
     "description": "Accessible label and tooltip for collapsing the trace drawer from full screen"
@@ -14438,6 +14458,10 @@
   "gPhm1b": {
     "defaultMessage": "No inputs logged",
     "description": "Evaluation review > input section > no values"
+  },
+  "gQ7/xV": {
+    "defaultMessage": "After you ship the fix, mark the issue resolved. Run detection again to watch for recurrence.",
+    "description": "Experiment issues tab > Intro preview > Monitor for recurrence phase"
   },
   "gQB+Vs": {
     "defaultMessage": "{count, plural, =1 {1 second} other {# seconds}} ago",
@@ -15727,6 +15751,10 @@
     "defaultMessage": "You can also <link>register it to the model registry</link> to version control",
     "description": "Sub text to tell the users where one can go to register the model artifact"
   },
+  "jtI0WD": {
+    "defaultMessage": "Example",
+    "description": "Experiment issues tab > Identifies a fictional example in the first-run preview"
+  },
   "jtgFGq": {
     "defaultMessage": "Added to {count, plural, one {# dataset} other {# datasets}}",
     "description": "Success toast on the playground after adding the current prompt to several evaluation datasets"
@@ -15962,6 +15990,10 @@
   "kTkJkb": {
     "defaultMessage": "Parallel coordinates chart does not support aggregated string values. Use other parameters or disable run grouping to continue.",
     "description": "Experiment page > compare runs > parallel coordinates chart configuration modal > unsupported string values warning"
+  },
+  "kUHdUm": {
+    "defaultMessage": "Detect",
+    "description": "Experiment issues tab > Intro preview > Detect phase tab"
   },
   "kV2Dw/": {
     "defaultMessage": "Load model as a PyFuncModel.",
@@ -17367,6 +17399,10 @@
     "defaultMessage": "Display metric types",
     "description": "Session turn settings submenu for visible metrics"
   },
+  "oxyDhb": {
+    "defaultMessage": "Fix",
+    "description": "Experiment issues tab > Intro preview > Fix phase tab"
+  },
   "oy2LTl": {
     "defaultMessage": "Filter",
     "description": "Label for the span filters popover in the trace explorer."
@@ -18222,6 +18258,10 @@
   "rY00Iw": {
     "defaultMessage": "Add filter",
     "description": "Button to add a new filter in the tags filter popover for experiments page search by tags"
+  },
+  "rY70Ho": {
+    "defaultMessage": "Review the evidence and copy the suggested fix prompt into your coding agent.",
+    "description": "Experiment issues tab > Intro preview > Fix phase"
   },
   "rYM3s1": {
     "defaultMessage": "Source:",
@@ -19842,6 +19882,10 @@
   "wkUHeA": {
     "defaultMessage": "Columns",
     "description": "Aria label for the eval-runs columns button"
+  },
+  "wn65hK": {
+    "defaultMessage": "Issue detection groups repeated tool failures and shows traces with examples.",
+    "description": "Experiment issues tab > Intro preview > Detect phase"
   },
   "womPSY": {
     "defaultMessage": "Session",
