@@ -120,17 +120,20 @@ describe('ScorerFormRenderer', () => {
 
   afterEach(() => {
     setActiveWorkspace(null);
+    queryClient.removeQueries({ queryKey: ['serverInfo'] });
   });
 
-  it('copies a complete custom judge example for the current tracking server, workspace and experiment', async () => {
+  it('copies a complete custom judge example with the current tracking connection and experiment', async () => {
     setActiveWorkspace('team-a');
+    queryClient.setQueryData(['serverInfo'], { tracking_auth: 'kubernetes' });
     render(<TestWrapper defaultValues={{ scorerType: 'custom-code' }} />);
 
     expect(screen.getByText('MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS=true')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Copy full example' }));
+    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('import os'));
     expect(copyToClipboard).toHaveBeenCalledWith(
       expect.stringContaining(
-        `mlflow.set_tracking_uri("${window.location.origin}")\nmlflow.set_workspace("team-a")\nmlflow.set_experiment(experiment_id="exp-123")`,
+        `os.environ["MLFLOW_TRACKING_AUTH"] = "kubernetes"\nmlflow.set_tracking_uri("${window.location.origin}")\nmlflow.set_workspace("team-a")\nmlflow.set_experiment(experiment_id="exp-123")`,
       ),
     );
     expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('@scorer'));

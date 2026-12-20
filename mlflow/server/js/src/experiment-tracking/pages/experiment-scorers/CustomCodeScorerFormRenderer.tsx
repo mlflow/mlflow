@@ -4,8 +4,7 @@ import { FormattedMessage } from '@databricks/i18n';
 import { CodeSnippet } from '@databricks/web-shared/snippet';
 import { CopyButton } from '@mlflow/mlflow/src/shared/building_blocks/CopyButton';
 import { useWatch, type Control } from 'react-hook-form';
-import { getTrackingServerUri } from '../../../common/utils/trackingSnippetConnection';
-import { useActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
+import { useTrackingSnippetConnection } from '../../../common/utils/trackingSnippetConnection';
 import type { SCORER_TYPE } from './constants';
 import { type ScorerFormMode, SCORER_FORM_MODE } from './constants';
 import EvaluateTracesSection from './EvaluateTracesSection';
@@ -67,7 +66,7 @@ const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> 
   experimentId,
 }) => {
   const { theme } = useDesignSystemTheme();
-  const workspace = useActiveWorkspace();
+  const { trackingUri, trackingAuth, workspace } = useTrackingSnippetConnection();
 
   const code = useWatch({ control, name: 'code' });
 
@@ -83,11 +82,12 @@ const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> 
 
   if (mode === SCORER_FORM_MODE.CREATE) {
     const connection = [
-      `mlflow.set_tracking_uri(${JSON.stringify(getTrackingServerUri())})`,
+      ...(trackingAuth ? [`os.environ["MLFLOW_TRACKING_AUTH"] = ${JSON.stringify(trackingAuth)}`] : []),
+      ...(trackingUri ? [`mlflow.set_tracking_uri(${JSON.stringify(trackingUri)})`] : []),
       ...(workspace ? [`mlflow.set_workspace(${JSON.stringify(workspace)})`] : []),
       ...(experimentId ? [`mlflow.set_experiment(experiment_id=${JSON.stringify(experimentId)})`] : []),
     ].join('\n');
-    const step1Code = `import mlflow
+    const step1Code = `${trackingAuth ? 'import os\n\n' : ''}import mlflow
 
 from mlflow.genai.scorers import scorer
 from mlflow.entities import Feedback
