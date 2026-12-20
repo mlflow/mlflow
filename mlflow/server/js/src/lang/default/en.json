@@ -11407,6 +11407,10 @@
     "defaultMessage": "forecasting",
     "description": "A short label for experiments focused on time series forecasting"
   },
+  "Vx+qO5": {
+    "defaultMessage": "Saved to this trace",
+    "description": "Status after saving AI trace analysis"
+  },
   "W+aLXo": {
     "defaultMessage": "Manage webhooks to receive HTTP notifications when events occur in MLflow.",
     "description": "Webhooks settings section description"

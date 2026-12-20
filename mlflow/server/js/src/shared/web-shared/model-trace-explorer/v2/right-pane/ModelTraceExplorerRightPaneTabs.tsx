@@ -335,6 +335,7 @@ function ModelTraceExplorerRightPaneTabsImpl({
       <TraceAnalysis
         traceId={activeSpan.traceId}
         spans={nodeMap}
+        assessments={displayedAssessments}
         onSelectSpan={onSelectSpan}
         renderAssessments={renderAssessments}
       />

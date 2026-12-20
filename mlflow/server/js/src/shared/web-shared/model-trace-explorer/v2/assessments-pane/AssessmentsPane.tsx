@@ -3,6 +3,7 @@ import { useMemo, type ReactNode } from 'react';
 
 import { Button, CloseIcon, Spacer, Tooltip, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
+import { isTraceAnalysisAssessment } from '@mlflow/mlflow/src/experiment-tracking/components/TraceAnalysis';
 
 import { ASSESSMENT_PANE_MIN_WIDTH } from '../../assessments-pane/AssessmentsPane.utils';
 import { isEvaluatingTracesInDetailsViewEnabled, shouldUseTracesV4API } from '../../FeatureUtils';
@@ -51,11 +52,13 @@ export const AssessmentsPane = ({
   const { theme } = useDesignSystemTheme();
   const { setAssessmentsPaneExpanded } = useModelTraceExplorerViewControls();
 
+  const showsAnalysis = Boolean(traceAnalysis);
   const { feedbacks, expectations } = useMemo(() => {
     const feedbacks: FeedbackAssessment[] = [];
     const expectations: ExpectationAssessment[] = [];
 
     for (const assessment of allAssessments) {
+      if (showsAnalysis && isTraceAnalysisAssessment(assessment)) continue;
       if ('feedback' in assessment) {
         feedbacks.push(assessment);
       } else if ('expectation' in assessment) {
@@ -64,7 +67,7 @@ export const AssessmentsPane = ({
     }
 
     return { feedbacks, expectations };
-  }, [allAssessments]);
+  }, [allAssessments, showsAnalysis]);
 
   const runJudgeConfiguration = useModelTraceExplorerRunJudgesContext();
 
