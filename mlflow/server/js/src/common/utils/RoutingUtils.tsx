@@ -13,6 +13,8 @@ import {
   generatePath,
   Route,
   UNSAFE_NavigationContext,
+  UNSAFE_DataRouterContext,
+  UNSAFE_LocationContext,
   Outlet as OutletDirect,
   Link as LinkDirect,
   useNavigate as useNavigateDirect,
@@ -29,6 +31,9 @@ import {
   type NavigateFunction,
   type Params,
   type PathMatch,
+  type SetURLSearchParams,
+  createSearchParams,
+  NavigationType,
 } from 'react-router-dom';
 
 /**
@@ -36,7 +41,9 @@ import {
  */
 import { HashRouter as HashRouterV5, Link as LinkV5, NavLink as NavLinkV5 } from 'react-router-dom';
 import type { ComponentProps } from 'react';
-import React, { useCallback, useMemo } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useRef } from 'react';
+import { useSyncExternalStoreWithSelector } from 'use-sync-external-store/shim/with-selector';
+import { isEqual } from 'lodash';
 import {
   DesignSystemEventProviderAnalyticsEventTypes,
   DesignSystemEventProviderComponentTypes,
@@ -50,10 +57,85 @@ import {
   WORKSPACE_QUERY_PARAM,
 } from '../../workspaces/utils/WorkspaceUtils';
 import { getWorkspacesEnabledSync } from '../../experiment-tracking/hooks/useServerInfo';
+import { isAllowedLinkTarget, REFUSED_LINK_TARGET_FALLBACK } from './LinkTargetUtils';
 
 const useLocation = useLocationDirect;
 
 const useSearchParams = useSearchParamsDirect;
+
+const UnusedLocationContext = createContext<React.ContextType<typeof UNSAFE_LocationContext>>({
+  location: { pathname: '/', search: '', hash: '', state: null, key: 'default' },
+  navigationType: NavigationType.Pop,
+});
+const subscribeToNothing = () => () => {};
+
+/** Read selected location state without subscribing to unrelated query-string changes. */
+export const useLocationSelector = <T,>(selector: (location: Location) => T): T => {
+  const dataRouter = useContext(UNSAFE_DataRouterContext);
+  const router = dataRouter?.router;
+  const basename = dataRouter?.basename ?? '/';
+  // Non-data routers (for example MemoryRouter) expose their location through context instead.
+  const fallback = useContext(router ? UnusedLocationContext : UNSAFE_LocationContext);
+  const getSnapshot = () => {
+    const location = router?.state.location ?? fallback?.location;
+    if (!location) throw new Error('Location selectors require a router.');
+    return location;
+  };
+  return useSyncExternalStoreWithSelector(
+    router?.subscribe ?? subscribeToNothing,
+    getSnapshot,
+    getSnapshot,
+    (current) =>
+      selector(
+        router && basename !== '/'
+          ? { ...current, pathname: current.pathname.slice(basename.replace(/\/$/, '').length) || '/' }
+          : current,
+      ),
+    isEqual,
+  );
+};
+
+/**
+ * Select query state without unrelated data-router renders. The setter has React Router's call signature,
+ * but functional updates receive fresh params and navigation retains the current path, hash and state.
+ * Explicit options override retained state, including `state: undefined`. Non-functional updates replace
+ * the query. Only data routers compose same-tick writes across hook instances; fallback routers use their
+ * committed location plus writes made through this setter.
+ */
+export const useSearchParamSelector = <T,>(selector: (params: URLSearchParams) => T): [T, SetURLSearchParams] => {
+  const router = useContext(UNSAFE_DataRouterContext)?.router;
+  const { navigator, basename } = useContext(UNSAFE_NavigationContext);
+  // Only non-data routers need a location subscription to keep the setter's fallback current.
+  const location = useLocationSelector((current) => (router ? null : current));
+  const locationRef = useRef(location);
+  locationRef.current = location;
+  const selected = useLocationSelector((current) => selector(new URLSearchParams(current.search)));
+  const setParams = useCallback<SetURLSearchParams>(
+    (next, options) => {
+      const current = router?.state.navigation.location ?? router?.state.location ?? locationRef.current;
+      if (!current) throw new Error('Search parameter setters require a router.');
+      const params = createSearchParams(typeof next === 'function' ? next(new URLSearchParams(current.search)) : next);
+      const pathname =
+        router && basename !== '/'
+          ? current.pathname.slice(basename.replace(/\/$/, '').length) || '/'
+          : current.pathname;
+      const target = { pathname, search: `?${params}`, hash: current.hash };
+      const nextOptions = { state: current.state, ...options };
+      if (router) {
+        void router.navigate(target, nextOptions);
+      } else {
+        locationRef.current = { ...current, ...target, state: nextOptions.state };
+        navigator[options?.replace ? 'replace' : 'push'](
+          { ...target, pathname: `${basename === '/' ? '' : basename.replace(/\/$/, '')}${target.pathname}` },
+          nextOptions.state,
+          options,
+        );
+      }
+    },
+    [router, navigator, basename],
+  );
+  return [selected, setParams];
+};
 
 const useParams = useParamsDirect;
 
@@ -143,7 +225,9 @@ const Link = React.forwardRef<
   HTMLAnchorElement,
   ComponentProps<typeof LinkDirect> & { disableWorkspacePrefix?: boolean; componentId: string }
 >(function Link(props, ref) {
-  const { to, disableWorkspacePrefix, componentId, onClick, ...rest } = props;
+  const { to: requestedTo, disableWorkspacePrefix, componentId, onClick, ...rest } = props;
+  const to =
+    typeof requestedTo === 'string' && !isAllowedLinkTarget(requestedTo) ? REFUSED_LINK_TARGET_FALLBACK : requestedTo;
   const finalTo = disableWorkspacePrefix ? to : prefixRouteWithWorkspaceForTo(to);
   const events = useMemo(() => [DesignSystemEventProviderAnalyticsEventTypes.OnClick], []);
   const eventContext = useDesignSystemEventComponentCallbacks({

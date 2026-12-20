@@ -1,4 +1,3 @@
-import contextlib
 import doctest
 import functools
 import inspect
@@ -19,7 +18,7 @@ import sklearn.cluster
 import sklearn.datasets
 import sklearn.model_selection
 import sklearn.pipeline
-from packaging.version import Version
+import sklearn.utils
 from scipy.sparse import csc_matrix, csr_matrix
 from scipy.stats import uniform
 
@@ -31,9 +30,6 @@ from mlflow.models import Model, infer_signature
 from mlflow.models.utils import _read_example
 from mlflow.sklearn.utils import (
     _get_arg_names,
-    _is_estimator_html_repr_supported,
-    _is_metric_supported,
-    _is_plotting_supported,
     _log_child_runs_info,
     _log_estimator_content,
 )
@@ -152,9 +148,9 @@ def test_autolog_preserves_original_function_attributes():
                 attrs[method_name] = get_func_attrs(attr)
         return attrs
 
-    before = [get_cls_attrs(cls) for _, cls in mlflow.sklearn.utils._all_estimators()]
+    before = [get_cls_attrs(cls) for _, cls in sklearn.utils.all_estimators()]
     mlflow.sklearn.autolog()
-    after = [get_cls_attrs(cls) for _, cls in mlflow.sklearn.utils._all_estimators()]
+    after = [get_cls_attrs(cls) for _, cls in sklearn.utils.all_estimators()]
 
     for b, a in zip(before, after):
         assert b == a
@@ -257,13 +253,12 @@ def test_classifier_binary():
         "training_f1_score": sklearn.metrics.f1_score(y_true, y_pred, average="weighted"),
         "training_log_loss": sklearn.metrics.log_loss(y_true, y_pred_prob),
     }
-    if _is_metric_supported("roc_auc_score"):
-        expected_metrics["training_roc_auc"] = sklearn.metrics.roc_auc_score(
-            y_true,
-            y_score=y_pred_prob_roc,
-            average="weighted",
-            multi_class="ovo",
-        )
+    expected_metrics["training_roc_auc"] = sklearn.metrics.roc_auc_score(
+        y_true,
+        y_score=y_pred_prob_roc,
+        average="weighted",
+        multi_class="ovo",
+    )
 
     assert metrics == expected_metrics
 
@@ -272,13 +267,11 @@ def test_classifier_binary():
     client = MlflowClient()
     artifacts = [x.path for x in client.list_artifacts(run_id)]
 
-    plot_names = []
-    if _is_plotting_supported():
-        plot_names.extend([
-            "training_confusion_matrix.png",
-            "training_roc_curve.png",
-            "training_precision_recall_curve.png",
-        ])
+    plot_names = [
+        "training_confusion_matrix.png",
+        "training_roc_curve.png",
+        "training_precision_recall_curve.png",
+    ]
 
     assert all(x in artifacts for x in plot_names)
 
@@ -358,13 +351,12 @@ def test_classifier_multi_class():
         "training_f1_score": sklearn.metrics.f1_score(y_true, y_pred, average="weighted"),
         "training_log_loss": sklearn.metrics.log_loss(y_true, y_pred_prob),
     }
-    if _is_metric_supported("roc_auc_score"):
-        expected_metrics["training_roc_auc"] = sklearn.metrics.roc_auc_score(
-            y_true,
-            y_score=y_pred_prob,
-            average="weighted",
-            multi_class="ovo",
-        )
+    expected_metrics["training_roc_auc"] = sklearn.metrics.roc_auc_score(
+        y_true,
+        y_score=y_pred_prob,
+        average="weighted",
+        multi_class="ovo",
+    )
 
     assert metrics == expected_metrics
 
@@ -373,9 +365,7 @@ def test_classifier_multi_class():
     client = MlflowClient()
     artifacts = [x.path for x in client.list_artifacts(run_id)]
 
-    plot_names = []
-    if _is_plotting_supported():
-        plot_names = ["training_confusion_matrix.png"]
+    plot_names = ["training_confusion_matrix.png"]
 
     assert all(x in artifacts for x in plot_names)
 
@@ -433,14 +423,6 @@ def test_meta_estimator():
     assert_predict_equal(load_model_by_run_id(run_id), model, X)
 
 
-def disable_validate_params(cls):
-    return (
-        mock.patch(f"{cls}._validate_params")
-        if Version(sklearn.__version__) >= Version("1.2.dev0")
-        else contextlib.nullcontext()
-    )
-
-
 def test_get_params_returns_dict_that_has_more_keys_than_max_params_tags_per_batch():
     mlflow.sklearn.autolog()
 
@@ -448,7 +430,7 @@ def test_get_params_returns_dict_that_has_more_keys_than_max_params_tags_per_bat
     X, y = get_iris()
 
     with (
-        disable_validate_params("sklearn.cluster.KMeans"),
+        mock.patch("sklearn.cluster.KMeans._validate_params"),
         mock.patch("sklearn.cluster.KMeans.get_params", return_value=large_params),
     ):
         with mlflow.start_run() as run:
@@ -484,7 +466,7 @@ def test_get_params_returns_dict_whose_key_or_value_exceeds_length_limit(long_pa
     X, y = get_iris()
 
     with (
-        disable_validate_params("sklearn.cluster.KMeans"),
+        mock.patch("sklearn.cluster.KMeans._validate_params"),
         mock.patch("sklearn.cluster.KMeans.get_params", return_value=long_params),
         mock.patch("mlflow.utils._logger.warning") as mock_warning,
         mlflow.start_run() as run,
@@ -764,7 +746,6 @@ def test_autolog_emits_warning_message_when_model_prediction_fails():
     refitted, while during the metric logging what ".predict()" expects is a fitted model.
     Thus, a warning will be logged.
     """
-    from sklearn.exceptions import NotFittedError
 
     mlflow.sklearn.autolog()
 
@@ -781,23 +762,15 @@ def test_autolog_emits_warning_message_when_model_prediction_fails():
         )
         cv_model.fit(*get_iris())
 
-        # Ensure `cv_model.predict` fails with `NotFittedError` or `AttributeError`
-        err = (
-            NotFittedError if Version(sklearn.__version__) <= Version("0.24.2") else AttributeError
-        )
         match = r"GridSearchCV.+predict"
-        with pytest.raises(err, match=match):
+        with pytest.raises(AttributeError, match=match):
             cv_model.predict([[0, 0, 0, 0]])
 
         # Count how many times `mock_warning` has been called on not-fitted `predict` failure
         call_count = len([
             args for args in mock_warning.call_args_list if re.search(match, args[0][0])
         ])
-        # If `_is_plotting_supported` returns True (meaning sklearn version is >= 0.22.0),
-        # `mock_warning` should have been called twice, once for metrics, once for artifacts.
-        # Otherwise, only once for metrics.
-        call_count_expected = 2 if mlflow.sklearn.utils._is_plotting_supported() else 1
-        assert call_count == call_count_expected
+        assert call_count == 2
 
 
 @pytest.mark.parametrize(
@@ -1358,10 +1331,10 @@ def test_autolog_produces_expected_results_for_estimator_when_parent_also_define
             super().fit(X, y)
             self.prediction = self.prediction + 1
 
-    og_all_estimators = mlflow.sklearn.utils._all_estimators()
+    og_all_estimators = sklearn.utils.all_estimators()
     new_all_estimators = og_all_estimators + [("ParentMod", ParentMod), ("ChildMod", ChildMod)]
 
-    with mock.patch("mlflow.sklearn.utils._all_estimators", return_value=new_all_estimators):
+    with mock.patch("sklearn.utils.all_estimators", return_value=new_all_estimators):
         mlflow.sklearn.autolog()
 
     model = ChildMod()
@@ -1750,7 +1723,6 @@ def test_patch_for_delegated_method():
     np.testing.assert_allclose(pred1_y, pred1_y_original)
 
 
-@pytest.mark.skipif("Version(sklearn.__version__) <= Version('0.24.2')")
 def test_patch_for_available_if_decorated_method():
     from tests.autologging.test_autologging_utils import get_func_attrs
 
@@ -1843,7 +1815,7 @@ def test_autolog_print_warning_if_custom_estimator_pickling_raise_error():
     assert len(params) > 0
     assert len(metrics) > 0
     assert len(tags) > 0
-    assert artifacts == (["estimator.html"] if _is_estimator_html_repr_supported() else [])
+    assert artifacts == ["estimator.html"]
 
 
 def test_autolog_registering_model():

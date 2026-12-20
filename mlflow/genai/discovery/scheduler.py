@@ -32,6 +32,7 @@ from mlflow.genai.discovery.schedule import (
     read_detection_schedule,
     read_detection_schedule_state,
     reanchor_timing,
+    scheduled_run_username,
     write_detection_schedule_state,
 )
 from mlflow.genai.discovery.settings import read_detection_settings
@@ -154,6 +155,10 @@ def _submit_occurrence(
             "instructions": settings.instructions,
             "trace_filter": schedule.to_filter_string(),
             "model": schedule.model.to_model_uri() if schedule.model else None,
+            # Nobody is making a request when an occurrence fires, so on a server with
+            # authentication the run calls an AI Gateway endpoint as the user recorded when the
+            # schedule was saved.
+            "username": scheduled_run_username(experiment, schedule),
         },
         extra_envs=_provider_credentials(store, schedule.model),
     )
