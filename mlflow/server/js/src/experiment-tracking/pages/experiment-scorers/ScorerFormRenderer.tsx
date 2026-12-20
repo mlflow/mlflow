@@ -5,7 +5,6 @@ import {
   type UseFormSetValue,
   type UseFormGetValues,
   useWatch,
-  useFormContext,
 } from 'react-hook-form';
 import { Button, Alert } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
@@ -20,6 +19,7 @@ import SampleScorerOutputPanelContainer from './SampleScorerOutputPanelContainer
 import type { ScorerFormData } from './utils/scorerTransformUtils';
 import { formatJudgeModelError } from './utils/judgeModelErrors';
 import { SCORER_FORM_MODE, ScorerEvaluationScope, type ScorerFormMode } from './constants';
+import { LLM_TEMPLATE } from './types';
 
 interface ScorerFormRendererProps {
   mode: ScorerFormMode;
@@ -101,15 +101,15 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
   const isRunningScorersFeatureEnabled = isRunningScorersEnabled();
   const evaluationScope = useWatch({ control, name: 'evaluationScope' });
   const isSessionLevelScorer = evaluationScope === ScorerEvaluationScope.SESSIONS;
-  const { resetField } = useFormContext<ScorerFormData>();
 
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>(initialSelectedItemIds ?? []);
 
   const handleScopeChange = useCallback(() => {
     setSelectedItemIds([]);
-    resetField('instructions');
-    resetField('llmTemplate');
-  }, [resetField]);
+    setValue('llmTemplate', LLM_TEMPLATE.CUSTOM);
+    setValue('isInstructionsJudge', true);
+    setValue('instructions', '', { shouldValidate: true });
+  }, [setValue]);
 
   // Callback to adjust panel ratio after scorer runs
   const handleScorerFinished = useCallback(() => {
@@ -221,6 +221,7 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
             setValue={setValue}
             getValues={getValues}
             scorerType={scorerType}
+            onScopeChange={handleScopeChange}
           />
         </div>
       )}

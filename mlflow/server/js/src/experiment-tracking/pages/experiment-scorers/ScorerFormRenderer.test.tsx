@@ -9,6 +9,7 @@ import { useFeatureEnabled } from '../../hooks/useServerInfo';
 import ScorerFormRenderer from './ScorerFormRenderer';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
 import { SCORER_FORM_MODE, ScorerEvaluationScope } from './constants';
+import { LLM_TEMPLATE } from './types';
 
 // Mock the feature flag
 jest.mock('../../../common/utils/FeatureUtils', () => ({
@@ -129,6 +130,27 @@ describe('ScorerFormRenderer', () => {
 
       // Button should show "1 session selected" instead of "Select sessions"
       expect(screen.getByText('1 session selected')).toBeInTheDocument();
+    });
+
+    it('clears the picked template and its instructions when the scope changes', async () => {
+      const user = userEvent.setup();
+      render(
+        <TestWrapper
+          defaultValues={{
+            evaluationScope: ScorerEvaluationScope.SESSIONS,
+            name: '',
+            llmTemplate: LLM_TEMPLATE.KNOWLEDGE_RETENTION,
+            instructions: 'Evaluate {{ conversation }}.',
+            isInstructionsJudge: true,
+          }}
+        />,
+      );
+
+      await user.click(screen.getByRole('radio', { name: /traces/i }));
+      await user.click(screen.getByRole('button', { name: /evaluation criteria/i }));
+
+      expect(screen.getByRole('combobox', { name: 'LLM judge' })).toHaveTextContent('Custom judge');
+      expect(screen.getByRole('textbox', { name: 'Instructions' })).toHaveValue('');
     });
 
     it('should clear selectedItemIds when user changes scope', async () => {
