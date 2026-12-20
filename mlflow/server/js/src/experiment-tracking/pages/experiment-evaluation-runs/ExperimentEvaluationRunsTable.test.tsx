@@ -715,31 +715,60 @@ describe('ExperimentEvaluationRunsTable dataset cell', () => {
     expect(screen.queryByRole('link', { name: /View dataset/ })).not.toBeInTheDocument();
   });
 
-  test('links to the evaluation dataset from the hover card when the input came from one', async () => {
+  test.each([true, false])('selects the logged dataset with the new UI flag set to %s', async (enableNewEvalRunsUi) => {
+    const setSelectedDatasetWithRun = jest.fn();
+    const tags = [{ key: 'mlflow.data.context', value: 'eval' }];
     const run = makeRun('run-1', {
       inputs: {
         datasetInputs: [
           {
+            dataset: { digest: 'inline', name: 'dataset', profile: '', schema: '', source: '{}', sourceType: 'code' },
+            tags: [],
+          },
+          {
             dataset: {
-              digest: 'd1',
+              digest: 'stored-version',
               name: 'golden-set',
               profile: '',
               schema: '',
               source: JSON.stringify({ dataset_id: 'd-123' }),
               sourceType: 'mlflow_evaluation_dataset',
             },
-            tags: [],
+            tags,
           },
         ],
         modelInputs: [],
       },
     } as Partial<RunEntityWithChildren>);
-    renderTable({ data: [run], enableNewEvalRunsUi: true });
+    renderTable({
+      data: [run],
+      enableNewEvalRunsUi,
+      selectedColumns: {
+        ...getEvalRunsBaseSelectionState(enableNewEvalRunsUi),
+        [EvalRunsTableColumnId.datasetVersion]: true,
+      },
+      setSelectedDatasetWithRun,
+    });
+    if (!enableNewEvalRunsUi) {
+      expect(screen.getByText('dataset')).toBeInTheDocument();
+      expect(screen.queryByText('golden-set')).not.toBeInTheDocument();
+      return;
+    }
 
-    await userEvent.hover(screen.getByText('golden-set'));
+    expect(screen.getByText('stored-version')).toBeInTheDocument();
+    expect(screen.queryByText('Unnamed dataset')).not.toBeInTheDocument();
+    const datasetPill = screen.getByText('golden-set');
+    await userEvent.hover(datasetPill);
     const link = await screen.findByRole('link', { name: /View dataset/ });
     expect(link).toHaveAttribute('href', Routes.getExperimentPageDatasetDetailRoute('exp-1', 'd-123'));
     expect(link).toHaveAttribute('target', '_blank');
+
+    await userEvent.click(datasetPill);
+    expect(setSelectedDatasetWithRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        datasetWithTags: expect.objectContaining({ dataset: expect.objectContaining({ name: 'golden-set' }), tags }),
+      }),
+    );
   });
 
   test('flag off: the dataset pill keeps the name-only tooltip', async () => {
