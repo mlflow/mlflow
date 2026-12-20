@@ -45,5 +45,4 @@ describe('drawer trace request cancellation', () => {
       jest.clearAllMocks();
     }
   });
-
 });

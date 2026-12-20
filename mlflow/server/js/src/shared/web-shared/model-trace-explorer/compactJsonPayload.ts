@@ -7,7 +7,14 @@ const JSON_PAYLOAD_KEYS = new Set([
 
 // Escapes change JSON spelling, never its parsed value or numeric lexemes.
 export const compactJsonPayload = (text: string): string => {
-  if (!/[\u0100-\uffff]/.test(text)) return text;
+  const firstWideUnit = text.search(/[\u0100-\uffff]/);
+  if (firstWideUnit < 0) return text;
+  const maxWideUnits = Math.floor(text.length / 10);
+  let wideUnits = 0;
+  // Each escaped code unit adds five characters, so reject excess growth before allocating.
+  for (let index = firstWideUnit; index < text.length; index++) {
+    if (text.charCodeAt(index) > 0xff && ++wideUnits > maxWideUnits) return text;
+  }
   try {
     JSON.parse(text);
   } catch {
@@ -16,7 +23,6 @@ export const compactJsonPayload = (text: string): string => {
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const escaped = text.replace(/[\u0100-\uffff]/g, (unit) => '\\u' + unit.charCodeAt(0).toString(16).padStart(4, '0'));
-  if (escaped.length > text.length * 1.5) return text;
   // Flatten Latin-1-compatible text without retaining the original two-byte representation.
   return decoder.decode(encoder.encode(escaped));
 };
