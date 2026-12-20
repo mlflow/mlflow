@@ -335,8 +335,9 @@ export const ModelTraceExplorerDetailView = ({
     modelTraceInfo,
     comparisonNodeMap,
   });
-  const displayedSearchFilter = spanEvidenceMatch?.searchFilter ?? searchFilter;
-  const displayedActiveMatch = spanEvidenceMatch?.match ?? matchData.match;
+  const evidenceFallback = searchFilter ? undefined : spanEvidenceMatch;
+  const displayedSearchFilter = evidenceFallback?.searchFilter ?? searchFilter;
+  const displayedActiveMatch = evidenceFallback?.match ?? matchData.match;
 
   useEffect(() => {
     if (!isSearchVisible) {
