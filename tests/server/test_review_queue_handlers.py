@@ -34,6 +34,7 @@ from mlflow.protos.review_queues_pb2 import (
 )
 from mlflow.server.handlers import (
     _add_items_to_review_queue,
+    _auto_assign_review_queue_items,
     _create_review_queue,
     _delete_review_queue,
     _get_or_create_user_queue,
@@ -527,3 +528,32 @@ def test_item_assignee_status_uses_authenticated_reviewer():
     store.set_review_queue_item_status.assert_called_once_with(
         "rq-1", item_id="tr-1", status=ReviewStatus.COMPLETE, completed_by="alice", reviewer="alice"
     )
+
+
+def test_auto_assign_review_queue_items_passes_preview_to_store():
+    body = {
+        "queue_id": "rq-1",
+        "strategy": "least_assigned",
+        "assignees_per_item": 2,
+        "validate_only": True,
+        "candidates": ["amy", "bob"],
+        "item_ids": ["tr-1"],
+    }
+    with (
+        Flask(__name__).test_request_context(method="POST", json=body),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        item = _item_entity()
+        item.assignees = ["amy", "bob"]
+        mock_store.return_value.auto_assign_review_queue_items.return_value = [item]
+        response = _auto_assign_review_queue_items()
+
+    mock_store.return_value.auto_assign_review_queue_items.assert_called_once_with(
+        "rq-1",
+        strategy="least_assigned",
+        assignees_per_item=2,
+        validate_only=True,
+        candidates=["amy", "bob"],
+        item_ids=["tr-1"],
+    )
+    assert response.get_json() == {"items": [{"item_id": "tr-1", "assignees": ["amy", "bob"]}]}

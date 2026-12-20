@@ -7101,6 +7101,114 @@ class SqlAlchemyStore(
             item.assignees = assignees
             return item
 
+    def auto_assign_review_queue_items(
+        self,
+        queue_id,
+        *,
+        strategy,
+        assignees_per_item,
+        candidates=None,
+        item_ids=None,
+        validate_only=False,
+    ):
+        from mlflow.genai.review_queues import ReviewQueueType, ReviewStatus
+        from mlflow.genai.review_queues.validation import (
+            normalize_users,
+            validate_item_ids_for_attach,
+        )
+
+        if strategy not in ("round_robin", "least_assigned"):
+            raise MlflowException.invalid_parameter_value(
+                "Unknown review queue assignment strategy."
+            )
+        if (
+            isinstance(assignees_per_item, bool)
+            or not isinstance(assignees_per_item, int)
+            or not 1 <= assignees_per_item <= 5
+        ):
+            raise MlflowException.invalid_parameter_value("Assignees per item must be from 1 to 5.")
+        if item_ids is not None and item_ids != []:
+            item_ids = validate_item_ids_for_attach(item_ids)
+            if len(item_ids) > 100:
+                raise MlflowException.invalid_parameter_value("Select at most 100 items.")
+
+        with self.ManagedSessionMaker(read_only=validate_only) as session:
+            queue = self._get_sql_review_queue(session, queue_id, for_update=not validate_only)
+            if queue.queue_type != ReviewQueueType.CUSTOM.value:
+                raise MlflowException.invalid_parameter_value(
+                    "Only custom review queues can auto-assign."
+                )
+            queue_id = queue.queue_id
+            members = self._load_users_by_queue(session, [queue_id])[queue_id]
+            candidates = normalize_users(candidates) or members
+            if set(candidates).difference(members):
+                raise MlflowException.invalid_parameter_value(
+                    "Candidates must belong to the review queue."
+                )
+            if len(candidates) < assignees_per_item:
+                raise MlflowException.invalid_parameter_value(
+                    "There are too few eligible reviewers."
+                )
+
+            item = SqlReviewQueueItem
+            assignee = SqlReviewQueueItemAssignee
+            pending = str(ReviewStatus.PENDING)
+            in_queue = session.query(item).filter(item.queue_id == queue_id)
+            if item_ids:
+                rows = in_queue.filter(item.item_id.in_(item_ids)).all()
+                by_id = {row.item_id: row for row in rows}
+                if missing := [item_id for item_id in item_ids if item_id not in by_id]:
+                    raise MlflowException(
+                        f"Items are not attached to this review queue: {missing}.",
+                        error_code=RESOURCE_DOES_NOT_EXIST,
+                    )
+                items = [
+                    row
+                    for row in self._hydrate_review_queue_items(
+                        session, queue_id, [by_id[item_id] for item_id in item_ids]
+                    )
+                    if row.status == ReviewStatus.PENDING and not row.assignees
+                ]
+            else:
+                has_assignee = exists().where(
+                    assignee.queue_id == item.queue_id, assignee.item_id == item.item_id
+                )
+                items = [
+                    row.to_mlflow_entity()
+                    for row in in_queue.filter(item.status == pending, ~has_assignee).order_by(
+                        item.creation_time_ms.desc(), item.item_id
+                    )
+                ]
+
+            load = dict(
+                session
+                .query(assignee.user_id, func.count())
+                .join(
+                    item, and_(item.queue_id == assignee.queue_id, item.item_id == assignee.item_id)
+                )
+                .filter(assignee.queue_id == queue_id, item.status == pending)
+                .group_by(assignee.user_id)
+                .all()
+            )
+            ordered = sorted(candidates, key=lambda user: (load.get(user, 0), user))
+            for index, target in enumerate(items):
+                if strategy == "round_robin":
+                    start = (index * assignees_per_item) % len(ordered)
+                    picked = (ordered + ordered)[start : start + assignees_per_item]
+                else:
+                    picked = sorted(candidates, key=lambda user: (load.get(user, 0), user))[
+                        :assignees_per_item
+                    ]
+                    for user in picked:
+                        load[user] = load.get(user, 0) + 1
+                target.assignees = sorted(picked)
+                if not validate_only:
+                    session.add_all(
+                        assignee(queue_id=queue_id, item_id=target.item_id, user_id=user)
+                        for user in picked
+                    )
+            return items
+
     def remove_items_from_review_queue(self, queue_id, *, item_ids):
         from mlflow.genai.review_queues.validation import validate_item_ids_for_attach
 

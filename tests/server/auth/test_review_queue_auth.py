@@ -451,7 +451,12 @@ def test_read_label_schema_requires_read(monkeypatch, permission, expected):
 )
 def test_set_item_assignees_requires_owner_or_manage(monkeypatch, permission, owner, allowed):
     _setup(monkeypatch, permission=permission, queue_users=["alice"], created_by=owner)
-    for path in (auth.SET_REVIEW_QUEUE_ITEM_ASSIGNEES, auth.AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES):
+    for path in (
+        auth.SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
+        auth.AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
+        auth.AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
+        auth.AJAX_AUTO_ASSIGN_REVIEW_QUEUE_ITEMS,
+    ):
         assert auth.BEFORE_REQUEST_VALIDATORS[path, "POST"]() is allowed
 
 

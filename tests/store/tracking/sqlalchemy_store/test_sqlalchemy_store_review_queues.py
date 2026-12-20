@@ -1189,3 +1189,71 @@ def test_delete_traces_by_timestamp_removes_review_queue_items(store):
     store.delete_traces(exp_id, max_timestamp_millis=5000)
 
     assert list(store.list_review_queue_items(queue.queue_id)) == []
+
+
+@pytest.mark.parametrize(
+    ("strategy", "expected"),
+    [("round_robin", ["bob", "cara", "amy"]), ("least_assigned", ["bob", "cara", "bob"])],
+)
+def test_auto_assign_preview_matches_write_and_skips_ineligible_items(store, strategy, expected):
+    exp_id = _create_experiments(store, "auto_assignment")
+    queue = store.create_review_queue(
+        exp_id, name="q", queue_type="custom", users=["amy", "bob", "cara"]
+    )
+    selected = ["tr-3", "tr-2", "tr-1"]
+    store.add_items_to_review_queue(
+        queue.queue_id, item_ids=[*selected, "load-1", "load-2", "done"]
+    )
+    for item_id in ["load-1", "load-2"]:
+        store.set_review_queue_item_assignees(queue.queue_id, item_id=item_id, assignees=["amy"])
+    store.set_review_queue_item_status(
+        queue.queue_id, item_id="done", status="complete", completed_by="bob"
+    )
+    store.set_review_queue_item_assignees(queue.queue_id, item_id="done", assignees=["bob"])
+
+    kwargs = {
+        "strategy": strategy,
+        "assignees_per_item": 1,
+        "item_ids": ["load-1", *selected, "done"],
+    }
+    preview = store.auto_assign_review_queue_items(queue.queue_id, **kwargs, validate_only=True)
+    assert [(item.item_id, item.assignees) for item in preview] == list(
+        zip(selected, [[assignee] for assignee in expected], strict=True)
+    )
+    assert all(
+        not item.assignees
+        for item in store.list_review_queue_items(queue.queue_id)
+        if item.item_id in selected
+    )
+
+    assert store.auto_assign_review_queue_items(queue.queue_id, **kwargs) == preview
+    assert store.auto_assign_review_queue_items(queue.queue_id, **kwargs) == []
+    assert (
+        store.auto_assign_review_queue_items(
+            queue.queue_id, strategy=strategy, assignees_per_item=1
+        )
+        == []
+    )
+
+
+def test_auto_assign_queue_wide_validates_targets_and_candidates(store):
+    exp_id = _create_experiments(store, "auto_assignment_validation")
+    queue = store.create_review_queue(
+        exp_id, name="q", queue_type="custom", users=["amy", "bob", "cara"]
+    )
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1", "tr-2"])
+
+    kwargs = {"strategy": "round_robin", "assignees_per_item": 2}
+    with pytest.raises(MlflowException, match="not attached") as exc:
+        store.auto_assign_review_queue_items(queue.queue_id, **kwargs, item_ids=["tr-1", "missing"])
+    _assert_error_code(exc, RESOURCE_DOES_NOT_EXIST)
+    with pytest.raises(MlflowException, match="must belong"):
+        store.auto_assign_review_queue_items(queue.queue_id, **kwargs, candidates=["amy", "zoe"])
+
+    items = store.auto_assign_review_queue_items(
+        queue.queue_id, **kwargs, candidates=["Bob", "amy"]
+    )
+    assert {item.item_id: item.assignees for item in items} == {
+        "tr-1": ["amy", "bob"],
+        "tr-2": ["amy", "bob"],
+    }
