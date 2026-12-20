@@ -22,7 +22,11 @@ def _validate_issue_pull_request_url(url: str) -> None:
         match := _GITHUB_PULL_REQUEST_URL.fullmatch(url) or _GITLAB_MERGE_REQUEST_URL.fullmatch(url)
     ):
         project, number = match.groups()
-        if len(number) <= 16 and int(number) < 2**53 and {".", ".."}.isdisjoint(project.split("/")):
+        segments = project.split("/")
+        invalid_segments = {".", ".."}
+        if match.re is _GITLAB_MERGE_REQUEST_URL:
+            invalid_segments.add("-")
+        if len(number) <= 16 and int(number) < 2**53 and invalid_segments.isdisjoint(segments):
             return
     raise MlflowException.invalid_parameter_value(
         "Issue pull request URL must identify a GitHub pull request or GitLab merge request"

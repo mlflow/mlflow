@@ -1197,10 +1197,12 @@ def test_issue_pull_request_link_round_trip(store, url):
     key = ISSUE_PULL_REQUEST_URL_KEY
     issue = store.create_issue("0", "Issue", "", metadata={"owner": "team"})
     store.update_issue(issue.issue_id, metadata={key: url})
-    with pytest.raises(MlflowException, match="Issue pull request URL"):
-        store.update_issue(
-            issue.issue_id, metadata={key: "https://github.com/team/../pull/5"}
-        )
+    for invalid_url in [
+        "https://github.com/team/../pull/5",
+        "https://gitlab.com/team/repository/-/tree/main/-/merge_requests/7",
+    ]:
+        with pytest.raises(MlflowException, match="Issue pull request URL"):
+            store.update_issue(issue.issue_id, metadata={key: invalid_url})
     assert store.get_issue(issue.issue_id).metadata == {"owner": "team", key: url}
 
     store.update_issue(issue.issue_id, delete_metadata_keys=[key])

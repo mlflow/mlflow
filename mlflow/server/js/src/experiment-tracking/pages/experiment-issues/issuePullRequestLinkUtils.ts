@@ -12,7 +12,9 @@ export const parseIssuePullRequestUrl = (value: string | undefined) => {
     return undefined;
   }
   const [, project, number] = target;
-  return Number.isSafeInteger(Number(number)) && !project.split('/').some((part) => part === '.' || part === '..')
-    ? url
-    : undefined;
+  const isGitLab = url.startsWith('https://gitlab.com/');
+  const invalidProject = project
+    .split('/')
+    .some((part) => part === '.' || part === '..' || (isGitLab && part === '-'));
+  return Number.isSafeInteger(Number(number)) && !invalidProject ? url : undefined;
 };
