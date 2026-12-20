@@ -14,7 +14,11 @@ from mlflow.protos.databricks_pb2 import (
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
 )
-from mlflow.store.tracking.dbmodels.models import SqlReviewQueue, SqlReviewQueueItem
+from mlflow.store.tracking.dbmodels.models import (
+    SqlReviewQueue,
+    SqlReviewQueueItem,
+    SqlReviewQueueItemAssignee,
+)
 
 from tests.store.tracking.sqlalchemy_store.conftest import _create_experiments, _create_trace
 
@@ -964,6 +968,28 @@ def test_reopen_rejects_completed_by(store):
             queue.queue_id, item_id="tr-1", status="pending", completed_by="bob"
         )
     _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+
+
+def test_hydrates_item_assignees_and_removes_stale_assignments(store):
+    exp_id = _create_experiments(store, "item_assignees")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom", users=["amy", "bob"])
+    attached = store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1", "tr-2"])
+    assert all(item.assignees == [] for item in attached)
+
+    with store.ManagedSessionMaker(read_only=False) as session:
+        session.add_all(
+            SqlReviewQueueItemAssignee(queue_id=queue.queue_id, item_id="tr-1", user_id=user)
+            for user in ["bob", "amy"]
+        )
+    items = {item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)}
+    assert items == {"tr-1": ["amy", "bob"], "tr-2": []}
+
+    store.update_review_queue(queue.queue_id, users=["bob", "carl"])
+    items = {item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)}
+    assert items == {"tr-1": ["bob"], "tr-2": []}
+
+    store.remove_items_from_review_queue(queue.queue_id, item_ids=["tr-1"])
+    assert store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1"])[0].assignees == []
 
 
 def test_set_status_on_unattached_trace_raises(store):

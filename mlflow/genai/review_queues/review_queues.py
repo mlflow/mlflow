@@ -135,6 +135,7 @@ class ReviewQueueItem:
     last_update_time_ms: int
     completed_by: str | None = None
     completed_time_ms: int | None = None
+    assignees: list[str] = field(default_factory=list)
 
     def to_proto(self) -> "_rq_pb.ReviewQueueItem":
         proto = _rq_pb.ReviewQueueItem(

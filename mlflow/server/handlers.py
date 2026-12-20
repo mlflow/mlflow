@@ -5837,7 +5837,14 @@ def _list_review_queue_items():
         items=[i.to_proto() for i in items],
         next_page_token=items.token or "",
     )
-    return _wrap_response(response)
+    result = _wrap_response(response)
+    # Keep protobuf clients on the existing response shape unless they opt in.
+    if request.args.get("include_assignees") == "true":
+        data = result.get_json()
+        for entry, item in zip(data.get("items", []), items, strict=True):
+            entry["assignees"] = item.assignees
+        result.set_data(json.dumps(data))
+    return result
 
 
 @catch_mlflow_exception
