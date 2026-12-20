@@ -1440,6 +1440,32 @@ the request is authenticated, or a `Response` object (typically
 to implement a custom authentication method, see `tests/server/auth/jwt_auth.py`.
 **NOTE:** This example is not intended for production use.
 
+### Page token encryption key
+
+When a registered model or model version search can match rows the caller may not read, MLflow
+returns its own page tokens for that search, not the backend store's, so that a token says
+nothing about those rows. By default such a token only counts the rows the caller has already
+received, and every request reads the listing again from its start. That gets slow for long
+listings.
+
+Set `MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY` to let a token also carry the encrypted position in
+the backend store that the next page starts at, so each request continues where the previous one
+stopped. The key must be 32 random bytes, base64-encoded. Generate your own:
+
+```bash
+export MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+```
+
+- The server refuses to start if the value is not 32 base64-encoded bytes. It cannot tell whether
+  the bytes are random, so do not derive the key from a password or reuse a value published
+  anywhere.
+- Use the same key on every server behind a load balancer. A server that cannot decrypt a token
+  still returns the right page, by reading the listing from its start.
+- Treat the key as a secret. Anyone who has it can read the backend positions in their own
+  tokens, which reveal how many rows they cannot read come before a page.
+- Changing or removing the key is safe at any time. Searches that are in progress continue from
+  the number of rows already received.
+
 ## Connecting to a Centralized Database
 
 By default, MLflow Authentication uses a local SQLite database to store user and permission data.

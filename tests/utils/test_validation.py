@@ -29,6 +29,7 @@ from mlflow.utils.validation import (
     _validate_experiment_artifact_location,
     _validate_experiment_artifact_location_length,
     _validate_experiment_name,
+    _validate_file_store_key,
     _validate_gateway_api_base,
     _validate_gateway_secret_auth_config,
     _validate_gateway_secret_value,
@@ -47,9 +48,53 @@ from mlflow.utils.validation import (
     _validate_third_party_scorer_data,
     _validate_webhook_url,
     path_not_unique,
+    validate_delete_traces_parameters,
 )
 
 from tests.helper_functions import service_account_key
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {"trace_ids": ["tr-123"]},
+        {"max_timestamp_millis": 0},
+        {"max_timestamp_millis": 100, "max_traces": 1},
+        {"max_timestamp_millis": 100, "trace_ids": []},
+    ],
+)
+def test_validate_delete_traces_parameters(parameters):
+    assert validate_delete_traces_parameters(**parameters) is None
+
+
+@pytest.mark.parametrize(
+    ("parameters", "message"),
+    [
+        ({}, "Either `max_timestamp_millis` or `trace_ids` must be specified"),
+        ({"trace_ids": []}, "Either `max_timestamp_millis` or `trace_ids` must be specified"),
+        (
+            {"max_timestamp_millis": 100, "trace_ids": ["tr-123"]},
+            "Only one of `max_timestamp_millis` and `trace_ids` can be specified",
+        ),
+        (
+            {"trace_ids": ["tr-123"], "max_traces": 1},
+            "`max_traces` can't be specified if `trace_ids` is specified",
+        ),
+        (
+            {"max_timestamp_millis": 100, "max_traces": 0},
+            "`max_traces` must be a positive integer, received 0",
+        ),
+        (
+            {"max_timestamp_millis": 100, "max_traces": -1},
+            "`max_traces` must be a positive integer, received -1",
+        ),
+    ],
+)
+def test_validate_delete_traces_parameters_rejects_invalid_criteria(parameters, message):
+    with pytest.raises(MlflowException, match=message) as error:
+        validate_delete_traces_parameters(**parameters)
+    assert error.value.error_code == "INVALID_PARAMETER_VALUE"
+
 
 GOOD_METRIC_OR_PARAM_NAMES = [
     "a",
@@ -206,6 +251,32 @@ def test_validate_param_name_bad(param_name):
     with pytest.raises(MlflowException, match=_bad_parameter_pattern(param_name)) as e:
         _validate_param_name(param_name)
     assert e.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize("name", ["foo/.. ", ". ", "x. ", "x.", "a /b", "a./b", "a/.../b"])
+def test_validate_file_store_key_rejects_trailing_space_or_period_on_windows(
+    name: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("mlflow.utils.validation.is_windows", lambda: True)
+    with pytest.raises(MlflowException, match="ending in a space or period") as e:
+        _validate_file_store_key(name)
+    assert e.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+
+
+@pytest.mark.parametrize("name", ["a", "a/b/c", "a.b.c", ".a", "a b/c d", "a..a/._/o_O"])
+def test_validate_file_store_key_accepts_names_on_windows(
+    name: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("mlflow.utils.validation.is_windows", lambda: True)
+    _validate_file_store_key(name)
+
+
+@pytest.mark.parametrize("name", ["foo/.. ", "x. ", "b.", "a..a/._./o_O/.e."])
+def test_validate_file_store_key_accepts_names_off_windows(
+    name: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("mlflow.utils.validation.is_windows", lambda: False)
+    _validate_file_store_key(name)
 
 
 @pytest.mark.skipif(not is_windows(), reason="Windows do not support colon in params and metrics")
@@ -1065,6 +1136,7 @@ def test_validate_gateway_secret_region_keys_reject_non_region_names(key, value)
         "aws_sts_endpoint",
         "sagemaker_base_url",
         "gigachat_auth_url",
+        "oauth_token_url",
     ],
 )
 def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases(key):
@@ -1086,6 +1158,7 @@ def test_validate_gateway_secret_auth_config_rejects_litellm_destination_aliases
         "aws_sts_endpoint",
         "sagemaker_base_url",
         "gigachat_auth_url",
+        "oauth_token_url",
     ],
 )
 def test_validate_gateway_secret_value_rejects_litellm_destination_aliases(key):
