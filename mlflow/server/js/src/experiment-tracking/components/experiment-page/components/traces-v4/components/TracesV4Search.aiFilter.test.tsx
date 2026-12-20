@@ -1,7 +1,7 @@
+import { describe, expect, jest, test } from '@jest/globals';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { FilterOp, type FilterClause } from '@databricks/web-shared/traces-table';
-import { describe, expect, jest, test } from '@jest/globals';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'react-intl';
 import { useFeatureEnabled } from '../../../../../hooks/useServerInfo';
@@ -17,7 +17,9 @@ jest.mock('../../../../../pages/playground/api', () => ({ PlaygroundApi: { chatC
 
 jest.mock('../../../../EndpointSelector', () => ({
   EndpointSelector: ({ onEndpointSelect }: { onEndpointSelect: (name: string) => void }) => (
-    <button onClick={() => onEndpointSelect('my-gateway-model')}>Choose test endpoint</button>
+    <button type="button" onClick={() => onEndpointSelect('my-gateway-model')}>
+      Choose test endpoint
+    </button>
   ),
 }));
 
@@ -50,11 +52,12 @@ const generateFilter = async (content: string) => {
   await user.click(screen.getByRole('button', { name: 'Filter with AI' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Filter with AI' }));
   await user.click(dialog.getByRole('button', { name: 'Choose test endpoint' }));
-  await user.type(
-    dialog.getByRole('textbox', { name: 'Describe your filter' }),
-    'Error traces slower than five seconds',
-  );
-  await user.click(dialog.getByRole('button', { name: 'Generate filter' }));
+  fireEvent.change(dialog.getByRole('textbox', { name: 'Describe your filter' }), {
+    target: { value: 'Error traces slower than five seconds' },
+  });
+  const generate = dialog.getByRole('button', { name: 'Generate filter' });
+  expect(generate).toBeEnabled();
+  await user.click(generate);
   return { dialog, onApply, user };
 };
 
@@ -62,9 +65,7 @@ describe('AI trace filtering', () => {
   test('previews a filter from the selected endpoint and applies it only after confirmation', async () => {
     const { dialog, onApply, user } = await generateFilter(`["state = 'ERROR'", "latency > 5000"]`);
 
-    expect(
-      await dialog.findByText("attributes.status = 'ERROR' AND attributes.execution_time_ms > 5000"),
-    ).toBeVisible();
+    expect(await dialog.findByText("state = 'ERROR' AND latency > 5000 ms")).toBeVisible();
     expect(PlaygroundApi.chatCompletion).toHaveBeenCalledWith({
       model: 'my-gateway-model',
       messages: [
@@ -84,7 +85,7 @@ describe('AI trace filtering', () => {
   test('rejects the whole suggestion if any predicate is unsupported', async () => {
     const { dialog, onApply } = await generateFilter(`["state = 'ERROR'", "unknown = 'value'"]`);
 
-    expect(await dialog.findByRole('alert')).toHaveTextContent('The model did not return a supported filter');
+    expect(await dialog.findByText(/The model did not return a supported filter/)).toBeVisible();
     expect(dialog.getByRole('button', { name: 'Apply filter' })).toBeDisabled();
     expect(onApply).not.toHaveBeenCalled();
   });

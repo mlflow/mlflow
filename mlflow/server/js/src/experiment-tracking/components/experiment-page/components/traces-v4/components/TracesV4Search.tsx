@@ -23,7 +23,7 @@ import {
 import { getTraceSearchQuerySuggestions, parseTraceSearchQuery } from '../utils/traceSearchQuery';
 
 const TRACE_FILTER_INSTRUCTIONS =
-  `For a request about failed traces, return ["state = 'ERROR'"]. ` +
+  `Include all constraints in the request. For "failed traces slower than 5 seconds", return ["state = 'ERROR'", "latency > 5000"]. ` +
   "Use trace filter syntax: state = 'ERROR' (states OK, ERROR or IN_PROGRESS), latency > 5000 (milliseconds), trace_name = 'checkout', input CONTAINS 'refund', output CONTAINS 'approved', span_name = 'lookup', tag.example = 'value', or metadata.example = 'value'. Each predicate has one field and one operator. Do not use SQL statements or OR.";
 const MAX_SUGGESTIONS = 5;
 const SEARCH_ICON_WIDTH = 24;
@@ -444,9 +444,8 @@ export const TracesV4Search = ({
       const parsed = parseTraceSearchQuery(predicate, fields, searchFields);
       return parsed.clause ? [parsed.clause] : [];
     });
-    const compiled = compileFilterModel(clauses);
-    if (compiled.length === predicates.length) {
-      return { filter: clauses, expression: compiled.join(' AND ') };
+    if (compileFilterModel(clauses).length === predicates.length) {
+      return { filter: clauses, expression: clauses.map(clauseText).join(' AND ') };
     }
     return undefined;
   };
