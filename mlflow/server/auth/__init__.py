@@ -1765,7 +1765,8 @@ def _optimizer_gateway_endpoint_requirement(optimizer_config_json: str):
         endpoint = _get_tracking_store().get_gateway_endpoint(name=endpoint_name)
     except MlflowException:
         return _OPTIMIZER_ENDPOINT_UNRESOLVED
-    return Requirement(RESOURCE_TYPE_GATEWAY_ENDPOINT, endpoint.endpoint_id, ACTION_NOT_DENIED)
+    # The reflection model calls the endpoint, so require what invoking it directly requires.
+    return Requirement(RESOURCE_TYPE_GATEWAY_ENDPOINT, endpoint.endpoint_id, "use")
 
 
 def _registered_scorer_names(names: "Sequence[str]") -> list[str]:
@@ -1826,12 +1827,16 @@ def _source_prompt_requirements(prompt_uri: str) -> "list[Requirement] | None":
         # Non-empty but no name could be read. The worker still resolves it somehow, so refuse
         # rather than authorize a prompt the auth layer could not identify.
         return None
+    loaded_name, *other_readings = names
     return [
+        # The worker loads this prompt and registers a new version under its name, so require
+        # what `CreateModelVersion` requires on it.
+        Requirement(RESOURCE_TYPE_PROMPT, _stored_registered_model_name(loaded_name), "update"),
         *(
             Requirement(
                 RESOURCE_TYPE_PROMPT, _stored_registered_model_name(name), ACTION_NOT_DENIED
             )
-            for name in names
+            for name in other_readings
         ),
         Requirement(RESOURCE_TYPE_PROMPT_VERSION, "*", ACTION_NOT_DENIED),
     ]

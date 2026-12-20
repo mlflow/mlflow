@@ -4025,15 +4025,19 @@ def test_create_prompt_optimization_job_fails_closed_on_an_unreadable_source_pro
         assert auth_module.validate_can_create_prompt_optimization_job() is False
 
 
-def test_create_prompt_optimization_job_allows_a_source_prompt_with_no_denial(
+def test_create_prompt_optimization_job_allows_an_updatable_source_prompt(
     workspace_permission_setup, monkeypatch
 ):
-    # The veto must not turn into a positive requirement: no prompt grant still passes.
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     monkeypatch.setattr(auth_module, "sender_is_admin", lambda: False)
     _set_workspace_permission(store, username, USE.name)
-    _grant(store, username, "team-a", [("experiment", "exp-1", EDIT.name)])
+    _grant(
+        store,
+        username,
+        "team-a",
+        [("experiment", "exp-1", EDIT.name), ("prompt", "other", EDIT.name)],
+    )
     for uri in ("prompts:/other/1", "other", ""):
         with auth_module.app.test_request_context(
             "/api/3.0/mlflow/prompt-optimization/jobs",
@@ -4066,7 +4070,11 @@ def test_create_prompt_optimization_job_requires_read_on_the_dataset(
         store,
         username,
         "team-a",
-        [("experiment", "exp-1", EDIT.name), ("experiment", "exp-2", exp_2_permission)],
+        [
+            ("experiment", "exp-1", EDIT.name),
+            ("experiment", "exp-2", exp_2_permission),
+            ("prompt", "p", EDIT.name),
+        ],
     )
 
     def get_dataset_experiment_ids(dataset_id):
@@ -9618,15 +9626,93 @@ def test_optimization_job_honors_a_prompt_version_deny(workspace_permission_setu
     assert _run_submit_optimization("prompts:/other/3") is False
 
 
-def test_optimization_job_unchanged_without_prompt_grants(workspace_permission_setup):
-    # No prompt grants, and a request naming no prompt at all: both behave as before.
+def test_optimization_job_without_a_source_prompt_needs_no_prompt_grant(
+    workspace_permission_setup,
+):
     store = workspace_permission_setup["store"]
     username = workspace_permission_setup["username"]
     _set_workspace_permission(store, username, USE.name)
     _grant(store, username, "team-a", [("experiment", "*", EDIT.name)])
 
-    assert _run_submit_optimization("prompts:/other/3") is True
     assert _run_submit_optimization("") is True
+
+
+@pytest.mark.parametrize(
+    ("prompt_rows", "allowed"),
+    [
+        ([], False),
+        ([("prompt", "other", READ.name)], False),
+        ([("prompt", "another", EDIT.name)], False),
+        ([("prompt", "other", EDIT.name)], True),
+        ([("prompt", "*", MANAGE.name)], True),
+    ],
+    ids=["no-grant", "read", "other-prompt", "edit", "wildcard-manage"],
+)
+@pytest.mark.parametrize("uri", ["prompts:/other/3", "prompts:/other@prod", "other"])
+def test_optimization_job_requires_update_on_the_source_prompt(
+    workspace_permission_setup, prompt_rows, allowed, uri
+):
+    # The worker registers a new version under the source prompt's name.
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _grant(store, username, "team-a", [("experiment", "*", EDIT.name), *prompt_rows])
+
+    assert _run_submit_optimization(uri) is allowed
+
+
+@pytest.mark.parametrize(
+    ("prompt_rows", "allowed"),
+    [
+        ([("prompt", "other@latest", EDIT.name)], True),
+        ([("prompt", "other", EDIT.name)], False),
+        ([("prompt", "other@latest", EDIT.name), ("prompt", "other", DENY.name)], False),
+    ],
+    ids=["loaded-name", "alias-reading-only", "alias-reading-denied"],
+)
+def test_optimization_job_requires_update_on_the_bare_name_the_worker_loads(
+    workspace_permission_setup, prompt_rows, allowed
+):
+    # A bare `other@latest` loads the prompt literally named `other@latest`.
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _grant(store, username, "team-a", [("experiment", "*", EDIT.name), *prompt_rows])
+
+    assert _run_submit_optimization("other@latest") is allowed
+
+
+@pytest.mark.parametrize(
+    ("endpoint_rows", "allowed"),
+    [
+        ([], False),
+        ([("gateway_endpoint", "endpoint-1", READ.name)], False),
+        ([("gateway_endpoint", "endpoint-2", USE.name)], False),
+        ([("gateway_endpoint", "endpoint-1", USE.name)], True),
+        ([("gateway_endpoint", "*", USE.name)], True),
+    ],
+    ids=["no-grant", "read", "other-endpoint", "use", "wildcard-use"],
+)
+def test_optimization_job_requires_use_on_the_reflection_gateway_endpoint(
+    workspace_permission_setup, endpoint_rows, allowed
+):
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _grant(store, username, "team-a", [("experiment", "*", EDIT.name), *endpoint_rows])
+
+    with auth_module.app.test_request_context(
+        "/api/3.0/mlflow/prompt-optimization-jobs/create",
+        json={
+            "experiment_id": "exp-1",
+            "source_prompt_uri": "",
+            "config": {
+                "scorers": [],
+                "optimizer_config_json": json.dumps({"reflection_model": "gateway:/endpoint-1"}),
+            },
+        },
+    ):
+        assert auth_module.validate_can_create_prompt_optimization_job() is allowed
 
 
 def _run_get_assessment(monkeypatch, experiment_id):

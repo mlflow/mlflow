@@ -417,9 +417,7 @@ def _prompt_optimization_requirements(experiment_id, scorer_pattern, endpoint=No
         Requirement(RESOURCE_TYPE_SCORER, scorer_pattern, ACTION_NOT_DENIED),
     ]
     if endpoint is not None:
-        requirements.append(
-            Requirement(RESOURCE_TYPE_GATEWAY_ENDPOINT, endpoint, ACTION_NOT_DENIED)
-        )
+        requirements.append(Requirement(RESOURCE_TYPE_GATEWAY_ENDPOINT, endpoint, "use"))
     return requirements
 
 
