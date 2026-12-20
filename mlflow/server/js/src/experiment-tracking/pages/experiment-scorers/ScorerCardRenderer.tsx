@@ -21,7 +21,7 @@ import LLMScorerFormRenderer, { type LLMScorerFormData } from './LLMScorerFormRe
 import CustomCodeScorerFormRenderer, { type CustomCodeScorerFormData } from './CustomCodeScorerFormRenderer';
 import { SCORER_FORM_MODE } from './constants';
 import { ScorerFeedbackCount } from './ScorerFeedbackCount';
-import { scorerTagLabel } from './utils/scorerFilters';
+import { ScorerTagPills, type UpdateScorerTags } from './ScorerTagPills';
 
 interface ScorerCardOverflowMenuProps {
   onDelete: () => void;
@@ -69,6 +69,7 @@ interface ScorerCardRendererProps {
   onExpandToggle: (e: React.MouseEvent) => void;
   onEditClick: (e: React.MouseEvent) => void;
   onDeleteClick: () => void;
+  onUpdateTags?: UpdateScorerTags;
   control: Control<LLMScorerFormData | CustomCodeScorerFormData>;
   setValue: UseFormSetValue<LLMScorerFormData | CustomCodeScorerFormData>;
   getValues: UseFormGetValues<LLMScorerFormData | CustomCodeScorerFormData>;
@@ -83,6 +84,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
   onExpandToggle,
   onEditClick,
   onDeleteClick,
+  onUpdateTags,
   control,
   setValue,
   getValues,
@@ -135,20 +137,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
             </Tag>
           </div>
           {feedbackCount !== undefined && <ScorerFeedbackCount count={feedbackCount} />}
-          {scorer.tags && Object.keys(scorer.tags).length > 0 && (
-            <div css={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--db-space-1)', minWidth: 0 }}>
-              {Object.entries(scorer.tags).map(([key, value]) => {
-                const label = scorerTagLabel(key, value);
-                return (
-                  <Tag key={key} componentId="mlflow.experiment-scorers.tag" css={{ maxWidth: '100%' }}>
-                    <Typography.Text title={label} ellipsis css={{ maxWidth: 240 }}>
-                      {label}
-                    </Typography.Text>
-                  </Tag>
-                );
-              })}
-            </div>
-          )}
+          <ScorerTagPills tags={scorer.tags} onUpdate={readOnly ? undefined : onUpdateTags} />
           {(!isExpanded || readOnly) && (!isNil(scorer.sampleRate) || scorer.filterString || !isNil(scorer.version)) ? (
             <div
               css={{

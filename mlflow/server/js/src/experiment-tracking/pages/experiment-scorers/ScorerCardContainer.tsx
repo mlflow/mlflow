@@ -1,7 +1,10 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
+import { useQueryClient } from '@databricks/web-shared/query-client';
 import type { ScheduledScorer } from './types';
 import { useDeleteScheduledScorerMutation } from './hooks/useDeleteScheduledScorer';
+import { invalidateScheduledScorersCache } from './hooks/scheduledScorersCacheUtils';
+import { updateScorerTags } from './api';
 import { syncFormWithScorer, getFormValuesFromScorer } from './scorerCardUtils';
 import type { LLMScorerFormData } from './LLMScorerFormRenderer';
 import type { CustomCodeScorerFormData } from './CustomCodeScorerFormRenderer';
@@ -35,6 +38,7 @@ const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
 
   // Hook for deleting scorer
   const deleteScorerMutation = useDeleteScheduledScorerMutation();
+  const queryClient = useQueryClient();
 
   // React Hook Form for display mode
   const form = useForm<LLMScorerFormData | CustomCodeScorerFormData>({
@@ -103,6 +107,13 @@ const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
         onEditClick={handleEditClick}
         onDeleteClick={handleDeleteClick}
         readOnly={readOnly}
+        onUpdateTags={async (tags, deleteKeys) => {
+          await updateScorerTags(experimentId, scorer.name, tags, deleteKeys);
+          await Promise.all([
+            invalidateScheduledScorersCache(queryClient, experimentId),
+            queryClient.invalidateQueries(['mlflow', 'registered-scorer', experimentId, scorer.name]),
+          ]);
+        }}
         control={control}
         setValue={setValue}
         getValues={getValues}

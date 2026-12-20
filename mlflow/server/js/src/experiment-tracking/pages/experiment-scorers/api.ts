@@ -91,6 +91,19 @@ export async function getRegisteredScorer(experimentId: string, name: string, ve
     .catch(catchNetworkErrorIfExists) as Promise<{ scorer: MLflowScorer }>;
 }
 
+export function updateScorerTags(
+  experimentId: string,
+  name: string,
+  tags: Record<string, string>,
+  deleteKeys: string[],
+) {
+  return fetchOrFail(getAjaxUrl('ajax-api/3.0/mlflow/scorers/update-tags'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ experiment_id: experimentId, name, tags, delete_keys: deleteKeys }),
+  }).catch(catchNetworkErrorIfExists);
+}
+
 /**
  * Update scheduled scorers for an experiment
  */
