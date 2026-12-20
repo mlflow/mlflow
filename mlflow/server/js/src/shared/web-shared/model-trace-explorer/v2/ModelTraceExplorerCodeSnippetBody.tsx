@@ -161,7 +161,7 @@ export function ModelTraceExplorerCodeSnippetBody({
             position: 'relative',
           }}
         >
-          <CollapsibleJsonViewer data={data} initialExpanded />
+          <CollapsibleJsonViewer data={data} initialExpanded virtualizeLargeJson={expanded} />
           {expandable && !expanded && (
             <div
               css={{

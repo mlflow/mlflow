@@ -10931,6 +10931,10 @@
     "defaultMessage": "{count, plural, one {1 trace selected} other {# traces selected}}",
     "description": "Label showing number of traces selected in the run evaluation modal"
   },
+  "VEy3gZ": {
+    "defaultMessage": "JSON",
+    "description": "Accessible label for the scrollable expanded trace JSON viewer"
+  },
   "VGJhVI": {
     "defaultMessage": "Add New Tag",
     "description": "Add new key-value tag modal > Modal title"
@@ -19570,6 +19574,10 @@
   "uusQCE": {
     "defaultMessage": "You do not have permission to view this skill.",
     "description": "Description for Skill detail permission-denied state"
+  },
+  "uvuQJD": {
+    "defaultMessage": "JSON container",
+    "description": "Accessible label for an unnamed container in the expanded trace JSON viewer"
   },
   "uw/A3k": {
     "defaultMessage": "Undo",
