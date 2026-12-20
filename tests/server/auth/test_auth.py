@@ -148,6 +148,36 @@ def test_scorer_scope_ordinary_rest_client_loopback(client, monkeypatch, request
         assert [s.scorer_name for s in remote.list_scorers(e)] == ["allowed"]
 
 
+@pytest.mark.parametrize(
+    "client", [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}], indirect=True
+)
+def test_scorer_tag_update_rest_permissions(client, monkeypatch):
+    with User(ADMIN_USERNAME, ADMIN_PASSWORD, monkeypatch):
+        experiment_id = client.create_experiment(f"tag-http-{random_str()}")
+        client._tracking_client.store.register_scorer(experiment_id, "judge", "{}")
+
+    endpoint = client.tracking_uri + "/api/3.0/mlflow/scorers"
+    scorer = {"experiment_id": experiment_id, "name": "judge"}
+    username, password = create_user(client.tracking_uri)
+    auth = (username, password)
+    grant_role_permission(client.tracking_uri, username, "experiment", experiment_id, "READ")
+    grant_role_permission(client.tracking_uri, username, "scorer", f"{experiment_id}/judge", "READ")
+    payload = {**scorer, "tags": {"team": "support"}}
+    assert requests.post(f"{endpoint}/update-tags", json=payload, auth=auth).status_code == 403
+
+    grant_role_permission(client.tracking_uri, username, "scorer", f"{experiment_id}/judge", "EDIT")
+    requests.post(f"{endpoint}/update-tags", json=payload, auth=auth).raise_for_status()
+    response = requests.get(f"{endpoint}/get", params=scorer, auth=auth)
+    response.raise_for_status()
+    assert response.json()["scorer"]["tags"] == {"team": "support"}
+
+    payload = {**scorer, "tags": {"status": "active"}, "delete_keys": ["team"]}
+    requests.post(f"{endpoint}/update-tags", json=payload, auth=auth).raise_for_status()
+    response = requests.get(f"{endpoint}/list", params={"experiment_id": experiment_id}, auth=auth)
+    response.raise_for_status()
+    assert [s["tags"] for s in response.json()["scorers"]] == [{"status": "active"}]
+
+
 def _isolate_auth_config(extra_env: dict[str, str], tmp_path: Path) -> dict[str, str]:
     """Redirect the auth store's SQLite DB to a tmp_path-scoped file.
 
