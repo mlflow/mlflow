@@ -6923,6 +6923,10 @@
     "defaultMessage": "Window covered",
     "description": "Experiment issues tab > Run history > Column header for the trace window a scheduled run covered"
   },
+  "JN2wMU": {
+    "defaultMessage": "AI Gateway is disabled on this server. Judges that require a Gateway endpoint are unavailable.",
+    "description": "Warning when AI Gateway judges cannot be selected"
+  },
   "JNS471": {
     "defaultMessage": "No results. Try using a different keyword or adjusting your filters.",
     "description": "Models table > no results after filtering"
