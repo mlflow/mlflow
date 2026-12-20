@@ -287,6 +287,10 @@
     "defaultMessage": "Open runs in this group in the new tab",
     "description": "Experiment page > grouped runs table > tooltip for a button that opens runs in a group in a new tab"
   },
+  "+xbYlV": {
+    "defaultMessage": "Analyze trace",
+    "description": "Run inline trace analysis with AI Gateway"
+  },
   "+yb3Nl": {
     "defaultMessage": "Expand graph",
     "description": "Tooltip for the button that expands the graph view"
@@ -2915,6 +2919,10 @@
     "defaultMessage": "Illustration of traces being analyzed for issues",
     "description": "Alt text for the issue detection illustration"
   },
+  "7/XgF7": {
+    "defaultMessage": "Analyze trace timings and excerpts of span inputs and outputs with the selected AI Gateway endpoint.",
+    "description": "Data sent to the configured endpoint when a user analyzes a trace"
+  },
   "7/puMc": {
     "defaultMessage": "Let's improve your agent with MLflow",
     "description": "GenAI overview title"
@@ -3978,6 +3986,10 @@
   "9wZidY": {
     "defaultMessage": "Choose from a selection of built-in LLM judges or create your own custom code based judge. {learnMore}",
     "description": "Description for the empty state when no judges exist"
+  },
+  "9wgdKb": {
+    "defaultMessage": "AI analysis",
+    "description": "Heading for trace analysis in the assessments pane"
   },
   "9xfwTO": {
     "defaultMessage": "Loading servers...",
@@ -7890,6 +7902,10 @@
   "M6IomB": {
     "defaultMessage": "Detect new issues",
     "description": "Analyze overview action to rerun stale issue detection"
+  },
+  "M7oHl8": {
+    "defaultMessage": "Trace analysis failed. Check the AI Gateway endpoint and try again.",
+    "description": "Error shown when the gateway cannot analyze the trace"
   },
   "M8GzoA": {
     "defaultMessage": "Trace archival location cannot use the proxy-only `mlflow-artifacts:` scheme.",
@@ -11826,6 +11842,10 @@
   "XX8+x1": {
     "defaultMessage": "View prompt template",
     "description": "Experiment page > artifact compare view > run column header prompt metadata > \"view prompt template\" button label"
+  },
+  "XXWWtl": {
+    "defaultMessage": "Enable AI Gateway to analyze this trace.",
+    "description": "Message in the assessments pane when trace analysis is disabled"
   },
   "XYUKDW": {
     "defaultMessage": "Comparison isn't available for regression-test runs",
