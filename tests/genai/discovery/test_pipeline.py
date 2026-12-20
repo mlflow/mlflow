@@ -23,8 +23,10 @@ from mlflow.genai.discovery.entities import (
 from mlflow.genai.discovery.matching import MatchOutcome
 from mlflow.genai.discovery.pipeline import (
     _annotate_issue_traces,
+    _cluster_and_identify,
     _dedup_issues,
     _is_non_issue,
+    _limit_issues,
     build_issue_discovery_scorer,
     discover_issues,
 )
@@ -652,6 +654,88 @@ def test_annotate_traces_session_level_logs_on_first_trace():
         c.kwargs["metadata"]["mlflow.trace.session"] for c in mock_log_issue.call_args_list
     }
     assert session_ids == {"session-A", "session-B"}
+
+
+def _cluster_response(groups):
+    response = MagicMock()
+    response.choices[0].message.content = json.dumps({"groups": groups})
+    response.choices[0].finish_reason = "stop"
+    return response
+
+
+def test_cluster_and_identify_enforces_max_issues_after_singleton_refinement():
+    labels = [f"Tool {i} failed" for i in range(5)]
+    analyses = [
+        _ConversationAnalysis(full_rationale=label, affected_trace_ids=[f"trace-{i}"])
+        for i, label in enumerate(labels)
+    ]
+    initial = _cluster_response([
+        {"name": "Shared failure", "indices": [0, 1]},
+        {"name": "Unrelated failures", "indices": [2, 3, 4]},
+    ])
+    # Refinement truncates its own output to max_issues, so the overflow comes from adding the
+    # retained multi-analysis issue back.
+    refined = _cluster_response([{"name": labels[i], "indices": [i]} for i in range(3)])
+
+    def summarize(indices, *args, **kwargs):
+        severity = "not_an_issue" if indices == [2, 3, 4] else "high"
+        return create_identified_issue(example_indices=indices, severity=severity)
+
+    with (
+        patch(
+            "mlflow.genai.discovery.pipeline.extract_failure_labels",
+            return_value=(labels, list(range(5))),
+        ) as mock_extract,
+        patch(
+            "mlflow.genai.discovery.pipeline.summarize_cluster", side_effect=summarize
+        ) as mock_summarize,
+        patch(
+            "mlflow.genai.discovery.clustering._call_llm", side_effect=[initial, refined]
+        ) as mock_cluster_llm,
+        patch(
+            "mlflow.genai.discovery.pipeline._call_llm", return_value=_cluster_response([])
+        ) as mock_dedup_llm,
+    ):
+        issues = _cluster_and_identify(analyses, "test", max_issues=2, categories=[])
+
+    mock_extract.assert_called_once()
+    assert mock_summarize.call_count == 5
+    assert mock_cluster_llm.call_count == 2
+    mock_dedup_llm.assert_called_once()
+    assert [issue.example_indices for issue in issues] == [[0, 1], [2]]
+
+
+def test_limit_issues_keeps_most_severe():
+    issues = [
+        create_identified_issue(name="low", severity="low", example_indices=[0, 1, 2]),
+        create_identified_issue(name="high", severity="high", example_indices=[3]),
+        create_identified_issue(name="medium", severity="medium", example_indices=[4]),
+    ]
+
+    result = _limit_issues(issues, max_issues=2)
+
+    assert [issue.name for issue in result] == ["high", "medium"]
+
+
+def test_limit_issues_breaks_severity_ties_by_support_then_order():
+    issues = [
+        create_identified_issue(name="first", example_indices=[0]),
+        create_identified_issue(name="second", example_indices=[1]),
+        create_identified_issue(name="larger", example_indices=[2, 3]),
+    ]
+
+    result = _limit_issues(issues, max_issues=2)
+
+    assert [issue.name for issue in result] == ["larger", "first"]
+
+
+def test_limit_issues_leaves_results_within_limit_unchanged():
+    issues = [
+        create_identified_issue(name="low", severity="low"),
+        create_identified_issue(name="high", severity="high"),
+    ]
+
+    assert _limit_issues(issues, max_issues=2) == issues
 
 
 def test_recluster_merges_similar_singletons():

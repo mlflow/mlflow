@@ -153,6 +153,12 @@ def test_transform_entry_with_service_tiers():
         "output_cost_per_token_priority": 1.4e-5,
         "input_cost_per_token_batches": 1e-6,
         "output_cost_per_token_batches": 4e-6,
+        "cache_creation_input_token_cost_flex": 1.25e-6,
+        "cache_creation_input_token_cost_priority": 2.5e-5,
+        "cache_creation_input_token_cost_batches": 1.25e-6,
+        # Per-tier long-context and extended-TTL variants are not service tier fields
+        "cache_creation_input_token_cost_above_272k_tokens_priority": 5e-5,
+        "cache_creation_input_token_cost_above_12hr_priority": 4e-5,
     }
     result = _transform_entry(info)
     tiers = result["pricing"]["service_tiers"]
@@ -160,14 +166,17 @@ def test_transform_entry_with_service_tiers():
         "input_per_million_tokens": 1.0,
         "output_per_million_tokens": 4.0,
         "cache_read_per_million_tokens": 0.25,
+        "cache_write_per_million_tokens": 1.25,
     }
     assert tiers["priority"] == {
         "input_per_million_tokens": 3.5,
         "output_per_million_tokens": 14.0,
+        "cache_write_per_million_tokens": 25.0,
     }
     assert tiers["batch"] == {
         "input_per_million_tokens": 1.0,
         "output_per_million_tokens": 4.0,
+        "cache_write_per_million_tokens": 1.25,
     }
 
 

@@ -2,20 +2,20 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, AsyncIterable
 
-import numpy as np
-
 import mlflow
 from mlflow.entities import SpanType
 from mlflow.entities.gateway_endpoint import FallbackStrategy
 from mlflow.exceptions import MlflowException
 from mlflow.gateway.base_models import ConfigModel
 from mlflow.gateway.config import EndpointConfig
+from mlflow.gateway.constants import GatewaySpanAttributeKey
 from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.schemas import chat, completions, embeddings
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 from mlflow.tracing.fluent import start_span_no_context
 from mlflow.types.chat import ImageContentPart, TextContentPart
 from mlflow.utils.annotations import developer_stable
+from mlflow.utils.validation import _validate_gateway_traffic_weights
 
 
 class PassthroughAction(str, Enum):
@@ -336,7 +336,7 @@ class BaseProvider(ABC):
                     if span is not None:
                         span.set_attributes({
                             **self._get_provider_attributes(),
-                            "action": action.value,
+                            GatewaySpanAttributeKey.ACTION: action.value,
                         })
                     async for chunk in result:
                         yield chunk
@@ -350,7 +350,7 @@ class BaseProvider(ABC):
                     if span is not None:
                         span.set_attributes({
                             **self._get_provider_attributes(),
-                            "action": action.value,
+                            GatewaySpanAttributeKey.ACTION: action.value,
                         })
                     if span is not None:
                         if token_usage := self._extract_passthrough_token_usage(action, result):
@@ -360,7 +360,10 @@ class BaseProvider(ABC):
                 return await passthrough()
         except Exception as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
-                span.set_attributes({**self._get_provider_attributes(), "action": action.value})
+                span.set_attributes({
+                    **self._get_provider_attributes(),
+                    GatewaySpanAttributeKey.ACTION: action.value,
+                })
                 raise e
 
     async def proxy(
@@ -382,7 +385,7 @@ class BaseProvider(ABC):
                     if span is not None:
                         span.set_attributes({
                             **self._get_provider_attributes(),
-                            "proxy_path": path,
+                            GatewaySpanAttributeKey.PROXY_PATH: path,
                         })
                     async for chunk in result:
                         yield chunk
@@ -396,14 +399,17 @@ class BaseProvider(ABC):
                     if span is not None:
                         span.set_attributes({
                             **self._get_provider_attributes(),
-                            "proxy_path": path,
+                            GatewaySpanAttributeKey.PROXY_PATH: path,
                         })
                     return result
 
                 return await proxy()
         except Exception as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
-                span.set_attributes({**self._get_provider_attributes(), "proxy_path": path})
+                span.set_attributes({
+                    **self._get_provider_attributes(),
+                    GatewaySpanAttributeKey.PROXY_PATH: path,
+                })
                 raise e
 
     # -------------------------------------------------------------------------
@@ -571,7 +577,10 @@ class BaseProvider(ABC):
 
         span_name = self._get_span_name()
         with mlflow.start_span(span_type=SpanType.LLM, name=span_name) as span:
-            span.set_attributes({**self._get_provider_attributes(), "method": method_name})
+            span.set_attributes({
+                **self._get_provider_attributes(),
+                GatewaySpanAttributeKey.METHOD: method_name,
+            })
 
             result = await method(*args, **kwargs)
 
@@ -602,8 +611,8 @@ class BaseProvider(ABC):
             parent_span=active_span,
             attributes={
                 **self._get_provider_attributes(),
-                "method": method_name,
-                "streaming": True,
+                GatewaySpanAttributeKey.METHOD: method_name,
+                GatewaySpanAttributeKey.STREAMING: True,
             },
         )
 
@@ -718,10 +727,12 @@ class TrafficRouteProvider(BaseProvider):
     def __init__(
         self,
         configs: list[EndpointConfig],
-        traffic_splits: list[int],
+        traffic_splits: list[float],
         routing_strategy: str,
         enable_tracing: bool = False,
     ):
+        import numpy as np
+
         from mlflow.gateway.providers import get_provider
 
         if len(configs) != len(traffic_splits):
@@ -734,16 +745,22 @@ class TrafficRouteProvider(BaseProvider):
                 "'routing_strategy' must be 'TRAFFIC_SPLIT'."
             )
 
+        _validate_gateway_traffic_weights(traffic_splits)
+        weights = np.array(traffic_splits, dtype=np.float64)
+
+        # Scale before summing to avoid overflow for large finite weights.
+        weights /= weights.max()
+        self._weights = weights / weights.sum()
         self._providers = [
             get_provider(config.model.provider)(config, enable_tracing=enable_tracing)
             for config in configs
         ]
-        # Normalize the weights to sum to 1
-        self._weights = np.array(traffic_splits, dtype=np.float32) / np.sum(traffic_splits)
         self._indices = np.arange(len(self._providers))
         self._enable_tracing = enable_tracing
 
     def _get_provider(self):
+        import numpy as np
+
         chosen_index = np.random.choice(self._indices, p=self._weights)
         return self._providers[chosen_index]
 

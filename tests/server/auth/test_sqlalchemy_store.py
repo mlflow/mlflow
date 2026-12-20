@@ -1,3 +1,5 @@
+import threading
+
 import pytest
 
 from mlflow.exceptions import MlflowException
@@ -442,3 +444,83 @@ def test_delete_mcp_server_permission(store):
     with pytest.raises(MlflowException, match=r"not found") as exc:
         store.get_mcp_server_permission(name, user.username)
     assert exc.value.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
+
+
+def test_grant_user_resource_permissions_if_ungranted_keeps_existing_grants(store):
+    _user_maker(store, "alice", "password1234567")
+    store.grant_user_resource_permission("alice", "gateway_endpoint", "e1", "DENY")
+
+    granted = store.grant_user_resource_permissions_if_ungranted(
+        "alice", "gateway_endpoint", ["e1", "e2", "e2"], USE.name
+    )
+
+    assert granted == ["e2"]
+    stored = store.list_gateway_endpoint_permissions("alice")
+    assert sorted((p.endpoint_id, p.permission) for p in stored) == [
+        ("e1", "DENY"),
+        ("e2", USE.name),
+    ]
+
+
+def test_grant_user_resource_permissions_if_ungranted_skips_with_wildcard_grant(store):
+    _user_maker(store, "alice", "password1234567")
+    store.grant_user_resource_permission("alice", "gateway_endpoint", "*", READ.name)
+
+    granted = store.grant_user_resource_permissions_if_ungranted(
+        "alice", "gateway_endpoint", ["e1"], USE.name
+    )
+
+    assert granted == []
+    stored = store.list_gateway_endpoint_permissions("alice")
+    assert [(p.endpoint_id, p.permission) for p in stored] == [("*", READ.name)]
+
+
+@pytest.mark.parametrize("role_exists", [True, False])
+def test_grant_user_resource_permissions_if_ungranted_blocks_concurrent_grants(
+    store, monkeypatch, role_exists
+):
+    _user_maker(store, "alice", "password1234567")
+    if role_exists:
+        # The conditional grant locks the existing synthetic role without inserting it.
+        store.grant_user_resource_permission("alice", "gateway_endpoint", "e0", READ.name)
+    get_or_create = store._get_or_create_synthetic_user_role
+    locked = threading.Event()
+    release = threading.Event()
+
+    def pause_after_lock(*args, **kwargs):
+        role = get_or_create(*args, **kwargs)
+        if threading.current_thread().name == "conditional-grant":
+            locked.set()
+            assert release.wait(timeout=30)
+        return role
+
+    monkeypatch.setattr(store, "_get_or_create_synthetic_user_role", pause_after_lock)
+    conditional_thread = threading.Thread(
+        name="conditional-grant",
+        target=store.grant_user_resource_permissions_if_ungranted,
+        args=("alice", "gateway_endpoint", ["e1"], USE.name),
+    )
+    wildcard_thread = threading.Thread(
+        name="wildcard-grant",
+        target=store.grant_user_resource_permission,
+        args=("alice", "gateway_endpoint", "*", READ.name),
+    )
+    conditional_thread.start()
+    try:
+        assert locked.wait(timeout=30)
+        wildcard_thread.start()
+        wildcard_thread.join(timeout=1)
+        # The wildcard grant waits on the role lock instead of landing between the check and
+        # the insert.
+        assert wildcard_thread.is_alive()
+    finally:
+        release.set()
+        conditional_thread.join(timeout=30)
+        if wildcard_thread.is_alive():
+            wildcard_thread.join(timeout=30)
+
+    stored = store.list_gateway_endpoint_permissions("alice")
+    expected = [("*", READ.name), ("e1", USE.name)]
+    if role_exists:
+        expected.insert(1, ("e0", READ.name))
+    assert sorted((p.endpoint_id, p.permission) for p in stored) == expected

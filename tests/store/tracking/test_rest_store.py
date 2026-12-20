@@ -152,6 +152,7 @@ from mlflow.protos.service_pb2 import (
 from mlflow.protos.service_pb2 import (
     FallbackConfig as ProtoFallbackConfig,
 )
+from mlflow.protos.service_pb2 import GatewayEndpoint as ProtoGatewayEndpoint
 from mlflow.protos.service_pb2 import (
     GatewayEndpointModelConfig as ProtoGatewayEndpointModelConfig,
 )
@@ -3769,6 +3770,32 @@ def test_create_gateway_endpoint():
         )
 
 
+@pytest.mark.parametrize("server_supports_exclude_content", [True, False])
+@pytest.mark.parametrize("method", ["create", "update"])
+def test_gateway_endpoint_warns_when_server_ignores_exclude_content(
+    method, server_supports_exclude_content
+):
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+    endpoint = ProtoGatewayEndpoint(endpoint_id="ep-1", usage_tracking=True)
+    if server_supports_exclude_content:
+        endpoint.exclude_content = True
+    response_cls = (
+        CreateGatewayEndpoint.Response if method == "create" else UpdateGatewayEndpoint.Response
+    )
+    with (
+        mock.patch.object(store, "_call_endpoint", return_value=response_cls(endpoint=endpoint)),
+        mock.patch("mlflow.store.tracking.gateway.rest_mixin._logger.warning") as mock_warning,
+    ):
+        if method == "create":
+            store.create_gateway_endpoint(
+                name="ep", model_configs=[], usage_tracking=True, exclude_content=True
+            )
+        else:
+            store.update_gateway_endpoint(endpoint_id="ep-1", exclude_content=True)
+
+    assert mock_warning.called is not server_supports_exclude_content
+
+
 def test_get_gateway_endpoint():
     creds = MlflowHostCreds("https://hello")
     store = RestStore(lambda: creds)
@@ -4594,10 +4621,16 @@ def test_detect_issues_with_trace_ids():
     with mock.patch(
         "mlflow.utils.rest_utils.http_request", return_value=_detection_run_response()
     ) as mock_http:
-        store.detect_issues("exp-1", trace_ids=["trace-1", "trace-2"], idempotency_token="retry-1")
+        store.detect_issues(
+            "exp-1",
+            model="gateway:/endpoint",
+            trace_ids=["trace-1", "trace-2"],
+            idempotency_token="retry-1",
+        )
 
     assert mock_http.call_args.kwargs["json"] == {
         "experiment_id": "exp-1",
+        "model": "gateway:/endpoint",
         "trace_ids": ["trace-1", "trace-2"],
         "idempotency_token": "retry-1",
     }
@@ -4609,9 +4642,24 @@ def test_detect_issues_omits_unset_fields():
     with mock.patch(
         "mlflow.utils.rest_utils.http_request", return_value=_detection_run_response()
     ) as mock_http:
-        store.detect_issues("exp-1")
+        store.detect_issues("exp-1", model="gateway:/endpoint")
 
-    assert mock_http.call_args.kwargs["json"] == {"experiment_id": "exp-1"}
+    assert mock_http.call_args.kwargs["json"] == {
+        "experiment_id": "exp-1",
+        "model": "gateway:/endpoint",
+    }
+
+
+@pytest.mark.parametrize("model", [None, ""])
+def test_detect_issues_requires_a_model(model):
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with mock.patch("mlflow.utils.rest_utils.http_request") as mock_http:
+        with pytest.raises(MlflowException, match="`model` is required to detect issues") as e:
+            store.detect_issues("exp-1", model=model)
+
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    mock_http.assert_not_called()
 
 
 def test_get_issue_detection_run():

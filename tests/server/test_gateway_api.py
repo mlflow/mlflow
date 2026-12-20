@@ -6,6 +6,7 @@ from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import numpy as np
 import pytest
 import zstandard
 from databricks.sdk.oauth import OidcEndpoints
@@ -78,6 +79,7 @@ from mlflow.server.gateway_api import (
     openai_passthrough_embeddings,
     openai_passthrough_responses,
     openai_passthrough_responses_compact,
+    raw_proxy,
 )
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, GatewayModelConfig
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
@@ -841,6 +843,7 @@ def test_upstream_ssrf_protection_enabled_for_stored_base_url_alias(store: SqlAl
     ("provider", "destination"),
     [
         ("gigachat", {"gigachat_auth_url": "https://oauth.example.com/token"}),
+        ("custom_openai", {"oauth_token_url": "https://oauth.example.com/token"}),
         ("sagemaker", {"sagemaker_base_url": "http://10.0.0.1/invocations"}),
     ],
 )
@@ -883,6 +886,38 @@ def test_upstream_ssrf_protection_not_enabled_for_provider_default_on_typed_rout
     assert upstream_ssrf_protection.get() is True
     with pytest.raises(Exception, match="not a public IP address"):
         assert_public_upstream_url("http://127.0.0.1:11434/v1")
+
+
+@pytest.mark.parametrize("path", ["../other/v1/chat/completions", "v1/..%2F..%2Fother"])
+@pytest.mark.asyncio
+async def test_raw_proxy_rejects_dot_segments_before_guardrails_and_provider(path):
+    with (
+        mock.patch("mlflow.server.gateway_api._create_provider_from_endpoint_name") as mock_create,
+        mock.patch("mlflow.server.gateway_api.run_pre_llm_guardrails") as mock_guardrails,
+        pytest.raises(HTTPException, match="segments are not allowed") as exc_info,
+    ):
+        await raw_proxy("my-endpoint", path, create_mock_request())
+
+    assert exc_info.value.status_code == 400
+    mock_create.assert_not_called()
+    mock_guardrails.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["%2e%2e/other", "%252e%252e/other", "v1/..%252F..%252Fother"])
+def test_raw_proxy_rejects_encoded_dot_segments_over_http(path):
+    app = FastAPI()
+    app.include_router(gateway_router)
+    with (
+        mock.patch("mlflow.server.gateway_api._create_provider_from_endpoint_name") as mock_create,
+        mock.patch("mlflow.server.gateway_api.run_pre_llm_guardrails") as mock_guardrails,
+        TestClient(app) as client,
+    ):
+        response = client.post(f"/gateway/proxy/my-endpoint/{path}", json={})
+
+    assert response.status_code == 400
+    assert "segments are not allowed" in response.json()["detail"]
+    mock_create.assert_not_called()
+    mock_guardrails.assert_not_called()
 
 
 def test_create_provider_from_endpoint_name_litellm_ignores_api_base_in_secret_value(
@@ -4701,6 +4736,66 @@ async def test_guardrail_spans_created_when_usage_tracking_on(store: SqlAlchemyS
     assert jspan.parent_id == gspan.span_id
 
 
+@pytest.mark.asyncio
+async def test_embeddings_guardrail_spans_follow_exclude_content(store: SqlAlchemyStore):
+    endpoint_name = "ep-embed-guardrail-redacted"
+    experiment_id = store.create_experiment(f"gateway/{endpoint_name}")
+    secret = store.create_gateway_secret(
+        secret_name=f"key-{endpoint_name}",
+        secret_value={"api_key": "sk-test"},
+        provider="openai",
+    )
+    model_def = store.create_gateway_model_definition(
+        name=f"model-{endpoint_name}",
+        secret_id=secret.secret_id,
+        provider="openai",
+        model_name="text-embedding-3-small",
+    )
+    store.create_gateway_endpoint(
+        name=endpoint_name,
+        model_configs=[
+            GatewayEndpointModelConfig(
+                model_definition_id=model_def.model_definition_id,
+                linkage_type=GatewayModelLinkageType.PRIMARY,
+                weight=1.0,
+            )
+        ],
+        usage_tracking=True,
+        exclude_content=True,
+        experiment_id=experiment_id,
+    )
+    _setup_db_guardrail(store, endpoint_name, "BEFORE", "VALIDATION", name="safety-check")
+
+    mock_request = create_mock_request()
+    mock_request.json = AsyncMock(
+        return_value={"model": endpoint_name, "input": "SECRET embedding input"}
+    )
+    mock_response = {
+        "object": "list",
+        "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2, 0.3]}],
+        "model": "text-embedding-3-small",
+        "usage": {"prompt_tokens": 5, "total_tokens": 5},
+    }
+    with (
+        patch(
+            "mlflow.genai.scorers.base.Scorer.model_validate",
+            return_value=_SimpleScorer(passing=True),
+        ),
+        mock.patch("mlflow.gateway.providers.openai.send_request", return_value=mock_response),
+    ):
+        await openai_passthrough_embeddings(mock_request)
+
+    # The guardrail runs inside the gateway trace instead of starting its own trace, so
+    # its spans are redacted along with the rest of the gateway call.
+    [trace] = TracingClient().search_traces(locations=[experiment_id])
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT] == "true"
+    assert "SECRET" not in trace.to_json()
+    span_map = {s.name: s for s in trace.data.spans}
+    [root] = [s for s in trace.data.spans if s.parent_id is None]
+    assert span_map["guardrail/safety-check"].parent_id == root.span_id
+    assert span_map["judge"].parent_id == span_map["guardrail/safety-check"].span_id
+
+
 # ==================== Per-user budget: username derivation ====================
 
 
@@ -4845,3 +4940,49 @@ def test_invocations_passes_caller_and_trace_metadata_to_budget_enforcement(
     check_kwargs = mock_check.call_args.kwargs
     assert check_kwargs["request_headers"]["x-mlflow-gateway-caller"] == "judge"
     assert check_kwargs["metadata"][TraceMetadataKey.AUTH_USERNAME] == "alice@example.com"
+
+
+@pytest.mark.parametrize(
+    ("weights", "expected"),
+    [
+        ([0.995, 0.005], [0.995, 0.005]),
+        ([0.001, 0.003], [0.25, 0.75]),
+        ([1, 3], [0.25, 0.75]),
+        ([1e308, 1e308], [0.5, 0.5]),
+        ([1e-300, 3e-300], [0.25, 0.75]),
+        ([1e-50, 1], [1e-50, 1]),
+        ([0, 1], [0, 1]),
+    ],
+)
+def test_create_provider_preserves_traffic_weights(weights, expected):
+    models = [_make_model_config(model_name=f"model-{i}") for i in range(len(weights))]
+    for model, weight in zip(models, weights):
+        model.weight = weight
+    config = GatewayEndpointConfig(
+        endpoint_id="test",
+        endpoint_name="traffic-split",
+        models=models,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+    provider = _create_provider(config, EndpointType.LLM_V1_CHAT)
+    np.testing.assert_allclose(provider._weights, expected, rtol=1e-14, atol=0)
+    assert provider._get_provider() in provider._providers
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [[0, 0], [-1, 2], [float("inf"), 1], [-float("inf"), 1], [float("nan"), 1]],
+)
+def test_create_provider_rejects_invalid_traffic_weights(weights):
+    models = [_make_model_config(model_name=f"model-{i}") for i in range(len(weights))]
+    for model, weight in zip(models, weights):
+        model.weight = weight
+    config = GatewayEndpointConfig(
+        endpoint_id="test",
+        endpoint_name="traffic-split",
+        models=models,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+    with pytest.raises(MlflowException, match="finite, non-negative.*positive total") as exc:
+        _create_provider(config, EndpointType.LLM_V1_CHAT)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"

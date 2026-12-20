@@ -242,6 +242,26 @@
       },
       "last_updated_at": "2026-10-27"
     },
+    "Qwen/Qwen4-35B-A3B": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.06,
+        "output_per_million_tokens": 0.36,
+        "cache_read_per_million_tokens": 0.003
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-20"
+    },
     "deepseek-ai/DeepSeek-R1-0528": {
       "mode": "chat",
       "context_window": {
@@ -300,7 +320,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-09"
+      "deprecation_date": "2027-01-11",
+      "last_updated_at": "2026-12-11"
     },
     "deepseek-ai/DeepSeek-V4-Flash": {
       "mode": "chat",
@@ -422,6 +443,26 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-10"
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1049000,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.15,
+        "output_per_million_tokens": 0.6,
+        "cache_read_per_million_tokens": 0.003
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-20"
     },
     "google/gemma-4-26B-A4B-it": {
       "mode": "chat",
@@ -697,7 +738,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-21",
+      "last_updated_at": "2026-12-17"
     },
     "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B": {
       "mode": "chat",

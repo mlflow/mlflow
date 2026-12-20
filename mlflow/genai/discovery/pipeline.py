@@ -561,6 +561,30 @@ def _merge_singleton_issues(
     return multi_member + merged
 
 
+def _limit_issues(issues: list[_IdentifiedIssue], max_issues: int) -> list[_IdentifiedIssue]:
+    """
+    Keep at most ``max_issues`` issues, preferring higher severity, then more supporting
+    analyses. Re-splitting and singleton refinement can each produce more issues than the
+    initial clustering's limit, so the limit has to be enforced on the combined result.
+    """
+    if len(issues) <= max_issues:
+        return issues
+    # Stable sort, so ties keep their pipeline order.
+    ranked = sorted(
+        issues,
+        key=lambda issue: (issue.severity, len(issue.example_indices)),
+        reverse=True,
+    )
+    _logger.info(
+        "Identified %d issues, exceeding max_issues=%d; keeping the %d most severe and omitting %d",
+        len(issues),
+        max_issues,
+        max_issues,
+        len(issues) - max_issues,
+    )
+    return ranked[:max_issues]
+
+
 def _cluster_and_identify(
     analyses: list[_ConversationAnalysis],
     model: str,
@@ -618,7 +642,7 @@ def _cluster_and_identify(
     analysis_labels: dict[int, str] = {}
     for label, analysis_idx in zip(labels, label_to_analysis):
         analysis_labels.setdefault(analysis_idx, label)
-    return _merge_singleton_issues(
+    identified = _merge_singleton_issues(
         identified,
         analysis_labels,
         analyses,
@@ -628,6 +652,7 @@ def _cluster_and_identify(
         token_counter=token_counter,
         instructions=instructions,
     )
+    return _limit_issues(identified, max_issues)
 
 
 class _MatchNoLongerValid(Exception):
