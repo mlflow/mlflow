@@ -4219,6 +4219,10 @@
     "defaultMessage": "No value",
     "description": "Eval-runs metric timeline tooltip value when a run has no value for a metric"
   },
+  "AktOxg": {
+    "defaultMessage": "Started {startTime}.",
+    "description": "Start time shown in an issue detection completion notification"
+  },
   "AlKCj1": {
     "defaultMessage": "{count, plural, one {# comparison group} other {# comparison groups}}",
     "description": "Number of matched session or standalone trace groups"

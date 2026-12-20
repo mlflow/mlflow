@@ -127,6 +127,9 @@ export const isDetectionRunSettled = (status: string | undefined): boolean =>
  */
 export const RUNNING_POLL_INTERVAL_MS = 10_000;
 
+// Discover detections started by another user or a schedule while this page is idle.
+export const EXTERNAL_RUN_POLL_INTERVAL_MS = 60_000;
+
 /**
  * How often an experiment with no detection runs at all is checked, while a schedule is on.
  *
