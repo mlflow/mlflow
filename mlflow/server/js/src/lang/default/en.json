@@ -4871,6 +4871,10 @@
     "defaultMessage": "Select all runs",
     "description": "Experiment page > runs table > select all rows > accessible label"
   },
+  "Ct9vVV": {
+    "defaultMessage": "{count} selected",
+    "description": "Number of traces selected for bulk actions"
+  },
   "Cu5P8e": {
     "defaultMessage": "Tokens",
     "description": "Label for the total token count metric in chat session metrics"
@@ -6778,6 +6782,10 @@
   "J7x8/9": {
     "defaultMessage": "Provider",
     "description": "Filter section label for provider"
+  },
+  "J88XuR": {
+    "defaultMessage": "Bulk actions",
+    "description": "Accessible label for the selected traces floating toolbar"
   },
   "J961B2": {
     "defaultMessage": "Filters{numFilters}",
@@ -12390,6 +12398,10 @@
   "aHlSLu": {
     "defaultMessage": "These insights cover only the fetched trace window. At least one run reached the search limit; results may not represent the full run.",
     "description": "Comparison insight limitation when trace data reaches the fetch cap"
+  },
+  "aI9scf": {
+    "defaultMessage": "Clear selection",
+    "description": "Accessible label for the button that deselects all traces"
   },
   "aIP7Kb": {
     "defaultMessage": "Cancel",
