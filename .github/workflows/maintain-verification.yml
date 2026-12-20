@@ -103,7 +103,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.open_pr == ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 135
     permissions:
       contents: read
     cache-mode: read
@@ -372,12 +372,12 @@ jobs:
             relay=(bash -c 'socat TCP-LISTEN:8081,bind=127.0.0.1,fork,reuseaddr "UNIX-CONNECT:$0" & exec "$@"' "$TELEMETRY_SOCKET")
           fi
           # WebFetch's domain safety check calls api.anthropic.com, which the sandbox cannot reach.
-          timeout --kill-after=10s 60m srt --settings "$RUNNER_TEMP/maintain-srt.json" -- \
+          timeout --kill-after=10s 120m srt --settings "$RUNNER_TEMP/maintain-srt.json" -- \
             "${relay[@]}" env -u NO_PROXY -u no_proxy claude \
             --model "$MODEL" \
             --session-id "$SESSION_ID" \
             --effort "$EFFORT" \
-            --max-budget-usd 8 \
+            --max-budget-usd 25 \
             --permission-mode auto \
             --disallowed-tools "WebSearch,WebFetch,Monitor,ScheduleWakeup" \
             --print \

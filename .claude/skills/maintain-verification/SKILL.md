@@ -75,14 +75,15 @@ Return shape per feature:
 Confirm every feature file has a returned summary. Merge overlapping recipes into as few app states
 as practical. Spot-check cited drift against source; do not re-prove clean claims.
 
-Sweep recent churn on `master` (since the oldest `last_proven` commit in the map, or the last 7
-days) for user-facing surfaces missing from the map. CI checks out a shallow clone; if the oldest
+Sweep recent churn on `master` (since the oldest `last_proven` commit in the map, and at least the
+last 30 days) for user-facing surfaces missing from the map. CI checks out a shallow clone; if the oldest
 `last_proven` commit is not in local history, deepen it first (`git fetch --shallow-since=<date>`
 or `git fetch --deepen=<n>`). When `gh` is available, also check recent
 `feature-verify` PR comments for `recipe_failed`, `new_gotcha`, and `unmapped` learnings. Require
-a concrete source path before calling a surface missing. When adding new features, follow every rule
-in the map's feature entry contract and cap additions to a reviewable batch (at most 2–3 new
-features per pass).
+a concrete source path before calling a surface missing. Add every missing surface you
+find: put a surface that extends a mapped feature into that feature's file as a sub-feature, and
+give each new area its own feature file. Follow every rule in the map's feature entry contract,
+and prove each addition in the live pass like any other feature.
 
 ### 4. Live pass
 
