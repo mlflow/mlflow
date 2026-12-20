@@ -3,7 +3,6 @@ from unittest.mock import patch
 
 import anthropic
 import pytest
-from packaging.version import Version
 
 import mlflow
 from mlflow.anthropic.genai_semconv_converter import _convert_block
@@ -16,9 +15,6 @@ from tests.anthropic.test_anthropic_autolog import (
     DUMMY_CREATE_MESSAGE_WITH_TOOLS_RESPONSE,
 )
 from tests.tracing.helper import capture_otel_export, reset_autolog_state  # noqa: F401
-
-if Version(anthropic.__version__) < Version("0.55"):
-    pytest.skip("GenAI semconv converter requires anthropic >= 0.55", allow_module_level=True)
 
 
 @pytest.fixture(autouse=True)

@@ -358,7 +358,7 @@ export const ReviewQueueSidebar = ({
         queues.length > 0 && (
           <Typography.Text color="secondary" css={{ paddingLeft: 'var(--db-space-2)' }}>
             <FormattedMessage
-              defaultMessage="You don't own any queues yet."
+              defaultMessage="You don't own any queues yet. Switch to All queues to find other queues."
               description="Review queue sidebar: empty state for the My-queues filter"
             />
           </Typography.Text>

@@ -211,12 +211,13 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
               flex: 1,
             }}
           >
-            {/* Carousel controls and trace info */}
+            {/* Carousel controls and trace info, inset like the assessment cards below so they end together */}
             <div
               css={{
                 display: 'flex',
                 justifyContent: 'flex-end',
                 alignItems: 'center',
+                paddingRight: theme.spacing.md,
               }}
             >
               <div css={{ display: 'flex', gap: theme.spacing.sm, alignItems: 'center' }}>

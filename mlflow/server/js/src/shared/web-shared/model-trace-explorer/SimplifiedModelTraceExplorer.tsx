@@ -43,7 +43,7 @@ const SimplifiedModelTraceExplorerContent = ({ assessments }: { assessments: Ass
             hideRenderModeSelector
           />
         }
-        rightChild={<SimplifiedAssessmentView assessments={assessments} />}
+        rightChild={<SimplifiedAssessmentView assessments={assessments} css={{ flex: 1 }} />}
         leftMinWidth={SUMMARY_SPANS_MIN_WIDTH}
         rightMinWidth={SIMPLIFIED_ASSESSMENT_VIEW_MIN_WIDTH}
       />
