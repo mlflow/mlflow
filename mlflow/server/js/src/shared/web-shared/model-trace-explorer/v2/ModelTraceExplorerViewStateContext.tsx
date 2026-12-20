@@ -12,6 +12,8 @@ import {
   buildModelTraceComparisonForest,
   getDefaultActiveTab,
   getMatchesFromSpan,
+  getSpanExceptionCount,
+  hasSpanContent,
   parseModelTraceToTreeWithMultipleRoots,
 } from './ModelTraceExplorer.utils';
 import { getTimelineTreeNodesMap } from './timeline-tree/TimelineTree.utils';
@@ -49,6 +51,7 @@ export type ModelTraceExplorerViewState = {
   selectedNode: ModelTraceSpanNode | undefined;
   setSelectedNode: (node: ModelTraceSpanNode | undefined) => void;
   spanEvidenceMatch?: { searchFilter: string; match: SearchMatch };
+  setSelectedNodeAndTab: (node: ModelTraceSpanNode, tab: ModelTraceExplorerTab) => void;
   activeTab: ModelTraceExplorerTab;
   setActiveTab: (tab: ModelTraceExplorerTab) => void;
   showGraph: boolean;
@@ -85,6 +88,7 @@ const DEFAULT_VIEW_STATE: ModelTraceExplorerViewState = {
   setActiveView: () => {},
   selectedNode: undefined,
   setSelectedNode: () => {},
+  setSelectedNodeAndTab: () => {},
   activeTab: 'content',
   setActiveTab: () => {},
   showGraph: false,
@@ -251,6 +255,13 @@ export const ModelTraceExplorerViewStateProvider = ({
         : undefined;
   const defaultActiveTab = getDefaultActiveTab(selectedNode);
   const [activeTab, setActiveTab] = useState<ModelTraceExplorerTab>(evidenceTab ?? defaultActiveTab);
+  const previousSelectionRef = useRef({ node: selectedNode, evidenceTab, request: selectedSpanRequestOnRender });
+  const explicitTabNodeRef = useRef<ModelTraceSpanNode>();
+  const setSelectedNodeAndTab = useCallback((node: ModelTraceSpanNode, tab: ModelTraceExplorerTab) => {
+    explicitTabNodeRef.current = previousSelectionRef.current.node === node ? undefined : node;
+    setSelectedNode(node);
+    setActiveTab(tab);
+  }, []);
   const [showGraph, setShowGraph] = useState(false);
   const [showTimelineTreeGantt, setShowTimelineTreeGantt] = useState(initialShowTimelineTreeGantt);
   const adoptedSpanIdRef = useRef(selectedSpanOnRender ? selectedSpanIdOnRender : undefined);
@@ -329,15 +340,39 @@ export const ModelTraceExplorerViewStateProvider = ({
   }, []);
 
   useEffect(() => {
-    if (evidenceTab) {
+    const previous = previousSelectionRef.current;
+    previousSelectionRef.current = { node: selectedNode, evidenceTab, request: selectedSpanRequestOnRender };
+    const explicitTabNode = explicitTabNodeRef.current;
+    explicitTabNodeRef.current = undefined;
+    const defaultTab = getDefaultActiveTab(selectedNode);
+    const hasLinks = (selectedNode?.links?.length ?? 0) > 0;
+    const sameSpan =
+      selectedNode && selectedNode.key === previous.node?.key && selectedNode.traceId === previous.node.traceId;
+    const explicitTab = selectedNode !== undefined && selectedNode === explicitTabNode;
+    if (
+      evidenceTab &&
+      !explicitTab &&
+      (!sameSpan || evidenceTab !== previous.evidenceTab || selectedSpanRequestOnRender !== previous.request)
+    ) {
       setActiveTab(evidenceTab);
       return;
     }
-    const defaultActiveTab = getDefaultActiveTab(selectedNode);
-    setActiveTab((currentTab) =>
-      currentTab === 'links' && (selectedNode?.links?.length ?? 0) > 0 ? currentTab : defaultActiveTab,
-    );
-  }, [selectedNode, evidenceTab, selectedSpanRequestOnRender]);
+
+    setActiveTab((tab) => {
+      if (tab === 'links' && hasLinks) return tab;
+      if (!sameSpan && !explicitTab) return defaultTab;
+
+      const spans = [selectedNode, selectedComparisonNode];
+      if (tab === 'content' && spans.some(hasSpanContent)) return tab;
+      if (
+        tab === 'events' &&
+        spans.some((span) => span && ((span.events?.length ?? 0) > 0 || getSpanExceptionCount(span)))
+      ) {
+        return tab;
+      }
+      return tab === 'attributes' ? tab : defaultTab;
+    });
+  }, [selectedNode, selectedComparisonNode, evidenceTab, selectedSpanRequestOnRender]);
 
   const viewControls = useMemo(
     () => ({
@@ -346,6 +381,7 @@ export const ModelTraceExplorerViewStateProvider = ({
       activeTab,
       setActiveTab,
       setSelectedNode,
+      setSelectedNodeAndTab,
       showGraph,
       setShowGraph,
       showTimelineTreeGantt,
@@ -373,6 +409,7 @@ export const ModelTraceExplorerViewStateProvider = ({
       activeView,
       setActiveView,
       activeTab,
+      setSelectedNodeAndTab,
       showGraph,
       showTimelineTreeGantt,
       setShowTimelineTreeGantt,

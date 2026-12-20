@@ -1,5 +1,6 @@
 import { afterEach, expect, jest, test } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react';
+import { useState } from 'react';
 
 import { ModelSpanType, type ModelTraceSpanNode } from '../ModelTrace.types';
 import { collectModelTraceSearchMatches } from './collectModelTraceSearchMatches';
@@ -124,6 +125,37 @@ test('keeps the displayed query paired with its results while matching the lates
   expect(result.current.matchData).toMatchObject({ totalMatches: 0, match: null });
   act(() => jest.runAllTimers());
   expect(result.current.matchData).toMatchObject({ totalMatches: 2, match: { span: { traceId: 'tr-other' } } });
+});
+
+test('keeps a manually collapsed branch across a refresh that adds matching spans', () => {
+  yieldAfterEachSpan();
+  const branch = { ...root, key: 'branch', parentId: 'root' };
+  const { result, rerender } = renderHook(
+    ({ treeNodes }: { treeNodes: ModelTraceSpanNode[] }) => {
+      const [expanded, setExpandedKeys] = useState<Set<string | number>>(new Set());
+      const [selectedNode, setSelectedNode] = useState(root);
+      const search = useModelTraceSearch({
+        treeNodes,
+        selectedNode,
+        setSelectedNode,
+        setSelectedNodeAndTab: setSelectedNode,
+        setExpandedKeys,
+        modelTraceInfo: null,
+      });
+      return { search, expanded, setExpandedKeys };
+    },
+    { initialProps: { treeNodes: [{ ...root, children: [branch] }] } },
+  );
+  act(() => result.current.search.setSearchFilter('needle'));
+  act(() => jest.runAllTimers());
+  act(() => result.current.setExpandedKeys(new Set(['root'])));
+  const added = { ...branch, key: 'added' };
+
+  rerender({ treeNodes: [{ ...root, children: [{ ...branch }, added] }] });
+  expect(result.current.expanded).toEqual(new Set(['root']));
+  act(() => jest.runAllTimers());
+  expect(result.current.expanded).toEqual(new Set(['root', 'added']));
+  expect(result.current.search.matchData.totalMatches).toBe(6);
 });
 
 test('cancels a queued span batch before it can commit results', () => {
