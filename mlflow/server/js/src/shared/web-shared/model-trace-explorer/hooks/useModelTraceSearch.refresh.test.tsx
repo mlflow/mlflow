@@ -20,7 +20,7 @@ const renderSearch = (initialRoot = root) => {
   const setSelectedNode = jest.fn();
   const setSelectedNodeAndTab = jest.fn();
   const setExpandedKeys = jest.fn();
-  return renderHook(
+  const hook = renderHook(
     ({ treeNodes }: { treeNodes: ModelTraceSpanNode[] }) =>
       useModelTraceSearch({
         treeNodes,
@@ -32,6 +32,7 @@ const renderSearch = (initialRoot = root) => {
       }),
     { initialProps: { treeNodes: [initialRoot] } },
   );
+  return { ...hook, setSelectedNodeAndTab };
 };
 
 test('retains the active occurrence when refreshed content adds an earlier match', () => {
@@ -133,4 +134,43 @@ test('cancels a queued span batch before it can commit results', () => {
   cancel();
   jest.runAllTimers();
   expect(complete).not.toHaveBeenCalled();
+});
+
+test('publishes a search while the trace is still growing and catches up to the latest snapshot', () => {
+  yieldAfterEachSpan();
+  const tree = {
+    ...root,
+    attributes: {},
+    children: [
+      { ...root, key: 'a', attributes: { answer: 'needle' } },
+      ...['b', 'c'].map((key) => ({ ...root, key, attributes: {} })),
+    ],
+  };
+  const { result, rerender, setSelectedNodeAndTab } = renderSearch(tree);
+  act(() => result.current.setSearchFilter('needle'));
+
+  for (const count of [1, 2, 3, 4]) {
+    act(() => jest.advanceTimersToNextTimer());
+    rerender({
+      treeNodes: [
+        {
+          ...tree,
+          children: [
+            ...tree.children,
+            ...Array.from({ length: count }, (_, index) => ({
+              ...root,
+              key: `new-${index}`,
+              attributes: { answer: 'needle' },
+            })),
+          ],
+        },
+      ],
+    });
+  }
+
+  expect(result.current.searchFilter).toBe('needle');
+  expect(result.current.matchData.totalMatches).toBe(1);
+  expect(setSelectedNodeAndTab).toHaveBeenCalledWith(expect.objectContaining({ key: 'a' }), 'attributes');
+  act(() => jest.runAllTimers());
+  expect(result.current.matchData.totalMatches).toBe(5);
 });

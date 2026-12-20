@@ -122,6 +122,12 @@ const searchComparisonTree = (
     : { filteredTreeNodes: filteredChildren, matches: childMatches };
 };
 
+type RunningSearchScan = {
+  filter: string;
+  latestTreeNodes: ModelTraceSpanNode[];
+  cancel?: () => void;
+};
+
 export const useModelTraceSearch = ({
   treeNodes,
   selectedNode,
@@ -168,26 +174,60 @@ export const useModelTraceSearch = ({
     filter: string;
     matches: Map<ModelTraceSpanNode, SearchMatch[]>;
   }>();
+  const runningScan = useRef<RunningSearchScan>();
+  const traceId = treeNodes[0]?.traceId;
+
   useEffect(() => {
+    const scan = runningScan.current;
+    if (
+      !hasComparisonNodes &&
+      scan?.filter === normalizedFilter &&
+      (scan.latestTreeNodes === treeNodes || (traceId !== undefined && scan.latestTreeNodes[0]?.traceId === traceId))
+    ) {
+      // Let the current snapshot finish so frequent polls cannot starve the search.
+      scan.latestTreeNodes = treeNodes;
+      return;
+    }
+
+    scan?.cancel?.();
+    runningScan.current = undefined;
     if (!normalizedFilter || hasComparisonNodes) {
       setCollection(undefined);
-      return undefined;
+      return;
     }
-    return collectModelTraceSearchMatches(treeNodes, normalizedFilter, (matches) => {
-      setCollection({ treeNodes, filter: normalizedFilter, matches });
-    });
-  }, [treeNodes, normalizedFilter, hasComparisonNodes]);
+
+    const nextScan: RunningSearchScan = { filter: normalizedFilter, latestTreeNodes: treeNodes };
+    runningScan.current = nextScan;
+    const scanSnapshot = (snapshot: ModelTraceSpanNode[]) => {
+      nextScan.cancel = collectModelTraceSearchMatches(snapshot, normalizedFilter, (matches) => {
+        setCollection({ treeNodes: snapshot, filter: normalizedFilter, matches });
+        if (nextScan.latestTreeNodes === snapshot) {
+          runningScan.current = undefined;
+        } else {
+          scanSnapshot(nextScan.latestTreeNodes);
+        }
+      });
+    };
+    scanSnapshot(treeNodes);
+  }, [treeNodes, normalizedFilter, hasComparisonNodes, traceId]);
+
+  useEffect(
+    () => () => {
+      runningScan.current?.cancel?.();
+      runningScan.current = undefined;
+    },
+    [],
+  );
 
   // Keep the last completed results during a refresh of the same trace.
   // The match map is keyed by span objects, so it must be used with its original tree.
-  const traceId = treeNodes[0]?.traceId;
   const canReuseCollection =
     collection?.treeNodes === treeNodes || (traceId !== undefined && collection?.treeNodes[0]?.traceId === traceId);
   const displayedCollection = normalizedFilter && !hasComparisonNodes && canReuseCollection ? collection : undefined;
   const displayedTreeNodes = displayedCollection?.treeNodes ?? treeNodes;
   const displayedFilter = hasComparisonNodes ? normalizedFilter : (displayedCollection?.filter ?? '');
   const waitingForMatches = Boolean(
-    normalizedFilter && !hasComparisonNodes && displayedCollection?.treeNodes !== treeNodes,
+    normalizedFilter && !hasComparisonNodes && displayedCollection?.filter !== normalizedFilter,
   );
   const { filteredTreeNodes, matches } = useMemo(() => {
     if (displayedTreeNodes.length === 0) {
