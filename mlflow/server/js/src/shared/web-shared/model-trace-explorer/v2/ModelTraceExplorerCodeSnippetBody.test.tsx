@@ -97,9 +97,10 @@ describe('collapsed YAML serialization', () => {
     const getBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
     jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const bounds = getBoundingClientRect.call(this);
-      return this.getAttribute('aria-label') === 'Trace text'
-        ? { ...bounds, width: 600, height: 400, right: 600, bottom: 400 }
-        : bounds;
+      if (this.getAttribute('aria-label') === 'Trace text') {
+        return { ...bounds, width: 600, height: 400, right: 600, bottom: 400 };
+      }
+      return this.hasAttribute('data-index') ? { ...bounds, height: 20, bottom: bounds.top + 20 } : bounds;
     });
 
     const data = JSON.stringify({ context: `${'a '.repeat(53)}needle compass ${'a '.repeat(60_000)}` }, null, 2);
