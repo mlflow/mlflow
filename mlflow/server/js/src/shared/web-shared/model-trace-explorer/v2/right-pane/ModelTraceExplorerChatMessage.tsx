@@ -36,6 +36,12 @@ import {
 import { CodeSnippetRenderMode, type ModelTraceChatMessage, type ModelTraceInputAudio } from '../ModelTrace.types';
 import { MARKDOWN_RENDER_SIZE_LIMIT } from '../../constants';
 import { ModelTraceExplorerCodeSnippetBody } from '../ModelTraceExplorerCodeSnippetBody';
+import { LARGE_TRACE_TEXT_LIMIT, ModelTraceExplorerLargeText } from '../ModelTraceExplorerLargeText';
+
+function isLargeChatText(text: string) {
+  // Keep image syntax and attachment references on the existing Markdown path.
+  return text.length > LARGE_TRACE_TEXT_LIMIT && !text.includes('![') && !text.includes('mlflow-attachment://');
+}
 
 function ClickToExpandImage({ src, alt }: { src: string; alt?: string }) {
   const { theme } = useDesignSystemTheme();
@@ -127,10 +133,12 @@ const tryGetJsonContent = (content: string) => {
 function ModelTraceExplorerChatMessageContent({
   content,
   shouldDisplayCodeSnippet,
+  showLargeText,
   code,
 }: {
   content: string;
   shouldDisplayCodeSnippet: boolean;
+  showLargeText: boolean;
   code?: ReturnType<typeof getToolCallCode>;
 }): React.ReactElement | null {
   const { theme } = useDesignSystemTheme();
@@ -146,6 +154,14 @@ function ModelTraceExplorerChatMessageContent({
         language={code?.language}
         renderMode={code ? CodeSnippetRenderMode.TEXT : CodeSnippetRenderMode.JSON}
       />
+    );
+  }
+
+  if (showLargeText) {
+    return (
+      <div css={{ padding: theme.spacing.sm, paddingTop: 0 }}>
+        <ModelTraceExplorerLargeText text={content} copyText={content} searchWithinField />
+      </div>
     );
   }
 
@@ -199,6 +215,7 @@ function ModelTraceExplorerReasoningSection({ reasoning }: { reasoning: string }
   const { theme } = useDesignSystemTheme();
   const [expanded, setExpanded] = useState(false);
   useRevealTraceSearchMatch(reasoning, setExpanded);
+  const showLargeText = expanded && isLargeChatText(reasoning);
 
   return (
     <div
@@ -248,10 +265,14 @@ function ModelTraceExplorerReasoningSection({ reasoning }: { reasoning: string }
             padding: theme.spacing.sm,
             paddingTop: 0,
             borderTop: `1px solid ${theme.colors.borderDecorative}`,
-            marginBottom: -theme.typography.fontSizeBase,
+            marginBottom: showLargeText ? 0 : -theme.typography.fontSizeBase,
           }}
         >
-          <GenAIMarkdownRenderer>{reasoning}</GenAIMarkdownRenderer>
+          {showLargeText ? (
+            <ModelTraceExplorerLargeText text={reasoning} copyText={reasoning} searchWithinField />
+          ) : (
+            <GenAIMarkdownRenderer>{reasoning}</GenAIMarkdownRenderer>
+          )}
         </div>
       )}
     </div>
@@ -350,6 +371,7 @@ export function ModelTraceExplorerChatMessage({
   const isExpandable = !shouldDisplayCodeSnippet && getDisplayLength(content) > effectiveLimit;
 
   const displayedContent = isExpandable && !expanded ? truncatePreservingImages(content, effectiveLimit) : content;
+  const showLargeText = !shouldDisplayCodeSnippet && expanded && isLargeChatText(displayedContent);
   const toolCallId = message.tool_call_id;
 
   if (isToolResponse && toolCallId) {
@@ -390,16 +412,17 @@ export function ModelTraceExplorerChatMessage({
             {displayName}
           </Typography.Text>
           <ModelTraceExplorerToolCallIdLink toolCallId={toolCallId} />
-          {displayedContent && !shouldDisplayCodeSnippet && (
+          {displayedContent && !shouldDisplayCodeSnippet && !showLargeText && (
             <Typography.Text color="secondary" css={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', minWidth: 0 }}>
               {displayedContent}
             </Typography.Text>
           )}
         </div>
-        {shouldDisplayCodeSnippet && (
+        {(shouldDisplayCodeSnippet || showLargeText) && (
           <ModelTraceExplorerChatMessageContent
             content={displayedContent}
             shouldDisplayCodeSnippet={shouldDisplayCodeSnippet}
+            showLargeText={showLargeText}
             code={code}
           />
         )}
@@ -477,6 +500,7 @@ export function ModelTraceExplorerChatMessage({
         <ModelTraceExplorerChatMessageContent
           content={displayedContent}
           shouldDisplayCodeSnippet={shouldDisplayCodeSnippet}
+          showLargeText={showLargeText}
           code={code}
         />
         {message.audioParts && message.audioParts.length > 0 && (

@@ -6,6 +6,7 @@ import { CodeSnippetRenderMode, ModelIconType, type ModelTraceToolCall } from '.
 import { getJsonColors } from '../CollapsibleJsonViewer';
 import { ModelTraceExplorerCodeSnippetBody } from '../ModelTraceExplorerCodeSnippetBody';
 import { ModelTraceExplorerIcon } from '../ModelTraceExplorerIcon';
+import { LARGE_TRACE_TEXT_LIMIT, ModelTraceExplorerLargeText } from '../ModelTraceExplorerLargeText';
 import { getToolCallCode } from './toolCallCode';
 
 const getToolCallArguments = (rawArguments: string): Array<[string, unknown]> => {
@@ -132,7 +133,9 @@ export function ModelTraceExplorerToolCallMessage({
           {argumentRows.map(([key, value]) => {
             const json = getStructuredArgument(value);
             const code = !json && typeof value === 'string' ? getToolCallCode(value) : undefined;
-            const isBlock = Boolean(json || code);
+            const largeText =
+              !json && !code && typeof value === 'string' && value.length > LARGE_TRACE_TEXT_LIMIT ? value : undefined;
+            const isBlock = Boolean(json || code || largeText);
             const valueColor =
               value === null
                 ? colors.null
@@ -159,7 +162,9 @@ export function ModelTraceExplorerToolCallMessage({
                 >
                   {key}
                 </Typography.Text>
-                {isBlock ? (
+                {largeText !== undefined ? (
+                  <ModelTraceExplorerLargeText text={largeText} copyText={largeText} searchWithinField />
+                ) : isBlock ? (
                   <ModelTraceExplorerCodeSnippetBody
                     data={code?.code ?? json ?? ''}
                     language={code?.language}

@@ -1,10 +1,11 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
 
 import { getLargeTextRows, getLargeTextSearchRows } from './largeTextRows';
+import { TraceSearchContext, virtualTraceSearchRegions } from './ModelTraceExplorerSearchHighlights';
 import { ACTIVE_HIGHLIGHT_COLOR, INACTIVE_HIGHLIGHT_COLOR } from '../constants';
 import { SnippetCopyAction } from '../../snippet/actions/SnippetCopyAction';
 
@@ -16,19 +17,36 @@ const MAX_ROW_HIGHLIGHTS = 40;
 export function ModelTraceExplorerLargeText({
   text,
   copyText,
-  searchFilter = '',
-  activeMatchIndex,
+  searchFilter: explicitSearchFilter = '',
+  activeMatchIndex: explicitMatchIndex,
+  searchWithinField = false,
 }: {
   text: string;
   copyText: string;
   searchFilter?: string;
   activeMatchIndex?: number;
+  searchWithinField?: boolean;
 }) {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const fieldSearch = useContext(TraceSearchContext);
+  const [fieldMatchIndex, setFieldMatchIndex] = useState<number>();
+  const searchFilter = searchWithinField ? (fieldSearch?.query ?? '') : explicitSearchFilter;
+  const activeMatchIndex = searchWithinField ? fieldMatchIndex : explicitMatchIndex;
   const rows = useMemo(() => getLargeTextRows(text), [text]);
   const search = useMemo(() => getLargeTextSearchRows(text, rows, searchFilter), [text, rows, searchFilter]);
+  const registerFieldSearch = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return;
+      if (searchWithinField && search.matchCount > 0) {
+        virtualTraceSearchRegions.set(node, { count: search.matchCount, select: setFieldMatchIndex });
+      } else {
+        virtualTraceSearchRegions.delete(node);
+      }
+    },
+    [search.matchCount, searchWithinField],
+  );
   const activeRow = useMemo(
     () =>
       activeMatchIndex === undefined
@@ -38,12 +56,12 @@ export function ModelTraceExplorerLargeText({
           ),
     [activeMatchIndex, search],
   );
+  // Mount rows after the scroll region is measured so row resize observers can attach.
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
-    initialRect: { width: 0, height: VIEWPORT_HEIGHT },
   });
 
   useEffect(() => {
@@ -115,8 +133,9 @@ export function ModelTraceExplorerLargeText({
 
   return (
     <div
+      ref={registerFieldSearch}
       data-trace-search-skip={searchFilter ? true : undefined}
-      data-trace-search-virtual-active={activeRow >= 0 ? true : undefined}
+      data-trace-search-virtual-active={!searchWithinField && activeRow >= 0 ? true : undefined}
     >
       <div css={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing.sm }}>
         <Typography.Text color="secondary">
