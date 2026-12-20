@@ -873,7 +873,7 @@ def _find_model_versions_using_logged_models(registry_store, logged_models):
     Returns:
         A tuple of a dict mapping the ID of each used logged model to the versions (as
         ``"<name>/<version>"``) that use it, and the set of IDs of runs that must be kept so that
-        ``runs:/<run_id>/<model_name>`` version sources still resolve to these logged models.
+        ``runs:/<run_id>/<model_name>`` URIs still resolve to these logged models.
     """
     locations = {
         m.model_id: _normalize_artifact_location(m.artifact_location) for m in logged_models
@@ -894,34 +894,35 @@ def _find_model_versions_using_logged_models(registry_store, logged_models):
                     pass
             if model_id := mv.model_id or (parsed.model_id if parsed else None):
                 matched = [model_id] if model_id in locations else []
-            elif RunsArtifactRepository.is_runs_uri(mv.source):
-                # ``RunsArtifactRepository`` resolves ``runs:/<run_id>/<name>`` to the logged model
-                # with that name and source run.
-                try:
-                    run_id, artifact_path = RunsArtifactRepository.parse_runs_uri(mv.source)
-                except MlflowException:
-                    continue
-                name = artifact_path.split("/", 1)[0] if artifact_path else None
-                matched = [
-                    m.model_id
-                    for m in logged_models
-                    if m.source_run_id == run_id and m.name == name
-                ]
-                if matched:
-                    run_ids_to_keep.add(run_id)
             else:
-                # The version was registered from an artifact path (directly or via a copied
-                # version), so compare where its artifacts are stored instead.
-                location = _normalize_artifact_location(
+                # A copied version's download URI can still be a runs:/ URI.
+                source = (
                     registry_store.get_model_version_download_uri(mv.name, mv.version)
                     if parsed
                     else mv.source
                 )
-                matched = [
-                    m_id
-                    for m_id, m_location in locations.items()
-                    if location == m_location or location.startswith(m_location + "/")
-                ]
+                if RunsArtifactRepository.is_runs_uri(source):
+                    # ``RunsArtifactRepository`` resolves ``runs:/<run_id>/<name>`` to the logged
+                    # model with that name and source run.
+                    try:
+                        run_id, artifact_path = RunsArtifactRepository.parse_runs_uri(source)
+                    except MlflowException:
+                        continue
+                    name = artifact_path.split("/", 1)[0] if artifact_path else None
+                    matched = [
+                        m.model_id
+                        for m in logged_models
+                        if m.source_run_id == run_id and m.name == name
+                    ]
+                    if matched:
+                        run_ids_to_keep.add(run_id)
+                else:
+                    location = _normalize_artifact_location(source)
+                    matched = [
+                        m_id
+                        for m_id, m_location in locations.items()
+                        if location == m_location or location.startswith(m_location + "/")
+                    ]
             for m_id in matched:
                 references.setdefault(m_id, []).append(f"{mv.name}/{mv.version}")
         page_token = page.token
