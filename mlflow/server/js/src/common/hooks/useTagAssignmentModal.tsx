@@ -17,6 +17,7 @@ interface Params {
   onSubmit: (newTags: KeyValueEntity[], deletedTags: KeyValueEntity[]) => Promise<any>;
   onSuccess?: () => void;
   onClose?: () => void;
+  showAddTagButton?: boolean;
   /** Disables Save until the form is valid and differs from `initialTags`. */
   disableSaveWithoutValidChanges?: boolean;
   /**
@@ -42,6 +43,7 @@ export const useTagAssignmentModal = ({
   onSubmit,
   onSuccess,
   onClose,
+  showAddTagButton,
   disableSaveWithoutValidChanges = false,
   catchSubmitError = false,
 }: Params) => {
@@ -137,7 +139,12 @@ export const useTagAssignmentModal = ({
           css={{ marginBottom: theme.spacing.sm }}
         />
       )}
-      <UnifiedTaggingForm name={formName} form={form} initialTags={memoizedInitialTags} />
+      <UnifiedTaggingForm
+        name={formName}
+        form={form}
+        initialTags={memoizedInitialTags}
+        showAddTagButton={showAddTagButton}
+      />
     </Modal>
   );
 

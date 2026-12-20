@@ -162,25 +162,27 @@ export const TraceCostBreakdownChart: React.FC = () => {
     setLegendActiveIndex(undefined);
   }, [handleLegendMouseLeave]);
 
-  const legendFormatter = useCallback(
-    (value: string, entry: unknown) => {
-      const typedEntry = entry as { payload?: { percentage?: number } };
-      return (
+  const legendFormatter = useCallback((value: string, entry: unknown) => {
+    const typedEntry = entry as { payload?: { percentage?: number } };
+    return (
+      <span
+        css={{
+          color: 'var(--db-text-base)',
+          fontSize: 'var(--db-font-size-sm)',
+        }}
+      >
+        {value}
         <span
           css={{
-            color: theme.colors.textPrimary,
-            fontSize: theme.typography.fontSizeSm,
+            color: 'var(--db-text-subtle)',
+            marginLeft: 'var(--db-space-1)',
           }}
         >
-          {value}
-          <span css={{ color: theme.colors.textSecondary, marginLeft: theme.spacing.xs }}>
-            {typedEntry.payload?.percentage?.toFixed(0)}%
-          </span>
+          {typedEntry.payload?.percentage?.toFixed(0)}%
         </span>
-      );
-    },
-    [theme],
-  );
+      </span>
+    );
+  }, []);
 
   if (isLoading) {
     return <OverviewChartLoadingState />;
@@ -210,7 +212,13 @@ export const TraceCostBreakdownChart: React.FC = () => {
         </div>
       </div>
 
-      <div css={{ height: DEFAULT_CHART_CONTENT_HEIGHT, marginTop: theme.spacing.sm, overflow: 'visible' }}>
+      <div
+        css={{
+          height: DEFAULT_CHART_CONTENT_HEIGHT,
+          marginTop: 'var(--db-space-2)',
+          overflow: 'visible',
+        }}
+      >
         {hasData ? (
           <ResponsiveContainer width="100%" height="100%">
             <PieChart style={{ overflow: 'visible' }}>
@@ -235,7 +243,7 @@ export const TraceCostBreakdownChart: React.FC = () => {
                 onMouseEnter={onLegendMouseEnter}
                 onMouseLeave={onLegendMouseLeave}
                 wrapperStyle={{
-                  fontSize: theme.typography.fontSizeSm,
+                  fontSize: 'var(--db-font-size-sm)',
                   maxHeight: DEFAULT_CHART_CONTENT_HEIGHT,
                   overflowY: 'auto',
                 }}
@@ -254,7 +262,7 @@ export const TraceCostBreakdownChart: React.FC = () => {
         )}
       </div>
       {shouldEnableNewEvalRunsUi() && (
-        <Typography.Text size="sm" color="secondary" css={{ marginTop: theme.spacing.xs }}>
+        <Typography.Text size="sm" color="secondary" css={{ marginTop: 'var(--db-space-1)' }}>
           <FormattedMessage {...estimatedCostMessages.tooltip} />
         </Typography.Text>
       )}

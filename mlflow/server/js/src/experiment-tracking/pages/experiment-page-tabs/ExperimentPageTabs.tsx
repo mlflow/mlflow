@@ -48,6 +48,7 @@ import {
   ExperimentPageShellExperimentDescription,
 } from './ExperimentPageShellExperimentActions';
 import { ExperimentPageLayoutProvider } from './ExperimentPageLayout';
+import { useObserveIssueDetectionRuns } from '../experiment-issues/useObserveIssueDetectionRuns';
 
 // Lazy so experiment tabs other than evaluation runs don't load the evaluation flow's modules.
 const RunEvaluationButton = React.lazy(() =>
@@ -140,6 +141,10 @@ const ExperimentPageTabsImpl = () => {
       ? inferredExperimentKind
       : undefined) ??
     ExperimentKind.GENAI_DEVELOPMENT;
+  useObserveIssueDetectionRuns(
+    experimentId,
+    Boolean(experiment) && (activeTab === ExperimentPageTabName.Issues || isGenAIExperimentKind(displayExperimentKind)),
+  );
   const revampFlagEnabled = shouldEnableNewEvalRunsUi();
   const [experimentPageLayoutContainer, setExperimentPageLayoutContainer] = useState<HTMLElement | null>(null);
   const showRevamp =

@@ -230,7 +230,7 @@ export const PromptVersionMetadata = ({
                 margin: 0,
                 padding: theme.spacing.sm,
                 backgroundColor: theme.colors.backgroundSecondary,
-                borderRadius: theme.borders.borderRadiusSm,
+                borderRadius: theme.borders.borderRadiusMd,
                 fontSize: theme.typography.fontSizeSm,
                 overflow: 'auto',
                 maxHeight: 240,

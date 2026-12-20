@@ -15,10 +15,9 @@ import {
 } from '@databricks/design-system';
 import { Link } from '../../../common/utils/RoutingUtils';
 import Routes from '../../routes';
-import { ExperimentPageTabName } from '../../constants';
 import { DEFAULT_INLINE_DATASET_NAME } from '../../types';
 import { PROMPT_VERSION_QUERY_PARAM } from '../prompts/utils';
-import { SELECTED_SCORER_NAME_QUERY_PARAM_KEY } from '../experiment-scorers/hooks/useSelectedScorerName';
+import { getRegisteredScorerRoute } from '@databricks/web-shared/model-trace-explorer/routes';
 import { getEvaluationDatasetId } from './datasetLineage';
 import type { RegisteredScorerReference } from './scorerLineage';
 import { formatShortDigest, type EvalRunAgentLineage, type EvalRunScorersDigest } from './evalRunLineage';
@@ -364,19 +363,18 @@ const ScorerSidebarValue = ({ name, isLink = false }: { name: string; isLink?: b
 
 const ScorerSidebarItem = ({ experimentId, scorer }: { experimentId: string; scorer: RunDetailsScorer }) => {
   const intl = useIntl();
-  if (!scorer.scorerReference) {
+  const reference = scorer.scorerReference;
+  if (!reference) {
     return <ScorerSidebarValue name={scorer.displayName} />;
   }
-  const searchParams = new URLSearchParams({
-    [SELECTED_SCORER_NAME_QUERY_PARAM_KEY]: scorer.scorerReference.scorerName,
-  });
   return (
     <Link
       componentId="mlflow.eval_run_details.overview.scorer_link"
-      to={{
-        pathname: Routes.getExperimentPageTabRoute(experimentId, ExperimentPageTabName.Judges),
-        search: searchParams.toString(),
-      }}
+      to={getRegisteredScorerRoute(
+        reference.experimentId ?? experimentId,
+        reference.scorerName,
+        reference.scorerVersion,
+      )}
       target="_blank"
       aria-label={intl.formatMessage(
         {
