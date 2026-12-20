@@ -125,3 +125,42 @@ describe('artifact proxy URLs for subpath UIs', () => {
     );
   });
 });
+
+describe('logged model API paths', () => {
+  beforeEach(() => {
+    jest.spyOn(global, 'fetch').mockImplementation(async () => new Response('{}', { status: 200 }));
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const loggedModelId = '../../other/path?x=1#y';
+  const encodedId = '..%2F..%2Fother%2Fpath%3Fx%3D1%23y';
+
+  it.each([
+    ['get', () => MlflowService.getLoggedModel(loggedModelId), ''],
+    ['list', () => MlflowService.listArtifactsLoggedModel({ loggedModelId, path: '' }), '/artifacts/directories'],
+    [
+      'presigned download',
+      () => MlflowService.getLoggedModelPresignedDownloadUrl({ loggedModelId, path: 'MLmodel' }),
+      '/artifacts/files',
+    ],
+    [
+      'download credentials',
+      () => MlflowService.getCredentialsForLoggedModelArtifactRead({ loggedModelId, path: 'MLmodel' }),
+      '/artifacts/credentials-for-download',
+    ],
+  ])('encodes the logged model ID as one path segment (%s)', async (_name, request, suffix) => {
+    await request();
+    const url = new URL(String(jest.mocked(global.fetch).mock.calls[0][0]), 'http://localhost/');
+    expect(url.pathname).toBe(`/ajax-api/2.0/mlflow/logged-models/${encodedId}${suffix}`);
+  });
+
+  it('leaves generated logged model IDs unchanged', async () => {
+    await MlflowService.getLoggedModel('m-0123456789abcdef');
+    expect(String(jest.mocked(global.fetch).mock.calls[0][0])).toContain(
+      'ajax-api/2.0/mlflow/logged-models/m-0123456789abcdef',
+    );
+  });
+});

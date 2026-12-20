@@ -9,7 +9,7 @@ export const usePatchLoggedModelsTags = ({ loggedModelId }: { loggedModelId?: st
         tags: entries(variables).map(([key, value]) => ({ key, value })),
       };
 
-      return fetchAPI(getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${loggedModelId}/tags`), {
+      return fetchAPI(getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeURIComponent(loggedModelId ?? '')}/tags`), {
         method: 'PATCH',
         body: requestBody,
       });

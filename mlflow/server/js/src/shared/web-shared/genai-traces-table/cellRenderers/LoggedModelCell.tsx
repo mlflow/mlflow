@@ -151,7 +151,7 @@ const useLoggedModelName = ({ loggedModelId }: { loggedModelId?: string }) => {
     queryKey: ['loggedModelName', loggedModelId],
     queryFn: async () => {
       const res: LoggedModelNameResponse = await makeRequest(
-        getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${loggedModelId}`),
+        getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeURIComponent(loggedModelId ?? '')}`),
         'GET',
       );
       return res;

@@ -137,7 +137,7 @@ export async function getArtifactBytesContent(
 
 export const getLoggedModelArtifactLocationUrl = (path: string, loggedModelId: string) => {
   return getAjaxUrl(
-    `ajax-api/2.0/mlflow/logged-models/${loggedModelId}/artifacts/files?artifact_file_path=${encodeURIComponent(path)}`,
+    `ajax-api/2.0/mlflow/logged-models/${encodeURIComponent(loggedModelId)}/artifacts/files?artifact_file_path=${encodeURIComponent(path)}`,
   );
 };
 

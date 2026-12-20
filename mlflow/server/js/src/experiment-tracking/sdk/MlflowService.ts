@@ -276,18 +276,18 @@ export class MlflowService {
    */
   static listArtifactsLoggedModel = ({ loggedModelId, path }: { loggedModelId: string; path: string }) =>
     getJson({
-      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${loggedModelId}/artifacts/directories`,
+      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${encodeURIComponent(loggedModelId)}/artifacts/directories`,
       data: path ? { artifact_directory_path: path } : {},
     });
 
   static getLoggedModel = (loggedModelId: string) =>
-    getJson({ relativeUrl: `ajax-api/2.0/mlflow/logged-models/${loggedModelId}` }) as Promise<{
+    getJson({ relativeUrl: `ajax-api/2.0/mlflow/logged-models/${encodeURIComponent(loggedModelId)}` }) as Promise<{
       model: LoggedModelProto;
     }>;
 
   static getLoggedModelPresignedDownloadUrl = ({ loggedModelId, path }: { loggedModelId: string; path: string }) =>
     getJson({
-      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${loggedModelId}/artifacts/files`,
+      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${encodeURIComponent(loggedModelId)}/artifacts/files`,
       data: { artifact_file_path: path, presigned: 'true' },
     }) as Promise<{ url?: string; headers?: Record<string, string> }>;
 
@@ -299,7 +299,7 @@ export class MlflowService {
     path: string;
   }) =>
     postJson({
-      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${loggedModelId}/artifacts/credentials-for-download`,
+      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${encodeURIComponent(loggedModelId)}/artifacts/credentials-for-download`,
       data: {
         paths: [path],
       },
