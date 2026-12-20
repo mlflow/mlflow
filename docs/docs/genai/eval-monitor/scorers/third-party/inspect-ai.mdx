@@ -142,7 +142,9 @@ scorer = ModelGradedFact(model="openai:/gpt-4o-mini")
 scorer = ModelGradedFact(model="databricks")
 
 # Grader parameters
-scorer = ModelGradedQA(model="anthropic:/claude-3-5-sonnet-20241022", model_kwargs={"temperature": 0.0})
+scorer = ModelGradedQA(
+    model="anthropic:/claude-3-5-sonnet-20241022", model_kwargs={"temperature": 0.0}
+)
 ```
 
 When `model` is omitted the default judge model is used, following the same rules as the built-in judges.
@@ -151,24 +153,26 @@ When `model` is omitted the default judge model is used, following the same rule
 
 Inspect scorers return a `Score` whose value is a grade letter (`C`, `P`, `I` or `N`), a number, a boolean, a list or a dict. The wrapper maps scalar values to a number the same way Inspect does (`C` is 1.0, `P` is 0.5, `I` and `N` are 0.0, numbers and booleans pass through) and records a `yes` verdict when that number reaches `threshold` (default 0.5). The number is stored as `metadata["score"]` and the original Inspect value as `metadata["raw_value"]`. List and dict values are passed through as the Feedback value.
 
+MLflow copies JSON-serializable fields from `Score.metadata` except for six reserved keys. Use distinct names for custom fields so they don't conflict with `mlflow.scorer.framework`, `terminal_state`, `threshold`, `score`, `raw_value` or `answer`.
+
 Every Feedback also carries `metadata["terminal_state"]`, so a scorer that couldn't run is never mistaken for a failing grade:
 
 | `terminal_state` | Meaning                                                                                              |
 | ---------------- | ---------------------------------------------------------------------------------------------------- |
-| `"scored"`       | The scorer returned a `Score`. `value`, `rationale` and `metadata["score"]` are populated.         |
-| `"not_run"`      | The scorer returned no score. The Feedback has an `error` with code `INSPECT_AI_SCORER_NOT_RUN`.   |
+| `"scored"`       | The scorer returned a `Score`. Only scalar values populate `metadata["score"]`.                    |
+| `"not_run"`      | The scorer returned `None` or marked the sample unscored. The Feedback has no verdict.              |
 | `"error"`        | The scorer raised, timed out, or the target was missing. The Feedback has an `error`.             |
 
 ```python
 feedback = scorer(inputs="...", outputs="...", expectations={"expected_response": "..."})
 
 if feedback.metadata["terminal_state"] == "scored":
-    print(feedback.value, feedback.metadata["score"])
+    print(feedback.value, feedback.metadata.get("score"))
 else:
     print(feedback.error.error_message)
 ```
 
-A grader answer without a `GRADE:` line is still a scored result. Inspect records it as `I` with an explanation that the grade was not found, and that explanation is the Feedback rationale.
+When the scorer returns `None`, the error code is `INSPECT_AI_SCORER_NOT_RUN`. When Inspect returns `Score.unscored()`, for example after a grade parsing failure, the code is `INSPECT_AI_SCORER_UNSCORED`. MLflow keeps the explanation as the rationale and excludes the sample from the mean. A genuine `I` grade still counts as zero.
 
 ## Timeouts
 

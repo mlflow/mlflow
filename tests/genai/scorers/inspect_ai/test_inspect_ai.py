@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 from inspect_ai.model import ModelOutput, get_model
-from inspect_ai.scorer import Score, model_graded_fact
+from inspect_ai.scorer import Score, includes, model_graded_fact
 
 import mlflow
 from mlflow.entities.assessment_source import AssessmentSourceType
@@ -252,6 +252,37 @@ def test_custom_scorer_without_target_runs_with_empty_target():
     assert feedback.metadata["score"] == 5.0
 
 
+def test_custom_metadata_cannot_override_feedback_fields():
+    async def grade(state, target):
+        return Score(
+            value="P",
+            answer=state.output.completion,
+            metadata={
+                FRAMEWORK_METADATA_KEY: "other",
+                "terminal_state": "error",
+                "threshold": 0.1,
+                "score": 1.0,
+                "raw_value": "C",
+                "answer": "Rome",
+                "confidence": 0.9,
+            },
+        )
+
+    feedback = InspectAIScorer("grade", scorer=grade, threshold=0.6)(outputs="Paris")
+
+    assert feedback.error is None
+    assert feedback.value == CategoricalRating.NO
+    assert feedback.metadata == {
+        FRAMEWORK_METADATA_KEY: "inspect_ai",
+        "terminal_state": "scored",
+        "threshold": 0.6,
+        "score": 0.5,
+        "raw_value": "P",
+        "answer": "Paris",
+        "confidence": 0.9,
+    }
+
+
 def test_custom_scorer_ignores_model_with_warning(caplog):
     async def noop(state, target):
         return Score(value="C")
@@ -274,6 +305,16 @@ def test_scorer_returning_none_is_reported_as_not_run():
     assert feedback.metadata == {FRAMEWORK_METADATA_KEY: "inspect_ai", "terminal_state": "not_run"}
 
 
+def test_missing_prompt_logprobs_leave_perplexity_unscored():
+    feedback = get_scorer("perplexity")(outputs="Paris", expectations={"target": "Paris"})
+
+    assert feedback.value is None
+    assert feedback.error.error_code == "INSPECT_AI_SCORER_UNSCORED"
+    assert "scoring_failed" in feedback.error.error_message
+    assert "logprobs" in feedback.rationale
+    assert feedback.metadata == {FRAMEWORK_METADATA_KEY: "inspect_ai", "terminal_state": "not_run"}
+
+
 def test_scorer_timeout_is_an_error_feedback():
     async def slow(state, target):
         await asyncio.sleep(2)
@@ -288,12 +329,13 @@ def test_scorer_timeout_is_an_error_feedback():
 
 def test_list_values_pass_through_without_threshold():
     async def multi(state, target):
-        return Score(value=[1, 0, 1])
+        return Score(value=[1, 0, 1], metadata={"score": 0.5, "answer": "unused"})
 
     feedback = InspectAIScorer("multi", scorer=multi)(outputs="x")
 
     assert feedback.value == [1, 0, 1]
     assert "score" not in feedback.metadata
+    assert "answer" not in feedback.metadata
     assert feedback.metadata["raw_value"] == [1, 0, 1]
 
 
@@ -405,6 +447,14 @@ def test_custom_scorer_cannot_be_serialized():
 
     with pytest.raises(MlflowException, match="cannot be serialized"):
         InspectAIScorer("noop", scorer=noop).model_dump()
+
+
+@pytest.mark.parametrize("name", ["exact", "custom_metric"])
+def test_custom_scorer_cannot_be_registered_by_factory_name(name):
+    scorer = InspectAIScorer(name, scorer=includes())
+
+    with pytest.raises(MlflowException, match="cannot be serialized"):
+        scorer.register()
 
 
 def test_align_is_not_supported():

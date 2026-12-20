@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from mlflow.entities.trace import Trace
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.utils import CategoricalRating
+from mlflow.genai.scorers import FRAMEWORK_METADATA_KEY
 from mlflow.genai.utils.trace_utils import (
     _to_dict,
     parse_inputs_to_str,
@@ -42,6 +43,16 @@ TARGET_EXPECTATION_KEYS = (
 
 # Feedback metadata key recording how the Inspect scorer invocation ended.
 TERMINAL_STATE_KEY = "terminal_state"
+
+# Reserve optional fields too. A collection-valued score has no scalar "score".
+_RESERVED_METADATA_KEYS = {
+    FRAMEWORK_METADATA_KEY,
+    TERMINAL_STATE_KEY,
+    "threshold",
+    "score",
+    "raw_value",
+    "answer",
+}
 
 _EVALUATED_MODEL_NAME = "mlflow/evaluated-app"
 _DEFAULT_SAMPLE_ID = "mlflow-sample"
@@ -205,6 +216,8 @@ def score_to_feedback_fields(score: Score, threshold: float) -> ScoreFields:
     if score.answer is not None:
         metadata["answer"] = score.answer
     for key, item in (score.metadata or {}).items():
+        if key in _RESERVED_METADATA_KEYS:
+            continue
         if _is_jsonable(item):
             metadata[key] = item
         else:

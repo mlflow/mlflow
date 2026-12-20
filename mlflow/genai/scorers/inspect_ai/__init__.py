@@ -27,6 +27,7 @@ Example usage:
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, ClassVar
 
 from pydantic import PrivateAttr
@@ -169,13 +170,22 @@ class InspectAIScorer(Scorer):
             "Alignment is only available for MLflow's built-in judges."
         )
 
-    def model_dump(self, **kwargs) -> dict[str, Any]:
+    def _check_serializable(self) -> None:
         if self._is_custom:
             raise MlflowException.invalid_parameter_value(
                 f"Inspect AI scorer '{self.name}' wraps a custom scorer object and cannot be "
                 "serialized. Use a scorer factory name (for example 'model_graded_fact') "
                 "when the scorer needs to be registered or stored."
             )
+
+    def _check_can_be_registered(self, error_message: str | None = None) -> None:
+        # Registration rebuilds third-party scorers by name before calling model_dump.
+        # A custom scorer can share a name with a different Inspect factory.
+        self._check_serializable()
+        super()._check_can_be_registered(error_message)
+
+    def model_dump(self, **kwargs) -> dict[str, Any]:
+        self._check_serializable()
         return super().model_dump(**kwargs)
 
     def _effective_timeout(self) -> float | None:
@@ -240,13 +250,24 @@ class InspectAIScorer(Scorer):
 
             score = run_scorer(self._scorer, state, target, timeout=self._effective_timeout())
 
-            if score is None:
-                return Feedback(
-                    name=self.name,
-                    error=AssessmentError(
+            # Inspect uses a scalar NaN for Score.unscored(). Thresholding it would
+            # count an abstention as a failed answer in the aggregate.
+            if score is None or (isinstance(score.value, float) and math.isnan(score.value)):
+                if score is None:
+                    error = AssessmentError(
                         error_code=_NOT_RUN_ERROR_CODE,
                         error_message="The Inspect AI scorer returned no score for this sample.",
-                    ),
+                    )
+                else:
+                    reason = getattr(score, "reason", None) or "no reason given"
+                    error = AssessmentError(
+                        error_code="INSPECT_AI_SCORER_UNSCORED",
+                        error_message=f"Inspect AI left this sample unscored: {reason}.",
+                    )
+                return Feedback(
+                    name=self.name,
+                    error=error,
+                    rationale=score.explanation if score is not None else None,
                     source=assessment_source,
                     metadata={
                         FRAMEWORK_METADATA_KEY: _FRAMEWORK_NAME,
