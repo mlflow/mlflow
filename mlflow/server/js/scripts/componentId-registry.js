@@ -2498,6 +2498,7 @@ module.exports = {
 
   // -- mlflow.traces-v4 --
   "mlflow.traces-v4.actions.add-to-dataset": "",
+  "mlflow.traces-v4.actions.clear": "",
   "mlflow.traces-v4.actions.compare": "",
   "mlflow.traces-v4.actions.delete": "",
   "mlflow.traces-v4.actions.edit-tags": "",
@@ -2558,6 +2559,7 @@ module.exports = {
   "mlflow.traces-v4.session-load-newer": "",
   "mlflow.traces-v4.session-load-older": "",
   "mlflow.traces-v4.session-refresh": "",
+  "mlflow.traces-v4.session-toggle-all-messages": "",
   "mlflow.traces-v4.session-toggle-turn-metric": "",
   "mlflow.traces-v4.session-turn-metric-tooltip": "",
   "mlflow.traces-v4.session-turn-settings": "",
