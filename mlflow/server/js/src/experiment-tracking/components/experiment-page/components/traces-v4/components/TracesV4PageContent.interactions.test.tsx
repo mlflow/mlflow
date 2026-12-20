@@ -440,7 +440,10 @@ describe('TracesV4PageContent (interactions)', () => {
 
       const drawer = await screen.findByRole('dialog');
       await user.click(await within(drawer).findByRole('button', { name: 'Flag for review' }));
-      await user.click(await screen.findByRole('checkbox', { name: 'Relevance' }));
+      // Wait for single-trace membership loading to finish and enable the checkbox before clicking.
+      const relevanceCheckbox = await screen.findByRole('checkbox', { name: 'Relevance' });
+      await waitFor(() => expect(relevanceCheckbox).toBeEnabled(), { timeout: 10000 });
+      await user.click(relevanceCheckbox);
       await waitFor(() => expect(addItemsRequest).toEqual({ queue_id: 'rq-relevance', item_ids: ['tr-000'] }));
       expect(await screen.findByText('Added 1 trace to review.')).toBeInTheDocument();
       expect(drawer).toBeInTheDocument();

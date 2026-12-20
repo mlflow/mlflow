@@ -47,6 +47,35 @@ def test_validate_scorers_empty_list():
     assert validate_scorers([]) == []
 
 
+def test_validate_scorers_rejects_duplicate_builtin_scorer_names():
+    with pytest.raises(MlflowException, match="Duplicate scorer names found"):
+        validate_scorers([Correctness(), Correctness()])
+
+
+def test_validate_scorers_rejects_duplicate_custom_scorer_names():
+    @scorer
+    def first(outputs):
+        return 1.0
+
+    @scorer(name=first.name)
+    def second(outputs):
+        return 2.0
+
+    with pytest.raises(MlflowException, match="Duplicate scorer names found"):
+        validate_scorers([first, second])
+
+
+def test_validate_scorers_error_lists_duplicate_names():
+    with pytest.raises(MlflowException, match="`correctness`"):
+        validate_scorers([Correctness(), Correctness()])
+
+
+def test_validate_scorers_allows_scorers_with_distinct_names():
+    scorers = validate_scorers([Correctness(), Correctness(name="correctness_gpt4o")])
+
+    assert [scorer.name for scorer in scorers] == ["correctness", "correctness_gpt4o"]
+
+
 @databricks_only
 def test_validate_scorers_legacy_metric():
     from databricks.agents.evals import metric

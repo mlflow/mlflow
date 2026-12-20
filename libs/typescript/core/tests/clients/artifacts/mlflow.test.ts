@@ -140,11 +140,11 @@ describe('MlflowArtifactsClient', () => {
     });
 
     it('rejects unsupported remote schemes via resolveArtifactUri', async () => {
-      const traceInfo = makeTraceInfo('s3://bucket/0/traces/tr-local/artifacts');
+      const traceInfo = makeTraceInfo('gs://bucket/0/traces/tr-local/artifacts');
       const traceData = new TraceData([]);
 
       await expect(client.uploadTraceData(traceInfo, traceData)).rejects.toThrow(
-        'Expected mlflow-artifacts:// URI, got s3:',
+        'Expected mlflow-artifacts:// URI, got gs:',
       );
     });
 

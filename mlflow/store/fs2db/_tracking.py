@@ -39,7 +39,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from mlflow.entities import RunStatus
-from mlflow.entities.assessment import ExpectationValue
+from mlflow.entities.assessment import ExpectationValue, FeedbackValue
 from mlflow.entities.logged_model_status import LoggedModelStatus
 from mlflow.exceptions import MlflowException
 from mlflow.store.fs2db._utils import (
@@ -613,7 +613,11 @@ def _migrate_one_assessment(
 
     if feedback_data is not None:
         assessment_type = "feedback"
-        value = feedback_data.get("value")
+        # `serialized_value` holds an int that `value` holds as a float
+        value = FeedbackValue.from_dictionary({
+            "value": feedback_data.get("value"),
+            "serialized_value": feedback_data.get("serialized_value"),
+        }).value
         value_json = json.dumps(value)
         error_data = feedback_data.get("error")
         error_json = json.dumps(error_data) if error_data else None
