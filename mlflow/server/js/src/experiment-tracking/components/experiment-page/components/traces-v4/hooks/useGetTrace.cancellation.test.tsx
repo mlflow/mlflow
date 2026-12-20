@@ -29,6 +29,7 @@ describe('drawer trace request cancellation', () => {
     });
     try {
       await waitFor(() => expect(getTrace).toHaveBeenCalledTimes(1));
+      expect(jest.mocked(getTrace).mock.calls[0][3]?.compactPayloads).toBe(true);
       const first = jest.mocked(getTrace).mock.calls[0][3]?.signal;
       expect(first).toBeInstanceOf(AbortSignal);
       expect(first?.aborted).toBe(false);
