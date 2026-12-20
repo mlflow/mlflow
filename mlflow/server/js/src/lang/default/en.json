@@ -17303,6 +17303,10 @@
     "defaultMessage": "Type part of a run name to search by name, or enter a filter expression.",
     "description": "Evaluation runs search help: the search box takes run names and filter expressions"
   },
+  "nwcRmA": {
+    "defaultMessage": "Close the open dialog before continuing.",
+    "description": "Following an issue detection notification would leave an open dialog"
+  },
   "nxzK82": {
     "defaultMessage": "Select or type an assessment",
     "description": "Evaluation review > assessments > combobox placeholder"
