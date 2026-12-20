@@ -1874,3 +1874,10 @@ class AbstractStore(
             MlflowException(INVALID_PARAMETER_VALUE): on validation failure.
         """
         raise NotImplementedError(self.__class__.__name__)
+
+    @requires_sql_backend
+    def set_review_queue_item_assignees(
+        self, queue_id: str, *, item_id: str, assignees: list[str]
+    ) -> "ReviewQueueItem":
+        """Replace the item's assignees with members of the queue's reviewer pool."""
+        raise NotImplementedError(self.__class__.__name__)

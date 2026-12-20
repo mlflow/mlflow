@@ -98,6 +98,7 @@ from mlflow.protos.databricks_pb2 import (
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
     INVALID_STATE,
+    PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
     TEMPORARILY_UNAVAILABLE,
@@ -7141,7 +7142,9 @@ class SqlAlchemyStore(
                 self._hydrate_review_queue_items(session, sql_queue.queue_id, results), next_token
             )
 
-    def set_review_queue_item_status(self, queue_id, *, item_id, status, completed_by=None):
+    def set_review_queue_item_status(
+        self, queue_id, *, item_id, status, completed_by=None, reviewer=None
+    ):
         from mlflow.genai.review_queues import ReviewStatus
         from mlflow.genai.review_queues.validation import (
             USER_MAX_LENGTH,
@@ -7175,7 +7178,9 @@ class SqlAlchemyStore(
             )
 
         with self.ManagedSessionMaker(read_only=False) as session:
-            sql_queue = self._get_sql_review_queue(session, queue_id)
+            sql_queue = self._get_sql_review_queue(
+                session, queue_id, for_update=reviewer is not None
+            )
             row = (
                 session
                 .query(SqlReviewQueueItem)
@@ -7191,6 +7196,14 @@ class SqlAlchemyStore(
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
 
+            item = self._hydrate_review_queue_items(session, sql_queue.queue_id, [row])[0]
+            assignees = item.assignees
+            if reviewer is not None and assignees and normalize_user(reviewer) not in assignees:
+                raise MlflowException(
+                    "Only an assignee can update this review queue item's status.",
+                    error_code=PERMISSION_DENIED,
+                )
+
             # No-op (no timestamp churn) when the status doesn't change. Making a
             # same-status write idempotent regardless of `completed_by` is what
             # protects attribution: a repeat or concurrent re-completion by a
@@ -7199,7 +7212,7 @@ class SqlAlchemyStore(
             # status transition (e.g. complete -> declined, or a reopen) is a real
             # change and still re-records the actor below.
             if row.status == str(new_status):
-                return self._hydrate_review_queue_items(session, sql_queue.queue_id, [row])[0]
+                return item
 
             now_ms = get_current_time_millis()
             row.status = str(new_status)
@@ -7213,7 +7226,9 @@ class SqlAlchemyStore(
                 row.completed_by = normalized_completed_by
                 row.completed_time_ms = now_ms
             session.flush()
-            return self._hydrate_review_queue_items(session, sql_queue.queue_id, [row])[0]
+            item = row.to_mlflow_entity()
+            item.assignees = assignees
+            return item
 
 
 def _logged_model_metric_id(
