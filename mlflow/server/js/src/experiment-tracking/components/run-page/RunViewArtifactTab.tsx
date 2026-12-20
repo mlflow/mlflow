@@ -5,8 +5,7 @@ import type { ReduxState } from '../../../redux-types';
 import { getArtifacts } from '../../reducers/Reducers';
 import { ArtifactNode } from '../../utils/ArtifactUtils';
 import type { KeyValueEntity } from '../../../common/types';
-import ArtifactPage from '../ArtifactPage';
-import { ArtifactBrowser, type ArtifactBrowserSource } from '../ArtifactBrowser';
+import { ArtifactBrowser, SingleSourceArtifactBrowser, type ArtifactBrowserSource } from '../ArtifactBrowser';
 import { useMediaQuery } from '@databricks/web-shared/hooks';
 import { compact, countBy, uniq } from 'lodash';
 import { useQueries } from '../../../common/utils/reactQueryHooks';
@@ -113,7 +112,7 @@ export const RunViewArtifactTab = ({
           ]}
         />
       ) : (
-        <ArtifactPage {...runPageProps} useAutoHeight={useAutoHeight} />
+        <SingleSourceArtifactBrowser key={runUuid} id={runUuid} {...runPageProps} useAutoHeight={useAutoHeight} />
       )}
     </div>
   );

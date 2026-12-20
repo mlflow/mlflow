@@ -1,8 +1,7 @@
 import { FormattedMessage } from 'react-intl';
 import { keyBy } from 'lodash';
 import type { LoggedModelProto } from '../../types';
-import ArtifactPage from '../ArtifactPage';
-import { ArtifactBrowser, type ArtifactBrowserSource } from '../ArtifactBrowser';
+import { ArtifactBrowser, SingleSourceArtifactBrowser, type ArtifactBrowserSource } from '../ArtifactBrowser';
 import { useGetRunQuery } from '../run-page/hooks/useGetRunQuery';
 
 const LoggedModelArtifactSources = ({
@@ -77,7 +76,7 @@ export const ExperimentLoggedModelDetailsArtifacts = ({ loggedModel }: { loggedM
       {info?.source_run_id ? (
         <LoggedModelArtifactSources modelSource={modelSource} sourceRunId={info.source_run_id} />
       ) : (
-        <ArtifactPage {...modelSource.artifactPageProps} useAutoHeight />
+        <SingleSourceArtifactBrowser key={modelId} id={modelId} {...modelSource.artifactPageProps} useAutoHeight />
       )}
     </div>
   );

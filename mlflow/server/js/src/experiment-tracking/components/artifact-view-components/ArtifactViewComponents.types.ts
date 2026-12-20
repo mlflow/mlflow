@@ -18,5 +18,4 @@ export interface LoggedModelArtifactViewerProps {
 export interface ArtifactBrowserSourceView {
   previewContainer: HTMLElement | null;
   useRouteArtifactPath?: boolean;
-  onSelect: (path: string) => void;
 }
