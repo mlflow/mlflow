@@ -5943,6 +5943,10 @@
     "defaultMessage": "Context sufficiency",
     "description": "Evaluation results > known type of evaluation result assessment > context sufficiency assessment. Used to indicate if the retrieved context is sufficient to generate the expected response. Label displayed if user provided custom value, e.g. \"Context Sufficiency: mostly sufficient\""
   },
+  "GRhIlj": {
+    "defaultMessage": "JSON",
+    "description": "JSON editor for an evaluation dataset record field"
+  },
   "GRodhL": {
     "defaultMessage": "Expand evidence for {traceName}",
     "description": "Experiment issues tab > Evidence card > Expand evidence"
@@ -9495,6 +9499,10 @@
     "defaultMessage": "Unable to load issues",
     "description": "Experiment Issues load error"
   },
+  "RB06/2": {
+    "defaultMessage": "YAML",
+    "description": "YAML editor for an evaluation dataset record field"
+  },
   "RBHuOR": {
     "defaultMessage": "(no messages)",
     "description": "Placeholder shown in the playground prompt-registry preview when a prompt version contains no messages"
@@ -11938,6 +11946,10 @@
   "YWi2UH": {
     "defaultMessage": "{count, plural, one {# regressed comparison group} other {# regressed comparison groups}} compared with baseline",
     "description": "Count of matched session summaries or standalone traces that regressed against baseline"
+  },
+  "YWm9oy": {
+    "defaultMessage": "Fix invalid fields to save",
+    "description": "Status text shown in the dataset record drawer footer when at least one field has an invalid draft"
   },
   "YXS+Tk": {
     "defaultMessage": "You're viewing a shared view. Your changes won't be saved unless you override your own view.",
@@ -14907,6 +14919,10 @@
     "defaultMessage": "Group traces by session",
     "description": "Accessible label for the group by session button in the V4 traces table toolbar"
   },
+  "hFeh2k": {
+    "defaultMessage": "Pretty",
+    "description": "Pretty view for an evaluation dataset record field"
+  },
   "hG5L13": {
     "defaultMessage": "Cost",
     "description": "Trace cost column"
@@ -15415,6 +15431,10 @@
     "defaultMessage": "Value",
     "description": "Table header for the JSON property value column in the collapsible JSON viewer"
   },
+  "ibslAL": {
+    "defaultMessage": "{field} format",
+    "description": "Accessible label for the dataset field format menu"
+  },
   "ic8x74": {
     "defaultMessage": "Quality Insights",
     "description": "Title for the quality insights section in quality tab"
@@ -15598,10 +15618,6 @@
   "j77+aP": {
     "defaultMessage": "Fail",
     "description": "Evaluation results > overall assessment > fail value label. Displayed if evaluation result is overall considered as disapproved by LLM judge or human."
-  },
-  "j78ek+": {
-    "defaultMessage": "Fix invalid JSON to save",
-    "description": "Status text shown in the dataset record drawer footer when at least one editor has malformed JSON"
   },
   "j7EuZ0": {
     "defaultMessage": "Ask Assistant",
@@ -18274,6 +18290,10 @@
   "rDIzM4": {
     "defaultMessage": "This passphrase protects encryption keys and should never be shared. {securityNote}",
     "description": "AI Gateway setup guide > Passphrase warning"
+  },
+  "rDrRBg": {
+    "defaultMessage": "Invalid YAML",
+    "description": "Inline error shown when a dataset record field is not a valid YAML mapping"
   },
   "rDxqAu": {
     "defaultMessage": "Response",
