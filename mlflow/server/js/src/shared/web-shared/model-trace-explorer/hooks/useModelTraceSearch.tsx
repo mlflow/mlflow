@@ -177,12 +177,11 @@ export const useModelTraceSearch = ({
     });
   }, [treeNodes, normalizedFilter, hasComparisonNodes]);
 
-  // Keep the last completed results during a refresh of the same trace and query.
+  // Keep the last completed results during a refresh of the same trace.
   // The match map is keyed by span objects, so it must be used with its original tree.
   const traceId = treeNodes[0]?.traceId;
   const canReuseCollection =
-    collection?.treeNodes === treeNodes ||
-    (traceId !== undefined && collection?.treeNodes[0]?.traceId === traceId && collection.filter === normalizedFilter);
+    collection?.treeNodes === treeNodes || (traceId !== undefined && collection?.treeNodes[0]?.traceId === traceId);
   const displayedCollection = normalizedFilter && !hasComparisonNodes && canReuseCollection ? collection : undefined;
   const displayedTreeNodes = displayedCollection?.treeNodes ?? treeNodes;
   const displayedFilter = hasComparisonNodes ? normalizedFilter : (displayedCollection?.filter ?? '');

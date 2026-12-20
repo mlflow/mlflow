@@ -88,8 +88,11 @@ test('keeps the displayed query paired with its results while matching the lates
   expect(result.current.searchFilter).toBe('needle');
   expect(result.current.matchData.totalMatches).toBe(2);
 
+  const needleTree = result.current.filteredTreeNodes;
   act(() => result.current.setSearchFilter('missing'));
   act(() => result.current.setSearchFilter('replacement'));
+  rerender({ treeNodes: [{ ...tree, children: [...tree.children, { ...root, key: 'new-span', attributes: {} }] }] });
+  expect(result.current.filteredTreeNodes).toBe(needleTree);
   expect(result.current.searchFilter).toBe('needle');
   expect(result.current.matchData.totalMatches).toBe(2);
   act(() => jest.runAllTimers());
