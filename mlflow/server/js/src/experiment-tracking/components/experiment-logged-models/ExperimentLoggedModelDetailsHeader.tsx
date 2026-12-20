@@ -145,7 +145,7 @@ const ExperimentLoggedModelDetailsHeaderIcon = () => {
         justifyContent: 'center',
         backgroundColor: theme.colors.backgroundSecondary,
         padding: 6,
-        borderRadius: theme.spacing.lg,
+        borderRadius: theme.borders.borderRadiusFull,
       }}
     >
       <Icon component={LoggedModelIcon} css={{ display: 'flex', color: theme.colors.textSecondary }} />
