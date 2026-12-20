@@ -7,6 +7,27 @@ from dataclasses import dataclass
 from mlflow.entities.issue import IssueSeverity, IssueStatus
 from mlflow.exceptions import MlflowException
 
+ISSUE_PULL_REQUEST_URL_KEY = "mlflow.issues.pullRequestUrl"
+
+_GITHUB_PULL_REQUEST_URL = re.compile(
+    r"https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9][0-9]*)", re.ASCII
+)
+_GITLAB_MERGE_REQUEST_URL = re.compile(
+    r"https://gitlab\.com/([\w.-]+(?:/[\w.-]+)+)/-/merge_requests/([1-9][0-9]*)", re.ASCII
+)
+
+
+def _validate_issue_pull_request_url(url: str) -> None:
+    if len(url) <= 2048 and (
+        match := _GITHUB_PULL_REQUEST_URL.fullmatch(url) or _GITLAB_MERGE_REQUEST_URL.fullmatch(url)
+    ):
+        project, number = match.groups()
+        if len(number) <= 16 and int(number) < 2**53 and {".", ".."}.isdisjoint(project.split("/")):
+            return
+    raise MlflowException.invalid_parameter_value(
+        "Issue pull request URL must identify a GitHub pull request or GitLab merge request"
+    )
+
 
 def validate_issue_fields(
     *,
@@ -77,6 +98,8 @@ def validate_issue_fields(
         raise MlflowException.invalid_parameter_value(
             "metadata must be a string map with at most 100 entries"
         )
+    if metadata and ISSUE_PULL_REQUEST_URL_KEY in metadata:
+        _validate_issue_pull_request_url(metadata[ISSUE_PULL_REQUEST_URL_KEY])
     if set(metadata or {}) & set(delete_metadata_keys or []):
         raise MlflowException.invalid_parameter_value("Cannot update and delete the same key")
 
