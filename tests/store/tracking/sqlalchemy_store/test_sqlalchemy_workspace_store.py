@@ -87,6 +87,7 @@ from mlflow.tracing.constant import (
 from mlflow.tracing.utils import generate_request_id_v2
 from mlflow.tracking._tracking_service import utils as tracking_utils
 from mlflow.tracking._tracking_service.client import TrackingServiceClient
+from mlflow.utils.issue_utils import ISSUE_PULL_REQUEST_URL_KEY
 from mlflow.utils.mlflow_tags import MLFLOW_DATASET_CONTEXT
 from mlflow.utils.uri import append_to_uri_path
 from mlflow.utils.workspace_context import WorkspaceContext
@@ -3359,6 +3360,27 @@ def test_gateway_config_resolver_scopes_endpoints(gateway_workspace_store):
         )
         assert config_a.endpoint_id == endpoint_a.endpoint_id
         assert config_a.models[0].secret_value["api_key"] == "val-a"
+
+
+def test_issue_merge_resolution_is_workspace_scoped(workspace_tracking_store):
+    store = workspace_tracking_store
+    url = "https://github.com/example/project/pull/42"
+    metadata = {ISSUE_PULL_REQUEST_URL_KEY: url}
+    with WorkspaceContext("team-a"):
+        exp_a = store.create_experiment("linked-issues")
+        issue_a = store.create_issue(exp_a, "Issue A", "In team A", metadata=metadata)
+
+    with WorkspaceContext("team-b"):
+        exp_b = store.create_experiment("linked-issues")
+        issue_b = store.create_issue(exp_b, "Issue B", "In team B", metadata=metadata)
+        assert store.resolve_issues_for_merged_pull_request(exp_a, url) == 0
+
+    with WorkspaceContext("team-a"):
+        assert store.resolve_issues_for_merged_pull_request(exp_a, url) == 1
+        assert store.get_issue(issue_a.issue_id).status == IssueStatus.RESOLVED
+
+    with WorkspaceContext("team-b"):
+        assert store.get_issue(issue_b.issue_id).status == IssueStatus.PENDING
 
 
 def test_get_issue_is_workspace_scoped(workspace_tracking_store):

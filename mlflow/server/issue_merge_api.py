@@ -84,7 +84,10 @@ def _confirmed_merge_number(
     request: Request, event: dict[str, object], target: _MergeTarget
 ) -> int | None:
     if target.is_github:
-        if request.headers.get("X-GitHub-Event") != "pull_request" or event.get("action") != "closed":
+        if (
+            request.headers.get("X-GitHub-Event") != "pull_request"
+            or event.get("action") != "closed"
+        ):
             return None
         change = event.get("pull_request")
         project = event.get("repository")
@@ -114,7 +117,9 @@ def _confirmed_merge_number(
 def _resolve_target_issues(target: _MergeTarget, number: int) -> None:
     store = _get_tracking_store()
     if not isinstance(store, SqlAlchemyStore):
-        raise HTTPException(status_code=503, detail="Issue merge events require a SQL tracking store")
+        raise HTTPException(
+            status_code=503, detail="Issue merge events require a SQL tracking store"
+        )
     workspace = None
     if MLFLOW_ENABLE_WORKSPACES.get():
         workspace = resolve_workspace_from_header(MLFLOW_ISSUE_MERGE_WEBHOOK_WORKSPACE.get())

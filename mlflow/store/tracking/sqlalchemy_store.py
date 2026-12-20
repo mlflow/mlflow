@@ -5732,10 +5732,16 @@ class SqlAlchemyStore(
                     linked_url, already_merged = read_issue_pull_request_link(link)
                 except MlflowException:
                     continue
-                if already_merged or (linked_url.lower() if fold_case else linked_url) != search_url:
+                if (
+                    already_merged
+                    or (linked_url.lower() if fold_case else linked_url) != search_url
+                ):
                     continue
-                # Remember the merge across reopens so a retried delivery cannot close the issue again.
-                metadata[ISSUE_PULL_REQUEST_URL_KEY] = json.dumps({"url": linked_url, "merged": True})
+                # Record the merge so a retry cannot close a reopened issue.
+                metadata[ISSUE_PULL_REQUEST_URL_KEY] = json.dumps({
+                    "url": linked_url,
+                    "merged": True,
+                })
                 issue.issue_metadata = json.dumps(metadata)
                 issue.status = IssueStatus.RESOLVED.value
                 issue.last_updated_timestamp = get_current_time_millis()
