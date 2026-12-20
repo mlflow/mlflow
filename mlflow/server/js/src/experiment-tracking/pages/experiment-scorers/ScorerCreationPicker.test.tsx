@@ -19,6 +19,7 @@ const openPicker = async () => {
   );
   await userEvent.click(screen.getByRole('button', { name: 'New judge' }));
   const search = await screen.findByPlaceholderText('Search judge templates');
+  expect(screen.getByRole('listbox', { name: /search judge templates/i })).toBeVisible();
   return { onSelect, search };
 };
 

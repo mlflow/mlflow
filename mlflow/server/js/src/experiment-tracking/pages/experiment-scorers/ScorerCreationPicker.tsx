@@ -110,6 +110,7 @@ export function ScorerCreationPicker({ onSelect }: { onSelect: (option: ScorerCr
     <DialogCombobox
       componentId="mlflow.experiment-scorers.creation-picker"
       id="mlflow-experiment-scorers-creation-picker"
+      label={searchLabel}
       open={open}
       onOpenChange={changeOpen}
     >
