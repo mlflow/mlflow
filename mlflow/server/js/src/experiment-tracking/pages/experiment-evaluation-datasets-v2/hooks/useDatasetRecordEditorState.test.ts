@@ -1,5 +1,6 @@
 import { describe, expect, test } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react';
+import { safeDump } from 'js-yaml';
 import { useDatasetRecordEditorState } from './useDatasetRecordEditorState';
 
 describe('useDatasetRecordEditorState', () => {
@@ -37,6 +38,7 @@ describe('useDatasetRecordEditorState', () => {
     ['0x1F', '0x1F'],
     ['1_000', '1_000'],
     ['-1.25e2', -125],
+    ['1.e-7', 1e-7],
     ['3', 3],
     ['false', false],
     ['null', null],
@@ -44,6 +46,14 @@ describe('useDatasetRecordEditorState', () => {
     const { result } = renderHook(() => useDatasetRecordEditorState({ initialValue: {} }));
     act(() => result.current.setYamlText(`value: ${source}`));
     expect(result.current.parsed).toEqual({ value: expected });
+  });
+
+  test('round-trips numbers emitted by the YAML editor after an unrelated edit', () => {
+    const initialValue = { question: 'What is MLflow?', threshold: 1e-7, epsilon: 5e-324 };
+    const { result } = renderHook(() => useDatasetRecordEditorState({ initialValue }));
+    const yamlDraft = safeDump(initialValue).replace('What is MLflow?', 'What is MLflow? Explain.');
+    act(() => result.current.setYamlText(yamlDraft));
+    expect(result.current.parsed).toEqual({ ...initialValue, question: 'What is MLflow? Explain.' });
   });
 
   test.each(['foo: [', '- item', 'foo: &loop {self: *loop}', 'foo: 1e999'])(

@@ -17,7 +17,8 @@ const recordYamlSchemaDefinition = {
     }),
     new Type('tag:yaml.org,2002:float', {
       kind: 'scalar',
-      resolve: (value: string | null) => value !== null && /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(value),
+      // js-yaml 3 emits small numbers as 1.e-7.
+      resolve: (value: string | null) => value !== null && /^-?(0|[1-9]\d*)(\.\d*)?([eE][+-]?\d+)?$/.test(value),
       construct: Number,
     }),
   ],
