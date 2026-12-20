@@ -1,4 +1,4 @@
-import importlib.util
+import importlib.abc
 import inspect
 import json
 import keyword
@@ -6,6 +6,7 @@ import logging
 import os
 import pathlib
 import signal
+import sys
 import urllib.parse
 from abc import ABCMeta, abstractmethod
 from contextlib import contextmanager, nullcontext
@@ -597,31 +598,46 @@ class EvaluationArtifact(metaclass=ABCMeta):
         return f"{self.__class__.__name__}(uri='{self.uri}')"
 
 
-def _check_class_not_imported_from_results(class_name, path):
-    # A `sys.path` entry can reach the results through a symlink placed elsewhere, so check where
-    # each package in the class name would be imported from before importing it.
-    results_dir = pathlib.Path(path).resolve()
-    parts = class_name.split(".")[:-1]
-    for i in range(1, len(parts) + 1):
-        name = ".".join(parts[:i])
-        try:
-            # For a submodule, this imports its parent package, which the previous iteration
-            # already checked.
-            spec = importlib.util.find_spec(name)
-        except (ImportError, ValueError):
-            # Let the import itself report a missing module.
-            return
-        if spec is None:
-            return
+class _ResultsImportBlocker(importlib.abc.MetaPathFinder):
+    """
+    Refuses any import, including one made by an imported package's initializer, whose files are
+    inside the evaluation results. A `sys.path` entry can reach the results through a symlink
+    placed elsewhere, so the check uses the resolved location of each module found.
+    """
+
+    def __init__(self, path, class_name):
+        self._path = path
+        self._class_name = class_name
+        self._results_dir = pathlib.Path(path).resolve()
+
+    def find_spec(self, fullname, path=None, target=None):
+        for finder in sys.meta_path:
+            if finder is self or not hasattr(finder, "find_spec"):
+                continue
+            if (spec := finder.find_spec(fullname, path, target)) is not None:
+                break
+        else:
+            return None
         locations = [spec.origin] if spec.has_location and spec.origin else []
         locations.extend(spec.submodule_search_locations or [])
-        if any(pathlib.Path(loc).resolve().is_relative_to(results_dir) for loc in locations):
+        if any(pathlib.Path(loc).resolve().is_relative_to(self._results_dir) for loc in locations):
             raise MlflowException(
-                f"Loading the evaluation results at '{path}' is disallowed because artifact class "
-                f"'{class_name}' would be imported from files in the results. If you trust these "
-                f"results, set environment variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to "
-                "'true'."
+                f"Loading the evaluation results at '{self._path}' is disallowed because artifact "
+                f"class '{self._class_name}' would be imported from files in the results. If you "
+                "trust these results, set environment variable "
+                f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true'."
             )
+        return spec
+
+
+@contextmanager
+def _block_imports_from_results(path, class_name):
+    blocker = _ResultsImportBlocker(path, class_name)
+    sys.meta_path.insert(0, blocker)
+    try:
+        yield
+    finally:
+        sys.meta_path.remove(blocker)
 
 
 class EvaluationResult:
@@ -674,9 +690,12 @@ class EvaluationResult:
         for artifact_name, meta in artifacts_metadata.items():
             uri = meta["uri"]
             class_name = meta["class_name"]
-            if not MLFLOW_ALLOW_MODEL_CODE_EXECUTION.get():
-                _check_class_not_imported_from_results(class_name, path)
-            ArtifactCls = _get_class_from_string(class_name)
+            with (
+                nullcontext()
+                if MLFLOW_ALLOW_MODEL_CODE_EXECUTION.get()
+                else _block_imports_from_results(path, class_name)
+            ):
+                ArtifactCls = _get_class_from_string(class_name)
             if not (isinstance(ArtifactCls, type) and issubclass(ArtifactCls, EvaluationArtifact)):
                 raise MlflowException(
                     f"Artifact '{artifact_name}' has class '{class_name}', which is not a "
