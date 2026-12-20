@@ -1379,6 +1379,16 @@ def _enforce_datatype(data: Any, dtype: DataType, required=True):
         raise MlflowException(f"Expected dtype to be DataType, got {type(dtype).__name__}")
     if not np.isscalar(data):
         raise MlflowException(f"Expected data to be scalar, got {type(data).__name__}")
+    if dtype == DataType.boolean and type(data) in (bool, np.bool_):
+        return np.bool_(data)
+    if dtype == DataType.long and type(data) in (int, np.int64) and -(2**63) <= data < 2**63:
+        return np.int64(data)
+    if dtype == DataType.double and type(data) in (float, np.float64):
+        return np.float64(data)
+    if (dtype == DataType.string and type(data) is str and data.isascii()) or (
+        dtype == DataType.binary and type(data) is bytes
+    ):
+        return data
     # Reuse logic in _enforce_mlflow_datatype for type conversion
     pd_series = pd.Series(data)
     try:
