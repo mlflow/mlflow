@@ -94,6 +94,10 @@ export interface TracesTableViewProps {
   previewLineClamp?: number;
   /** Control rendered over the bottom edge of the table header row. */
   headerBottomOverlay?: React.ReactNode;
+  /** Selection controls that float over the bottom of the table, above pagination. */
+  bottomOverlay?: React.ReactNode;
+  /** Scrollable clearance beneath the last row when bottomOverlay is visible. */
+  bottomInset?: number;
   onReorderColumn?: (activeColumn: string, targetColumn: string) => void;
 
   // Toolbar passthrough.
@@ -265,6 +269,8 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
       sessionsMayBeIncomplete={props.sessionsMayBeIncomplete}
       previewLineClamp={props.previewLineClamp}
       headerBottomOverlay={props.headerBottomOverlay}
+      bottomOverlay={props.bottomOverlay}
+      bottomInset={props.bottomInset}
       onReorderColumn={props.onReorderColumn}
     />
   );
@@ -284,7 +290,14 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
         // Keep the pagination bar so the user can step back to the last page with rows.
         return (
           <>
-            <TracesNoMoreResultsState onPrevious={() => onPageChange(pageIndex - 1)} />
+            {props.bottomOverlay ? (
+              <div css={{ position: 'relative', flex: 1, paddingBottom: props.bottomInset }}>
+                <TracesNoMoreResultsState onPrevious={() => onPageChange(pageIndex - 1)} />
+                {props.bottomOverlay}
+              </div>
+            ) : (
+              <TracesNoMoreResultsState onPrevious={() => onPageChange(pageIndex - 1)} />
+            )}
             {paginationBar}
           </>
         );
