@@ -9585,6 +9585,40 @@ _DATASETS_SEARCH = "/api/3.0/mlflow/datasets/search"
 _DATASETS_CREATE = "/api/3.0/mlflow/datasets/create"
 
 
+@pytest.mark.parametrize("prefix", ["api", "ajax-api"])
+@pytest.mark.parametrize(
+    "client", [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}], indirect=True
+)
+@pytest.mark.parametrize("legacy", [False, True])
+def test_dataset_tag_deletion_requires_update_permission(client, prefix, legacy):
+    base = client.tracking_uri
+    owner_auth = create_user(base)
+    other_auth = create_user(base)
+    experiment_id = _create_experiment(base, owner_auth, "tag-delete-auth")
+    dataset_id = _create_dataset(base, owner_auth, "tag-delete-auth", experiment_id)
+    key = "legacy" if legacy else "a/b?#%"
+    tags = {key: "target", "keep": "value"}
+    response = requests.patch(
+        f"{base}/api/3.0/mlflow/datasets/{dataset_id}/tags",
+        json={"tags": json.dumps(tags)},
+        auth=owner_auth,
+    )
+    assert response.status_code == 200, response.text
+    path = f"{base}/{prefix}/3.0/mlflow/datasets/{dataset_id}/tags"
+    if legacy:
+        path = f"{path}/{key}"
+    body = None if legacy else {"key": key}
+    response = requests.delete(path, json=body, auth=other_auth)
+    assert response.status_code == 403
+    get_path = f"{base}/api/3.0/mlflow/datasets/{dataset_id}"
+    assert json.loads(requests.get(get_path, auth=owner_auth).json()["dataset"]["tags"]) == tags
+    response = requests.delete(path, json=body, auth=owner_auth)
+    assert response.status_code == 200
+    assert json.loads(requests.get(get_path, auth=owner_auth).json()["dataset"]["tags"]) == {
+        "keep": "value"
+    }
+
+
 def _send_json(base, method, path, auth, data, params=None):
     return requests.request(
         method,

@@ -1,11 +1,14 @@
 import { describe, expect, jest, test } from '@jest/globals';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { IntlProvider } from '@databricks/i18n';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { TestRouter, testRoute } from '../../../common/utils/RoutingTestUtils';
 import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
 import ExperimentScorersContentContainer from './ExperimentScorersContentContainer';
 import { useGetScheduledScorers } from './hooks/useGetScheduledScorers';
+import { deleteScheduledScorers, updateOnlineScoringConfig } from './api';
+import type { ScheduledScorer } from './types';
 
 jest.mock('../../../common/utils/FeatureUtils', () => ({
   ...jest.requireActual<typeof import('../../../common/utils/FeatureUtils')>('../../../common/utils/FeatureUtils'),
@@ -20,9 +23,20 @@ jest.mock('./ScorerCardContainer', () => ({
 }));
 jest.mock('./ScorerModalRenderer', () => ({ __esModule: true, default: () => null }));
 
-const renderPage = (url: string, scorerNames = ['quality', 'tone']) => {
+jest.mock('./api', () => ({
+  deleteScheduledScorers: jest.fn(),
+  updateOnlineScoringConfig: jest.fn(),
+}));
+
+const renderPage = (
+  url: string,
+  scorerNames = ['quality', 'tone'],
+  scorers: ScheduledScorer[] = scorerNames.map((name) => ({ name, type: 'llm' })),
+) => {
+  const data = { scheduledScorers: scorers };
   jest.mocked(useGetScheduledScorers).mockReturnValue({
-    data: { scheduledScorers: scorerNames.map((name) => ({ name })) },
+    data,
+    refetch: async () => ({ data }),
     isLoading: false,
     isError: false,
     error: null,
@@ -82,5 +96,46 @@ describe('ExperimentScorersContentContainer linked scorer', () => {
     renderPage('/experiments/exp-1/judges?selectedScorerName=safety');
 
     expect(screen.queryByText(/isn't registered in this experiment/)).not.toBeInTheDocument();
+  });
+});
+
+describe('ExperimentScorersContentContainer bulk actions', () => {
+  test('starts eligible selected judges without changing the filter or an active judge', async () => {
+    const user = userEvent.setup();
+    jest.mocked(updateOnlineScoringConfig).mockResolvedValue({ config: { sample_rate: 1 } });
+    renderPage('/experiments/exp-1/judges', undefined, [
+      { name: 'quality', type: 'llm', model: 'gateway:/demo', filterString: "status = 'OK'" },
+      { name: 'tone', type: 'llm', model: 'gateway:/demo', sampleRate: 25 },
+      { name: 'safety', type: 'llm', model: 'openai:/gpt-4' },
+    ]);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select all judges' }));
+    await user.click(screen.getByRole('button', { name: 'Start monitoring (100%)' }));
+
+    await waitFor(() => {
+      expect(updateOnlineScoringConfig).toHaveBeenCalledTimes(1);
+      expect(updateOnlineScoringConfig).toHaveBeenCalledWith('exp-1', 'quality', 1, "status = 'OK'");
+      expect(screen.getByRole('checkbox', { name: 'Select judge quality' })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Select judge tone' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Select judge safety' })).toBeChecked();
+    });
+  });
+
+  test('confirms deletion and keeps failed judges selected', async () => {
+    const user = userEvent.setup();
+    jest.mocked(deleteScheduledScorers).mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('Failed'));
+    renderPage('/experiments/exp-1/judges');
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select all judges' }));
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    const modal = await screen.findByRole('dialog', { name: 'Delete judges' });
+    expect(deleteScheduledScorers).not.toHaveBeenCalled();
+    await user.click(within(modal).getByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByText('Could not update these judges: tone.')).toBeInTheDocument();
+    expect(deleteScheduledScorers).toHaveBeenNthCalledWith(1, 'exp-1', ['quality']);
+    expect(deleteScheduledScorers).toHaveBeenNthCalledWith(2, 'exp-1', ['tone']);
+    expect(screen.getByRole('checkbox', { name: 'Select judge quality' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select judge tone' })).toBeChecked();
   });
 });
