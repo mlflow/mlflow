@@ -1,6 +1,13 @@
 import { describe, expect, jest, test } from '@jest/globals';
 import { FilterOp, type FilterClause } from '@databricks/web-shared/traces-table';
-import { compileFilterModel, compileTagFilters } from './filterModel';
+import { renderHook } from '@testing-library/react';
+import { IntlProvider } from '@databricks/i18n';
+import {
+  compileFilterModel,
+  compileTagFilters,
+  isSupportedFilterClause,
+  useMlflowTraceFilterFields,
+} from './filterModel';
 
 // These tests cover the filter fields with the new eval runs UI off; filterModel.newEvalRunsUi.test.tsx covers it on.
 jest.mock('@mlflow/mlflow/src/common/utils/FeatureUtils', () => ({
@@ -209,6 +216,33 @@ describe('compileFilterModel', () => {
         [],
       );
     });
+
+    test.each([
+      [FilterOp.GREATER_THAN, '0.4', 'feedback.`conciseness` > 0.4'],
+      [FilterOp.LESS_THAN, '0.4', 'feedback.`conciseness` < 0.4'],
+      [FilterOp.GREATER_THAN_OR_EQUALS, '1', 'feedback.`conciseness` >= 1'],
+      [FilterOp.LESS_THAN_OR_EQUALS, '-2.5', 'feedback.`conciseness` <= -2.5'],
+    ])('compiles an assessment %s clause as an unquoted number', (operator, value, expected) => {
+      expect(compileFilterModel([{ field: 'assessment', operator, value, key: 'conciseness' }])).toEqual([expected]);
+    });
+
+    test('backtick-escapes dotted assessment names for numeric range operators', () => {
+      expect(
+        compileFilterModel([
+          { field: 'assessment', operator: FilterOp.GREATER_THAN_OR_EQUALS, value: '0.8', key: 'my.judge score' },
+        ]),
+      ).toEqual(['feedback.`my.judge score` >= 0.8']);
+    });
+
+    test('drops invalid assessment range clauses while keeping valid siblings', () => {
+      expect(
+        compileFilterModel([
+          { field: 'state', operator: FilterOp.EQUALS, value: 'OK' },
+          { field: 'assessment', operator: FilterOp.LESS_THAN, value: 'abc', key: 'conciseness' },
+          { field: 'assessment', operator: FilterOp.GREATER_THAN, value: '0.5', key: 'conciseness' },
+        ]),
+      ).toEqual(["attributes.status = 'OK'", 'feedback.`conciseness` > 0.5']);
+    });
   });
 
   describe('expectation clauses (single field, key = expectation name, expectation.`<name>` with backtick-escaping)', () => {
@@ -234,6 +268,32 @@ describe('compileFilterModel', () => {
       expect(compileFilterModel([{ field: 'expectation', operator: FilterOp.EQUALS, value: 'yes', key: '' }])).toEqual(
         [],
       );
+    });
+
+    test.each([
+      [FilterOp.GREATER_THAN, '2', 'expectation.`target` > 2'],
+      [FilterOp.LESS_THAN, '2.5', 'expectation.`target` < 2.5'],
+      [FilterOp.GREATER_THAN_OR_EQUALS, '0', 'expectation.`target` >= 0'],
+      [FilterOp.LESS_THAN_OR_EQUALS, '10', 'expectation.`target` <= 10'],
+    ])('compiles an expectation %s clause as an unquoted number', (operator, value, expected) => {
+      expect(compileFilterModel([{ field: 'expectation', operator, value, key: 'target' }])).toEqual([expected]);
+    });
+
+    test('backtick-escapes dotted expectation names for numeric range operators', () => {
+      expect(
+        compileFilterModel([
+          { field: 'expectation', operator: FilterOp.LESS_THAN_OR_EQUALS, value: '3.5', key: 'my.expected score' },
+        ]),
+      ).toEqual(['expectation.`my.expected score` <= 3.5']);
+    });
+
+    test('drops invalid expectation range clauses while keeping valid siblings', () => {
+      expect(
+        compileFilterModel([
+          { field: 'expectation', operator: FilterOp.GREATER_THAN, value: 'not-a-number', key: 'target' },
+          { field: 'expectation', operator: FilterOp.LESS_THAN_OR_EQUALS, value: '2.5', key: 'target' },
+        ]),
+      ).toEqual(['expectation.`target` <= 2.5']);
     });
   });
 });
@@ -309,5 +369,15 @@ describe('single-quote escaping in compiled clauses', () => {
     },
   ])('escapes the value for $name', ({ clause, expected }) => {
     expect(compileFilterModel([clause])).toEqual([expected]);
+  });
+});
+
+describe('IN operator with the new evaluation runs UI off', () => {
+  test('is neither offered nor compiled', () => {
+    const { result } = renderHook(() => useMlflowTraceFilterFields(), {
+      wrapper: ({ children }) => <IntlProvider locale="en">{children}</IntlProvider>,
+    });
+    expect(result.current.some((field) => field.operators.includes(FilterOp.IN))).toBe(false);
+    expect(compileFilterModel([{ field: 'state', operator: FilterOp.IN, value: '', values: ['OK'] }])).toEqual([]);
   });
 });

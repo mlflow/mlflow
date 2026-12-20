@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mlflow.entities import AssessmentError, AssessmentSource, AssessmentSourceType, Feedback, Trace
+from mlflow.entities.assessment import FeedbackValue
 from mlflow.environment_variables import (
     _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN,
     MLFLOW_ENABLE_WORKSPACES,
@@ -327,6 +328,7 @@ def _feedback_from_container(raw: Any) -> Feedback:
         isinstance(name, str)
         and name
         and isinstance(value, dict)
+        and isinstance(value.get("serialized_value"), (dict, type(None)))
         and _is_optional_str(raw.get("rationale"))
         and isinstance(metadata, dict)
         and all(isinstance(key, str) for key in metadata)
@@ -352,7 +354,11 @@ def _feedback_from_container(raw: Any) -> Feedback:
     source_id = source.get("source_id") if isinstance(source, dict) else None
     return Feedback(
         name=name,
-        value=value.get("value"),
+        # `serialized_value` holds an int that `value` holds as a float
+        value=FeedbackValue.from_dictionary({
+            "value": value.get("value"),
+            "serialized_value": value.get("serialized_value"),
+        }).value,
         error=error,
         rationale=raw.get("rationale"),
         source=AssessmentSource(

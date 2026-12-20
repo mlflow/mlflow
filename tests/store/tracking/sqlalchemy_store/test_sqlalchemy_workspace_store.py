@@ -1674,6 +1674,31 @@ def test_logged_model_operations_are_workspace_scoped(workspace_tracking_store):
             workspace_tracking_store.delete_logged_model_tag(model_a.model_id, "key")
 
 
+def test_experiment_lifecycle_of_logged_models_is_workspace_scoped(workspace_tracking_store):
+    with WorkspaceContext("team-model-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp")
+        model_a = workspace_tracking_store.create_logged_model(exp_a, "model-a")
+
+    with WorkspaceContext("team-model-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp")
+        model_b = workspace_tracking_store.create_logged_model(exp_b, "model-b")
+        assert workspace_tracking_store._get_logged_models_in_experiments([exp_a, exp_b]) == [
+            model_b.model_id
+        ]
+        workspace_tracking_store.delete_experiment(exp_b)
+        assert workspace_tracking_store.search_logged_models(experiment_ids=[exp_b]) == []
+
+    with WorkspaceContext("team-model-a"):
+        assert workspace_tracking_store.get_logged_model(model_a.model_id).model_id == (
+            model_a.model_id
+        )
+
+    with WorkspaceContext("team-model-b"):
+        workspace_tracking_store.restore_experiment(exp_b)
+        models = workspace_tracking_store.search_logged_models(experiment_ids=[exp_b])
+        assert [m.model_id for m in models] == [model_b.model_id]
+
+
 def test_search_logged_models_latest_metric_filter_is_workspace_scoped(
     workspace_tracking_store,
 ):

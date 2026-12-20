@@ -7,6 +7,7 @@ import Utils from '@mlflow/mlflow/src/common/utils/Utils';
 import { useGetExperimentQuery } from '../../../hooks/useExperimentQuery';
 
 export const EVAL_RUNS_BASELINE_TAG = 'mlflow.evaluation.baselineRunId';
+export const EVAL_RUNS_BASELINE_QUERY_KEY = 'MLFLOW_EVAL_RUNS_BASELINE';
 
 interface ExperimentTag {
   key?: string | null;
@@ -36,7 +37,7 @@ export const getEvalRunsBaselineRunUuid = (tags?: readonly ExperimentTag[] | nul
 
 export const useGetEvalRunsBaseline = (runUuid?: string) =>
   useQuery<RunEntity, Error>({
-    queryKey: ['MLFLOW_EVAL_RUNS_BASELINE', runUuid],
+    queryKey: [EVAL_RUNS_BASELINE_QUERY_KEY, runUuid],
     queryFn: async () => (await MlflowService.getRun({ run_id: runUuid })).run,
     enabled: Boolean(runUuid),
     // A deleted baseline run fails every time, so don't retry it.

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { exceedsRenderSizeLimit } from '../media-rendering-utils';
+import { exceedsRenderSizeLimit, getAttachmentBlobType } from '../media-rendering-utils';
 import { fetchOrFail, getAjaxUrl } from './ModelTraceExplorer.request.utils';
 
 async function getTraceAttachment(requestId: string, attachmentId: string): Promise<ArrayBuffer | undefined> {
@@ -24,7 +24,7 @@ export async function fetchAndDownload(traceId: string, attachmentId: string, co
   );
   const response = await fetchOrFail(url);
   const arrayBuffer = await response.arrayBuffer();
-  const blob = new Blob([arrayBuffer], { type: contentType });
+  const blob = new Blob([arrayBuffer], { type: getAttachmentBlobType(contentType) });
   const blobUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = blobUrl;
@@ -105,7 +105,7 @@ export function useAttachmentUrl(uri: string | null): {
           return;
         }
         if (data) {
-          const blob = new Blob([data], { type: parsed.contentType });
+          const blob = new Blob([data], { type: getAttachmentBlobType(parsed.contentType) });
           const blobUrl = URL.createObjectURL(blob);
           localUrl = blobUrl;
           setUrl(blobUrl);
