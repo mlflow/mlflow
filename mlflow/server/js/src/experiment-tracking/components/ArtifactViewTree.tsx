@@ -15,6 +15,7 @@ import { useDesignSystemTheme } from '@databricks/design-system';
 import { useMemo } from 'react';
 import { FormattedMessage } from 'react-intl';
 import type { Theme } from '@emotion/react';
+import { Link } from '../../common/utils/RoutingUtils';
 
 interface ArtifactViewTreeProps {
   onToggleTreebeard: (
@@ -41,6 +42,7 @@ interface DecoratorStyle {
   node: {
     name: string;
     children: string[];
+    link?: string;
   };
 }
 decorators.Header = ({ style, node }: DecoratorStyle) => {
@@ -74,7 +76,17 @@ decorators.Header = ({ style, node }: DecoratorStyle) => {
     >
       <div style={style.title}>
         <i className={iconClass} style={iconStyle} />
-        {node.name}
+        {node.link ? (
+          <Link
+            componentId="mlflow.artifact-browser.file-link"
+            to={node.link}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {node.name}
+          </Link>
+        ) : (
+          node.name
+        )}
       </div>
     </div>
   );

@@ -21,6 +21,7 @@ export const RunViewArtifactTab = ({
   runOutputs,
   artifactUri,
   runUuid,
+  getArtifactLink,
 }: {
   runUuid: string;
   runName?: string | null;
@@ -29,6 +30,7 @@ export const RunViewArtifactTab = ({
   runInputs?: UseGetRunQueryResponseInputs;
   runOutputs?: UseGetRunQueryResponseOutputs;
   runTags: Record<string, KeyValueEntity>;
+  getArtifactLink?: (sourceId: string, path: string) => string;
 }) => {
   const { theme } = useDesignSystemTheme();
   const useAutoHeight = useMediaQuery(`(min-width: ${theme.responsive.breakpoints.sm}px)`);
@@ -82,11 +84,12 @@ export const RunViewArtifactTab = ({
 
   return (
     <div css={{ flex: 1, overflow: 'hidden', display: 'flex', paddingBottom: theme.spacing.md, position: 'relative' }}>
-      {modelIds.length > 0 ? (
+      {modelIds.length > 0 || getArtifactLink ? (
         <ArtifactBrowser
           key={runUuid}
           defaultSourceId={defaultModelSource?.id ?? runUuid}
           useAutoHeight={useAutoHeight}
+          getArtifactLink={getArtifactLink}
           sections={[
             {
               id: 'run',
