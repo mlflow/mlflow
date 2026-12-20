@@ -243,11 +243,11 @@ const ExperimentIssuesContent = ({ experimentId, workspace }: { experimentId: st
           display: 'flex',
           flexDirection: 'column',
           flexShrink: 0,
-          gap: theme.spacing.sm,
-          padding: `${theme.spacing.sm}px ${theme.spacing.md}px`,
+          gap: 'var(--db-space-2)',
+          padding: 'var(--db-space-2) var(--db-space-4)',
         }}
       >
-        <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
+        <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
           <Typography.Text bold>
             <FormattedMessage
               defaultMessage="Issues"
@@ -355,7 +355,9 @@ const ExperimentIssuesContent = ({ experimentId, workspace }: { experimentId: st
   return (
     <div css={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, height: '100%' }}>
       {(hasShownIssues.current || (!isEmptyState && !isResolvingEmptyState)) && (
-        <div css={{ flexShrink: 0, paddingBottom: theme.spacing.md, borderBottom: `1px solid ${theme.colors.border}` }}>
+        <div
+          css={{ flexShrink: 0, paddingBottom: 'var(--db-space-4)', borderBottom: '1px solid var(--db-border-base)' }}
+        >
           <ExperimentIssuesActionBar
             experimentId={experimentId}
             showNextSteps={hasShownIssues.current}

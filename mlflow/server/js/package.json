@@ -95,7 +95,7 @@
     "react-treebeard": "2.1.0",
     "react-vega": "^7.6.0",
     "react-virtual": "^2.10.4",
-    "react-virtualized": "^9.21.2",
+    "react-virtualized": "^9.22.6",
     "recharts": "^3.6.0",
     "redux": "^4.1.1",
     "redux-promise-middleware": "^5.1.1",
