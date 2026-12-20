@@ -125,6 +125,18 @@ describe('EditEndpointFormRenderer', () => {
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
 
+  test('opens the Traces tab from an existing chart deep link', () => {
+    const url = '/gateway/endpoints/ep-1?tab=traces&startTimeLabel=CUSTOM&filter=state::EQUALS::OK';
+    renderWithDesignSystem(<TestHarness experimentId="1" initialEntry={url} />);
+
+    expect(screen.getByRole('tab', { name: 'Traces', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open full trace viewer' })).toHaveAttribute(
+      'href',
+      '/experiments/1/traces',
+    );
+    expect(screen.getByTestId('current-location')).toHaveTextContent(url);
+  });
+
   test('disables Guardrails tab when experiment id is missing', () => {
     renderWithDesignSystem(<TestHarness experimentId="" initialEntry="/?tab=overview" />);
     expect(screen.getByRole('tab', { name: 'Guardrails' })).toBeDisabled();
