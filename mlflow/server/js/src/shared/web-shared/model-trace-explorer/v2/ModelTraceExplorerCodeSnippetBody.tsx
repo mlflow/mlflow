@@ -62,7 +62,10 @@ export function ModelTraceExplorerCodeSnippetBody({
     needsSearchYaml ? formatJsonStringAsYaml(data) : '',
   );
   const searchableData = isYamlRenderMode ? (isPartialYaml ? searchedYaml : (yamlPreview?.text ?? eagerYaml)) : data;
-  const containsMatches = isSearching && searchableData.toLowerCase().includes(searchFilter);
+  const containsMatches = useMemo(
+    () => isSearching && searchableData.toLowerCase().includes(searchFilter),
+    [isSearching, searchFilter, searchableData],
+  );
   const [isContentLong, setIsContentLong] = useState(false);
   const [expanded, setExpanded] = useState(initialExpanded || containsMatches);
   const needsExpandedYaml = isPartialYaml && expanded && !needsSearchYaml;
@@ -131,7 +134,17 @@ export function ModelTraceExplorerCodeSnippetBody({
   // we use the ref to check whether the <pre>'s content is overflowing
   const PreWithRef = useCallback((preProps: any) => <pre {...preProps} ref={snippetRef} />, []);
 
-  if (containsMatches) {
+  if (containsMatches && activeMatch) {
+    if (Math.max(data.length, searchableData.length) > LARGE_TRACE_TEXT_LIMIT) {
+      return (
+        <ModelTraceExplorerLargeText
+          text={searchableData}
+          copyText={searchableData}
+          searchFilter={searchFilter}
+          activeMatchIndex={containsActiveMatch && !activeMatch.isKeyMatch ? activeMatch.matchIndex : undefined}
+        />
+      );
+    }
     return (
       // if the snippet contains matches, render the search-highlighted version
       <ModelTraceExplorerHighlightedCodeSnippet
