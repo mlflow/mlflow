@@ -437,7 +437,7 @@ describe('Experiment Issues', () => {
     expect(screen.queryByRole('dialog', { name: 'Next steps' })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByLabelText('Current URL')).not.toHaveTextContent('issueStatus=all'));
 
-    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark resolved' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Next steps' })).not.toBeInTheDocument());
   });
