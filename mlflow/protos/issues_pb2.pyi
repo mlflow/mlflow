@@ -478,3 +478,221 @@ class SearchIssues(_message.Message):
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
 Global___SearchIssues: _TypeAlias = SearchIssues  # noqa: Y015
+
+@_typing.final
+class IssueDetectionRun(_message.Message):
+    """An issue detection run: one analysis of an experiment's traces that files what it finds as
+    issues.
+    """
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    RUN_ID_FIELD_NUMBER: _builtins.int
+    EXPERIMENT_ID_FIELD_NUMBER: _builtins.int
+    STATUS_FIELD_NUMBER: _builtins.int
+    START_TIME_FIELD_NUMBER: _builtins.int
+    END_TIME_FIELD_NUMBER: _builtins.int
+    ERROR_MESSAGE_FIELD_NUMBER: _builtins.int
+    run_id: _builtins.str
+    """ID of the run. Issues the run creates carry it as their source_run_id."""
+    experiment_id: _builtins.str
+    """Experiment ID."""
+    status: _builtins.str
+    """One of "running", "succeeded", "failed" or "canceled". A run is "running" from the moment it
+    starts, including while its job waits for a worker.
+    """
+    start_time: _builtins.int
+    """Start time of the run, in milliseconds since the epoch."""
+    end_time: _builtins.int
+    """End time of the run, in milliseconds since the epoch. Unset until the run ends."""
+    error_message: _builtins.str
+    """Why the run failed. Unset unless the status is "failed"."""
+    def __init__(
+        self,
+        *,
+        run_id: _builtins.str | None = ...,
+        experiment_id: _builtins.str | None = ...,
+        status: _builtins.str | None = ...,
+        start_time: _builtins.int | None = ...,
+        end_time: _builtins.int | None = ...,
+        error_message: _builtins.str | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["end_time", b"end_time", "error_message", b"error_message", "experiment_id", b"experiment_id", "run_id", b"run_id", "start_time", b"start_time", "status", b"status"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["end_time", b"end_time", "error_message", b"error_message", "experiment_id", b"experiment_id", "run_id", b"run_id", "start_time", b"start_time", "status", b"status"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___IssueDetectionRun: _TypeAlias = IssueDetectionRun  # noqa: Y015
+
+@_typing.final
+class DetectIssues(_message.Message):
+    """Request to start an issue detection run over an experiment's traces. A finding that matches an
+    issue the experiment already has refreshes that issue instead of filing another. Matching is
+    best effort: runs in progress at the same time don't see the issues each other files, so each
+    can file an issue for the same finding.
+    """
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    @_typing.final
+    class Response(_message.Message):
+        DESCRIPTOR: _descriptor.Descriptor
+
+        ISSUE_DETECTION_RUN_FIELD_NUMBER: _builtins.int
+        @_builtins.property
+        def issue_detection_run(self) -> Global___IssueDetectionRun:
+            """The run that started, or that an earlier request with the same idempotency_token started."""
+
+        def __init__(
+            self,
+            *,
+            issue_detection_run: Global___IssueDetectionRun | None = ...,
+        ) -> None: ...
+        _HasFieldArgType: _TypeAlias = _typing.Literal["issue_detection_run", b"issue_detection_run"]  # noqa: Y015
+        def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["issue_detection_run", b"issue_detection_run"]  # noqa: Y015
+        def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+        def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+    EXPERIMENT_ID_FIELD_NUMBER: _builtins.int
+    FILTER_STRING_FIELD_NUMBER: _builtins.int
+    MODEL_FIELD_NUMBER: _builtins.int
+    TRACE_IDS_FIELD_NUMBER: _builtins.int
+    IDEMPOTENCY_TOKEN_FIELD_NUMBER: _builtins.int
+    SECRET_ID_FIELD_NUMBER: _builtins.int
+    experiment_id: _builtins.str
+    """Experiment ID."""
+    filter_string: _builtins.str
+    """Restricts the run to traces matching this filter, in the search_traces filter syntax. The run
+    samples the matching traces: from the newest 500, it picks up to 100 sessions at random, a
+    trace without a session counting as its own, and analyzes their traces. It doesn't promise to
+    cover every match. When neither this nor trace_ids is set, it samples the experiment's newest
+    traces the same way. Cannot be combined with trace_ids.
+    """
+    model: _builtins.str
+    """The model the run analyzes traces with, as "<provider>:/<model>" or "gateway:/<endpoint>".
+    A run doesn't use the model saved in the experiment's issue detection schedule.
+    """
+    idempotency_token: _builtins.str
+    """A token the caller generates to make the request safe to retry, such as a random UUID: a new
+    one for each run to start, and the same one when retrying that request. A request with the
+    same token as the caller's earlier request in this experiment returns the run that request
+    started, instead of starting another. Requests with different tokens, or without one, each
+    start a run. At most 64 characters, with no control characters.
+    """
+    secret_id: _builtins.str
+    """The ID of a stored AI Gateway secret the run's model calls its provider with. Only with a
+    "<provider>:/<model>" model, and only on an MLflow tracking server. When authentication is
+    enabled, the caller needs USE on the secret.
+    """
+    @_builtins.property
+    def trace_ids(self) -> _containers.RepeatedScalarFieldContainer[_builtins.str]:
+        """The IDs of the traces the run analyzes, all in this experiment, at most 500. Cannot be combined
+        with filter_string.
+        """
+
+    def __init__(
+        self,
+        *,
+        experiment_id: _builtins.str | None = ...,
+        filter_string: _builtins.str | None = ...,
+        model: _builtins.str | None = ...,
+        trace_ids: _abc.Iterable[_builtins.str] | None = ...,
+        idempotency_token: _builtins.str | None = ...,
+        secret_id: _builtins.str | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["experiment_id", b"experiment_id", "filter_string", b"filter_string", "idempotency_token", b"idempotency_token", "model", b"model", "secret_id", b"secret_id"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["experiment_id", b"experiment_id", "filter_string", b"filter_string", "idempotency_token", b"idempotency_token", "model", b"model", "secret_id", b"secret_id", "trace_ids", b"trace_ids"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___DetectIssues: _TypeAlias = DetectIssues  # noqa: Y015
+
+@_typing.final
+class GetIssueDetectionRun(_message.Message):
+    """Request to get an issue detection run."""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    @_typing.final
+    class Response(_message.Message):
+        DESCRIPTOR: _descriptor.Descriptor
+
+        ISSUE_DETECTION_RUN_FIELD_NUMBER: _builtins.int
+        @_builtins.property
+        def issue_detection_run(self) -> Global___IssueDetectionRun:
+            """The run."""
+
+        def __init__(
+            self,
+            *,
+            issue_detection_run: Global___IssueDetectionRun | None = ...,
+        ) -> None: ...
+        _HasFieldArgType: _TypeAlias = _typing.Literal["issue_detection_run", b"issue_detection_run"]  # noqa: Y015
+        def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["issue_detection_run", b"issue_detection_run"]  # noqa: Y015
+        def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+        def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+    RUN_ID_FIELD_NUMBER: _builtins.int
+    run_id: _builtins.str
+    """ID of the run."""
+    def __init__(
+        self,
+        *,
+        run_id: _builtins.str | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["run_id", b"run_id"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["run_id", b"run_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___GetIssueDetectionRun: _TypeAlias = GetIssueDetectionRun  # noqa: Y015
+
+@_typing.final
+class CancelIssueDetectionRun(_message.Message):
+    """Request to cancel an issue detection run. Canceling a run that has ended returns it unchanged.
+    When the server has authentication enabled, the caller needs EDIT on the run's experiment,
+    whoever started the run.
+    """
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    @_typing.final
+    class Response(_message.Message):
+        DESCRIPTOR: _descriptor.Descriptor
+
+        ISSUE_DETECTION_RUN_FIELD_NUMBER: _builtins.int
+        @_builtins.property
+        def issue_detection_run(self) -> Global___IssueDetectionRun:
+            """The run."""
+
+        def __init__(
+            self,
+            *,
+            issue_detection_run: Global___IssueDetectionRun | None = ...,
+        ) -> None: ...
+        _HasFieldArgType: _TypeAlias = _typing.Literal["issue_detection_run", b"issue_detection_run"]  # noqa: Y015
+        def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["issue_detection_run", b"issue_detection_run"]  # noqa: Y015
+        def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+        def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+    RUN_ID_FIELD_NUMBER: _builtins.int
+    run_id: _builtins.str
+    """ID of the run."""
+    def __init__(
+        self,
+        *,
+        run_id: _builtins.str | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["run_id", b"run_id"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["run_id", b"run_id"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___CancelIssueDetectionRun: _TypeAlias = CancelIssueDetectionRun  # noqa: Y015

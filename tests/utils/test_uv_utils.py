@@ -411,9 +411,16 @@ def test_copy_uv_project_files_with_missing_pyproject(tmp_path):
 # --- Integration tests for infer_pip_requirements uv path ---
 
 
-def test_infer_pip_requirements_uses_uv_when_project_detected(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model_code_execution", [None, "false"])
+def test_infer_pip_requirements_uses_uv_when_project_detected(
+    tmp_path, monkeypatch, model_code_execution
+):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MLFLOW_UV_AUTO_DETECT", "true")
+    if model_code_execution is None:
+        monkeypatch.delenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", raising=False)
+    else:
+        monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", model_code_execution)
     (tmp_path / _UV_LOCK_FILE).touch()
     (tmp_path / _PYPROJECT_FILE).touch()
 
@@ -424,11 +431,13 @@ def test_infer_pip_requirements_uses_uv_when_project_detected(tmp_path, monkeypa
     with (
         mock.patch("mlflow.utils.uv_utils._get_uv_binary", return_value="/usr/bin/uv"),
         mock.patch("mlflow.utils.uv_utils.subprocess.run", return_value=mock_result),
+        mock.patch("mlflow.utils.requirements_utils._capture_imported_modules") as capture_mock,
     ):
         result = infer_pip_requirements("runs:/fake/model", "sklearn")
 
         assert "requests==2.28.0" in result
         assert "numpy==1.24.0" in result
+    capture_mock.assert_not_called()
 
 
 def test_export_uv_requirements_returns_none_when_uv_binary_missing(tmp_path):

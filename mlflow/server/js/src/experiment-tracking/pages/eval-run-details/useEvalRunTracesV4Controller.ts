@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@databricks/web-shared/query-client';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@databricks/web-shared/query-client';
+import { useServerInfo } from '../../hooks/useServerInfo';
 import {
   createTraceLocationForExperiment,
   doesTraceSupportV4API,
@@ -18,6 +19,7 @@ import {
 import {
   countActiveFilters,
   EMPTY_FILTER_MODEL,
+  fetchTracesPage,
   useBulkTraceSelection,
   useTraceTokenCache,
   useTracesPageQuery,
@@ -48,10 +50,10 @@ import { useEvalRunTracesV4UrlState } from './useEvalRunTracesV4UrlState';
 import { matchesEvalRunAssessmentFilter, splitEvalRunAssessmentFilters } from './evalRunAssessmentFilters';
 
 const EXCLUDE_SCORER_TRACES_CLAUSE = 'tags.`mlflow.trace.sourceScorer` IS NULL';
-// With a feedback or expectation filter the page matches the run's traces itself, over at most this many
-// (one page at the OSS search limit, like grouped mode).
+// The OSS search limit is the batch size for run-scoped assessment matching.
 export const ASSESSMENT_FILTER_SCAN_LIMIT = GROUPED_TRACES_LIMIT;
 const EVAL_RUN_DEFAULT_HIDDEN_COLUMNS: ReadonlySet<TraceColumnId> = new Set(['start_time']);
+const EMPTY_TRACES: ModelTraceInfoV3[] = [];
 
 interface UseEvalRunTracesV4ControllerParams {
   experimentId: string;
@@ -71,6 +73,10 @@ export interface UseEvalRunTracesV4ControllerResult {
   filterModel: TraceFilterModel;
   setFilterModel: (next: TraceFilterModel) => void;
   activeFilterCount: number;
+  /** True while the current query is fetching or still showing a prior query's rows. */
+  isResultsPending: boolean;
+  /** Number of traces examined while an assessment search is in progress. */
+  assessmentTracesScanned?: number;
   /** Selected trace id, exposed only after the trace is known to belong to this run. */
   activeTraceId?: string;
   selectedTraceValidation: {
@@ -142,22 +148,25 @@ export const useEvalRunTracesV4Controller = ({
     [experimentId],
   );
   const { numericAssessmentKeys, recordTraces } = useNumericAssessmentKeys(persistenceId);
+  const { data: serverInfo } = useServerInfo();
+  const sourceRegexSupported = serverInfo?.trace_search_regex_supported ?? false;
   const { serverFilterModel, assessmentFilters } = useMemo(
     () => splitEvalRunAssessmentFilters(filterModel),
     [filterModel],
   );
   const hasAssessmentFilters = assessmentFilters.length > 0;
+
   const filter = useMemo(
     () =>
       buildEvalRunTraceFilter({
         runUuid,
         searchQuery: url.search,
         extraClauses: [
-          ...compileFilterModel(serverFilterModel, numericAssessmentKeys),
+          ...compileFilterModel(serverFilterModel, numericAssessmentKeys, sourceRegexSupported),
           ...compileTagFilters(url.tagFilters),
         ],
       }),
-    [runUuid, url.search, url.tagFilters, serverFilterModel, numericAssessmentKeys],
+    [runUuid, url.search, url.tagFilters, serverFilterModel, numericAssessmentKeys, sourceRegexSupported],
   );
   const orderBy = useMemo(() => buildOrderBy(url.sort, url.dir), [url.sort, url.dir]);
   const queryPageSize = isGroupedBySession ? GROUPED_TRACES_LIMIT : url.pageSize;
@@ -171,34 +180,76 @@ export const useEvalRunTracesV4Controller = ({
     [locations, filter, orderBy, queryPageSize, hasAssessmentFilters],
   );
   const tokenCache = useTraceTokenCache();
-  const searchPage = useTracesPageQuery({
+  const pagedSearch = useTracesPageQuery({
     identity,
-    pageIndex: hasAssessmentFilters ? 1 : url.pageIndex,
+    pageIndex: url.pageIndex,
     tokenCache,
-    enabled: true,
+    enabled: !hasAssessmentFilters,
     onPageIndexChange: url.setPageIndex,
   });
+  const assessmentSearch = useInfiniteQuery({
+    queryKey: [SEARCH_MLFLOW_TRACES_QUERY_KEY, 'eval-run-assessments', identity, runUuid, assessmentFilters],
+    enabled: hasAssessmentFilters,
+    refetchOnWindowFocus: false,
+    retry: false,
+    queryFn: async ({ pageParam, signal }) => {
+      const token: string | undefined = pageParam;
+      const { trace_infos, next_page_token } = await fetchTracesPage(identity, token, signal);
+      const traces = filterTracesByAssessmentSourceRunId(trace_infos, runUuid) ?? [];
+      return {
+        token,
+        nextToken: next_page_token || undefined,
+        scanned: trace_infos?.length ?? 0,
+        matches: traces.filter((trace) =>
+          assessmentFilters.every((clause) => matchesEvalRunAssessmentFilter(trace, clause)),
+        ),
+      };
+    },
+    getNextPageParam: (last, pages) =>
+      pages.some(({ token }) => token === last.nextToken) ? undefined : last.nextToken,
+  });
+  const assessmentPages = assessmentSearch.data?.pages;
+  const assessmentMatches = useMemo(
+    () => assessmentPages?.flatMap(({ matches }) => matches) ?? EMPTY_TRACES,
+    [assessmentPages],
+  );
+  const pageStart = (url.pageIndex - 1) * queryPageSize;
+  const pageEnd = pageStart + queryPageSize;
+  const { fetchNextPage, hasNextPage, isFetching: isAssessmentFetching, isError: isAssessmentError } = assessmentSearch;
+  // Fill only the requested result page. The remaining cursor is used when the user advances.
+  const needsAssessmentBatch =
+    hasAssessmentFilters && hasNextPage && assessmentMatches.length < pageEnd && !isAssessmentError;
+  useEffect(() => {
+    if (needsAssessmentBatch && !isAssessmentFetching) {
+      void fetchNextPage({ cancelRefetch: false });
+    }
+  }, [needsAssessmentBatch, isAssessmentFetching, fetchNextPage]);
+
   // Show only the assessments this run produced; feedback other runs logged on a linked trace stays out.
   const runScopedTraces = useMemo(
-    () => filterTracesByAssessmentSourceRunId(searchPage.traces, runUuid) ?? [],
-    [searchPage.traces, runUuid],
+    () =>
+      hasAssessmentFilters
+        ? assessmentMatches
+        : (filterTracesByAssessmentSourceRunId(pagedSearch.traces, runUuid) ?? EMPTY_TRACES),
+    [hasAssessmentFilters, assessmentMatches, pagedSearch.traces, runUuid],
   );
   useEffect(() => recordTraces(runScopedTraces), [runScopedTraces, recordTraces]);
   const { setPageIndex: setUrlPageIndex } = url;
   const page = useMemo<TracesPageQueryResult>(() => {
     if (!hasAssessmentFilters) {
-      return { ...searchPage, traces: runScopedTraces };
+      return { ...pagedSearch, traces: runScopedTraces };
     }
-    // Feedback and expectation filters match the run's own assessments, so they apply after run scoping,
-    // and the page pages through the matches itself.
-    const matches = runScopedTraces.filter((trace) =>
-      assessmentFilters.every((clause) => matchesEvalRunAssessmentFilter(trace, clause)),
-    );
-    const pageStart = (url.pageIndex - 1) * queryPageSize;
+    const repeatedCursor = assessmentPages?.at(-1)?.nextToken && !hasNextPage;
     return {
-      ...searchPage,
-      traces: matches.slice(pageStart, pageStart + queryPageSize),
-      hasNext: matches.length > pageStart + queryPageSize,
+      traces: assessmentMatches.slice(pageStart, pageEnd),
+      isLoading: assessmentSearch.isLoading,
+      isFetching: isAssessmentFetching || Boolean(needsAssessmentBatch),
+      isPreviousData: false,
+      error:
+        assessmentSearch.error ?? (repeatedCursor ? new Error('Trace search returned a repeated page token') : null),
+      refetch: assessmentSearch.refetch,
+      dataUpdatedAt: assessmentSearch.dataUpdatedAt,
+      hasNext: assessmentMatches.length > pageEnd || (assessmentMatches.length === pageEnd && Boolean(hasNextPage)),
       hasPrev: url.pageIndex > 1,
       goToPage: (target: number) => {
         if (target >= 1 && target !== url.pageIndex) {
@@ -207,12 +258,18 @@ export const useEvalRunTracesV4Controller = ({
       },
     };
   }, [
-    searchPage,
+    pagedSearch,
     runScopedTraces,
     hasAssessmentFilters,
-    assessmentFilters,
+    assessmentSearch,
+    assessmentPages,
+    assessmentMatches,
+    hasNextPage,
+    isAssessmentFetching,
+    needsAssessmentBatch,
+    pageStart,
+    pageEnd,
     url.pageIndex,
-    queryPageSize,
     setUrlPageIndex,
   ]);
 
@@ -226,7 +283,8 @@ export const useEvalRunTracesV4Controller = ({
     [page.isPreviousData, page.traces, selectedTraceId],
   );
   const isSelectedTraceOnPage = Boolean(selectedTraceOnPage);
-  const isPageSettled = !page.isLoading && !page.isFetching;
+  const isResultsPending = page.isFetching || page.isPreviousData;
+  const isPageSettled = !page.isLoading && !isResultsPending;
   const selectedTraceValidationEnabled = isPageSettled && isSelectedTraceIdValid && !isSelectedTraceOnPage;
   const selectedTraceValidationQuery = useQuery<ModelTraceInfoV3 | null, Error>({
     queryKey: [SEARCH_MLFLOW_TRACES_QUERY_KEY, 'eval-run-selected-trace-id', experimentId, runUuid, selectedTraceId],
@@ -319,7 +377,7 @@ export const useEvalRunTracesV4Controller = ({
 
   const activeFilterCount = countActiveFilters(filterModel) + url.tagFilters.length;
   const hasActiveFilters = url.search.trim().length > 0 || activeFilterCount > 0;
-  const hasNoResults = !page.isLoading && !page.isFetching && page.traces.length === 0;
+  const hasNoResults = !page.isLoading && !isResultsPending && page.traces.length === 0;
   const isEmptyPageBeyondFirst = hasNoResults && url.pageIndex > 1;
   const hasNoTracesAtAll = hasNoResults && !hasActiveFilters && !isEmptyPageBeyondFirst;
   const hasNoSearchResults = hasNoResults && hasActiveFilters && !isEmptyPageBeyondFirst;
@@ -335,6 +393,11 @@ export const useEvalRunTracesV4Controller = ({
     filterModel,
     setFilterModel,
     activeFilterCount,
+    isResultsPending,
+    assessmentTracesScanned:
+      hasAssessmentFilters && isResultsPending
+        ? (assessmentPages?.reduce((total, { scanned }) => total + scanned, 0) ?? 0)
+        : undefined,
     activeTraceId,
     selectedTraceValidation: {
       isLoading: selectedTraceValidationEnabled && selectedTraceValidationQuery.isLoading,

@@ -143,8 +143,10 @@ def translate_span_when_storing(span: Span) -> dict[str, Any]:
                 if SpanAttributeKey.MODEL_PROVIDER in attributes
                 else None
             )
+            region = try_json_loads(attributes.get(SpanAttributeKey.MODEL_REGION))
+            region_kwargs = {"model_region": region} if region else {}
             if cost := calculate_cost_by_model_and_token_usage(
-                model_name, token_usage, model_provider
+                model_name, token_usage, model_provider, **region_kwargs
             ):
                 attributes[SpanAttributeKey.LLM_COST] = dump_span_attribute_value(cost)
         except Exception:
@@ -483,34 +485,3 @@ def update_cost(
         )
 
     return current_cost
-
-
-def strip_otlp_double_encoding(attributes: dict[str, Any]) -> dict[str, Any]:
-    """
-    Strip the extra JSON encoding layer that Span.from_otel_proto adds to attribute values.
-
-    Only call this on spans received over OTLP. MLflow clients already JSON-encode attribute
-    values before export, so from_otel_proto encodes them a second time. A raw string from a
-    third-party OTel client that happens to be JSON (e.g. '{"a": 1}') is also unwrapped here,
-    so it is stored as a structured value. This is intended: the chat UI relies on it.
-    """
-    updated_attributes = {}
-    for key, value in attributes.items():
-        try:
-            result = json.loads(value)
-            if isinstance(result, str):
-                try:
-                    # If the value was double-encoded (e.g., via OTLP where from_otel_proto
-                    # calls dump_span_attribute_value on an already-serialized string), strip
-                    # one layer of encoding for str/dict/list types. We intentionally exclude
-                    # primitives like int/bool to avoid misinterpreting e.g. "1" as an integer.
-                    if isinstance(json.loads(result), (str, dict, list)):
-                        updated_attributes[key] = result
-                        continue
-                except json.JSONDecodeError:
-                    pass
-        except (json.JSONDecodeError, TypeError):
-            pass
-        # if the value is not a json string, or it's only dumped once, we keep the original value
-        updated_attributes[key] = value
-    return updated_attributes

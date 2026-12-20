@@ -4,6 +4,7 @@ import ipaddress
 import os
 
 from starlette.requests import Request as StarletteRequest
+from starlette.types import Scope
 
 from mlflow.environment_variables import _MLFLOW_SERVER_TLS_LISTENER
 
@@ -21,9 +22,23 @@ def get_routed_asgi_path(request: StarletteRequest) -> str:
     if isinstance(scope, dict):
         scope_path = scope.get("path")
         if isinstance(scope_path, str) and scope_path:
-            return scope_path
+            return get_route_path(scope)
 
     return str(getattr(getattr(request, "url", None), "path", "") or "")
+
+
+def get_route_path(scope: Scope) -> str:
+    """Return ``scope["path"]`` with the ASGI ``root_path`` removed.
+
+    ASGI servers such as uvicorn (``--root-path``) include ``root_path`` in ``scope["path"]``,
+    and Starlette strips it only when routing, so middleware matching on route paths must
+    strip it too.
+    """
+    path = scope["path"]
+    root_path = scope.get("root_path", "")
+    if root_path and path.startswith(f"{root_path}/"):
+        return path[len(root_path) :]
+    return path
 
 
 def get_server_base_url(request: StarletteRequest) -> str:

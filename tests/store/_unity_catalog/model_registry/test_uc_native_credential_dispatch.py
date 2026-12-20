@@ -241,6 +241,7 @@ def test_native_model_version_empty_enrichment():
     proto = ModelVersionInfo(catalog_name="c", schema_name="s", model_name="m", version=1)
     mv = model_version_from_uc_native_proto(proto)
     assert mv.name == "c.s.m"
+    assert mv.model_id is None
     assert mv.aliases == []
     assert list(mv.params) == []
     assert list(mv.metrics) == []

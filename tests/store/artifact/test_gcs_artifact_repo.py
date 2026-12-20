@@ -8,6 +8,7 @@ from google.auth.exceptions import DefaultCredentialsError
 from google.cloud.storage import client as gcs_client
 
 from mlflow.entities.multipart_upload import MultipartUploadPart
+from mlflow.exceptions import MlflowException, _UnsupportedMultipartUploadException
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
 from mlflow.store.artifact.gcs_artifact_repo import GCSArtifactRepository, GCSMPUArguments
 
@@ -75,6 +76,39 @@ def test_list_artifacts(mock_client):
     assert artifacts[1].path == dir_name
     assert artifacts[1].is_dir is True
     assert artifacts[1].file_size is None
+
+
+def test_list_artifacts_skips_directory_markers(mock_client):
+    artifact_root_path = "/experiment_id/run_id/"
+    repo = GCSArtifactRepository("gs://test_bucket" + artifact_root_path, client=mock_client)
+
+    file_mock = mock.Mock()
+    file_mock.configure_mock(name=artifact_root_path + "file", size=1)
+    empty_file_mock = mock.Mock()
+    empty_file_mock.configure_mock(name=artifact_root_path + "empty", size=0)
+    marker_mock = mock.Mock()
+    marker_mock.configure_mock(name=artifact_root_path + "model/", size=0)
+
+    dir_mock = mock.Mock()
+    dir_mock.configure_mock(prefixes=(artifact_root_path + "model/",))
+
+    mock_results = mock.MagicMock()
+    mock_results.configure_mock(pages=[dir_mock])
+    mock_results.__iter__.return_value = [file_mock, empty_file_mock, marker_mock]
+
+    mock_client.bucket.return_value.list_blobs.return_value = mock_results
+
+    artifacts = repo.list_artifacts()
+
+    assert mock_client.bucket.return_value.list_blobs.call_args_list == [
+        mock.call(prefix="experiment_id/run_id/", delimiter="/"),
+        mock.call(prefix="experiment_id/run_id/", delimiter="/"),
+    ]
+    assert [(a.path, a.is_dir, a.file_size) for a in artifacts] == [
+        ("empty", False, 0),
+        ("file", False, 1),
+        ("model", True, None),
+    ]
 
 
 @pytest.mark.parametrize("dir_name", ["model", "model/"])
@@ -431,6 +465,34 @@ def test_create_multipart_upload(mock_client):
         assert len(create.credentials) == 5
         assert create.upload_id == upload_id
         assert kwargs["data"] is None
+
+
+@pytest.mark.parametrize("num_parts", [0, 10_001])
+def test_create_multipart_upload_rejects_out_of_range_num_parts(mock_client, num_parts):
+    repo = GCSArtifactRepository("gs://test_bucket/some/path", client=mock_client)
+    with (
+        mock.patch.object(GCSArtifactRepository, "_validate_support_mpu"),
+        pytest.raises(MlflowException, match="num_parts must be between 1 and 10000") as exc,
+    ):
+        repo.create_multipart_upload("file.txt", num_parts=num_parts)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    mock_client.bucket.assert_not_called()
+
+
+def test_create_multipart_upload_reports_unsupported_mpu_before_num_parts(mock_client):
+    repo = GCSArtifactRepository("gs://test_bucket/some/path", client=mock_client)
+    with (
+        mock.patch(
+            "mlflow.store.artifact.gcs_artifact_repo.get_installed_version", return_value=None
+        ),
+        pytest.raises(
+            _UnsupportedMultipartUploadException,
+            match=_UnsupportedMultipartUploadException.MESSAGE,
+        ) as exc,
+    ):
+        repo.create_multipart_upload("file.txt", num_parts=10_001)
+    assert exc.value.error_code == "NOT_IMPLEMENTED"
+    mock_client.bucket.assert_not_called()
 
 
 def test_complete_multipart_upload(mock_client):

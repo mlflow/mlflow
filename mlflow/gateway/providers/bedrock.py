@@ -118,12 +118,23 @@ class AmazonBedrockAnthropicAdapter(AnthropicAdapter):
         return super().model_to_completions(payload, config)
 
 
+def _reject_top_k(payload, model_family):
+    # Bedrock silently ignores keys it does not recognize, so forwarding `top_k` would succeed
+    # without applying top-k sampling.
+    if "top_k" in payload:
+        raise AIGatewayException(
+            status_code=422,
+            detail=f"'top_k' is not supported for {model_family} models.",
+        )
+
+
 class AWSTitanAdapter(ProviderAdapter):
-    # NB: `top_k` and the penalty parameters are deliberately left unmapped. Titan's
-    # textGenerationConfig accepts only maxTokenCount, stopSequences, temperature and
-    # topP, so renaming them would forward a key Bedrock still ignores.
+    # NB: The penalty parameters are deliberately left unmapped. Titan's textGenerationConfig
+    # accepts only maxTokenCount, stopSequences, temperature and topP, so renaming them would
+    # forward a key Bedrock still ignores. `top_k` has no Titan equivalent and is rejected.
     @classmethod
     def completions_to_model(cls, payload, config):
+        _reject_top_k(payload, "AWS Titan")
         n = payload.pop("n", 1)
         if n != 1:
             raise AIGatewayException(
@@ -184,13 +195,14 @@ class AWSTitanAdapter(ProviderAdapter):
 
 
 class AI21Adapter(ProviderAdapter):
-    # NB: `top_k` is deliberately left unmapped. Jurassic models expose `topKReturn`,
+    # NB: `top_k` is rejected rather than mapped. Jurassic models expose `topKReturn`,
     # which controls how many alternative tokens are reported rather than top-k
     # sampling, so mapping `top_k` onto it would change the response instead of the
     # sampling behaviour. The penalty parameters are objects here, not scalars, so
     # they need a structural transform rather than a rename.
     @classmethod
     def completions_to_model(cls, payload, config):
+        _reject_top_k(payload, "AI21 Labs")
         return rename_payload_keys(
             payload,
             {
@@ -405,6 +417,7 @@ class AmazonBedrockProvider(BaseProvider):
         self, messages: list[dict[str, Any]], payload: dict[str, Any]
     ) -> dict[str, Any]:
         """Build kwargs for the Converse API call."""
+        guardrail_config = self._build_guardrail_config()
         system_prompts = []
         converse_messages = []
 
@@ -418,7 +431,15 @@ class AmazonBedrockProvider(BaseProvider):
             blocks = self._to_converse_cached_blocks(msg.get("content")) or [{"text": content}]
 
             if role == "system":
-                system_prompts.extend(blocks)
+                # Bedrock assesses a system prompt against the guardrail only when it is wrapped
+                # in ``guardContent``; a plain ``text`` block would let a caller smuggle input
+                # past the guardrail's checks by sending it with the system role.
+                system_prompts.extend(
+                    {"guardContent": {"text": {"text": block["text"]}}}
+                    if guardrail_config and "text" in block
+                    else block
+                    for block in blocks
+                )
             elif role == "assistant":
                 assistant_content = []
                 if tool_calls := msg.get("tool_calls"):
@@ -541,17 +562,38 @@ class AmazonBedrockProvider(BaseProvider):
             for tool in tools:
                 if tool.get("type") == "function":
                     func = tool["function"]
-                    bedrock_tools.append({
-                        "toolSpec": {
-                            "name": func["name"],
-                            "description": func.get("description", ""),
-                            "inputSchema": {"json": func.get("parameters", {})},
-                        }
-                    })
+                    # `description` and `parameters` are optional in OpenAI tool definitions,
+                    # but Converse rejects an empty description and requires an object schema.
+                    tool_spec = {
+                        "name": func["name"],
+                        "inputSchema": {
+                            "json": func.get("parameters") or {"type": "object", "properties": {}}
+                        },
+                    }
+                    if description := func.get("description"):
+                        tool_spec["description"] = description
+                    bedrock_tools.append({"toolSpec": tool_spec})
             if bedrock_tools:
                 kwargs["toolConfig"] = {"tools": bedrock_tools}
 
+        if guardrail_config:
+            kwargs["guardrailConfig"] = guardrail_config
+
         return kwargs
+
+    def _build_guardrail_config(self) -> dict[str, str] | None:
+        """Build the Converse API ``guardrailConfig`` from the endpoint's guardrail settings."""
+        guardrail = self.bedrock_config.guardrail_config
+        if not guardrail:
+            return None
+
+        guardrail_config = {
+            "guardrailIdentifier": guardrail.guardrail_identifier,
+            "guardrailVersion": guardrail.guardrail_version,
+        }
+        if guardrail.trace:
+            guardrail_config["trace"] = guardrail.trace
+        return guardrail_config
 
     @staticmethod
     def _cache_controls(content: Any) -> list[dict[str, Any]]:
@@ -900,6 +942,21 @@ class AmazonBedrockProvider(BaseProvider):
 
         input_text = payload_dict.get("input", "")
         texts = input_text if isinstance(input_text, list) else [input_text]
+
+        if self._underlying_provider == AmazonBedrockModelProvider.COHERE:
+            # Cohere Embed takes the whole batch as `texts`, and Embed v3 rejects a request
+            # without `input_type`. With `embedding_types`, v3 and v4 both return the vectors
+            # under `embeddings.float`.
+            body = {
+                "texts": texts,
+                "input_type": "search_document",
+                "embedding_types": ["float"],
+            }
+            response = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: self._request(body)
+            )
+            response["embeddings"] = response["embeddings"]["float"]
+            return CohereAdapter.model_to_embeddings(response, self.config)
 
         embedding_data = []
         total_tokens = 0
