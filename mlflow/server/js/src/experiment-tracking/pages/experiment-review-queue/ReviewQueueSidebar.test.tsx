@@ -42,6 +42,8 @@ const renderSidebar = (props: Partial<React.ComponentProps<typeof ReviewQueueSid
         <ReviewQueueSidebar
           queues={QUEUES}
           selectedQueueId={undefined}
+          search=""
+          onSearchChange={jest.fn()}
           canManage={false}
           canEdit
           canCreateQueue
@@ -85,6 +87,32 @@ describe('ReviewQueueSidebar', () => {
     renderSidebar({ reviewer: 'dave' });
     fireEvent.click(screen.getByText('My queues'));
     expect(screen.getByText("You don't own any queues yet. Switch to All queues to find other queues.")).toBeTruthy();
+  });
+
+  it.each([
+    { search: ' ALP ', expected: ['Alpha'] },
+    { search: 'BoB', expected: ['Beta', 'Gamma'] },
+    { search: 'carol', expected: ['Beta'] },
+  ])('matches queue names, owners, and reviewers for $search', ({ search, expected }) => {
+    renderSidebar({ search });
+    expect(screen.getAllByText(/^(Alpha|Beta|Gamma)$/).map((element) => element.textContent)).toEqual(expected);
+  });
+
+  it('combines the queue search with My queues', () => {
+    renderSidebar({ search: 'bob' });
+    expect(screen.getByText('Gamma')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('My queues'));
+
+    expect(screen.queryByText('Gamma')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('No queues match your search.');
+  });
+
+  it('reports search input changes', () => {
+    const onSearchChange = jest.fn();
+    renderSidebar({ onSearchChange });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search queues' }), { target: { value: 'beta' } });
+    expect(onSearchChange).toHaveBeenCalledWith('beta');
   });
 
   it('sorts by name and toggles direction when the Queue header is clicked', () => {

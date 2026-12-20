@@ -8,6 +8,7 @@ import {
   PlusIcon,
   SegmentedControlButton,
   SegmentedControlGroup,
+  TableFilterInput,
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
@@ -156,6 +157,8 @@ const QueueRow = ({
 export const ReviewQueueSidebar = ({
   queues,
   selectedQueueId,
+  search,
+  onSearchChange,
   canManage,
   canEdit,
   canCreateQueue,
@@ -168,6 +171,8 @@ export const ReviewQueueSidebar = ({
 }: {
   queues: ReviewQueue[];
   selectedQueueId: string | undefined;
+  search: string;
+  onSearchChange: (value: string) => void;
   canManage: boolean;
   canEdit: boolean;
   canCreateQueue: boolean;
@@ -183,6 +188,11 @@ export const ReviewQueueSidebar = ({
   const [sortKey, setSortKey] = useState<SortKey>('name');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [mineOnly, setMineOnly] = useState(false);
+  const searchTerm = search.trim().toLowerCase();
+  const searchLabel = intl.formatMessage({
+    defaultMessage: 'Search queues',
+    description: 'Search field for review queue names, owners, and reviewers',
+  });
 
   // Owner is only meaningful on an auth server; the filter only helps users who
   // can see queues they don't own (i.e. editors).
@@ -267,10 +277,15 @@ export const ReviewQueueSidebar = ({
   // and always keep the selected queue visible even when it isn't owned.
   const effectiveMineOnly = showFilter && mineOnly;
   const queueRows = virtualPersonalQueue ? [...queues, virtualPersonalQueue] : queues;
-  const visible = (
-    effectiveMineOnly ? queueRows.filter((q) => isQueueOwner(q, reviewer) || q.queue_id === selectedQueueId) : queueRows
-  )
-    .slice()
+  const visible = queueRows
+    .filter((queue) => !effectiveMineOnly || isQueueOwner(queue, reviewer) || queue.queue_id === selectedQueueId)
+    .filter(
+      (queue) =>
+        !searchTerm ||
+        [labelOf(queue), ownerOf(queue), ...(queue.users ?? [])].some((value) =>
+          value.toLowerCase().includes(searchTerm),
+        ),
+    )
     .sort(compare);
 
   return (
@@ -322,6 +337,18 @@ export const ReviewQueueSidebar = ({
             />
           </SegmentedControlButton>
         </SegmentedControlGroup>
+      )}
+
+      {queues.length > 0 && (
+        <TableFilterInput
+          componentId="mlflow.experiment-review-queue.sidebar.search"
+          aria-label={searchLabel}
+          placeholder={searchLabel}
+          value={search}
+          onChange={(event) => onSearchChange(event.target.value)}
+          onClear={() => onSearchChange('')}
+          ignoreFilterMediaSizing
+        />
       )}
 
       {queues.length > 0 && (
@@ -382,6 +409,15 @@ export const ReviewQueueSidebar = ({
               onSelect={() => (queue.queue_id ? onSelect(queue.queue_id) : onSelectMyReviews?.())}
             />
           ))}
+        </div>
+      ) : searchTerm && queues.length > 0 ? (
+        <div role="status" css={{ paddingLeft: 'var(--db-space-2)' }}>
+          <Typography.Text color="secondary">
+            <FormattedMessage
+              defaultMessage="No queues match your search."
+              description="Review queue sidebar: empty state for queue search"
+            />
+          </Typography.Text>
         </div>
       ) : (
         effectiveMineOnly &&

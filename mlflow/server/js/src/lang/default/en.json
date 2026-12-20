@@ -14523,6 +14523,10 @@
     "defaultMessage": "There was an unrecoverable error while loading the chart. Please try to reconfigure the chart and/or reload the window.",
     "description": "Description for the error message when the MLflow chart fails to load"
   },
+  "fhsqy9": {
+    "defaultMessage": "Search queues",
+    "description": "Search field for review queue names, owners, and reviewers"
+  },
   "fjBt8M": {
     "defaultMessage": "Feedback scores logged to the trace",
     "description": "Tooltip description for the Assessment column group in the traces table"
@@ -20790,6 +20794,10 @@
   "xzaUeL": {
     "defaultMessage": "Errors",
     "description": "Trace execution errors row in evaluation run configuration comparison"
+  },
+  "y+6/kb": {
+    "defaultMessage": "No queues match your search.",
+    "description": "Review queue sidebar: empty state for queue search"
   },
   "y2oQyU": {
     "defaultMessage": "Model name",
