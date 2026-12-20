@@ -13,3 +13,10 @@ export const getExperimentPageRoute = (experimentId: string) => {
 export const getExperimentPageTracesTabRoute = (experimentId: string) => {
   return `${getExperimentPageRoute(experimentId)}/traces`;
 };
+
+export const SELECTED_SCORER_NAME_QUERY_PARAM_KEY = 'selectedScorerName';
+
+export const getRegisteredScorerRoute = (experimentId: string, scorerName: string) => ({
+  pathname: getExperimentPageRoute(experimentId) + '/judges',
+  search: new URLSearchParams({ [SELECTED_SCORER_NAME_QUERY_PARAM_KEY]: scorerName }).toString(),
+});

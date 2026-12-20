@@ -17,6 +17,7 @@ from mlflow.environment_variables import (
     _MLFLOW_SERVER_TLS_LISTENER,
     _MLFLOW_SGI_NAME,
     MLFLOW_ARTIFACTS_PRESIGNED_ONLY,
+    MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY,
     MLFLOW_FLASK_SERVER_SECRET_KEY,
 )
 from mlflow.exceptions import MlflowException
@@ -647,6 +648,31 @@ def test_run_server_fails_before_spawning_workers_when_admin_bootstrap_fails(
             port="",
             app_name="basic-auth",
         )
+    mock_exec_cmd.assert_not_called()
+
+
+def test_run_server_fails_before_spawning_workers_when_page_token_key_is_malformed(
+    mock_exec_cmd, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_SERVER_ENABLE_JOB_EXECUTION", "false")
+    monkeypatch.setenv(MLFLOW_FLASK_SERVER_SECRET_KEY.name, "my-secret-key")
+    monkeypatch.setenv(MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name, "my-secret-key")
+    with (
+        mock.patch("mlflow.server.auth.bootstrap_admin_user") as bootstrap,
+        pytest.raises(MlflowException, match="MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY"),
+    ):
+        server._run_server(
+            file_store_path="",
+            registry_store_uri="",
+            default_artifact_root="",
+            serve_artifacts="",
+            artifacts_only="",
+            artifacts_destination="",
+            host="",
+            port="",
+            app_name="basic-auth",
+        )
+    bootstrap.assert_not_called()
     mock_exec_cmd.assert_not_called()
 
 

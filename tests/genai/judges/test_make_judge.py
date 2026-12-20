@@ -4180,6 +4180,50 @@ def test_base_url_and_extra_headers_passed_to_invoke_judge_model(mock_invoke_jud
     assert mock_invoke_judge_model.captured_args.get("extra_headers") == headers
 
 
+@pytest.mark.parametrize(
+    "tracking_uri", ["databricks", "sqlite:///mlflow.db", "https://tracking.example.com"]
+)
+def test_gateway_judge_with_base_url_uses_proxy(monkeypatch, tracking_uri):
+    monkeypatch.delenv("MLFLOW_GATEWAY_URI", raising=False)
+    mlflow.set_tracking_uri(tracking_uri)
+    base_url = "https://proxy.example.com/v1/chat/completions"
+    judge = make_judge(
+        name="quality",
+        instructions="Rate {{ outputs }} given {{ inputs }}",
+        model="gateway:/test-model",
+        base_url=base_url,
+        extra_headers={"x-portkey-api-key": "test-key"},
+        feedback_value_type=int,
+    )
+
+    with mock.patch("requests.post") as request:
+        request.return_value.status_code = 200
+        request.return_value.json.return_value = {
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "test-model",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps({"result": 1, "rationale": "Correct"}),
+                    },
+                    "finish_reason": "stop",
+                }
+            ],
+        }
+        feedback = judge(inputs="Question", outputs="Answer")
+
+    assert feedback.value == 1
+    assert feedback.rationale == "Correct"
+    request.assert_called_once()
+    assert request.call_args.kwargs["url"] == base_url
+    assert request.call_args.kwargs["headers"]["x-portkey-api-key"] == "test-key"
+    assert request.call_args.kwargs["json"]["model"] == "test-model"
+
+
 def test_inference_params_preserved_after_round_trip_serialization():
     inference_params = {"temperature": 0.5, "max_tokens": 200, "top_p": 0.9}
     judge = make_judge(
@@ -4314,6 +4358,36 @@ def test_conversation_with_timing_parameter(mock_invoke_judge_model, include_tim
 
     assert ("Response duration:" in conversation_content) is include_timing
     assert ("slowest spans:" in conversation_content) is include_timing
+
+
+@pytest.mark.parametrize("include_timing", [True, False])
+def test_include_timing_in_conversation_survives_serialization(
+    mock_invoke_judge_model, include_timing
+):
+    with mlflow.start_span(name="turn_0") as span:
+        span.set_inputs({"messages": [{"role": "user", "content": "Test question"}]})
+        span.set_outputs("Test response")
+        mlflow.update_current_trace(metadata={TraceMetadataKey.TRACE_SESSION: "test_session"})
+    trace = mlflow.get_trace(span.trace_id)
+
+    judge = make_judge(
+        name="test_timing_judge",
+        instructions="Evaluate this {{ conversation }}",
+        model="openai:/gpt-4",
+        include_timing_in_conversation=include_timing,
+    )
+
+    serialized = judge.model_dump()
+    pydantic_data = serialized["instructions_judge_pydantic_data"]
+    assert ("include_timing_in_conversation" in pydantic_data) is include_timing
+
+    deserialized = Scorer.model_validate(serialized)
+    assert deserialized._include_timing_in_conversation is include_timing
+
+    deserialized(session=[trace])
+
+    _, prompt, _ = mock_invoke_judge_model.calls[0]
+    assert ("Response duration:" in prompt[1].content) is include_timing
 
 
 def test_make_judge_preserves_non_ascii_in_template_variables():

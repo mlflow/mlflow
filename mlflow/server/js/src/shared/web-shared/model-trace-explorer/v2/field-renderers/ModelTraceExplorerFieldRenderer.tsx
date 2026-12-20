@@ -1,5 +1,6 @@
 import { every, isBoolean, isNumber, isString } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
+import { useRevealTraceSearchMatch } from '../ModelTraceExplorerSearchHighlights';
 
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
@@ -221,6 +222,8 @@ export const ModelTraceExplorerFieldRenderer = ({
   useEffect(() => {
     setMessagesExpanded(false);
   }, [data]);
+  // Reveal a match after resetting the preview when search navigation mounts the field.
+  useRevealTraceSearchMatch(data, setMessagesExpanded);
 
   if (comparisonEnabled && comparisonRole) {
     const baseline = normalizeComparisonValue(comparisonRole === 'baseline' ? data : comparisonData);

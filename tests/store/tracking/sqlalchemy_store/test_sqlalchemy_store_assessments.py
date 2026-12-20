@@ -5,7 +5,7 @@ from threading import Event
 
 import pytest
 
-import mlflow.store.tracking.sqlalchemy_store as sqlalchemy_store_module
+import mlflow.store.tracing.sqlalchemy_store as sqlalchemy_store_module
 from mlflow.entities import (
     AssessmentSource,
     AssessmentSourceType,
@@ -163,7 +163,7 @@ def test_create_assessment_racing_with_earlier_span_uses_updated_trace_timestamp
     release_assessment = Event()
     log_worker_started = Event()
     log_spans_started = Event()
-    original_get_sql_trace_info = store._get_sql_trace_info
+    original_get_sql_trace_info = store.trace_store._get_sql_trace_info
 
     def get_sql_trace_info_and_hold_lock(*args, **kwargs):
         sql_trace_info = original_get_sql_trace_info(*args, **kwargs)
@@ -179,7 +179,7 @@ def test_create_assessment_racing_with_earlier_span_uses_updated_trace_timestamp
             log_spans_started.set()
         return original_bulk_upsert(session, model, rows)
 
-    monkeypatch.setattr(store, "_get_sql_trace_info", get_sql_trace_info_and_hold_lock)
+    monkeypatch.setattr(store.trace_store, "_get_sql_trace_info", get_sql_trace_info_and_hold_lock)
     monkeypatch.setattr(sqlalchemy_store_module, "_bulk_upsert", bulk_upsert_and_signal)
 
     feedback = Feedback(
@@ -481,6 +481,69 @@ def test_create_assessment_with_overrides(store_and_trace_info):
     assert retrieved_original.value == "poor"
 
 
+def test_create_expectation_with_rationale_and_overrides(store_and_trace_info):
+    store, trace_info = store_and_trace_info
+
+    original = store.create_assessment(
+        Expectation(
+            trace_id=trace_info.request_id,
+            name="should_escalate",
+            value="yes",
+            rationale="Asked for a human twice.",
+        )
+    )
+    override = store.create_assessment(
+        Expectation(
+            trace_id=trace_info.request_id,
+            name="should_escalate",
+            value="no",
+            rationale="Changed my mind.",
+            overrides=original.assessment_id,
+        )
+    )
+
+    retrieved_override = store.get_assessment(trace_info.request_id, override.assessment_id)
+    assert retrieved_override.rationale == "Changed my mind."
+    assert retrieved_override.overrides == original.assessment_id
+    assert retrieved_override.valid is True
+
+    retrieved_original = store.get_assessment(trace_info.request_id, original.assessment_id)
+    assert retrieved_original.rationale == "Asked for a human twice."
+    assert retrieved_original.valid is False
+
+
+def test_update_expectation_preserves_and_replaces_rationale(store_and_trace_info):
+    store, trace_info = store_and_trace_info
+
+    created = store.create_assessment(
+        Expectation(
+            trace_id=trace_info.request_id,
+            name="should_escalate",
+            value="yes",
+            rationale="Asked for a human twice.",
+        )
+    )
+
+    updated = store.update_assessment(
+        trace_id=trace_info.request_id,
+        assessment_id=created.assessment_id,
+        expectation=ExpectationValue(value="no"),
+    )
+    assert updated.rationale == "Asked for a human twice."
+    retrieved = store.get_assessment(trace_info.request_id, created.assessment_id)
+    assert retrieved.value == "no"
+    assert retrieved.rationale == "Asked for a human twice."
+
+    updated = store.update_assessment(
+        trace_id=trace_info.request_id,
+        assessment_id=created.assessment_id,
+        rationale="Changed my mind.",
+    )
+    assert updated.rationale == "Changed my mind."
+    retrieved = store.get_assessment(trace_info.request_id, created.assessment_id)
+    assert retrieved.rationale == "Changed my mind."
+
+
 def test_create_assessment_override_nonexistent(store_and_trace_info):
     store, trace_info = store_and_trace_info
 
@@ -609,7 +672,7 @@ def _run_while_holding_trace_lock(store, monkeypatch, first_op, second_op):
     release_first = Event()
     second_reached_lock = Event()
     second_has_lock = Event()
-    original_get_sql_trace_info = store._get_sql_trace_info
+    original_get_sql_trace_info = store.trace_store._get_sql_trace_info
 
     def get_sql_trace_info_and_hold_lock(*args, **kwargs):
         if not kwargs.get("for_update"):
@@ -624,7 +687,7 @@ def _run_while_holding_trace_lock(store, monkeypatch, first_op, second_op):
         second_has_lock.set()
         return sql_trace_info
 
-    monkeypatch.setattr(store, "_get_sql_trace_info", get_sql_trace_info_and_hold_lock)
+    monkeypatch.setattr(store.trace_store, "_get_sql_trace_info", get_sql_trace_info_and_hold_lock)
 
     with ThreadPoolExecutor(
         max_workers=2, thread_name_prefix="test-override-trace-lock"

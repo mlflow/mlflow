@@ -1,3 +1,5 @@
+import type { GenAIOverviewTimeRange } from './utils/timeUtils';
+
 export interface GenAIOverviewActivityPoint {
   timestampMs: number;
   count: number;
@@ -51,8 +53,13 @@ export type GenAIOverviewChartContext =
 
 export type GenAIOverviewTraceState =
   | { status: 'loading' }
-  | { status: 'empty'; activity: GenAIOverviewActivityPoint[] }
-  | { status: 'ready'; activity: GenAIOverviewActivityPoint[]; totalCount: number }
+  | { status: 'empty'; activity: GenAIOverviewActivityPoint[]; hasOlderTraces?: boolean }
+  | {
+      status: 'ready';
+      activity: GenAIOverviewActivityPoint[];
+      totalCount: number;
+      yearRange?: GenAIOverviewTimeRange;
+    }
   | { status: 'permission-denied' }
   | { status: 'warehouse-required' }
   | { status: 'unavailable' }

@@ -85,6 +85,8 @@ class HTTPDatasetSource(DatasetSource):
 
         if dst_path is None:
             dst_path = create_tmp_dir()
+        else:
+            os.makedirs(dst_path, exist_ok=True)
 
         dst_path = os.path.join(dst_path, basename)
         with open(dst_path, "wb") as f:

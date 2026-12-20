@@ -288,7 +288,14 @@ class AnthropicAdapter(ProviderAdapter):
                     m = {**m, "content": _to_anthropic_content_parts(m["content"])}
                 converted_messages.append(m)
             elif m["role"] == "assistant":
-                if m.get("tool_calls") is not None:
+                if tool_calls := m.pop("tool_calls", None):
+                    content = m.get("content") or []
+                    if isinstance(content, str):
+                        content = [{"type": "text", "text": content}]
+                    # Anthropic rejects `reasoning` and image parts in assistant turns.
+                    content_parts = [
+                        part for part in content if part.get("type") == "text" and part.get("text")
+                    ]
                     tool_use_contents = [
                         {
                             "type": "tool_use",
@@ -296,10 +303,9 @@ class AnthropicAdapter(ProviderAdapter):
                             "name": tool_call["function"]["name"],
                             "input": json.loads(tool_call["function"]["arguments"]),
                         }
-                        for tool_call in m["tool_calls"]
+                        for tool_call in tool_calls
                     ]
-                    m["content"] = tool_use_contents
-                    m.pop("tool_calls")
+                    m["content"] = content_parts + tool_use_contents
                 converted_messages.append(m)
             elif m["role"] == "tool":
                 converted_messages.append({
@@ -368,6 +374,12 @@ class AnthropicAdapter(ProviderAdapter):
             if isinstance(tool_choice, dict) and tool_choice.get("type") in ("auto", "any", "tool"):
                 tool_choice["disable_parallel_tool_use"] = True
 
+        # The Messages API rejects `reasoning_effort`; its counterpart is `output_config.effort`,
+        # whose lowest level is "low".
+        if (reasoning_effort := payload.pop("reasoning_effort", None)) is not None:
+            effort = "low" if reasoning_effort in ("none", "minimal") else reasoning_effort
+            payload.setdefault("output_config", {})["effort"] = effort
+
         # Transform response_format for Anthropic structured outputs
         # Anthropic uses output_config.format with {"type": "json_schema", "schema": {...}}
         if response_format := payload.pop("response_format", None):
@@ -386,11 +398,9 @@ class AnthropicAdapter(ProviderAdapter):
                         "outputs (e.g. free-form dict). Falling back to plain text."
                     )
                 else:
-                    payload["output_config"] = {
-                        "format": {
-                            "type": "json_schema",
-                            "schema": schema,
-                        }
+                    payload.setdefault("output_config", {})["format"] = {
+                        "type": "json_schema",
+                        "schema": schema,
                     }
             elif response_format_type == "json_object":
                 # Anthropic has no schema-less JSON mode (its output_config.format
