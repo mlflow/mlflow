@@ -9,6 +9,7 @@ import {
   clearSubmittedIssueDetectionJob,
   ISSUE_DETECTION_JOB_COMPLETED_EVENT,
   ISSUE_DETECTION_JOB_SUBMITTED_EVENT,
+  type IssueDetectionRunReference,
   type SubmittedIssueDetectionJob,
 } from '../../components/experiment-page/components/traces-v3/IssueDetectionJobNotifications';
 import { SEARCH_ISSUES_QUERY_KEY } from '../../components/run-page/hooks/useSearchIssuesQuery';
@@ -20,13 +21,10 @@ import {
   MLFLOW_ISSUE_DETECTION_RESULT_ISSUES_TAG,
   MLFLOW_ISSUE_DETECTION_RESULT_TOTAL_TRACES_TAG,
 } from '../../constants';
-import { DETECTION_RUN_FILTER } from './detectionRunHistory';
+import { DETECTION_RUN_FILTER, EXTERNAL_RUN_POLL_INTERVAL_MS } from './detectionRunHistory';
 import { useIssueDetectionRunStatus } from './useIssueDetectionRunStatus';
 
 export const LATEST_ISSUE_DETECTION_QUERY_KEY = 'LATEST_ISSUE_DETECTION';
-
-// Discover detections started by another user or a schedule while this page is idle.
-const EXTERNAL_RUN_POLL_INTERVAL_MS = 60_000;
 
 /**
  * How long a RUNNING detection run may carry no job ID before it stops counting as in flight.
@@ -142,7 +140,7 @@ export const useLatestIssueDetection = (experimentId: string) => {
   useEffect(() => {
     // Global notifications also observe older concurrent runs, beyond the latest run polled here.
     const onCompleted = (event: Event) => {
-      const completed = (event as CustomEvent<SubmittedIssueDetectionJob>).detail;
+      const completed = (event as CustomEvent<IssueDetectionRunReference>).detail;
       if (completed?.experimentId === experimentId && (completed.workspace ?? null) === workspace) {
         refreshCompletedRun(completed.runId);
       }
