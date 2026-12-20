@@ -113,7 +113,6 @@ from mlflow.protos.service_pb2 import (
     GetGatewayModelDefinition,
     GetGatewaySecretInfo,
     GetLoggedModel,
-    GetScorer,
     GetTrace,
     GetTraceInfoV3,
     LinkPromptsToTrace,
@@ -121,8 +120,6 @@ from mlflow.protos.service_pb2 import (
     ListGatewayEndpoints,
     ListGatewayModelDefinitions,
     ListGatewaySecretInfos,
-    ListScorers,
-    ListScorerVersions,
     LogBatch,
     LogInputs,
     LogLoggedModelParamsRequest,
@@ -3087,158 +3084,72 @@ def test_register_scorer():
         )
 
 
-def test_list_scorers():
-    store = RestStore(lambda: None)
+@pytest.mark.parametrize(
+    ("method", "args", "route", "params"),
+    [
+        ("list_scorers", ("123",), "list", {"experiment_id": "123"}),
+        (
+            "list_scorer_versions",
+            ("123", "judge"),
+            "versions",
+            {"experiment_id": "123", "name": "judge"},
+        ),
+        ("get_scorer", ("123", "judge"), "get", {"experiment_id": "123", "name": "judge"}),
+        (
+            "get_scorer",
+            ("123", "judge", 2),
+            "get",
+            {"experiment_id": "123", "name": "judge", "version": 2},
+        ),
+    ],
+)
+@pytest.mark.parametrize("tags", [None, {"team": "quality"}])
+def test_read_scorer_tags(method, args, route, params, tags):
+    creds = MlflowHostCreds("http://localhost")
+    store = RestStore(lambda: creds)
+    record = {
+        "experiment_id": 123,
+        "scorer_name": "judge",
+        "scorer_version": 2,
+        "serialized_scorer": "{}",
+        "creation_time": "9007199254740993",
+    }
+    if tags is not None:
+        record["tags"] = tags
+    body = {"scorer": record} if route == "get" else {"scorers": [record]}
+    response = mock.Mock(status_code=200, text=json.dumps(body), headers={})
+    with mock.patch("mlflow.utils.rest_utils.http_request", return_value=response) as request:
+        result = getattr(store, method)(*args)
 
-    with mock.patch.object(store, "_call_endpoint") as mock_call_endpoint:
-        experiment_id = "123"
-
-        # Mock response
-        mock_scorer1 = mock.MagicMock()
-        mock_scorer1.experiment_id = 123
-        mock_scorer1.scorer_name = "accuracy_scorer"
-        mock_scorer1.scorer_version = 1
-        mock_scorer1.serialized_scorer = "serialized_accuracy_scorer"
-
-        mock_scorer2 = mock.MagicMock()
-        mock_scorer2.experiment_id = 123
-        mock_scorer2.scorer_name = "safety_scorer"
-        mock_scorer2.scorer_version = 2
-        mock_scorer2.serialized_scorer = "serialized_safety_scorer"
-
-        mock_response = mock.MagicMock()
-        mock_response.scorers = [mock_scorer1, mock_scorer2]
-        mock_call_endpoint.return_value = mock_response
-
-        # Call the method
-        scorers = store.list_scorers(experiment_id)
-
-        # Verify result
-        assert len(scorers) == 2
-        assert scorers[0].scorer_name == "accuracy_scorer"
-        assert scorers[0].scorer_version == 1
-        assert scorers[0]._serialized_scorer == "serialized_accuracy_scorer"
-        assert scorers[1].scorer_name == "safety_scorer"
-        assert scorers[1].scorer_version == 2
-        assert scorers[1]._serialized_scorer == "serialized_safety_scorer"
-
-        # Verify API call
-        mock_call_endpoint.assert_called_once_with(
-            ListScorers,
-            message_to_json(ListScorers(experiment_id=experiment_id)),
-            endpoint="/api/3.0/mlflow/scorers/list",
-        )
-
-
-def test_list_scorer_versions():
-    store = RestStore(lambda: None)
-
-    with mock.patch.object(store, "_call_endpoint") as mock_call_endpoint:
-        experiment_id = "123"
-        name = "accuracy_scorer"
-
-        # Mock response
-        mock_scorer1 = mock.MagicMock()
-        mock_scorer1.experiment_id = 123
-        mock_scorer1.scorer_name = "accuracy_scorer"
-        mock_scorer1.scorer_version = 1
-        mock_scorer1.serialized_scorer = "serialized_accuracy_scorer_v1"
-
-        mock_scorer2 = mock.MagicMock()
-        mock_scorer2.experiment_id = 123
-        mock_scorer2.scorer_name = "accuracy_scorer"
-        mock_scorer2.scorer_version = 2
-        mock_scorer2.serialized_scorer = "serialized_accuracy_scorer_v2"
-
-        mock_response = mock.MagicMock()
-        mock_response.scorers = [mock_scorer1, mock_scorer2]
-        mock_call_endpoint.return_value = mock_response
-
-        # Call the method
-        scorers = store.list_scorer_versions(experiment_id, name)
-
-        # Verify result
-        assert len(scorers) == 2
-        assert scorers[0].scorer_version == 1
-        assert scorers[0]._serialized_scorer == "serialized_accuracy_scorer_v1"
-        assert scorers[1].scorer_version == 2
-        assert scorers[1]._serialized_scorer == "serialized_accuracy_scorer_v2"
-
-        # Verify API call
-        mock_call_endpoint.assert_called_once_with(
-            ListScorerVersions,
-            message_to_json(ListScorerVersions(experiment_id=experiment_id, name=name)),
-            endpoint="/api/3.0/mlflow/scorers/versions",
-        )
+    request.assert_called_once_with(
+        host_creds=creds,
+        endpoint=f"/api/3.0/mlflow/scorers/{route}",
+        method="GET",
+        params=params,
+        raise_on_status=False,
+    )
+    scorer = result if route == "get" else result[0]
+    assert scorer.scorer_name == "judge"
+    assert scorer.creation_time == 9007199254740993
+    assert scorer.tags == (tags or {})
 
 
-def test_get_scorer_with_version():
-    store = RestStore(lambda: None)
+def test_update_scorer_tags():
+    creds = MlflowHostCreds("http://localhost")
+    store = RestStore(lambda: creds)
+    with mock.patch("mlflow.store.tracking.rest_store.call_endpoint") as call:
+        store.update_scorer_tags("123", "judge", {"team": "quality"}, ["old"])
 
-    with mock.patch.object(store, "_call_endpoint") as mock_call_endpoint:
-        experiment_id = "123"
-        name = "accuracy_scorer"
-        version = 2
-
-        # Mock response
-        mock_response = mock.MagicMock()
-        mock_scorer = mock.MagicMock()
-        mock_scorer.experiment_id = 123
-        mock_scorer.scorer_name = "accuracy_scorer"
-        mock_scorer.scorer_version = 2
-        mock_scorer.serialized_scorer = "serialized_accuracy_scorer_v2"
-        mock_scorer.creation_time = 1640995200000
-        mock_response.scorer = mock_scorer
-        mock_call_endpoint.return_value = mock_response
-
-        # Call the method
-        result = store.get_scorer(experiment_id, name, version=version)
-
-        # Verify result
-        assert result._serialized_scorer == "serialized_accuracy_scorer_v2"
-        assert result.scorer_version == 2
-        assert result.scorer_name == "accuracy_scorer"
-
-        # Verify API call
-        mock_call_endpoint.assert_called_once_with(
-            GetScorer,
-            message_to_json(GetScorer(experiment_id=experiment_id, name=name, version=version)),
-            endpoint="/api/3.0/mlflow/scorers/get",
-        )
-
-
-def test_get_scorer_without_version():
-    store = RestStore(lambda: None)
-
-    with mock.patch.object(store, "_call_endpoint") as mock_call_endpoint:
-        experiment_id = "123"
-        name = "accuracy_scorer"
-
-        # Mock response
-        mock_response = mock.MagicMock()
-        mock_scorer = mock.MagicMock()
-        mock_scorer.experiment_id = 123
-        mock_scorer.scorer_name = "accuracy_scorer"
-        mock_scorer.scorer_version = 3
-        mock_scorer.serialized_scorer = "serialized_accuracy_scorer_latest"
-        mock_scorer.creation_time = 1640995200000
-        mock_response.scorer = mock_scorer
-        mock_call_endpoint.return_value = mock_response
-
-        # Call the method
-        result = store.get_scorer(experiment_id, name)
-
-        # Verify result
-        assert result._serialized_scorer == "serialized_accuracy_scorer_latest"
-        assert result.scorer_version == 3
-        assert result.scorer_name == "accuracy_scorer"
-
-        # Verify API call
-        mock_call_endpoint.assert_called_once_with(
-            GetScorer,
-            message_to_json(GetScorer(experiment_id=experiment_id, name=name)),
-            endpoint="/api/3.0/mlflow/scorers/get",
-        )
+    sent_creds, endpoint, method, body, _ = call.call_args.args
+    assert sent_creds == creds
+    assert endpoint == "/api/3.0/mlflow/scorers/update-tags"
+    assert method == "POST"
+    assert json.loads(body) == {
+        "experiment_id": "123",
+        "name": "judge",
+        "tags": {"team": "quality"},
+        "delete_keys": ["old"],
+    }
 
 
 def test_delete_scorer_with_version():
