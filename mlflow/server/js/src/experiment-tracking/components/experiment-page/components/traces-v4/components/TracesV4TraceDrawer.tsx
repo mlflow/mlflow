@@ -9,7 +9,7 @@ import {
   DangerIcon,
 } from '@databricks/design-system';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FormattedMessage } from 'react-intl';
+import { defineMessages, FormattedMessage } from 'react-intl';
 import {
   AssessmentSchemaContextProvider,
   createTraceV4LongIdentifier,
@@ -17,6 +17,7 @@ import {
   ModelTraceExplorer,
   ModelTraceExplorerDrawer,
   ModelTraceExplorerPreferencesProvider,
+  ModelTraceExplorerSkeleton,
   ModelTraceExplorerRunJudgesContextProvider,
   ModelTraceExplorerUpdateTraceContextProvider,
   shouldEnableModelTraceComparisonV2,
@@ -98,6 +99,18 @@ export interface TracesV4TraceDrawerProps {
 }
 
 const SESSION_ID_PREVIEW_LENGTH = 8;
+const LOADING_PREVIEW_MAX_LENGTH = 1000;
+
+const previewMessages = defineMessages({
+  request_preview: {
+    defaultMessage: 'Input preview',
+    description: 'Trace input preview label in the drawer while spans are loading',
+  },
+  response_preview: {
+    defaultMessage: 'Output preview',
+    description: 'Trace output preview label in the drawer while spans are loading',
+  },
+});
 
 /** The id the URL uses for a trace: the V4 long id for UC-backed traces, the bare id otherwise. */
 const idOf = (trace: ModelTraceInfoV3): string =>
@@ -394,8 +407,44 @@ export const TracesV4TraceDrawer = ({
     });
   };
 
-  // The drawer renders its own skeleton while `isLoading`, so this only covers the settled states.
+  const showLoadingPreview =
+    isLoading &&
+    !session &&
+    !isComparisonMode &&
+    Boolean(currentInfo?.request_preview || currentInfo?.response_preview);
+
   const renderBody = () => {
+    if (showLoadingPreview && currentInfo) {
+      return (
+        <ModelTraceExplorerSkeleton
+          preview={
+            <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+              <div role="status" css={{ color: theme.colors.textSecondary }}>
+                <FormattedMessage
+                  defaultMessage="Loading spans…"
+                  description="Status shown above trace previews while the drawer loads spans"
+                />
+              </div>
+              {(['request_preview', 'response_preview'] as const).map((field) => {
+                const value = currentInfo[field];
+                return value ? (
+                  <div key={field}>
+                    <Typography.Text bold>
+                      <FormattedMessage {...previewMessages[field]} />
+                    </Typography.Text>
+                    <div css={{ marginTop: theme.spacing.xs, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                      {value.length > LOADING_PREVIEW_MAX_LENGTH
+                        ? `${value.slice(0, LOADING_PREVIEW_MAX_LENGTH)}…`
+                        : value}
+                    </div>
+                  </div>
+                ) : null;
+              })}
+            </div>
+          }
+        />
+      );
+    }
     if (error) {
       return <TraceLoadError traceId={traceId} />;
     }
@@ -533,7 +582,7 @@ export const TracesV4TraceDrawer = ({
         isPreviousAvailable={isPreviousAvailable}
         isNextAvailable={isNextAvailable}
         renderModalTitle={renderModalTitle}
-        isLoading={isLoading || (isComparisonMode && isCounterpartLoading)}
+        isLoading={!showLoadingPreview && (isLoading || (isComparisonMode && isCounterpartLoading))}
         experimentId={experimentId}
         traceInfo={currentInfo}
         traceComparison={

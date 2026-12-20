@@ -96,6 +96,53 @@ const renderDrawer = ({ traceId, initialUrl = URL }: { traceId?: string; initial
   });
 
 describe('TracesV4TraceDrawer', () => {
+  test('shows row previews while spans load and replaces them with the span explorer', async () => {
+    let releaseTrace = noop;
+    const pendingTrace = new Promise<void>((resolve) => {
+      releaseTrace = resolve;
+    });
+    server.use(
+      rest.get(TRACE_INFO_V3_ENDPOINT, async (_req, res, ctx) => {
+        await pendingTrace;
+        return res(
+          ctx.json({
+            trace: {
+              trace_info: state.trace,
+              spans: [
+                {
+                  name: 'loaded root span',
+                  context: { span_id: 'root', trace_id: ON_PAGE_TRACE.trace_id },
+                  parent_id: null,
+                  start_time: 0,
+                  end_time: 10_000_000,
+                  status: { status_code: 1, description: 'OK' },
+                  attributes: {},
+                  events: [],
+                },
+              ],
+            },
+          }),
+        );
+      }),
+    );
+
+    renderDrawer({ traceId: ON_PAGE_LONG_ID });
+    try {
+      const drawer = within(await findDrawer());
+      expect(drawer.getByText('Input preview')).toBeVisible();
+      expect(drawer.getByText('request for tr-000')).toBeVisible();
+      expect(drawer.getByText('Output preview')).toBeVisible();
+      expect(drawer.getByText('response for tr-000')).toBeVisible();
+      expect(drawer.queryByTestId('timeline-tree-node-root')).not.toBeInTheDocument();
+    } finally {
+      releaseTrace();
+    }
+
+    const drawer = within(await findDrawer());
+    expect(await drawer.findByTestId('timeline-tree-node-root')).toBeVisible();
+    expect(drawer.queryByText('Output preview')).not.toBeInTheDocument();
+  });
+
   test('navigates past duplicate trace IDs in both directions', async () => {
     const nextTrace = makeTaggedTrace('tr-001', {});
     const traces = [ON_PAGE_TRACE, ON_PAGE_TRACE, nextTrace, nextTrace];

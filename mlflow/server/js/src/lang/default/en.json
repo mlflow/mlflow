@@ -7579,6 +7579,10 @@
     "defaultMessage": "Path within the source",
     "description": "Label for an optional skill source subpath"
   },
+  "L0uqSM": {
+    "defaultMessage": "Input preview",
+    "description": "Trace input preview label in the drawer while spans are loading"
+  },
   "L12vyN": {
     "defaultMessage": "The following {count, plural, one {endpoint} other {endpoints}} will be deleted:",
     "description": "Gateway > Bulk delete endpoints modal > Description"
@@ -7830,6 +7834,10 @@
   "LxYgXq": {
     "defaultMessage": "{count, plural, one {# question} other {# questions}}",
     "description": "Review queue header: number of questions the queue asks"
+  },
+  "M+4vVj": {
+    "defaultMessage": "Loading spans…",
+    "description": "Status shown above trace previews while the drawer loads spans"
   },
   "M+83pE": {
     "defaultMessage": "Partial",
@@ -18046,6 +18054,10 @@
   "pm1RNL": {
     "defaultMessage": "Pass",
     "description": "Passing assessment label"
+  },
+  "pn7bw3": {
+    "defaultMessage": "Output preview",
+    "description": "Trace output preview label in the drawer while spans are loading"
   },
   "pnTVsq": {
     "defaultMessage": "{count, plural, one {# improvement} other {# improvements}}",
