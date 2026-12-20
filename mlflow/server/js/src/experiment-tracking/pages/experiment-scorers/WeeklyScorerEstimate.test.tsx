@@ -3,32 +3,21 @@ import { render, screen } from '@testing-library/react';
 import { IntlProvider } from '@databricks/i18n';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { searchMlflowTracesQueryFn } from '@databricks/web-shared/genai-traces-table';
-import { rest } from 'msw';
 import { QueryClient, QueryClientProvider } from '../../../common/utils/reactQueryHooks';
-import { setupServer } from '../../../common/utils/setup-msw';
 import { WeeklyScorerEstimate } from './WeeklyScorerEstimate';
 
 jest.mock('@databricks/web-shared/genai-traces-table', () => ({
   searchMlflowTracesQueryFn: jest.fn(),
-  shouldUseTracesV4API: () => false,
 }));
 
-const server = setupServer();
-
-test('applies the sample rate, then reports a lower bound when filtered trace search reaches its cap', async () => {
-  server.use(
-    rest.post('ajax-api/3.0/mlflow/traces/metrics', async (req, res, ctx) => {
-      const body = await req.json();
-      expect(body.metric_name).toBe('trace_count');
-      expect(body.end_time_ms - body.start_time_ms).toBe(7 * 24 * 60 * 60 * 1000);
-      return res(ctx.json({ data_points: [{ values: { COUNT: 40 } }] }));
-    }),
-  );
-  jest
-    .mocked(searchMlflowTracesQueryFn)
-    .mockImplementation(async ({ limit }) =>
-      Array.from({ length: limit ?? 0 }, () => ({}) as Awaited<ReturnType<typeof searchMlflowTracesQueryFn>>[number]),
-    );
+test('excludes evaluation runs with and without a filter and reports a lower bound at the search cap', async () => {
+  jest.mocked(searchMlflowTracesQueryFn).mockImplementation(async ({ filter, limit }) => {
+    const bounds = filter?.match(/timestamp_ms >= (\d+) AND timestamp_ms < (\d+)/);
+    expect(Number(bounds?.[2]) - Number(bounds?.[1])).toBe(7 * 24 * 60 * 60 * 1000);
+    expect(filter).toContain('metadata.`mlflow.sourceRun` IS NULL');
+    const count = filter?.includes("status = 'OK'") ? (limit ?? 0) : 40;
+    return Array.from({ length: count }, () => ({}) as Awaited<ReturnType<typeof searchMlflowTracesQueryFn>>[number]);
+  });
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const renderEstimate = (filter?: string) => (
@@ -48,7 +37,7 @@ test('applies the sample rate, then reports a lower bound when filtered trace se
   expect(await screen.findByText('Estimated weekly judge runs: at least 125')).toBeInTheDocument();
   expect(searchMlflowTracesQueryFn).toHaveBeenCalledWith(
     expect.objectContaining({
-      filter: expect.stringMatching(/timestamp_ms >= \d+ AND timestamp_ms < \d+ AND status = 'OK'/),
+      filter: expect.stringContaining("metadata.`mlflow.sourceRun` IS NULL AND status = 'OK'"),
       limit: 500,
     }),
   );
