@@ -3351,6 +3351,10 @@
     "defaultMessage": "No matching users",
     "description": "Review queue: no users match the owner search"
   },
+  "8O8CY1": {
+    "defaultMessage": "No runs yet",
+    "description": "Issues header > No previous detection runs"
+  },
   "8Oqhz5": {
     "defaultMessage": "Copy failed — clipboard unavailable.",
     "description": "Error toast shown when copying a saved experiment view share link fails"
@@ -4338,6 +4342,10 @@
   "BKcEJt": {
     "defaultMessage": "{count, plural, one {# trace} other {# traces}}",
     "description": "Experiment issues tab > List row > Number of traces the issue affects"
+  },
+  "BL8FMt": {
+    "defaultMessage": "The last run checked {count, plural, one {# trace} other {# traces}}.",
+    "description": "Issues header > Number of traces checked by the latest detection"
   },
   "BMUd0e": {
     "defaultMessage": "Create evaluation datasets in order to iteratively evaluate and improve your app. For example, build a dataset from production traces with negative feedback. {learnMoreLink}",
@@ -7279,6 +7287,10 @@
     "defaultMessage": "The dataset may have been deleted, or you may not have access to it.",
     "description": "Body shown when the V2 evaluation dataset detail page fails to fetch its dataset"
   },
+  "KhdQj0": {
+    "defaultMessage": "Scheduled runs are off.",
+    "description": "Issues header > Detection schedule status"
+  },
   "KhkUNo": {
     "defaultMessage": "Relative change is unavailable because the baseline is zero.",
     "description": "Tooltip explanation for a comparison against a zero baseline"
@@ -9743,6 +9755,10 @@
     "defaultMessage": "Cancel",
     "description": "Cancel button text for creating model in the model registry"
   },
+  "SClAT7": {
+    "defaultMessage": "{lastRun} · {cadence}",
+    "description": "Issues header > Latest detection run and the configured schedule cadence"
+  },
   "SFfu70": {
     "defaultMessage": "Select a version",
     "description": "Placeholder for the version picker on the playground prompt-registry modal"
@@ -9786,6 +9802,10 @@
   "SJk8DQ": {
     "defaultMessage": "Pre-built LLM-as-a-judge ({templateCount})",
     "description": "Label for pre-built LLM judge type filter option"
+  },
+  "SK8kYZ": {
+    "defaultMessage": "Not scheduled",
+    "description": "Issues header > Detection schedule is off"
   },
   "SKxS0C": {
     "defaultMessage": "No questions configured for this queue.",
@@ -9850,6 +9870,10 @@
   "SYa+JC": {
     "defaultMessage": "Select a prompt",
     "description": "Placeholder for the prompt picker on the playground prompt-registry modal"
+  },
+  "SZM9FN": {
+    "defaultMessage": "Last run {age}",
+    "description": "Issues header > Time since the latest detection started"
   },
   "SZQjTs": {
     "defaultMessage": "Result",
@@ -9926,6 +9950,10 @@
   "SpBqON": {
     "defaultMessage": "Improvement",
     "description": "Improvement outcome option"
+  },
+  "SpDn57": {
+    "defaultMessage": "Last run",
+    "description": "Issues header > Latest detection time unavailable"
   },
   "SqV8Km": {
     "defaultMessage": "Human",

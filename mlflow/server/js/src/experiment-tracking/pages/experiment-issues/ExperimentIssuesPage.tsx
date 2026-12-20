@@ -344,6 +344,11 @@ const ExperimentIssuesContent = ({ experimentId }: { experimentId: string }) => 
             onSearchClear={controls.search.clear}
             isDetecting={isDetectionButtonLoading}
             detectionEnabled={detectionEnabled}
+            lastRun={{
+              startedAt: detection.run?.info.start_time,
+              traceCount: detection.result.total_traces_analyzed,
+              isUnknown: detection.isLoading || Boolean(detection.error) || detection.submissionStalled,
+            }}
             onRunDetection={startDetection}
             onCancelDetection={onCancelDetection}
           />
