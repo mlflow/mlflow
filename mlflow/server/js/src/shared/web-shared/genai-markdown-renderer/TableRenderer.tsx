@@ -1,7 +1,7 @@
 import React from 'react';
 import { useVirtual } from 'react-virtual';
 
-import { Table, TableCell, TableHeader, TableRow } from '@databricks/design-system';
+import { Table, TableCell, TableHeader, TableRow, useDesignSystemTheme } from '@databricks/design-system';
 
 import type { ReactMarkdownProps } from './types';
 
@@ -77,6 +77,7 @@ const MAX_TABLE_HEIGHT = 420;
 const OVERSCAN = 20;
 
 const VirtualizedTable = ({ header, rows }: { header: React.ReactNode; rows: React.ReactNode[] }) => {
+  const { theme } = useDesignSystemTheme();
   const parentRef = React.useRef<HTMLDivElement>(null);
 
   const rowVirtualizer = useVirtual({
@@ -95,9 +96,9 @@ const VirtualizedTable = ({ header, rows }: { header: React.ReactNode; rows: Rea
         overflow: 'auto',
         maxHeight: MAX_TABLE_HEIGHT,
         border: '1px solid',
-        borderColor: 'var(--db-border-base)',
-        borderRadius: 'var(--db-shape-container-small)',
-        marginBottom: 'var(--db-space-4)',
+        borderColor: `var(--db-border-base, ${theme.colors.border})`,
+        borderRadius: `var(--db-shape-container-small, ${theme.borders.borderRadiusMd}px)`,
+        marginBottom: `var(--db-space-4, ${theme.spacing.md}px)`,
         zIndex: 0, // Ensure the raised header doesn't cover elements outside the table
       }}
     >
@@ -144,12 +145,20 @@ const VirtualizedTable = ({ header, rows }: { header: React.ReactNode; rows: Rea
 };
 
 export const VirtualizedTableRow = ({ children, node }: ReactMarkdownProps<'tr'>) => {
+  const { theme } = useDesignSystemTheme();
   // @ts-expect-error Property 'tagName' does not exist on type 'ElementContent
   const isHeader = node?.children.some((child) => child.tagName === 'th');
   return (
     <TableRow
       style={
-        isHeader ? { position: 'sticky', top: 0, zIndex: 1, backgroundColor: 'var(--db-surface-base)' } : undefined
+        isHeader
+          ? {
+              position: 'sticky',
+              top: 0,
+              zIndex: 1,
+              backgroundColor: `var(--db-surface-base, ${theme.colors.backgroundPrimary})`,
+            }
+          : undefined
       }
       children={children}
       isHeader={isHeader}
@@ -158,6 +167,7 @@ export const VirtualizedTableRow = ({ children, node }: ReactMarkdownProps<'tr'>
 };
 
 export const VirtualizedTableCell = ({ children, node }: ReactMarkdownProps<'td' | 'th'>) => {
+  const { theme } = useDesignSystemTheme();
   const isHeader = node?.tagName === 'th';
 
   if (isHeader) {
@@ -165,7 +175,11 @@ export const VirtualizedTableCell = ({ children, node }: ReactMarkdownProps<'td'
       <TableHeader
         data-testid="virtualized-table-header"
         componentId="virtualized-table-header"
-        css={{ paddingLeft: 'var(--db-space-2)', borderColor: 'var(--db-border-base)', color: 'var(--db-text-base)' }}
+        css={{
+          paddingLeft: `var(--db-space-2, ${theme.spacing.sm}px)`,
+          borderColor: `var(--db-border-base, ${theme.colors.border})`,
+          color: `var(--db-text-base, ${theme.colors.textPrimary})`,
+        }}
         children={children}
       />
     );
