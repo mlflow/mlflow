@@ -138,7 +138,7 @@ const SelectedSpanWrapper = ({ modelTrace }: { modelTrace: ModelTrace }) => (
 describe('ModelTraceExplorerViewStateProvider refreshed selection', () => {
   it('keeps controls and row-state consumers stable when the trace tree refreshes', async () => {
     let renders = 0;
-    const SliceReader = memo(() => {
+    const SliceReader = memo(function SliceReader() {
       const controls = useModelTraceExplorerViewControls();
       const rowState = useModelTraceExplorerSpanRowState();
       renders += 1;
