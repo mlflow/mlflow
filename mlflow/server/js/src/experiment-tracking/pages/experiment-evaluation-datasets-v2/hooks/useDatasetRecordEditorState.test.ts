@@ -18,6 +18,35 @@ describe('useDatasetRecordEditorState', () => {
     expect(result.current.parsed).toEqual({ foo: 'baz' });
   });
 
+  test('shares valid YAML edits with JSON and resets both formats on discard', () => {
+    const { result } = renderHook(() => useDatasetRecordEditorState({ recordId: 'r1', initialValue: { foo: 'bar' } }));
+    act(() => result.current.setYamlText('# draft\nfoo: baz'));
+    expect(result.current.yamlDraft).toBe('# draft\nfoo: baz');
+    expect(result.current.parsed).toEqual({ foo: 'baz' });
+    expect(JSON.parse(result.current.text)).toEqual({ foo: 'baz' });
+    expect(result.current.isDirty).toBe(true);
+    act(() => result.current.reset());
+    expect(result.current.yamlDraft).toBeUndefined();
+    expect(result.current.parsed).toEqual({ foo: 'bar' });
+    expect(result.current.isDirty).toBe(false);
+  });
+
+  test.each(['foo: [', '- item', 'foo: &loop {self: *loop}', 'foo: .inf'])(
+    'keeps the invalid YAML draft %s and prevents save',
+    (source) => {
+      const { result } = renderHook(() =>
+        useDatasetRecordEditorState({ recordId: 'r1', initialValue: { foo: 'bar' } }),
+      );
+      act(() => result.current.setYamlText(source));
+      expect(result.current.yamlDraft).toBe(source);
+      expect(result.current.isDirty).toBe(true);
+      expect(result.current.isValid).toBe(false);
+      expect(result.current.parsed).toBeUndefined();
+      act(() => result.current.setYamlText('foo: fixed'));
+      expect(result.current.parsed).toEqual({ foo: 'fixed' });
+    },
+  );
+
   test('invalid JSON marks the state invalid and clears parsed', () => {
     const { result } = renderHook(() => useDatasetRecordEditorState({ recordId: 'r1', initialValue: { foo: 'bar' } }));
     act(() => result.current.setText('{not json'));

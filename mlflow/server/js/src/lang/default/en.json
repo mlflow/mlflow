@@ -5895,6 +5895,10 @@
     "defaultMessage": "Context sufficiency",
     "description": "Evaluation results > known type of evaluation result assessment > context sufficiency assessment. Used to indicate if the retrieved context is sufficient to generate the expected response. Label displayed if user provided custom value, e.g. \"Context Sufficiency: mostly sufficient\""
   },
+  "GRhIlj": {
+    "defaultMessage": "JSON",
+    "description": "JSON editor for an evaluation dataset record field"
+  },
   "GRodhL": {
     "defaultMessage": "Expand evidence for {traceName}",
     "description": "Experiment issues tab > Evidence card > Expand evidence"
@@ -9426,6 +9430,10 @@
   "R9nMcB": {
     "defaultMessage": "Unable to load issues",
     "description": "Experiment Issues load error"
+  },
+  "RB06/2": {
+    "defaultMessage": "YAML",
+    "description": "YAML editor for an evaluation dataset record field"
   },
   "RBHuOR": {
     "defaultMessage": "(no messages)",
@@ -14783,6 +14791,10 @@
     "defaultMessage": "Group traces by session",
     "description": "Accessible label for the group by session button in the V4 traces table toolbar"
   },
+  "hFeh2k": {
+    "defaultMessage": "Pretty",
+    "description": "Pretty view for an evaluation dataset record field"
+  },
   "hG5L13": {
     "defaultMessage": "Cost",
     "description": "Trace cost column"
@@ -15290,6 +15302,10 @@
   "ibiFqC": {
     "defaultMessage": "Value",
     "description": "Table header for the JSON property value column in the collapsible JSON viewer"
+  },
+  "ibslAL": {
+    "defaultMessage": "{field} format",
+    "description": "Accessible label for the dataset field format menu"
   },
   "ic8x74": {
     "defaultMessage": "Quality Insights",
@@ -18122,6 +18138,10 @@
   "rDIzM4": {
     "defaultMessage": "This passphrase protects encryption keys and should never be shared. {securityNote}",
     "description": "AI Gateway setup guide > Passphrase warning"
+  },
+  "rDrRBg": {
+    "defaultMessage": "Invalid YAML",
+    "description": "Inline error shown when a dataset record field is not a valid YAML mapping"
   },
   "rDxqAu": {
     "defaultMessage": "Response",

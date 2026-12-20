@@ -835,6 +835,8 @@ module.exports = {
   "mlflow.eval-datasets-v2.records.tag.pill-tooltip": "",
   "mlflow.eval-datasets-v2.side-panel.close": "",
   "mlflow.eval-datasets-v2.side-panel.discard-prompt": "",
+  "mlflow.eval-datasets-v2.side-panel.field-format": "",
+  "mlflow.eval-datasets-v2.side-panel.field-format-options": "",
   "mlflow.eval-datasets-v2.side-panel.source-trace-link": "",
   "mlflow.eval-datasets-v2.trace-modal": "",
   "mlflow.eval-datasets-v2.used-by-runs.close": "",
