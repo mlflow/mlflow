@@ -1,6 +1,7 @@
 import {
   DEFAULT_TRACES_V4_TIME_LABEL,
   getStartEndForLabel,
+  type TracesV4TimeLabel,
 } from '../../../components/experiment-page/components/traces-v4/utils/timeRange';
 
 export enum TimeUnit {
@@ -32,16 +33,17 @@ export interface GenAIOverviewTimeRange {
   endTimeMs: number;
 }
 
+export function createGenAIOverviewTimeRangeForLabel(dateNow: Date, label: TracesV4TimeLabel): GenAIOverviewTimeRange {
+  const { startTime, endTime } = getStartEndForLabel(dateNow, label);
+  if (!startTime || !endTime) {
+    throw new Error('The overview chart requires both time bounds');
+  }
+  return { startTimeMs: Date.parse(startTime), endTimeMs: Date.parse(endTime) };
+}
+
 export function createGenAIOverviewTimeRange(dateNow: Date, useRollingSevenDayRange: boolean): GenAIOverviewTimeRange {
   if (useRollingSevenDayRange) {
-    const { startTime, endTime } = getStartEndForLabel(dateNow, DEFAULT_TRACES_V4_TIME_LABEL);
-    if (!startTime || !endTime) {
-      throw new Error('The default Traces time range must have start and end times');
-    }
-    return {
-      startTimeMs: new Date(startTime).getTime(),
-      endTimeMs: new Date(endTime).getTime(),
-    };
+    return createGenAIOverviewTimeRangeForLabel(dateNow, DEFAULT_TRACES_V4_TIME_LABEL);
   }
 
   const endTimeMs = Date.UTC(dateNow.getUTCFullYear(), dateNow.getUTCMonth(), dateNow.getUTCDate(), 23, 59, 59, 999);

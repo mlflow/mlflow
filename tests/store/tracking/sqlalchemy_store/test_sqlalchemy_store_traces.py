@@ -765,6 +765,8 @@ def test_search_traces_order_by_nullable_attribute(store, direction):
         # Search by name
         ("name = 'aaa'", ["tr-1"]),
         ("name != 'aaa'", ["tr-4", "tr-3", "tr-2", "tr-0"]),
+        ("name IN ('aaa', 'bbb')", ["tr-2", "tr-1"]),
+        ("trace.name NOT IN ('aaa')", ["tr-4", "tr-3", "tr-2", "tr-0"]),
         # Search by status
         ("status = 'OK'", ["tr-4", "tr-3", "tr-0"]),
         ("status != 'OK'", ["tr-2", "tr-1"]),
@@ -858,7 +860,7 @@ def test_search_traces_uses_narrow_child_projections(store: SqlAlchemyStore):
         ("invalid = 'foo'", r"Invalid attribute key 'invalid'"),
         ("trace.tags.foo = 'bar'", r"Invalid attribute key 'tags\.foo'"),
         ("trace.status < 'OK'", r"Invalid comparator '<'"),
-        ("name IN ('foo', 'bar')", r"Invalid comparator 'IN'"),
+        ("tag.fruit IN ('apple')", r"Invalid comparator 'IN' for tag 'fruit'"),
     ],
 )
 def test_search_traces_with_invalid_filter(store_with_traces, filter_string, error):

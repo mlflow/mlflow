@@ -50,7 +50,7 @@ Take `<run_id>` from `run.info.run_id` in the second response. Read a run's tags
 
 ## Gotchas
 
-- The shared tagging UI is off by default (`shouldUseSharedTaggingUI` returns `false` in `mlflow/server/js/src/common/utils/FeatureUtils.ts`), so the older "Add/Edit tags" modal opens. If that flag changes, the modal and its labels change too.
+- The shared tagging UI is off by default (`shouldUseSharedTaggingUI` returns `false` in [mlflow/server/js/src/common/utils/FeatureUtils.ts](../../../../mlflow/server/js/src/common/utils/FeatureUtils.ts)), so the older "Add/Edit tags" modal opens. If that flag changes, the modal and its labels change too.
 - The run tag editor requires a value. A key with no value cannot be saved.
 - "Save tags" stays disabled until you add or remove a tag. For a new tag, click "Add tag" first, or the save does nothing.
 - The unsaved-tag popover on "Save tags" only opens when a tag is already staged with "Add tag" and a second key and value are typed but not added. The popover offers a "Yes, save and close" button.

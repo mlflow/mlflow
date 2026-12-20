@@ -1,6 +1,13 @@
 import { describe, expect, jest, test } from '@jest/globals';
 import { FilterOp, type FilterClause } from '@databricks/web-shared/traces-table';
-import { compileFilterModel, compileTagFilters } from './filterModel';
+import { renderHook } from '@testing-library/react';
+import { IntlProvider } from '@databricks/i18n';
+import {
+  compileFilterModel,
+  compileTagFilters,
+  isSupportedFilterClause,
+  useMlflowTraceFilterFields,
+} from './filterModel';
 
 // These tests cover the filter fields with the new eval runs UI off; filterModel.newEvalRunsUi.test.tsx covers it on.
 jest.mock('@mlflow/mlflow/src/common/utils/FeatureUtils', () => ({
@@ -362,5 +369,15 @@ describe('single-quote escaping in compiled clauses', () => {
     },
   ])('escapes the value for $name', ({ clause, expected }) => {
     expect(compileFilterModel([clause])).toEqual([expected]);
+  });
+});
+
+describe('IN operator with the new evaluation runs UI off', () => {
+  test('is neither offered nor compiled', () => {
+    const { result } = renderHook(() => useMlflowTraceFilterFields(), {
+      wrapper: ({ children }) => <IntlProvider locale="en">{children}</IntlProvider>,
+    });
+    expect(result.current.some((field) => field.operators.includes(FilterOp.IN))).toBe(false);
+    expect(compileFilterModel([{ field: 'state', operator: FilterOp.IN, value: '', values: ['OK'] }])).toEqual([]);
   });
 });

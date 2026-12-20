@@ -22,6 +22,8 @@ export const ExperimentEvaluationRunsTableActions = ({
   setIsComparisonMode,
   onFilterChartToSelectedRuns,
   isChartFilteredToSelection = false,
+  onDownloadSelectedRuns,
+  isDownloadingSelectedRuns,
 }: {
   rowSelection: RowSelectionState;
   setRowSelection: (selection: RowSelectionState) => void;
@@ -39,6 +41,8 @@ export const ExperimentEvaluationRunsTableActions = ({
   setIsComparisonMode?: (isComparisonMode: boolean) => void;
   onFilterChartToSelectedRuns?: () => void;
   isChartFilteredToSelection?: boolean;
+  onDownloadSelectedRuns?: () => void;
+  isDownloadingSelectedRuns?: boolean;
 }) => {
   const intl = useIntl();
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
@@ -174,6 +178,19 @@ export const ExperimentEvaluationRunsTableActions = ({
           >
             <FormattedMessage defaultMessage="Rename" description="Rename evaluation runs action" />
           </DropdownMenu.Item>
+          {onDownloadSelectedRuns && !noRunsSelected && (
+            <DropdownMenu.Item
+              componentId="mlflow.eval-runs.actions.download-selected"
+              onSelect={onDownloadSelectedRuns}
+              disabled={isDownloadingSelectedRuns}
+            >
+              <FormattedMessage
+                defaultMessage="Download {numRuns, plural, one {# selected run} other {# selected runs}}"
+                description="Action to download selected evaluation runs as CSV"
+                values={{ numRuns: selectedRunUuids.length }}
+              />
+            </DropdownMenu.Item>
+          )}
           {/*
             The Trigger above is disabled when no runs are selected, so this item is normally
             unreachable in that state. We keep the item-level disabled guard (and tooltip, matching

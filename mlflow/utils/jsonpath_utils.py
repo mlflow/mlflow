@@ -61,6 +61,11 @@ def _parse_path(path: str) -> list[str | None]:
     return parts
 
 
+def has_wildcard(path: str) -> bool:
+    """Check for an unquoted wildcard segment, excluding literal or partial keys."""
+    return None in _parse_path(path)
+
+
 def jsonpath_extract_values(obj: dict[str, Any], path: str) -> list[Any]:
     """
     Extract values from nested dict using JSONPath-like dot notation with * wildcard support.
@@ -182,9 +187,9 @@ def validate_field_paths(
 
     for path in field_paths:
         # Skip validation for paths with wildcards - they'll be expanded later
-        parts = _parse_path(path)
-        if None in parts:
+        if has_wildcard(path):
             continue
+        parts = _parse_path(path)
 
         if not any(next(_find_matches(sample, parts), None) is not None for sample in samples):
             invalid_paths.append(path)

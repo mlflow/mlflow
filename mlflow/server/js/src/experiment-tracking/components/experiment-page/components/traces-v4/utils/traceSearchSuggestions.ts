@@ -64,6 +64,9 @@ const compareText = (left: string, right: string): number => (left < right ? -1 
 
 const quoteString = (value: string): string => `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
 
+/** Formats an `IN` clause's value list, e.g. `('a', 'b')`. */
+export const formatTraceSearchValueList = (values: string[]): string => `(${values.map(quoteString).join(', ')})`;
+
 const quotePart = (value: string): string => (/^[A-Za-z0-9_.:/+-]+$/.test(value) ? value : quoteString(value));
 
 /** Format a field and optional key using the trace search language's canonical spelling. */
