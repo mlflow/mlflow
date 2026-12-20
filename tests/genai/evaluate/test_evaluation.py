@@ -5,6 +5,7 @@ import json
 import logging
 import queue
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -872,6 +873,50 @@ def test_evaluate_passed_checks_retrieval_relevance_document_verdicts(
     assert result.result_df["retrieval_relevance/precision/value"].tolist() == [precision]
     assert result.passed is (expected_reason == "")
     assert result.reason == expected_reason
+
+
+def test_evaluate_passed_ignores_earlier_evaluation_of_the_same_traces_in_the_run(server_config):
+    @mlflow.trace
+    def agent(question):
+        return "Support is open 24/7."
+
+    agent("When is support open?")
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+
+    verdicts = iter(["no", "yes"])
+
+    @scorer
+    def judged(outputs):
+        return next(verdicts)
+
+    with mlflow.start_run():
+        first = mlflow.genai.evaluate(data=[trace], scorers=[judged])
+        second = mlflow.genai.evaluate(data=[trace], scorers=[judged])
+    assert first.run_id == second.run_id
+    assert not first.passed
+    assert second.passed, second.reason
+
+
+@pytest.mark.parametrize("strict_finishes_last", [True, False])
+def test_evaluate_passed_applies_each_scorers_pass_if_to_same_name_feedback(
+    server_config, strict_finishes_last
+):
+    @scorer(pass_if=lambda v: v >= 0.5)
+    def lenient(outputs):
+        if not strict_finishes_last:
+            time.sleep(0.2)
+        return Feedback(name="quality", value=0.6)
+
+    @scorer(pass_if=lambda v: v >= 0.8)
+    def strict(outputs):
+        if strict_finishes_last:
+            time.sleep(0.2)
+        return Feedback(name="quality", value=0.9)
+
+    result = mlflow.genai.evaluate(
+        data=[{"inputs": {"q": "a"}, "outputs": "b"}], scorers=[lenient, strict]
+    )
+    assert result.passed, result.reason
 
 
 @pytest.mark.parametrize(

@@ -11,10 +11,12 @@ from mlflow.genai.judges import CategoricalRating
 from mlflow.tracing.constant import AssessmentMetadataKey
 
 
-def _logged_feedback(name, value, run_id="r1"):
+def _logged_feedback(assessment_id, name, value, run_id="r1", valid=True):
     feedback = Feedback(
         name=name, value=value, metadata={AssessmentMetadataKey.SOURCE_RUN_ID: run_id}
     )
+    feedback.assessment_id = assessment_id
+    feedback.valid = valid
     return feedback.to_dictionary()
 
 
@@ -252,7 +254,10 @@ def test_every_same_name_feedback_is_checked(verdicts):
         {
             "trace_id": "tr-1",
             "retrieval_groundedness/value": verdicts[-1],
-            "assessments": [_logged_feedback("retrieval_groundedness", v) for v in verdicts],
+            "assessments": [
+                _logged_feedback(f"a-{i}", "retrieval_groundedness", v)
+                for i, v in enumerate(verdicts)
+            ],
         }
     ])
     result = EvaluationResult(
@@ -260,18 +265,23 @@ def test_every_same_name_feedback_is_checked(verdicts):
         metrics={},
         result_df=df,
         scorer_feedback_names_by_trace={"tr-1": {"retrieval_groundedness"}},
+        checked_feedback_by_trace={
+            "tr-1": {"a-0": "retrieval_groundedness", "a-1": "retrieval_groundedness"}
+        },
     )
     assert result.reason == "retrieval_groundedness: value='no'"
 
 
-def test_same_name_feedback_from_another_run_is_not_checked():
+@pytest.mark.parametrize("run_id", ["r1", "other-run"])
+def test_feedback_not_logged_by_this_evaluation_is_not_checked(run_id):
+    # An earlier evaluate() call in the same run also logs feedback with this run's ID.
     df = pd.DataFrame([
         {
             "trace_id": "tr-1",
-            "judged/value": "no",
+            "judged/value": "yes",
             "assessments": [
-                _logged_feedback("judged", "yes"),
-                _logged_feedback("judged", "no", run_id="other-run"),
+                _logged_feedback("a-old", "judged", "no", run_id=run_id),
+                _logged_feedback("a-new", "judged", "yes"),
             ],
         }
     ])
@@ -280,6 +290,27 @@ def test_same_name_feedback_from_another_run_is_not_checked():
         metrics={},
         result_df=df,
         scorer_feedback_names_by_trace={"tr-1": {"judged"}},
+        checked_feedback_by_trace={"tr-1": {"a-new": "judged"}},
+    )
+    assert result.passed, result.reason
+
+
+def test_overridden_feedback_is_not_checked():
+    df = pd.DataFrame([
+        {
+            "trace_id": "tr-1",
+            "judged/value": "yes",
+            "assessments": [
+                _logged_feedback("a-0", "judged", "no", valid=False),
+                _logged_feedback("a-1", "judged", "yes"),
+            ],
+        }
+    ])
+    result = EvaluationResult(
+        run_id="r1",
+        metrics={},
+        result_df=df,
+        checked_feedback_by_trace={"tr-1": {"a-0": "judged", "a-1": "judged"}},
     )
     assert result.passed, result.reason
 
@@ -289,13 +320,48 @@ def test_pass_if_is_applied_to_every_same_name_feedback():
         {
             "trace_id": "tr-1",
             "score/value": 0.9,
-            "assessments": [_logged_feedback("score", 0.5), _logged_feedback("score", 0.9)],
+            "assessments": [
+                _logged_feedback("a-0", "score", 0.5),
+                _logged_feedback("a-1", "score", 0.9),
+            ],
         }
     ])
     result = EvaluationResult(
-        run_id="r1", metrics={}, result_df=df, pass_criteria={"score": lambda v: v >= 0.8}
+        run_id="r1",
+        metrics={},
+        result_df=df,
+        pass_criteria={"score": lambda v: v >= 0.8},
+        checked_feedback_by_trace={"tr-1": {"a-0": "score", "a-1": "score"}},
     )
     assert result.reason == "score: value=0.5"
+
+
+@pytest.mark.parametrize("strict_last", [True, False])
+def test_pass_if_is_resolved_from_each_same_name_feedbacks_producing_scorer(strict_last):
+    feedbacks = [
+        _logged_feedback("a-lenient", "quality", 0.6),
+        _logged_feedback("a-strict", "quality", 0.9),
+    ]
+    if not strict_last:
+        feedbacks.reverse()
+    df = pd.DataFrame([
+        {
+            "trace_id": "tr-1",
+            "quality/value": feedbacks[-1]["feedback"]["value"],
+            "assessments": feedbacks,
+        }
+    ])
+    result = EvaluationResult(
+        run_id="r1",
+        metrics={},
+        result_df=df,
+        pass_criteria={"lenient": lambda v: v >= 0.5, "strict": lambda v: v >= 0.8},
+        scorer_names_by_feedback_by_trace={
+            "tr-1": {"quality": "strict" if strict_last else "lenient"}
+        },
+        checked_feedback_by_trace={"tr-1": {"a-lenient": "lenient", "a-strict": "strict"}},
+    )
+    assert result.passed, result.reason
 
 
 @pytest.mark.parametrize(
@@ -313,8 +379,11 @@ def test_metric_only_feedback_is_not_checked(verdicts, expected_reason):
             "retrieval_relevance/value": verdicts[-1],
             "retrieval_relevance/precision/value": precision,
             "assessments": [
-                _logged_feedback("retrieval_relevance/precision", precision),
-                *(_logged_feedback("retrieval_relevance", v) for v in verdicts),
+                _logged_feedback("a-precision", "retrieval_relevance/precision", precision),
+                *(
+                    _logged_feedback(f"a-{i}", "retrieval_relevance", v)
+                    for i, v in enumerate(verdicts)
+                ),
             ],
         }
     ])
@@ -322,10 +391,66 @@ def test_metric_only_feedback_is_not_checked(verdicts, expected_reason):
         run_id="r1",
         metrics={},
         result_df=df,
-        metric_only_feedback_names={"retrieval_relevance/precision"},
+        scorer_names_by_feedback_by_trace={
+            "tr-1": {
+                "retrieval_relevance": "retrieval_relevance",
+                "retrieval_relevance/precision": "retrieval_relevance",
+            }
+        },
+        metric_only_feedback_names={"retrieval_relevance/precision": "retrieval_relevance"},
+        checked_feedback_by_trace={
+            "tr-1": {f"a-{i}": "retrieval_relevance" for i in range(len(verdicts))}
+        },
     )
     assert result.passed is (expected_reason == "")
     assert result.reason == expected_reason
+
+
+def test_metric_only_feedback_is_skipped_in_cell_fallback():
+    df = pd.DataFrame([
+        {
+            "trace_id": "tr-1",
+            "retrieval_relevance/value": "yes",
+            "retrieval_relevance/precision/value": 0.5,
+        }
+    ])
+    result = EvaluationResult(
+        run_id="r1",
+        metrics={},
+        result_df=df,
+        scorer_names_by_feedback_by_trace={
+            "tr-1": {
+                "retrieval_relevance": "retrieval_relevance",
+                "retrieval_relevance/precision": "retrieval_relevance",
+            }
+        },
+        metric_only_feedback_names={"retrieval_relevance/precision": "retrieval_relevance"},
+    )
+    assert result.passed, result.reason
+
+
+def test_same_name_feedback_from_another_scorer_than_metric_only_one_is_checked():
+    df = pd.DataFrame([
+        {
+            "trace_id": "tr-1",
+            "retrieval_relevance/value": "yes",
+            "retrieval_relevance/precision/value": 0.4,
+            "assessments": [
+                _logged_feedback("a-rr", "retrieval_relevance", "yes"),
+                _logged_feedback("a-rr-precision", "retrieval_relevance/precision", 1.0),
+                _logged_feedback("a-custom", "retrieval_relevance/precision", 0.4),
+            ],
+        }
+    ])
+    result = EvaluationResult(
+        run_id="r1",
+        metrics={},
+        result_df=df,
+        pass_criteria={"custom": lambda v: v >= 0.8},
+        metric_only_feedback_names={"retrieval_relevance/precision": "retrieval_relevance"},
+        checked_feedback_by_trace={"tr-1": {"a-rr": "retrieval_relevance", "a-custom": "custom"}},
+    )
+    assert result.reason == "retrieval_relevance/precision: value=0.4"
 
 
 def test_pass_if_raising_is_reported_not_propagated():

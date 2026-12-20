@@ -759,6 +759,7 @@ def run(
         for mt_result in multi_turn_eval_results.get(trace_id, []):
             result.assessments.extend(mt_result.assessments)
             result.scorer_names_by_feedback.update(mt_result.scorer_names_by_feedback)
+            result.feedback_scorer_names.extend(mt_result.feedback_scorer_names)
 
     # Link traces to the run if the backend support it
     batch_link_traces_to_run(run_id=run_id, eval_results=eval_results)
@@ -865,7 +866,7 @@ def run(
 
     # RetrievalRelevance passes on its per-document verdicts; its per-span precision is a metric.
     metric_only_feedback_names = {
-        f"{scorer.name}/precision"
+        f"{scorer.name}/precision": scorer.name
         for scorer in (scorers or [])
         if isinstance(scorer, RetrievalRelevance)
     }
@@ -876,12 +877,22 @@ def run(
     # A scorer can name its feedback differently from itself (e.g. Feedback(name=...)), and
     # result_df columns use the feedback name, so also record which scorer produced each
     # feedback on each row to look up the right pass_if.
+    # Record the assessment IDs this call logged, so that passed checks each of them against its
+    # own scorer's pass_if and skips earlier calls' feedback in the same run.
     scorer_feedback_names_by_trace: dict[str, set[str]] = {}
     scorer_names_by_feedback_by_trace: dict[str, dict[str, str]] = {}
+    checked_feedback_by_trace: dict[str, dict[str, str]] = {}
     for result in eval_results:
         if result is None or result.eval_item.trace is None:
             continue
         trace_id = result.eval_item.trace.info.trace_id
+        checked_feedback = checked_feedback_by_trace.setdefault(trace_id, {})
+        for feedback, scorer_name in result.feedback_scorer_names:
+            if feedback.assessment_id is None:
+                continue
+            if metric_only_feedback_names.get(feedback.name) == scorer_name:
+                continue
+            checked_feedback[feedback.assessment_id] = scorer_name
         scorer_feedback_names_by_trace.setdefault(trace_id, set()).update(
             assessment.name for assessment in result.assessments if isinstance(assessment, Feedback)
         )
@@ -898,6 +909,7 @@ def run(
         scorer_feedback_names_by_trace=scorer_feedback_names_by_trace,
         scorer_names_by_feedback_by_trace=scorer_names_by_feedback_by_trace,
         metric_only_feedback_names=metric_only_feedback_names,
+        checked_feedback_by_trace=checked_feedback_by_trace,
     )
 
 
@@ -1142,6 +1154,7 @@ def _compute_eval_scores(
 
     # Track scorer stats and collect assessments
     scorer_names_by_feedback: dict[str, str] = {}
+    feedback_scorer_names: list[tuple[Feedback, str]] = []
     scorer_stats: dict[str, ScorerStat] = {}
     assessments = []
     for scorer, feedbacks in results:
@@ -1152,12 +1165,14 @@ def _compute_eval_scores(
         scorer_stats[scorer_name].record_invocation(failed=failed)
         for feedback in feedbacks:
             scorer_names_by_feedback[feedback.name] = scorer_name
+            feedback_scorer_names.append((feedback, scorer_name))
         assessments.extend(feedbacks)
     return EvalResult(
         eval_item=eval_item,
         assessments=assessments,
         scorer_stats=scorer_stats,
         scorer_names_by_feedback=scorer_names_by_feedback,
+        feedback_scorer_names=feedback_scorer_names,
     )
 
 
@@ -1203,9 +1218,12 @@ def _log_assessments(
             _logger.debug(f"No root span found for trace {trace.info.trace_id}")
 
         if client is None:
-            mlflow.log_assessment(trace_id=assessment.trace_id, assessment=assessment)
+            logged = mlflow.log_assessment(trace_id=assessment.trace_id, assessment=assessment)
         else:
-            client.log_assessment(assessment.trace_id, assessment)
+            logged = client.log_assessment(assessment.trace_id, assessment)
+        # Stores return a new object, so carry the assigned ID back for EvaluationResult.passed.
+        if assessment.assessment_id is None and logged is not None:
+            assessment.assessment_id = logged.assessment_id
 
 
 def _refresh_eval_result_traces(eval_results: list[EvalResult]) -> None:
