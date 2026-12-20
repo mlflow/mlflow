@@ -679,6 +679,10 @@
     "defaultMessage": "Compared IDs:",
     "description": "Label for the compared IDs section in the model trace explorer"
   },
+  "082VUA": {
+    "defaultMessage": "{expanded, select, true {Collapse} other {Expand}} {field}",
+    "description": "Accessible label for expanding or collapsing a JSON string"
+  },
   "08WP3h": {
     "defaultMessage": "Staging",
     "description": "Column title for staging phase version in the registered model page"
@@ -7743,6 +7747,10 @@
     "defaultMessage": "Loading configuration",
     "description": "Loading label for evaluation run configuration metadata"
   },
+  "LfV/q+": {
+    "defaultMessage": "See more",
+    "description": "Expand a JSON string field"
+  },
   "LfggX9": {
     "defaultMessage": "Loading users…",
     "description": "Review queue: owner roster loading"
@@ -11591,6 +11599,10 @@
     "defaultMessage": "Error",
     "description": "Title for error fallback component in experiment datasets UI"
   },
+  "Wu8/mT": {
+    "defaultMessage": "{count, number} characters",
+    "description": "Length of the full JSON string"
+  },
   "Wum+Hu": {
     "defaultMessage": "<link>Learn more about budget time windows.</link>",
     "description": "Tooltip with link to budget time windows documentation"
@@ -11766,6 +11778,10 @@
   "XIWwOm": {
     "defaultMessage": "Session ID",
     "description": "Label for the session id section"
+  },
+  "XIeemg": {
+    "defaultMessage": "long string",
+    "description": "A JSON string without a field name"
   },
   "XIicPZ": {
     "defaultMessage": "Couldn't load users. Try again.",
@@ -15262,6 +15278,10 @@
   "haSGTq": {
     "defaultMessage": "Unable to load traces for issue detection",
     "description": "Issue detection trace loading error shown on the GenAI overview"
+  },
+  "hbH+w5": {
+    "defaultMessage": "See less",
+    "description": "Collapse a JSON string field"
   },
   "hcDB9U": {
     "defaultMessage": "+∞",

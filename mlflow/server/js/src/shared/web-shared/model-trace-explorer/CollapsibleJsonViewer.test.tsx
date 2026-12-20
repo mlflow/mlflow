@@ -37,12 +37,16 @@ describe('CollapsibleJsonViewer', () => {
       expect(screen.getByText('null')).toBeInTheDocument();
     });
 
-    it('should truncate very long primitive strings', () => {
-      const longString = 'a'.repeat(2000);
+    it('expands and collapses a long primitive string', async () => {
+      const user = userEvent.setup();
+      const longString = 'a'.repeat(2000) + 'end of root string';
       renderWithProviders(<CollapsibleJsonViewer data={JSON.stringify(longString)} />);
 
-      const displayedText = screen.getByText(/"a+\.\.\."/, { exact: false });
-      expect(displayedText.textContent).toContain('...');
+      expect(screen.queryByText(/end of root string/)).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'See more' }));
+      expect(screen.getByText(/end of root string/)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'See less' }));
+      expect(screen.queryByText(/end of root string/)).not.toBeInTheDocument();
     });
   });
 
