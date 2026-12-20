@@ -45,6 +45,24 @@ describe('large JSON row interaction', () => {
     expect(screen.getByText('"key-0"')).toBeInTheDocument();
   });
 
+  it('keeps keyboard focus on a virtual string toggle across expansion and collapse', async () => {
+    const user = userEvent.setup();
+    const value = { document: 'a'.repeat(4000) + 'document tail', sibling: 'b'.repeat(1300) + 'sibling tail' };
+    render(<ModelTraceExplorerJsonRowsViewer value={value} expandDepth={1} />, { wrapper: Providers });
+
+    const toggle = screen.getByRole('button', { name: 'Expand document' });
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/document tail/)).toBeInTheDocument();
+    expect(screen.queryByText(/sibling tail/)).not.toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(/document tail/)).not.toBeInTheDocument();
+  });
+
   it('virtualizes expanded rows and reaches the final value through the real scroll listener', async () => {
     const user = userEvent.setup();
     render(<ModelTraceExplorerCodeSnippetBody data={JSON.stringify(payload)} />, { wrapper: Providers });

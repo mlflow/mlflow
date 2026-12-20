@@ -48,4 +48,17 @@ describe('getJsonRows', () => {
     expect(full).toHaveLength(1002);
     expect(full.at(-1)).toMatchObject({ kind: 'close', line: 1002 });
   });
+
+  it('bounds an expanded string without renumbering its sibling', () => {
+    const value = 'a'.repeat(1999) + '🐈' + 'b'.repeat(4500);
+    const root = { document: value, sibling: value };
+    const rows = getJsonRows(root, expandToDefaultDepth, new Set([2]));
+    const chunks = rows.flatMap((row) => (row.kind === 'stringChunk' ? [row.value.slice(row.start, row.end)] : []));
+
+    expect(chunks[0]).toHaveLength(1999);
+    expect(chunks.every((chunk) => chunk.length <= 2000)).toBe(true);
+    expect(chunks.join('')).toBe(value);
+    expect(rows.at(-2)).toMatchObject({ kind: 'primitive', nodeKey: 'sibling', line: 3 });
+    expect(rows.at(-1)).toMatchObject({ kind: 'close', line: 4 });
+  });
 });

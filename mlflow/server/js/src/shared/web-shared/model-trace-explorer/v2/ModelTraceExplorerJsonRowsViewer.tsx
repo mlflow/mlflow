@@ -3,8 +3,10 @@ import { ChevronDownIcon, ChevronRightIcon, useDesignSystemTheme } from '@databr
 import { useIntl } from '@databricks/i18n';
 import { css, type SerializedStyles } from '@emotion/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
+import { size } from 'lodash';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 
+import { isLongJsonString, JsonStringToggle } from '../JsonStringExpansion';
 import {
   getJsonColors,
   getJsonContainerPreview,
@@ -16,6 +18,7 @@ import { getJsonRows, type JsonRow } from './ModelTraceExplorerJsonRows.utils';
 const ESTIMATED_ROW_HEIGHT = 24;
 const VIRTUAL_VIEWPORT_MAX_HEIGHT = '70vh';
 const EMPTY_TOGGLED: ReadonlySet<WeakKey> = new Set();
+const EMPTY_EXPANDED_STRINGS: ReadonlySet<number> = new Set();
 
 type Theme = ReturnType<typeof useDesignSystemTheme>['theme'];
 interface JsonRowStyles {
@@ -54,9 +57,10 @@ const getJsonRowStyles = (theme: Theme): JsonRowStyles => {
       textAlign: 'right',
       color: theme.colors.textSecondary,
       userSelect: 'none',
+      flexShrink: 0,
       ...mono,
     }),
-    primitive: css({ display: 'flex', alignItems: 'flex-start', ...mono }),
+    primitive: css({ display: 'flex', alignItems: 'flex-start', minWidth: 0, ...mono }),
     header: css({
       display: 'flex',
       alignItems: 'center',
@@ -96,10 +100,12 @@ const JsonRowView = React.memo(function JsonRowView({
   row,
   styles,
   onToggle,
+  onToggleString,
 }: {
   row: JsonRow;
   styles: JsonRowStyles;
   onToggle: (container: WeakKey) => void;
+  onToggleString: (line: number) => void;
 }) {
   const intl = useIntl();
   const indent = { paddingLeft: row.depth * styles.indentSize };
@@ -116,16 +122,45 @@ const JsonRowView = React.memo(function JsonRowView({
         </div>
       );
     case 'primitive':
+    case 'stringChunk': {
+      const expanded = row.kind === 'stringChunk';
+      const first = !expanded || row.start === 0;
+      const last = !expanded || row.end === row.value.length;
+      const value = row.value;
+      const canExpand = isLongJsonString(value);
+      const toggle = () => onToggleString(row.line);
       return (
         <div css={styles.line}>
-          {lineNumber}
+          {first ? lineNumber : <span css={styles.lineNumber} />}
           <div css={styles.primitive} style={indent}>
-            <JsonRowKey nodeKey={row.nodeKey} styles={styles} />
-            {renderPrimitiveValue(row.value, styles.colors)}
-            {!row.isLast && <span css={styles.punctuation}>,</span>}
+            {first && <JsonRowKey nodeKey={row.nodeKey} styles={styles} />}
+            {canExpand ? (
+              <span css={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+                {first && <JsonStringToggle chevron expanded={expanded} onToggle={toggle} fieldName={row.nodeKey} />}
+                {expanded ? (
+                  <span css={{ color: styles.colors.string }}>
+                    {first && '"'}
+                    {value.slice(row.start, row.end)}
+                    {last && '"'}
+                  </span>
+                ) : (
+                  renderPrimitiveValue(value, styles.colors)
+                )}
+                {last && !row.isLast && <span css={styles.punctuation}>,</span>}
+                {last && (
+                  <JsonStringToggle expanded={expanded} onToggle={toggle} length={expanded ? undefined : size(value)} />
+                )}
+              </span>
+            ) : (
+              <>
+                {renderPrimitiveValue(value, styles.colors)}
+                {!row.isLast && <span css={styles.punctuation}>,</span>}
+              </>
+            )}
           </div>
         </div>
       );
+    }
     case 'close':
       return (
         <div css={styles.line}>
@@ -212,6 +247,20 @@ export function ModelTraceExplorerJsonRowsViewer({
     toggled: EMPTY_TOGGLED,
   });
   const toggled = toggleState.value === value ? toggleState.toggled : EMPTY_TOGGLED;
+  const [stringState, setStringState] = useState<{ value: WeakKey; expanded: ReadonlySet<number> }>({
+    value,
+    expanded: EMPTY_EXPANDED_STRINGS,
+  });
+  const expandedStrings = stringState.value === value ? stringState.expanded : EMPTY_EXPANDED_STRINGS;
+  const onToggleString = useCallback(
+    (line: number) =>
+      setStringState((previous) => {
+        const next = new Set(previous.value === value ? previous.expanded : EMPTY_EXPANDED_STRINGS);
+        if (!next.delete(line)) next.add(line);
+        return { value, expanded: next };
+      }),
+    [value],
+  );
   const onToggle = useCallback(
     (container: WeakKey) =>
       setToggleState((previous) => {
@@ -225,11 +274,15 @@ export function ModelTraceExplorerJsonRowsViewer({
   );
   const rows = useMemo(
     () =>
-      getJsonRows(value, (container, depth) => {
-        const expandedByDefault = depth <= expandDepth;
-        return expandedByDefault !== toggled.has(container);
-      }),
-    [value, expandDepth, toggled],
+      getJsonRows(
+        value,
+        (container, depth) => {
+          const expandedByDefault = depth <= expandDepth;
+          return expandedByDefault !== toggled.has(container);
+        },
+        expandedStrings,
+      ),
+    [value, expandDepth, toggled, expandedStrings],
   );
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -239,6 +292,9 @@ export function ModelTraceExplorerJsonRowsViewer({
     estimateSize: () => ESTIMATED_ROW_HEIGHT,
     getItemKey: (index) => {
       const row = rows[index];
+      if (row.kind === 'stringChunk') {
+        return row.start === 0 ? `primitive:${row.line}` : `stringChunk:${row.line}:${row.start}`;
+      }
       return `${row.kind}:${row.kind === 'open' ? row.startLine : row.line}`;
     },
     overscan: 20,
@@ -283,7 +339,7 @@ export function ModelTraceExplorerJsonRowsViewer({
               css={{ position: 'absolute', top: 0, left: 0, width: '100%' }}
               style={{ transform: `translateY(${item.start}px)` }}
             >
-              <JsonRowView row={rows[item.index]} styles={styles} onToggle={onToggle} />
+              <JsonRowView row={rows[item.index]} styles={styles} onToggle={onToggle} onToggleString={onToggleString} />
             </div>
           ))}
         </div>
