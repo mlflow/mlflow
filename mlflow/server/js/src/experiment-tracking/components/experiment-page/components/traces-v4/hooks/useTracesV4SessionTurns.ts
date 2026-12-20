@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BadRequestError } from '@databricks/web-shared/errors';
 import { useInfiniteQuery, useQueryClient } from '@databricks/web-shared/query-client';
 import {
@@ -39,7 +39,14 @@ const useSessionTurnPages = (
   const firstBounds: TurnPageBounds = older
     ? { startMs: anchorMs - SESSION_WINDOW_MS, endMs: hasAnchor ? anchorMs + 1 : undefined }
     : { startMs: anchorMs + 1, endMs: anchorMs + SESSION_WINDOW_MS + 1 };
-  return useInfiniteQuery<TurnPage, Error>({
+  const activeSearch = useRef<symbol>();
+  useLayoutEffect(
+    () => () => {
+      activeSearch.current = undefined;
+    },
+    [experimentId, sessionId, anchorMs, direction, hasAnchor, hierarchyGroup],
+  );
+  const query = useInfiniteQuery<TurnPage, Error>({
     queryKey: [
       SEARCH_MLFLOW_TRACES_QUERY_KEY,
       'session-turns',
@@ -140,6 +147,23 @@ const useSessionTurnPages = (
     },
     getNextPageParam: ({ nextBounds }) => nextBounds,
   });
+  const fetchNextTurnPage = async (isCurrent = () => true) => {
+    const request = Symbol();
+    activeSearch.current = request;
+    let result = await query.fetchNextPage({ cancelRefetch: false });
+    // Only an explicit paging action follows additional batches of unrelated candidates.
+    while (
+      activeSearch.current === request &&
+      isCurrent() &&
+      result.hasNextPage &&
+      !result.isError &&
+      !result.data?.pages.at(-1)?.traces.length
+    ) {
+      result = await query.fetchNextPage({ cancelRefetch: false });
+    }
+    return result;
+  };
+  return { ...query, fetchNextTurnPage };
 };
 
 export const useTracesV4SessionTurns = (

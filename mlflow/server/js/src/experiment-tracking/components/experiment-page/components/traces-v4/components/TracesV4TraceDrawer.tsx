@@ -126,7 +126,7 @@ export const TracesV4TraceDrawer = ({
   comparisonNavigation,
 }: TracesV4TraceDrawerProps) => {
   const { theme } = useDesignSystemTheme();
-  const pendingTurnPage = useRef<Promise<unknown>>();
+  const pendingTurnPage = useRef<symbol>();
 
   // Depends only on props (`traces`, `traceId`), so it's safe to compute before the hooks below and
   // feed the clicked row's timing into `useGetTrace` for time-hint derivation. `undefined` for a
@@ -169,7 +169,8 @@ export const TracesV4TraceDrawer = ({
     candidateTraceId &&
     (traceId === baselineTraceId || traceId === candidateTraceId),
   );
-  const navigationSession = traceData && !isComparisonMode && session?.viewMode === 'trace' ? session : undefined;
+  const navigationSession =
+    sessionAnchorTime && !isComparisonMode && session?.viewMode === 'trace' ? session : undefined;
   const {
     traces: sessionTurns,
     older,
@@ -279,10 +280,11 @@ export const TracesV4TraceDrawer = ({
       return;
     }
     const page = step === -1 ? older : newer;
-    const request = page.fetchNextPage({ cancelRefetch: false });
+    const request = Symbol();
     pendingTurnPage.current = request;
-    const result = await request;
-    if (pendingTurnPage.current !== request) {
+    const isCurrent = () => pendingTurnPage.current === request;
+    const result = await page.fetchNextTurnPage(isCurrent);
+    if (!isCurrent()) {
       return;
     }
     pendingTurnPage.current = undefined;

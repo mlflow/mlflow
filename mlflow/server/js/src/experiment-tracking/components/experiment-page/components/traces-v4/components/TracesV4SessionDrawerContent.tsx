@@ -976,7 +976,7 @@ export const TracesV4SessionDrawerBody = ({
                   size="small"
                   loading={older.isFetchingNextPage || (older.isSuccess && isLoadingTraces)}
                   disabled={older.isFetching || isLoadingTraces}
-                  onClick={() => older.fetchNextPage()}
+                  onClick={() => older.fetchNextTurnPage()}
                 >
                   <FormattedMessage
                     defaultMessage="Load older"
@@ -990,7 +990,7 @@ export const TracesV4SessionDrawerBody = ({
                   size="small"
                   loading={newer.isFetchingNextPage || (newer.isSuccess && isLoadingTraces)}
                   disabled={newer.isFetching || isLoadingTraces}
-                  onClick={() => newer.fetchNextPage()}
+                  onClick={() => newer.fetchNextTurnPage()}
                 >
                   <FormattedMessage defaultMessage="Load newer" description="Load later turns in this trace session" />
                 </Button>
@@ -1003,7 +1003,7 @@ export const TracesV4SessionDrawerBody = ({
                   onClick={() => {
                     for (const query of [older, newer]) {
                       if (query.isError && query.data && query.hasNextPage) {
-                        void query.fetchNextPage();
+                        void query.fetchNextTurnPage();
                       } else if (query.isError) {
                         void query.refetch();
                       }
