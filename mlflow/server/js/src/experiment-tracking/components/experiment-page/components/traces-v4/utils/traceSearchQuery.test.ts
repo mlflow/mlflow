@@ -33,7 +33,7 @@ const fields: FilterFieldDef[] = [
   {
     id: 'state',
     label: 'State',
-    operators: [FilterOp.EQUALS],
+    operators: [FilterOp.EQUALS, FilterOp.IN],
     valueInput: 'select',
     options: [
       { value: 'OK', label: 'OK' },
@@ -503,5 +503,68 @@ describe('text-only progressive completions', () => {
           .map((suggestion) => suggestion.query),
       ).toEqual(['feedback.conciseness > ', 'feedback.conciseness >= ']);
     });
+  });
+});
+
+describe('IN list typeahead', () => {
+  test('parses compact lists and normalizes fixed options', () => {
+    expect(parseTraceSearchQuery('STATE in(ok, "ERROR")', fields, searchFields).clause).toEqual({
+      field: 'state',
+      key: undefined,
+      operator: FilterOp.IN,
+      value: '',
+      values: ['OK', 'ERROR'],
+    });
+  });
+
+  test('preserves punctuation, apostrophes, and backslashes in quoted values', () => {
+    const inFields: FilterFieldDef[] = [
+      { id: 'trace_name', label: 'Trace name', operators: [FilterOp.IN], valueInput: 'text' },
+    ];
+    expect(
+      parseTraceSearchQuery(String.raw`Trace name in('O''Reilly, Inc. (main)', 'a\\b')`, inFields, []).clause?.values,
+    ).toEqual(["O'Reilly, Inc. (main)", String.raw`a\b`]);
+  });
+
+  test.each([
+    'state IN ()',
+    'state IN (OK,)',
+    'state IN (OK ERROR)',
+    'state IN (OK) extra',
+    'state IN (unknown)',
+    'state IN ("OK"x)',
+    'feedback.score IN (a)',
+  ])('rejects unsupported or malformed lists: %s', (input) => {
+    expect(parseTraceSearchQuery(input, fields, searchFields).status).toBe('invalid');
+  });
+
+  test('keeps plain text containing IN available for full text search', () => {
+    expect(parseTraceSearchQuery('lost in thought', fields, searchFields).structured).toBe(false);
+  });
+
+  test('closes the list when the selected suggestion matches the current item', () => {
+    const [option] = getTraceSearchQuerySuggestions("state IN ('OK', 'error'", fields, searchFields);
+    expect(option.query).toBe("state IN ('OK', 'ERROR')");
+    expect(parseTraceSearchQuery(option.query, fields, searchFields).clause?.values).toEqual(['OK', 'ERROR']);
+  });
+
+  test('offers the matching unused candidate and keeps the list editable', () => {
+    expect(getTraceSearchQuerySuggestions('state I', fields, searchFields)).toEqual([
+      expect.objectContaining({ kind: 'operator', query: 'state IN (' }),
+    ]);
+    const [option] = getTraceSearchQuerySuggestions("state IN ('OK', 'er", fields, searchFields);
+    expect(option).toMatchObject({
+      kind: 'value',
+      query: "state IN ('OK', 'ERROR'",
+      label: "state IN ('OK', 'ERROR')",
+    });
+    expect(parseTraceSearchQuery(option.query, fields, searchFields).status).toBe('partial');
+    expect(getTraceSearchQuerySuggestions(option.label, fields, searchFields)).toEqual([
+      expect.objectContaining({
+        kind: 'apply',
+        label: option.label,
+        clause: expect.objectContaining({ values: ['OK', 'ERROR'] }),
+      }),
+    ]);
   });
 });

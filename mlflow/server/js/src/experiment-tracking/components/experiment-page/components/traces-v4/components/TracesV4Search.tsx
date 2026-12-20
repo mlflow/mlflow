@@ -213,12 +213,18 @@ export const TracesV4Search = ({
   );
   const querySuggestionLabel = (suggestion: (typeof querySuggestions)[number]): ReactNode => {
     const parsedSuggestion = parseTraceSearchQuery(suggestion.query, fields, searchFields);
+    const listValues =
+      parsedSuggestion.clause?.values ??
+      (parsedSuggestion.listValues && parsedSuggestion.prefix
+        ? [...parsedSuggestion.listValues, parsedSuggestion.prefix]
+        : undefined);
     return parsedSuggestion.field ? (
       <FilterQueryLabel
         field={parsedSuggestion.field}
         fieldKey={parsedSuggestion.key}
         operator={parsedSuggestion.operator}
         value={parsedSuggestion.value}
+        values={listValues}
         suffix={
           suggestion.kind === 'key' && parsedSuggestion.field.requiresKey && parsedSuggestion.key === undefined
             ? '.'

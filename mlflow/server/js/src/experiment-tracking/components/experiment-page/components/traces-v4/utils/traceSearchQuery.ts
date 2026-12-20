@@ -3,6 +3,7 @@ import { isAssessmentRangeOperator, parseAssessmentNumber } from './filterModel'
 import {
   formatTraceSearchFieldName,
   formatTraceSearchValue,
+  formatTraceSearchValueList,
   getTraceSearchFieldAliases,
   isSafeTraceSearchKey,
   type TraceSearchField,
@@ -28,6 +29,8 @@ export interface ParsedTraceSearchQuery {
   /** The current key/value/operator prefix used to filter completions. */
   prefix?: string;
   clause?: FilterClause;
+  /** Values before the item currently being typed in an IN list. */
+  listValues?: string[];
 }
 
 export type TraceSearchQuerySuggestionKind = 'key' | 'operator' | 'value' | 'apply';
@@ -43,6 +46,8 @@ export interface TraceSearchQuerySuggestion {
 }
 
 interface QueryToken {
+  start: number;
+  listDelimiter?: boolean;
   value: string;
   quoted: boolean;
   startsWithQuote: boolean;
@@ -92,9 +97,10 @@ const UNSUPPORTED_SEARCH_FIELD_IDS = new Set(['cost']);
 
 const compareText = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
-const tokenize = (input: string): TokenizedQuery => {
+const tokenize = (input: string, list = false): TokenizedQuery => {
   const tokens: QueryToken[] = [];
   let current = '';
+  let start = 0;
   let tokenStarted = false;
   let quoted = false;
   let startsWithQuote = false;
@@ -104,7 +110,7 @@ const tokenize = (input: string): TokenizedQuery => {
 
   const flush = () => {
     if (tokenStarted) {
-      tokens.push({ value: current, quoted, startsWithQuote, unterminatedQuote });
+      tokens.push({ value: current, start, quoted, startsWithQuote, unterminatedQuote });
       current = '';
       tokenStarted = false;
       quoted = false;
@@ -120,6 +126,9 @@ const tokenize = (input: string): TokenizedQuery => {
       if (character === '\\' && (input[index + 1] === quote || input[index + 1] === '\\')) {
         current += input[index + 1];
         index += 1;
+      } else if (list && character === quote && input[index + 1] === quote) {
+        current += character;
+        index += 1;
       } else if (character === quote) {
         quote = undefined;
         quoted = true;
@@ -129,7 +138,13 @@ const tokenize = (input: string): TokenizedQuery => {
       continue;
     }
 
+    if (!tokenStarted) start = index;
+
+    if (list && tokenStarted && quoted && !/[\s(),]/.test(character)) {
+      malformed = true;
+    }
     if (character === '"' || character === "'" || character === '`') {
+      if (list && tokenStarted) malformed = true;
       if (!tokenStarted) {
         startsWithQuote = true;
       }
@@ -143,21 +158,41 @@ const tokenize = (input: string): TokenizedQuery => {
       continue;
     }
 
+    if (list && '(),'.includes(character)) {
+      flush();
+      tokens.push({
+        value: character,
+        start: index,
+        quoted: false,
+        startsWithQuote: false,
+        unterminatedQuote: false,
+        listDelimiter: true,
+      });
+      continue;
+    }
+
     const twoCharacterOperator = `${character}${input[index + 1] ?? ''}`;
     if (
-      twoCharacterOperator === FilterOp.NOT_EQUALS ||
-      twoCharacterOperator === FilterOp.GREATER_THAN_OR_EQUALS ||
-      twoCharacterOperator === FilterOp.LESS_THAN_OR_EQUALS
+      !list &&
+      (twoCharacterOperator === FilterOp.NOT_EQUALS ||
+        twoCharacterOperator === FilterOp.GREATER_THAN_OR_EQUALS ||
+        twoCharacterOperator === FilterOp.LESS_THAN_OR_EQUALS)
     ) {
       flush();
-      tokens.push({ value: twoCharacterOperator, quoted: false, startsWithQuote: false, unterminatedQuote: false });
+      tokens.push({
+        value: twoCharacterOperator,
+        start: index,
+        quoted: false,
+        startsWithQuote: false,
+        unterminatedQuote: false,
+      });
       index += 1;
       continue;
     }
 
-    if (character === '=' || character === '>' || character === '<') {
+    if (!list && (character === '=' || character === '>' || character === '<')) {
       flush();
-      tokens.push({ value: character, quoted: false, startsWithQuote: false, unterminatedQuote: false });
+      tokens.push({ value: character, start: index, quoted: false, startsWithQuote: false, unterminatedQuote: false });
       continue;
     }
 
@@ -166,7 +201,6 @@ const tokenize = (input: string): TokenizedQuery => {
   }
 
   if (quote) {
-    malformed = true;
     unterminatedQuote = true;
   }
   flush();
@@ -226,7 +260,7 @@ const isExplicitOperator = (token: QueryToken | undefined): boolean => {
   return SYMBOL_OPERATORS.has(token.value) || QUERY_OPERATOR_WORDS.has(token.value.toLocaleLowerCase());
 };
 
-const parseOperator = (tokens: QueryToken[], index: number): OperatorMatch => {
+const parseOperator = (tokens: QueryToken[], index: number, allowIn: boolean): OperatorMatch => {
   const token = tokens[index];
   if (!token) return { consumed: 0 };
 
@@ -239,13 +273,41 @@ const parseOperator = (tokens: QueryToken[], index: number): OperatorMatch => {
   const wordOperator = WORD_OPERATORS.get(word);
   if (wordOperator) return { operator: wordOperator, consumed: 1 };
 
-  const isOperatorPrefix = [...WORD_OPERATORS.keys()].some((operator) => operator.startsWith(word));
+  const isOperatorPrefix =
+    (allowIn && FilterOp.IN.startsWith(word)) ||
+    [...WORD_OPERATORS.keys()].some((operator) => operator.startsWith(word));
   return isOperatorPrefix
     ? { consumed: 1, prefix: token.value, partial: true }
     : { consumed: 1, prefix: token.value, invalid: true };
 };
 
 const isSafeQueryValue = (value: string): boolean => !value.includes('\0') && !/[\r\n]/.test(value);
+
+const parseValueList = (input: string, field: FilterFieldDef): { values: string[]; prefix?: string } | undefined => {
+  const { tokens, malformed } = tokenize(input, true);
+  const values: string[] = [];
+  if (!tokens.length) return { values, prefix: '' };
+  if (malformed || !tokens[0].listDelimiter || tokens[0].value !== '(') return undefined;
+
+  for (let index = 1; index < tokens.length; index += 2) {
+    const item = tokens[index];
+    if (item.listDelimiter || !isSafeQueryValue(item.value)) return undefined;
+
+    const delimiter = tokens[index + 1];
+    if (!delimiter) return { values, prefix: item.value };
+    if (!delimiter.listDelimiter || !item.value.trim()) return undefined;
+
+    const value =
+      field.valueInput === 'select'
+        ? field.options?.find((option) => option.value.toLocaleLowerCase() === item.value.toLocaleLowerCase())?.value
+        : item.value;
+    if (value === undefined) return undefined;
+    if (!values.includes(value)) values.push(value);
+    if (delimiter.value === ')') return index + 2 === tokens.length ? { values } : undefined;
+    if (delimiter.value !== ',') return undefined;
+  }
+  return { values, prefix: '' };
+};
 
 const normalizeDuration = (value: string): string | undefined => {
   const match = /^(\d+(?:\.\d+)?)\s*(ms|s)?$/i.exec(value.trim());
@@ -364,7 +426,11 @@ export const parseTraceSearchQuery = (
     });
   }
 
-  const operatorMatch = parseOperator(tokens, cursor);
+  const operatorText = trimmed.slice(tokens[cursor].start);
+  const inOperator = /^in(?=\s|\(|$)/i.test(operatorText);
+  const operatorMatch: OperatorMatch = inOperator
+    ? { operator: FilterOp.IN, consumed: 1 }
+    : parseOperator(tokens, cursor, field.operators.includes(FilterOp.IN));
   if (operatorMatch.partial) {
     return makeResult('partial', 'operator', true, true, {
       field,
@@ -387,6 +453,23 @@ export const parseTraceSearchQuery = (
     return makeResult('invalid', 'operator', true, true, { field, searchField, key, operator });
   }
   cursor += operatorMatch.consumed;
+
+  if (operator === FilterOp.IN) {
+    const list = parseValueList(operatorText.slice(FilterOp.IN.length), field);
+    if (!list) return makeResult('invalid', 'value', true, true, { field, searchField, key, operator });
+    if (list.prefix !== undefined) {
+      return makeResult('partial', 'value', true, true, {
+        field,
+        searchField,
+        key,
+        operator,
+        prefix: list.prefix,
+        listValues: list.values,
+      });
+    }
+    const clause: FilterClause = { field: field.id, key, operator, value: '', values: list.values };
+    return makeResult('complete', 'complete', true, true, { field, searchField, key, operator, clause });
+  }
 
   const valueToken = tokens[cursor];
   if (!valueToken) {
@@ -564,17 +647,43 @@ export const getTraceSearchQuerySuggestions = (
         : '';
     suggestions.push(
       ...field.operators
-        .filter((operator) => operator !== FilterOp.IN && operator.toLocaleLowerCase().includes(operatorPrefix ?? ''))
+        .filter((operator) => operator.toLocaleLowerCase().includes(operatorPrefix ?? ''))
         .map((operator) => ({
           id: `query-operator:${field.id}:${parsed.key ?? ''}:${operator}`,
           kind: 'operator' as const,
           label: `${displayLabel} ${operator}`,
-          query: `${queryPrefix} ${operator} `,
+          query: `${queryPrefix} ${operator}${operator === FilterOp.IN ? ' (' : ' '}`,
         })),
     );
   }
 
-  if (parsed.operator && (parsed.stage === 'value' || parsed.status === 'complete')) {
+  if (parsed.operator === FilterOp.IN && parsed.listValues) {
+    const selected = parsed.listValues;
+    const prefix = parsed.prefix?.toLocaleLowerCase() ?? '';
+    suggestions.push(
+      ...valueOptions(field, parsed.searchField, parsed.key, FilterOp.IN)
+        .filter(
+          ({ value, label }) =>
+            !selected.includes(value) &&
+            (value.toLocaleLowerCase().includes(prefix) || label.toLocaleLowerCase().includes(prefix)),
+        )
+        .map(({ value }) => {
+          const list = formatTraceSearchValueList([...selected, value]);
+          const completesItem =
+            field.valueInput === 'select' ? prefix === value.toLocaleLowerCase() : parsed.prefix === value;
+          return {
+            id: `query-value:${field.id}:IN:${value}`,
+            kind: 'value' as const,
+            label: `${displayLabel} IN ${list}`,
+            query: `${queryPrefix} IN ${completesItem ? list : list.slice(0, -1)}`,
+          };
+        }),
+    );
+  } else if (
+    parsed.operator &&
+    parsed.operator !== FilterOp.IN &&
+    (parsed.stage === 'value' || parsed.status === 'complete')
+  ) {
     const operator = parsed.operator;
     const prefix = (parsed.value ?? parsed.prefix ?? '').toLocaleLowerCase();
     const candidates = valueOptions(field, parsed.searchField, parsed.key, operator)
@@ -595,7 +704,11 @@ export const getTraceSearchQuerySuggestions = (
       suggestions.unshift({
         id: 'query-apply',
         kind: 'apply',
-        label: `${displayLabel} ${parsed.operator} ${formatValueLabel(field, parsed.value ?? '', undefined, parsed.operator)}`,
+        label: `${displayLabel} ${parsed.operator} ${
+          parsed.clause.values
+            ? formatTraceSearchValueList(parsed.clause.values)
+            : formatValueLabel(field, parsed.value ?? '', undefined, parsed.operator)
+        }`,
         query: input.trim(),
         clause: parsed.clause,
       });
