@@ -75,5 +75,4 @@ describe('compact JSON payload storage', () => {
     }
     expect(result.name).toBe(span.name);
   });
-
 });
