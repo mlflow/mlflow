@@ -12,6 +12,7 @@ import type { CreateAssessmentPayload, CreateAssessmentV3Response, CreateAssessm
 import { createAssessment } from '../api';
 import { TracesServiceV4 } from '../api';
 import { SESSION_ID_METADATA_KEY } from '../constants';
+import { useAssessmentSchemas } from '../contexts/AssessmentSchemaContext';
 import { useModelTraceExplorerUpdateTraceContext } from '../contexts/UpdateTraceContext';
 
 export const useCreateAssessment = ({
@@ -27,6 +28,7 @@ export const useCreateAssessment = ({
 }) => {
   const intl = useIntl();
   const queryClient = useQueryClient();
+  const { recordRecentFeedback } = useAssessmentSchemas();
 
   const logCachedCreateAction = useTraceCachedActions((state) => state.logAddedAssessment);
 
@@ -58,9 +60,14 @@ export const useCreateAssessment = ({
       return createAssessment({ payload: payloadWithMetadata });
     },
     onSuccess: (createdAssessment: CreateAssessmentV4Response | CreateAssessmentV3Response) => {
-      if (shouldUseTracesV4API() && isObject(createdAssessment)) {
+      if (isObject(createdAssessment)) {
         const assessment = 'assessment' in createdAssessment ? createdAssessment.assessment : createdAssessment;
-        logCachedCreateAction(traceId, assessment);
+        if (shouldUseTracesV4API()) {
+          logCachedCreateAction(traceId, assessment);
+        }
+        if (assessment) {
+          recordRecentFeedback?.(assessment);
+        }
       }
       updateTraceVariables.invalidateTraceQuery?.(traceId);
       queryClient.invalidateQueries({ queryKey: [FETCH_TRACE_INFO_QUERY_KEY, traceId] });

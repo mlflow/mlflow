@@ -1,4 +1,3 @@
-import functools
 import json
 import os
 import pickle
@@ -10,7 +9,6 @@ import pandas as pd
 import pytest
 import xgboost as xgb
 import yaml
-from packaging.version import Version
 from sklearn import datasets
 
 import mlflow
@@ -19,9 +17,9 @@ from mlflow import MlflowClient
 from mlflow.models import Model
 from mlflow.models.utils import _read_example
 from mlflow.types.utils import _infer_schema
-from mlflow.utils.autologging_utils import BatchMetricsLogger, picklable_exception_safe_function
+from mlflow.utils.autologging_utils import BatchMetricsLogger
 from mlflow.utils.file_utils import local_file_uri_to_path
-from mlflow.xgboost._autolog import IS_TRAINING_CALLBACK_SUPPORTED, autolog_callback
+from mlflow.xgboost._autolog import AutologCallback
 
 mpl.use("Agg")
 
@@ -78,17 +76,7 @@ def test_xgb_autolog_logs_default_params(bst_params, dtrain):
 
     expected_params = {
         "num_boost_round": 10,
-        # In xgboost >= 1.3.0, the default value for `maximize` in `xgboost.train` is None:
-        #   https://xgboost.readthedocs.io/en/latest/python/python_api.html#xgboost.train
-        # In < 1.3.0, it's False:
-        #   https://xgboost.readthedocs.io/en/release_1.2.0/python/python_api.html#xgboost.train
-        # TODO: Remove `replace("SNAPSHOT", "dev")` once the following issue is addressed:
-        #       https://github.com/dmlc/xgboost/issues/6984
-        "maximize": (
-            None
-            if Version(xgb.__version__.replace("SNAPSHOT", "dev")) >= Version("1.3.0")
-            else False
-        ),
+        "maximize": None,
         "early_stopping_rounds": None,
         "verbose_eval": True,
     }
@@ -452,13 +440,6 @@ def test_xgb_autolog_logs_specified_feature_importance(bst_params, dtrain):
         assert loaded_imp == model.get_score(importance_type=imp_type)
 
 
-@pytest.mark.skipif(
-    Version(xgb.__version__) <= Version("1.4.2"),
-    reason=(
-        "In XGBoost <= 1.4.2, linear boosters do not support `get_score()` for importance value"
-        " creation."
-    ),
-)
 def test_xgb_autolog_logs_feature_importance_for_linear_boosters(dtrain):
     mlflow.xgboost.autolog()
 
@@ -499,28 +480,6 @@ def test_xgb_autolog_loads_model_from_artifact(bst_params, dtrain):
 
     loaded_model = mlflow.xgboost.load_model(f"runs:/{run_id}/model")
     np.testing.assert_array_almost_equal(model.predict(dtrain), loaded_model.predict(dtrain))
-
-
-@pytest.mark.skipif(
-    Version(xgb.__version__) > Version("1.4.2"),
-    reason=(
-        "In XGBoost <= 1.4.2, linear boosters do not support `get_score()` for importance value"
-        " creation. In XGBoost > 1.4.2, all boosters support `get_score()`."
-    ),
-)
-def test_xgb_autolog_does_not_throw_if_importance_values_not_supported(dtrain):
-    # the gblinear booster does not support calling get_score on it,
-    #   where get_score is used to create the importance values plot.
-    bst_params = {"objective": "multi:softprob", "num_class": 3, "booster": "gblinear"}
-
-    mlflow.xgboost.autolog()
-
-    # we make sure here that we do not throw while attempting to plot
-    #   importance values on a model with a linear booster.
-    model = xgb.train(bst_params, dtrain)
-
-    with pytest.raises(ValueError, match="Feature importance is not defined"):
-        model.get_score(importance_type="weight")
 
 
 def test_xgb_autolog_gets_input_example(bst_params):
@@ -679,34 +638,7 @@ def test_xgb_autolog_log_models_configuration(bst_params, log_models):
     assert (mlflow.last_logged_model() is not None) == log_models
 
 
-@pytest.mark.skipif(
-    Version(xgb.__version__) > Version("2.0.3"),
-    reason="XGBoost > 2.0.3 does not support `None` data",
-)
-def test_xgb_autolog_does_not_break_dmatrix_instantiation_with_data_none():
-    """
-    This test verifies that `xgboost.DMatrix(None)` doesn't fail after patching.
-    XGBoost internally calls `xgboost.DMatrix(None)` to create a blank `DMatrix` object.
-    Example: https://github.com/dmlc/xgboost/blob/v1.2.1/python-package/xgboost/core.py#L701
-    """
-    mlflow.xgboost.autolog()
-    xgb.DMatrix(None)
-
-
-def test_callback_func_is_pickable():
-    cb = picklable_exception_safe_function(
-        functools.partial(autolog_callback, BatchMetricsLogger(run_id="1234"), eval_results={})
-    )
-    pickle.dumps(cb)
-
-
-@pytest.mark.skipif(
-    not IS_TRAINING_CALLBACK_SUPPORTED,
-    reason="`xgboost.callback.TrainingCallback` is not supported",
-)
 def test_callback_class_is_pickable():
-    from mlflow.xgboost._autolog import AutologCallback
-
     cb = AutologCallback(BatchMetricsLogger(run_id="1234"), eval_results={})
     pickle.dumps(cb)
 
@@ -748,10 +680,6 @@ def test_xgb_autolog_with_model_format(bst_params, dtrain, model_format):
     assert f"model.{model_format}" in artifacts
 
 
-@pytest.mark.skipif(
-    Version(xgb.__version__) < Version("1.7"),
-    reason=("In XGBoost < 1.7, you cannot get the underlying numpy data from DMatrix. "),
-)
 @pytest.mark.parametrize("log_datasets", [True, False])
 def test_xgb_log_datasets(bst_params, dtrain, log_datasets):
     with mlflow.start_run() as run:
@@ -774,10 +702,6 @@ def test_xgb_log_datasets(bst_params, dtrain, log_datasets):
         assert len(dataset_inputs) == 0
 
 
-@pytest.mark.skipif(
-    Version(xgb.__version__) < Version("1.7"),
-    reason=("In XGBoost < 1.7, you cannot get the underlying numpy data from DMatrix. "),
-)
 def test_xgb_log_datasets_with_evals(bst_params, dtrain):
     iris = datasets.load_iris()
     X = pd.DataFrame(iris.data[:, :2] * 2, columns=iris.feature_names[:2])

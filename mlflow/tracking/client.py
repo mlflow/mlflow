@@ -3735,15 +3735,15 @@ class MlflowClient:
                     existing_predictions = self._read_from_file(downloaded_artifact_path)
                     if extra_columns is not None:
                         for column in extra_columns:
-                            if column in existing_predictions:
-                                column_name = f"{column}_"
+                            column_name = column
+                            if column_name in existing_predictions:
+                                while column_name in existing_predictions:
+                                    column_name += "_"
                                 _logger.warning(
                                     f"Column name {column} already exists in the table. "
-                                    "Resolving the conflict, by appending an underscore "
-                                    "to the column name."
+                                    f"Resolving the conflict by using {column_name!r} as "
+                                    "the column name."
                                 )
-                            else:
-                                column_name = column
                             existing_predictions[column_name] = run[column]
 
             else:
@@ -3842,7 +3842,9 @@ class MlflowClient:
                 download the specified artifacts. This directory must already exist.
                 If unspecified, the artifacts will either be downloaded to a new
                 uniquely-named directory on the local filesystem or will be returned
-                directly in the case of the LocalArtifactRepository.
+                directly in the case of the LocalArtifactRepository. The artifact keeps its
+                path relative to the run's artifact root, so ``a/b.txt`` is downloaded to
+                ``<dst_path>/a/b.txt``.
 
         Returns:
             Local path of desired artifact.
@@ -4197,7 +4199,7 @@ class MlflowClient:
             description: This sentiment analysis model classifies the tone-happy, sad, angry.
         """
         self._raise_if_prompt(name)
-        self._get_registry_client().rename_registered_model(name, new_name)
+        return self._get_registry_client().rename_registered_model(name, new_name)
 
     def update_registered_model(
         self, name: str, description: str | None = None, deployment_job_id: str | None = None

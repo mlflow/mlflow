@@ -10,7 +10,15 @@
         "input_per_million_tokens": 0.10003,
         "output_per_million_tokens": 0.0,
         "cache_read_per_million_tokens": 0.10003,
-        "cache_write_per_million_tokens": 0.10003
+        "cache_write_per_million_tokens": 0.10003,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.175,
+            "output_per_million_tokens": 0.0,
+            "cache_write_per_million_tokens": 0.175,
+            "cache_read_per_million_tokens": 0.175
+          }
+        }
       },
       "capabilities": {
         "function_calling": false,
@@ -19,7 +27,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-claude-3-7-sonnet": {
       "mode": "chat",
@@ -446,7 +454,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "deprecation_date": "2027-03-15",
+      "last_updated_at": "2026-12-05"
     },
     "databricks-claude-sonnet-4-6": {
       "mode": "chat",
@@ -529,12 +538,12 @@
       },
       "capabilities": {
         "function_calling": true,
-        "vision": false,
+        "vision": true,
         "reasoning": true,
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-03"
     },
     "databricks-deepseek-v4-1-flash": {
       "mode": "chat",
@@ -575,7 +584,15 @@
         "input_per_million_tokens": 0.30002,
         "output_per_million_tokens": 1.20001,
         "cache_read_per_million_tokens": 0.007,
-        "cache_write_per_million_tokens": 0.30002
+        "cache_write_per_million_tokens": 0.30002,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.525,
+            "output_per_million_tokens": 2.1,
+            "cache_write_per_million_tokens": 0.525,
+            "cache_read_per_million_tokens": 0.01225
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -584,7 +601,70 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
+    },
+    "databricks-deepseek-v4-1-flash-1017-fast": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 384000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.59997,
+        "output_per_million_tokens": 2.40002,
+        "cache_read_per_million_tokens": 0.014,
+        "cache_write_per_million_tokens": 0.59997
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
+    },
+    "databricks-deepseek-v4-1-flash-1214": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 384000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.24997,
+        "output_per_million_tokens": 1.00002,
+        "cache_read_per_million_tokens": 0.00497,
+        "cache_write_per_million_tokens": 0.24997
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-20"
+    },
+    "databricks-deepseek-v4-1-flash-1214-fast": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 384000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.50001,
+        "output_per_million_tokens": 1.99997,
+        "cache_read_per_million_tokens": 0.01001,
+        "cache_write_per_million_tokens": 0.50001
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-20"
     },
     "databricks-deepseek-v4-flash-0731": {
       "mode": "chat",
@@ -748,7 +828,8 @@
           "priority": {
             "input_per_million_tokens": 0.56252,
             "output_per_million_tokens": 3.37498,
-            "cache_read_per_million_tokens": 0.05628
+            "cache_read_per_million_tokens": 0.05628,
+            "cache_write_per_million_tokens": 0.56252
           }
         },
         "modality": {
@@ -768,7 +849,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gemini-3-1-flash-lite-image": {
       "mode": "chat",
@@ -812,7 +893,8 @@
           "priority": {
             "input_per_million_tokens": 4.50002,
             "output_per_million_tokens": 26.99998,
-            "cache_read_per_million_tokens": 0.45003
+            "cache_read_per_million_tokens": 0.45003,
+            "cache_write_per_million_tokens": 4.50002
           }
         },
         "long_context": [
@@ -831,7 +913,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gemini-3-5-flash": {
       "mode": "chat",
@@ -848,7 +930,8 @@
           "priority": {
             "input_per_million_tokens": 3.37498,
             "output_per_million_tokens": 20.25002,
-            "cache_read_per_million_tokens": 0.33747
+            "cache_read_per_million_tokens": 0.33747,
+            "cache_write_per_million_tokens": 3.37498
           }
         }
       },
@@ -859,7 +942,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gemini-3-5-flash-lite": {
       "mode": "chat",
@@ -876,7 +959,8 @@
           "priority": {
             "input_per_million_tokens": 0.67501,
             "output_per_million_tokens": 5.62499,
-            "cache_read_per_million_tokens": 0.06748
+            "cache_read_per_million_tokens": 0.06748,
+            "cache_write_per_million_tokens": 0.67501
           }
         }
       },
@@ -887,7 +971,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gemini-3-6-flash": {
       "mode": "chat",
@@ -933,7 +1017,8 @@
           "priority": {
             "input_per_million_tokens": 1.35002,
             "output_per_million_tokens": 6.75003,
-            "cache_read_per_million_tokens": 0.13503
+            "cache_read_per_million_tokens": 0.13503,
+            "cache_write_per_million_tokens": 1.35002
           }
         }
       },
@@ -944,7 +1029,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "deprecation_date": "2027-01-14",
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gemini-3-8-flash": {
       "mode": "chat",
@@ -961,7 +1047,8 @@
           "priority": {
             "input_per_million_tokens": 1.35002,
             "output_per_million_tokens": 6.75003,
-            "cache_read_per_million_tokens": 0.13503
+            "cache_read_per_million_tokens": 0.13503,
+            "cache_write_per_million_tokens": 1.35002
           }
         }
       },
@@ -972,7 +1059,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gemini-3-flash": {
       "mode": "chat",
@@ -989,7 +1076,8 @@
           "priority": {
             "input_per_million_tokens": 1.12497,
             "output_per_million_tokens": 6.75003,
-            "cache_read_per_million_tokens": 0.11249
+            "cache_read_per_million_tokens": 0.11249,
+            "cache_write_per_million_tokens": 1.12497
           }
         },
         "modality": {
@@ -1009,7 +1097,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gemini-3-pro": {
       "mode": "chat",
@@ -1066,15 +1154,16 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 2.49998,
-        "output_per_million_tokens": 12.49997,
-        "cache_read_per_million_tokens": 0.12502,
-        "cache_write_per_million_tokens": 2.49998,
+        "input_per_million_tokens": 5.00003,
+        "output_per_million_tokens": 25.00001,
+        "cache_read_per_million_tokens": 0.24997,
+        "cache_write_per_million_tokens": 5.00003,
         "service_tiers": {
           "priority": {
-            "input_per_million_tokens": 4.50002,
-            "output_per_million_tokens": 22.50003,
-            "cache_read_per_million_tokens": 0.22498
+            "input_per_million_tokens": 8.99997,
+            "output_per_million_tokens": 44.99999,
+            "cache_read_per_million_tokens": 0.45003,
+            "cache_write_per_million_tokens": 8.99997
           }
         }
       },
@@ -1085,7 +1174,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gemini-4-carbon": {
       "mode": "chat",
@@ -1094,10 +1183,18 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 2.0,
-        "output_per_million_tokens": 10.0,
-        "cache_read_per_million_tokens": 2.0,
-        "cache_write_per_million_tokens": 2.0
+        "input_per_million_tokens": 5.00003,
+        "output_per_million_tokens": 25.00001,
+        "cache_read_per_million_tokens": 0.24997,
+        "cache_write_per_million_tokens": 5.00003,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 8.99997,
+            "output_per_million_tokens": 44.99999,
+            "cache_write_per_million_tokens": 8.99997,
+            "cache_read_per_million_tokens": 0.45003
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -1106,7 +1203,43 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-10"
+    },
+    "databricks-gemini-nano-banana-2-1": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 131072,
+        "max_output": 32768
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.87502,
+        "output_per_million_tokens": 9.37503,
+        "cache_read_per_million_tokens": 0.18753,
+        "cache_write_per_million_tokens": 1.87502,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 3.37498,
+            "output_per_million_tokens": 16.87497,
+            "cache_write_per_million_tokens": 3.37498,
+            "cache_read_per_million_tokens": 0.33747
+          }
+        },
+        "modality": {
+          "image": {
+            "cache_read_per_million_tokens": 0.18753,
+            "input_per_million_tokens": 1.87502,
+            "output_per_million_tokens": 37.49998
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": true,
+        "reasoning": false,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gemma-3-12b": {
       "mode": "chat",
@@ -1118,7 +1251,15 @@
         "input_per_million_tokens": 0.15001,
         "output_per_million_tokens": 0.50001,
         "cache_read_per_million_tokens": 0.15001,
-        "cache_write_per_million_tokens": 0.15001
+        "cache_write_per_million_tokens": 0.15001,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.2625,
+            "output_per_million_tokens": 0.875,
+            "cache_write_per_million_tokens": 0.2625,
+            "cache_read_per_million_tokens": 0.2625
+          }
+        }
       },
       "capabilities": {
         "function_calling": false,
@@ -1127,7 +1268,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-glm-5-2": {
       "mode": "chat",
@@ -1144,7 +1285,8 @@
           "priority": {
             "input_per_million_tokens": 2.45,
             "output_per_million_tokens": 7.7,
-            "cache_read_per_million_tokens": 0.455
+            "cache_read_per_million_tokens": 0.455,
+            "cache_write_per_million_tokens": 2.45
           }
         }
       },
@@ -1156,7 +1298,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-02-04",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-glm-5-3": {
       "mode": "chat",
@@ -1173,7 +1315,8 @@
           "priority": {
             "input_per_million_tokens": 2.45,
             "output_per_million_tokens": 7.7,
-            "cache_read_per_million_tokens": 0.455
+            "cache_read_per_million_tokens": 0.455,
+            "cache_write_per_million_tokens": 2.45
           }
         }
       },
@@ -1184,7 +1327,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-glm-5-3-flash": {
       "mode": "chat",
@@ -1201,7 +1344,8 @@
           "priority": {
             "input_per_million_tokens": 0.2625,
             "output_per_million_tokens": 0.875,
-            "cache_read_per_million_tokens": 0.0525
+            "cache_read_per_million_tokens": 0.0525,
+            "cache_write_per_million_tokens": 0.2625
           }
         }
       },
@@ -1212,7 +1356,36 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
+    },
+    "databricks-glm-5-4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 262144
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.4,
+        "output_per_million_tokens": 4.39999,
+        "cache_read_per_million_tokens": 0.25998,
+        "cache_write_per_million_tokens": 1.4,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 2.45,
+            "output_per_million_tokens": 7.7,
+            "cache_write_per_million_tokens": 2.45,
+            "cache_read_per_million_tokens": 0.455
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5": {
       "mode": "chat",
@@ -1229,7 +1402,8 @@
           "priority": {
             "input_per_million_tokens": 2.49998,
             "output_per_million_tokens": 19.99998,
-            "cache_read_per_million_tokens": 0.24997
+            "cache_read_per_million_tokens": 0.24997,
+            "cache_write_per_million_tokens": 2.49998
           }
         }
       },
@@ -1240,7 +1414,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "deprecation_date": "2026-12-11",
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-1": {
       "mode": "chat",
@@ -1257,7 +1432,8 @@
           "priority": {
             "input_per_million_tokens": 2.49998,
             "output_per_million_tokens": 19.99998,
-            "cache_read_per_million_tokens": 0.24997
+            "cache_read_per_million_tokens": 0.24997,
+            "cache_write_per_million_tokens": 2.49998
           }
         }
       },
@@ -1268,7 +1444,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-1-codex-max": {
       "mode": "chat",
@@ -1329,7 +1505,8 @@
           "priority": {
             "input_per_million_tokens": 3.5,
             "output_per_million_tokens": 28.0,
-            "cache_read_per_million_tokens": 0.35
+            "cache_read_per_million_tokens": 0.35,
+            "cache_write_per_million_tokens": 3.5
           }
         }
       },
@@ -1340,7 +1517,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-2-codex": {
       "mode": "chat",
@@ -1379,7 +1556,8 @@
           "priority": {
             "input_per_million_tokens": 3.5,
             "output_per_million_tokens": 28.0,
-            "cache_read_per_million_tokens": 0.35
+            "cache_read_per_million_tokens": 0.35,
+            "cache_write_per_million_tokens": 3.5
           }
         }
       },
@@ -1390,7 +1568,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-4": {
       "mode": "chat",
@@ -1407,7 +1585,8 @@
           "priority": {
             "input_per_million_tokens": 5.00003,
             "output_per_million_tokens": 29.99997,
-            "cache_read_per_million_tokens": 0.50001
+            "cache_read_per_million_tokens": 0.50001,
+            "cache_write_per_million_tokens": 5.00003
           }
         },
         "long_context": [
@@ -1426,7 +1605,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-4-mini": {
       "mode": "chat",
@@ -1443,7 +1622,8 @@
           "priority": {
             "input_per_million_tokens": 1.50003,
             "output_per_million_tokens": 8.99997,
-            "cache_read_per_million_tokens": 0.15001
+            "cache_read_per_million_tokens": 0.15001,
+            "cache_write_per_million_tokens": 1.50003
           }
         }
       },
@@ -1454,7 +1634,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-4-nano": {
       "mode": "chat",
@@ -1520,7 +1700,8 @@
           "priority": {
             "input_per_million_tokens": 12.49997,
             "output_per_million_tokens": 75.0001,
-            "cache_read_per_million_tokens": 1.24999
+            "cache_read_per_million_tokens": 1.24999,
+            "cache_write_per_million_tokens": 12.49997
           }
         },
         "long_context": [
@@ -1539,7 +1720,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-5-pro": {
       "mode": "responses",
@@ -1584,7 +1765,8 @@
           "priority": {
             "input_per_million_tokens": 0.39998,
             "output_per_million_tokens": 2.40002,
-            "cache_read_per_million_tokens": 0.03997
+            "cache_read_per_million_tokens": 0.03997,
+            "cache_write_per_million_tokens": 0.50001
           }
         },
         "long_context": [
@@ -1604,7 +1786,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-6-sol": {
       "mode": "chat",
@@ -1613,24 +1795,25 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.00001,
-        "output_per_million_tokens": 19.99998,
-        "cache_read_per_million_tokens": 0.39998,
-        "cache_write_per_million_tokens": 5.00003,
+        "input_per_million_tokens": 5.00003,
+        "output_per_million_tokens": 29.99997,
+        "cache_read_per_million_tokens": 0.50001,
+        "cache_write_per_million_tokens": 6.25002,
         "service_tiers": {
           "priority": {
-            "input_per_million_tokens": 8.00002,
-            "output_per_million_tokens": 40.00003,
-            "cache_read_per_million_tokens": 0.80003
+            "input_per_million_tokens": 9.99999,
+            "output_per_million_tokens": 60.00001,
+            "cache_read_per_million_tokens": 1.00002,
+            "cache_write_per_million_tokens": 12.49997
           }
         },
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "cache_write_per_million_tokens": 9.99999,
-            "cache_read_per_million_tokens": 0.80003,
-            "input_per_million_tokens": 8.00002,
-            "output_per_million_tokens": 30.0
+            "cache_write_per_million_tokens": 12.49997,
+            "cache_read_per_million_tokens": 1.00002,
+            "input_per_million_tokens": 9.99999,
+            "output_per_million_tokens": 44.99999
           }
         ]
       },
@@ -1641,7 +1824,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-6-terra": {
       "mode": "chat",
@@ -1658,7 +1841,8 @@
           "priority": {
             "input_per_million_tokens": 4.00001,
             "output_per_million_tokens": 23.99999,
-            "cache_read_per_million_tokens": 0.39998
+            "cache_read_per_million_tokens": 0.39998,
+            "cache_write_per_million_tokens": 5.00003
           }
         },
         "long_context": [
@@ -1678,7 +1862,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-mini": {
       "mode": "chat",
@@ -1695,7 +1879,8 @@
           "priority": {
             "input_per_million_tokens": 0.45003,
             "output_per_million_tokens": 3.60003,
-            "cache_read_per_million_tokens": 0.04501
+            "cache_read_per_million_tokens": 0.04501,
+            "cache_write_per_million_tokens": 0.45003
           }
         }
       },
@@ -1706,7 +1891,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "deprecation_date": "2026-12-11",
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-5-nano": {
       "mode": "chat",
@@ -1727,7 +1913,8 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2026-12-11",
+      "last_updated_at": "2026-11-24"
     },
     "databricks-gpt-6-1-sol": {
       "mode": "responses",
@@ -1744,7 +1931,8 @@
           "priority": {
             "input_per_million_tokens": 4.00001,
             "output_per_million_tokens": 19.9997,
-            "cache_read_per_million_tokens": 0.19999
+            "cache_read_per_million_tokens": 0.19999,
+            "cache_write_per_million_tokens": 5.00003
           }
         },
         "long_context": [
@@ -1764,7 +1952,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-6-1-terra": {
       "mode": "chat",
@@ -1781,7 +1969,8 @@
           "priority": {
             "input_per_million_tokens": 1.99997,
             "output_per_million_tokens": 9.99999,
-            "cache_read_per_million_tokens": 0.10003
+            "cache_read_per_million_tokens": 0.10003,
+            "cache_write_per_million_tokens": 2.49998
           }
         },
         "long_context": [
@@ -1801,7 +1990,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-6-astra": {
       "mode": "chat",
@@ -1818,7 +2007,8 @@
           "priority": {
             "input_per_million_tokens": 19.99998,
             "output_per_million_tokens": 99.9999,
-            "cache_read_per_million_tokens": 1.99997
+            "cache_read_per_million_tokens": 1.99997,
+            "cache_write_per_million_tokens": 25.00001
           }
         },
         "long_context": [
@@ -1838,7 +2028,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-6-luna": {
       "mode": "responses",
@@ -1855,7 +2045,8 @@
           "priority": {
             "input_per_million_tokens": 0.19999,
             "output_per_million_tokens": 1.0003,
-            "cache_read_per_million_tokens": 0.02002
+            "cache_read_per_million_tokens": 0.02002,
+            "cache_write_per_million_tokens": 0.24997
           }
         },
         "long_context": [
@@ -1875,7 +2066,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-6-sol": {
       "mode": "responses",
@@ -1892,7 +2083,8 @@
           "priority": {
             "input_per_million_tokens": 4.00001,
             "output_per_million_tokens": 19.9997,
-            "cache_read_per_million_tokens": 0.39998
+            "cache_read_per_million_tokens": 0.39998,
+            "cache_write_per_million_tokens": 5.00003
           }
         },
         "long_context": [
@@ -1912,7 +2104,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-image-1": {
       "mode": "image_generation",
@@ -2013,7 +2205,15 @@
         "input_per_million_tokens": 0.15001,
         "output_per_million_tokens": 0.59997,
         "cache_read_per_million_tokens": 0.15001,
-        "cache_write_per_million_tokens": 0.15001
+        "cache_write_per_million_tokens": 0.15001,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.2625,
+            "output_per_million_tokens": 1.05,
+            "cache_write_per_million_tokens": 0.2625,
+            "cache_read_per_million_tokens": 0.2625
+          }
+        }
       },
       "capabilities": {
         "function_calling": false,
@@ -2022,7 +2222,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-gpt-oss-20b": {
       "mode": "chat",
@@ -2034,7 +2234,15 @@
         "input_per_million_tokens": 0.07,
         "output_per_million_tokens": 0.30002,
         "cache_read_per_million_tokens": 0.07,
-        "cache_write_per_million_tokens": 0.07
+        "cache_write_per_million_tokens": 0.07,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.1225,
+            "output_per_million_tokens": 0.525,
+            "cache_write_per_million_tokens": 0.1225,
+            "cache_read_per_million_tokens": 0.1225
+          }
+        }
       },
       "capabilities": {
         "function_calling": false,
@@ -2043,7 +2251,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-grok-4-6": {
       "mode": "chat",
@@ -2051,10 +2259,10 @@
         "max_input": 500000
       },
       "pricing": {
-        "input_per_million_tokens": 2.49998,
-        "output_per_million_tokens": 7.50001,
-        "cache_read_per_million_tokens": 0.62503,
-        "cache_write_per_million_tokens": 2.49998
+        "input_per_million_tokens": 1.99998,
+        "output_per_million_tokens": 6.00001,
+        "cache_read_per_million_tokens": 0.50002,
+        "cache_write_per_million_tokens": 1.99998
       },
       "capabilities": {
         "function_calling": true,
@@ -2063,7 +2271,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-07"
+      "last_updated_at": "2026-12-05"
     },
     "databricks-grok-4-7": {
       "mode": "chat",
@@ -2072,10 +2280,19 @@
         "max_output": 500000
       },
       "pricing": {
-        "input_per_million_tokens": 2.49998,
-        "output_per_million_tokens": 7.50001,
-        "cache_read_per_million_tokens": 0.62503,
-        "cache_write_per_million_tokens": 2.49998
+        "input_per_million_tokens": 1.99998,
+        "output_per_million_tokens": 6.00001,
+        "cache_read_per_million_tokens": 0.50002,
+        "cache_write_per_million_tokens": 1.99998,
+        "long_context": [
+          {
+            "threshold_tokens": 200000,
+            "cache_write_per_million_tokens": 4.00002,
+            "cache_read_per_million_tokens": 0.99999,
+            "input_per_million_tokens": 4.00002,
+            "output_per_million_tokens": 12.00002
+          }
+        ]
       },
       "capabilities": {
         "function_calling": true,
@@ -2084,7 +2301,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-05"
     },
     "databricks-gte-large-en": {
       "mode": "embedding",
@@ -2095,7 +2312,15 @@
         "input_per_million_tokens": 0.12999,
         "output_per_million_tokens": 0.0,
         "cache_read_per_million_tokens": 0.12999,
-        "cache_write_per_million_tokens": 0.12999
+        "cache_write_per_million_tokens": 0.12999,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.2275,
+            "output_per_million_tokens": 0.0,
+            "cache_write_per_million_tokens": 0.2275,
+            "cache_read_per_million_tokens": 0.2275
+          }
+        }
       },
       "capabilities": {
         "function_calling": false,
@@ -2104,7 +2329,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-inkling": {
       "mode": "chat",
@@ -2163,7 +2388,8 @@
           "priority": {
             "input_per_million_tokens": 5.25,
             "output_per_million_tokens": 26.25,
-            "cache_read_per_million_tokens": 0.525
+            "cache_read_per_million_tokens": 0.525,
+            "cache_write_per_million_tokens": 5.25
           }
         }
       },
@@ -2174,7 +2400,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-kimi-k3-1-pro": {
       "mode": "chat",
@@ -2186,7 +2412,15 @@
         "input_per_million_tokens": 1.99997,
         "output_per_million_tokens": 9.99999,
         "cache_read_per_million_tokens": 0.19999,
-        "cache_write_per_million_tokens": 1.99997
+        "cache_write_per_million_tokens": 1.99997,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 3.5,
+            "output_per_million_tokens": 17.5,
+            "cache_write_per_million_tokens": 3.5,
+            "cache_read_per_million_tokens": 0.35
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -2195,7 +2429,28 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-06"
+      "last_updated_at": "2026-12-10"
+    },
+    "databricks-kimi-k3-1-pro-fast": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 3.99994,
+        "output_per_million_tokens": 19.99998,
+        "cache_read_per_million_tokens": 0.39998,
+        "cache_write_per_million_tokens": 3.99994
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-11"
     },
     "databricks-llama-2-70b-chat": {
       "mode": "chat",
@@ -2229,7 +2484,15 @@
         "input_per_million_tokens": 0.50001,
         "output_per_million_tokens": 1.50003,
         "cache_read_per_million_tokens": 0.50001,
-        "cache_write_per_million_tokens": 0.50001
+        "cache_write_per_million_tokens": 0.50001,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.875,
+            "output_per_million_tokens": 2.625,
+            "cache_write_per_million_tokens": 0.875,
+            "cache_read_per_million_tokens": 0.875
+          }
+        }
       },
       "capabilities": {
         "function_calling": false,
@@ -2238,7 +2501,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-meta-llama-3-1-405b-instruct": {
       "mode": "chat",
@@ -2272,7 +2535,15 @@
         "input_per_million_tokens": 0.15001,
         "output_per_million_tokens": 0.45003,
         "cache_read_per_million_tokens": 0.15001,
-        "cache_write_per_million_tokens": 0.15001
+        "cache_write_per_million_tokens": 0.15001,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.2625,
+            "output_per_million_tokens": 0.7875,
+            "cache_write_per_million_tokens": 0.2625,
+            "cache_read_per_million_tokens": 0.2625
+          }
+        }
       },
       "capabilities": {
         "function_calling": false,
@@ -2281,7 +2552,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-meta-llama-3-3-70b-instruct": {
       "mode": "chat",
@@ -2293,7 +2564,15 @@
         "input_per_million_tokens": 0.50001,
         "output_per_million_tokens": 1.50003,
         "cache_read_per_million_tokens": 0.50001,
-        "cache_write_per_million_tokens": 0.50001
+        "cache_write_per_million_tokens": 0.50001,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.875,
+            "output_per_million_tokens": 2.625,
+            "cache_write_per_million_tokens": 0.875,
+            "cache_read_per_million_tokens": 0.875
+          }
+        }
       },
       "capabilities": {
         "function_calling": false,
@@ -2302,7 +2581,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-meta-llama-3-70b-instruct": {
       "mode": "chat",
@@ -2401,7 +2680,15 @@
         "input_per_million_tokens": 0.02002,
         "output_per_million_tokens": 0.0,
         "cache_read_per_million_tokens": 0.02002,
-        "cache_write_per_million_tokens": 0.02002
+        "cache_write_per_million_tokens": 0.02002,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.035,
+            "output_per_million_tokens": 0.0,
+            "cache_write_per_million_tokens": 0.035,
+            "cache_read_per_million_tokens": 0.035
+          }
+        }
       },
       "capabilities": {
         "function_calling": false,
@@ -2410,7 +2697,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-qwen3-next-80b-a3b-instruct": {
       "mode": "chat",
@@ -2418,7 +2705,15 @@
         "input_per_million_tokens": 0.15001,
         "output_per_million_tokens": 1.20001,
         "cache_read_per_million_tokens": 0.15001,
-        "cache_write_per_million_tokens": 0.15001
+        "cache_write_per_million_tokens": 0.15001,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 0.2625,
+            "output_per_million_tokens": 2.1,
+            "cache_write_per_million_tokens": 0.2625,
+            "cache_read_per_million_tokens": 0.2625
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -2427,7 +2722,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-09-07"
+      "last_updated_at": "2026-12-10"
     },
     "databricks-qwen35-122b-a10b": {
       "mode": "chat",
@@ -2444,7 +2739,8 @@
           "priority": {
             "input_per_million_tokens": 0.385,
             "output_per_million_tokens": 3.85,
-            "cache_read_per_million_tokens": 0.385
+            "cache_read_per_million_tokens": 0.385,
+            "cache_write_per_million_tokens": 0.385
           }
         }
       },
@@ -2455,7 +2751,28 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-29"
+      "last_updated_at": "2026-12-10"
+    },
+    "system.ai.amazon-ergo-1-0": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 868928,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.0,
+        "output_per_million_tokens": 0.0,
+        "cache_read_per_million_tokens": 0.0,
+        "cache_write_per_million_tokens": 0.0
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-08"
     },
     "system.ai.claude-fable-5-2": {
       "mode": "chat",
@@ -2498,10 +2815,18 @@
         "max_output": 1048576
       },
       "pricing": {
-        "input_per_million_tokens": 2.0,
-        "output_per_million_tokens": 10.0,
-        "cache_read_per_million_tokens": 2.0,
-        "cache_write_per_million_tokens": 2.0
+        "input_per_million_tokens": 5.00003,
+        "output_per_million_tokens": 25.00001,
+        "cache_read_per_million_tokens": 0.24997,
+        "cache_write_per_million_tokens": 5.00003,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 8.99997,
+            "output_per_million_tokens": 44.99999,
+            "cache_write_per_million_tokens": 8.99997,
+            "cache_read_per_million_tokens": 0.45003
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -2510,18 +2835,208 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-10"
+    },
+    "system.ai.gemini-4-hydrogen": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 65536
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.87502,
+        "output_per_million_tokens": 9.37503,
+        "cache_read_per_million_tokens": 0.09373,
+        "cache_write_per_million_tokens": 1.87502,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 3.37498,
+            "output_per_million_tokens": 16.87497,
+            "cache_write_per_million_tokens": 3.37498,
+            "cache_read_per_million_tokens": 0.16877
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": false,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-17"
+    },
+    "system.ai.gemini-4-neon": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 3.74997,
+        "output_per_million_tokens": 18.74999,
+        "cache_read_per_million_tokens": 0.18753,
+        "cache_write_per_million_tokens": 3.74997,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 6.75003,
+            "output_per_million_tokens": 33.75001,
+            "cache_write_per_million_tokens": 6.75003,
+            "cache_read_per_million_tokens": 0.33747
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-10"
+    },
+    "system.ai.gpt-6-2-astra": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.00002,
+        "output_per_million_tokens": 40.00003,
+        "cache_read_per_million_tokens": 0.39998,
+        "cache_write_per_million_tokens": 9.99999,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 15.99997,
+            "output_per_million_tokens": 80.0002,
+            "cache_write_per_million_tokens": 19.99998,
+            "cache_read_per_million_tokens": 0.80003
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 19.99998,
+            "cache_read_per_million_tokens": 0.80003,
+            "input_per_million_tokens": 15.99997,
+            "output_per_million_tokens": 59.9998
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-10"
+    },
+    "system.ai.gpt-6-2-sol": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.99997,
+        "output_per_million_tokens": 9.99999,
+        "cache_read_per_million_tokens": 0.10003,
+        "cache_write_per_million_tokens": 2.49998,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 4.00001,
+            "output_per_million_tokens": 19.9997,
+            "cache_write_per_million_tokens": 5.00003,
+            "cache_read_per_million_tokens": 0.19999
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 5.00003,
+            "cache_read_per_million_tokens": 0.19999,
+            "input_per_million_tokens": 4.00001,
+            "output_per_million_tokens": 15.00002
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-10"
+    },
+    "system.ai.gpt-6-3-astra": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.00002,
+        "output_per_million_tokens": 40.00003,
+        "cache_read_per_million_tokens": 0.39998,
+        "cache_write_per_million_tokens": 9.99999,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 15.99997,
+            "output_per_million_tokens": 80.0002,
+            "cache_write_per_million_tokens": 19.99998,
+            "cache_read_per_million_tokens": 0.80003
+          }
+        },
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 19.99998,
+            "cache_read_per_million_tokens": 0.80003,
+            "input_per_million_tokens": 15.99997,
+            "output_per_million_tokens": 59.9998
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-20"
     },
     "system.ai.kimi-k3": {
       "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.99999,
+        "output_per_million_tokens": 15.00002,
+        "cache_read_per_million_tokens": 0.30002,
+        "cache_write_per_million_tokens": 2.99999,
+        "service_tiers": {
+          "priority": {
+            "input_per_million_tokens": 5.25,
+            "output_per_million_tokens": 26.25,
+            "cache_write_per_million_tokens": 5.25,
+            "cache_read_per_million_tokens": 0.525
+          }
+        }
+      },
       "capabilities": {
-        "function_calling": false,
-        "vision": false,
-        "reasoning": false,
-        "prompt_caching": false,
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-19"
+      "last_updated_at": "2026-12-10"
     }
   }
 }

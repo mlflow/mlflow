@@ -14,6 +14,7 @@ class ModelAPI(StrEnum):
 
 
 _SUPPORTED_APIS = {
+    "gemini": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),
     "openai": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),
     "typesafe": frozenset({ModelAPI.DECISIONS}),
     "gateway": frozenset({ModelAPI.CHAT_COMPLETIONS, ModelAPI.DECISIONS}),

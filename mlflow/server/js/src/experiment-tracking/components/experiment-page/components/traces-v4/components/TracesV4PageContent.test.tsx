@@ -177,7 +177,7 @@ describe('TracesV4PageContent', () => {
     expect(screen.queryByRole('menuitem', { name: /^Sort/ })).not.toBeInTheDocument();
   });
 
-  test('select rows → Actions (2) → Delete is enabled in OSS and opens the confirm modal', async () => {
+  test('opens trace deletion confirmation from the floating selection bar', async () => {
     const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
     renderPage();
     await findTraceRow('tr-000');
@@ -185,16 +185,14 @@ describe('TracesV4PageContent', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select trace tr-000' }));
     await user.click(screen.getByRole('checkbox', { name: 'Select trace tr-001' }));
 
-    // The Actions button's accessible name is its aria-label; the "(2)" count is visible text.
-    const actionsButton = await screen.findByRole('button', { name: 'Actions for selected traces' });
-    expect(actionsButton).toHaveTextContent('Actions (2)');
-    await user.click(actionsButton);
+    const tableRegion = screen.getByRole('region', { name: 'Traces' });
+    const bar = within(tableRegion).getByRole('toolbar', { name: 'Bulk actions' });
+    expect(within(bar).getByRole('status')).toHaveTextContent('2 selected');
+    expect(screen.queryByRole('button', { name: 'Actions for selected traces' })).not.toBeInTheDocument();
 
-    // OSS traces have no UC gate (isDeleteDisabled === false), so Delete is enabled and clicking it
-    // opens the delete-confirmation modal (mirrors the datasets-v2 delete flow).
-    const deleteItem = await screen.findByRole('menuitem', { name: /Delete/ });
-    expect(deleteItem).not.toHaveAttribute('aria-disabled', 'true');
-    await user.click(deleteItem);
+    const deleteButton = within(bar).getByRole('button', { name: 'Delete' });
+    expect(deleteButton).toBeEnabled();
+    await user.click(deleteButton);
     expect(await screen.findByRole('dialog')).toHaveTextContent(/Delete/);
   }, 20000);
 
@@ -389,11 +387,46 @@ describe('TracesV4PageContent', () => {
 
       // Skeleton replaces rows (not kept via keepPreviousData).
       await waitFor(() => expect(screen.getByRole('region', { name: 'Traces' })).toHaveAttribute('aria-busy', 'true'));
+      const searchBox = screen.getByPlaceholderText('Search traces by id, input, or output');
+      expect(searchBox).toHaveAttribute('aria-busy', 'true');
+      expect(searchBox.parentElement?.querySelector('.du-bois-light-spin')).toBeInTheDocument();
       expect(queryTraceRow('tr-000')).not.toBeInTheDocument();
 
       resolveReload?.();
       expect(await findTraceRow('tr-000')).toBeInTheDocument();
     }, 20000); // heavy full-page userEvent render — bump off the flaky 5s default under parallel jsdom load
+
+    test('a grouped search marks the search busy and replaces the previous sessions with skeletons', async () => {
+      state.pages = {
+        '': {
+          traces: [makeSessionTrace('tr-000', 'session-a'), makeSessionTrace('tr-001', 'session-a')],
+          next_page_token: undefined,
+        },
+      };
+      renderPage({ initialUrl: `${URL}?groupBy=session` });
+      expect(await screen.findByRole('button', { name: 'Expand session session-a' })).toBeInTheDocument();
+
+      let resolveSearch: (() => void) | undefined;
+      server.use(
+        rest.post(SEARCH_ENDPOINT, async (req, res, ctx) => {
+          state.searchCalls.push((await req.json()) as SearchCall);
+          await new Promise<void>((resolve) => {
+            resolveSearch = resolve;
+          });
+          return res(ctx.json({ traces: [makeSessionTrace('tr-002', 'session-b')] }));
+        }),
+      );
+
+      const searchBox = screen.getByPlaceholderText('Search traces by id, input, or output');
+      fireEvent.change(searchBox, { target: { value: 'needle' } });
+      pressEnter(searchBox);
+
+      await waitFor(() => expect(searchBox).toHaveAttribute('aria-busy', 'true'));
+      expect(screen.queryByRole('button', { name: 'Expand session session-a' })).not.toBeInTheDocument();
+
+      resolveSearch?.();
+      expect(await screen.findByRole('button', { name: 'Expand session session-b' })).toBeInTheDocument();
+    }, 20000);
   });
 
   describe('opening a trace', () => {

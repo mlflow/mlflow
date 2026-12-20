@@ -6,6 +6,7 @@
       "github.com",
       "api.github.com",
       "raw.githubusercontent.com",
+      "results-receiver.actions.githubusercontent.com:443",
       "pypi.org",
       "files.pythonhosted.org",
       "releases.astral.sh",

@@ -1,9 +1,22 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { Global, keyframes } from '@emotion/react';
 import {
   ApplyDesignSystemContextOverrides,
+  Button,
+  ChevronDownIcon,
   Drawer,
+  DropdownMenu,
   type InputRef,
   useDesignSystemTheme,
 } from '@databricks/design-system';
@@ -15,9 +28,11 @@ import {
 } from '@databricks/web-shared/model-trace-explorer';
 import { doesTraceSupportV4API, MLFLOW_SOURCE_RUN_KEY, RunName } from '@databricks/web-shared/genai-traces-table';
 import {
+  buildSessionTree,
   EMPTY_FILTER_MODEL,
   TRACE_COLUMN_IDS,
   TracesErrorAlert,
+  type SessionTreeNode,
   type SessionHrefGetter,
   type SessionSelectionHandler,
   type TraceColumnId,
@@ -34,7 +49,8 @@ import { useAssistant, useCoverFloatingBottomObstructions } from '@mlflow/mlflow
 import { useExperimentPageLayoutContainer } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-page-tabs/ExperimentPageLayout';
 import { AssistantAwareActionBar } from '@mlflow/mlflow/src/common/components/AssistantAwareActionBar';
 import Routes from '@mlflow/mlflow/src/experiment-tracking/routes';
-import { useNavigate, useSearchParams, useLocation } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
+import { useNavigate, useLocationSelector, type To } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
+import { SPAN_ID_PARAM, useTracesV4SearchParams, selectTracesV4PageLocation } from '../hooks/useTracesV4SearchParams';
 import { shouldEnableIssueDetection, shouldEnableNewEvalRunsUi } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
 import {
   SELECTED_TRACE_ID_QUERY_PARAM,
@@ -42,8 +58,10 @@ import {
   TRACE_DRAWER_VIEW_MODE_QUERY_PARAM,
 } from '@mlflow/mlflow/src/experiment-tracking/constants';
 // Reuse the generic (branding-free) "/" hotkey hook from datasets-v2.
+import { useNumberSearchParam } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-evaluation-datasets-v2/hooks/useNumberSearchParam';
 import { useSlashFocusSearch } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-evaluation-datasets-v2/hooks/useSlashFocusSearch';
 import { isAssessmentColumnId } from '../utils/assessmentColumns';
+import { parseSessionHierarchyLevels, parseSessionPath } from '../utils/sessionHierarchy';
 import { isCustomTraceColumnId } from '../utils/customColumns';
 import { useTracesV4Controller } from '../hooks/useTracesV4Controller';
 import { useTracesV4Density } from '../hooks/useTracesV4Density';
@@ -51,10 +69,14 @@ import { useTracesV4Notifications } from '../hooks/useTracesV4Notifications';
 import { useTracesV4TraceActions } from '../hooks/useTracesV4TraceActions';
 import { useTracesV4CustomColumnHeaderActions } from '../hooks/useTracesV4CustomColumns';
 import { useTracesV4UnifiedSearch } from '../hooks/useTracesV4UnifiedSearch';
-import { useTracesV4DrawerSessionUrlState } from '../hooks/useTracesV4DrawerSessionUrlState';
+import {
+  TRACE_DRAWER_HIERARCHY_DEPTH_PARAM,
+  useTracesV4DrawerSessionUrlState,
+} from '../hooks/useTracesV4DrawerSessionUrlState';
 import { TracesV4TableSurface } from './TracesV4TableSurface';
 import type { TracesV4TraceDrawerSession } from './TracesV4TraceDrawer';
 import { useTracesV4ToolbarSlots } from './TracesV4Toolbar';
+import { TracesV4ActionsButton } from './TracesV4ActionsButton';
 import { TracesV4DeleteModal } from './TracesV4DeleteModal';
 import { makeTracesV4ErrorDescription } from './TracesV4States';
 import { TracesV4EmptyState } from './TracesV4EmptyState';
@@ -67,16 +89,18 @@ import { useExperimentPageRevampContext } from '../../../../../pages/experiment-
 
 interface TracesV4PageContentProps {
   experimentId: string;
+  sessionHierarchy?: string | null;
 }
 
 // Drawer parameters a session link drops: the destination opens the session's own drawer state.
 const SESSION_LINK_DROPPED_PARAMS = [
   'traceId',
-  'spanId',
+  SPAN_ID_PARAM,
   'selectedEvaluationId',
   SELECTED_TRACE_ID_QUERY_PARAM,
   TRACE_DRAWER_VIEW_MODE_QUERY_PARAM,
   TRACE_DRAWER_SESSION_ID_QUERY_PARAM,
+  TRACE_DRAWER_HIERARCHY_DEPTH_PARAM,
 ];
 
 const PREVIEW_LINE_CLAMP_BY_DENSITY = {
@@ -302,17 +326,45 @@ const ResponsiveTraceDrawer = {
  * providers (ModelTraceExplorer, GenAITracesTable), the drawer, the delete modal, and notifications
  * stay MLflow-side.
  */
-export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) => {
+export const TracesV4PageContent = (props: TracesV4PageContentProps) => {
+  const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  const navigateToSession = useCallback((href: To) => navigateRef.current(href), []);
+  return <MemoizedTracesV4PageContentBody {...props} navigate={navigateToSession} />;
+};
+
+const TracesV4PageContentBody = ({
+  experimentId,
+  sessionHierarchy,
+  navigate,
+}: TracesV4PageContentProps & { navigate: (href: To) => void }) => {
   const { theme } = useDesignSystemTheme();
   const { enabled: revampEnabled } = useExperimentPageRevampContext();
   const intl = useIntl();
-  const navigate = useNavigate();
-  const { pathname, search, hash } = useLocation();
+  const { pathname, search, hash } = useLocationSelector(selectTracesV4PageLocation);
   const { notify, notificationContainer } = useTracesV4Notifications();
   const searchInputRef = useRef<InputRef>(null);
   useSlashFocusSearch(searchInputRef);
 
   const controller = useTracesV4Controller({ experimentId });
+  const levels = useMemo(() => parseSessionHierarchyLevels(sessionHierarchy), [sessionHierarchy]);
+  const maxSessionLevel = levels?.length ?? 1;
+  const [requestedSessionLevel, setSessionLevel] = useNumberSearchParam({
+    key: 'sessionLevel',
+    defaultValue: maxSessionLevel,
+  });
+  const sessionLevel = Math.min(requestedSessionLevel, maxSessionLevel);
+  const getSessionTreePath = useMemo<TracesTableViewProps['getSessionTreePath']>(() => {
+    if (!levels) {
+      return undefined;
+    }
+    const levelNames = levels.slice(0, sessionLevel);
+    return (sessionId) => {
+      const path = parseSessionPath(sessionId);
+      return path ? { path, levelNames } : undefined;
+    };
+  }, [levels, sessionLevel]);
 
   // A detection in flight, so this toolbar can report and end it rather than quietly starting a
   // second run on the same experiment.
@@ -432,6 +484,7 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
 
   const deleteTracesMutation = useDeleteTracesMutation();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [floatingBarHeight, setFloatingBarHeight] = useState(0);
   // Snapshot ids when the modal opens so a refetch/clear mid-prompt can't zero the count or
   // turn confirm into a no-op (mirrors the datasets-v2 delete flow).
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
@@ -537,6 +590,7 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
         openSession(
           session.sessionId,
           doesTraceSupportV4API(session.trace) ? createTraceV4LongIdentifier(session.trace) : session.trace.trace_id,
+          session.hierarchyDepth,
         );
         return;
       }
@@ -548,49 +602,84 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
     [getSessionHref, navigate, openSession, sessionDrawerEnabled],
   );
 
-  // Sessions on this page in table order, each with its first trace, for the drawer's session arrows.
-  const sessionsOnPage = useMemo(() => {
-    if (!sessionDrawerEnabled) {
-      return [];
-    }
-    const firstTraceBySession = new Map<string, string>();
-    for (const trace of page.traces) {
-      const sessionId = trace.trace_metadata?.[SESSION_ID_METADATA_KEY];
-      if (sessionId && !firstTraceBySession.has(sessionId)) {
-        firstTraceBySession.set(
-          sessionId,
-          doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id,
-        );
-      }
-    }
-    return Array.from(firstTraceBySession, ([sessionId, traceId]) => ({ sessionId, traceId }));
-  }, [page.traces, sessionDrawerEnabled]);
   const {
     sessionId: drawerSessionId,
     viewMode: drawerViewMode,
+    hierarchyDepth,
     showSessionTrace,
     showSession,
     selectTrace: selectDrawerTrace,
     closeDrawer: closeSessionDrawer,
   } = drawerSession;
+  const hierarchyGroup = useMemo(() => {
+    if (
+      !drawerSessionId ||
+      !levels ||
+      !Number.isInteger(hierarchyDepth) ||
+      hierarchyDepth < 1 ||
+      hierarchyDepth > maxSessionLevel
+    ) {
+      return undefined;
+    }
+    const path = parseSessionPath(drawerSessionId, hierarchyDepth);
+    return path ? { path: path.slice(0, hierarchyDepth) } : undefined;
+  }, [drawerSessionId, hierarchyDepth, levels, maxSessionLevel]);
+
+  // Sessions on this page in table order, each with its first trace, for the drawer's session arrows.
+  const sessionsOnPage = useMemo(() => {
+    if (!sessionDrawerEnabled) {
+      return [];
+    }
+    const targetFor = (trace: ModelTraceInfoV3) => ({
+      sessionId: trace.trace_metadata?.[SESSION_ID_METADATA_KEY] ?? '',
+      traceId: doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id,
+    });
+    if (hierarchyGroup && levels) {
+      const levelNames = levels.slice(0, hierarchyDepth);
+      const entries = buildSessionTree(page.traces, (trace) => {
+        const path = parseSessionPath(trace.trace_metadata?.[SESSION_ID_METADATA_KEY] ?? '');
+        return path ? { path, levelNames } : undefined;
+      });
+      const groupsAtDepth = (
+        node: SessionTreeNode<ModelTraceInfoV3>,
+      ): { key: string; sessionId: string; traceId: string }[] =>
+        node.depth === hierarchyDepth
+          ? [{ key: node.key, ...targetFor(node.descendantItems[0]) }]
+          : node.childNodes.flatMap(groupsAtDepth);
+      return entries.flatMap((entry) => ('node' in entry ? groupsAtDepth(entry.node) : []));
+    }
+    const firstTraceBySession = new Map<string, ModelTraceInfoV3>();
+    for (const trace of page.traces) {
+      const sessionId = trace.trace_metadata?.[SESSION_ID_METADATA_KEY];
+      if (sessionId && !firstTraceBySession.has(sessionId)) {
+        firstTraceBySession.set(sessionId, trace);
+      }
+    }
+    return Array.from(firstTraceBySession, ([key, trace]) => ({ key, ...targetFor(trace) }));
+  }, [hierarchyDepth, hierarchyGroup, levels, page.traces, sessionDrawerEnabled]);
   const drawerSessionProps = useMemo<TracesV4TraceDrawerSession | undefined>(() => {
     if (!sessionDrawerEnabled || !drawerSessionId) {
       return undefined;
     }
-    const index = sessionsOnPage.findIndex((session) => session.sessionId === drawerSessionId);
+    const key = hierarchyGroup ? JSON.stringify(hierarchyGroup.path) : drawerSessionId;
+    const index = sessionsOnPage.findIndex((session) => session.key === key);
     const previous = index > 0 ? sessionsOnPage[index - 1] : undefined;
     const next = index >= 0 && index < sessionsOnPage.length - 1 ? sessionsOnPage[index + 1] : undefined;
     return {
       sessionId: drawerSessionId,
+      hierarchyGroup,
       viewMode: drawerViewMode,
       onViewTrace: showSessionTrace,
       onBackToSession: showSession,
-      onPreviousSession: previous ? () => openSession(previous.sessionId, previous.traceId) : undefined,
-      onNextSession: next ? () => openSession(next.sessionId, next.traceId) : undefined,
+      onPreviousSession: previous
+        ? () => openSession(previous.sessionId, previous.traceId, hierarchyGroup?.path.length)
+        : undefined,
+      onNextSession: next ? () => openSession(next.sessionId, next.traceId, hierarchyGroup?.path.length) : undefined,
     };
   }, [
     drawerSessionId,
     drawerViewMode,
+    hierarchyGroup,
     openSession,
     sessionDrawerEnabled,
     sessionsOnPage,
@@ -621,7 +710,7 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
   const showErrorAlert = Boolean(page.error) && hasRows; // refetch failed but prior rows remain
   // A fetch in flight (first load OR a reload — keepPreviousData keeps isLoading false on reload)
   // renders the skeleton, so error/empty branches wait until the fetch settles.
-  const showFirstLoadError = Boolean(page.error) && !hasRows && !page.isFetching;
+  const showFirstLoadError = Boolean(page.error) && !hasRows && !controller.isResultsPending;
 
   const getErrorDescription = useMemo(() => makeTracesV4ErrorDescription(intl), [intl]);
 
@@ -630,10 +719,23 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
   // toasts are handled globally by `IssueDetectionJobNotifications` (mounted in MlflowRouter).
   const [isIssueDetectionOpen, setIsIssueDetectionOpen] = useState(false);
 
+  const [searchParams, setSearchParams] = useTracesV4SearchParams();
+  const onSelectSpan = useCallback(
+    (spanId?: string) => {
+      setSearchParams(
+        (params) => {
+          if (spanId) params.set(SPAN_ID_PARAM, spanId);
+          else params.delete(SPAN_ID_PARAM);
+          return params;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
   // The overview and run pages deep-link here with `?detectIssues=true` to auto-open the modal.
   // Wait for the first page so the modal seeds from real traces, then strip the param via `replace`
   // so a refresh doesn't reopen it.
-  const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
     if (!shouldEnableIssueDetection() || searchParams.get('detectIssues') !== 'true' || page.isLoading) {
       return;
@@ -685,14 +787,45 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
     density,
     onDensityChange: setDensity,
     selectionCount: bulk.selected.size,
+    showSelectionDropdown: false,
     onBulkDelete: openDelete,
-    isRefreshing: page.isFetching && !page.isLoading,
+    isRefreshing: controller.isResultsPending && !page.isLoading,
     experimentId,
     actions,
     selectedTraceInfos,
     onDetectIssues: () => setIsIssueDetectionOpen(true),
     inProgressIssueDetection: issueDetectionInProgress,
     savedViewsButton: <TracesV4SavedViewsButton experimentId={experimentId} savedViews={savedViews} />,
+    sessionLevelControl: controller.isGroupedBySession && levels && maxSessionLevel > 1 && (
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <Button
+            componentId="mlflow.traces-v4.session-level"
+            endIcon={<ChevronDownIcon />}
+            aria-label={intl.formatMessage(
+              { defaultMessage: 'Session level: {level}', description: 'Current grouping depth of the Sessions table' },
+              { level: levels[sessionLevel - 1] },
+            )}
+          >
+            {levels[sessionLevel - 1]}
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start">
+          <DropdownMenu.RadioGroup
+            componentId="mlflow.traces-v4.session-level.menu"
+            value={String(sessionLevel)}
+            onValueChange={(level) => setSessionLevel(Number(level))}
+          >
+            {levels.map((level, index) => (
+              <DropdownMenu.RadioItem key={level} value={String(index + 1)}>
+                <DropdownMenu.ItemIndicator />
+                {level}
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+    ),
     isGroupedBySession: controller.isGroupedBySession,
     onToggleSessionGrouping: url.setIsGroupedBySession,
     showSessionViewSwitch: isNewEvalRunsUi,
@@ -703,11 +836,11 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
   // states, else the table. The no-warehouse case is handled via `customEmptyState` below.
   const viewState: TracesTableViewState = showFirstLoadError
     ? 'error'
-    : !page.isFetching && flags.isEmptyPageBeyondFirst
+    : flags.isEmptyPageBeyondFirst
       ? 'no-more-results'
-      : !page.isFetching && flags.hasNoTracesInRange
+      : flags.hasNoTracesInRange
         ? 'empty'
-        : !page.isFetching && flags.hasNoSearchResults
+        : flags.hasNoSearchResults
           ? 'no-results'
           : 'ready';
 
@@ -721,8 +854,8 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
     columnOrder: columnOrder.columnOrder,
     initialColumnSizing: columnSizing.columnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,
-    isLoading: page.isFetching,
-    isFetching: page.isFetching,
+    isLoading: controller.isResultsPending,
+    isFetching: controller.isResultsPending,
     skeletonRowCount: url.pageSize,
     onTraceSelected: handleTraceSelected,
     selectedTraceId: url.traceId,
@@ -741,6 +874,7 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
     getTraceHref,
     getSessionHref,
     onSessionSelected: handleSessionSelected,
+    getSessionTreePath,
     onFilterByTag: controller.onFilterByTag,
     renderRunName,
     onHideColumn: handleHideColumn,
@@ -754,6 +888,7 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
     onSearchChange: searchInput.setInput,
     onSearchClear: searchInput.clear,
     onSearchSubmit: searchInput.submit,
+    isSearchPending: controller.isResultsPending,
     searchInputRef,
     ...(unifiedSearchEnabled
       ? {
@@ -764,6 +899,7 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
             traces: page.traces,
             inputRef: searchInputRef,
             resetKey: experimentId,
+            isSearchPending: controller.isResultsPending,
           }),
         }
       : {}),
@@ -796,6 +932,21 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
     // Reserve the pinned pagination bar's height with the floating-obstruction store so the
     // Assistant FAB rises above it instead of overlapping the prev/next/page-size controls.
     PaginationBarWrapper: AssistantAwareActionBar,
+    bottomOverlay: bulk.selected.size > 0 && (
+      <TracesV4ActionsButton
+        selectionCount={bulk.selected.size}
+        onClearSelection={bulk.clear}
+        onFloatingBarHeightChange={setFloatingBarHeight}
+        onDelete={openDelete}
+        experimentId={experimentId}
+        actions={actions}
+        selectedTraceInfos={selectedTraceInfos}
+      />
+    ),
+    bottomInset:
+      bulk.selected.size > 0
+        ? (floatingBarHeight || theme.general.heightBase + theme.spacing.md) + theme.spacing.md * 2
+        : undefined,
     // States
     onClearFilters: clearFilters,
     onRetry: page.refetch,
@@ -848,6 +999,7 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
         experimentId,
         traces: page.traces,
         onSelectTrace: sessionDrawerEnabled ? selectDrawerTrace : url.setTraceId,
+        onSelectSpan,
         runJudgeConfiguration: actions.runJudges?.runJudgeConfiguration,
         ...(drawerSessionProps ? { session: drawerSessionProps } : {}),
       }}
@@ -914,3 +1066,4 @@ export const TracesV4PageContent = ({ experimentId }: TracesV4PageContentProps) 
     </div>
   );
 };
+const MemoizedTracesV4PageContentBody = memo(TracesV4PageContentBody);

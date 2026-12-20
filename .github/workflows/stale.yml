@@ -2,7 +2,8 @@ name: Stale
 
 on:
   schedule:
-    - cron: "0 0 * * *" # Run daily at midnight UTC
+    - cron: "0 9 * * *" # Run daily at 09:00 JST
+      timezone: "Asia/Tokyo"
   workflow_dispatch:
 
 concurrency:

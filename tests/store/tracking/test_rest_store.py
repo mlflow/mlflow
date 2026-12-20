@@ -22,6 +22,8 @@ from mlflow.entities import (
     GatewayResourceType,
     InputTag,
     Issue,
+    IssueDetectionRun,
+    IssueDetectionRunStatus,
     IssueSeverity,
     IssueStatus,
     LifecycleStage,
@@ -66,6 +68,7 @@ from mlflow.exceptions import (
     MlflowException,
     MlflowNotImplementedException,
     MlflowTraceDataCorrupted,
+    RestException,
 )
 from mlflow.models import Model
 from mlflow.protos.databricks_pb2 import (
@@ -149,6 +152,7 @@ from mlflow.protos.service_pb2 import (
 from mlflow.protos.service_pb2 import (
     FallbackConfig as ProtoFallbackConfig,
 )
+from mlflow.protos.service_pb2 import GatewayEndpoint as ProtoGatewayEndpoint
 from mlflow.protos.service_pb2 import (
     GatewayEndpointModelConfig as ProtoGatewayEndpointModelConfig,
 )
@@ -156,7 +160,7 @@ from mlflow.protos.service_pb2 import RunTag as ProtoRunTag
 from mlflow.protos.service_pb2 import TraceRequestMetadata as ProtoTraceRequestMetadata
 from mlflow.protos.service_pb2 import TraceTag as ProtoTraceTag
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
-from mlflow.store.tracking.rest_store import RestStore
+from mlflow.store.tracking.rest_store import _UPSERT_DATASET_RECORDS_CHUNK_SIZE, RestStore
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
 from mlflow.tracing.constant import TRACE_SCHEMA_VERSION_KEY
 from mlflow.tracking.request_header.default_request_header_provider import (
@@ -171,6 +175,7 @@ from mlflow.utils.rest_utils import (
     MlflowHostCreds,
     get_logged_model_endpoint,
 )
+from mlflow.utils.validation import MAX_DATASET_RECORDS_PER_UPSERT
 from mlflow.utils.workspace_context import WorkspaceContext, get_request_workspace
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
 
@@ -2219,6 +2224,109 @@ def test_upsert_evaluation_dataset_records():
         )
 
 
+def test_upsert_dataset_records_sends_chunks():
+    creds = MlflowHostCreds("https://test-server")
+    store = RestStore(lambda: creds)
+    records = [{"inputs": {"q": str(i)}} for i in range(2500)]
+
+    def respond(api, json_body, endpoint):
+        chunk = json.loads(json.loads(json_body)["records"])
+        response = UpsertDatasetRecords.Response()
+        response.inserted_count = len(chunk) - 1
+        response.updated_count = 1
+        return response
+
+    with mock.patch.object(store, "_call_endpoint", side_effect=respond) as mock_call:
+        result = store.upsert_dataset_records(dataset_id="d-123", records=records)
+
+    assert result == {"inserted": 2497, "updated": 3}
+    sent = [json.loads(json.loads(c.args[1])["records"]) for c in mock_call.call_args_list]
+    assert [len(chunk) for chunk in sent] == [1000, 1000, 500]
+    assert [r for chunk in sent for r in chunk] == records
+
+
+@pytest.mark.parametrize(
+    ("num_records", "expected_chunk_sizes"),
+    [
+        (0, [0]),
+        (1000, [1000]),
+        (1001, [1000, 1]),
+    ],
+)
+def test_upsert_dataset_records_chunk_boundaries(num_records, expected_chunk_sizes):
+    creds = MlflowHostCreds("https://test-server")
+    store = RestStore(lambda: creds)
+    records = [{"inputs": {"q": str(i)}} for i in range(num_records)]
+
+    with mock.patch.object(
+        store, "_call_endpoint", return_value=UpsertDatasetRecords.Response()
+    ) as mock_call:
+        store.upsert_dataset_records(dataset_id="d-123", records=records)
+
+    sent = [json.loads(json.loads(c.args[1])["records"]) for c in mock_call.call_args_list]
+    assert [len(chunk) for chunk in sent] == expected_chunk_sizes
+    assert [r for chunk in sent for r in chunk] == records
+
+
+def test_upsert_dataset_records_chunk_size_within_server_limit():
+    assert _UPSERT_DATASET_RECORDS_CHUNK_SIZE <= MAX_DATASET_RECORDS_PER_UPSERT
+
+
+def test_upsert_dataset_records_reports_committed_records_on_chunk_failure():
+    creds = MlflowHostCreds("https://test-server")
+    store = RestStore(lambda: creds)
+    records = [{"inputs": {"q": str(i)}} for i in range(1500)]
+    error = RestException({
+        "error_code": "RESOURCE_DOES_NOT_EXIST",
+        "message": "database is locked",
+        "sqlstate": "40001",
+        "error_class": "CUSTOM_ERROR_CLASS",
+    })
+
+    with mock.patch.object(
+        store,
+        "_call_endpoint",
+        side_effect=[UpsertDatasetRecords.Response(), error],
+    ) as mock_call:
+        with pytest.raises(
+            RestException, match=r"after 1000 of 1500 records were committed"
+        ) as exc_info:
+            store.upsert_dataset_records(dataset_id="d-123", records=records)
+
+    assert mock_call.call_count == 2
+    assert exc_info.value is error
+    assert "database is locked" in exc_info.value.message
+    assert exc_info.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+    assert exc_info.value.sqlstate == "40001"
+    assert exc_info.value.error_class == "CUSTOM_ERROR_CLASS"
+
+
+def test_upsert_dataset_records_serializes_all_chunks_before_sending():
+    creds = MlflowHostCreds("https://test-server")
+    store = RestStore(lambda: creds)
+    records = [{"inputs": {"q": str(i)}} for i in range(1000)] + [{"inputs": {"q": {1}}}]
+
+    with mock.patch.object(store, "_call_endpoint") as mock_call:
+        with pytest.raises(TypeError, match="not JSON serializable"):
+            store.upsert_dataset_records(dataset_id="d-123", records=records)
+
+    mock_call.assert_not_called()
+
+
+def test_upsert_dataset_records_first_chunk_failure_propagates_unchanged():
+    creds = MlflowHostCreds("https://test-server")
+    store = RestStore(lambda: creds)
+    records = [{"inputs": {"q": str(i)}} for i in range(1500)]
+    error = MlflowException("boom")
+
+    with mock.patch.object(store, "_call_endpoint", side_effect=error) as mock_call:
+        with pytest.raises(MlflowException, match="boom") as exc_info:
+            store.upsert_dataset_records(dataset_id="d-123", records=records)
+
+    assert exc_info.value is error
+    mock_call.assert_called_once()
+
+
 def test_delete_evaluation_dataset_records():
     creds = MlflowHostCreds("https://test-server")
     store = RestStore(lambda: creds)
@@ -3662,6 +3770,32 @@ def test_create_gateway_endpoint():
         )
 
 
+@pytest.mark.parametrize("server_supports_exclude_content", [True, False])
+@pytest.mark.parametrize("method", ["create", "update"])
+def test_gateway_endpoint_warns_when_server_ignores_exclude_content(
+    method, server_supports_exclude_content
+):
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+    endpoint = ProtoGatewayEndpoint(endpoint_id="ep-1", usage_tracking=True)
+    if server_supports_exclude_content:
+        endpoint.exclude_content = True
+    response_cls = (
+        CreateGatewayEndpoint.Response if method == "create" else UpdateGatewayEndpoint.Response
+    )
+    with (
+        mock.patch.object(store, "_call_endpoint", return_value=response_cls(endpoint=endpoint)),
+        mock.patch("mlflow.store.tracking.gateway.rest_mixin._logger.warning") as mock_warning,
+    ):
+        if method == "create":
+            store.create_gateway_endpoint(
+                name="ep", model_configs=[], usage_tracking=True, exclude_content=True
+            )
+        else:
+            store.update_gateway_endpoint(endpoint_id="ep-1", exclude_content=True)
+
+    assert mock_warning.called is not server_supports_exclude_content
+
+
 def test_get_gateway_endpoint():
     creds = MlflowHostCreds("https://hello")
     store = RestStore(lambda: creds)
@@ -4438,3 +4572,121 @@ def test_issue_rest_extended_contract():
         assert body["include_total_count"] is True
         assert result.total_count == 5
         assert result.token == "next"
+
+
+def _detection_run_response(**overrides):
+    response = mock.MagicMock()
+    response.status_code = 200
+    response.text = json.dumps({
+        "issue_detection_run": {
+            "run_id": "run-1",
+            "experiment_id": "exp-1",
+            "status": "running",
+            "start_time": 1700000000000,
+            **overrides,
+        }
+    })
+    return response
+
+
+def test_detect_issues():
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with mock.patch(
+        "mlflow.utils.rest_utils.http_request", return_value=_detection_run_response()
+    ) as mock_http:
+        run = store.detect_issues(
+            "exp-1", filter_string="trace.status = 'ERROR'", model="gateway:/endpoint"
+        )
+
+    call_args = mock_http.call_args.kwargs
+    assert call_args["endpoint"] == f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detect"
+    assert call_args["method"] == "POST"
+    assert call_args["json"] == {
+        "experiment_id": "exp-1",
+        "filter_string": "trace.status = 'ERROR'",
+        "model": "gateway:/endpoint",
+    }
+    assert run == IssueDetectionRun(
+        run_id="run-1",
+        experiment_id="exp-1",
+        status=IssueDetectionRunStatus.RUNNING,
+        start_time=1700000000000,
+    )
+
+
+def test_detect_issues_with_trace_ids():
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with mock.patch(
+        "mlflow.utils.rest_utils.http_request", return_value=_detection_run_response()
+    ) as mock_http:
+        store.detect_issues(
+            "exp-1",
+            model="gateway:/endpoint",
+            trace_ids=["trace-1", "trace-2"],
+            idempotency_token="retry-1",
+        )
+
+    assert mock_http.call_args.kwargs["json"] == {
+        "experiment_id": "exp-1",
+        "model": "gateway:/endpoint",
+        "trace_ids": ["trace-1", "trace-2"],
+        "idempotency_token": "retry-1",
+    }
+
+
+def test_detect_issues_omits_unset_fields():
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with mock.patch(
+        "mlflow.utils.rest_utils.http_request", return_value=_detection_run_response()
+    ) as mock_http:
+        store.detect_issues("exp-1", model="gateway:/endpoint")
+
+    assert mock_http.call_args.kwargs["json"] == {
+        "experiment_id": "exp-1",
+        "model": "gateway:/endpoint",
+    }
+
+
+@pytest.mark.parametrize("model", [None, ""])
+def test_detect_issues_requires_a_model(model):
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+
+    with mock.patch("mlflow.utils.rest_utils.http_request") as mock_http:
+        with pytest.raises(MlflowException, match="`model` is required to detect issues") as e:
+            store.detect_issues("exp-1", model=model)
+
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+    mock_http.assert_not_called()
+
+
+def test_get_issue_detection_run():
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+    response = _detection_run_response(
+        status="failed", end_time=1700000900000, error_message="MlflowException: bad key"
+    )
+
+    with mock.patch("mlflow.utils.rest_utils.http_request", return_value=response) as mock_http:
+        run = store.get_issue_detection_run("run-1")
+
+    call_args = mock_http.call_args.kwargs
+    assert call_args["endpoint"] == f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detection-runs/run-1"
+    assert call_args["method"] == "GET"
+    assert run.status is IssueDetectionRunStatus.FAILED
+    assert run.end_time == 1700000900000
+    assert run.error_message == "MlflowException: bad key"
+
+
+def test_cancel_issue_detection_run():
+    store = RestStore(lambda: MlflowHostCreds("https://hello"))
+    response = _detection_run_response(status="canceled", end_time=1700000900000)
+
+    with mock.patch("mlflow.utils.rest_utils.http_request", return_value=response) as mock_http:
+        run = store.cancel_issue_detection_run("run-1")
+
+    call_args = mock_http.call_args.kwargs
+    assert call_args["endpoint"] == f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detection-runs/run-1/cancel"
+    assert call_args["method"] == "POST"
+    assert run.status is IssueDetectionRunStatus.CANCELED

@@ -30,6 +30,7 @@ from mlflow.entities import (
     DatasetInput,
     FallbackConfig,
     FallbackStrategy,
+    Feedback,
     GatewayEndpointModelConfig,
     GatewayModelLinkageType,
     GatewayResourceType,
@@ -877,6 +878,16 @@ def test_set_terminated_status(mlflow_client):
     mlflow_client.set_terminated(run_id, "FAILED")
     assert mlflow_client.get_run(run_id).info.status == "FAILED"
     assert mlflow_client.get_run(run_id).info.end_time <= get_current_time_millis()
+
+
+def test_create_run_and_set_terminated_preserve_zero_timestamps(mlflow_client):
+    experiment_id = mlflow_client.create_experiment("Terminator 3")
+    run_id = mlflow_client.create_run(experiment_id, start_time=0).info.run_id
+    mlflow_client.set_terminated(run_id, end_time=0)
+    info = mlflow_client.get_run(run_id).info
+    assert info.status == "FINISHED"
+    assert info.start_time == 0
+    assert info.end_time == 0
 
 
 def test_artifacts(mlflow_client, tmp_path):
@@ -3715,6 +3726,53 @@ def test_assessments_end_to_end(mlflow_client):
         assert delete_resp.status_code == 200
 
 
+def test_int_feedback_keeps_its_value_through_tracking_server(mlflow_client):
+    mlflow.set_tracking_uri(mlflow_client.tracking_uri)
+    experiment_id = mlflow_client.create_experiment("int_feedback_test")
+    trace_info = mlflow_client.start_trace(name="test_trace", experiment_id=experiment_id)
+    mlflow_client.end_trace(request_id=trace_info.request_id)
+    mlflow.flush_trace_async_logging()
+    trace_id = trace_info.request_id
+
+    def read_values():
+        return {a.name: a.value for a in mlflow.get_trace(trace_id).info.assessments}
+
+    values = {"rating": 4, "big": 2**53 + 1, "detail": {"rating": 4, "ids": [1, 2]}}
+    logged = {
+        name: mlflow.log_feedback(trace_id=trace_id, name=name, value=value)
+        for name, value in values.items()
+    }
+    # `json.dumps` tells `4` from `4.0`, at any depth
+    assert json.dumps({name: a.value for name, a in logged.items()}) == json.dumps(values)
+    assert json.dumps(read_values(), sort_keys=True) == json.dumps(values, sort_keys=True)
+
+    traces = mlflow.search_traces(
+        locations=[experiment_id], filter_string="feedback.rating = '4'", return_type="list"
+    )
+    assert len(traces) == 1
+
+    rating_id = logged["rating"].assessment_id
+    mlflow.update_assessment(
+        trace_id=trace_id, assessment_id=rating_id, assessment=Feedback(name="rating", value=5)
+    )
+    assert json.dumps(read_values()["rating"]) == "5"
+
+    # A client that predates `serialized_value`, such as the UI, sends only `value`
+    response = requests.patch(
+        f"{mlflow_client.tracking_uri}/api/3.0/mlflow/traces/{trace_id}/assessments/{rating_id}",
+        json={
+            "assessment": {
+                "assessment_id": rating_id,
+                "trace_id": trace_id,
+                "feedback": {"value": 3},
+            },
+            "update_mask": "feedback",
+        },
+    )
+    assert response.status_code == 200
+    assert json.dumps(read_values()["rating"]) == "3.0"
+
+
 def test_graphql_nan_metric_handling(mlflow_client):
     experiment_id = mlflow_client.create_experiment("test_graphql_nan_metrics")
     created_run = mlflow_client.create_run(experiment_id)
@@ -3950,6 +4008,26 @@ def test_evaluation_dataset_upsert_records(mlflow_client, store_type):
         json={"records": json.dumps(initial_records)},
     )
     assert response.status_code != 200
+
+
+def test_evaluation_dataset_merge_records_in_chunks(mlflow_client, store_type):
+    if store_type == "file":
+        pytest.skip("Evaluation datasets not supported for FileStore")
+    mlflow.set_tracking_uri(mlflow_client.tracking_uri)
+    experiment_id = mlflow_client.create_experiment("merge_records_chunks_test")
+    dataset = create_dataset(name="chunked_merge_dataset", experiment_id=experiment_id)
+
+    records = [
+        {"inputs": {"question": f"q{i}"}, "expectations": {"answer": f"a{i}"}} for i in range(2500)
+    ]
+    dataset.merge_records(records)
+
+    fetched = mlflow_client.get_dataset(dataset.dataset_id)
+    assert len(fetched.to_df()) == 2500
+    assert dataset.digest == fetched.digest
+    assert dataset.schema == fetched.schema
+    assert dataset.profile == fetched.profile
+    assert json.loads(fetched.profile)["num_records"] == 2500
 
 
 def test_add_dataset_to_experiments_rest_tracking(mlflow_client, store_type):

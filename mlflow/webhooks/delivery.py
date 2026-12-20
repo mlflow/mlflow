@@ -33,6 +33,7 @@ from mlflow.environment_variables import (
 from mlflow.store.model_registry.abstract_store import AbstractStore
 from mlflow.store.model_registry.file_store import FileStore
 from mlflow.utils.validation import _validate_webhook_url
+from mlflow.utils.workspace_context import get_request_workspace
 from mlflow.webhooks.constants import (
     WEBHOOK_DELIVERY_ID_HEADER,
     WEBHOOK_SIGNATURE_HEADER,
@@ -57,11 +58,13 @@ _webhook_delivery_executor = ThreadPoolExecutor(
 _webhook_session: requests.Session | None = None
 _webhook_session_lock: threading.Lock = threading.Lock()
 
-# Cache for webhook listings by event
+# Cache for webhook listings by (workspace, event). The store lists only the webhooks of the
+# active workspace, so the workspace must be part of the key.
 # TTLCache is thread-safe for basic operations, but we still use a lock for
 # complex operations to ensure consistency
+_WebhookCacheKey = tuple[str | None, WebhookEvent]
 _webhook_cache_lock: threading.Lock = threading.Lock()
-_webhook_cache: TTLCache[WebhookEvent, list[Webhook]] | None = None
+_webhook_cache: TTLCache[_WebhookCacheKey, list[Webhook]] | None = None
 
 
 def _create_webhook_session() -> requests.Session:
@@ -204,7 +207,7 @@ def _send_webhook_request(
         raise
 
 
-def _get_or_create_webhook_cache(ttl_seconds: int) -> TTLCache[WebhookEvent, list[Webhook]]:
+def _get_or_create_webhook_cache(ttl_seconds: int) -> TTLCache[_WebhookCacheKey, list[Webhook]]:
     """Get or create the webhook cache with the specified TTL.
 
     Args:
@@ -219,7 +222,7 @@ def _get_or_create_webhook_cache(ttl_seconds: int) -> TTLCache[WebhookEvent, lis
         with _webhook_cache_lock:
             # Check again in case another thread just created it
             if _webhook_cache is None:
-                # Max size of 1000 should be enough for event types
+                # Bounded by (workspace, event) keys; on eviction, lookups fall back to the store
                 _webhook_cache = TTLCache(maxsize=1000, ttl=ttl_seconds)
 
     return _webhook_cache
@@ -241,16 +244,18 @@ def _get_cached_webhooks_by_event(
         List of webhooks subscribed to the event
     """
     cache = _get_or_create_webhook_cache(ttl_seconds)
+    workspace = get_request_workspace() if MLFLOW_ENABLE_WORKSPACES.get() else None
+    cache_key = (workspace, event)
 
     # Try to get from cache first (TTLCache handles expiry automatically)
-    cached_webhooks = cache.get(event)
+    cached_webhooks = cache.get(cache_key)
     if cached_webhooks is not None:
         return cached_webhooks
 
     # Cache miss, need to fetch from store
     with _webhook_cache_lock:
         # Check again in case another thread just populated it
-        cached_webhooks = cache.get(event)
+        cached_webhooks = cache.get(cache_key)
         if cached_webhooks is not None:
             return cached_webhooks
 
@@ -266,7 +271,7 @@ def _get_cached_webhooks_by_event(
             page_token = page.token
 
         # Store in cache
-        cache[event] = webhooks
+        cache[cache_key] = webhooks
         return webhooks
 
 

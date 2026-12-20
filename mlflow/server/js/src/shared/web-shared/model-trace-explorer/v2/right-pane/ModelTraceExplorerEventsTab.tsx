@@ -78,6 +78,7 @@ export function ModelTraceExplorerEventsTab({
               '& > div:first-of-type': { borderTop: 'none' },
             }}
             sectionKey={event.name}
+            searchContent={attributes}
             title={title}
             withBorder
           >

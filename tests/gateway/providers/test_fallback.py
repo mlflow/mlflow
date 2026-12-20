@@ -110,6 +110,33 @@ async def test_fallback_chat_all_providers_fail():
         assert mock_client.post.call_count == 2
 
 
+@pytest.mark.parametrize("status_code", [429, 503])
+@pytest.mark.parametrize("error", ["quota exhausted", None])
+@pytest.mark.asyncio
+async def test_fallback_chat_preserves_last_provider_http_status(status_code, error):
+    primary_config = chat_config()
+    fallback_config = chat_config()
+    fallback_config["name"] = "chat-fallback"
+    provider = _get_fallback_provider([primary_config, fallback_config])
+    error_body = {"error": error}
+    mock_client = mock_http_client(MockAsyncResponse({}))
+    mock_client.post.side_effect = [
+        MockAsyncResponse({"error": {"message": "primary unavailable"}}, status=503),
+        MockAsyncResponse(error_body, status=status_code),
+    ]
+
+    with (
+        mock.patch("aiohttp.ClientSession", return_value=mock_client),
+        pytest.raises(AIGatewayException, match="All 2 fallback attempts failed") as exc_info,
+    ):
+        await provider.chat(chat.RequestPayload(messages=[{"role": "user", "content": "Hello"}]))
+
+    assert exc_info.value.status_code == status_code
+    assert exc_info.value.detail == (
+        f"All 2 fallback attempts failed. Last error: {status_code}: {error_body}"
+    )
+
+
 @pytest.mark.asyncio
 async def test_fallback_chat_max_attempts():
     config1 = chat_config()
@@ -395,3 +422,77 @@ async def test_fallback_provider_propagates_http_status(exception, expected_stat
             await provider.chat(payload)
 
         assert exc_info.value.status_code == expected_status
+
+
+@pytest.mark.asyncio
+async def test_fallback_chat_keeps_cache_control_for_next_provider():
+    from tests.gateway.providers.test_anthropic import chat_config as anthropic_chat_config
+    from tests.gateway.providers.test_anthropic import chat_response as anthropic_chat_response
+
+    # OpenAI does not get the markers, but the Anthropic provider it falls back to does.
+    provider = _get_fallback_provider([chat_config(), anthropic_chat_config()])
+    mock_client = mock_http_client(MockAsyncResponse(chat_response()))
+    marked_part = {"type": "text", "text": "Doc", "cache_control": {"type": "ephemeral"}}
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        mock_client.post.side_effect = [
+            Exception("First provider failed"),
+            MockAsyncResponse(anthropic_chat_response()),
+        ]
+        await provider.chat(
+            chat.RequestPayload(messages=[{"role": "user", "content": [marked_part]}])
+        )
+
+    first_call, second_call = mock_client.post.call_args_list
+    assert first_call.kwargs["json"]["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "Doc"}]}
+    ]
+    assert second_call.kwargs["json"]["messages"] == [{"role": "user", "content": [marked_part]}]
+
+
+@pytest.mark.asyncio
+async def test_fallback_chat_keeps_thought_signature_for_next_provider():
+    from tests.gateway.providers.test_gemini import chat_config as gemini_chat_config
+    from tests.gateway.providers.test_gemini import fake_chat_response as gemini_chat_response
+
+    # OpenAI does not get the signature, but the Gemini provider it falls back to does.
+    provider = _get_fallback_provider([chat_config(), gemini_chat_config()])
+    mock_client = mock_http_client(MockAsyncResponse(chat_response()))
+    tool_call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'},
+    }
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        mock_client.post.side_effect = [
+            Exception("First provider failed"),
+            MockAsyncResponse(gemini_chat_response()),
+        ]
+        await provider.chat(
+            chat.RequestPayload(
+                messages=[
+                    {"role": "user", "content": "What's the weather in Paris?"},
+                    {
+                        "role": "assistant",
+                        "tool_calls": [{**tool_call, "thought_signature": "sig_1"}],
+                    },
+                    {"role": "tool", "tool_call_id": "call_1", "content": '{"temperature": 20}'},
+                ]
+            )
+        )
+
+    first_call, second_call = mock_client.post.call_args_list
+    assert first_call.kwargs["json"]["messages"][1] == {
+        "role": "assistant",
+        "tool_calls": [tool_call],
+    }
+    assert second_call.kwargs["json"]["contents"][1] == {
+        "role": "model",
+        "parts": [
+            {
+                "functionCall": {"id": "call_1", "name": "get_weather", "args": {"city": "Paris"}},
+                "thoughtSignature": "sig_1",
+            }
+        ],
+    }

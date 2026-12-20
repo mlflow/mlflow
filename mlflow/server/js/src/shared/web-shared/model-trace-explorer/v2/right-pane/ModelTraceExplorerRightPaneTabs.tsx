@@ -7,16 +7,18 @@ import { FormattedMessage, useIntl } from '@databricks/i18n';
 
 import { ModelTraceExplorerAttributesTab, normalizeSpanAttributes } from './ModelTraceExplorerAttributesTab';
 import { ModelTraceExplorerContentTab } from './ModelTraceExplorerContentTab';
-import { getSpanComparisonFields } from './ModelTraceExplorerDefaultSpanView';
+import { useSpanComparisonFields } from './ModelTraceExplorerDefaultSpanView';
 import { ModelTraceExplorerEventsTab } from './ModelTraceExplorerEventsTab';
 import { ModelTraceExplorerLinksTab } from './ModelTraceExplorerLinksTab';
 import { ModelTraceExplorerRightPaneHeader } from './ModelTraceExplorerRightPaneHeader';
+import { ModelTraceExplorerPayloadCacheProvider } from './ModelTraceExplorerPayloadCache';
 import { SimplifiedAssessmentView } from './SimplifiedAssessmentView';
 import type { ModelTrace, ModelTraceExplorerTab, ModelTraceSpanNode, SearchMatch } from '../ModelTrace.types';
 import { getDefaultActiveTab, getSpanExceptionCount, getTraceLevelAssessments } from '../ModelTraceExplorer.utils';
 import { ModelTraceExplorerBadge } from '../../ModelTraceExplorerBadge';
 import ModelTraceExplorerResizablePane from '../ModelTraceExplorerResizablePane';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
+import { TraceSearchContext, useTraceSearchHighlights } from '../ModelTraceExplorerSearchHighlights';
 import { AssessmentsPane } from '../assessments-pane/AssessmentsPane';
 import { ASSESSMENT_PANE_MIN_WIDTH } from '../../assessments-pane/AssessmentsPane.utils';
 import {
@@ -96,6 +98,10 @@ function ModelTraceExplorerRightPaneTabsImpl({
     selectedNodeComparisonRole,
   } = useModelTraceExplorerViewState();
   const [paneWidth, setPaneWidth] = useState(500);
+  const query = selectedNodeComparisonRole ? '' : searchFilter;
+  const selectedMatch = activeSpan && activeMatch?.span.key === activeSpan.key ? activeMatch : null;
+  const searchContext = useMemo(() => ({ query, activeMatch: selectedMatch }), [query, selectedMatch]);
+  const { setRoot, styles: highlightStyles } = useTraceSearchHighlights(query, selectedMatch);
   const showReadOnlyAssessments = displayReadOnlyAssessments && !hideAssessments;
   const rightPaneHorizontalPadding = theme.spacing.md + theme.spacing.xs;
   const contentStyle: Interpolation<Theme> = {
@@ -117,6 +123,11 @@ function ModelTraceExplorerRightPaneTabsImpl({
     [updatePaneSizeRatios],
   );
 
+  const baselineSpan = selectedNodeComparisonRole === 'candidate' ? selectedComparisonNode : activeSpan;
+  const candidateSpan = selectedNodeComparisonRole === 'candidate' ? activeSpan : selectedComparisonNode;
+  const baselineFields = useSpanComparisonFields(selectedNodeComparisonRole ? baselineSpan : undefined);
+  const candidateFields = useSpanComparisonFields(selectedNodeComparisonRole ? candidateSpan : undefined);
+
   if (isNil(activeSpan)) {
     return <Empty description="Please select a span to view more information" />;
   }
@@ -133,17 +144,12 @@ function ModelTraceExplorerRightPaneTabsImpl({
     ? getDefaultActiveTab({ ...selectedComparisonNode, events: [] }) === 'content'
     : false;
   const hasContent = getDefaultActiveTab({ ...activeSpan, events: [] }) === 'content' || hasComparisonContent;
-  const baselineSpan = selectedNodeComparisonRole === 'candidate' ? selectedComparisonNode : activeSpan;
-  const candidateSpan = selectedNodeComparisonRole === 'candidate' ? activeSpan : selectedComparisonNode;
-  const baselineFields = selectedNodeComparisonRole ? getSpanComparisonFields(baselineSpan) : undefined;
-  const candidateFields = selectedNodeComparisonRole ? getSpanComparisonFields(candidateSpan) : undefined;
-  const contentLineCounts =
-    baselineFields && candidateFields
-      ? sumLineCounts([
-          getFieldLineCounts(baselineFields.inputs, candidateFields.inputs),
-          getFieldLineCounts(baselineFields.outputs, candidateFields.outputs),
-        ])
-      : undefined;
+  const contentLineCounts = selectedNodeComparisonRole
+    ? sumLineCounts([
+        getFieldLineCounts(baselineFields.inputs, candidateFields.inputs),
+        getFieldLineCounts(baselineFields.outputs, candidateFields.outputs),
+      ])
+    : undefined;
   const attributeLineCounts = selectedNodeComparisonRole
     ? getFieldLineCounts(getAttributeFields(baselineSpan?.attributes), getAttributeFields(candidateSpan?.attributes))
     : undefined;
@@ -260,32 +266,50 @@ function ModelTraceExplorerRightPaneTabsImpl({
           </Tabs.Trigger>
         )}
       </Tabs.List>
-      <Tabs.Content css={contentStyle} value="content">
-        <ModelTraceExplorerContentTab activeSpan={activeSpan} searchFilter={searchFilter} activeMatch={activeMatch} />
-      </Tabs.Content>
-      <Tabs.Content css={contentStyle} value="attributes">
-        <ModelTraceExplorerAttributesTab
-          activeSpan={activeSpan}
-          searchFilter={searchFilter}
-          activeMatch={activeMatch}
-        />
-      </Tabs.Content>
-      {hasEvents && (
-        <Tabs.Content css={contentStyle} value="events">
-          <ModelTraceExplorerEventsTab activeSpan={activeSpan} searchFilter={searchFilter} activeMatch={activeMatch} />
+      <TraceSearchContext.Provider value={searchContext}>
+        <Tabs.Content
+          ref={activeTab === 'content' ? setRoot : undefined}
+          css={[contentStyle, highlightStyles]}
+          value="content"
+        >
+          <ModelTraceExplorerContentTab activeSpan={activeSpan} searchFilter={searchFilter} activeMatch={activeMatch} />
         </Tabs.Content>
-      )}
-      {hasLinks && (
-        <Tabs.Content css={contentStyle} value="links">
-          <ModelTraceExplorerLinksTab
+        <Tabs.Content
+          ref={activeTab === 'attributes' ? setRoot : undefined}
+          css={[contentStyle, highlightStyles]}
+          value="attributes"
+        >
+          <ModelTraceExplorerAttributesTab
             activeSpan={activeSpan}
             searchFilter={searchFilter}
             activeMatch={activeMatch}
-            onSelectSpan={onSelectSpan}
-            spanNodes={nodeMap}
           />
         </Tabs.Content>
-      )}
+        {hasEvents && (
+          <Tabs.Content css={contentStyle} value="events">
+            <ModelTraceExplorerEventsTab
+              activeSpan={activeSpan}
+              searchFilter={searchFilter}
+              activeMatch={activeMatch}
+            />
+          </Tabs.Content>
+        )}
+        {hasLinks && (
+          <Tabs.Content
+            ref={activeTab === 'links' ? setRoot : undefined}
+            css={[contentStyle, highlightStyles]}
+            value="links"
+          >
+            <ModelTraceExplorerLinksTab
+              activeSpan={activeSpan}
+              searchFilter={searchFilter}
+              activeMatch={activeMatch}
+              onSelectSpan={onSelectSpan}
+              spanNodes={nodeMap}
+            />
+          </Tabs.Content>
+        )}
+      </TraceSearchContext.Provider>
       {showReadOnlyAssessments && (
         <Tabs.Content css={contentStyle} value="assessments">
           <SimplifiedAssessmentView
@@ -324,4 +348,10 @@ function ModelTraceExplorerRightPaneTabsImpl({
 
 export const ModelTraceExplorerRightPaneTabs: React.NamedExoticComponent<
   React.ComponentProps<typeof ModelTraceExplorerRightPaneTabsImpl>
-> = React.memo(ModelTraceExplorerRightPaneTabsImpl);
+> = React.memo(function ModelTraceExplorerRightPaneTabs(props) {
+  return (
+    <ModelTraceExplorerPayloadCacheProvider>
+      <ModelTraceExplorerRightPaneTabsImpl {...props} />
+    </ModelTraceExplorerPayloadCacheProvider>
+  );
+});

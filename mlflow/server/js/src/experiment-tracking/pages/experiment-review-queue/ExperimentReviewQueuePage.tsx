@@ -1,6 +1,6 @@
 import React, { lazy, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button, Modal, PlusIcon, TableSkeleton, useDesignSystemTheme } from '@databricks/design-system';
+import { Button, Modal, PlusIcon, TableSkeleton } from '@databricks/design-system';
 import {
   ModelTraceExplorerResizablePane,
   useGetTracesById,
@@ -54,7 +54,6 @@ const LazyExperimentCustomViewDefinitionProvider = lazy(() =>
  * The left list of visible queues lives in `ReviewQueueSidebar`.
  */
 const ExperimentReviewQueuePage = () => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { experimentId } = useParams<{ experimentId: string }>();
   const reviewer = useReviewer();
@@ -365,17 +364,35 @@ const ExperimentReviewQueuePage = () => {
           />
         }
         button={
-          <Button
-            componentId="mlflow.experiment-review-queue.empty-state-new-queue"
-            type="primary"
-            icon={<PlusIcon />}
-            onClick={() => setCreateOpen(true)}
-          >
-            <FormattedMessage
-              defaultMessage="New queue"
-              description="Review queue: empty state button to create a new queue"
-            />
-          </Button>
+          // Same gates as the sidebar's buttons: EDIT creates a queue, MANAGE edits questions.
+          (canEdit || canManage) && (
+            <div css={{ display: 'flex', gap: 'var(--db-space-2)', justifyContent: 'center' }}>
+              {canEdit && (
+                <Button
+                  componentId="mlflow.experiment-review-queue.empty-state-new-queue"
+                  type="primary"
+                  icon={<PlusIcon />}
+                  onClick={() => setCreateOpen(true)}
+                >
+                  <FormattedMessage
+                    defaultMessage="New queue"
+                    description="Review queue: empty state button to create a new queue"
+                  />
+                </Button>
+              )}
+              {canManage && (
+                <Button
+                  componentId="mlflow.experiment-review-queue.empty-state-manage-questions"
+                  onClick={() => setManageOpen(true)}
+                >
+                  <FormattedMessage
+                    defaultMessage="Manage questions"
+                    description="Review queue: empty state button to manage review questions"
+                  />
+                </Button>
+              )}
+            </div>
+          )
         }
       />
     );
@@ -498,8 +515,8 @@ const ExperimentReviewQueuePage = () => {
         flexDirection: 'column',
         height: '100%',
         minHeight: 0,
-        paddingRight: theme.spacing.md,
-        paddingBottom: theme.spacing.md,
+        paddingRight: 'var(--db-space-4)',
+        paddingBottom: 'var(--db-space-4)',
       }}
     >
       <div css={{ display: 'flex', flex: 1, minHeight: 0, overflow: inFocusMode ? 'visible' : 'hidden' }}>
@@ -547,8 +564,8 @@ const ExperimentReviewQueuePage = () => {
                   overflow: 'hidden',
                   display: 'flex',
                   flexDirection: 'column',
-                  paddingLeft: theme.spacing.md,
-                  borderLeft: `1px solid ${theme.colors.border}`,
+                  paddingLeft: 'var(--db-space-4)',
+                  borderLeft: '1px solid var(--db-border-base)',
                 }}
               >
                 {rightContent}

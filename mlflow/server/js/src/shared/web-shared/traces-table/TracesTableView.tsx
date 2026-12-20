@@ -16,7 +16,7 @@ import type {
   TraceSortColumnId,
   TraceTableColumn,
 } from './types';
-import { TracesTable } from './TracesTable';
+import { TracesTable, type TracesTableProps } from './TracesTable';
 import { TracesTableToolbar } from './TracesTableToolbar';
 import { TracesPaginationBar } from './TracesPaginationBar';
 import {
@@ -87,12 +87,17 @@ export interface TracesTableViewProps {
   columnHeaderActions?: Readonly<Partial<Record<string, TraceColumnHeaderAction>>>;
   /** Groups traces with a session id into collapsible session rows — forwarded to the table. */
   isGroupedBySession?: boolean;
+  getSessionTreePath?: TracesTableProps['getSessionTreePath'];
   /** Blanks session-level column aggregates when the page may not hold every trace of a session — forwarded to the table. */
   sessionsMayBeIncomplete?: boolean;
   /** Maximum lines shown by input and output previews before truncation. Defaults to one line. */
   previewLineClamp?: number;
   /** Control rendered over the bottom edge of the table header row. */
   headerBottomOverlay?: React.ReactNode;
+  /** Selection controls that float over the bottom of the table, above pagination. */
+  bottomOverlay?: React.ReactNode;
+  /** Scrollable clearance beneath the last row when bottomOverlay is visible. */
+  bottomInset?: number;
   onReorderColumn?: (activeColumn: string, targetColumn: string) => void;
 
   // Toolbar passthrough.
@@ -108,6 +113,8 @@ export interface TracesTableViewProps {
   expandSearch?: boolean;
   searchMinimumWidth?: number;
   onSearchSubmit?: () => void;
+  /** Shows the built-in search as busy while the consumer's table search is in flight. */
+  isSearchPending?: boolean;
   leftControls?: React.ReactNode;
   rightControls?: React.ReactNode;
   /** Rendered between the toolbar and the table region (e.g. a refetch-error alert or status banner). */
@@ -256,9 +263,12 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
       onHideColumn={props.onHideColumn}
       columnHeaderActions={props.columnHeaderActions}
       isGroupedBySession={props.isGroupedBySession}
+      getSessionTreePath={props.getSessionTreePath}
       sessionsMayBeIncomplete={props.sessionsMayBeIncomplete}
       previewLineClamp={props.previewLineClamp}
       headerBottomOverlay={props.headerBottomOverlay}
+      bottomOverlay={props.bottomOverlay}
+      bottomInset={props.bottomInset}
       onReorderColumn={props.onReorderColumn}
     />
   );
@@ -278,7 +288,14 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
         // Keep the pagination bar so the user can step back to the last page with rows.
         return (
           <>
-            <TracesNoMoreResultsState onPrevious={() => onPageChange(pageIndex - 1)} />
+            {props.bottomOverlay ? (
+              <div css={{ position: 'relative', flex: 1, paddingBottom: props.bottomInset }}>
+                <TracesNoMoreResultsState onPrevious={() => onPageChange(pageIndex - 1)} />
+                {props.bottomOverlay}
+              </div>
+            ) : (
+              <TracesNoMoreResultsState onPrevious={() => onPageChange(pageIndex - 1)} />
+            )}
             {paginationBar}
           </>
         );
@@ -307,6 +324,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
         expandSearch={expandSearch}
         searchMinimumWidth={searchMinimumWidth}
         onSearchSubmit={onSearchSubmit}
+        isSearchPending={props.isSearchPending}
         leftControls={leftControls}
         rightControls={rightControls}
       />
