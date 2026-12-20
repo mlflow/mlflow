@@ -17,6 +17,8 @@ export enum FilterOp {
   LESS_THAN_OR_EQUALS = '<=',
   CONTAINS = 'CONTAINS',
   RLIKE = 'RLIKE',
+  /** Matches any of the clause's `values`. */
+  IN = 'IN',
 }
 
 /** How a clause's value input renders: a fixed select, searchable/freeform combobox, numeric input, or free text. */
@@ -37,6 +39,8 @@ export interface FilterFieldSelectOption {
 export interface FilterFieldDef {
   id: string;
   label: string;
+  /** Localized Field dropdown section header; ungrouped fields remain plain options. */
+  group?: string;
   /** Operators offered for this field. The first entry is the default when the field is selected. */
   operators: FilterOp[];
   valueInput: FilterValueInputKind;
@@ -77,6 +81,8 @@ export interface FilterClause {
   field: string;
   operator: FilterOp;
   value: string;
+  /** The list an `IN` clause matches; present iff the operator is `IN`, whose `value` stays empty. */
+  values?: string[];
   /**
    * Free-text key for a `requiresKey` field (e.g. the tag/metadata name). Present iff the clause's
    * field `requiresKey`; `undefined` otherwise.
@@ -90,13 +96,14 @@ export type TraceFilterModel = FilterClause[];
 export const EMPTY_FILTER_MODEL: TraceFilterModel = [];
 
 /**
- * A clause is "complete" (worth compiling / counting) once it has a field, operator, and value — and,
+ * A clause is "complete" (worth compiling / counting) once it has a field, operator, and value (at
+ * least one for `IN`) — and,
  * for a `requiresKey` field (signalled by a non-`undefined` `key`), a non-blank key too.
  */
 export const isClauseComplete = (clause: FilterClause): boolean =>
   Boolean(clause.field) &&
   Boolean(clause.operator) &&
-  clause.value.trim().length > 0 &&
+  (clause.operator === FilterOp.IN ? (clause.values?.length ?? 0) > 0 : clause.value.trim().length > 0) &&
   (clause.key === undefined || clause.key.trim().length > 0);
 
 /** Number of active (complete) clauses — shown as a badge on the Filter button. */

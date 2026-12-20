@@ -3,7 +3,8 @@ name: snapshots
 
 on:
   schedule:
-    - cron: "0 0 * * *" # Runs daily at midnight UTC
+    - cron: "0 9 * * *" # Runs daily at 09:00 JST
+      timezone: "Asia/Tokyo"
   workflow_dispatch: # Allows manual triggering
   pull_request: # To test updates
     paths:

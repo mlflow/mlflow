@@ -17,7 +17,10 @@ from prometheus_client import REGISTRY
 
 from mlflow.entities import Workspace
 from mlflow.entities.span import create_mlflow_span
-from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
+from mlflow.environment_variables import (
+    MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_OTLP_MAX_SPANS_PER_REQUEST,
+)
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import INTERNAL_ERROR, INVALID_PARAMETER_VALUE
 from mlflow.server.fastapi_app import (
@@ -26,9 +29,11 @@ from mlflow.server.fastapi_app import (
     create_fastapi_app,
 )
 from mlflow.server.otel_api import is_missing_experiment_id_header_error, otel_router
+from mlflow.store.tracing.abstract_store import AbstractTraceStore
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import TraceTagKey
+from mlflow.tracing.utils import dump_span_attribute_value
 from mlflow.tracing.utils.otlp import OTLP_TRACES_PATH, _set_otel_proto_anyvalue
 from mlflow.utils import workspace_context
 from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION
@@ -60,6 +65,26 @@ def _make_test_client():
     add_fastapi_workspace_middleware(app)
     app.include_router(otel_router)
     return TestClient(app)
+
+
+def test_otlp_ingestion_routes_to_trace_store(monkeypatch, db_uri, tmp_path):
+    backend = mock.create_autospec(AbstractTraceStore, instance=True)
+    backend.log_spans_async.return_value = []
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    store.attach_trace_store(backend)
+    monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
+    response = _make_test_client().post(
+        OTLP_TRACES_PATH,
+        content=_build_otlp_payload(),
+        headers={"Content-Type": "application/x-protobuf", "X-MLflow-Experiment-Id": "42"},
+    )
+    assert response.status_code == 200
+    backend.log_spans_async.assert_awaited_once()
+    location, spans = backend.log_spans_async.call_args.args
+    assert location == "42"
+    assert len(spans) == 1
+    backend.set_tracking_store.assert_called_once_with(store)
+    store._dispose_engine()
 
 
 class _DummyTrackingStore:
@@ -376,6 +401,56 @@ def test_otlp_empty_resource_spans(monkeypatch):
     assert "no spans found" in response.json()["detail"]
 
 
+def _post_spans_with_limit(monkeypatch, num_spans, max_spans):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    monkeypatch.setenv(MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name, str(max_spans))
+    mock_store = mock.Mock(spec=_DummyTrackingStore)
+    monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: mock_store)
+
+    request = ExportTraceServiceRequest()
+    # Split the spans across scope spans to check that all of them are counted.
+    resource_span = request.resource_spans.add()
+    for i in range(num_spans):
+        span = resource_span.scope_spans.add().spans.add()
+        span.trace_id = b"\x00" * 16
+        span.span_id = (i + 1).to_bytes(8, "big")
+        span.name = f"span-{i}"
+
+    with mock.patch("mlflow.server.otel_api._logger.warning") as mock_warning:
+        response = _make_test_client().post(
+            OTLP_TRACES_PATH,
+            content=request.SerializeToString(),
+            headers={
+                "Content-Type": "application/x-protobuf",
+                "X-MLflow-Experiment-Id": "42",
+            },
+        )
+    return response, mock_store, mock_warning
+
+
+def test_otlp_rejects_request_over_span_limit(monkeypatch):
+    response, mock_store, mock_warning = _post_spans_with_limit(
+        monkeypatch, num_spans=4, max_spans=3
+    )
+
+    assert response.status_code == 413
+    assert MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name in response.json()["detail"]
+    mock_store.log_spans_async.assert_not_called()
+    mock_warning.assert_called_once()
+    assert mock_warning.call_args.args[2:] == (4, 3, MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name)
+
+
+def test_otlp_accepts_request_at_span_limit(monkeypatch):
+    response, mock_store, mock_warning = _post_spans_with_limit(
+        monkeypatch, num_spans=3, max_spans=3
+    )
+
+    assert response.status_code == 200
+    mock_warning.assert_not_called()
+    mock_store.log_spans_async.assert_awaited_once()
+    assert len(mock_store.log_spans_async.call_args.args[1]) == 3
+
+
 def test_otlp_conversion_error(monkeypatch):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
 
@@ -604,6 +679,31 @@ def test_otlp_json_string_attributes(monkeypatch, db_uri, tmp_path, key, sent_va
     assert stored_span.get_attribute(key) == expected
 
 
+def test_otlp_json_string_attribute_is_not_reencoded(monkeypatch, db_uri, tmp_path):
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "false")
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    experiment_id = store.create_experiment("otlp-json-string-not-reencoded")
+    monkeypatch.setattr("mlflow.server.otel_api._get_tracking_store", lambda: store)
+
+    messages = json.dumps([{"role": "user", "content": "hello"}])
+    with mock.patch(
+        "mlflow.entities.span.dump_span_attribute_value", wraps=dump_span_attribute_value
+    ) as dump:
+        response = _make_test_client().post(
+            OTLP_TRACES_PATH,
+            content=_build_otlp_payload(span_attrs={"gen_ai.input.messages": messages}),
+            headers={
+                "Content-Type": "application/x-protobuf",
+                "X-MLflow-Experiment-Id": experiment_id,
+            },
+        )
+
+    assert response.status_code == 200
+    assert mock.call(messages) not in dump.call_args_list
+    stored_span = store.get_trace(f"tr-{'0' * 32}").data.spans[0]
+    assert stored_span._span.attributes["gen_ai.input.messages"] == messages
+
+
 @pytest.mark.parametrize(
     "output", ["hello", '"quoted"', '{"a": 1}', "[1, 2]", 2, True, None, {"a": 1}]
 )
@@ -808,7 +908,7 @@ async def test_otlp_export_offloads_store_io_from_event_loop(monkeypatch):
     )
 
     async def _wait_for_store_call():
-        while not started.is_set():
+        while not started.is_set():  # noqa: ASYNC110  # `started` is a threading.Event
             await asyncio.sleep(0.01)
 
     # If log_spans_async ran log_spans on the event loop, this wait would time

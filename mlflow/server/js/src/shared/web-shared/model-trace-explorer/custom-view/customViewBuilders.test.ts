@@ -156,11 +156,17 @@ describe('getAgentAssessments', () => {
             expectation: { serialized_value: { value: '42', serialization_format: 'json' } },
             feedback: undefined,
           }),
+          feedback({
+            assessment_id: 'e3',
+            expectation: { serialized_value: { value: '["fact 1"]', serialization_format: 'json' } },
+            feedback: undefined,
+          }),
         ],
       }),
     } satisfies Record<string, ModelTraceSpanNode>;
     const result = getAgentAssessments(asInfo({}), nodeMap);
-    expect(result.map((a) => a.value)).toEqual(['ground-truth', '42']);
+    // A serialized number reads as a number, like one carried in `value`
+    expect(result.map((a) => a.value)).toEqual(['ground-truth', 42, '["fact 1"]']);
   });
 
   // `assessment_name` holds the issue id, so the readable `issue_name` must survive.

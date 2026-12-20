@@ -205,6 +205,20 @@ def test_evaluation_dataset_name_in_filter():
     ]
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "comparator", "value"),
+    [
+        ("name in ('dataset-a', 'dataset-b')", "IN", ("dataset-a", "dataset-b")),
+        ("name like 'dataset-%'", "LIKE", "dataset-%"),
+        ("name ilike 'DATASET-%'", "ILIKE", "DATASET-%"),
+    ],
+)
+def test_evaluation_dataset_filter_normalizes_comparator_case(filter_string, comparator, value):
+    assert SearchEvaluationDatasetsUtils.parse_search_filter(filter_string) == [
+        {"type": "attribute", "key": "name", "comparator": comparator, "value": value}
+    ]
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_evaluation_dataset_name_list_requires_in(comparator, names):
@@ -995,6 +1009,10 @@ def test_invalid_order_by_search_registered_models(order_by, error_message):
         (None, 2, [0, 1], {"offset": 2}),
         (None, 3, [0, 1, 2], None),
         (None, 5, [0, 1, 2], None),
+        (None, 0, [], {"offset": 0}),
+        ({"offset": 0}, 1, [0], {"offset": 1}),
+        ({"offset": 0}, 3, [0, 1, 2], None),
+        ({"offset": 0}, 0, [], {"offset": 0}),
         ({"offset": 1}, 1, [1], {"offset": 2}),
         ({"offset": 1}, 2, [1, 2], None),
         ({"offset": 1}, 3, [1, 2], None),
@@ -1068,6 +1086,11 @@ def test_pagination(page_token, max_results, matching_runs, expected_next_page_t
         (base64.b64encode(json.dumps({}).encode("utf-8")), "Invalid page token"),
         (base64.b64encode(json.dumps({"offset": "a"}).encode("utf-8")), "Invalid page token"),
         (base64.b64encode(json.dumps({"offsoot": 7}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": None}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": ""}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": []}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(b'{"offset": 1e999}'), "Invalid page token"),
+        (base64.b64encode(b'{"offset": Infinity}'), "Invalid page token"),
         (base64.b64encode(b"not json"), "Invalid page token"),
         ("not base64", "Invalid page token"),
     ],
@@ -1088,6 +1111,38 @@ def test_like_pattern_with_plus_character():
 
     exps = mlflow.search_experiments(filter_string='name LIKE "jamie-foo C+%"')
     assert len(exps) == 1
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_run_ids"),
+    [
+        ("tags.k LIKE 'a%b'", ["newline-inside"]),
+        ("tags.k LIKE 'a_b'", ["newline-inside"]),
+        ("tags.k LIKE 'abc'", ["plain"]),
+        ("tags.k LIKE 'abc%'", ["trailing", "plain"]),
+        ("tags.k LIKE '%c'", ["plain"]),
+        ("tags.k ILIKE 'A_B'", ["newline-inside"]),
+        ("tags.k ILIKE 'ABC'", ["plain"]),
+    ],
+)
+def test_filter_runs_like_matches_newlines(filter_string, expected_run_ids):
+    runs = [
+        Run(
+            run_info=RunInfo(
+                run_id=run_id,
+                experiment_id=0,
+                user_id="user",
+                status=RunStatus.to_string(RunStatus.FINISHED),
+                start_time=1,
+                end_time=1,
+                lifecycle_stage=LifecycleStage.ACTIVE,
+            ),
+            run_data=RunData(tags=[RunTag("k", value)]),
+        )
+        for run_id, value in [("newline-inside", "a\nb"), ("trailing", "abc\n"), ("plain", "abc")]
+    ]
+    filtered = SearchUtils.filter(runs, filter_string)
+    assert [run.info.run_id for run in filtered] == expected_run_ids
 
 
 def test_filter_runs_by_tag_and_param_is_null():
@@ -1162,6 +1217,40 @@ def test_search_trace_utils_filter_tag_is_null():
 
     result = SearchTraceUtils.filter(traces, 'tag.region IS NULL AND tag.env = "staging"')
     assert {t.trace_id for t in result} == {"t2"}
+
+
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ("attributes.name IN ('chat', 'plan')", {"t0", "t1"}),
+        ("trace.name NOT IN ('chat')", {"t1", "t2", "t3"}),
+        (r"attributes.name IN ('O''Reilly\new')", {"t3"}),
+        (r"attributes.name = 'O''Reilly\new'", {"t3"}),
+        (r"tag.`mlflow.traceName` IN ('O''Reilly\new')", {"t3"}),
+        (r"tag.`mlflow.traceName` = 'O''Reilly\new'", {"t3"}),
+    ],
+)
+def test_search_trace_utils_filter_trace_name(filter_string, expected_trace_ids):
+    loc = trace_location.TraceLocation.from_experiment_id("0")
+    traces = [
+        TraceInfo(
+            trace_id=f"t{i}",
+            trace_location=loc,
+            request_time=0,
+            state=TraceState.OK,
+            tags={"mlflow.traceName": name},
+        )
+        for i, name in enumerate(["chat", "plan", "summarize", r"O'Reilly\new"])
+    ]
+
+    result = SearchTraceUtils.filter(traces, filter_string)
+    assert {t.trace_id for t in result} == expected_trace_ids
+
+
+@pytest.mark.parametrize("operator", ["IN", "in", "NOT IN"])
+def test_search_trace_utils_rejects_other_tag_lists(operator):
+    with pytest.raises(MlflowException, match=r"Invalid comparator .* for tag 'env'"):
+        SearchTraceUtils.parse_search_filter_for_search_traces(f"tag.env {operator} ('prod')")
 
 
 def test_search_trace_utils_filter_metadata_is_null():
@@ -1255,6 +1344,35 @@ def test_sql_expression_comparison_func_delegates_on_other_dialects(dialect, com
     expression_func = SearchUtils.get_sql_expression_comparison_func(comparator, dialect)
     column_func = SearchUtils.get_sql_comparison_func(comparator, dialect)
     assert expression_func(column, "act%").compare(column_func(column, "act%"))
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("4", 4.0),
+        ("4.0", 4.0),
+        ("-0.5", -0.5),
+        ("1e3", 1000.0),
+        ("9007199254740991", 9007199254740991.0),
+        # Not the JSON spelling of a number
+        ("", None),
+        ("good", None),
+        ("true", None),
+        (" 4", None),
+        ("+4", None),
+        ("4.", None),
+        (".5", None),
+        ("1_000", None),
+        ("NaN", None),
+        ("Infinity", None),
+        # Too large to be told apart from its neighbors as a double
+        ("9007199254740992", None),
+        ("-9007199254740993", None),
+        ("1e999", None),
+    ],
+)
+def test_parse_assessment_number(value: str, expected: float | None):
+    assert SearchTraceUtils._parse_assessment_number(value) == expected
 
 
 @pytest.mark.parametrize("comparator", ["LIKE", "ILIKE"])

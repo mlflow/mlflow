@@ -9,7 +9,7 @@ import type {
 import { Spinner, useDesignSystemTheme } from '@databricks/design-system';
 import type React from 'react';
 import { useEffect, useMemo, useRef } from 'react';
-import { isEqual } from 'lodash';
+import { isEqual, union } from 'lodash';
 import Utils from '../../../../common/utils/Utils';
 import { ATTRIBUTE_COLUMN_LABELS, ATTRIBUTE_COLUMN_SORT_KEY, COLUMN_TYPES } from '../../../constants';
 import { ColumnHeaderCell } from '../components/runs/cells/ColumnHeaderCell';
@@ -181,6 +181,18 @@ export const getAdjustableAttributeColumns = (isComparingExperiments = false) =>
   return result;
 };
 
+const useCumulativeKeys = (keys: string[]) => {
+  const previousKeys = useRef<string[]>([]);
+  return useMemo(() => {
+    const nextKeys = union(previousKeys.current, keys);
+    // Replacing column groups makes ag-grid retain listeners from earlier refreshes.
+    if (nextKeys.length !== previousKeys.current.length) {
+      previousKeys.current = nextKeys;
+    }
+    return previousKeys.current;
+  }, [keys]);
+};
+
 /**
  * This internal hook passes through the list of all metric/param/tag keys.
  * The lists are memoized internally so if somehow a particular param/metric/tag key is not present
@@ -192,24 +204,9 @@ const useCumulativeColumnKeys = ({
   metricKeyList,
   tagKeyList,
 }: Pick<UseRunsColumnDefinitionsParams, 'tagKeyList' | 'metricKeyList' | 'paramKeyList'>) => {
-  const cachedMetricKeys = useRef<Set<string>>(new Set());
-  const cachedParamKeys = useRef<Set<string>>(new Set());
-  const cachedTagKeys = useRef<Set<string>>(new Set());
-
-  const paramKeys = useMemo(() => {
-    paramKeyList.forEach((key) => cachedParamKeys.current.add(key));
-    return Array.from(cachedParamKeys.current);
-  }, [paramKeyList]);
-
-  const metricKeys = useMemo(() => {
-    metricKeyList.forEach((key) => cachedMetricKeys.current.add(key));
-    return Array.from(cachedMetricKeys.current);
-  }, [metricKeyList]);
-
-  const tagKeys = useMemo(() => {
-    tagKeyList.forEach((key) => cachedTagKeys.current.add(key));
-    return Array.from(cachedTagKeys.current);
-  }, [tagKeyList]);
+  const paramKeys = useCumulativeKeys(paramKeyList);
+  const metricKeys = useCumulativeKeys(metricKeyList);
+  const tagKeys = useCumulativeKeys(tagKeyList);
 
   const cumulativeColumns = useMemo(
     () => ({
@@ -572,7 +569,7 @@ export const useRunsColumnDefinitions = ({
       const visible = selectedColumns.includes(canonicalKey);
       columnApi.setColumnVisible(canonicalKey, visible);
     }
-  }, [selectedColumns, columnApi, canonicalSortKeys, isComparingRuns]);
+  }, [selectedColumns, columnApi, canonicalSortKeys, isComparingRuns, columnSet]);
 
   return columnSet;
 };

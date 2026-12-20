@@ -6,19 +6,23 @@ on:
       - "docs/**"
       - "**.md"
       - "dev/clint/**"
+      - ".github/ISSUE_TEMPLATE/**"
       - ".github/workflows/copilot-*.yml"
       - ".github/workflows/docs.yml"
       - ".github/workflows/preview-docs.yml"
       - ".github/workflows/triage.yml"
-      - ".github/workflows/verify.yml"
+      - ".github/workflows/review.yml"
       - ".github/workflows/resolve.yml"
       - ".github/workflows/repair.yml"
       - ".github/workflows/nightly.yml"
+      - ".github/workflows/merge.yml"
       - "mlflow/server/js/**"
       - ".github/workflows/js.yml"
       - "libs/typescript/**"
       - ".github/workflows/typescript.yml"
       - ".claude/**"
+      - "bin/**"
+      - ".pre-commit-config.yaml"
   push:
     branches:
       - master
@@ -181,7 +185,14 @@ jobs:
             ./tests/db/compose.sh pull -q "$DB"
           fi
           docker images --digests
-          ./tests/db/compose.sh build "mlflow-$DB" "migration-$DB"
+          for attempt in 1 2 3; do
+            ./tests/db/compose.sh build "mlflow-$DB" "migration-$DB" && break
+            if [[ "$attempt" == 3 ]]; then
+              exit 1
+            fi
+            echo "Build attempt $attempt failed. Retrying in 5 seconds..."
+            sleep 5
+          done
       - name: Run tests
         run: |
           # Set `--no-TTY` to show container logs on GitHub Actions:
@@ -371,7 +382,7 @@ jobs:
           # tests need google-adk plus vertexai imports from google-cloud-aiplatform.
           uv pip install \
             -r requirements/test-requirements.txt \
-            deepeval ragas 'arize-phoenix-evals<3.0.0' 'langchain-community<0.4.2' trulens trulens-providers-litellm google-adk google-cloud-aiplatform
+            deepeval ragas rapidfuzz 'arize-phoenix-evals<3.0.0' 'langchain-community<0.4.2' trulens trulens-providers-litellm google-adk google-cloud-aiplatform
       - uses: ./.github/actions/show-versions
       - name: Run GenAI Tests (OSS)
         if: matrix.variant == 'oss'

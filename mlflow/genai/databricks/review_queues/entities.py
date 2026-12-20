@@ -1,9 +1,17 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from mlflow.genai.utils.enum_utils import StrEnum
+from mlflow.tracking import get_tracking_uri
 from mlflow.utils.annotations import experimental
+from mlflow.utils.databricks_utils import (
+    get_databricks_host_creds,
+    get_workspace_id,
+    get_workspace_url,
+    is_databricks_default_tracking_uri,
+)
 
 
 def _parse_time_ms(value: str | None) -> int | None:
@@ -212,6 +220,25 @@ class ReviewQueue:
             update_time_ms=_parse_time_ms(d.get("update_time")),
         )
 
+    @property
+    def url(self) -> str:
+        """A link to the queue in the Databricks UI, like a labeling session's ``url``."""
+        query = {"selectedQueueId": self.queue_id}
+        tracking_uri = get_tracking_uri()
+        # A notebook's own workspace is the one queues are read from only with the default
+        # `databricks` tracking URI; a profile such as `databricks://remote` can name another.
+        if is_databricks_default_tracking_uri(tracking_uri) and (
+            workspace_url := get_workspace_url()
+        ):
+            # Name the workspace, as the UI's links do.
+            host = workspace_url
+            if (workspace_id := get_workspace_id()) and str(workspace_id) != "0":
+                query = {"o": str(workspace_id), **query}
+        else:
+            host = get_databricks_host_creds(tracking_uri).host
+        path = f"/ml/experiments/{self.experiment_id}/review-queue"
+        return f"{host.rstrip('/')}{path}?{urlencode(query)}"
+
 
 @experimental(version="3.17.1")
 @dataclass
@@ -239,6 +266,9 @@ class ReviewQueueItem:
     Exactly one address is populated, depending on ``kind``: ``trace_id`` for
     ``V4_TRACE`` items, or ``dataset_id`` + ``dataset_record_id`` for
     ``DATASET_RECORD`` items.
+
+    ``assignees`` are the queue members assigned to review the item. Empty means a pool
+    item that any member of the queue can review.
     """
 
     item_id: str
@@ -254,6 +284,7 @@ class ReviewQueueItem:
     added_by: str | None = None
     create_time_ms: int | None = None
     update_time_ms: int | None = None
+    assignees: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ReviewQueueItem":
@@ -276,6 +307,7 @@ class ReviewQueueItem:
             added_by=d.get("added_by"),
             create_time_ms=_parse_time_ms(d.get("create_time")),
             update_time_ms=_parse_time_ms(d.get("update_time")),
+            assignees=list(d.get("assignees", [])),
         )
 
 

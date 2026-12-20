@@ -43,7 +43,8 @@ export interface UseAssessmentChartsSectionDataResult {
 }
 
 export function useAssessmentChartsSectionData(): UseAssessmentChartsSectionDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets } = useOverviewChartContext();
+  const { experimentIds, startTimeMs, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets } =
+    useOverviewChartContext();
   const filters = useMemo(() => [createAssessmentFilter(AssessmentFilterKey.TYPE, AssessmentTypeValue.FEEDBACK)], []);
 
   // Single time-series query for all assessments, grouped by assessment name
@@ -53,7 +54,7 @@ export function useAssessmentChartsSectionData(): UseAssessmentChartsSectionData
     error: timeSeriesError,
   } = useTraceMetricsQuery({
     experimentIds,
-    startTimeMs,
+    startTimeMs: timeSeriesStartTimeMs,
     endTimeMs,
     viewType: MetricViewType.ASSESSMENTS,
     metricName: AssessmentMetricKey.ASSESSMENT_VALUE,

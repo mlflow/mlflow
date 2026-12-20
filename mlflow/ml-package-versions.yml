@@ -6,13 +6,13 @@ sklearn:
       uv pip install --system git+https://github.com/scikit-learn/scikit-learn.git
 
   models:
-    minimum: "1.6.0"
+    minimum: "1.6.1"
     maximum: "1.9.1"
     run: |
       pytest tests/sklearn/test_sklearn_model_export.py
 
   autologging:
-    minimum: "1.6.0"
+    minimum: "1.6.1"
     maximum: "1.9.1"
     requirements:
       ">= 0.0.0": ["matplotlib", "polars"]
@@ -33,7 +33,7 @@ pytorch:
 
   models:
     minimum: "2.6.0"
-    maximum: "2.14.1"
+    maximum: "2.15.0"
     requirements:
       ">= 0.0.0": ["torchvision", "scikit-learn"]
       ">= 1.8": ["transformers"]
@@ -51,7 +51,7 @@ pytorch:
 
   autologging:
     minimum: "2.6.0"
-    maximum: "2.14.1"
+    maximum: "2.15.0"
     requirements:
       ">= 0.0.0": ["tensorboard"]
     run: |
@@ -98,8 +98,8 @@ keras:
       uv pip install --system --upgrade git+https://github.com/keras-team/keras.git
 
   models:
-    minimum: "3.7.0"
-    maximum: "3.15.1"
+    minimum: "3.8.0"
+    maximum: "3.16.0"
     requirements:
       ">= 3.0.0": ["jax[cpu]>0.4"]
       "< 3.10.0": ["jax[cpu]<0.6"]
@@ -108,8 +108,8 @@ keras:
       pytest tests/keras/test_callback.py
 
   autologging:
-    minimum: "3.7.0"
-    maximum: "3.15.1"
+    minimum: "3.8.0"
+    maximum: "3.16.0"
     requirements:
       ">= 3.0.0": ["jax[cpu]>0.4"]
       "< 3.10.0": ["jax[cpu]<0.6"]
@@ -126,7 +126,7 @@ tensorflow:
 
   models:
     minimum: "2.18.1"
-    maximum: "2.21.0"
+    maximum: "2.22.0"
     requirements:
       # Requirements to run tests for keras
       # googleapis-common-protos>=1.75.1 ships protobuf 6.33 gencode that TensorFlow's
@@ -149,7 +149,7 @@ tensorflow:
 
   autologging:
     minimum: "2.18.1"
-    maximum: "2.21.0"
+    maximum: "2.22.0"
     requirements:
       "== dev": ["scikit-learn"]
       ">= 2.21.0": ["tensorboard"]
@@ -164,7 +164,7 @@ xgboost:
       uv pip install --system git+https://github.com/dmlc/xgboost.git#subdirectory=python-package
 
   models:
-    minimum: "2.1.3"
+    minimum: "2.1.4"
     maximum: "3.4.1"
     requirements:
       ">= 0.0.0": ["scikit-learn"]
@@ -176,7 +176,7 @@ xgboost:
       pytest tests/xgboost/test_xgboost_model_export.py
 
   autologging:
-    minimum: "2.1.3"
+    minimum: "2.1.4"
     maximum: "3.4.1"
     requirements:
       ">= 0.0.0": ["scikit-learn", "matplotlib"]
@@ -261,8 +261,8 @@ semantic_kernel:
       uv pip install --system git+https://github.com/microsoft/semantic-kernel.git@main#subdirectory=python
 
   autologging:
-    minimum: "1.38.0"
-    maximum: "1.45.0"
+    minimum: "1.39.1"
+    maximum: "1.48.0"
     requirements:
       ">= 1.34.0": [
           "pydantic>=2.0,<2.12",
@@ -286,8 +286,8 @@ spacy:
       uv pip install --system git+https://github.com/explosion/spaCy.git
 
   models:
-    minimum: "3.8.3"
-    maximum: "3.8.16"
+    minimum: "3.8.4"
+    maximum: "3.8.18"
     run: |
       pytest tests/spacy/test_spacy_model_export.py
 
@@ -333,7 +333,7 @@ spark:
 
   models:
     minimum: "3.4.4"
-    maximum: "4.2.0"
+    maximum: "4.3.0"
     # NB: Allow unreleased maximum versions for the pyspark package to support models and
     # autologging use cases in environments where newer versions of pyspark are available
     # prior to their release on PyPI (e.g. Databricks)
@@ -359,7 +359,7 @@ spark:
 
   autologging:
     minimum: "3.4.4"
-    maximum: "4.2.0"
+    maximum: "4.3.0"
     # NB: Allow unreleased maximum versions for the pyspark package to support models and
     # autologging use cases in environments where newer versions of pyspark are available
     # prior to their release on PyPI (e.g. Databricks)
@@ -434,8 +434,10 @@ h2o:
   package_info:
     pip_release: "h2o"
   models:
-    minimum: "3.46.0.6"
+    minimum: "3.46.0.7"
     maximum: "3.46.0.12"
+    # h2o 3.48 refuses to start its server without a license
+    unsupported: [">=3.48"]
     run: |
       pytest tests/h2o
 
@@ -477,8 +479,8 @@ transformers:
     install_dev: |
       uv pip install --system git+https://github.com/huggingface/transformers
   models:
-    minimum: "4.46.2"
-    maximum: "5.20.2"
+    minimum: "4.47.1"
+    maximum: "5.27.0"
     test_every_n_versions: 4
     unsupported: [
         # Avoid this patch: https://github.com/huggingface/transformers/pull/29032
@@ -526,12 +528,12 @@ transformers:
       python tests/transformers/helper.py
     run: |
       # Run all Transformers tests except autologging
-      pytest tests/transformers --ignore tests/transformers/test_transformers_autolog.py
+      pytest tests/transformers --ignore tests/transformers/test_transformers_autolog.py -o faulthandler_timeout=600
       uv pip uninstall --system accelerate
       pytest tests/transformers/test_transformers_model_export.py -k "test_transformers_pt_model_save_dependencies_without_accelerate"
   autologging:
-    minimum: "4.46.2"
-    maximum: "5.20.2"
+    minimum: "4.47.1"
+    maximum: "5.27.0"
     test_every_n_versions: 4
     unsupported: [
         # https://github.com/huggingface/transformers/issues/38269
@@ -570,7 +572,7 @@ diffusers:
       uv pip install --system git+https://github.com/huggingface/diffusers
   models:
     minimum: "0.37.0"
-    maximum: "0.42.0"
+    maximum: "0.43.0"
     requirements:
       ">= 0.0.0": ["transformers", "safetensors", "accelerate", "peft", "torch"]
       # diffusers>=0.38.0 depends on safetensors>=0.8.0rc0 (pre-release).
@@ -587,11 +589,8 @@ openai:
     install_dev: |
       uv pip install --system git+https://github.com/openai/openai-python
   models:
-    minimum: "2.7.0"
-    # openai 3.x switched its internal HTTP client from httpx to httpx2, which
-    # breaks the autolog tests' mocking. Hold the max at the last known-good
-    # release until the openai integration is updated for 3.x.
-    maximum: "2.47.0"
+    minimum: "2.13.0"
+    maximum: "3.66.0"
     requirements:
       ">= 0.0.0": [
           "pyspark",
@@ -608,8 +607,8 @@ openai:
     # many test tasks for openai. Reducing the number of testing only for every 10 version.
     test_every_n_versions: 10
   autologging:
-    minimum: "2.7.0"
-    maximum: "2.47.0"
+    minimum: "2.13.0"
+    maximum: "3.66.0"
     requirements:
       ">= 0.0.0": [
           "tiktoken",
@@ -620,9 +619,6 @@ openai:
         ]
       # minimum version supported by openai-agents>=0.2.0
       ">= 1.93.1": ["openai-agents"]
-      # litellm>=1.109 imports `openai.types.responses.response_compaction_item`, which was added
-      # in openai 2.9.0. Without this pin, `import litellm` fails and cost tests use real prices.
-      "< 2.9.0": ["litellm<1.109"]
     run: |
       pytest tests/openai/*_autolog.py
     test_every_n_versions: 10
@@ -636,14 +632,14 @@ dspy:
     install_dev: |
       uv pip install --system git+https://github.com/stanfordnlp/dspy.git
   models:
-    minimum: "3.0.4"
+    minimum: "3.1.0"
     maximum: "3.5.0"
     requirements:
       ">= 0.0.0": ["openai"]
     run: |
       pytest tests/dspy --ignore tests/dspy/test_dspy_autolog.py
   autologging:
-    minimum: "3.0.4"
+    minimum: "3.1.0"
     maximum: "3.5.0"
     requirements:
       ">= 0.0.0": ["openai"]
@@ -661,8 +657,8 @@ langchain:
       uv pip install --system git+https://github.com/langchain-ai/langchain#subdirectory=libs/langchain_v1
   models:
     # Where the large package update was made (langchain-core, community, ...)
-    minimum: "1.0.4"
-    maximum: "1.4.7"
+    minimum: "1.2.1"
+    maximum: "1.5.3"
     requirements:
       ">= 0.0.0": [
           "pyspark",
@@ -702,9 +698,9 @@ langchain:
           "langchain-classic",
         ]
       # `langgraph-prebuilt >= 1.0.9` imports `ExecutionInfo`/`ServerInfo` from
-      # `langgraph.runtime`, which only exist in `langgraph >= 1.1.5`. `langchain < 1.2`
+      # `langgraph.runtime`, which only exist in `langgraph >= 1.1.5`. `langchain < 1.2.11`
       # pins `langgraph < 1.1.0`, so hold `langgraph-prebuilt` back to a compatible version.
-      "< 1.2": ["langgraph-prebuilt<1.0.9"]
+      "< 1.2.11": ["langgraph-prebuilt<1.0.9"]
     pre_test: |
       # Installing both pyspark and databricks-connect causes a conflict
       pip uninstall -y databricks-connect
@@ -717,8 +713,8 @@ langchain:
       # Run all langchain tests except autologging
       pytest tests/langchain --ignore tests/langchain/test_langchain_autolog.py
   autologging:
-    minimum: "1.0.4"
-    maximum: "1.4.7"
+    minimum: "1.2.1"
+    maximum: "1.5.3"
     requirements:
       ">= 0.0.0": [
           "openai<3",
@@ -738,9 +734,9 @@ langchain:
         ]
       ">= 1.0.0": ["langchain-classic"]
       # `langgraph-prebuilt >= 1.0.9` imports `ExecutionInfo`/`ServerInfo` from
-      # `langgraph.runtime`, which only exist in `langgraph >= 1.1.5`. `langchain < 1.2`
+      # `langgraph.runtime`, which only exist in `langgraph >= 1.1.5`. `langchain < 1.2.11`
       # pins `langgraph < 1.1.0`, so hold `langgraph-prebuilt` back to a compatible version.
-      "< 1.2": ["langgraph-prebuilt<1.0.9"]
+      "< 1.2.11": ["langgraph-prebuilt<1.0.9"]
     pre_test: |
       # Installing both pyspark and databricks-connect causes a conflict
       pip uninstall -y databricks-connect
@@ -761,8 +757,8 @@ langgraph:
       uv pip install --system --force-reinstall --no-deps git+https://github.com/langchain-ai/langgraph#subdirectory=libs/prebuilt
 
   models:
-    minimum: "1.0.3"
-    maximum: "1.2.16"
+    minimum: "1.0.6"
+    maximum: "1.3.0"
     requirements:
       ">= 0.0.0": [
           "langchain",
@@ -779,8 +775,8 @@ langgraph:
       pytest tests/langgraph --ignore tests/langgraph/test_langgraph_autolog.py
 
   autologging:
-    minimum: "1.0.3"
-    maximum: "1.2.16"
+    minimum: "1.0.6"
+    maximum: "1.3.0"
     requirements:
       ">= 0.0.0": [
           "langchain",
@@ -807,8 +803,8 @@ llama_index:
       uv pip install --system git+https://github.com/run-llama/llama_index.git
   models:
     # New event/span framework is fully implemented in 0.10.44
-    minimum: "0.14.7"
-    maximum: "0.14.25"
+    minimum: "0.14.12"
+    maximum: "0.14.26"
     requirements:
       ">= 0.0.0": [
           # Versions 1.99.2 - 1.99.8 contain regressions:
@@ -827,8 +823,8 @@ llama_index:
         ]
     run: pytest tests/llama_index --ignore tests/llama_index/test_llama_index_autolog.py --ignore tests/llama_index/test_llama_index_tracer.py
   autologging:
-    minimum: "0.14.7"
-    maximum: "0.14.25"
+    minimum: "0.14.12"
+    maximum: "0.14.26"
     requirements:
       ">= 0.0.0": [
           # Versions 1.99.2 - 1.99.8 contain regressions:
@@ -894,8 +890,8 @@ gemini:
     install_dev: |
       uv pip install --system git+https://github.com/googleapis/python-genai
   autologging:
-    minimum: "1.48.0"
-    maximum: "2.33.0"
+    minimum: "1.56.0"
+    maximum: "3.8.0"
     requirements:
     run: |
       # Install legacy gemini SDK to ensure the integration works for the legacy SDK
@@ -912,8 +908,8 @@ anthropic:
     install_dev: |
       uv pip install --system git+https://github.com/anthropics/anthropic-sdk-python
   autologging:
-    minimum: "0.72.1"
-    maximum: "2.2.0"
+    minimum: "0.76.0"
+    maximum: "2.18.0"
     requirements:
     run: pytest tests/anthropic
     # Our CI runs tests for every minor version of the library by default, which results in
@@ -931,7 +927,7 @@ typesafe:
       uv pip install --system git+https://github.com/typesafe-ai/typesafe-sdk-python
   autologging:
     minimum: "0.7.0"
-    maximum: "0.7.5"
+    maximum: "0.7.6"
     requirements:
     run: pytest tests/typesafe
     test_tracing_sdk: true
@@ -945,8 +941,8 @@ crewai:
     install_dev: |
       uv pip install --system git+https://github.com/crewAIInc/crewAI#subdirectory=lib/crewai
   autologging:
-    minimum: "1.3.0"
-    maximum: "1.15.29"
+    minimum: "1.7.2"
+    maximum: "1.15.51"
     requirements:
       # crewai tests import litellm directly (ModelResponse, litellm.completion mock).
       # The tracing-sdk install path skips test-requirements.txt, so litellm must be listed here.
@@ -964,8 +960,8 @@ agno:
     install_dev: |
       uv pip install --system git+https://github.com/agno-agi/agno.git#subdirectory=libs/agno
   autologging:
-    minimum: "2.2.6"
-    maximum: "3.1.10"
+    minimum: "2.3.14"
+    maximum: "3.3.2"
     requirements:
       ">= 0.0.0": ["anthropic", "yfinance"]
       ">= 2.0.0": ["opentelemetry-exporter-otlp", "openinference-instrumentation-agno"]
@@ -997,8 +993,8 @@ pydantic_ai:
         "git+https://github.com/pydantic/pydantic-ai.git#egg=pydantic-ai-slim&subdirectory=pydantic_ai_slim" \
         "git+https://github.com/pydantic/pydantic-ai.git#egg=pydantic-ai"
   autologging:
-    minimum: "1.9.1"
-    maximum: "2.60.0"
+    minimum: "1.34.0"
+    maximum: "2.80.0"
     unsupported: [">=2.0.0,<2.5.0"]
     requirements:
       # pydantic-ai < 2.0.0 does `from mcp.client.streamable_http import GetSessionIdCallback`,
@@ -1008,11 +1004,6 @@ pydantic_ai:
       # can use an uncapped mcp.
       "< 2.0.0": ["mcp<2"]
       ">= 2.0.0": ["mcp"]
-      # pydantic-ai < 1.32.0 does `from opentelemetry._events import Event`, but doesn't
-      # cap opentelemetry-api, so it floats to 1.44.0 which removed the `_events` module,
-      # breaking collection with `ModuleNotFoundError: No module named 'opentelemetry._events'`.
-      # pydantic-ai >= 1.32.0 no longer imports `opentelemetry._events`.
-      "< 1.32.0": ["opentelemetry-api<1.44"]
     run: pytest tests/pydantic_ai
     test_tracing_sdk: true
     test_every_n_versions: 10
@@ -1026,7 +1017,7 @@ smolagents:
     install_dev: |
       uv pip install --system "git+https://github.com/huggingface/smolagents"
   autologging:
-    minimum: "1.23.0"
+    minimum: "1.24.0"
     maximum: "1.26.0"
     requirements:
       # `duckduckgo_search` has been renamed to `ddgs` since 1.21.0:
@@ -1044,8 +1035,8 @@ strands:
     install_dev: |
       uv pip install --system "git+https://github.com/strands-agents/sdk-python"
   autologging:
-    minimum: "1.15.0"
-    maximum: "1.62.0"
+    minimum: "1.21.0"
+    maximum: "1.69.0"
     run: pytest tests/strands
     test_tracing_sdk: true
 
@@ -1057,8 +1048,8 @@ haystack:
     install_dev: |
       uv pip install --system git+https://github.com/deepset-ai/haystack
   autologging:
-    minimum: "2.7.0"
-    maximum: "3.4.1"
+    minimum: "2.8.1"
+    maximum: "3.5.0"
     requirements:
       # `OpenTelemetryTracer` moved out of the core package in haystack 3.0
       ">= 3.0.0": ["opentelemetry-haystack"]
@@ -1081,7 +1072,7 @@ mistral:
       rm -rf $TMP_DIR
   autologging:
     minimum: "1.10.0"
-    maximum: "3.4.0"
+    maximum: "3.11.0"
     requirements:
       # mistralai 2.x hard-pins opentelemetry-semantic-conventions==0.60b1, which is only
       # paired with opentelemetry-sdk 1.39.x. mlflow's `.[extras]` install pulls in the
@@ -1100,8 +1091,8 @@ sentence_transformers:
     install_dev: |
       uv pip install --system git+https://github.com/UKPLab/sentence-transformers#egg=sentence-transformers
   models:
-    minimum: "3.3.0"
-    maximum: "6.2.0"
+    minimum: "3.4.0"
+    maximum: "6.3.0"
     requirements:
       # sentence-transformers<5.2 requires transformers<5, which requires huggingface-hub<1.
       # datasets>=5.1 requires huggingface-hub>=1.31.
@@ -1125,8 +1116,8 @@ johnsnowlabs:
   package_info:
     pip_release: "johnsnowlabs"
   models:
-    minimum: "5.5.1"
-    maximum: "7.0.0"
+    minimum: "5.5.3"
+    maximum: "7.0.1"
     requirements:
       # pandas<=1.5.3 is not binary compatible with numpy 2.
       ">= 0.0.0": ["pandas<=1.5.3", "numpy<2"]
@@ -1146,7 +1137,7 @@ groq:
     install_dev: |
       uv pip install --system git+https://github.com/groq/groq-python
   autologging:
-    minimum: "0.34.0"
+    minimum: "1.0.0"
     maximum: "1.7.0"
     requirements:
     run: pytest tests/groq
@@ -1160,7 +1151,7 @@ bedrock:
     module_name: "boto3"
   autologging:
     # BedrockRuntime client is added in boto3 1.33
-    minimum: "1.40.64"
-    maximum: "1.43.118"
+    minimum: "1.42.11"
+    maximum: "1.44.21"
     run: pytest tests/bedrock
     test_tracing_sdk: true

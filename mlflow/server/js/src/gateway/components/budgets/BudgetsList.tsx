@@ -31,6 +31,25 @@ import type { BudgetPolicy } from '../../types';
 
 const PAGE_SIZE = 10;
 
+// Window boundaries are in UTC but shown in local time, so even a daily or monthly window usually ends at a
+// time of day, sometimes on the previous date. The zone name makes it clear that the time is not UTC.
+const WINDOW_END_DATE_FORMAT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
+const WINDOW_END_TIME_FORMAT: Intl.DateTimeFormatOptions = {
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZoneName: 'short',
+};
+// Fields instead of `timeStyle: 'long'`, which adds seconds that are always :00 on a window boundary.
+const WINDOW_END_TOOLTIP_FORMAT: Intl.DateTimeFormatOptions = {
+  weekday: 'long',
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZoneName: 'long',
+};
+
 interface BudgetsListProps {
   onEditClick?: (policy: BudgetPolicy) => void;
   onDeleteClick?: (policy: BudgetPolicy) => void;
@@ -38,7 +57,8 @@ interface BudgetsListProps {
 
 export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) => {
   const { theme } = useDesignSystemTheme();
-  const { formatMessage, formatDate } = useIntl();
+  const intl = useIntl();
+  const { formatMessage, formatDate } = intl;
   const [pageToken, setPageToken] = useState<string | undefined>(undefined);
   const [pageTokenHistory, setPageTokenHistory] = useState<string[]>([]);
 
@@ -209,7 +229,8 @@ export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) =>
           <TableHeader componentId="mlflow.gateway.budgets-list.window-start-header" css={{ flex: 1 }}>
             <FormattedMessage defaultMessage="Window Start" description="Budget window start date column header" />
           </TableHeader>
-          <TableHeader componentId="mlflow.gateway.budgets-list.window-end-header" css={{ flex: 1 }}>
+          {/* Twice the width of the other columns, so the date, time, and zone fit on one line at common widths. */}
+          <TableHeader componentId="mlflow.gateway.budgets-list.window-end-header" css={{ flex: 2 }}>
             <FormattedMessage defaultMessage="Window End" description="Budget window end date column header" />
           </TableHeader>
           <TableHeader componentId="mlflow.gateway.budgets-list.current-spend-header" css={{ flex: 1 }}>
@@ -230,19 +251,21 @@ export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) =>
               <TableCell css={{ flex: 1 }}>
                 <Tooltip
                   componentId="mlflow.gateway.budgets-list.budget-amount-tooltip"
-                  content={formatBudgetAmount(policy.budget_amount, policy.budget_unit, 6)}
+                  content={formatBudgetAmount(intl, policy.budget_amount, policy.budget_unit, 6)}
                 >
                   <span>
-                    <Typography.Text>{formatBudgetAmount(policy.budget_amount, policy.budget_unit)}</Typography.Text>
+                    <Typography.Text>
+                      {formatBudgetAmount(intl, policy.budget_amount, policy.budget_unit)}
+                    </Typography.Text>
                   </span>
                 </Tooltip>
               </TableCell>
               <TableCell css={{ flex: 1 }}>{renderScope(policy)}</TableCell>
               <TableCell css={{ flex: 1 }}>
-                <Typography.Text>{formatDuration(policy.duration.value, policy.duration.unit)}</Typography.Text>
+                <Typography.Text>{formatDuration(intl, policy.duration.value, policy.duration.unit)}</Typography.Text>
               </TableCell>
               <TableCell css={{ flex: 1 }}>
-                <Typography.Text>{formatOnExceeded(policy.budget_action)}</Typography.Text>
+                <Typography.Text>{formatOnExceeded(intl, policy.budget_action)}</Typography.Text>
               </TableCell>
               <TableCell css={{ flex: 1 }}>
                 {window ? (
@@ -251,22 +274,21 @@ export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) =>
                   <Typography.Text color="secondary">—</Typography.Text>
                 )}
               </TableCell>
-              <TableCell css={{ flex: 1 }}>
+              {/* Wraps instead of truncating, so a narrow column doesn't cut off the time of day. */}
+              <TableCell css={{ flex: 2 }} multiline>
                 {window ? (
                   <Tooltip
                     componentId="mlflow.gateway.budgets-list.window-end-tooltip"
-                    content={formatDate(window.window_end_ms, {
-                      dateStyle: 'full',
-                      timeStyle: 'short',
-                    })}
+                    content={formatDate(window.window_end_ms, WINDOW_END_TOOLTIP_FORMAT)}
                   >
                     <span>
                       <Typography.Text>
-                        {formatDate(window.window_end_ms, {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                        })}
+                        {/* The time moves to the next line as a whole when it doesn't fit after the date, and
+                            wraps inside only when the column is narrower than the time itself, so nothing is cut off. */}
+                        {formatDate(window.window_end_ms, WINDOW_END_DATE_FORMAT)}{' '}
+                        <span css={{ display: 'inline-block' }}>
+                          {formatDate(window.window_end_ms, WINDOW_END_TIME_FORMAT)}
+                        </span>
                       </Typography.Text>
                     </span>
                   </Tooltip>
@@ -281,11 +303,11 @@ export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) =>
                     return (
                       <Tooltip
                         componentId="mlflow.gateway.budgets-list.current-spend-tooltip"
-                        content={formatBudgetAmount(window.current_spend, policy.budget_unit, 6)}
+                        content={formatBudgetAmount(intl, window.current_spend, policy.budget_unit, 6)}
                       >
                         <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}>
                           <Typography.Text color={isBudgetExceeded ? 'error' : undefined}>
-                            {formatBudgetAmount(window.current_spend, policy.budget_unit)}
+                            {formatBudgetAmount(intl, window.current_spend, policy.budget_unit)}
                           </Typography.Text>
                           {isBudgetExceeded && (
                             <Tooltip
@@ -296,8 +318,8 @@ export const BudgetsList = ({ onEditClick, onDeleteClick }: BudgetsListProps) =>
                                   description: 'Tooltip shown when current spend exceeds the budget limit',
                                 },
                                 {
-                                  spend: formatBudgetAmount(window.current_spend, policy.budget_unit, 6),
-                                  limit: formatBudgetAmount(policy.budget_amount, policy.budget_unit, 6),
+                                  spend: formatBudgetAmount(intl, window.current_spend, policy.budget_unit, 6),
+                                  limit: formatBudgetAmount(intl, policy.budget_amount, policy.budget_unit, 6),
                                 },
                               )}
                             >

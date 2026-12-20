@@ -12,7 +12,7 @@ if PYDANTIC_AI_VERSION.major >= 2:
 
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
-from pydantic_ai.usage import Usage
+from pydantic_ai.usage import RequestUsage
 
 import mlflow
 import mlflow.pydantic_ai  # ensure the integration module is importable
@@ -33,8 +33,6 @@ from mlflow.version import IS_TRACING_SDK_ONLY
 
 from tests.tracing.helper import get_traces
 
-# Usage was deprecated in favor of RequestUsage in 0.7.3
-IS_USAGE_DEPRECATED = PYDANTIC_AI_VERSION >= Version("0.7.3")
 HAS_INSTRUMENTATION_CAPABILITY = _has_instrumentation_capability()
 
 _FINAL_ANSWER_WITHOUT_TOOL = "Paris"
@@ -56,54 +54,24 @@ def _expected_llm_span_name(model_cls) -> str:
 
 
 def _make_dummy_response_without_tool():
-    # Usage was deprecated in favor of RequestUsage in 0.7.3
-    if IS_USAGE_DEPRECATED:
-        from pydantic_ai.usage import RequestUsage
-
     parts = [TextPart(content=_FINAL_ANSWER_WITHOUT_TOOL)]
-    if IS_USAGE_DEPRECATED:
-        usage = RequestUsage(input_tokens=1, output_tokens=1)
-    else:
-        usage = Usage(requests=1, request_tokens=1, response_tokens=1, total_tokens=2)
-    if PYDANTIC_AI_VERSION >= Version("0.2.0"):
-        return ModelResponse(parts=parts, usage=usage)
-    else:
-        resp = ModelResponse(parts=parts)
-        return resp, usage
+    usage = RequestUsage(input_tokens=1, output_tokens=1)
+    return ModelResponse(parts=parts, usage=usage)
 
 
 def _make_dummy_response_with_tool():
-    # Usage was deprecated in favor of RequestUsage in 0.7.3
-    if IS_USAGE_DEPRECATED:
-        from pydantic_ai.usage import RequestUsage
-
     call_parts = [ToolCallPart(tool_name="roulette_wheel", args={"square": 18})]
     final_parts = [TextPart(content=_FINAL_ANSWER_WITH_TOOL)]
-    if IS_USAGE_DEPRECATED:
-        usage_call = RequestUsage(input_tokens=10, output_tokens=20)
-        usage_final = RequestUsage(input_tokens=100, output_tokens=200)
-    else:
-        usage_call = Usage(requests=0, request_tokens=10, response_tokens=20, total_tokens=30)
-        usage_final = Usage(requests=1, request_tokens=100, response_tokens=200, total_tokens=300)
+    usage_call = RequestUsage(input_tokens=10, output_tokens=20)
+    usage_final = RequestUsage(input_tokens=100, output_tokens=200)
 
-    if PYDANTIC_AI_VERSION >= Version("0.2.0"):
-        call_resp = ModelResponse(parts=call_parts, usage=usage_call)
-        final_resp = ModelResponse(parts=final_parts, usage=usage_final)
-        sequence = [
-            call_resp,
-            final_resp,
-        ]
-        return sequence, final_resp
-
-    else:
-        call_resp = ModelResponse(parts=call_parts)
-        final_resp = ModelResponse(parts=final_parts)
-        sequence = [
-            (call_resp, usage_call),
-            (final_resp, usage_final),
-        ]
-
-        return sequence, (final_resp, usage_final)
+    call_resp = ModelResponse(parts=call_parts, usage=usage_call)
+    final_resp = ModelResponse(parts=final_parts, usage=usage_final)
+    sequence = [
+        call_resp,
+        final_resp,
+    ]
+    return sequence, final_resp
 
 
 @pytest.fixture(autouse=True)

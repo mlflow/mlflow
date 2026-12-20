@@ -49,3 +49,6 @@ class ResultDataFrameColumn:
 
 # Run metric counting the rows whose predict_fn raised. These rows are not scored.
 PREDICT_ERROR_COUNT_METRIC = "predict_error_count"
+
+# Run metric counting the rows whose assessments were computed but not logged to a trace.
+ASSESSMENT_LOGGING_ERROR_COUNT_METRIC = "assessment_logging_error_count"
