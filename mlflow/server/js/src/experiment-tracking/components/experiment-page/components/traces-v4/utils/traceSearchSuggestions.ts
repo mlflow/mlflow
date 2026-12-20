@@ -7,6 +7,7 @@ import {
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
 import { FilterOp, type FilterClause, type FilterFieldDef } from '@databricks/web-shared/traces-table';
+import { getMetadataFilterField } from '@databricks/web-shared/genai-traces-table/utils/metadataFilter';
 import { isAssessmentRangeOperator, parseAssessmentNumber } from './filterModel';
 
 /** A field definition together with values observed in the loaded trace rows. */
@@ -152,9 +153,6 @@ const toDurationMs = (duration: string | undefined): number | undefined => {
  */
 const isSafeTagKey = (key: string): boolean => /^[A-Za-z0-9_. ]+$/.test(key);
 
-/** Metadata keys are emitted as a bare request_metadata.<key> reference by the compiler. */
-const isSafeMetadataKey = (key: string): boolean => /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/.test(key);
-
 /** Assessment names are wrapped in backticks by the compiler, so embedded delimiters are unsafe. */
 const isSafeAssessmentKey = (key: string): boolean => !/[`\r\n]/.test(key);
 
@@ -163,7 +161,7 @@ const isSafeKey = (fieldId: string, key: string): boolean => {
     case 'tag':
       return isSafeTagKey(key);
     case 'metadata':
-      return isSafeMetadataKey(key);
+      return key.trim() !== '' && getMetadataFilterField(key) !== undefined;
     case 'assessment':
     case 'expectation':
     case 'rationale':

@@ -164,7 +164,7 @@ describe('compileFilterModel', () => {
   });
 
   describe('arbitrary tag / metadata key clauses (read clause.key)', () => {
-    test.each(['my key', 'my-key', '1key', '日本語'])('quotes the metadata key %j', (key) => {
+    test.each(['my key', 'my-key', '1key', 'v1.0', 'model.2b', '日本語'])('quotes the metadata key %j', (key) => {
       expect(compileFilterModel([{ field: 'metadata', operator: FilterOp.CONTAINS, value: 'v', key }])).toEqual([
         `request_metadata.\`${key}\` ILIKE '%v%'`,
       ]);
