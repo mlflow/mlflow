@@ -52,14 +52,9 @@ import {
   useModelTraceExplorerViewState,
 } from '@databricks/web-shared/model-trace-explorer/v2/ModelTraceExplorerViewStateContext';
 import { formatTraceDuration } from '@databricks/web-shared/traces-table';
-import {
-  createTraceLocationForExperiment,
-  useGetTraces,
-  useSearchMlflowTraces,
-} from '@databricks/web-shared/genai-traces-table';
+import { useGetTraces } from '@databricks/web-shared/genai-traces-table';
 import { CopyActionButton } from '@databricks/web-shared/copy';
 import { useRegisterAssistantContext } from '@mlflow/mlflow/src/assistant';
-import { getChatSessionsFilter } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-chat-sessions/utils';
 import { ExperimentSingleChatSessionMetrics } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-chat-sessions/single-chat-view/ExperimentSingleChatSessionMetrics';
 import { SessionRunJudgesContextProvider } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-chat-sessions/single-chat-view/ExperimentSingleChatSessionScoreResults';
 import {
@@ -68,6 +63,8 @@ import {
 } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-chat-sessions/single-chat-view/useExperimentSingleChatMetrics';
 import { getTrace as getTraceV3 } from '@mlflow/mlflow/src/experiment-tracking/utils/TraceUtils';
 import { ExperimentSingleChatIcon } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-chat-sessions/single-chat-view/ExperimentSingleChatIcon';
+
+import { useTracesV4SessionTurns } from '../hooks/useTracesV4SessionTurns';
 
 type TurnMetric = 'timestamp' | 'duration' | 'tokens' | 'cost';
 
@@ -258,7 +255,11 @@ const SessionTurnsPane = ({
   setSelectedTurnIndex,
   chatRefs,
   onRefreshSession,
+  pagingControls,
+  hasUnloadedTurns,
 }: {
+  pagingControls?: ReactNode;
+  hasUnloadedTurns?: boolean;
   traces: ModelTrace[];
   selectedTurnIndex: number | null;
   setSelectedTurnIndex: (turnIndex: number | null) => void;
@@ -305,11 +306,19 @@ const SessionTurnsPane = ({
             <FormattedMessage defaultMessage="Turns" description="Header for turns in the trace session drawer" />
           </Typography.Text>
           <Typography.Text size="sm" color="secondary">
-            <FormattedMessage
-              defaultMessage="{count, plural, one {# turn} other {# turns}}"
-              description="Turn count shown beside the turns pane title"
-              values={{ count: traces.length }}
-            />
+            {hasUnloadedTurns ? (
+              <FormattedMessage
+                defaultMessage="{count, plural, one {# turn loaded} other {# turns loaded}}"
+                description="Turn count when only part of a trace session is loaded"
+                values={{ count: traces.length }}
+              />
+            ) : (
+              <FormattedMessage
+                defaultMessage="{count, plural, one {# turn} other {# turns}}"
+                description="Turn count shown beside the turns pane title"
+                values={{ count: traces.length }}
+              />
+            )}
           </Typography.Text>
         </div>
         <SessionTurnDisplaySettings
@@ -318,6 +327,7 @@ const SessionTurnsPane = ({
           onRefreshSession={onRefreshSession}
         />
       </div>
+      {pagingControls}
       <div css={{ minHeight: 0, overflowY: 'auto' }}>
         {traces.map((trace, index) => {
           const info = isV3ModelTraceInfo(trace.info) ? trace.info : undefined;
@@ -572,11 +582,13 @@ const SessionConversationPane = ({
   chatRefs,
   getAssessmentTitle,
   sessionMetrics,
+  hasUnloadedTurns,
   onRefreshSession,
 }: {
   sessionId: string;
   traces: ModelTrace[];
   sessionMetrics?: ExperimentSingleChatMetrics;
+  hasUnloadedTurns?: boolean;
   onRefreshSession: () => void;
   selectedTurnIndex: number | null;
   setSelectedTurnIndex: (turnIndex: number | null) => void;
@@ -638,6 +650,14 @@ const SessionConversationPane = ({
       </div>
       {sessionMetrics && shouldEnableAssessmentsInSessions() && (
         <div css={{ padding: `${theme.spacing.sm}px ${theme.spacing.md}px 0` }}>
+          {hasUnloadedTurns && (
+            <Typography.Text size="sm" color="secondary">
+              <FormattedMessage
+                defaultMessage="Metrics for loaded turns"
+                description="Scope of the displayed metrics when only part of a trace session is loaded"
+              />
+            </Typography.Text>
+          )}
           <ExperimentSingleChatSessionMetrics chatSessionMetrics={sessionMetrics} />
         </div>
       )}
@@ -700,6 +720,8 @@ export interface TracesV4SessionDrawerContentProps {
   onViewTrace: (traceInfo: ModelTraceInfoV3) => void;
   /** Session totals, simulation goal and persona, shown above the conversation. */
   sessionMetrics?: ExperimentSingleChatMetrics;
+  pagingControls?: ReactNode;
+  hasUnloadedTurns?: boolean;
 }
 
 export const TracesV4SessionDrawerContent = ({
@@ -712,9 +734,11 @@ export const TracesV4SessionDrawerContent = ({
   getAssessmentTitle,
   onViewTrace,
   sessionMetrics,
+  pagingControls,
+  hasUnloadedTurns,
 }: TracesV4SessionDrawerContentProps) => {
   const { theme } = useDesignSystemTheme();
-  const [selectedTurnIndex, setSelectedTurnIndex] = useState<number | null>(null);
+  const [selectedTurnId, setSelectedTurnId] = useState<string | null>(null);
   const [turnsPaneWidth, setTurnsPaneWidth] = useState(280);
   const chatRefs = useRef<Record<string, HTMLDivElement>>({});
   const appliedInitialSelectionRef = useRef<string | undefined>(undefined);
@@ -727,6 +751,11 @@ export const TracesV4SessionDrawerContent = ({
       }),
     [traces],
   );
+  const selectedIndex = orderedTraces.findIndex((trace) => getModelTraceId(trace) === selectedTurnId);
+  const selectedTurnIndex = selectedIndex < 0 ? null : selectedIndex;
+  const setSelectedTurnIndex = (index: number | null) => {
+    setSelectedTurnId(index === null ? null : getModelTraceId(orderedTraces[index]));
+  };
   useEffect(() => {
     const initialSelectionKey = selectedTraceId ? `${sessionId}:${selectedTraceId}` : undefined;
     if (!selectedTraceId || !initialSelectionKey || appliedInitialSelectionRef.current === initialSelectionKey) {
@@ -737,7 +766,7 @@ export const TracesV4SessionDrawerContent = ({
       return;
     }
     appliedInitialSelectionRef.current = initialSelectionKey;
-    setSelectedTurnIndex(selectedIndex);
+    setSelectedTurnId(selectedTraceId);
     scrollTurnIntoView(chatRefs.current[selectedTraceId], 'auto');
   }, [orderedTraces, selectedTraceId, sessionId]);
   const traceInfoById = useMemo(
@@ -798,13 +827,16 @@ export const TracesV4SessionDrawerContent = ({
           </Button>
         </div>
       ) : orderedTraces.length === 0 ? (
-        <div css={{ display: 'flex', flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <div
+          css={{ display: 'flex', flex: 1, flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}
+        >
           <Typography.Text color="secondary">
             <FormattedMessage
               defaultMessage="No conversation turns found in this session."
               description="Empty state in the V4 session drawer"
             />
           </Typography.Text>
+          {pagingControls}
         </div>
       ) : (
         <ModelTraceExplorerResizablePane
@@ -819,6 +851,8 @@ export const TracesV4SessionDrawerContent = ({
               setSelectedTurnIndex={setSelectedTurnIndex}
               chatRefs={chatRefs}
               onRefreshSession={onRefreshSession}
+              pagingControls={pagingControls}
+              hasUnloadedTurns={hasUnloadedTurns}
             />
           }
           rightMinWidth={320}
@@ -842,6 +876,7 @@ export const TracesV4SessionDrawerContent = ({
                   chatRefs={chatRefs}
                   getAssessmentTitle={getAssessmentTitle}
                   sessionMetrics={sessionMetrics}
+                  hasUnloadedTurns={hasUnloadedTurns}
                   onRefreshSession={onRefreshSession}
                 />
               </ModelTraceExplorerViewStateProvider>
@@ -856,6 +891,8 @@ export const TracesV4SessionDrawerContent = ({
 export interface TracesV4SessionDrawerBodyProps {
   experimentId: string;
   sessionId: string;
+  anchorTime?: string;
+  isWaitingForAnchor: boolean;
   /** Turn to select and scroll to when the session opens. */
   selectedTraceId?: string;
   onViewTrace: (traceInfo: ModelTraceInfoV3) => void;
@@ -867,30 +904,31 @@ const getAssessmentTitle = (assessmentName: string) => assessmentName;
 export const TracesV4SessionDrawerBody = ({
   experimentId,
   sessionId,
+  anchorTime,
+  isWaitingForAnchor,
   selectedTraceId,
   onViewTrace,
 }: TracesV4SessionDrawerBodyProps) => {
-  const locations = useMemo(() => [createTraceLocationForExperiment(experimentId)], [experimentId]);
-  const filters = useMemo(() => getChatSessionsFilter({ sessionId }), [sessionId]);
   const {
-    data: traceInfos,
+    traces: sortedTraceInfos,
     isLoading: isLoadingTraceInfos,
-    error,
-    refetchMlflowTraces,
-  } = useSearchMlflowTraces({ locations, filters });
-  const sortedTraceInfos = useMemo(
-    () => [...(traceInfos ?? [])].sort((left, right) => Date.parse(left.request_time) - Date.parse(right.request_time)),
-    [traceInfos],
-  );
+    older,
+    newer,
+  } = useTracesV4SessionTurns(experimentId, isWaitingForAnchor ? undefined : sessionId, anchorTime);
+  const { refetch: refetchOlder } = older;
+  const { refetch: refetchNewer } = newer;
   const {
     data: traces,
     isLoading: isLoadingTraces,
     invalidateSingleTraceQuery,
   } = useGetTraces(getTraceV3, sortedTraceInfos);
   const refreshSession = useCallback(() => {
-    refetchMlflowTraces?.();
+    refetchOlder();
+    if (anchorTime) {
+      refetchNewer();
+    }
     sortedTraceInfos.forEach((traceInfo) => invalidateSingleTraceQuery(traceInfo.trace_id));
-  }, [invalidateSingleTraceQuery, refetchMlflowTraces, sortedTraceInfos]);
+  }, [anchorTime, invalidateSingleTraceQuery, refetchNewer, refetchOlder, sortedTraceInfos]);
   const sessionMetrics = useExperimentSingleChatMetrics({ traceInfos: sortedTraceInfos });
   useRegisterAssistantContext('sessionId', sessionId);
 
@@ -906,8 +944,68 @@ export const TracesV4SessionDrawerBody = ({
         selectedTraceId={selectedTraceId}
         onRefreshSession={refreshSession}
         traces={traces}
-        isLoading={isLoadingTraceInfos || isLoadingTraces}
-        error={traces.length === 0 ? error : undefined}
+        isLoading={traces.length === 0 && (isWaitingForAnchor || isLoadingTraceInfos || isLoadingTraces)}
+        error={traces.length === 0 ? (older.error ?? newer.error) : undefined}
+        hasUnloadedTurns={Boolean(
+          older.hasNextPage ||
+          newer.hasNextPage ||
+          older.isError ||
+          newer.isError ||
+          isLoadingTraceInfos ||
+          isLoadingTraces,
+        )}
+        pagingControls={
+          (older.hasNextPage || newer.hasNextPage || (traces.length > 0 && (older.isError || newer.isError))) && (
+            <div css={{ display: 'flex', justifyContent: 'center' }}>
+              {older.hasNextPage && (
+                <Button
+                  componentId="mlflow.traces-v4.session-load-older"
+                  size="small"
+                  loading={older.isFetchingNextPage || (older.isSuccess && isLoadingTraces)}
+                  disabled={older.isFetching || isLoadingTraces}
+                  onClick={() => older.fetchNextPage()}
+                >
+                  <FormattedMessage
+                    defaultMessage="Load older"
+                    description="Load earlier turns in this trace session"
+                  />
+                </Button>
+              )}
+              {newer.hasNextPage && (
+                <Button
+                  componentId="mlflow.traces-v4.session-load-newer"
+                  size="small"
+                  loading={newer.isFetchingNextPage || (newer.isSuccess && isLoadingTraces)}
+                  disabled={newer.isFetching || isLoadingTraces}
+                  onClick={() => newer.fetchNextPage()}
+                >
+                  <FormattedMessage defaultMessage="Load newer" description="Load later turns in this trace session" />
+                </Button>
+              )}
+              {(older.isError || newer.isError) && (
+                <Button
+                  componentId="mlflow.traces-v4.session-load-more-retry"
+                  size="small"
+                  disabled={older.isFetching || newer.isFetching}
+                  onClick={() => {
+                    for (const query of [older, newer]) {
+                      if (query.isError && query.data && query.hasNextPage) {
+                        void query.fetchNextPage();
+                      } else if (query.isError) {
+                        void query.refetch();
+                      }
+                    }
+                  }}
+                >
+                  <FormattedMessage
+                    defaultMessage="Retry"
+                    description="Retry searching for turns in this trace session"
+                  />
+                </Button>
+              )}
+            </div>
+          )
+        }
         getAssessmentTitle={getAssessmentTitle}
         onViewTrace={onViewTrace}
         sessionMetrics={sessionMetrics}

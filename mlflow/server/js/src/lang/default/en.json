@@ -10415,6 +10415,10 @@
     "defaultMessage": "No questions defined for this experiment yet.",
     "description": "Manage review questions: empty state"
   },
+  "UU4BgN": {
+    "defaultMessage": "Load older",
+    "description": "Load earlier turns in this trace session"
+  },
   "UW6FuF": {
     "defaultMessage": "Copy trace ID",
     "description": "Tooltip for copying a linked trace ID"
@@ -15963,6 +15967,10 @@
     "defaultMessage": "Description",
     "description": "SKILL.md description field label"
   },
+  "kqsFg+": {
+    "defaultMessage": "{count, plural, one {# turn loaded} other {# turns loaded}}",
+    "description": "Turn count when only part of a trace session is loaded"
+  },
   "krNsnQ": {
     "defaultMessage": "Trace name",
     "description": "Traces table trace-name column name"
@@ -15974,6 +15982,10 @@
   "kuXdsk": {
     "defaultMessage": "Ask MLflow about this agent",
     "description": "Overview assistant input label"
+  },
+  "kw5TaH": {
+    "defaultMessage": "Retry",
+    "description": "Retry searching for turns in this trace session"
   },
   "kwXUSF": {
     "defaultMessage": "Search MCP servers by name",
@@ -18603,6 +18615,10 @@
     "defaultMessage": "Last updated by",
     "description": "Column selector label for the last-updated-by column"
   },
+  "t1GvXM": {
+    "defaultMessage": "Load newer",
+    "description": "Load later turns in this trace session"
+  },
   "t1M50H": {
     "defaultMessage": "Field",
     "description": "Label for the field selector in the eval-runs filter"
@@ -20098,6 +20114,10 @@
   "xiMqde": {
     "defaultMessage": "You can assign up to {max} reviewers. Unselect one to choose another.",
     "description": "Review queue: hint shown when the reviewer-assignment cap is reached"
+  },
+  "xiUkMO": {
+    "defaultMessage": "Metrics for loaded turns",
+    "description": "Scope of the displayed metrics when only part of a trace session is loaded"
   },
   "xiiaIF": {
     "defaultMessage": "Run on all future traces",
