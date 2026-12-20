@@ -177,11 +177,13 @@ from mlflow.utils import chunk_list
 from mlflow.utils.crypto import KEKManager, _decrypt_secret
 from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.issue_utils import (
+    ISSUE_PULL_REQUEST_URL_KEY,
     issue_category_hash,
     issue_keyset_token,
     issue_page_position,
     issue_page_token,
     issue_query_fingerprint,
+    read_issue_pull_request_link,
     validate_issue_fields,
     validate_issue_search,
 )
@@ -5636,33 +5638,8 @@ class SqlAlchemyStore(
             last_updated_by=last_updated_by,
         )
         with self.ManagedSessionMaker(read_only=False) as session:
-            if self.db_type == SQLITE:
-                # SQLite ignores FOR UPDATE. Start a write transaction before reading maps so
-                # concurrent per-key patches cannot overwrite each other's unrelated entries.
-                # If the workspace-scoped query misses, the same scoped read below raises before
-                # applying any changes.
-                scoped_ids = (
-                    self
-                    ._get_query(session, SqlIssue)
-                    .filter(SqlIssue.issue_id == issue_id)
-                    .with_entities(SqlIssue.issue_id)
-                )
-                session.execute(
-                    sqlalchemy
-                    .update(SqlIssue)
-                    .where(SqlIssue.issue_id.in_(scoped_ids))
-                    .values(last_updated_timestamp=SqlIssue.last_updated_timestamp)
-                    .execution_options(synchronize_session=False)
-                )
-            # Fetch the existing issue
-            sql_issue = (
-                self
-                ._get_query(session, SqlIssue)
-                .filter(SqlIssue.issue_id == issue_id)
-                .with_hint(SqlIssue, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql")
-                .with_for_update(of=SqlIssue)
-                .first()
-            )
+            query = self._get_query(session, SqlIssue).filter(SqlIssue.issue_id == issue_id)
+            sql_issue = self._lock_issue_update_query(session, query).first()
             if not sql_issue:
                 raise MlflowException(
                     f"Issue with ID '{issue_id}' not found",
@@ -5717,6 +5694,60 @@ class SqlAlchemyStore(
             session.flush()
 
             return sql_issue.to_mlflow_entity()
+
+    def _lock_issue_update_query(self, session, query):
+        if self.db_type == SQLITE:
+            # SQLite ignores FOR UPDATE. Acquire its write lock before reading issue metadata.
+            session.execute(
+                sqlalchemy
+                .update(SqlIssue)
+                .where(SqlIssue.issue_id.in_(query.with_entities(SqlIssue.issue_id)))
+                .values(last_updated_timestamp=SqlIssue.last_updated_timestamp)
+                .execution_options(synchronize_session=False)
+            )
+        return query.with_hint(
+            SqlIssue, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql"
+        ).with_for_update(of=SqlIssue)
+
+    def resolve_issues_for_merged_pull_request(self, experiment_id: int, url: str) -> int:
+        url, _ = read_issue_pull_request_link(url)
+        fold_case = url.startswith("https://github.com/")
+        search_url = url.lower() if fold_case else url
+        metadata_field = (
+            sqlalchemy.func.lower(SqlIssue.issue_metadata) if fold_case else SqlIssue.issue_metadata
+        )
+
+        resolved = 0
+        with self.ManagedSessionMaker(read_only=False) as session:
+            query = self._get_query(session, SqlIssue).filter(
+                SqlIssue.experiment_id == experiment_id,
+                SqlIssue.status == IssueStatus.PENDING.value,
+                metadata_field.contains(search_url, autoescape=True),
+            )
+            for issue in self._lock_issue_update_query(session, query).order_by(SqlIssue.issue_id):
+                metadata = json.loads(issue.issue_metadata)
+                if not (link := metadata.get(ISSUE_PULL_REQUEST_URL_KEY)):
+                    continue
+                try:
+                    linked_url, already_merged = read_issue_pull_request_link(link)
+                except MlflowException:
+                    continue
+                if (
+                    already_merged
+                    or (linked_url.lower() if fold_case else linked_url) != search_url
+                ):
+                    continue
+                # Record the merge so a retry cannot close a reopened issue.
+                metadata[ISSUE_PULL_REQUEST_URL_KEY] = json.dumps({
+                    "url": linked_url,
+                    "merged": True,
+                })
+                issue.issue_metadata = json.dumps(metadata)
+                issue.status = IssueStatus.RESOLVED.value
+                issue.last_updated_timestamp = get_current_time_millis()
+                issue.last_updated_by = "pull request webhook"
+                resolved += 1
+        return resolved
 
     def search_issues(
         self,

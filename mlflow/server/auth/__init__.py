@@ -482,6 +482,7 @@ from mlflow.server.handlers import (
 from mlflow.server.handlers import (
     _disable_if_workspaces_disabled as _disable_if_workspaces_disabled,
 )
+from mlflow.server.issue_merge_api import ISSUE_MERGE_WEBHOOK_PATH
 from mlflow.server.job_api import search_jobs as _search_jobs_endpoint
 from mlflow.server.jobs import get_job
 from mlflow.server.mcp_server_api import (
@@ -6920,10 +6921,16 @@ _HANDLER_INTERNAL_AUTHZ_SUFFIXES = (
 # exception for a route awaiting a validator.
 _KNOWN_UNGATED_ROUTE_MARKERS = ()
 
-# Native FastAPI routes (served by the FastAPI permission middleware, not _before_request)
-# that lack an authorization validator. Empty today — a coverage test asserts every native
-# route resolves a validator.
-_KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS = ()
+# Exact native FastAPI POST routes whose handlers authenticate requests themselves.
+_KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS = (
+    ISSUE_MERGE_WEBHOOK_PATH,  # The handler verifies the provider signature or webhook token.
+)
+
+
+def _is_known_ungated_fastapi_route(path: str, method: str) -> bool:
+    return method == "POST" and any(
+        path == _add_static_prefix(marker) for marker in _KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS
+    )
 
 
 def _is_known_ungated_route(path: str) -> bool:
@@ -10976,7 +10983,7 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
             if (
                 MLFLOW_BASIC_AUTH_FAIL_CLOSED.get()
                 and _scope_matches_native_route(native_routes, request.scope)
-                and not any(marker in path for marker in _KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS)
+                and not _is_known_ungated_fastapi_route(path, request.method)
             ):
                 return PlainTextResponse("Permission denied", status_code=HTTPStatus.FORBIDDEN)
             return await call_next(request)

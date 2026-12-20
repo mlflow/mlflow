@@ -1,5 +1,20 @@
 export const ISSUE_PULL_REQUEST_URL_KEY = 'mlflow.issues.pullRequestUrl';
 
+export const readIssuePullRequestUrl = (value: string | undefined) => {
+  if (value?.startsWith('{')) {
+    try {
+      const stored = JSON.parse(value);
+      if (stored?.merged === true && typeof stored.url === 'string') {
+        return parseIssuePullRequestUrl(stored.url);
+      }
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+  return parseIssuePullRequestUrl(value);
+};
+
 export const parseIssuePullRequestUrl = (value: string | undefined) => {
   const url = value?.trim();
   if (!url || url.length > 2048) {

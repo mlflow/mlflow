@@ -1704,6 +1704,26 @@ _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS = _BooleanEnvironmentVariable(
     "MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS", False
 )
 
+#: Deployment-provided secret that authenticates inbound issue merge webhooks.
+MLFLOW_ISSUE_MERGE_WEBHOOK_SECRET = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_SECRET", str, None
+)
+
+#: HTTPS repository whose merge events can resolve linked issues on this server.
+MLFLOW_ISSUE_MERGE_WEBHOOK_REPOSITORY = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_REPOSITORY", str, None
+)
+
+#: Experiment where the issue merge webhook can resolve linked issues.
+MLFLOW_ISSUE_MERGE_WEBHOOK_EXPERIMENT_ID = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_EXPERIMENT_ID", int, None
+)
+
+#: Workspace for the issue merge webhook on servers with workspaces enabled.
+MLFLOW_ISSUE_MERGE_WEBHOOK_WORKSPACE = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_WORKSPACE", str, None
+)
+
 
 #: Whether to disable telemetry collection in MLflow. If set to True, no telemetry
 #: data will be collected. (default: ``False``)

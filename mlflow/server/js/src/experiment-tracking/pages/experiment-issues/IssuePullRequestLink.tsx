@@ -3,14 +3,18 @@ import { useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 
 import type { Issue } from '../../components/run-page/hooks/useSearchIssuesQuery';
-import { ISSUE_PULL_REQUEST_URL_KEY, parseIssuePullRequestUrl } from './issuePullRequestLinkUtils';
+import {
+  ISSUE_PULL_REQUEST_URL_KEY,
+  parseIssuePullRequestUrl,
+  readIssuePullRequestUrl,
+} from './issuePullRequestLinkUtils';
 import { useSetIssuePullRequestLink } from './useExperimentIssues';
 
 export const IssuePullRequestLink = ({ issue }: { issue: Issue }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const inputId = `issue-pull-request-link-${issue.issue_id}`;
-  const saved = parseIssuePullRequestUrl(issue.metadata?.[ISSUE_PULL_REQUEST_URL_KEY]);
+  const saved = readIssuePullRequestUrl(issue.metadata?.[ISSUE_PULL_REQUEST_URL_KEY]);
   const [draft, setDraft] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const mutation = useSetIssuePullRequestLink(issue.experiment_id, issue.issue_id);
