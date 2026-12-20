@@ -1,19 +1,19 @@
 import { isNil, isString } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRevealTraceSearchMatch } from './ModelTraceExplorerSearchHighlights';
 
 import { Button, ChevronDownIcon, ChevronUpIcon, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 
 import type { SearchMatch } from './ModelTrace.types';
 import { CodeSnippetRenderMode } from './ModelTrace.types';
-import { CollapsibleJsonViewer } from './CollapsibleJsonViewer';
-import { getJsonColors } from './ModelTraceExplorerJsonRendering.utils';
-import { getTextPreview, hasMoreLinesThan } from './ModelTraceExplorerCodeSnippet.utils';
+import { getTextPreview } from '../ModelTraceExplorerCodeSnippet.utils';
+import { CollapsibleJsonViewer, getJsonColors } from './CollapsibleJsonViewer';
 import { ModelTraceExplorerHighlightedCodeSnippet } from '../ModelTraceExplorerHighlightedCodeSnippet';
 import { formatJsonStringAsYaml, getYamlCollectionPreview, yamlJsonMayContain } from './ModelTraceExplorerYaml.utils';
 import { useCachedPayloadGetter, useCachedPayloadResult } from './right-pane/ModelTraceExplorerPayloadCache';
 import { GenAIMarkdownRenderer } from '../../genai-markdown-renderer/GenAIMarkdownRenderer';
-import { CodeSnippet } from '../../snippet/CodeSnippet';
+import { CodeSnippet, type CodeSnippetLanguage } from '../../snippet/CodeSnippet';
 import { SnippetCopyAction } from '../../snippet/actions/SnippetCopyAction';
 
 const MAX_LINES_FOR_PREVIEW = 10;
@@ -23,49 +23,51 @@ const MAX_CHARS_FOR_PREVIEW = 300;
 const YAML_MAX_LINES_FOR_PREVIEW = 100;
 const YAML_MAX_CHARS_FOR_PREVIEW = 12000;
 const JSON_PREVIEW_HEIGHT = 110;
-export const JSON_PREVIEW_ROW_LIMIT = 8;
 
 export function ModelTraceExplorerCodeSnippetBody({
   data,
-  parsedData,
   searchFilter = '',
   activeMatch = null,
   containsActiveMatch = false,
   renderMode = CodeSnippetRenderMode.JSON,
   initialExpanded = false,
+  language,
 }: {
   data: string;
-  /** The JSON-compatible value represented by data, when already parsed by the caller. */
-  parsedData?: unknown;
   searchFilter?: string;
   activeMatch?: SearchMatch | null;
   containsActiveMatch?: boolean;
   renderMode?: CodeSnippetRenderMode;
   initialExpanded?: boolean;
+  language?: CodeSnippetLanguage;
 }): JSX.Element {
   const { theme } = useDesignSystemTheme();
-  const getFullYaml = useCachedPayloadGetter('yaml', data, () => formatJsonStringAsYaml(data, parsedData));
+  const getFullYaml = useCachedPayloadGetter('yaml', data, () => formatJsonStringAsYaml(data));
   const isYamlRenderMode = renderMode === CodeSnippetRenderMode.YAML;
   const needsPreview = isYamlRenderMode && data.length > YAML_MAX_CHARS_FOR_PREVIEW * 2;
   const yamlPreview = useCachedPayloadResult('yaml-preview', needsPreview ? data : undefined, () =>
-    needsPreview
-      ? getYamlCollectionPreview(data, YAML_MAX_LINES_FOR_PREVIEW, YAML_MAX_CHARS_FOR_PREVIEW, parsedData)
-      : undefined,
+    needsPreview ? getYamlCollectionPreview(data, YAML_MAX_LINES_FOR_PREVIEW, YAML_MAX_CHARS_FOR_PREVIEW) : undefined,
   );
-  const eagerYaml = isYamlRenderMode && !yamlPreview ? getFullYaml() : data;
+  const eagerYaml = useCachedPayloadResult('yaml', isYamlRenderMode && !yamlPreview ? data : undefined, () =>
+    isYamlRenderMode && !yamlPreview ? formatJsonStringAsYaml(data) : data,
+  );
   const isPartialYaml = yamlPreview?.isComplete === false;
   const isSearching = Boolean(searchFilter) && !isNil(activeMatch);
   const needsSearchYaml = useMemo(
-    () => isPartialYaml && isSearching && yamlJsonMayContain(data, searchFilter, parsedData),
-    [isPartialYaml, isSearching, data, searchFilter, parsedData],
+    () => isPartialYaml && isSearching && yamlJsonMayContain(data, searchFilter),
+    [isPartialYaml, isSearching, data, searchFilter],
   );
-  const searchedYaml = needsSearchYaml ? getFullYaml() : '';
+  const searchedYaml = useCachedPayloadResult('yaml', needsSearchYaml ? data : undefined, () =>
+    needsSearchYaml ? formatJsonStringAsYaml(data) : '',
+  );
   const searchableData = isYamlRenderMode ? (isPartialYaml ? searchedYaml : (yamlPreview?.text ?? eagerYaml)) : data;
   const containsMatches = isSearching && searchableData.toLowerCase().includes(searchFilter);
   const [isContentLong, setIsContentLong] = useState(false);
   const [expanded, setExpanded] = useState(initialExpanded || containsMatches);
   const needsExpandedYaml = isPartialYaml && expanded && !needsSearchYaml;
-  const expandedYaml = needsExpandedYaml ? getFullYaml() : '';
+  const expandedYaml = useCachedPayloadResult('yaml', needsExpandedYaml ? data : undefined, () =>
+    needsExpandedYaml ? formatJsonStringAsYaml(data) : '',
+  );
   const yamlData = needsSearchYaml ? searchedYaml : needsExpandedYaml ? expandedYaml : (yamlPreview?.text ?? eagerYaml);
   const hasPartialPreview = isPartialYaml && !needsSearchYaml && !needsExpandedYaml;
   const snippetRef = useRef<HTMLPreElement>(null);
@@ -73,7 +75,7 @@ export function ModelTraceExplorerCodeSnippetBody({
   // if the data is rendered in text / markdown mode, then
   // we need to parse it so that the newlines are unescaped
   const dataToTruncate: string = useMemo(() => {
-    if (renderMode === 'json') {
+    if (language || renderMode === 'json') {
       return data;
     }
 
@@ -81,13 +83,15 @@ export function ModelTraceExplorerCodeSnippetBody({
       return yamlData;
     }
 
-    const value = parsedData === undefined ? JSON.parse(data) : parsedData;
-    if (isString(value)) {
-      return value;
+    const parsedData = JSON.parse(data);
+    if (isString(parsedData)) {
+      return parsedData;
     }
 
     return data;
-  }, [data, parsedData, renderMode, yamlData, isYamlRenderMode]);
+  }, [data, renderMode, yamlData, isYamlRenderMode, language]);
+
+  useRevealTraceSearchMatch(dataToTruncate, setExpanded);
 
   const maxLinesForPreview = isYamlRenderMode ? YAML_MAX_LINES_FOR_PREVIEW : MAX_LINES_FOR_PREVIEW;
   const maxCharsForPreview = isYamlRenderMode ? YAML_MAX_CHARS_FOR_PREVIEW : MAX_CHARS_FOR_PREVIEW;
@@ -100,9 +104,9 @@ export function ModelTraceExplorerCodeSnippetBody({
     hasPartialPreview ||
     isContentLong ||
     dataToTruncate.length > maxCharsForPreview ||
-    hasMoreLinesThan(dataToTruncate, maxLinesForPreview);
+    dataToTruncate.split('\n').length > maxLinesForPreview;
 
-  // Truncate after first 3 lines if not expanded
+  // Truncate to the preview limits while collapsed.
   const displayedData = useMemo(() => {
     if (expandable && !expanded) {
       return getTextPreview(dataToTruncate, maxLinesForPreview, maxCharsForPreview);
@@ -156,12 +160,7 @@ export function ModelTraceExplorerCodeSnippetBody({
             position: 'relative',
           }}
         >
-          <CollapsibleJsonViewer
-            data={data}
-            parsedData={parsedData}
-            initialExpanded
-            rowLimit={expanded ? undefined : JSON_PREVIEW_ROW_LIMIT}
-          />
+          <CollapsibleJsonViewer data={data} initialExpanded virtualizeLargeJson={expanded} />
           {expandable && !expanded && (
             <div
               css={{
@@ -269,7 +268,7 @@ export function ModelTraceExplorerCodeSnippetBody({
           <CodeSnippet
             PreTag={PreWithRef}
             showLineNumbers={!isYamlRenderMode}
-            language={renderMode}
+            language={language ?? renderMode}
             useInlineStyles={!isYamlRenderMode}
             lineProps={{ style: { wordBreak: 'break-word', whiteSpace: 'pre-wrap' } }}
             wrapLines={expanded}

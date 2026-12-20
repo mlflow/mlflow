@@ -78,6 +78,7 @@ export function ModelTraceExplorerEventsTab({
               '& > div:first-of-type': { borderTop: 'none' },
             }}
             sectionKey={event.name}
+            searchContent={attributes}
             title={title}
             withBorder
           >
@@ -90,7 +91,6 @@ export function ModelTraceExplorerEventsTab({
                     key={key}
                     title={attribute}
                     data={JSON.stringify(attributes[attribute], null, 2)}
-                    parsedData={attributes[attribute]}
                     searchFilter={searchFilter}
                     activeMatch={activeMatch}
                     containsActiveMatch={

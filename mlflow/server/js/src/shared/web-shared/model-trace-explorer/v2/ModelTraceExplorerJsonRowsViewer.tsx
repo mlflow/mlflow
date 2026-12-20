@@ -1,5 +1,6 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- Keyboard users need to focus the scrollable JSON viewport. */
 import { ChevronDownIcon, ChevronRightIcon, useDesignSystemTheme } from '@databricks/design-system';
+import { useIntl } from '@databricks/i18n';
 import { css, type SerializedStyles } from '@emotion/react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
@@ -95,13 +96,12 @@ const JsonRowView = React.memo(function JsonRowView({
   row,
   styles,
   onToggle,
-  interactive,
 }: {
   row: JsonRow;
   styles: JsonRowStyles;
   onToggle: (container: WeakKey) => void;
-  interactive: boolean;
 }) {
+  const intl = useIntl();
   const indent = { paddingLeft: row.depth * styles.indentSize };
   const lineNumber = <span css={styles.lineNumber}>{row.line}</span>;
 
@@ -143,22 +143,24 @@ const JsonRowView = React.memo(function JsonRowView({
           {lineNumber}
           <div
             css={styles.header}
-            style={{ ...indent, cursor: interactive ? 'pointer' : undefined }}
-            role={interactive ? 'button' : undefined}
-            tabIndex={interactive ? 0 : undefined}
-            aria-expanded={interactive ? !row.collapsed : undefined}
-            aria-label={interactive ? (row.nodeKey ?? 'JSON container') : undefined}
-            onKeyDown={
-              interactive
-                ? (event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      onToggle(row.container);
-                    }
-                  }
-                : undefined
+            style={{ ...indent, cursor: 'pointer' }}
+            role="button"
+            tabIndex={0}
+            aria-expanded={!row.collapsed}
+            aria-label={
+              row.nodeKey ??
+              intl.formatMessage({
+                defaultMessage: 'JSON container',
+                description: 'Accessible label for an unnamed container in the expanded trace JSON viewer',
+              })
             }
-            onClick={interactive ? () => onToggle(row.container) : undefined}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onToggle(row.container);
+              }
+            }}
+            onClick={() => onToggle(row.container)}
           >
             <span css={styles.chevron}>
               {row.collapsed ? (
@@ -191,20 +193,17 @@ const JsonRowView = React.memo(function JsonRowView({
 });
 
 /**
- * Draws a JSON object or array like CollapsibleJsonViewer, but from a flat list of lines that covers only expanded
- * containers. `rowLimit` renders just the first lines (for a collapsed preview), and long expansions are
- * virtualized, so the DOM scales with what is on screen rather than with the payload.
+ * Virtualizes the rows of expanded JSON containers.
  */
 export function ModelTraceExplorerJsonRowsViewer({
   value,
   expandDepth,
-  rowLimit,
 }: {
   value: WeakKey;
   /** Containers at or above this depth start expanded; the root is depth 0. */
   expandDepth: number;
-  rowLimit?: number;
 }): JSX.Element {
+  const intl = useIntl();
   const { theme } = useDesignSystemTheme();
   const styles = useMemo(() => getJsonRowStyles(theme), [theme]);
   // Containers the user flipped from their default state; dropped when the value changes.
@@ -226,23 +225,16 @@ export function ModelTraceExplorerJsonRowsViewer({
   );
   const rows = useMemo(
     () =>
-      getJsonRows(
-        value,
-        (container, depth) => {
-          // A toggle flips a container from its default state.
-          const isExpandedByDefault = depth <= expandDepth;
-          return isExpandedByDefault !== toggled.has(container);
-        },
-        rowLimit,
-      ),
-    [value, expandDepth, toggled, rowLimit],
+      getJsonRows(value, (container, depth) => {
+        const expandedByDefault = depth <= expandDepth;
+        return expandedByDefault !== toggled.has(container);
+      }),
+    [value, expandDepth, toggled],
   );
 
-  // Keep the expanded viewport and focused toggles mounted when containers collapse.
-  const shouldVirtualize = rowLimit === undefined;
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
-    count: shouldVirtualize ? rows.length : 0,
+    count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ESTIMATED_ROW_HEIGHT,
     getItemKey: (index) => {
@@ -261,38 +253,33 @@ export function ModelTraceExplorerJsonRowsViewer({
         borderRadius: theme.borders.borderRadiusSm,
       }}
     >
-      {shouldVirtualize ? (
+      <div
+        ref={scrollRef}
+        role="region"
+        aria-label={intl.formatMessage({
+          defaultMessage: 'JSON',
+          description: 'Accessible label for the scrollable expanded trace JSON viewer',
+        })}
+        tabIndex={0}
+        css={{ maxHeight: VIRTUAL_VIEWPORT_MAX_HEIGHT, overflow: 'auto' }}
+      >
         <div
-          ref={scrollRef}
-          role="region"
-          aria-label="JSON"
-          tabIndex={0}
-          css={{ maxHeight: VIRTUAL_VIEWPORT_MAX_HEIGHT, overflow: 'auto' }}
+          css={{ position: 'relative', paddingRight: theme.spacing.md * 2 }}
+          style={{ height: virtualizer.getTotalSize() }}
         >
-          <div
-            css={{ position: 'relative', paddingRight: theme.spacing.md * 2 }}
-            style={{ height: virtualizer.getTotalSize() }}
-          >
-            {virtualizer.getVirtualItems().map((item) => (
-              <div
-                key={item.key}
-                data-index={item.index}
-                ref={virtualizer.measureElement}
-                css={{ position: 'absolute', top: 0, left: 0, width: '100%' }}
-                style={{ transform: `translateY(${item.start}px)` }}
-              >
-                <JsonRowView row={rows[item.index]} styles={styles} onToggle={onToggle} interactive />
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div css={{ paddingRight: theme.spacing.md * 2 }}>
-          {rows.map((row, index) => (
-            <JsonRowView key={index} row={row} styles={styles} onToggle={onToggle} interactive={false} />
+          {virtualizer.getVirtualItems().map((item) => (
+            <div
+              key={item.key}
+              data-index={item.index}
+              ref={virtualizer.measureElement}
+              css={{ position: 'absolute', top: 0, left: 0, width: '100%' }}
+              style={{ transform: `translateY(${item.start}px)` }}
+            >
+              <JsonRowView row={rows[item.index]} styles={styles} onToggle={onToggle} />
+            </div>
           ))}
         </div>
-      )}
+      </div>
     </div>
   );
 }

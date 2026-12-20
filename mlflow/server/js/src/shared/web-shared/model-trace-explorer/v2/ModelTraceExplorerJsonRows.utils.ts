@@ -51,23 +51,13 @@ const countJsonLines = (value: unknown, depth: number): number => {
 
 /**
  * Flattens a JSON value into the lines CollapsibleJsonViewer would draw, walking only expanded containers.
- * Line numbers count collapsed content as if it were expanded, as that viewer does. With `maxRows`, the walk
- * bounds rendered rows. Logical line counting can still visit entire collapsed subtrees.
+ * Line numbers count collapsed content as if it were expanded.
  */
-export const getJsonRows = (
-  root: unknown,
-  isExpanded: (container: WeakKey, depth: number) => boolean,
-  maxRows: number = Infinity,
-): JsonRow[] => {
+export const getJsonRows = (root: unknown, isExpanded: (container: WeakKey, depth: number) => boolean): JsonRow[] => {
   const rows: JsonRow[] = [];
   let nextLine = 1;
-  let isTruncated = false;
 
   const visit = (value: unknown, depth: number, nodeKey: string | undefined, isLast: boolean): void => {
-    if (rows.length >= maxRows) {
-      isTruncated = true;
-      return;
-    }
     if (depth > JSON_ROWS_MAX_DEPTH) {
       rows.push({ kind: 'maxDepth', depth, line: nextLine++ });
       return;
@@ -112,7 +102,6 @@ export const getJsonRows = (
       line: nextLine++,
     });
     for (let index = 0; index < entryCount; index++) {
-      if (isTruncated) break;
       const childIsLast = index === entryCount - 1;
       if (isArray) {
         visit(value[index], depth + 1, undefined, childIsLast);
@@ -121,16 +110,9 @@ export const getJsonRows = (
         visit((value as Record<string, unknown>)[key], depth + 1, key, childIsLast);
       }
     }
-    if (isTruncated) {
-      return;
-    }
     const closingLine = nextLine++;
     // an empty container closes on its opening row
     if (entryCount > 0) {
-      if (rows.length >= maxRows) {
-        isTruncated = true;
-        return;
-      }
       rows.push({ kind: 'close', depth, isArray, isLast, line: closingLine });
     }
   };

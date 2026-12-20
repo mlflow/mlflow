@@ -1,5 +1,5 @@
-import { isNil, keys, mapValues } from 'lodash';
-import { useMemo, useState } from 'react';
+import { isNil, keys } from 'lodash';
+import { useState } from 'react';
 
 import {
   Button,
@@ -20,15 +20,8 @@ import {
   ModelTraceExplorerFieldRenderer,
 } from '../field-renderers/ModelTraceExplorerFieldRenderer';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
-import { useCachedPayloadResult } from './ModelTraceExplorerPayloadCache';
 
 type AttributesRenderMode = 'pretty' | 'json' | 'yaml';
-
-const stringifyAttributes = (attributes: Record<string, unknown> | undefined): Record<string, string> =>
-  Object.assign(
-    Object.create(null),
-    mapValues(attributes, (value) => JSON.stringify(value, null, 2)),
-  );
 
 export const normalizeSpanAttributes = (attributes: ModelTraceSpanNode['attributes']): Record<string, unknown> => {
   if (!attributes) {
@@ -61,34 +54,12 @@ export function ModelTraceExplorerAttributesTab({
     renderMode === 'json' || renderMode === 'yaml' ? renderMode : 'pretty',
   );
   // A comparison flattens array-form attributes so both sides are keyed by attribute name.
-  const spanAttributes = activeSpan.attributes;
-  const comparisonSpanAttributes = selectedComparisonNode?.attributes;
-  const attributes = useMemo(
-    () =>
-      (comparisonRole ? normalizeSpanAttributes(spanAttributes) : spanAttributes) as
-        | Record<string, unknown>
-        | undefined,
-    [comparisonRole, spanAttributes],
-  );
-  const comparisonAttributes = useMemo(
-    () => normalizeSpanAttributes(comparisonSpanAttributes),
-    [comparisonSpanAttributes],
-  );
+  const attributes = (comparisonRole ? normalizeSpanAttributes(activeSpan.attributes) : activeSpan.attributes) as
+    | Record<string, unknown>
+    | undefined;
+  const comparisonAttributes = normalizeSpanAttributes(selectedComparisonNode?.attributes);
   const containsAttributes = keys(attributes).length > 0 || keys(comparisonAttributes).length > 0;
   const isActiveMatchSpan = !isNil(activeMatch) && activeMatch.span.key === activeSpan.key;
-  const effectiveRenderMode = comparisonRole || isActiveMatchSpan ? 'pretty' : attributesRenderMode;
-  const isPretty = effectiveRenderMode === 'pretty';
-  const attributeJsonByKey = useCachedPayloadResult('attribute-json-by-key', isPretty ? attributes : undefined, () =>
-    isPretty ? stringifyAttributes(attributes) : {},
-  );
-  const comparisonAttributeJsonByKey = useCachedPayloadResult(
-    'attribute-json-by-key',
-    comparisonRole ? comparisonAttributes : undefined,
-    () => (comparisonRole ? stringifyAttributes(comparisonAttributes) : {}),
-  );
-  const attributesJson = useCachedPayloadResult('section-json', isPretty ? undefined : attributes, () =>
-    isPretty ? '' : JSON.stringify(attributes, null, 2),
-  );
   if (!containsAttributes || isNil(attributes)) {
     return (
       <div css={{ marginTop: theme.spacing.lg }}>
@@ -104,6 +75,7 @@ export function ModelTraceExplorerAttributesTab({
     );
   }
 
+  const effectiveRenderMode = comparisonRole || isActiveMatchSpan ? 'pretty' : attributesRenderMode;
   const baselineAttributeKeys = comparisonRole === 'candidate' ? keys(comparisonAttributes) : keys(attributes);
   const candidateAttributeKeys = comparisonRole === 'candidate' ? keys(attributes) : keys(comparisonAttributes);
   const attributeKeys = comparisonRole
@@ -113,16 +85,26 @@ export function ModelTraceExplorerAttributesTab({
     ? [...attributeKeys].sort(
         (firstKey, secondKey) =>
           Number(
-            areModelTraceComparisonValuesEqual(attributeJsonByKey[firstKey], comparisonAttributeJsonByKey[firstKey]),
+            areModelTraceComparisonValuesEqual(
+              JSON.stringify(attributes[firstKey], null, 2),
+              JSON.stringify(comparisonAttributes[firstKey], null, 2),
+            ),
           ) -
           Number(
-            areModelTraceComparisonValuesEqual(attributeJsonByKey[secondKey], comparisonAttributeJsonByKey[secondKey]),
+            areModelTraceComparisonValuesEqual(
+              JSON.stringify(attributes[secondKey], null, 2),
+              JSON.stringify(comparisonAttributes[secondKey], null, 2),
+            ),
           ),
       )
     : attributeKeys;
   const attributesHaveDifferences = comparisonRole
     ? sortedAttributeKeys.some(
-        (key) => !areModelTraceComparisonValuesEqual(attributeJsonByKey[key], comparisonAttributeJsonByKey[key]),
+        (key) =>
+          !areModelTraceComparisonValuesEqual(
+            JSON.stringify(attributes[key], null, 2),
+            JSON.stringify(comparisonAttributes[key], null, 2),
+          ),
       )
     : false;
   const renderModeDropdown = (
@@ -211,6 +193,7 @@ export function ModelTraceExplorerAttributesTab({
         withBorder
         initialExpanded={!comparisonRole || attributesHaveDifferences}
         sectionKey="attributes"
+        searchContent={attributes}
         headerPadding={`${theme.spacing.xs}px 0`}
         contentPadding={`${theme.spacing.xs}px 0`}
         title={
@@ -231,27 +214,32 @@ export function ModelTraceExplorerAttributesTab({
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
           {effectiveRenderMode === 'pretty' ? (
             sortedAttributeKeys.map((key) => (
-              <ModelTraceExplorerFieldRenderer
+              <div
                 key={key}
-                title={key}
-                data={attributeJsonByKey[key]}
-                parsedValue={attributes[key]}
-                comparisonData={comparisonAttributeJsonByKey[key]}
-                comparisonRole={comparisonRole}
-                comparisonEnabled={Boolean(comparisonRole)}
-                renderMode="default"
-                searchFilter={searchFilter}
-                activeMatch={activeMatch}
-                containsActiveMatch={
-                  isActiveMatchSpan && activeMatch.section === 'attributes' && activeMatch.key === key
-                }
-              />
+                css={{ display: 'contents' }}
+                data-trace-search-section="attributes"
+                data-trace-search-key={key}
+                data-trace-search-field-title={key}
+              >
+                <ModelTraceExplorerFieldRenderer
+                  title={key}
+                  data={JSON.stringify(attributes[key], null, 2)}
+                  comparisonData={JSON.stringify(comparisonAttributes[key], null, 2)}
+                  comparisonRole={comparisonRole}
+                  comparisonEnabled={Boolean(comparisonRole)}
+                  renderMode="default"
+                  searchFilter={searchFilter}
+                  activeMatch={activeMatch}
+                  containsActiveMatch={
+                    isActiveMatchSpan && activeMatch.section === 'attributes' && activeMatch.key === key
+                  }
+                />
+              </div>
             ))
           ) : (
             <ModelTraceExplorerCodeSnippet
               title=""
-              data={attributesJson}
-              parsedData={attributes}
+              data={JSON.stringify(attributes, null, 2)}
               searchFilter={searchFilter}
               activeMatch={activeMatch}
               containsActiveMatch={isActiveMatchSpan && activeMatch.section === 'attributes'}

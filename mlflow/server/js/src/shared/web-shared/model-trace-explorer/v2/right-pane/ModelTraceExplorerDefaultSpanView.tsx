@@ -35,13 +35,7 @@ import { useCachedPayloadResult } from './ModelTraceExplorerPayloadCache';
 import { shouldEnableNewEvalRunsUi } from '../../../../../common/utils/FeatureUtils';
 
 type ModelTraceExplorerSectionRenderMode = 'pretty' | Extract<ModelTraceExplorerRenderMode, 'json' | 'yaml'>;
-type ModelTraceExplorerField = { key: string; value: string; parsedValue?: unknown };
-
-const createFieldsFromObject = (data: Parameters<typeof createListFromObject>[0]): ModelTraceExplorerField[] =>
-  createListFromObject(data).map((field) => ({
-    ...field,
-    parsedValue: data && typeof data === 'object' && !Array.isArray(data) ? data[field.key] : data,
-  }));
+type ModelTraceExplorerField = { key: string; value: string };
 
 const CHAT_FIELD_KEYS: Record<'inputs' | 'outputs', Set<string>> = {
   inputs: new Set(['messages', 'input', 'inputs', 'prompt', 'prompts', 'tools']),
@@ -63,9 +57,9 @@ const stringifySectionData = (data: unknown) => JSON.stringify(data ?? null, nul
 function ModelTraceExplorerSectionSnippet({
   data,
   ...props
-}: Omit<ComponentProps<typeof ModelTraceExplorerCodeSnippet>, 'data' | 'parsedData'> & { data: unknown }) {
+}: Omit<ComponentProps<typeof ModelTraceExplorerCodeSnippet>, 'data'> & { data: unknown }) {
   const json = useCachedPayloadResult('section-json', data, () => stringifySectionData(data));
-  return <ModelTraceExplorerCodeSnippet {...props} data={json} parsedData={data ?? null} />;
+  return <ModelTraceExplorerCodeSnippet {...props} data={json} />;
 }
 
 const getInputChatMessages = (
@@ -119,8 +113,8 @@ const getOutputChatMessages = (
 
 // Fallback conversations share the payload cache across badge and pane consumers.
 export const useSpanComparisonFields = (span: ModelTraceSpanNode | undefined, comparison = true) => {
-  const rawInputs = useCachedPayloadResult('fields', span?.inputs, () => createFieldsFromObject(span?.inputs));
-  const rawOutputs = useCachedPayloadResult('fields', span?.outputs, () => createFieldsFromObject(span?.outputs));
+  const rawInputs = useCachedPayloadResult('fields', span?.inputs, () => createListFromObject(span?.inputs));
+  const rawOutputs = useCachedPayloadResult('fields', span?.outputs, () => createListFromObject(span?.outputs));
   const inputChat = useMemo(() => getInputChatMessages(span), [span]);
   const outputChat = useMemo(() => getOutputChatMessages(span, inputChat.messages), [span, inputChat]);
   const needsInputFallback = comparison && !inputChat.hasTopLevelChatPayload && inputChat.messages.length > 0;
@@ -141,9 +135,9 @@ export const useSpanComparisonFields = (span: ModelTraceSpanNode | undefined, co
         ? rawInputs
         : [
             ...rawInputs.filter(({ key }) => key !== 'mlflow.chat.messages'),
-            { key: 'mlflow.chat.messages', value: inputFallback, parsedValue: inputChat.messages },
+            { key: 'mlflow.chat.messages', value: inputFallback },
           ],
-    [rawInputs, inputFallback, inputChat.messages],
+    [rawInputs, inputFallback],
   );
   const outputs = useMemo(
     () =>
@@ -151,9 +145,9 @@ export const useSpanComparisonFields = (span: ModelTraceSpanNode | undefined, co
         ? rawOutputs
         : [
             ...rawOutputs.filter(({ key }) => key !== 'mlflow.chat.messages'),
-            { key: 'mlflow.chat.messages', value: outputFallback, parsedValue: outputChat.messages },
+            { key: 'mlflow.chat.messages', value: outputFallback },
           ],
-    [rawOutputs, outputFallback, outputChat.messages],
+    [rawOutputs, outputFallback],
   );
   return { inputs, outputs, rawInputs, rawOutputs, inputChat, outputChat };
 };
@@ -303,7 +297,7 @@ export function ModelTraceExplorerDefaultSpanView({
     }
 
     // In a comparison, fields are the union of both sides, with changed fields first.
-    const activeFields = new Map(fields.map((field) => [field.key, field]));
+    const activeFields = new Map(fields.map(({ key, value }) => [key, value]));
     const counterpartFields = new Map(comparisonFields.map(({ key, value }) => [key, value]));
     const baselineFields = comparisonRole === 'candidate' ? comparisonFields : fields;
     const candidateFields = comparisonRole === 'candidate' ? fields : comparisonFields;
@@ -314,34 +308,36 @@ export function ModelTraceExplorerDefaultSpanView({
     const sortedFieldKeys = comparisonRole
       ? [...fieldKeys].sort(
           (firstKey, secondKey) =>
-            Number(
-              areModelTraceComparisonValuesEqual(activeFields.get(firstKey)?.value, counterpartFields.get(firstKey)),
-            ) -
-            Number(
-              areModelTraceComparisonValuesEqual(activeFields.get(secondKey)?.value, counterpartFields.get(secondKey)),
-            ),
+            Number(areModelTraceComparisonValuesEqual(activeFields.get(firstKey), counterpartFields.get(firstKey))) -
+            Number(areModelTraceComparisonValuesEqual(activeFields.get(secondKey), counterpartFields.get(secondKey))),
         )
       : fieldKeys;
     const displayedFields = comparisonRole
-      ? sortedFieldKeys.map((key) => ({ key, value: undefined, ...activeFields.get(key) }))
+      ? sortedFieldKeys.map((key) => ({ key, value: activeFields.get(key) }))
       : fields;
     return (
       <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
-        {displayedFields.map(({ key, value, parsedValue }, index) => (
-          <ModelTraceExplorerFieldRenderer
+        {displayedFields.map(({ key, value }, index) => (
+          <div
             key={key || index}
-            title={key}
-            data={value}
-            parsedValue={parsedValue}
-            comparisonData={counterpartFields.get(key)}
-            comparisonRole={comparisonRole}
-            comparisonEnabled={Boolean(comparisonRole)}
-            renderMode="default"
-            assessments={activeSpan?.assessments}
-            searchFilter={searchFilter}
-            activeMatch={activeMatch}
-            containsActiveMatch={isActiveMatchSpan && activeMatch?.section === section && activeMatch.key === key}
-          />
+            css={{ display: 'contents' }}
+            data-trace-search-section={section}
+            data-trace-search-key={key}
+            data-trace-search-field-title={key}
+          >
+            <ModelTraceExplorerFieldRenderer
+              title={key}
+              data={value}
+              comparisonData={counterpartFields.get(key)}
+              comparisonRole={comparisonRole}
+              comparisonEnabled={Boolean(comparisonRole)}
+              renderMode="default"
+              assessments={activeSpan?.assessments}
+              searchFilter={searchFilter}
+              activeMatch={activeMatch}
+              containsActiveMatch={isActiveMatchSpan && activeMatch?.section === section && activeMatch.key === key}
+            />
+          </div>
         ))}
       </div>
     );
@@ -409,7 +405,13 @@ export function ModelTraceExplorerDefaultSpanView({
       if (section === 'inputs' && inputChatMessages.length > 0) {
         return (
           <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
-            <ModelTraceExplorerChatSections messages={inputChatMessages} />
+            <div
+              css={{ display: 'contents' }}
+              data-trace-search-section="inputs"
+              data-trace-search-key={inputList.find(({ key }) => CHAT_FIELD_KEYS.inputs.has(key))?.key ?? ''}
+            >
+              <ModelTraceExplorerChatSections messages={inputChatMessages} />
+            </div>
             {renderNonChatFields(section, inputList, inputHasTopLevelChatPayload)}
           </div>
         );
@@ -418,7 +420,13 @@ export function ModelTraceExplorerDefaultSpanView({
       if (section === 'outputs' && outputChatMessages.length > 0) {
         return (
           <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
-            <ModelTraceExplorerConversation messages={outputChatMessages} />
+            <div
+              css={{ display: 'contents' }}
+              data-trace-search-section="outputs"
+              data-trace-search-key={outputList.find(({ key }) => CHAT_FIELD_KEYS.outputs.has(key))?.key ?? ''}
+            >
+              <ModelTraceExplorerConversation messages={outputChatMessages} />
+            </div>
             {renderNonChatFields(section, outputList, outputHasTopLevelChatPayload)}
           </div>
         );
@@ -483,6 +491,7 @@ export function ModelTraceExplorerDefaultSpanView({
           headerPadding={`${theme.spacing.xs}px 0`}
           contentPadding={`${theme.spacing.xs}px 0`}
           sectionKey="tools"
+          searchContent={activeSpan.chatTools}
           title={
             <span css={{ display: 'flex', alignItems: 'center', width: '100%' }}>
               <FormattedMessage defaultMessage="Tools" description="Title of the available chat tools section" />
@@ -502,7 +511,11 @@ export function ModelTraceExplorerDefaultSpanView({
             </span>
           }
         >
-          <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+          <div
+            css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}
+            data-trace-search-section="inputs"
+            data-trace-search-key="tools"
+          >
             {activeSpan.chatTools?.map((tool) => (
               <ModelTraceExplorerChatTool key={tool.function.name} tool={tool} />
             ))}
@@ -518,6 +531,7 @@ export function ModelTraceExplorerDefaultSpanView({
           headerPadding={`${theme.spacing.xs}px 0`}
           contentPadding={`${theme.spacing.xs}px 0`}
           sectionKey="input"
+          searchContent={activeSpan.inputs}
           title={renderSectionTitle(
             'inputs',
             <>
@@ -539,6 +553,7 @@ export function ModelTraceExplorerDefaultSpanView({
           headerPadding={`${theme.spacing.xs}px 0`}
           contentPadding={`${theme.spacing.xs}px 0`}
           sectionKey="output"
+          searchContent={activeSpan.outputs}
           title={renderSectionTitle(
             'outputs',
             <>

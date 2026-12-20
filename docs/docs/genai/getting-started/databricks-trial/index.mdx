@@ -50,7 +50,7 @@ When you get to the MLflow UI on Databricks for the first time, you'll see this:
 
 ## Decisions about where to run your Notebook
 
-With a Databricks managed instance of MLflow, you have two options for running the tutorial notebooks: importing notebooks directly into Databricks Workspace or running notebooks locally and using Databricks Workspace as a remote tracking server.
+With a Databricks managed instance of MLflow, you have two options for running the tutorial notebooks: importing notebooks directly into Databricks Workspace or running notebooks locally and using Databricks Workspace as a remote MLflow server.
 
 ### Importing Notebooks directly into Databricks Workspace
 
@@ -69,9 +69,9 @@ Any calls to MLflow for creating experiments, initiating runs, logging metadata,
 On the Databricks platform, an MLflow experiment is automatically created for each notebook and you can skip `mlflow.set_tracking_uri()` and `mlflow.set_experiment()` calls in tutorials.
 :::
 
-### Running Notebooks locally and using Databricks Workspace as a remote tracking server
+### Running Notebooks locally and using Databricks Workspace as a remote MLflow server
 
-In order to stay within the comfortable confines of your local machine and still have the use of the managed MLflow Tracking Server, you need to:
+In order to stay within the comfortable confines of your local machine and still have the use of the managed MLflow server, you need to:
 
 - Generate a Personal Access Token (PAT)
 - Set up Databricks workspace authentication in your dev environment.
@@ -215,4 +215,4 @@ a different name in your Databricks console), will bring you to the run view, si
 
 In the run view, you will see your dummy metrics _"foo"_ and _"bar"_ are logged successfully.
 
-At this point, you're ready to go! You can run any of the tutorials locally and they will log to the managed MLflow Tracking Server.
+At this point, you're ready to go! You can run any of the tutorials locally and they will log to the managed MLflow server.

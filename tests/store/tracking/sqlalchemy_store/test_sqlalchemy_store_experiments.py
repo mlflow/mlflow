@@ -1073,6 +1073,20 @@ def test_rename_experiment(store: SqlAlchemyStore):
         store.rename_experiment(experiment_id, "x" * (MAX_EXPERIMENT_NAME_LENGTH + 1))
 
 
+@pytest.mark.parametrize("delete_holder", [False, True])
+def test_rename_experiment_to_existing_name(store: SqlAlchemyStore, delete_holder: bool):
+    holder_id = store.create_experiment("taken")
+    if delete_holder:
+        store.delete_experiment(holder_id)
+    experiment_id = store.create_experiment("other")
+
+    with pytest.raises(MlflowException, match=r"Experiment\(name=taken\) already exists") as e:
+        store.rename_experiment(experiment_id, "taken")
+
+    assert e.value.error_code == "RESOURCE_ALREADY_EXISTS"
+    assert store.get_experiment(experiment_id).name == "other"
+
+
 def test_restore_experiment(store: SqlAlchemyStore):
     experiment_id = _create_experiments(store, "helloexp")
     exp = store.get_experiment(experiment_id)
@@ -1091,6 +1105,56 @@ def test_restore_experiment(store: SqlAlchemyStore):
     assert restored.experiment_id == experiment_id
     assert restored.lifecycle_stage == entities.LifecycleStage.ACTIVE
     assert restored.last_update_time > deleted.last_update_time
+
+
+def test_delete_and_restore_experiment_updates_logged_models(store: SqlAlchemyStore):
+    experiment_id = _create_experiments(store, "exp")
+    model = store.create_logged_model(experiment_id=experiment_id)
+    deleted_model = store.create_logged_model(experiment_id=experiment_id)
+    store.delete_logged_model(deleted_model.model_id)
+    other_experiment_id = _create_experiments(store, "other")
+    other_model = store.create_logged_model(experiment_id=other_experiment_id)
+
+    store.delete_experiment(experiment_id)
+    assert store.search_logged_models(experiment_ids=[experiment_id]) == []
+    with pytest.raises(MlflowException, match="not found"):
+        store.get_logged_model(model.model_id)
+    assert store.get_logged_model(other_model.model_id).model_id == other_model.model_id
+
+    store.restore_experiment(experiment_id)
+    models = store.search_logged_models(experiment_ids=[experiment_id])
+    assert [m.model_id for m in models] == [model.model_id]
+    with pytest.raises(MlflowException, match="not found"):
+        store.get_logged_model(deleted_model.model_id)
+
+
+def test_restore_experiment_restores_logged_model_updated_after_deletion(
+    store: SqlAlchemyStore,
+):
+    experiment_id = _create_experiments(store, "exp")
+    model = store.create_logged_model(experiment_id=experiment_id)
+
+    store.delete_experiment(experiment_id)
+    time.sleep(0.01)
+    store.finalize_logged_model(model.model_id, LoggedModelStatus.READY)
+    store.restore_experiment(experiment_id)
+
+    models = store.search_logged_models(experiment_ids=[experiment_id])
+    assert [m.model_id for m in models] == [model.model_id]
+
+
+def test_get_logged_models_in_experiments(store: SqlAlchemyStore):
+    experiment_id = _create_experiments(store, "exp")
+    model = store.create_logged_model(experiment_id=experiment_id)
+    deleted_model = store.create_logged_model(experiment_id=experiment_id)
+    store.delete_logged_model(deleted_model.model_id)
+    other_experiment_id = _create_experiments(store, "other")
+    store.create_logged_model(experiment_id=other_experiment_id)
+
+    assert sorted(store._get_logged_models_in_experiments([experiment_id])) == sorted([
+        model.model_id,
+        deleted_model.model_id,
+    ])
 
 
 def _assert_create_experiment_appends_to_artifact_uri_path_correctly(

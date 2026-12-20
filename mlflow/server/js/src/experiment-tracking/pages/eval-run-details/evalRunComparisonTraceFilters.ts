@@ -22,7 +22,11 @@ import {
   type TraceFilterModel,
 } from '@databricks/web-shared/traces-table';
 import { isAssessmentColumnEligible } from '../../components/experiment-page/components/traces-v4/utils/assessmentColumns';
-import { isSupportedFilterClause } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
+import {
+  isAssessmentRangeOperator,
+  isSupportedFilterClause,
+  matchesNumericAssessmentComparison,
+} from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import { getComparisonRunTraces } from './evalRunSessionComparisonRows';
 
 export const COMPARISON_FILTER_FIELDS = new Set([
@@ -127,6 +131,9 @@ const matchesAssessment = (assessments: Assessment[], clause: FilterClause): boo
     assessment && (assessment.error ?? ('feedback' in assessment ? assessment.feedback?.error : undefined)),
   );
   const value = assessment && !hasError ? getAssessmentValue(assessment) : undefined;
+  if (isAssessmentRangeOperator(clause.operator)) {
+    return matchesNumericAssessmentComparison(value, clause.operator, clause.value);
+  }
   switch (clause.operator) {
     case FilterOp.EQUALS:
       return clause.value === ERROR_KEY ? hasError : assessmentValueEquals(value, clause.value);
@@ -156,8 +163,17 @@ const getFieldValue = (
       return trace.trace_metadata?.[SESSION_ID_METADATA_KEY];
     case 'run_name':
       return runUuid;
-    case 'source':
-      return trace.trace_metadata?.[SOURCE_NAME_METADATA_KEY];
+    case 'source': {
+      const source = trace.trace_metadata?.[SOURCE_NAME_METADATA_KEY];
+      if (
+        source &&
+        !clause.value.includes('/') &&
+        (clause.operator === FilterOp.EQUALS || clause.operator === FilterOp.NOT_EQUALS)
+      ) {
+        return source.split('/').pop();
+      }
+      return source;
+    }
     case 'input':
       return getComparisonTraceInput(trace, inputs);
     case 'output':
@@ -194,6 +210,8 @@ const matchesValue = (value: ReturnType<typeof getFieldValue>, clause: FilterCla
       return String(value).toLowerCase().includes(clause.value.toLowerCase());
     case FilterOp.RLIKE:
       return regex?.test(String(value)) ?? false;
+    case FilterOp.IN:
+      return clause.values?.includes(String(value)) ?? false;
     default:
       return false;
   }

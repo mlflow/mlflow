@@ -1,34 +1,29 @@
-/* eslint-disable @databricks/no-hardcoded-colors */
 import { ChevronDownIcon, ChevronRightIcon, useDesignSystemTheme } from '@databricks/design-system';
 import type { CSSObject } from '@emotion/react';
 import { isObject } from 'lodash';
 import { Fragment, useMemo, useState } from 'react';
 
-import { ModelTraceExplorerJsonRowsViewer } from './ModelTraceExplorerJsonRowsViewer';
-import {
-  DEFAULT_JSON_ROWS_EXPAND_DEPTH as INITIAL_EXPAND_DEPTH,
-  getJsonRows,
-  getJsonRowsExpandDepth,
-  JSON_ROWS_MAX_DEPTH as MAX_DEPTH,
-} from './ModelTraceExplorerJsonRows.utils';
 import {
   getJsonColors,
   getJsonContainerPreview,
   renderPrimitiveValue,
   type JsonColors,
 } from './ModelTraceExplorerJsonRendering.utils';
+import {
+  getJsonRowsExpandDepth,
+  JSON_ROWS_MAX_DEPTH as MAX_DEPTH,
+  LARGE_JSON_MIN_CHARS,
+} from './ModelTraceExplorerJsonRows.utils';
+import { ModelTraceExplorerJsonRowsViewer } from './ModelTraceExplorerJsonRowsViewer';
 
-export { getJsonColors } from './ModelTraceExplorerJsonRendering.utils';
-
-const LARGE_JSON_MIN_ROWS = 200;
+const INITIAL_EXPAND_DEPTH = 5;
 interface CollapsibleJsonViewerProps {
   data: string;
-  /** The JSON-compatible value represented by data, when already parsed by the caller. */
-  parsedData?: unknown;
   initialExpanded?: boolean;
-  /** Applies only to the large-payload row renderer; smaller values keep the legacy view. */
-  rowLimit?: number;
+  virtualizeLargeJson?: boolean;
 }
+
+export { getJsonColors } from './ModelTraceExplorerJsonRendering.utils';
 
 interface LineInfo {
   lineNumber: number;
@@ -154,12 +149,6 @@ function JsonNode({
     );
   }
 
-  const getPreview = () => {
-    if (isArrayValue) return getJsonContainerPreview(true, value.length);
-    if (isObjectValue) return getJsonContainerPreview(false, Object.keys(value).length);
-    return '';
-  };
-
   const brackets = isArrayValue ? { open: '[', close: ']' } : isObjectValue ? { open: '{', close: '}' } : null;
 
   if (isPrimitive) {
@@ -257,7 +246,7 @@ function JsonNode({
                   ...monoTextStyle,
                 }}
               >
-                {getPreview()}
+                {getJsonContainerPreview(isArrayValue, entries.length)}
               </span>
             </>
           ) : (
@@ -343,19 +332,18 @@ function IdeJsonViewer({ parsedData, initialExpanded, colors, theme }: IdeJsonVi
 
 export function CollapsibleJsonViewer({
   data,
-  parsedData,
   initialExpanded = false,
-  rowLimit,
+  virtualizeLargeJson = false,
 }: CollapsibleJsonViewerProps): JSX.Element {
   const { theme } = useDesignSystemTheme();
 
   const parseResult = useMemo(() => {
     try {
-      return { success: true, data: parsedData === undefined ? JSON.parse(data) : parsedData };
+      return { success: true, data: JSON.parse(data) };
     } catch (error) {
       return { success: false, data: undefined };
     }
-  }, [data, parsedData]);
+  }, [data]);
 
   const colors = useMemo(
     () => getJsonColors(theme.isDarkMode, theme.colors.textPrimary, theme.colors.textSecondary),
@@ -372,11 +360,6 @@ export function CollapsibleJsonViewer({
       typeof data === 'boolean'
     );
   }, [parseResult.data]);
-
-  const isLargeJson = useMemo(
-    () => getJsonRows(parseResult.data, () => true, LARGE_JSON_MIN_ROWS + 1).length > LARGE_JSON_MIN_ROWS,
-    [parseResult.data],
-  );
 
   if (!parseResult.success) {
     return (
@@ -410,13 +393,9 @@ export function CollapsibleJsonViewer({
     );
   }
 
-  if (isLargeJson) {
+  if (virtualizeLargeJson && data.length >= LARGE_JSON_MIN_CHARS && isObject(parseResult.data)) {
     return (
-      <ModelTraceExplorerJsonRowsViewer
-        value={parseResult.data}
-        expandDepth={getJsonRowsExpandDepth(data.length)}
-        rowLimit={rowLimit}
-      />
+      <ModelTraceExplorerJsonRowsViewer value={parseResult.data} expandDepth={getJsonRowsExpandDepth(data.length)} />
     );
   }
 

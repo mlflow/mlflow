@@ -1,5 +1,4 @@
-import { isString } from 'lodash';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { ChevronDownIcon, DropdownMenu, Tag, Typography, useDesignSystemTheme } from '@databricks/design-system';
 
@@ -41,7 +40,6 @@ export function ModelTraceExplorerCodeSnippet({
   title,
   tokens,
   data,
-  parsedData: suppliedParsedData,
   searchFilter = '',
   activeMatch = null,
   containsActiveMatch = false,
@@ -52,8 +50,6 @@ export function ModelTraceExplorerCodeSnippet({
   title: string;
   tokens?: number;
   data: string;
-  /** The JSON-compatible value represented by data, when the caller already holds it. */
-  parsedData?: unknown;
   searchFilter?: string;
   // the current active search match
   activeMatch?: SearchMatch | null;
@@ -65,11 +61,8 @@ export function ModelTraceExplorerCodeSnippet({
   /** When true, the per-snippet render mode dropdown is hidden (e.g. for aggregated table view). */
   hideRenderModeDropdown?: boolean;
 }): React.ReactElement | null {
-  const parsedData = useMemo(
-    () => (suppliedParsedData === undefined ? JSON.parse(data) : suppliedParsedData),
-    [data, suppliedParsedData],
-  );
-  const dataIsString = isString(parsedData);
+  // The body parses the value; choosing its display mode only needs the first JSON token.
+  const dataIsString = /^[\t\n\r ]*"/.test(data);
   const { theme } = useDesignSystemTheme();
   // string data can be rendered in multiple formats
   const [renderMode, setRenderMode] = useState<CodeSnippetRenderMode>(
@@ -177,7 +170,6 @@ export function ModelTraceExplorerCodeSnippet({
         >
           <ModelTraceExplorerCodeSnippetBody
             data={data}
-            parsedData={parsedData}
             searchFilter={searchFilter}
             activeMatch={activeMatch}
             containsActiveMatch={containsActiveMatch}

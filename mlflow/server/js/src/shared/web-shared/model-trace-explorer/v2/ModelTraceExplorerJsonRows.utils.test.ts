@@ -41,12 +41,11 @@ describe('getJsonRows', () => {
     expect(rows.some((row) => row.kind === 'primitive')).toBe(false);
   });
 
-  it('stops at the row limit', () => {
+  it('retains line numbers for large expanded containers', () => {
     const value = Object.fromEntries(Array.from({ length: 1000 }, (_, index) => [`key-${index}`, index]));
     const full = getJsonRows(value, expandToDefaultDepth);
-    const preview = getJsonRows(value, expandToDefaultDepth, 8);
 
     expect(full).toHaveLength(1002);
-    expect(preview).toEqual(full.slice(0, 8));
+    expect(full.at(-1)).toMatchObject({ kind: 'close', line: 1002 });
   });
 });
