@@ -217,7 +217,7 @@ describe('fetchTracesLongRunningPage', () => {
     const initiateSeen = new Promise<void>((resolve) => {
       onInitiate = resolve;
     });
-    let releaseInitiate: () => void;
+    let releaseInitiate!: () => void;
     const initiateRelease = new Promise<void>((resolve) => {
       releaseInitiate = resolve;
     });

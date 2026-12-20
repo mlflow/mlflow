@@ -987,6 +987,10 @@
     "defaultMessage": "View prompt {promptName} version {promptVersion}",
     "description": "Accessible label for a link that opens the prompt version an evaluation run is linked to"
   },
+  "1GOTlj": {
+    "defaultMessage": "Select all judges",
+    "description": "Checkbox for selecting all visible judges"
+  },
   "1HAiNw": {
     "defaultMessage": "Comparison run",
     "description": "Header for a comparison run summary menu"
@@ -1762,6 +1766,10 @@
   "3kAPak": {
     "defaultMessage": "{totalCount}+ runs loaded",
     "description": "Count of loaded evaluation runs when more pages remain"
+  },
+  "3lG5Ao": {
+    "defaultMessage": "Could not update these judges: {names}.",
+    "description": "Error showing which judges failed in a bulk operation"
   },
   "3n3aRM": {
     "defaultMessage": "Total cost",
@@ -4579,6 +4587,10 @@
     "defaultMessage": "Source digest",
     "description": "Eval run detail: digest of the evaluated agent function source code"
   },
+  "C4Fw+t": {
+    "defaultMessage": "Delete judges",
+    "description": "Title of the bulk judge deletion confirmation"
+  },
   "C4y1fv": {
     "defaultMessage": "-∞",
     "description": "Label displaying negative infinity symbol displayed on a plot UI element"
@@ -4835,6 +4847,10 @@
     "defaultMessage": "Approve pending request",
     "description": "Title for a model version stage transition modal when approving a pending request"
   },
+  "CjdUp4": {
+    "defaultMessage": "Delete {count, plural, one {# selected judge} other {# selected judges}}? This action cannot be undone.",
+    "description": "Confirmation before deleting selected judges"
+  },
   "Cjq57+": {
     "defaultMessage": "Tools",
     "description": "Section header in the chat tab that displays all tools that were available for the chat model to call during execution"
@@ -4870,6 +4886,10 @@
   "Csmj/2": {
     "defaultMessage": "Select all runs",
     "description": "Experiment page > runs table > select all rows > accessible label"
+  },
+  "Ct9vVV": {
+    "defaultMessage": "{count} selected",
+    "description": "Number of traces selected for bulk actions"
   },
   "Cu5P8e": {
     "defaultMessage": "Tokens",
@@ -6779,6 +6799,10 @@
     "defaultMessage": "Provider",
     "description": "Filter section label for provider"
   },
+  "J88XuR": {
+    "defaultMessage": "Bulk actions",
+    "description": "Accessible label for the selected traces floating toolbar"
+  },
   "J961B2": {
     "defaultMessage": "Filters{numFilters}",
     "description": "Evaluation review > evaluations list > filter dropdown button"
@@ -8179,6 +8203,10 @@
     "defaultMessage": "Comparing {numRuns} Runs from 1 Experiment",
     "description": "Breadcrumb title for compare runs page with single experiment"
   },
+  "NNFC9G": {
+    "defaultMessage": "Delete",
+    "description": "Confirm deletion of selected judges"
+  },
   "NPlcrl": {
     "defaultMessage": "Clear filters",
     "description": "Button to clear filters in the tags filter popover for experiments page search by tags"
@@ -8274,6 +8302,10 @@
   "NfKgNa": {
     "defaultMessage": "Win",
     "description": "Label for a winning pairwise preference assessment"
+  },
+  "Ngw29g": {
+    "defaultMessage": "{count, plural, one {# judge selected} other {# judges selected}}",
+    "description": "Selected judge count in the bulk actions toolbar"
   },
   "NhEmyj": {
     "defaultMessage": "Training runs",
@@ -11123,6 +11155,10 @@
     "defaultMessage": "Cancel",
     "description": "Cancel button label on the delete-custom-view modal"
   },
+  "WFy8cz": {
+    "defaultMessage": "Stop monitoring",
+    "description": "Bulk action stopping automatic evaluation"
+  },
   "WGN2f3": {
     "defaultMessage": "Register model",
     "description": "Run page > Header > Register model dropdown > Button label when some models are not registered"
@@ -12390,6 +12426,10 @@
   "aHlSLu": {
     "defaultMessage": "These insights cover only the fetched trace window. At least one run reached the search limit; results may not represent the full run.",
     "description": "Comparison insight limitation when trace data reaches the fetch cap"
+  },
+  "aI9scf": {
+    "defaultMessage": "Clear selection",
+    "description": "Accessible label for the button that deselects all traces"
   },
   "aIP7Kb": {
     "defaultMessage": "Cancel",
@@ -13850,6 +13890,10 @@
   "ega/Za": {
     "defaultMessage": "Hide finished runs",
     "description": "Menu option for hiding all finished runs in the experiment view runs compare mode"
+  },
+  "eisBIW": {
+    "defaultMessage": "Delete",
+    "description": "Bulk action to delete selected judges"
   },
   "ej31kf": {
     "defaultMessage": "URL",
@@ -17543,6 +17587,10 @@
     "defaultMessage": "Show less",
     "description": "Label for a link that shows less tags when clicked"
   },
+  "pWqqnB": {
+    "defaultMessage": "Select judge {name}",
+    "description": "Checkbox to select a judge for bulk actions"
+  },
   "pYUr49": {
     "defaultMessage": "What do you want the scorer to evaluate?",
     "description": "Hint for the scorer evaluation scope selection"
@@ -19155,6 +19203,10 @@
     "defaultMessage": "Description",
     "description": "Run page > Overview > Description section > Section title"
   },
+  "uj6yoA": {
+    "defaultMessage": "Start monitoring (100%)",
+    "description": "Bulk action starting automatic evaluation for eligible judges at full sampling"
+  },
   "ujm55z": {
     "defaultMessage": "Finished",
     "description": "Run page > Overview > Run status cell > Value for finished state"
@@ -19354,6 +19406,10 @@
   "vM/qUz": {
     "defaultMessage": "Source",
     "description": "Column label for source"
+  },
+  "vNJ0k9": {
+    "defaultMessage": "Clear selection",
+    "description": "Button clearing the selected judges"
   },
   "vNRmQa": {
     "defaultMessage": "using Notebook",
