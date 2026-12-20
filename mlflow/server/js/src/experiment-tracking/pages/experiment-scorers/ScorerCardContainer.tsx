@@ -13,6 +13,7 @@ import { useRegisterAssistantContext } from '@mlflow/mlflow/src/assistant';
 
 interface ScorerCardContainerProps {
   scorer: ScheduledScorer;
+  feedbackCount?: number;
   experimentId: string;
   /** Open the card on first render, for a link that points at this scorer. */
   initiallyExpanded?: boolean;
@@ -20,6 +21,7 @@ interface ScorerCardContainerProps {
 
 const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
   scorer,
+  feedbackCount,
   experimentId,
   initiallyExpanded = false,
 }) => {
@@ -93,6 +95,7 @@ const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
       <ScorerCardRenderer
         experimentId={experimentId}
         scorer={scorer}
+        feedbackCount={feedbackCount}
         isExpanded={isExpanded}
         onCardClick={handleCardClick}
         onExpandToggle={handleExpandToggle}

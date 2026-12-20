@@ -63,6 +63,7 @@ const ScorerCardOverflowMenu: React.FC<ScorerCardOverflowMenuProps> = ({ onDelet
 interface ScorerCardRendererProps {
   experimentId: string;
   scorer: ScheduledScorer;
+  feedbackCount?: number;
   isExpanded: boolean;
   onCardClick: () => void;
   onExpandToggle: (e: React.MouseEvent) => void;
@@ -76,6 +77,7 @@ interface ScorerCardRendererProps {
 const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
   experimentId,
   scorer,
+  feedbackCount,
   isExpanded,
   onCardClick,
   onExpandToggle,
@@ -133,7 +135,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
               {getTypeDisplayName(scorer, intl)}
             </Tag>
           </div>
-          <ScorerFeedbackCount experimentId={experimentId} scorerName={scorer.name} />
+          {feedbackCount !== undefined && <ScorerFeedbackCount count={feedbackCount} />}
           {/* Metadata such as sample rate, filter string and version - only show when collapsed */}
           {!isExpanded && (!isNil(scorer.sampleRate) || scorer.filterString || !isNil(scorer.version)) ? (
             <div

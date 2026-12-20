@@ -1,11 +1,23 @@
-import { expect, test } from '@jest/globals';
+import { expect, jest, test } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 import { rest } from 'msw';
 import { QueryClient, QueryClientProvider } from '../../../common/utils/reactQueryHooks';
 import { setupServer } from '../../../common/utils/setup-msw';
+import { TestRouter, testRoute } from '../../../common/utils/RoutingTestUtils';
+import ExperimentScorersContentContainer from './ExperimentScorersContentContainer';
 import { ScorerFeedbackCount } from './ScorerFeedbackCount';
+
+jest.mock('./hooks/useGetScheduledScorers', () => ({
+  useGetScheduledScorers: () => ({ data: { scheduledScorers: [{ name: 'quality' }, { name: 'tone' }] } }),
+}));
+jest.mock('./ScorerCardContainer', () => ({
+  __esModule: true,
+  default: ({ feedbackCount }: { feedbackCount?: number }) =>
+    feedbackCount === undefined ? null : <ScorerFeedbackCount count={feedbackCount} />,
+}));
+jest.mock('./ScorerModalRenderer', () => ({ __esModule: true, default: () => null }));
 
 const server = setupServer();
 
@@ -31,8 +43,15 @@ test('displays 24-hour feedback counts by judge name from one experiment query',
     <IntlProvider locale="en">
       <DesignSystemProvider>
         <QueryClientProvider client={queryClient}>
-          <ScorerFeedbackCount experimentId="exp-1" scorerName="quality" />
-          <ScorerFeedbackCount experimentId="exp-1" scorerName="tone" />
+          <TestRouter
+            initialEntries={['/experiments/exp-1/judges']}
+            routes={[
+              testRoute(
+                <ExperimentScorersContentContainer experimentId="exp-1" />,
+                '/experiments/:experimentId/judges',
+              ),
+            ]}
+          />
         </QueryClientProvider>
       </DesignSystemProvider>
     </IntlProvider>,
