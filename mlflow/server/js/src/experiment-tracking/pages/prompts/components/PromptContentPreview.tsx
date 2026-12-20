@@ -104,7 +104,7 @@ export const PromptContentPreview = ({
         flex: 1,
         padding: theme.spacing.md,
         paddingTop: 0,
-        borderRadius: theme.borders.borderRadiusSm,
+        borderRadius: theme.borders.borderRadiusMd,
         overflow: 'auto',
         display: 'flex',
         flexDirection: 'column',

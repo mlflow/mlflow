@@ -151,6 +151,7 @@ export const ModelTraceExplorerDetailView = ({
     topLevelNodes,
     selectedNode: viewStateSelectedNode,
     setSelectedNode: setViewStateSelectedNode,
+    spanEvidenceMatch,
     comparisonNodeMap,
   } = useModelTraceExplorerViewState();
 
@@ -334,6 +335,9 @@ export const ModelTraceExplorerDetailView = ({
     modelTraceInfo,
     comparisonNodeMap,
   });
+  const evidenceFallback = searchFilter ? undefined : spanEvidenceMatch;
+  const displayedSearchFilter = evidenceFallback?.searchFilter ?? searchFilter;
+  const displayedActiveMatch = evidenceFallback?.match ?? matchData.match;
 
   useEffect(() => {
     if (!isSearchVisible) {
@@ -429,8 +433,8 @@ export const ModelTraceExplorerDetailView = ({
         <ModelTraceExplorerRightPaneTabs
           activeSpan={selectedNode}
           modelTraceInfo={modelTraceInfo}
-          searchFilter={searchFilter}
-          activeMatch={matchData.match}
+          searchFilter={displayedSearchFilter}
+          activeMatch={displayedActiveMatch}
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           onSelectSpan={handleSelectLinkedSpan}
@@ -582,8 +586,8 @@ export const ModelTraceExplorerDetailView = ({
           <ModelTraceExplorerRightPaneTabs
             activeSpan={selectedNode}
             modelTraceInfo={modelTraceInfo}
-            searchFilter={searchFilter}
-            activeMatch={matchData.match}
+            searchFilter={displayedSearchFilter}
+            activeMatch={displayedActiveMatch}
             activeTab={activeTab}
             setActiveTab={setActiveTab}
             onSelectSpan={handleSelectLinkedSpan}

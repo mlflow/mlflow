@@ -75,6 +75,7 @@ const renderPage = (
       ]}
     />,
   );
+  return queryClient;
 };
 
 describe('ExperimentScorersContentContainer linked scorer', () => {
@@ -89,7 +90,7 @@ describe('ExperimentScorersContentContainer linked scorer', () => {
 
   test('opens the exact historical version read-only and leaves the current judge collapsed', async () => {
     jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
-    jest.mocked(getRegisteredScorer).mockResolvedValueOnce({
+    const response = {
       scorer: {
         experiment_id: 1,
         scorer_name: 'quality',
@@ -98,11 +99,13 @@ describe('ExperimentScorersContentContainer linked scorer', () => {
         creation_time: 0,
         scorer_id: 'scorer-1',
       },
-    });
-    renderPage('/experiments/exp-1/judges?selectedScorerName=quality&selectedScorerVersion=2');
+    };
+    jest.mocked(getRegisteredScorer).mockResolvedValueOnce(response);
+    const queryClient = renderPage('/experiments/exp-1/judges?selectedScorerName=quality&selectedScorerVersion=2');
 
     expect(await screen.findByText('expanded · read-only version 2')).toBeInTheDocument();
     expect(getRegisteredScorer).toHaveBeenCalledWith('exp-1', 'quality', 2);
+    expect(queryClient.getQueryData(['mlflow', 'registered-scorer', 'exp-1', 'quality', 2])).toEqual(response);
     expect(screen.getAllByTestId('scorer-card-quality')[1]).toHaveTextContent('default');
   });
 
