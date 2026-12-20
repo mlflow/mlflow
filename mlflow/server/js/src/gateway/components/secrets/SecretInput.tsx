@@ -42,7 +42,7 @@ export const SecretInput = ({
         validationState={hasNonAsciiError ? 'error' : validationState}
         type="text"
         css={{
-          fontFamily: 'monospace',
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
           WebkitTextSecurity: isVisible ? 'none' : 'disc',
         }}
         value={value}

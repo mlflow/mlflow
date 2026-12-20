@@ -70,7 +70,7 @@ export const PipelineStagePicker = ({
                   tabIndex={0}
                   css={{
                     padding: `${theme.spacing.xs}px ${theme.spacing.sm}px`,
-                    borderRadius: theme.borders.borderRadiusMd,
+                    borderRadius: theme.general.borderRadiusBase,
                     border: `1.5px dashed ${isSelected ? theme.colors.actionPrimaryBackgroundDefault : theme.colors.border}`,
                     cursor: 'pointer',
                     fontWeight: isSelected ? theme.typography.typographyBoldFontWeight : 'normal',
