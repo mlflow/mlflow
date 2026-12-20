@@ -177,14 +177,20 @@ export const useModelTraceSearch = ({
     });
   }, [treeNodes, normalizedFilter, hasComparisonNodes]);
 
-  // Reuse a completed query while typing against the same data. A refreshed tree
-  // needs fresh occurrences before its payload can be highlighted.
-  const displayedCollection =
-    normalizedFilter && !hasComparisonNodes && collection?.treeNodes === treeNodes ? collection : undefined;
+  // Keep the last completed results during a refresh of the same trace and query.
+  // The match map is keyed by span objects, so it must be used with its original tree.
+  const traceId = treeNodes[0]?.traceId;
+  const canReuseCollection =
+    collection?.treeNodes === treeNodes ||
+    (traceId !== undefined && collection?.treeNodes[0]?.traceId === traceId && collection.filter === normalizedFilter);
+  const displayedCollection = normalizedFilter && !hasComparisonNodes && canReuseCollection ? collection : undefined;
+  const displayedTreeNodes = displayedCollection?.treeNodes ?? treeNodes;
   const displayedFilter = hasComparisonNodes ? normalizedFilter : (displayedCollection?.filter ?? '');
-  const waitingForMatches = Boolean(normalizedFilter && !hasComparisonNodes && !displayedCollection);
+  const waitingForMatches = Boolean(
+    normalizedFilter && !hasComparisonNodes && displayedCollection?.treeNodes !== treeNodes,
+  );
   const { filteredTreeNodes, matches } = useMemo(() => {
-    if (!treeNodes || treeNodes.length === 0) {
+    if (displayedTreeNodes.length === 0) {
       return {
         filteredTreeNodes: [],
         matches: [],
@@ -192,7 +198,7 @@ export const useModelTraceSearch = ({
     }
 
     // Run search over each root and merge results
-    const merged = treeNodes.map((root) =>
+    const merged = displayedTreeNodes.map((root) =>
       hasComparisonNodes
         ? searchComparisonTree(root, displayedFilter, spanFilterState, comparisonNodeMap)
         : searchTree(root, displayedFilter, spanFilterState, (span) => displayedCollection?.matches.get(span) ?? []),
@@ -204,7 +210,7 @@ export const useModelTraceSearch = ({
     // Trace metadata can update without replacing the span tree.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    treeNodes,
+    displayedTreeNodes,
     displayedFilter,
     spanFilterState,
     modelTraceInfo,

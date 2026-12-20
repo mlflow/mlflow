@@ -96,13 +96,29 @@ test('keeps the displayed query paired with its results while matching the lates
   expect(result.current.searchFilter).toBe('replacement');
   expect(result.current.matchData).toMatchObject({ totalMatches: 1, match: { span: { key: 'child' } } });
 
+  const completedTree = result.current.filteredTreeNodes;
   const updatedChild = { ...tree.children[0], attributes: { answer: 'replacement replacement' } };
   rerender({ treeNodes: [{ ...tree, children: [updatedChild] }] });
+  expect(result.current.searchFilter).toBe('replacement');
+  expect(result.current.filteredTreeNodes).toBe(completedTree);
+  expect(result.current.matchData).toMatchObject({ totalMatches: 1, match: { span: { key: 'child' } } });
+  act(() => jest.runAllTimers());
+  expect(result.current.matchData.totalMatches).toBe(2);
+
+  rerender({
+    treeNodes: [
+      {
+        ...tree,
+        traceId: 'tr-other',
+        children: [{ ...updatedChild, traceId: 'tr-other' }],
+      },
+    ],
+  });
   expect(result.current.searchFilter).toBe('');
+  expect(result.current.filteredTreeNodes[0]?.traceId).toBe('tr-other');
   expect(result.current.matchData).toMatchObject({ totalMatches: 0, match: null });
   act(() => jest.runAllTimers());
-  expect(result.current.searchFilter).toBe('replacement');
-  expect(result.current.matchData.totalMatches).toBe(2);
+  expect(result.current.matchData).toMatchObject({ totalMatches: 2, match: { span: { traceId: 'tr-other' } } });
 });
 
 test('cancels a queued span batch before it can commit results', () => {
