@@ -3975,8 +3975,8 @@ def test_workspace_permission_required_for_gateway_creation(workspace_permission
 
 @pytest.mark.parametrize(
     "source_prompt_uri",
-    ["prompts:/other/1", "prompts:/other@prod", "other", "other@latest"],
-    ids=["uri-version", "uri-alias", "bare-name", "bare-name-alias"],
+    ["prompts:/other/1", "prompts:/other@prod", "other", "other@latest", "other@prod?x@ignored"],
+    ids=["uri-version", "uri-alias", "bare-name", "bare-name-alias", "bare-name-query"],
 )
 @pytest.mark.parametrize("denied_tier", ["prompt", "prompt_version"])
 def test_create_prompt_optimization_job_vetoes_a_bare_source_prompt_name(
@@ -3994,6 +3994,8 @@ def test_create_prompt_optimization_job_vetoes_a_bare_source_prompt_name(
     _set_workspace_permission(store, username, USE.name)
     rows = [
         ("experiment", "exp-1", EDIT.name),
+        # Without update on the prompt the job is refused before the veto is reached.
+        ("prompt", "*", EDIT.name),
         (denied_tier, "*" if denied_tier == "prompt_version" else "other", DENY.name),
     ]
     _grant(store, username, "team-a", rows)
@@ -9602,6 +9604,7 @@ def test_optimization_job_honors_a_prompt_deny(workspace_permission_setup, uri):
         "team-a",
         [
             ("experiment", "*", EDIT.name),
+            ("prompt", "*", EDIT.name),
             ("prompt", "other", DENY.name),
         ],
     )
@@ -9619,6 +9622,7 @@ def test_optimization_job_honors_a_prompt_version_deny(workspace_permission_setu
         "team-a",
         [
             ("experiment", "*", EDIT.name),
+            ("prompt", "*", EDIT.name),
             ("prompt_version", "*", DENY.name),
         ],
     )

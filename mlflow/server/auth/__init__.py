@@ -82,6 +82,7 @@ from mlflow.genai.discovery.schedule import (
     write_detection_schedule_owner,
 )
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
+from mlflow.prompt.registry_utils import parse_prompt_name_or_uri
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
     INTERNAL_ERROR,
@@ -1795,11 +1796,14 @@ def _source_prompt_names(prompt_uri: str) -> "list[str]":
     disagreed for any name containing ``@``, so the grant was checked on a prompt the worker never
     loads and a ``DENY`` on the real one did not stop the job.
 
-    A bare name is normalized by ``parse_prompt_name_or_uri`` into ``prompts:/<value>@latest``, so
-    the whole value is the name even when it embeds an ``@``: ``other@latest`` loads a prompt
-    literally named ``other@latest``, not alias ``latest`` of prompt ``other``. That is surprising
-    enough that a caller writing it plausibly meant the latter, so both readings are required and a
-    ``DENY`` on either stops the job.
+    A bare name is normalized by ``parse_prompt_name_or_uri`` into ``prompts:/<value>@latest`` and
+    then parsed the same way, so the loaded name is whatever the parser reads out of that URI. It
+    is usually the whole value, even when it embeds an ``@``: ``other@latest`` loads a prompt
+    literally named ``other@latest``, not alias ``latest`` of prompt ``other``. But URL syntax in
+    the value changes it: ``other@prod?x`` loads alias ``prod`` of ``other``, because everything
+    from ``?`` on is the query. The loaded name comes first. The literal value and its
+    alias-stripped reading follow, because a caller writing them plausibly meant those prompts, so
+    a ``DENY`` on any reading stops the job.
     """
     if prompt_uri.startswith("prompts:/"):
         try:
@@ -1809,14 +1813,19 @@ def _source_prompt_names(prompt_uri: str) -> "list[str]":
             # which prompts have no form for.
             return []
         return [name] if name else []
-    names = [prompt_uri]
+    if "@" in prompt_uri and not prompt_uri.rpartition("@")[0]:
+        # `@prod`: no name precedes the alias, so nothing could be identified.
+        return []
+    try:
+        loaded_name = _parse_model_uri(parse_prompt_name_or_uri(prompt_uri), scheme="prompts").name
+    except MlflowException:
+        return []
+    if not loaded_name:
+        return []
+    readings = [loaded_name, prompt_uri]
     if "@" in prompt_uri:
-        before_alias = prompt_uri.rpartition("@")[0]
-        if not before_alias:
-            # `@prod`: no name precedes the alias, so nothing could be identified.
-            return []
-        names.append(before_alias)
-    return names
+        readings.append(prompt_uri.rpartition("@")[0])
+    return list(dict.fromkeys(readings))
 
 
 def _source_prompt_requirements(prompt_uri: str) -> "list[Requirement] | None":
