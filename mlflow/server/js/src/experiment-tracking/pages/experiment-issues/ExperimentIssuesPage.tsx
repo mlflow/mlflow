@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Empty, Typography, TableSkeleton, useDesignSystemTheme } from '@databricks/design-system';
+import { getLocalStorageItem, setLocalStorageItem } from '@databricks/web-shared/hooks';
 import { NotFoundError, PermissionError } from '@databricks/web-shared/errors';
 import { FormattedMessage } from 'react-intl';
 import { PageNotFoundView } from '../../../common/components/PageNotFoundView';
@@ -83,7 +84,14 @@ const ReadError = ({ error, retry, message }: { error?: Error; retry: () => void
   </CenteredState>
 );
 
-const ExperimentIssuesContent = ({ experimentId }: { experimentId: string }) => {
+const ISSUE_READ_STORAGE_VERSION = 1;
+
+const loadReadIssueIds = (key: string): string[] => {
+  const saved = getLocalStorageItem<unknown>(key, ISSUE_READ_STORAGE_VERSION, false, []);
+  return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+};
+
+const ExperimentIssuesContent = ({ experimentId, workspace }: { experimentId: string; workspace: string | null }) => {
   const { theme } = useDesignSystemTheme();
   const controls = useIssueListControls();
   const search = useExperimentIssues(experimentId, controls.filters);
@@ -134,6 +142,18 @@ const ExperimentIssuesContent = ({ experimentId }: { experimentId: string }) => 
   const firstIssueId = issues[0]?.issue_id;
   const selectedId = requestedIssueId ?? firstIssueId;
   const detail = useExperimentIssue(experimentId, selectedId);
+  const readStorageKey = `mlflow.issues.read-ids.${JSON.stringify([workspace, experimentId])}`;
+  const [readIssueIds, setReadIssueIds] = useState(() => loadReadIssueIds(readStorageKey));
+  const viewedIssueId = detail.data?.issue_id;
+
+  useEffect(() => {
+    if (viewedIssueId && viewedIssueId === selectedId && !readIssueIds.includes(viewedIssueId)) {
+      // Keep issues already read in another tab when saving this selection.
+      const next = [...new Set([...readIssueIds, ...loadReadIssueIds(readStorageKey), viewedIssueId])];
+      setLocalStorageItem(readStorageKey, ISSUE_READ_STORAGE_VERSION, false, next);
+      setReadIssueIds(next);
+    }
+  }, [readIssueIds, readStorageKey, selectedId, viewedIssueId]);
 
   useEffect(() => {
     if (!search.isLoading && !search.error && !requestedIssueId && firstIssueId) {
@@ -281,6 +301,7 @@ const ExperimentIssuesContent = ({ experimentId }: { experimentId: string }) => 
                     <ExperimentIssueRow
                       issue={issue}
                       isSelected={selectedId === issue.issue_id}
+                      isUnread={issue.status === 'pending' && !readIssueIds.includes(issue.issue_id)}
                       onSelect={() => selectIssue(issue.issue_id)}
                     />
                   </li>
@@ -346,6 +367,11 @@ const ExperimentIssuesContent = ({ experimentId }: { experimentId: string }) => 
             onSearchClear={controls.search.clear}
             isDetecting={isDetectionButtonLoading}
             detectionEnabled={detectionEnabled}
+            lastRun={{
+              startedAt: detection.run?.info.start_time,
+              traceCount: detection.result.total_traces_analyzed,
+              isUnknown: detection.isLoading || Boolean(detection.error) || detection.submissionStalled,
+            }}
             onRunDetection={startDetection}
             onCancelDetection={onCancelDetection}
           />
@@ -480,7 +506,11 @@ const ExperimentIssuesPage = () => {
   if (!experimentId) return null;
   return (
     <IssueTraceDrawerProviders experimentId={experimentId} selectedIssueId={selectedIssueId}>
-      <ExperimentIssuesContent key={`${workspace}:${experimentId}`} experimentId={experimentId} />
+      <ExperimentIssuesContent
+        key={JSON.stringify([workspace, experimentId])}
+        experimentId={experimentId}
+        workspace={workspace}
+      />
     </IssueTraceDrawerProviders>
   );
 };

@@ -1,6 +1,6 @@
 import { type ReactElement } from 'react';
 import { render, type RenderResult } from '@testing-library/react';
-import { DesignSystemProvider } from '@databricks/design-system';
+import { DesignSystemProvider, Notification } from '@databricks/design-system';
 import { IntlProvider } from 'react-intl';
 import { QueryClient, QueryClientProvider } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { testRoute, TestRouter } from '@mlflow/mlflow/src/common/utils/RoutingTestUtils';
@@ -66,13 +66,16 @@ export const renderDatasetsPage = ({
         <MockedReduxStoreProvider state={{ entities: { colorByRunUuid: {} } }}>
           <IntlProvider locale="en">
             <DesignSystemProvider>
-              <SqlWarehouseContextProvider experimentId={experimentId}>
-                <TestRouter
-                  routes={routes.map(({ element, path }) => testRoute(element, path))}
-                  history={history}
-                  initialEntries={[initialUrl]}
-                />
-              </SqlWarehouseContextProvider>
+              <Notification.Provider>
+                <SqlWarehouseContextProvider experimentId={experimentId}>
+                  <TestRouter
+                    routes={routes.map(({ element, path }) => testRoute(element, path))}
+                    history={history}
+                    initialEntries={[initialUrl]}
+                  />
+                </SqlWarehouseContextProvider>
+                <Notification.Viewport />
+              </Notification.Provider>
             </DesignSystemProvider>
           </IntlProvider>
         </MockedReduxStoreProvider>
