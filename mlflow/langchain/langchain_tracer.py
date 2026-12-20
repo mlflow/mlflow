@@ -1,5 +1,6 @@
 import ast
 import logging
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 from uuid import UUID
@@ -15,17 +16,23 @@ from langchain_core.outputs import (
     GenerationChunk,
     LLMResult,
 )
+from opentelemetry import trace as otel_trace
 from tenacity import RetryCallState
 
 import mlflow
 from mlflow.entities import Document as MlflowDocument
 from mlflow.entities import LiveSpan, SpanEvent, SpanStatus, SpanStatusCode, SpanType
-from mlflow.entities.span import NO_OP_SPAN_TRACE_ID
+from mlflow.entities.span import NO_OP_SPAN_TRACE_ID, NoOpSpan
 from mlflow.exceptions import MlflowException
 from mlflow.langchain.utils.chat import convert_lc_message_to_chat_message, parse_token_usage
 from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
 from mlflow.tracing.fluent import start_span_no_context
-from mlflow.tracing.provider import detach_span_from_context, set_span_in_context
+from mlflow.tracing.provider import (
+    detach_span_from_context,
+    get_current_otel_span,
+    safe_set_span_in_context,
+    set_span_in_context,
+)
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils import (
     maybe_set_prediction_context,
@@ -42,6 +49,28 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 _should_attach_span_to_context = ContextVar("should_attach_span_to_context", default=True)
+
+
+@contextmanager
+def _maybe_detach_ended_current_span(parent_span: LiveSpan | None):
+    """
+    Hide an ended span left in the current context while starting a new root span.
+
+    With inline callbacks in async code, a span's end callback can run in a different context
+    than its start callback, so an ended root span can remain the current span in the caller's
+    context. Without a parent span, a new span is started from the current context and would
+    become a child of that ended span instead of the root of a new trace. Keep the ended span's
+    remote parent, if any, so that distributed tracing still links the new trace.
+    """
+    current_span = get_current_otel_span()
+    if parent_span is not None or getattr(current_span, "end_time", None) is None:
+        yield
+        return
+
+    parent = getattr(current_span, "parent", None)
+    otel_span = otel_trace.NonRecordingSpan(parent) if parent and parent.is_remote else None
+    with safe_set_span_in_context(NoOpSpan(otel_span=otel_span or otel_trace.INVALID_SPAN)):
+        yield
 
 
 class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstractClass):
@@ -125,13 +154,15 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
         dependencies_schemas = (
             self._prediction_context.dependencies_schemas if self._prediction_context else None
         )
-        with maybe_set_prediction_context(
-            self._prediction_context
+        parent_span = self._get_parent_span(parent_run_id)
+        with (
+            maybe_set_prediction_context(self._prediction_context),
+            _maybe_detach_ended_current_span(parent_span),
         ):  # When parent_run_id is None, this is root component so start trace
             span = start_span_no_context(
                 name=span_name,
                 span_type=span_type,
-                parent_span=self._get_parent_span(parent_run_id),
+                parent_span=parent_span,
                 inputs=inputs,
                 attributes=serialized_attributes,
                 tags=dependencies_schemas,
