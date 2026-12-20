@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from mlflow.genai.scorers.online.entities import OnlineScoringConfig
 
 from google.protobuf.empty_pb2 import Empty
+from google.protobuf.struct_pb2 import Value
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from packaging.version import Version
 
@@ -1979,17 +1980,15 @@ class RestStore(
             scorer_id=response_proto.scorer_id,
         )
 
-    def _read_scorer_response(self, route, request):
-        self._validate_workspace_support_if_specified()
-        endpoint = f"/api/3.0/mlflow/scorers/{route}"
-        response = http_request(
-            host_creds=self.get_host_creds(),
-            endpoint=endpoint,
-            method="GET",
-            params=message_to_dict(request),
-            raise_on_status=False,
+    def _read_scorer_response(self, route, request) -> dict[str, Any]:
+        # Preserve REST-only tags before converting to the generated scorer proto.
+        response = self._call_endpoint(
+            type(request),
+            message_to_json(request),
+            endpoint=f"/api/3.0/mlflow/scorers/{route}",
+            response_proto=Value(),
         )
-        return verify_rest_response(response, endpoint).json()
+        return message_to_dict(response)
 
     def list_scorers(
         self, experiment_id: str, *, scorer_scope: ScorerListScope | None = None

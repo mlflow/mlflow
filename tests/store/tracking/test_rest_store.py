@@ -3117,9 +3117,10 @@ def test_read_scorer_tags(method, args, route, params, tags):
     if tags is not None:
         record["tags"] = tags
     body = {"scorer": record} if route == "get" else {"scorers": [record]}
-    with mock.patch("mlflow.store.tracking.rest_store.http_request") as request:
-        request.return_value = mock.Mock(status_code=200, text=json.dumps(body))
-        request.return_value.json.return_value = body
+    response = mock.Mock(status_code=200, text=json.dumps(body), headers={})
+    with mock.patch(
+        "mlflow.store.tracking.rest_store.http_request", return_value=response
+    ) as request:
         result = getattr(store, method)(*args)
 
     request.assert_called_once_with(

@@ -1,6 +1,6 @@
 import json
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from mlflow.entities._mlflow_object import _MlflowObject
 from mlflow.protos.service_pb2 import Scorer as ProtoScorer
@@ -185,7 +185,7 @@ class ScorerVersion(_MlflowObject):
         )
 
     @classmethod
-    def _from_json(cls, data: dict) -> "ScorerVersion":
+    def _from_json(cls, data: dict[str, Any]) -> "ScorerVersion":
         proto = ProtoScorer()
         parse_dict(data, proto)
         return cls.from_proto(proto, tags=data.get("tags"))
