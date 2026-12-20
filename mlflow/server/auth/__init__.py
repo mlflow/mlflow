@@ -1749,16 +1749,20 @@ def _optimizer_gateway_endpoint(optimizer_config_json: str) -> str | None:
 
 _OPTIMIZER_ENDPOINT_UNRESOLVED = object()
 
-# Keys that, merged into the reflection model's call kwargs, would send the call somewhere other
-# than the endpoint `reflection_model` names: `model` selects another endpoint on the same
-# gateway, and the rest redirect the request or replace the credentials sent with it.
-_GATEWAY_ROUTING_PARAMS = frozenset({
-    "model",
-    "api_base",
-    "base_url",
-    "api_key",
-    "extra_headers",
-    "custom_llm_provider",
+# Inference parameters that may be merged into a `gateway:/` reflection call. Anything else could
+# route the call away from the endpoint `reflection_model` names (`model`, `api_base`, LiteLLM's
+# `fallbacks`/`model_list`, ...), so it is refused rather than enumerated.
+_GATEWAY_REFLECTION_INFERENCE_PARAMS = frozenset({
+    "temperature",
+    "top_p",
+    "top_k",
+    "max_tokens",
+    "max_completion_tokens",
+    "stop",
+    "seed",
+    "presence_penalty",
+    "frequency_penalty",
+    "reasoning_effort",
 })
 
 
@@ -1778,7 +1782,7 @@ def _optimizer_overrides_gateway_routing(optimizer_config_json: str) -> bool:
         if kwargs is None:
             continue
         # A non-dict could still be merged (e.g. a list of key-value pairs), so refuse it.
-        if not isinstance(kwargs, dict) or _GATEWAY_ROUTING_PARAMS.intersection(kwargs):
+        if not isinstance(kwargs, dict) or kwargs.keys() - _GATEWAY_REFLECTION_INFERENCE_PARAMS:
             return True
     return False
 

@@ -9728,6 +9728,19 @@ def test_optimization_job_requires_use_on_the_reflection_gateway_endpoint(
         ({"gepa_kwargs": {"reflection_lm_kwargs": {"model": "openai/endpoint-2"}}}, False),
         ({"lm_kwargs": {"api_base": "https://example.com"}}, False),
         ({"gepa_kwargs": {"reflection_lm_kwargs": [["model", "openai/endpoint-2"]]}}, False),
+        ({"lm_kwargs": {"fallbacks": ["openai/endpoint-2"]}}, False),
+        (
+            {
+                "gepa_kwargs": {
+                    "reflection_lm_kwargs": {
+                        "temperature": 50,
+                        "fallbacks": [{"model": "openai/endpoint-2", "temperature": 0.5}],
+                    }
+                }
+            },
+            False,
+        ),
+        ({"lm_kwargs": {"model_list": [{"model_name": "endpoint-2"}]}}, False),
     ],
     ids=[
         "lm-kwargs",
@@ -9736,6 +9749,9 @@ def test_optimization_job_requires_use_on_the_reflection_gateway_endpoint(
         "reflection-lm-kwargs-model",
         "lm-kwargs-api-base",
         "reflection-lm-kwargs-pairs",
+        "lm-kwargs-fallbacks",
+        "reflection-lm-kwargs-fallbacks",
+        "lm-kwargs-model-list",
     ],
 )
 def test_optimization_job_refuses_kwargs_that_reroute_the_reflection_gateway_endpoint(
