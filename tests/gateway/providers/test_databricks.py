@@ -1,3 +1,4 @@
+import contextlib
 import json
 from unittest import mock
 
@@ -5,6 +6,7 @@ import pytest
 from fastapi.encoders import jsonable_encoder
 
 from mlflow.gateway.config import EndpointConfig
+from mlflow.gateway.exceptions import AIGatewayException
 from mlflow.gateway.providers.base import PassthroughAction
 from mlflow.gateway.providers.databricks import DatabricksConfig, DatabricksProvider
 from mlflow.gateway.schemas import chat, embeddings
@@ -12,7 +14,9 @@ from mlflow.gateway.schemas import chat, embeddings
 from tests.gateway.tools import (
     MockAsyncResponse,
     MockAsyncStreamingResponse,
+    is_under,
     mock_http_client,
+    requested_proxy_paths,
 )
 
 
@@ -431,3 +435,103 @@ async def test_passthrough_gemini_streaming():
         "https://my-workspace.databricks.com/serving-endpoints/"
         "gemini/v1beta/models/databricks-dbrx-instruct:streamGenerateContent"
     )
+
+
+@pytest.mark.parametrize(
+    ("model_name", "path", "expected_url"),
+    [
+        (
+            "databricks-dbrx-instruct",
+            "chat/completions",
+            "https://my-workspace.databricks.com/serving-endpoints/chat/completions",
+        ),
+        (
+            "databricks-dbrx-instruct",
+            "/serving-endpoints/chat/completions",
+            "https://my-workspace.databricks.com/serving-endpoints/chat/completions",
+        ),
+        (
+            "databricks-dbrx-instruct",
+            "api/2.0/token/create",
+            "https://my-workspace.databricks.com/serving-endpoints/api/2.0/token/create",
+        ),
+        (
+            "main.default.my_model",
+            "v1/chat/completions",
+            "https://my-workspace.databricks.com/ai-gateway/mlflow/v1/chat/completions",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_proxy_posts_under_api_root(model_name, path, expected_url):
+    provider = _make_provider(model_name=model_name)
+    mock_client = mock_http_client(MockAsyncResponse(_chat_response()))
+    payload = {"messages": [{"role": "user", "content": "Hello"}]}
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        result = await provider.proxy(path, payload)
+
+    assert result["id"] == "chatcmpl-db-123"
+    mock_client.post.assert_called_once_with(
+        expected_url, json=payload, timeout=mock.ANY, allow_redirects=False
+    )
+
+
+@pytest.mark.parametrize("model_name", ["databricks-dbrx-instruct", "main.default.my_model"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../api/2.0/token/create",
+        "chat/../../api/2.0/token/create",
+        "./chat/completions",
+        "%2e%2e/api/2.0/token/create",
+        ".%2E/api/2.0/token/create",
+        "chat%2f..%2f..%2fapi/2.0/token/create",
+        "chat\\..\\..\\api",
+        "..?x=1",
+        "..#x",
+        ".\t./api/2.0/token/create",
+        ".%09./api/2.0/token/create",
+        "chat/.\r\n./api",
+        ".%2\tE/api/2.0/token/create",
+        "%2\re%2\ne/api/2.0/token/create",
+    ],
+)
+@pytest.mark.asyncio
+async def test_proxy_rejects_dot_segments(model_name, path):
+    provider = _make_provider(model_name=model_name)
+    mock_client = mock_http_client(MockAsyncResponse(_chat_response()))
+
+    with (
+        mock.patch("aiohttp.ClientSession", return_value=mock_client),
+        pytest.raises(AIGatewayException, match="must not contain"),
+    ):
+        await provider.proxy(path, {})
+
+    mock_client.post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("model_name", "root_path"),
+    [
+        ("databricks-dbrx-instruct", "/serving-endpoints"),
+        ("main.default.my_model", "/ai-gateway/mlflow"),
+    ],
+)
+@pytest.mark.parametrize("shared_guard", [True, False])
+@pytest.mark.asyncio
+async def test_proxy_keeps_every_request_under_api_root(model_name, root_path, shared_guard):
+    provider = _make_provider(model_name=model_name)
+
+    with contextlib.ExitStack() as stack:
+        if not shared_guard:
+            # Disable the guard in send_proxy_request so only the Databricks guard is exercised.
+            mock_check = stack.enter_context(
+                mock.patch("mlflow.gateway.providers.utils._has_dot_segment", return_value=False)
+            )
+        requested = await requested_proxy_paths(lambda path: provider.proxy(path, {}))
+    if not shared_guard:
+        mock_check.assert_called()
+
+    assert ("a/a", f"{root_path}/a/a") in requested
+    assert [(path, url) for path, url in requested if not is_under(url, root_path)] == []

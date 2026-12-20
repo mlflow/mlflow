@@ -536,7 +536,7 @@ highest_accuracy_run = mlflow.search_runs(
     run_view_type=ViewType.ACTIVE_ONLY,
     max_results=1,
     order_by=["metrics.accuracy DESC"],
-)[0]
+).iloc[0]
 ```
 
 #### 4 - Searching All Experiments

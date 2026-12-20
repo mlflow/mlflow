@@ -8,7 +8,6 @@ import boto3
 import pytest
 from botocore.exceptions import ClientError, NoCredentialsError
 from botocore.response import StreamingBody
-from packaging.version import Version
 
 import mlflow
 from mlflow.bedrock.utils import capture_exception
@@ -17,8 +16,6 @@ from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.version import IS_TRACING_SDK_ONLY
 
 from tests.tracing.helper import get_traces
-
-_IS_CONVERSE_API_AVAILABLE = Version(boto3.__version__) >= Version("1.35")
 
 
 def _assert_token_usage_matches(span, expected_usage):
@@ -911,7 +908,6 @@ _CONVERSE_MULTI_MODAL_EXPECTED_CHAT_ATTRIBUTE = [
 ]
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 @pytest.mark.parametrize(
     ("_request", "response", "expected_chat_attr", "expected_tool_attr", "expected_usage"),
     [
@@ -990,7 +986,6 @@ def test_bedrock_autolog_converse(
     _assert_token_usage_matches(span, expected_usage)
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 def test_bedrock_autolog_converse_error():
     mlflow.bedrock.autolog()
 
@@ -1012,7 +1007,6 @@ def test_bedrock_autolog_converse_error():
     assert len(span.events) == 1
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 def test_bedrock_autolog_converse_stream_error():
     mlflow.bedrock.autolog()
 
@@ -1041,7 +1035,6 @@ def test_bedrock_autolog_converse_stream_error():
     assert span.events[0].name == "exception"
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 def test_bedrock_autolog_converse_skip_unsupported_content():
     mlflow.bedrock.autolog()
 
@@ -1069,7 +1062,6 @@ def test_bedrock_autolog_converse_skip_unsupported_content():
     assert span.name == "BedrockRuntime.converse"
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 @pytest.mark.parametrize(
     ("_request", "expected_response", "expected_chat_attr", "expected_tool_attr", "expected_usage"),
     [
@@ -1150,7 +1142,6 @@ def test_bedrock_autolog_converse_stream(
         assert span.llm_cost == expected_cost
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 def test_bedrock_autolog_converse_stream_with_redacted_reasoning():
     mlflow.bedrock.autolog()
 
@@ -1766,7 +1757,6 @@ def test_bedrock_autolog_stream_token_usage_edge_cases(test_case):
     _assert_token_usage_matches(span, test_case["expected_usage"])
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 @pytest.mark.parametrize(
     "test_case",
     CONVERSE_TOKEN_USAGE_EDGE_CASES,
@@ -1831,7 +1821,6 @@ CONVERSE_STREAM_TOKEN_USAGE_EDGE_CASES = [
 ]
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 @pytest.mark.parametrize(
     "test_case",
     CONVERSE_STREAM_TOKEN_USAGE_EDGE_CASES,
