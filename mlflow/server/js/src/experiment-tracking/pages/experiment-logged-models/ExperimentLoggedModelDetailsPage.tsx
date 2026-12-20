@@ -6,6 +6,7 @@ import { ExperimentLoggedModelPageWrapper } from './ExperimentLoggedModelPageWra
 import { ExperimentLoggedModelDetailsNav } from '../../components/experiment-logged-models/ExperimentLoggedModelDetailsNav';
 import { ExperimentLoggedModelDetailsOverview } from '../../components/experiment-logged-models/ExperimentLoggedModelDetailsOverview';
 import { useGetLoggedModelQuery } from '../../hooks/logged-models/useGetLoggedModelQuery';
+import { ExperimentTrashGate } from '../../components/experiment-trash/ExperimentTrashGate';
 import { useGetExperimentQuery } from '../../hooks/useExperimentQuery';
 import { useExperimentKind } from '../../utils/ExperimentKindUtils';
 import React from 'react';
@@ -142,6 +143,7 @@ const ExperimentLoggedModelDetailsPageImpl = () => {
 };
 
 const ExperimentLoggedModelDetailsPage = () => {
+  const { experimentId } = useParams();
   const { theme } = useDesignSystemTheme();
   return (
     <ExperimentLoggedModelPageWrapper>
@@ -154,7 +156,9 @@ const ExperimentLoggedModelDetailsPage = () => {
         }}
       >
         <Spacer shrinks={false} />
-        <ExperimentLoggedModelDetailsPageImpl />
+        <ExperimentTrashGate experimentId={experimentId}>
+          <ExperimentLoggedModelDetailsPageImpl />
+        </ExperimentTrashGate>
         <Spacer shrinks={false} />
       </PageWrapper>
     </ExperimentLoggedModelPageWrapper>
