@@ -61,7 +61,6 @@ const ScorerCardOverflowMenu: React.FC<ScorerCardOverflowMenuProps> = ({ onDelet
 };
 
 interface ScorerCardRendererProps {
-  experimentId: string;
   scorer: ScheduledScorer;
   feedbackCount?: number;
   isExpanded: boolean;
@@ -75,7 +74,6 @@ interface ScorerCardRendererProps {
 }
 
 const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
-  experimentId,
   scorer,
   feedbackCount,
   isExpanded,

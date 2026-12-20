@@ -93,7 +93,6 @@ const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
   return (
     <FormProvider {...form}>
       <ScorerCardRenderer
-        experimentId={experimentId}
         scorer={scorer}
         feedbackCount={feedbackCount}
         isExpanded={isExpanded}
