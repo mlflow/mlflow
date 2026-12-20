@@ -935,6 +935,10 @@
     "defaultMessage": "User",
     "description": "Label for the user id section"
   },
+  "12RlVs": {
+    "defaultMessage": "Close",
+    "description": "Experiment issue detail > Button that opens the menu to resolve an issue or mark it not an issue"
+  },
   "13ogNi": {
     "defaultMessage": "Stay fixed",
     "description": "Experiment issues tab > Intro preview > Monitor for recurrence phase tab"

@@ -57,28 +57,6 @@ export const IssueSeverityGlyph = ({ severity }: { severity: IssueSeverity }) =>
   );
 };
 
-export const IssueStatusMarker = ({ status, compact = false }: { status: IssueStatus; compact?: boolean }) => {
-  const { theme } = useDesignSystemTheme();
-  const backgroundColor = {
-    pending: theme.colors.textValidationDanger,
-    resolved: theme.colors.textValidationSuccess,
-    rejected: theme.colors.textSecondary,
-  }[status];
-
-  return (
-    <span
-      aria-hidden
-      css={{
-        width: compact ? 6 : 7,
-        height: compact ? 6 : 7,
-        flexShrink: 0,
-        borderRadius: theme.borders.borderRadiusFull,
-        backgroundColor,
-      }}
-    />
-  );
-};
-
 export const IssueCompletionIcon = ({ status }: { status: IssueStatus }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
