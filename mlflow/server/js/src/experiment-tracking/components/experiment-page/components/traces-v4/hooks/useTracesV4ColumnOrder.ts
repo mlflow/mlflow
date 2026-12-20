@@ -25,21 +25,24 @@ export const useTracesV4ColumnOrder = (
 ): TracesV4ColumnOrder => {
   const normalizeColumnOrder = useCallback(
     (storedOrder: unknown): string[] => {
-      const candidateOrder = Array.isArray(storedOrder) ? storedOrder : [];
-      const seen = new Set<string>();
-      const normalized: string[] = [];
-      for (const id of [
-        ...candidateOrder,
-        ...(defaultColumnOrder ?? []),
-        ...standardColumnOrder,
-        ...assessmentColumnIds,
-      ]) {
-        if (typeof id === 'string' && (isTraceColumnId(id) || isAssessmentColumnId(id)) && !seen.has(id)) {
-          normalized.push(id);
-          seen.add(id);
+      const isValidColumn = (id: unknown): id is string =>
+        typeof id === 'string' && (isTraceColumnId(id) || isAssessmentColumnId(id));
+      const candidateOrder = Array.isArray(storedOrder) ? storedOrder.filter(isValidColumn) : [];
+      const normalized = [...new Set(candidateOrder)];
+      let insertAt = 0;
+      for (const id of defaultColumnOrder ?? []) {
+        if (!isValidColumn(id)) {
+          continue;
+        }
+        const index = normalized.indexOf(id);
+        if (index < 0) {
+          normalized.splice(insertAt, 0, id);
+          insertAt += 1;
+        } else {
+          insertAt = index + 1;
         }
       }
-      return normalized;
+      return [...new Set([...normalized, ...standardColumnOrder, ...assessmentColumnIds.filter(isValidColumn)])];
     },
     [standardColumnOrder, assessmentColumnIds, defaultColumnOrder],
   );

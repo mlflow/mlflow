@@ -57,7 +57,13 @@ describe('useTracesV4ColumnOrder', () => {
     first.unmount();
 
     const second = renderOrder(['input', 'output', 'assessment:safety', 'assessment:quality', 'tags']);
-    expect(second.result.current.columnOrder.slice(0, 2)).toEqual(['assessment:safety', 'input']);
+    expect(second.result.current.columnOrder).toEqual([
+      'assessment:safety',
+      'assessment:quality',
+      'input',
+      'output',
+      'tags',
+    ]);
     act(() => second.result.current.reset());
     expect(second.result.current.columnOrder).toEqual([
       'input',

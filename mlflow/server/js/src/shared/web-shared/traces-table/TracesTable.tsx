@@ -1128,7 +1128,8 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
             onSortDescending={isSortable ? () => sortComparison(columnId, 'desc') : noop}
             // Session comparisons always show the grouped leading columns, so they can't be hidden.
             onHide={
-              isSessionComparison && GROUPED_LEADING_COLUMNS.includes(columnId as TraceColumnId)
+              (isSessionComparison && GROUPED_LEADING_COLUMNS.includes(columnId as TraceColumnId)) ||
+              (!isSessionComparison && columnId === 'input')
                 ? undefined
                 : () => onHideColumn(columnId)
             }

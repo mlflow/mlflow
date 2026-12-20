@@ -314,7 +314,9 @@ const EvalRunComparisonTracesV4Content = (props: EvalRunComparisonTracesV4TableP
   );
   const visibleColumns = useMemo<TraceColumnId[]>(() => {
     const visible = columns.visibleColumns.filter(isShownColumn);
-    return isGroupedBySession ? [...new Set<TraceColumnId>(['session', ...visible, 'input', 'output'])] : visible;
+    return isGroupedBySession
+      ? [...new Set<TraceColumnId>(['session', ...visible, 'input', 'output'])]
+      : [...new Set<TraceColumnId>(['input', ...visible])];
   }, [columns.visibleColumns, isGroupedBySession]);
   const filterableColumns = useMemo(
     () => [
