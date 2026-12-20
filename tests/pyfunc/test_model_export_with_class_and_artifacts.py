@@ -1765,7 +1765,7 @@ def test_streamable_model_save_load(iris_data, tmp_path):
     assert list(stream_result) == ["test1", "test2"]
 
 
-def test_streamable_model_save_load(tmp_path):
+def test_streamable_model_save_load_from_code(tmp_path):
     pyfunc_model_path = os.path.join(tmp_path, "pyfunc_model")
 
     mlflow.pyfunc.save_model(
@@ -2222,6 +2222,28 @@ def test_pyfunc_as_code_log_and_load_with_path():
     model_input = "asdf"
     expected_output = f"This was the input: {model_input}"
     assert loaded_model.predict(model_input) == expected_output
+
+
+@pytest.mark.parametrize(
+    "saved_model_code_path",
+    [
+        r"C:\Users\user\project\python_model.py",
+        "/home/user/project/python_model.py",
+    ],
+)
+def test_pyfunc_as_code_load_with_model_code_path_saved_on_another_os(
+    tmp_path, saved_model_code_path
+):
+    model_path = tmp_path / "model"
+    mlflow.pyfunc.save_model(model_path, python_model="tests/pyfunc/sample_code/python_model.py")
+    mlmodel_path = model_path / "MLmodel"
+    model = Model.load(mlmodel_path)
+    model.flavors["python_function"]["model_code_path"] = saved_model_code_path
+    model.save(mlmodel_path)
+
+    loaded_model = mlflow.pyfunc.load_model(model_path)
+    model_input = "asdf"
+    assert loaded_model.predict(model_input) == f"This was the input: {model_input}"
 
 
 def test_pyfunc_as_code_with_config(tmp_path):

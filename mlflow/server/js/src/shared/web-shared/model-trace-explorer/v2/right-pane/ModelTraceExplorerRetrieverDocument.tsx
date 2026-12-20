@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useRevealTraceSearchMatch } from '../ModelTraceExplorerSearchHighlights';
 
 import { ModelTraceExplorerRetrieverDocumentFull } from './ModelTraceExplorerRetrieverDocumentFull';
 import { ModelTraceExplorerRetrieverDocumentPreview } from './ModelTraceExplorerRetrieverDocumentPreview';
@@ -15,6 +16,7 @@ export function ModelTraceExplorerRetrieverDocument({
   relevanceAssessment?: FeedbackAssessment;
 }): JSX.Element {
   const [expanded, setExpanded] = useState(false);
+  useRevealTraceSearchMatch(text, setExpanded);
   const metadataTags = createListFromObject(metadata);
 
   return expanded ? (

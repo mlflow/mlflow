@@ -70,7 +70,7 @@ from mlflow.gateway.providers.base import (
     PassthroughAction,
     TrafficRouteProvider,
 )
-from mlflow.gateway.providers.utils import provider_call_duration_ms
+from mlflow.gateway.providers.utils import provider_call_duration_ms, validate_proxy_path
 from mlflow.gateway.schemas import chat, embeddings, models
 from mlflow.gateway.ssrf import upstream_ssrf_protection
 from mlflow.gateway.tracing_utils import (
@@ -693,7 +693,7 @@ def _create_provider(
                 endpoint_type=endpoint_type,
             )
             configs.append(gateway_endpoint_config)
-            weights.append(int(model_config.weight * 100))  # Convert to percentage
+            weights.append(model_config.weight)
 
         primary_provider = TrafficRouteProvider(
             configs=configs,
@@ -783,6 +783,7 @@ def _create_provider_from_endpoint_name(
     enable_tracing: bool = True,
     *,
     system_one_route: bool = False,
+    endpoint_config: GatewayEndpointConfig | None = None,
 ) -> tuple[BaseProvider, GatewayEndpointConfig]:
     """
     Create a provider from an endpoint name.
@@ -793,11 +794,14 @@ def _create_provider_from_endpoint_name(
         endpoint_type: Endpoint type (chat or embeddings).
         enable_tracing: If True, enables MLflow tracing for provider calls.
         system_one_route: Whether the provider is being created for the System One route.
+        endpoint_config: The endpoint's config if the caller already resolved it in this
+            request, so it isn't resolved (and its tracing settings checked) a second time.
 
     Returns:
         Tuple of (provider instance, endpoint config)
     """
-    endpoint_config = get_endpoint_config(endpoint_name=endpoint_name, store=store)
+    if endpoint_config is None:
+        endpoint_config = get_endpoint_config(endpoint_name=endpoint_name, store=store)
     _validate_system_one_endpoint(endpoint_config, system_one_route=system_one_route)
     _enable_upstream_ssrf_protection(endpoint_config)
     return _create_provider(
@@ -920,7 +924,7 @@ async def invocations(endpoint_name: str, request: Request):
             raise HTTPException(status_code=400, detail=f"Invalid chat payload: {e!s}")
 
         provider, endpoint_config = _create_provider_from_endpoint_name(
-            store, endpoint_name, endpoint_type
+            store, endpoint_name, endpoint_type, endpoint_config=endpoint_config
         )
 
         if payload.stream:
@@ -1006,7 +1010,7 @@ async def invocations(endpoint_name: str, request: Request):
             raise HTTPException(status_code=400, detail=f"Invalid embeddings payload: {e!s}")
 
         provider, endpoint_config = _create_provider_from_endpoint_name(
-            store, endpoint_name, endpoint_type
+            store, endpoint_name, endpoint_type, endpoint_config=endpoint_config
         )
 
         return await maybe_traced_gateway_call(
@@ -1314,34 +1318,37 @@ async def openai_passthrough_embeddings(request: Request):
     _check_budget_limit(store, endpoint_config, request, workspace)
     guardrails, auth_headers = _get_guardrails_and_auth(store, endpoint_config, request)
 
-    try:
+    # Guardrails run inside the traced call, as on the other routes, so their spans nest
+    # under the gateway span and follow the endpoint's tracing mode (e.g. exclude_content).
+    async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
             body,
             auth_headers=auth_headers,
             usage_tracking=endpoint_config.usage_tracking,
         )
+        # Post-LLM guardrails are skipped for embeddings: responses are float vectors
+        # that content judges cannot meaningfully evaluate.
+        return await provider.passthrough(
+            action=PassthroughAction.OPENAI_EMBEDDINGS, payload=body, headers=headers
+        )
+
+    try:
+        return await maybe_traced_gateway_call(
+            _guarded_passthrough,
+            endpoint_config,
+            user_metadata,
+            request_headers=headers,
+            request_type=GatewayRequestType.PASSTHROUGH_MODEL_OPENAI_EMBEDDINGS,
+            on_complete=make_budget_on_complete(
+                store,
+                workspace,
+                endpoint_id=endpoint_config.endpoint_id,
+                username=_get_request_username(request),
+            ),
+        )(body)
     except GuardrailViolation as e:
         raise HTTPException(status_code=400, detail=str(e))
-
-    traced_passthrough = maybe_traced_gateway_call(
-        provider.passthrough,
-        endpoint_config,
-        user_metadata,
-        request_headers=headers,
-        request_type=GatewayRequestType.PASSTHROUGH_MODEL_OPENAI_EMBEDDINGS,
-        on_complete=make_budget_on_complete(
-            store,
-            workspace,
-            endpoint_id=endpoint_config.endpoint_id,
-            username=_get_request_username(request),
-        ),
-    )
-    # Post-LLM guardrails are skipped for embeddings: responses are float vectors
-    # that content judges cannot meaningfully evaluate.
-    return await traced_passthrough(
-        action=PassthroughAction.OPENAI_EMBEDDINGS, payload=body, headers=headers
-    )
 
 
 @gateway_router.post(PASSTHROUGH_ROUTES[PassthroughAction.TYPESAFE_SYSTEM_ONE], response_model=None)
@@ -1886,6 +1893,9 @@ async def raw_proxy(endpoint_name: str, path: str, request: Request):
             "messages": [{"role": "user", "content": "Hello"}]
         }
     """
+    # Reject before guardrails run or the provider is dispatched, so a rejected path never
+    # incurs judge charges and every provider returns the same error.
+    validate_proxy_path(path)
     body = await _get_request_body(request)
     user_metadata = _get_user_metadata(request)
     store = _get_store()

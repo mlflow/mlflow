@@ -195,7 +195,10 @@ from mlflow.utils.rest_utils import (
     http_request,
     verify_rest_response,
 )
-from mlflow.utils.validation import _resolve_experiment_ids_and_locations
+from mlflow.utils.validation import (
+    _resolve_experiment_ids_and_locations,
+    validate_delete_traces_parameters,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -491,13 +494,14 @@ class RestStore(
         )
         return trace_info_v2.to_v3()
 
-    def _delete_traces(
+    def delete_traces(
         self,
         experiment_id: str,
         max_timestamp_millis: int | None = None,
         max_traces: int | None = None,
         trace_ids: list[str] | None = None,
     ) -> int:
+        validate_delete_traces_parameters(max_timestamp_millis, max_traces, trace_ids)
         # If deleting by trace_ids, split into batches to avoid hitting the
         # Databricks server limit
         if trace_ids:
@@ -869,7 +873,7 @@ class RestStore(
             name: The updated name of the assessment.
             expectation: The updated expectation value of the assessment.
             feedback: The updated feedback value of the assessment.
-            rationale: The updated rationale of the feedback. Not applicable for expectations.
+            rationale: The updated rationale of the assessment.
             metadata: Additional metadata for the assessment.
         """
         if expectation is not None and feedback is not None:
@@ -1138,7 +1142,7 @@ class RestStore(
             experiment_id: The experiment whose traces to analyze.
             filter_string: Restricts the run to traces matching this ``search_traces`` filter.
             model: The model to analyze traces with, as ``"<provider>:/<model>"`` or
-                ``"gateway:/<endpoint>"``.
+                ``"gateway:/<endpoint>"``. Required.
             trace_ids: The IDs of the traces to analyze. Cannot be combined with
                 ``filter_string``.
             idempotency_token: Makes the request safe to retry: a request with the same token
@@ -1147,6 +1151,12 @@ class RestStore(
         Returns:
             The run, which has just started.
         """
+        # The server refuses a request without a model too. Refusing it here says what to pass.
+        if not model:
+            raise MlflowException.invalid_parameter_value(
+                "`model` is required to detect issues on an MLflow tracking server. Pass it as "
+                "'<provider>:/<model>' or 'gateway:/<endpoint>'."
+            )
         req_body = message_to_json(
             DetectIssues(
                 experiment_id=experiment_id,

@@ -6,11 +6,17 @@ disable-model-invocation: false
 
 # GitHub Actions Workflow Guidelines
 
-## Name Steps When the Name Adds Information
+## Scope
 
-GitHub Actions UI shows only the first line of an unnamed `run:` step. Add a short,
-action-oriented `name:` when it explains the whole step better than that line,
-even if the first command is clear:
+Check [`.github/policy.rego`](../../../.github/policy.rego) before adding or
+removing guidance. Omit a rule only if Conftest fully enforces it. Keep guidance
+and examples for cases Conftest misses.
+
+## Name Steps When It Clarifies Their Purpose
+
+The Actions UI shows only the first line of an unnamed `run:` step. Add a short,
+action-oriented `name:` if that line misses part of the step's purpose, even
+when the first command is clear.
 
 ```yaml
 # Bad: the GitHub Actions UI shows only the condition.
@@ -27,18 +33,15 @@ even if the first command is clear:
     fi
 ```
 
-Omit a name that merely restates a self-explanatory command, such as
-`Install dependencies` for `npm ci`. An action path like
-`./.github/actions/setup-python` can also speak for itself. Keep names concise;
-the job name often supplies enough context.
+Skip names that repeat a clear command (e.g., `Install dependencies` for
+`npm ci`), action path (e.g., `./.github/actions/setup-python`), or job name.
 
-## Reinvent the Wheel When It's Cheap
+## Prefer Scripts for Simple Tasks
 
-Prefer a small `run:` step or repository script over a third-party action when
-the behavior is straightforward and cheap to implement and maintain. Use tools
-already available in the job, such as `gh`, `curl`, or Python. A few lines of
-code can avoid another dependency to audit, pin, and update, reduce exposure to
-supply chain attacks, and skip the action's download overhead.
+For simple tasks, use a short `run:` step or repository script with tools
+already available in the job, such as `gh`, `curl`, or Python. This reduces
+supply chain risk and saves the cost of auditing, pinning, updating, and
+downloading another action.
 
 ```yaml
 # Bad: adds a dependency just to label a PR
@@ -59,9 +62,9 @@ be costly or error-prone to reproduce.
 
 ## Use `ubuntu-slim` for Lightweight Tasks
 
-Prefer `ubuntu-slim` over `ubuntu-24.04` for simple jobs (e.g., labeling, commenting, notifications).
-
-Note: `ubuntu-slim` has a 15-minute timeout limit. Use `ubuntu-24.04` for long-running jobs (e.g., polling).
+Prefer `ubuntu-slim` for lightweight jobs like labeling, commenting, and
+notifications. Use `ubuntu-24.04` for jobs like polling that may exceed
+`ubuntu-slim`'s 15-minute limit.
 
 ```yaml
 # Bad
@@ -71,9 +74,10 @@ runs-on: ubuntu-24.04
 runs-on: ubuntu-slim
 ```
 
-## Use Workflow Context Instead of Fetching
+## Read Event Data from the `github` Context
 
-If the trigger event already carries the data, read it from the `github` context instead of calling `gh` or `actions/github-script`. Extra API calls burn rate-limit budget and add a flaky network hop for nothing.
+Read event data from the `github` context. Fetching it again with `gh` or
+`actions/github-script` consumes API quota and adds a network failure point.
 
 ```yaml
 # Bad
@@ -89,14 +93,53 @@ If the trigger event already carries the data, read it from the `github` context
   run: echo "$HEAD_SHA"
 ```
 
-Only fetch when the data isn't in the payload (e.g., check runs, review threads, changed files on `issue_comment`).
+Fetch only missing data, such as check runs, review threads, or changed files
+on `issue_comment`.
 
-## Prefer Job Conditions Over Shell Guards
+## Link to Specific Run Attempts
 
-When a condition determines whether a job has any work and can be evaluated
-from workflow contexts, use a job-level `if` instead of starting a `run` script
-and checking the condition in the shell. GitHub can then skip the job without
-provisioning a runner.
+In logs and issue or PR comments, link to the specific run attempt. Reruns
+reuse the run ID, so links without `/attempts/<number>` can lead to different
+logs.
+
+```yaml
+env:
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+```
+
+When linking to another run, use that run's `html_url` and `run_attempt`.
+Append `/attempts/<number>` before any query string or fragment.
+
+## Check Annotations for Job Timeouts
+
+When a job exceeds `timeout-minutes`, GitHub Actions can set the job's
+`conclusion` to `cancelled`. Checking only for `timed_out` can miss these cases.
+To distinguish a timeout from other cancellations, look for
+`exceeded the maximum execution time` in the job's check run annotations.
+When using `GITHUB_TOKEN`, add `checks: read` to the job's `permissions` block.
+
+```bash
+gh api --paginate "repos/$GITHUB_REPOSITORY/check-runs/$job_id/annotations" \
+  --jq '.[].message'
+```
+
+## Budget for Shared `GITHUB_TOKEN` Rate Limits
+
+On GitHub Enterprise Cloud, all workflows in `mlflow/mlflow` share these
+hourly `GITHUB_TOKEN` limits (check with `gh api rate_limit`).
+
+| API                                                                                                                                           | Limit per hour  |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| [REST](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#primary-rate-limit-for-github_token-in-github-actions) | 15,000 requests |
+| [GraphQL](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#primary-rate-limit)                    | 10,000 points   |
+
+Before adding scheduled API calls or loops, estimate hourly usage and keep it
+to a small fraction of the shared budget.
+
+## Prefer Job-Level `if` Over Shell Guards
+
+If workflow contexts tell you whether a job has work, use a job-level `if` so
+GitHub can skip the job before provisioning a runner.
 
 ```yaml
 # Bad: every opened issue provisions a runner before checking its title
@@ -120,14 +163,13 @@ jobs:
       - run: gh issue edit ... --add-label bug
 ```
 
-Keep the condition inside `run` when it depends on information produced on the
-runner or a command's result and cannot be evaluated as a workflow expression.
+Keep guards in `run` when they need runner data or command results unavailable
+to workflow expressions.
 
-## Prefer `gh` CLI over `actions/github-script`
+## Prefer `gh` Over `actions/github-script`
 
-For simple GitHub API operations (commenting, labeling, cancelling runs, etc.),
-use `gh` CLI instead of `actions/github-script`. It avoids the need for
-`actions/checkout` and JavaScript boilerplate.
+Use `gh` for simple operations like commenting, labeling, or cancelling runs.
+It avoids checkout and JavaScript boilerplate.
 
 ```yaml
 # Bad
@@ -147,26 +189,26 @@ use `gh` CLI instead of `actions/github-script`. It avoids the need for
 
 ## Benchmark GraphQL Queries to Avoid Timeouts
 
-GitHub terminates any GraphQL request that runs longer than 10 seconds and
-returns a `502` or `504`. A timeout also deducts extra points from the primary
-rate limit for the next hour
-([docs](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#timeouts)).
-Nested connections multiply the work, so a query that is fast on a small PR can
-time out on a large one.
+GitHub [times out GraphQL requests after 10 seconds](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api#timeouts),
+returns `502` or `504`, and deducts extra points for the next hour. Nested
+connections multiply the work, so a query can slow down sharply on large PRs.
 
-Before adding a GraphQL query to a workflow, time it against realistic inputs,
-including some large ones (e.g., a PR with many review threads):
+Before adding a query, time it on realistic inputs, including large PRs with
+many review threads.
 
 ```bash
 time gh api graphql -F owner=mlflow -F repo=mlflow -F number=12345 -f query='...' > /dev/null
 ```
 
-If it is not comfortably under the limit, lower `first`/`last` and paginate,
+If timings approach or exceed the limit, lower `first`/`last` and paginate,
 reduce nesting, request fewer fields, or split the query.
 
-## Prefer `GITHUB_TOKEN` When Its Scope and Trigger Behavior Are Sufficient
+## Default to `GITHUB_TOKEN`
 
-Use `${{ secrets.GITHUB_TOKEN }}` by default for operations in the current repository when its job-level permissions are sufficient. Use `actions/create-github-app-token` when access to other repositories or separately scoped credentials is required, or when the resulting GitHub event must trigger another workflow. Events created with `GITHUB_TOKEN` [generally do not trigger workflow runs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+Default to `${{ secrets.GITHUB_TOKEN }}` when job permissions suffice in the
+current repository. Use `actions/create-github-app-token` for cross-repository
+access, separately scoped credentials, or events that must trigger another
+workflow. Events from `GITHUB_TOKEN` [generally do not trigger workflows](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
 
 ```yaml
 # Bad: this comment does not need to trigger another workflow
@@ -186,10 +228,8 @@ Use `${{ secrets.GITHUB_TOKEN }}` by default for operations in the current repos
 
 ## Prefer the Shared Setup Actions
 
-Set up toolchains through the composite actions in `.github/actions/` rather than
-calling the upstream actions directly. Each one centralizes the pinned version and
-the env defaults every job expects, so an upstream bump stays a one-line change
-instead of a repo-wide sweep.
+Use the composite actions in `.github/actions/` to share environment defaults
+and keep each upstream version pin in one place.
 
 | Toolchain       | Action                           |
 | --------------- | -------------------------------- |
@@ -205,14 +245,14 @@ instead of a repo-wide sweep.
 - uses: ./.github/actions/setup-python
 ```
 
-Local action paths resolve relative to `$GITHUB_WORKSPACE`, so a workflow that
-checks the repo out into a subdirectory needs that prefix
-(`./mlflow/.github/actions/setup-python`). Never point it at a PR head checkout:
-that runs author-controlled code with whatever secrets the workflow holds.
+Local action paths resolve from `$GITHUB_WORKSPACE`. Include any checkout
+subdirectory (e.g., `./mlflow/.github/actions/setup-python`). Never run a local
+action from a PR head checkout. Author-controlled code could access job secrets.
 
-## Use `sparse-checkout` When Only a Subset of Files Is Needed
+## Use `sparse-checkout` for Partial Checkouts
 
-When a workflow only needs a small subset of the repo (e.g., a single script under `.github/`), pass `sparse-checkout` to `actions/checkout` instead of cloning the whole tree. A full checkout of this repo takes around 10 seconds on average; a sparse checkout finishes in a fraction of that.
+Use `sparse-checkout` when a job needs only a few files or directories.
+A full checkout averages about 10 seconds in this repository.
 
 ```yaml
 # Bad: clones the entire repo just to run one script
@@ -228,7 +268,7 @@ When a workflow only needs a small subset of the repo (e.g., a single script und
 - run: bash .github/scripts/my-script.sh
 ```
 
-When listing directories, leave cone mode on (the default):
+Keep the default cone mode for directories.
 
 ```yaml
 - uses: actions/checkout@...
@@ -238,21 +278,21 @@ When listing directories, leave cone mode on (the default):
       dev
 ```
 
-Set `sparse-checkout-cone-mode: false` only when you need to target individual files or non-prefix glob patterns.
+Set `sparse-checkout-cone-mode: false` only for individual files or non-prefix
+glob patterns.
 
-## `pipefail` Is Already On
+## Skip Redundant `pipefail` in `shell: bash` Steps
 
-Every workflow in this repo sets top-level `defaults.run.shell: bash` (enforced by [`.github/policy.rego`](../../../.github/policy.rego)). GitHub Actions runs `shell: bash` as `bash --noprofile --norc -eo pipefail {0}`, so `pipefail` is already enabled. Don't ask for `set -o pipefail` in workflow `run:` steps. ([docs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#defaultsrunshell))
+GitHub Actions [runs `shell: bash` steps](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#defaultsrunshell)
+with `bash --noprofile --norc -eo pipefail {0}`, including steps that inherit
+`defaults.run.shell: bash`. Don't request redundant `set -o pipefail` commands.
 
-## Mask Secrets Generated Mid-Job
+## Mask Generated Secrets Immediately
 
-Values that come from `secrets.*` are masked automatically. Anything a step
-mints at runtime (an OAuth token exchanged over `curl`, a random passphrase, a
-value decoded out of another secret) is not, so the first command that echoes it
-prints it in clear text. Emit
+GitHub automatically masks `secrets.*`. For runtime secrets (e.g., exchanged
+OAuth tokens, random passphrases, or decoded secrets), emit
 [`::add-mask::`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#masking-a-value-in-a-log)
-the moment the value exists, before it reaches `$GITHUB_OUTPUT` or any other
-command.
+immediately, before passing the value to `$GITHUB_OUTPUT` or any other command.
 
 ```yaml
 # Bad: nothing stops a later command from printing the token
@@ -267,21 +307,17 @@ command.
     echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
 ```
 
-`set -x` needs separate care: xtrace prints the assignment itself, so the value
-is in the log before the mask can register. Don't enable it in a step that mints
-a secret.
+Avoid `set -x` in steps that generate secrets. It logs the assignment before
+masking takes effect.
 
-The mask covers only the job that registered it, and a masked value cannot be
-handed to another job through job-level `outputs`: GitHub redacts it on the
-runner. Mint and mask it again in the job that needs it.
+Masks apply only within a job. Runners redact masked job outputs, so mint and
+mask the secret again in each job that needs it.
 
 ## Never Write Secrets to `$GITHUB_ENV`
 
-`$GITHUB_ENV` promotes a value into the environment of every later step in the
-job, and of every process those steps spawn (third-party actions, `npm install`
-lifecycle scripts, the test suite). Hand it to the consuming step through
-`$GITHUB_OUTPUT` and a step-level `env:` block instead, so a step that has no
-use for the secret never holds it.
+Every later step and child process inherits values in `$GITHUB_ENV`, including
+third-party actions, `npm install` scripts, and tests. Pass generated secrets
+through `$GITHUB_OUTPUT` to the consuming step's `env:` block.
 
 ```yaml
 # Bad: the test step inherits a token it never asked for
@@ -305,16 +341,14 @@ use for the secret never holds it.
 - run: uv run pytest tests/ # no $TOKEN in its environment
 ```
 
-The same holds for a secret that comes straight from `secrets.*`: put it in the
-consuming step's `env:` block rather than exporting it job-wide.
+Scope `secrets.*` values to the consuming step's `env:` block too.
 
 ## Run Independent Steps in Parallel
 
 Group independent steps under
 [`parallel`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsparallel)
-to overlap their execution and reduce elapsed job time. The job waits for all
-steps in the group to finish before continuing. For example, install JavaScript
-and Python dependencies concurrently:
+to reduce job time. The job waits for the whole group to finish. For example,
+install JavaScript and Python dependencies concurrently.
 
 ```yaml
 - parallel:
@@ -324,6 +358,6 @@ and Python dependencies concurrently:
         uv sync
 ```
 
-Complete shared prerequisites before the group. Only group steps that do not
-depend on each other's outputs or side effects, and avoid concurrent writes to
-the same files or package-manager state. Keep dependent work sequential.
+Run shared prerequisites first. Keep steps sequential if they depend on each
+other's outputs or side effects, or write to the same files or package-manager
+state.

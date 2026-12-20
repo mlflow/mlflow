@@ -318,19 +318,26 @@ export function ModelTraceExplorerDefaultSpanView({
     return (
       <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
         {displayedFields.map(({ key, value }, index) => (
-          <ModelTraceExplorerFieldRenderer
+          <div
             key={key || index}
-            title={key}
-            data={value}
-            comparisonData={counterpartFields.get(key)}
-            comparisonRole={comparisonRole}
-            comparisonEnabled={Boolean(comparisonRole)}
-            renderMode="default"
-            assessments={activeSpan?.assessments}
-            searchFilter={searchFilter}
-            activeMatch={activeMatch}
-            containsActiveMatch={isActiveMatchSpan && activeMatch?.section === section && activeMatch.key === key}
-          />
+            css={{ display: 'contents' }}
+            data-trace-search-section={section}
+            data-trace-search-key={key}
+            data-trace-search-field-title={key}
+          >
+            <ModelTraceExplorerFieldRenderer
+              title={key}
+              data={value}
+              comparisonData={counterpartFields.get(key)}
+              comparisonRole={comparisonRole}
+              comparisonEnabled={Boolean(comparisonRole)}
+              renderMode="default"
+              assessments={activeSpan?.assessments}
+              searchFilter={searchFilter}
+              activeMatch={activeMatch}
+              containsActiveMatch={isActiveMatchSpan && activeMatch?.section === section && activeMatch.key === key}
+            />
+          </div>
         ))}
       </div>
     );
@@ -398,7 +405,13 @@ export function ModelTraceExplorerDefaultSpanView({
       if (section === 'inputs' && inputChatMessages.length > 0) {
         return (
           <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
-            <ModelTraceExplorerChatSections messages={inputChatMessages} />
+            <div
+              css={{ display: 'contents' }}
+              data-trace-search-section="inputs"
+              data-trace-search-key={inputList.find(({ key }) => CHAT_FIELD_KEYS.inputs.has(key))?.key ?? ''}
+            >
+              <ModelTraceExplorerChatSections messages={inputChatMessages} />
+            </div>
             {renderNonChatFields(section, inputList, inputHasTopLevelChatPayload)}
           </div>
         );
@@ -407,7 +420,13 @@ export function ModelTraceExplorerDefaultSpanView({
       if (section === 'outputs' && outputChatMessages.length > 0) {
         return (
           <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
-            <ModelTraceExplorerConversation messages={outputChatMessages} />
+            <div
+              css={{ display: 'contents' }}
+              data-trace-search-section="outputs"
+              data-trace-search-key={outputList.find(({ key }) => CHAT_FIELD_KEYS.outputs.has(key))?.key ?? ''}
+            >
+              <ModelTraceExplorerConversation messages={outputChatMessages} />
+            </div>
             {renderNonChatFields(section, outputList, outputHasTopLevelChatPayload)}
           </div>
         );
@@ -472,6 +491,7 @@ export function ModelTraceExplorerDefaultSpanView({
           headerPadding={`${theme.spacing.xs}px 0`}
           contentPadding={`${theme.spacing.xs}px 0`}
           sectionKey="tools"
+          searchContent={activeSpan.chatTools}
           title={
             <span css={{ display: 'flex', alignItems: 'center', width: '100%' }}>
               <FormattedMessage defaultMessage="Tools" description="Title of the available chat tools section" />
@@ -491,7 +511,11 @@ export function ModelTraceExplorerDefaultSpanView({
             </span>
           }
         >
-          <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+          <div
+            css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}
+            data-trace-search-section="inputs"
+            data-trace-search-key="tools"
+          >
             {activeSpan.chatTools?.map((tool) => (
               <ModelTraceExplorerChatTool key={tool.function.name} tool={tool} />
             ))}
@@ -507,6 +531,7 @@ export function ModelTraceExplorerDefaultSpanView({
           headerPadding={`${theme.spacing.xs}px 0`}
           contentPadding={`${theme.spacing.xs}px 0`}
           sectionKey="input"
+          searchContent={activeSpan.inputs}
           title={renderSectionTitle(
             'inputs',
             <>
@@ -528,6 +553,7 @@ export function ModelTraceExplorerDefaultSpanView({
           headerPadding={`${theme.spacing.xs}px 0`}
           contentPadding={`${theme.spacing.xs}px 0`}
           sectionKey="output"
+          searchContent={activeSpan.outputs}
           title={renderSectionTitle(
             'outputs',
             <>
