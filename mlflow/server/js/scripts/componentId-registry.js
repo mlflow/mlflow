@@ -1216,7 +1216,6 @@ module.exports = {
   "mlflow.experiment-scorers.traces-view-judge-search": "",
   "mlflow.experiment-scorers.traces-view-judge-select-modal": "",
   "mlflow.experiment-scorers.traces-view-judge-template": "",
-  "mlflow.experiment-scorers.traces-view-judge-type-filter": "",
 
   // -- mlflow.experiment-side-nav --
   "mlflow.experiment-side-nav.classic-ml.models": "",

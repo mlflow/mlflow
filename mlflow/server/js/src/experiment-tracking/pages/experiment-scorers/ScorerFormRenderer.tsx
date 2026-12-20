@@ -35,6 +35,7 @@ interface ScorerFormRendererProps {
   };
   componentError: string | null;
   handleCancel: () => void;
+  cancelLabel?: React.ReactNode;
   isSubmitDisabled: boolean;
   experimentId: string;
   initialSelectedItemIds?: string[];
@@ -87,6 +88,7 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
   mutation,
   componentError,
   handleCancel,
+  cancelLabel,
   isSubmitDisabled,
   experimentId,
   initialSelectedItemIds,
@@ -250,7 +252,7 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
           componentId="codegen_no_dynamic_mlflow_web_js_src_experiment_tracking_pages_experiment_scorers_scorerformrenderer_293"
           onClick={handleCancel}
         >
-          <FormattedMessage defaultMessage="Cancel" description="Cancel button text" />
+          {cancelLabel ?? <FormattedMessage defaultMessage="Cancel" description="Cancel button text" />}
         </Button>
         {/* Hide submit button for custom-code in create mode since it's always disabled */}
         {!(scorerType === 'custom-code' && mode === SCORER_FORM_MODE.CREATE) && (
