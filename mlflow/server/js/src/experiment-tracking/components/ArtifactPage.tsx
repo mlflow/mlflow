@@ -339,7 +339,17 @@ const mapStateToProps = (state: any, ownProps: ArtifactPageOwnProps & WithRouter
   // `/experiments/123/runs/321/artifactPath/models/requirements.txt`
   // is getting transformed into
   // `models/requirements.txt`
-  const initialSelectedArtifactPath = initialSelectedArtifactPathMatch?.[1] || undefined;
+  const initialSelectedArtifactPath =
+    initialSelectedArtifactPathMatch?.[1]
+      ?.split('/')
+      .map((segment) => {
+        try {
+          return decodeURIComponent(segment);
+        } catch {
+          return segment;
+        }
+      })
+      .join('/') || undefined;
 
   const { apis } = state;
   const artifactRootUri = isFallbackToLoggedModelArtifacts

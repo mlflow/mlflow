@@ -9643,6 +9643,10 @@
     "defaultMessage": "Scan your traces to surface failure modes, quality regressions, and cost anomalies, then triage and fix them in one place.",
     "description": "Experiment issues tab > Empty state description before detection has been run"
   },
+  "RMl4d2": {
+    "defaultMessage": "View all",
+    "description": "Link in the evaluation run sidebar that opens the run's artifacts tab in a new tab"
+  },
   "RNxPRF": {
     "defaultMessage": "{column} {outcome} in {run}",
     "description": "Evaluation comparison outcome filter summary"
@@ -10646,6 +10650,10 @@
   "URGtLz": {
     "defaultMessage": "Tool Performance Summary",
     "description": "Title for the tool performance summary section"
+  },
+  "URVry/": {
+    "defaultMessage": "Artifacts",
+    "description": "Heading for the run's top-level artifacts in the evaluation run sidebar"
   },
   "USJvtX": {
     "defaultMessage": "Automatic evaluation is only available for judges that use gateway endpoints.",
