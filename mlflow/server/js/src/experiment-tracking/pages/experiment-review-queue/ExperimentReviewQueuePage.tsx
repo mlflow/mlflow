@@ -553,6 +553,9 @@ const ExperimentReviewQueuePage = () => {
       />
     );
   } else if (openItemId && openItem) {
+    const assignees = openItem.assignees ?? [];
+    const assignedToAnotherReviewer =
+      authAvailable && assignees.length > 0 && !assignees.some((user) => sameUser(user, reviewer));
     const openCustomViewCreation =
       canEdit && experimentId
         ? () =>
@@ -578,11 +581,14 @@ const ExperimentReviewQueuePage = () => {
             // Treat an unresolved reviewer like an in-flight write so the complete /
             // decline controls stay disabled until `completed_by` is trustworthy.
             isSettingStatus={isSettingStatus || !reviewerResolved}
-            canReview={myReviewsSelected ? !authAvailable || canEdit : canReviewSelectedQueue}
+            canReview={
+              !assignedToAnotherReviewer && (myReviewsSelected ? !authAvailable || canEdit : canReviewSelectedQueue)
+            }
+            assignedToAnotherReviewer={assignedToAnotherReviewer}
             traceViewDisplayMode={traceViewDisplayMode}
             onTraceViewDisplayModeChange={setTraceViewDisplayMode}
             onCreateCustomView={openCustomViewCreation}
-            onAssignSelf={myReviewsSelected ? undefined : handleAssignSelf}
+            onAssignSelf={myReviewsSelected || assignedToAnotherReviewer ? undefined : handleAssignSelf}
             isAssigningSelf={isUpdatingQueue}
             onBack={() => setOpenItemId(null)}
             onSelect={(itemId) => setOpenItemId(itemId)}
@@ -646,6 +652,10 @@ const ExperimentReviewQueuePage = () => {
             : undefined
         }
         isRemovingItems={isRemovingItems}
+        queueReviewers={
+          !myReviewsSelected && selectedQueue?.queue_type === 'CUSTOM' ? (selectedQueue.users ?? []) : undefined
+        }
+        canAssignItems={canManageSelectedQueue}
         // Gear menu: "Manage queue" (settings) only for editable CUSTOM queues;
         // "Delete queue" is separate — a manager can delete a USER queue too.
         // Copying a share link is permission-free.

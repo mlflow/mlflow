@@ -5,6 +5,7 @@ import {
   Checkbox,
   CheckCircleIcon,
   DropdownMenu,
+  PencilIcon,
   GearIcon,
   LinkOffIcon,
   NewWindowIcon,
@@ -26,6 +27,7 @@ import { FormattedMessage, useIntl, type IntlShape } from 'react-intl';
 
 import { displayUser } from './hooks/useReviewer';
 import { ReviewQueueEmptyState } from './ReviewQueueEmptyState';
+import { ReviewQueueItemAssigneesModal } from './ReviewQueueItemAssigneesModal';
 import type { ReviewQueueItem, ReviewStatus } from './types';
 
 const CID = 'mlflow.experiment-review-queue.list';
@@ -111,6 +113,8 @@ type StatusFilter = 'all' | 'PENDING' | 'completed';
 
 const STATUS_ORDER: Record<ReviewStatus, number> = { PENDING: 0, COMPLETE: 1, DECLINED: 2 };
 
+const ASSIGNEES_COLUMN_STYLE = { flex: 1, minWidth: 120 };
+
 const COLUMNS: { key: ColumnKey; label: React.ReactNode; flex: number; sortable?: boolean }[] = [
   {
     key: 'request',
@@ -180,6 +184,8 @@ export const ReviewQueueList = ({
   onManageQueue,
   onDeleteQueue,
   onGoToTraces,
+  queueReviewers,
+  canAssignItems,
   getItemKey = (item) => item.item_id,
   getSourceLabel,
   sourceFilter,
@@ -214,6 +220,9 @@ export const ReviewQueueList = ({
   onManageQueue?: () => void;
   onDeleteQueue?: () => void;
   onGoToTraces?: () => void;
+  /** Present for custom queues that support item assignments. */
+  queueReviewers?: string[];
+  canAssignItems?: boolean;
   /** Stable row key when the same trace appears in more than one source queue. */
   getItemKey?: (item: ReviewQueueItem) => string;
   getSourceLabel?: (item: ReviewQueueItem) => string | undefined;
@@ -224,6 +233,7 @@ export const ReviewQueueList = ({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const selectionAnchor = useRef<string>();
   const selectable = Boolean(onRemoveItems);
+  const [editingAssignees, setEditingAssignees] = useState<ReviewQueueItem>();
 
   const [sortKey, setSortKey] = useState<ColumnKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDirection>('none');
@@ -422,6 +432,39 @@ export const ReviewQueueList = ({
         <TableCell css={{ flex: colFlex.get('creation_time_ms') }}>
           {formatAgo(item.creation_time_ms, nowMs, intl)}
         </TableCell>
+        {queueReviewers && (
+          <TableCell
+            css={{ ...ASSIGNEES_COLUMN_STYLE, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+          >
+            <Typography.Text ellipsis color="secondary" css={{ minWidth: 0 }}>
+              {item.assignees?.length ? (
+                item.assignees.join(', ')
+              ) : (
+                <FormattedMessage
+                  defaultMessage="Unassigned"
+                  description="Review queue item with no specific assignees"
+                />
+              )}
+            </Typography.Text>
+            {canAssignItems && queueReviewers.length > 0 && (
+              <Button
+                componentId="mlflow.experiment-review-queue.list.edit-assignees"
+                size="small"
+                type="tertiary"
+                icon={<PencilIcon />}
+                css={{ flexShrink: 0 }}
+                aria-label={intl.formatMessage({
+                  defaultMessage: 'Edit assignees',
+                  description: 'Review queue row action that opens the assignee editor',
+                })}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setEditingAssignees(item);
+                }}
+              />
+            )}
+          </TableCell>
+        )}
         {getSourceLabel && (
           <TableCell css={{ flex: 1 }}>
             <Typography.Text ellipsis>{getSourceLabel(item)}</Typography.Text>
@@ -645,6 +688,14 @@ export const ReviewQueueList = ({
                     {col.label}
                   </TableHeader>
                 ))}
+                {queueReviewers && (
+                  <TableHeader
+                    componentId="mlflow.experiment-review-queue.list.assignees-header"
+                    css={ASSIGNEES_COLUMN_STYLE}
+                  >
+                    <FormattedMessage defaultMessage="Assignees" description="Review queue item assignees column" />
+                  </TableHeader>
+                )}
                 {getSourceLabel && (
                   <TableHeader componentId={`${CID}.source-header`} css={{ flex: 1 }}>
                     <FormattedMessage defaultMessage="Source" description="Personal review queue source column" />
@@ -669,6 +720,13 @@ export const ReviewQueueList = ({
             </Table>
           </div>
         </>
+      )}
+      {editingAssignees && queueReviewers && (
+        <ReviewQueueItemAssigneesModal
+          item={editingAssignees}
+          reviewers={queueReviewers}
+          onClose={() => setEditingAssignees(undefined)}
+        />
       )}
     </div>
   );

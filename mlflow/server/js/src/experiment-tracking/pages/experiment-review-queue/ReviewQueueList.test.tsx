@@ -9,6 +9,11 @@ import { IntlProvider } from '@databricks/i18n';
 import { ReviewQueueList } from './ReviewQueueList';
 import type { ReviewQueueItem, ReviewStatus } from './types';
 
+const mockSetAssignees = jest.fn();
+jest.mock('./hooks/useSetReviewQueueItemAssigneesMutation', () => ({
+  useSetReviewQueueItemAssigneesMutation: () => ({ mutate: mockSetAssignees }),
+}));
+
 const mockTraces = jest.fn().mockReturnValue({ data: [] });
 jest.mock('@databricks/web-shared/model-trace-explorer', () => ({
   useGetTracesById: (...args: unknown[]) => mockTraces(...args),
@@ -91,6 +96,45 @@ describe('ReviewQueueList', () => {
     fireEvent.click(last, { shiftKey: true });
     expect(first).not.toBeChecked();
     expect(last).toBeChecked();
+  });
+
+  it('shows assignees in a custom queue and limits editing to managers', () => {
+    renderWithProviders(
+      <ReviewQueueList
+        items={[{ ...item('tr-1', 'PENDING'), assignees: ['alice'] }, item('tr-2', 'PENDING')]}
+        queueReviewers={['alice', 'bob']}
+        onOpen={jest.fn()}
+        nowMs={NOW}
+      />,
+    );
+    expect(screen.getByText('Assignees')).toBeInTheDocument();
+    expect(screen.getByText('alice')).toBeInTheDocument();
+    expect(screen.getByText('Unassigned')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit assignees' })).not.toBeInTheDocument();
+  });
+
+  it('edits assignees with the queue membership without opening the review', () => {
+    const onOpen = jest.fn();
+    renderWithProviders(
+      <ReviewQueueList
+        items={[{ ...item('tr-1', 'PENDING'), assignees: ['alice'] }]}
+        queueReviewers={['alice', 'bob']}
+        canAssignItems
+        onOpen={onOpen}
+        nowMs={NOW}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Edit assignees' }));
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('combobox'));
+    expect(screen.getByRole('checkbox', { name: 'alice' })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'alice' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'bob' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockSetAssignees).toHaveBeenCalledWith(
+      { queue_id: 'rq-1', item_id: 'tr-1', assignees: ['bob'] },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
   });
 
   it('shows minute/second-fidelity relative time for the date added', () => {

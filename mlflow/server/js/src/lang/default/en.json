@@ -1159,6 +1159,10 @@
     "defaultMessage": "Delete {count, plural, one {# Endpoint} other {# Endpoints}}",
     "description": "Gateway > Bulk delete endpoints modal > Title"
   },
+  "1eS2hV": {
+    "defaultMessage": "Edit assignees",
+    "description": "Review queue row action that opens the assignee editor"
+  },
   "1er7NX": {
     "defaultMessage": "Filters",
     "description": "Aria label for the traces table filter button"
@@ -1662,6 +1666,10 @@
   "3+MGPq": {
     "defaultMessage": "No value",
     "description": "Eval-runs chart tooltip: shown when a run has no value for an assessment"
+  },
+  "3+rpR3": {
+    "defaultMessage": "Could not save assignees. Try again.",
+    "description": "Error saving review queue item assignees"
   },
   "3253th": {
     "defaultMessage": "Trace archival retention update failed",
@@ -3762,6 +3770,10 @@
   "9CqEWy": {
     "defaultMessage": "Load more",
     "description": "Load more button text to load more experiment runs"
+  },
+  "9DPZZP": {
+    "defaultMessage": "Unassigned",
+    "description": "Review queue item with no specific assignees"
   },
   "9EibEs": {
     "defaultMessage": "Metadata:",
@@ -13127,6 +13139,10 @@
     "defaultMessage": "Copy register command",
     "description": "Aria label for copying the skill registration API example"
   },
+  "b8rclE": {
+    "defaultMessage": "This item is assigned to another reviewer.",
+    "description": "Review focused view: item is assigned to someone else"
+  },
   "b9zfzK": {
     "defaultMessage": "Edit the request body below and click Send request to call the endpoint.",
     "description": "Try it description in starter code modal"
@@ -18127,6 +18143,10 @@
     "defaultMessage": "Link to \"{name}\" copied — anyone with access can open this view.",
     "description": "Confirmation toast shown after copying a saved experiment view share link"
   },
+  "pJpIWd": {
+    "defaultMessage": "Save",
+    "description": "Save review queue item assignees"
+  },
   "pKPHyQ": {
     "defaultMessage": "Permission denied",
     "description": "Title for Skill Registry permission-denied state"
@@ -19650,6 +19670,10 @@
   "u9ZeuA": {
     "defaultMessage": "State",
     "description": "Usage overview > metrics filter > state column option label"
+  },
+  "u9cX/2": {
+    "defaultMessage": "Edit assignees",
+    "description": "Title of the modal for assigning reviewers to a review queue item"
   },
   "u9dFqZ": {
     "defaultMessage": "Add a comparison run to see comparison insights.",
@@ -21266,6 +21290,10 @@
   "yt2/ck": {
     "defaultMessage": "No trace data available",
     "description": "Title shown in the V4 trace drawer when a trace has no data"
+  },
+  "ytoVJC": {
+    "defaultMessage": "Assignees",
+    "description": "Review queue item assignees column"
   },
   "yv5FMp": {
     "defaultMessage": "Add custom feedback to this session.",
