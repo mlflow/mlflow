@@ -158,6 +158,8 @@ export class CompareRunScatterImpl extends Component<CompareRunScatterImplProps,
             },
             showlegend: true,
             legend: {
+              orientation: 'h',
+              y: -0.2,
               title: {
                 text: this.props.intl.formatMessage({
                   defaultMessage: 'Run ID',
