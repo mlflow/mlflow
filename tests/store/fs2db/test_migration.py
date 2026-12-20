@@ -199,6 +199,38 @@ def test_traces(clients: Clients) -> None:
         assert legacy_analytics_metadata == 0
 
 
+def test_migrate_reads_files_as_utf8_regardless_of_locale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    source = tmp_path / "mlruns"
+    src = MlflowClient(tracking_uri=source.as_uri())
+    exp_id = src.create_experiment("実験_café")
+    run = src.create_run(exp_id, run_name="ラン")
+    src.log_param(run.info.run_id, "lr", "パラメータ値")
+    src.set_tag(run.info.run_id, "note", "résumé 🚀")
+
+    # Emulate a Windows cp1252 locale, where read_text() without an encoding is not UTF-8
+    original_read_text = Path.read_text
+
+    def read_text(self, encoding=None, errors=None):
+        return original_read_text(self, encoding=encoding or "cp1252", errors=errors)
+
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with mock.patch.object(
+        Path, "read_text", autospec=True, side_effect=read_text
+    ) as mock_read_text:
+        migrate(source, target_uri, progress=False)
+    mock_read_text.assert_called()
+
+    dst = MlflowClient(tracking_uri=target_uri)
+    assert dst.get_experiment(exp_id).name == "実験_café"
+    dst_run = dst.get_run(run.info.run_id)
+    assert dst_run.info.run_name == "ラン"
+    assert dst_run.data.params == {"lr": "パラメータ値"}
+    assert dst_run.data.tags["note"] == "résumé 🚀"
+
+
 def test_migrate_traces_truncates_legacy_promoted_dimensions(tmp_path: Path) -> None:
     exp_dir = tmp_path / "1"
     trace_dir = exp_dir / FileStore.TRACES_FOLDER_NAME / "tr-long-dimensions"

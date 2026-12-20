@@ -95,7 +95,7 @@ from mlflow.utils.mlflow_tags import (
 )
 from mlflow.utils.search_utils import SearchUtils
 from mlflow.utils.time import get_current_time_millis
-from mlflow.utils.validation import _parse_experiment_id
+from mlflow.utils.validation import _parse_experiment_id, _validate_gateway_traffic_weights
 
 
 def _validate_one_of(
@@ -107,6 +107,21 @@ def _validate_one_of(
             f"Exactly one of {param1_name} or {param2_name} must be provided",
             error_code=INVALID_PARAMETER_VALUE,
         )
+
+
+def _validate_endpoint_model_weights(
+    model_configs: list[GatewayEndpointModelConfig | SqlGatewayEndpointModelMapping],
+    routing_strategy: RoutingStrategy | str | None,
+) -> None:
+    _validate_gateway_traffic_weights(
+        [config.weight for config in model_configs], require_positive_total=False
+    )
+    if routing_strategy == RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT:
+        _validate_gateway_traffic_weights([
+            config.weight
+            for config in model_configs
+            if config.linkage_type == GatewayModelLinkageType.PRIMARY
+        ])
 
 
 def _validate_exclude_content(exclude_content: bool | None, usage_tracking: bool) -> None:
@@ -663,6 +678,7 @@ class SqlAlchemyGatewayStoreMixin:
                 "Endpoint must have at least one model configuration",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        _validate_endpoint_model_weights(model_configs, routing_strategy)
         _validate_exclude_content(exclude_content, usage_tracking)
 
         with self.ManagedSessionMaker(read_only=False) as session:
@@ -821,6 +837,14 @@ class SqlAlchemyGatewayStoreMixin:
             sql_endpoint = self._get_entity_or_raise(
                 session, SqlGatewayEndpoint, {"endpoint_id": endpoint_id}, "GatewayEndpoint"
             )
+
+            if model_configs is not None or routing_strategy is not None:
+                _validate_endpoint_model_weights(
+                    model_configs if model_configs is not None else sql_endpoint.model_mappings,
+                    routing_strategy
+                    if routing_strategy is not None
+                    else sql_endpoint.routing_strategy,
+                )
 
             if name is not None:
                 sql_endpoint.name = name
@@ -1013,6 +1037,10 @@ class SqlAlchemyGatewayStoreMixin:
                 "GatewayModelDefinition",
             )
 
+            _validate_endpoint_model_weights(
+                [*sql_endpoint.model_mappings, model_config], sql_endpoint.routing_strategy
+            )
+
             mapping_id = f"m-{uuid.uuid4().hex}"
             current_time = get_current_time_millis()
 
@@ -1092,6 +1120,19 @@ class SqlAlchemyGatewayStoreMixin:
                     f"Model definition '{model_definition_id}' is not attached to "
                     f"endpoint '{endpoint_id}'{linkage_str}",
                     error_code=RESOURCE_DOES_NOT_EXIST,
+                )
+
+            sql_endpoint = self._get_entity_or_raise(
+                session, SqlGatewayEndpoint, {"endpoint_id": endpoint_id}, "GatewayEndpoint"
+            )
+            if sql_endpoint.routing_strategy == RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT:
+                _validate_endpoint_model_weights(
+                    [
+                        mapping
+                        for mapping in sql_endpoint.model_mappings
+                        if mapping not in sql_mappings
+                    ],
+                    sql_endpoint.routing_strategy,
                 )
 
             for sql_mapping in sql_mappings:

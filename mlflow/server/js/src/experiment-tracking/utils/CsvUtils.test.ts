@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import { chartDataToCsv, chartMetricHistoryToCsv, runInfosToCsv } from './CsvUtils';
+import { chartDataToCsv, chartMetricHistoryToCsv, runInfosToCsv, tableToCsv } from './CsvUtils';
 
 const createFakePayload = (n = 3): any => {
   const runNames = new Array(n).fill('').map((_, index) => `run-${index + 1}`);
@@ -30,6 +30,10 @@ const createFakePayload = (n = 3): any => {
 };
 
 describe('CsvUtils', () => {
+  it('escapes formula-like text and keeps negative numbers as numbers', () => {
+    expect(tableToCsv(['Metric', '=tag'], [[-0.125, '-text']])).toBe(`"Metric","'=tag"\n"-0.125","'-text"\n`);
+  });
+
   it('generates proper number of runs', () => {
     const resultCsv = runInfosToCsv(createFakePayload(10));
     expect(resultCsv.trim().split('\n').length).toEqual(11); // One header line and 10 data lines

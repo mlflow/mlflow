@@ -71,6 +71,8 @@ export const ExperimentEvaluationRunsTableControlsV2 = ({
   isSavingBaseline,
   onFilterChartToSelectedRuns,
   isChartFilteredToSelection,
+  onDownloadSelectedRuns,
+  isDownloadingSelectedRuns,
 }: {
   experimentId: string;
   rowSelection: RowSelectionState;
@@ -111,6 +113,8 @@ export const ExperimentEvaluationRunsTableControlsV2 = ({
   isSavingBaseline?: boolean;
   onFilterChartToSelectedRuns?: () => void;
   isChartFilteredToSelection?: boolean;
+  onDownloadSelectedRuns?: () => void;
+  isDownloadingSelectedRuns?: boolean;
 }) => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
@@ -284,6 +288,8 @@ export const ExperimentEvaluationRunsTableControlsV2 = ({
             setIsComparisonMode={setIsComparisonMode}
             onFilterChartToSelectedRuns={onFilterChartToSelectedRuns}
             isChartFilteredToSelection={isChartFilteredToSelection}
+            onDownloadSelectedRuns={onDownloadSelectedRuns}
+            isDownloadingSelectedRuns={isDownloadingSelectedRuns}
           />
         )}
       </div>
@@ -378,6 +384,8 @@ export const ExperimentEvaluationRunsTableControlsV2 = ({
           enableNewCompare
           onFilterChartToSelectedRuns={onFilterChartToSelectedRuns}
           isChartFilteredToSelection={isChartFilteredToSelection}
+          onDownloadSelectedRuns={onDownloadSelectedRuns}
+          isDownloadingSelectedRuns={isDownloadingSelectedRuns}
         />
       )}
 

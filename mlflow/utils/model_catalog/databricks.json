@@ -631,10 +631,10 @@
         "max_output": 384000
       },
       "pricing": {
-        "input_per_million_tokens": 0.3,
-        "output_per_million_tokens": 1.2,
-        "cache_read_per_million_tokens": 0.006,
-        "cache_write_per_million_tokens": 0.3
+        "input_per_million_tokens": 0.24997,
+        "output_per_million_tokens": 1.00002,
+        "cache_read_per_million_tokens": 0.00497,
+        "cache_write_per_million_tokens": 0.24997
       },
       "capabilities": {
         "function_calling": true,
@@ -643,7 +643,28 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-17"
+      "last_updated_at": "2026-12-20"
+    },
+    "databricks-deepseek-v4-1-flash-1214-fast": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 384000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.50001,
+        "output_per_million_tokens": 1.99997,
+        "cache_read_per_million_tokens": 0.01001,
+        "cache_write_per_million_tokens": 0.50001
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-20"
     },
     "databricks-deepseek-v4-flash-0731": {
       "mode": "chat",
@@ -2957,25 +2978,25 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 8.0,
-        "output_per_million_tokens": 40.0,
-        "cache_read_per_million_tokens": 0.4,
-        "cache_write_per_million_tokens": 8.0,
+        "input_per_million_tokens": 8.00002,
+        "output_per_million_tokens": 40.00003,
+        "cache_read_per_million_tokens": 0.39998,
+        "cache_write_per_million_tokens": 9.99999,
         "service_tiers": {
           "priority": {
-            "input_per_million_tokens": 16.0,
-            "output_per_million_tokens": 80.0,
-            "cache_write_per_million_tokens": 16.0,
-            "cache_read_per_million_tokens": 0.8
+            "input_per_million_tokens": 15.99997,
+            "output_per_million_tokens": 80.0002,
+            "cache_write_per_million_tokens": 19.99998,
+            "cache_read_per_million_tokens": 0.80003
           }
         },
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "cache_write_per_million_tokens": 16.0,
-            "cache_read_per_million_tokens": 0.8,
-            "input_per_million_tokens": 16.0,
-            "output_per_million_tokens": 60.0
+            "cache_write_per_million_tokens": 19.99998,
+            "cache_read_per_million_tokens": 0.80003,
+            "input_per_million_tokens": 15.99997,
+            "output_per_million_tokens": 59.9998
           }
         ]
       },
@@ -2986,7 +3007,7 @@
         "prompt_caching": true,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-16"
+      "last_updated_at": "2026-12-20"
     },
     "system.ai.kimi-k3": {
       "mode": "chat",
