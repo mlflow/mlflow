@@ -1,7 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import type { Control, UseFormSetValue } from 'react-hook-form';
 import { Controller, useWatch } from 'react-hook-form';
-import { useDesignSystemTheme, Typography, Input, FormUI } from '@databricks/design-system';
+import { Typography, Input, FormUI } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 import { useQueryClient } from '@databricks/web-shared/query-client';
 import { type ScorerFormMode, SCORER_FORM_MODE } from './constants';
@@ -28,7 +28,6 @@ export const ModelSectionRenderer: React.FC<ModelSectionRendererProps> = ({
   setValue,
   onUserSelect,
 }) => {
-  const { theme } = useDesignSystemTheme();
   const queryClient = useQueryClient();
   const [experimentId] = useExperimentIds();
 
@@ -92,13 +91,13 @@ export const ModelSectionRenderer: React.FC<ModelSectionRendererProps> = ({
               id="mlflow-experiment-scorers-model"
               disabled={isReadOnly}
               placeholder="openai:/gpt-4.1-mini"
-              css={{ marginTop: theme.spacing.sm }}
+              css={{ marginTop: 'var(--db-space-2)' }}
               onClick={stopPropagationClick}
             />
           )}
         />
         {!isReadOnly && (
-          <div css={{ marginTop: theme.spacing.sm }}>
+          <div css={{ marginTop: 'var(--db-space-2)' }}>
             <Typography.Link
               componentId="mlflow.experiment-scorers.switch-to-endpoint-link"
               onClick={() => handleSwitchProvider(ModelProvider.GATEWAY)}
@@ -131,7 +130,7 @@ export const ModelSectionRenderer: React.FC<ModelSectionRendererProps> = ({
         control={control}
         rules={{ required: true }}
         render={({ field }) => (
-          <div css={{ marginTop: theme.spacing.sm }} onClick={stopPropagationClick}>
+          <div css={{ marginTop: 'var(--db-space-2)' }} onClick={stopPropagationClick}>
             <EndpointSelector
               currentEndpointName={currentEndpointName}
               onEndpointSelect={(endpointName) => {
@@ -147,7 +146,7 @@ export const ModelSectionRenderer: React.FC<ModelSectionRendererProps> = ({
         )}
       />
       {!isReadOnly && (
-        <div css={{ marginTop: theme.spacing.sm }}>
+        <div css={{ marginTop: 'var(--db-space-2)' }}>
           <Typography.Text color="secondary" size="sm">
             <FormattedMessage
               defaultMessage="Or {enterManually}"

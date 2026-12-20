@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { useDesignSystemTheme, Empty, Spacer, SparkleIcon, Typography, Alert } from '@databricks/design-system';
+import { Empty, Spacer, SparkleIcon, Typography, Alert } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { ErrorBoundary } from 'react-error-boundary';
 import ExperimentScorersContentContainer from './ExperimentScorersContentContainer';
@@ -18,7 +18,6 @@ interface ExperimentScorersPageProps {
   experimentId?: string;
 }
 const ErrorFallback = ({ error }: { error?: Error }) => {
-  const { theme } = useDesignSystemTheme();
   return (
     <div
       css={{
@@ -27,7 +26,7 @@ const ErrorFallback = ({ error }: { error?: Error }) => {
         height: '100%',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: theme.spacing.lg,
+        padding: 'var(--db-space-6)',
       }}
     >
       <Empty
@@ -53,7 +52,6 @@ const ErrorFallback = ({ error }: { error?: Error }) => {
 };
 
 const ExperimentScorersPage: React.FC<ExperimentScorersPageProps> = () => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { experimentId } = useParams();
   const isFeatureEnabled = useFeatureEnabled(SERVER_FEATURE_KEYS.GATEWAY);
@@ -84,11 +82,11 @@ const ExperimentScorersPage: React.FC<ExperimentScorersPageProps> = () => {
             height: '100%',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: theme.spacing.lg,
+            padding: 'var(--db-space-6)',
           }}
         >
           <Empty
-            image={<SparkleIcon css={{ fontSize: 48, color: theme.colors.textSecondary }} />}
+            image={<SparkleIcon css={{ fontSize: 48, color: 'var(--db-text-subtle)' }} />}
             title={
               <FormattedMessage
                 defaultMessage="Create and manage judges"

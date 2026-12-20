@@ -15,6 +15,9 @@ jest.mock('../../../common/utils/FeatureUtils', () => ({
   shouldEnableNewEvalRunsUi: jest.fn(() => false),
 }));
 jest.mock('./hooks/useGetScheduledScorers', () => ({ useGetScheduledScorers: jest.fn() }));
+jest.mock('../experiment-overview/hooks/useTraceMetricsQuery', () => ({
+  useTraceMetricsQuery: () => ({ isSuccess: false }),
+}));
 jest.mock('./ScorerCardContainer', () => ({
   __esModule: true,
   default: ({ scorer, initiallyExpanded }: { scorer: { name: string }; initiallyExpanded?: boolean }) => (

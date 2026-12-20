@@ -239,6 +239,10 @@
     "defaultMessage": "None",
     "description": "A short label for experiments with no experiment kind"
   },
+  "+knlxS": {
+    "defaultMessage": "Enter an HTTPS repository URL from GitHub or GitLab.",
+    "description": "Error for a repository URL that cannot open the code host pull request form"
+  },
   "+l0GmX": {
     "defaultMessage": "Last seen",
     "description": "Experiment issues tab > Sort by the most recent trace the issue affected option"
@@ -1075,6 +1079,10 @@
     "defaultMessage": "Create judge",
     "description": "Create judge button text"
   },
+  "1XroiU": {
+    "defaultMessage": "Repository URL",
+    "description": "Label for the code host repository URL"
+  },
   "1YGQOY": {
     "defaultMessage": "Duplicate run",
     "description": "Experiment page > artifact compare view > run column header > \"duplicate run\" button label"
@@ -1738,6 +1746,10 @@
   "3YddwH": {
     "defaultMessage": "Traffic split percentages must total 100%",
     "description": "Tooltip shown when save button is disabled due to invalid traffic split total"
+  },
+  "3a42IK": {
+    "defaultMessage": "Weekly estimate unavailable",
+    "description": "Judge run estimate failed to load"
   },
   "3avJZe": {
     "defaultMessage": "Created {date}",
@@ -2807,6 +2819,10 @@
     "defaultMessage": "Both runs reference the same trace.",
     "description": "Tooltip explaining the same trace badge in a trace comparison header"
   },
+  "6ocbch": {
+    "defaultMessage": "Could not re-run the judge. {error}",
+    "description": "Notification when a judge cannot be re-run on a trace"
+  },
   "6sFPJF": {
     "defaultMessage": "Learn more",
     "description": "Link text for production monitoring documentation"
@@ -2822,6 +2838,10 @@
   "6tR8R9": {
     "defaultMessage": "View Sessions in Traces tab →",
     "description": "Link from the legacy Sessions page to the equivalent view in the Traces tab"
+  },
+  "6uIscz": {
+    "defaultMessage": "Open pull request",
+    "description": "Button and modal title for opening a pull request from a pushed issue fix"
   },
   "6uTK7/": {
     "defaultMessage": "{removed} removed lines and {added} added lines",
@@ -4203,6 +4223,10 @@
     "defaultMessage": "No value",
     "description": "Eval-runs metric timeline tooltip value when a run has no value for a metric"
   },
+  "AktOxg": {
+    "defaultMessage": "Started {startTime}.",
+    "description": "Start time shown in an issue detection completion notification"
+  },
   "AlKCj1": {
     "defaultMessage": "{count, plural, one {# comparison group} other {# comparison groups}}",
     "description": "Number of matched session or standalone trace groups"
@@ -4607,6 +4631,10 @@
     "defaultMessage": "No matching queues",
     "description": "Add to review queue: no custom queues match the search"
   },
+  "BzvEk4": {
+    "defaultMessage": "Base branch",
+    "description": "Label for the target branch of the pull request"
+  },
   "C+nay+": {
     "defaultMessage": "Evaluation",
     "description": "Label for the evaluation section in the MLflow experiment navbar"
@@ -4674,10 +4702,6 @@
   "C9yJZO": {
     "defaultMessage": "Estimated LLM cost",
     "description": "Trace span metric option"
-  },
-  "CAzD7g": {
-    "defaultMessage": "Custom judge",
-    "description": "Label indicating a custom judge scorer"
   },
   "CBnbqy": {
     "defaultMessage": "Next",
@@ -5158,10 +5182,6 @@
   "Dhr3pC": {
     "defaultMessage": "No traces found",
     "description": "No traces found message"
-  },
-  "Dk2itm": {
-    "defaultMessage": "Pre-built LLM-as-a-judge | Trace level",
-    "description": "Label indicating a pre-built trace-level LLM-as-a-judge template"
   },
   "DkO9C5": {
     "defaultMessage": "Use {identity}",
@@ -5946,6 +5966,10 @@
   "GRaplV": {
     "defaultMessage": "Context sufficiency",
     "description": "Evaluation results > known type of evaluation result assessment > context sufficiency assessment. Used to indicate if the retrieved context is sufficient to generate the expected response. Label displayed if user provided custom value, e.g. \"Context Sufficiency: mostly sufficient\""
+  },
+  "GRhIlj": {
+    "defaultMessage": "JSON",
+    "description": "JSON editor for an evaluation dataset record field"
   },
   "GRodhL": {
     "defaultMessage": "Expand evidence for {traceName}",
@@ -9183,6 +9207,10 @@
     "defaultMessage": "Add a timeout to availability searches",
     "description": "Experiment issues tab > Example fix for a repeated tool failure"
   },
+  "Q9r0LN": {
+    "defaultMessage": "The judge did not finish successfully.",
+    "description": "Fallback message for a failed judge retry job"
+  },
   "QAYpoR": {
     "defaultMessage": "Dataset",
     "description": "Visible label for adding a trace to a dataset"
@@ -9447,6 +9475,10 @@
     "defaultMessage": "Metric",
     "description": "Label for the metric column in the logged model details metrics table"
   },
+  "R/vzZy": {
+    "defaultMessage": "Estimated weekly judge runs: {runs, number}",
+    "description": "Estimate based on last week's trace volume and the current sample rate"
+  },
   "R1FeSE": {
     "defaultMessage": "Advanced settings (optional)",
     "description": "Toggle button for advanced settings in prompt creation modal"
@@ -9494,6 +9526,10 @@
   "R9nMcB": {
     "defaultMessage": "Unable to load issues",
     "description": "Experiment Issues load error"
+  },
+  "RB06/2": {
+    "defaultMessage": "YAML",
+    "description": "YAML editor for an evaluation dataset record field"
   },
   "RBHuOR": {
     "defaultMessage": "(no messages)",
@@ -9699,10 +9735,6 @@
     "defaultMessage": "Create",
     "description": "Create review queue: confirm button"
   },
-  "RpxR8e": {
-    "defaultMessage": "Custom LLM-as-a-judge ({llmCount})",
-    "description": "Label for custom LLM judge type filter option"
-  },
   "Rqy/A/": {
     "defaultMessage": "Loading...",
     "description": "Loading message for gateway page"
@@ -9758,6 +9790,10 @@
   "RzZVxC": {
     "defaultMessage": "An error occurred while rendering this component.",
     "description": "Description of error fallback component"
+  },
+  "RzeMXd": {
+    "defaultMessage": "Back to judges",
+    "description": "Button to return to the run judge picker"
   },
   "S+cwv0": {
     "defaultMessage": "Select sessions",
@@ -9878,10 +9914,6 @@
   "SJfGgb": {
     "defaultMessage": "Raw answer",
     "description": "Label for the raw data of an unrecognized decision answer"
-  },
-  "SJk8DQ": {
-    "defaultMessage": "Pre-built LLM-as-a-judge ({templateCount})",
-    "description": "Label for pre-built LLM judge type filter option"
   },
   "SK8kYZ": {
     "defaultMessage": "Not scheduled",
@@ -10870,6 +10902,10 @@
   "VN5B4N": {
     "defaultMessage": "General",
     "description": "Accordion section header for general settings"
+  },
+  "VNUC8q": {
+    "defaultMessage": "No judges match your search.",
+    "description": "Empty state for judge picker search"
   },
   "VNZMMs": {
     "defaultMessage": "No endpoints available",
@@ -11943,6 +11979,10 @@
     "defaultMessage": "{count, plural, one {# regressed comparison group} other {# regressed comparison groups}} compared with baseline",
     "description": "Count of matched session summaries or standalone traces that regressed against baseline"
   },
+  "YWm9oy": {
+    "defaultMessage": "Fix invalid fields to save",
+    "description": "Status text shown in the dataset record drawer footer when at least one field has an invalid draft"
+  },
   "YXS+Tk": {
     "defaultMessage": "You're viewing a shared view. Your changes won't be saved unless you override your own view.",
     "description": "Traces page > shared view banner explaining that changes are not persisted while previewing"
@@ -12083,6 +12123,10 @@
     "defaultMessage": "Confirm",
     "description": "A label for the confirmation button in the modal displayed when the experiment type could not be inferred"
   },
+  "YxDrLw": {
+    "defaultMessage": "Re-run",
+    "description": "Run the registered judge again on the trace"
+  },
   "Yy18iD": {
     "defaultMessage": "Add a custom expectation to this session.",
     "description": "Hint message prompting user to add a new expectation to a session"
@@ -12146,6 +12190,10 @@
   "ZBaNWk": {
     "defaultMessage": "Operator",
     "description": "Usage overview > filter row > operator dropdown aria label"
+  },
+  "ZC0GQQ": {
+    "defaultMessage": "Registered judges",
+    "description": "Heading for saved judges in the run judge picker"
   },
   "ZGhYvh": {
     "defaultMessage": "No traces in this queue yet",
@@ -12751,10 +12799,6 @@
     "defaultMessage": "Delete{count, select, 0 {} other { ({count})}}",
     "description": "Delete guardrails button with optional count"
   },
-  "b6VGsd": {
-    "defaultMessage": "Pre-built LLM-as-a-judge | Session level",
-    "description": "Label indicating a pre-built session-level LLM-as-a-judge template"
-  },
   "b7OpMB": {
     "defaultMessage": "Data Type",
     "description": "Field label for assessment data type in an edit form"
@@ -13118,6 +13162,10 @@
   "cEwSR8": {
     "defaultMessage": "Maximum number of language tokens returned from evaluation.",
     "description": "Experiment page > prompt lab > max tokens parameter help text"
+  },
+  "cFGMXJ": {
+    "defaultMessage": "{count, plural, one {# feedback entry} other {# feedback entries}} on traces from the last 24 hours",
+    "description": "Count of feedback entries with the judge's name on traces started during the past 24 hours"
   },
   "cG3WWQ": {
     "defaultMessage": "Availability searches time out",
@@ -14907,6 +14955,10 @@
     "defaultMessage": "Group traces by session",
     "description": "Accessible label for the group by session button in the V4 traces table toolbar"
   },
+  "hFeh2k": {
+    "defaultMessage": "Pretty",
+    "description": "Pretty view for an evaluation dataset record field"
+  },
   "hG5L13": {
     "defaultMessage": "Cost",
     "description": "Trace cost column"
@@ -15415,6 +15467,10 @@
     "defaultMessage": "Value",
     "description": "Table header for the JSON property value column in the collapsible JSON viewer"
   },
+  "ibslAL": {
+    "defaultMessage": "{field} format",
+    "description": "Accessible label for the dataset field format menu"
+  },
   "ic8x74": {
     "defaultMessage": "Quality Insights",
     "description": "Title for the quality insights section in quality tab"
@@ -15598,10 +15654,6 @@
   "j77+aP": {
     "defaultMessage": "Fail",
     "description": "Evaluation results > overall assessment > fail value label. Displayed if evaluation result is overall considered as disapproved by LLM judge or human."
-  },
-  "j78ek+": {
-    "defaultMessage": "Fix invalid JSON to save",
-    "description": "Status text shown in the dataset record drawer footer when at least one editor has malformed JSON"
   },
   "j7EuZ0": {
     "defaultMessage": "Ask Assistant",
@@ -16138,6 +16190,10 @@
   "keSIQ4": {
     "defaultMessage": "null",
     "description": "null assessment label"
+  },
+  "kfGvN2": {
+    "defaultMessage": "The judge did not return a result for this feedback.",
+    "description": "Error when a judge retry did not produce a replacement for the failed feedback"
   },
   "kgJSBI": {
     "defaultMessage": "Delete",
@@ -17231,6 +17287,10 @@
     "defaultMessage": "Medium",
     "description": "Experiment issues tab > Medium severity label"
   },
+  "o/T9nj": {
+    "defaultMessage": "Pre-built judges",
+    "description": "Heading for built-in judges in the run judge picker"
+  },
   "o0NwZU": {
     "defaultMessage": "Quality metrics computed by scorers.",
     "description": "Description for the scorer insights section"
@@ -17394,6 +17454,10 @@
   "oZReP2": {
     "defaultMessage": "Copied from",
     "description": "Label name for source model version metadata in model version page"
+  },
+  "oajAKs": {
+    "defaultMessage": "Continue to code host",
+    "description": "Action opening the code host pull request form in a new tab"
   },
   "obI80o": {
     "defaultMessage": "Data details for",
@@ -18271,6 +18335,10 @@
     "defaultMessage": "This passphrase protects encryption keys and should never be shared. {securityNote}",
     "description": "AI Gateway setup guide > Passphrase warning"
   },
+  "rDrRBg": {
+    "defaultMessage": "Invalid YAML",
+    "description": "Inline error shown when a dataset record field is not a valid YAML mapping"
+  },
   "rDxqAu": {
     "defaultMessage": "Response",
     "description": "Review queue table: response column"
@@ -18326,6 +18394,10 @@
   "rOj9V6": {
     "defaultMessage": "Define your own guardrail with a custom name and instructions.",
     "description": "Custom guardrail type description"
+  },
+  "rOm+8+": {
+    "defaultMessage": "Push your fix branch to GitHub or GitLab, then review and submit the change there.",
+    "description": "Instructions for opening the code host pull request form from an MLflow issue"
   },
   "rP2kUc": {
     "defaultMessage": "Filter value",
@@ -18446,6 +18518,10 @@
   "rpqN8U": {
     "defaultMessage": "Dataset",
     "description": "Header title for the dataset column in the logged model list table"
+  },
+  "rrYF9t": {
+    "defaultMessage": "Estimated weekly judge runs: at least {runs, number}",
+    "description": "Lower-bound estimate based on last week's matching trace volume and the current sample rate"
   },
   "rs7Iic": {
     "defaultMessage": "Tags",
@@ -18902,6 +18978,10 @@
   "tE/dvG": {
     "defaultMessage": "Failed to save record",
     "description": "Generic fallback save-error text for the dataset record side panel (edit mode)"
+  },
+  "tEKd/Z": {
+    "defaultMessage": "Fix branch",
+    "description": "Label for the branch with the pushed issue fix"
   },
   "tEW/jO": {
     "defaultMessage": "Save the current playground messages as a new prompt version in the registry.",
@@ -19486,10 +19566,6 @@
   "vGJdix": {
     "defaultMessage": "Tags",
     "description": "Traces table tags column name"
-  },
-  "vGf4dg": {
-    "defaultMessage": "No custom LLM-as-a-judge scorers found",
-    "description": "Hint indicating that no custom LLM-as-a-judge scorers were found"
   },
   "vHNP+J": {
     "defaultMessage": "Add tags",

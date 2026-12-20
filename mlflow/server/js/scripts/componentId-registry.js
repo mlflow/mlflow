@@ -836,6 +836,8 @@ module.exports = {
   "mlflow.eval-datasets-v2.records.tag.pill-tooltip": "",
   "mlflow.eval-datasets-v2.side-panel.close": "",
   "mlflow.eval-datasets-v2.side-panel.discard-prompt": "",
+  "mlflow.eval-datasets-v2.side-panel.field-format": "",
+  "mlflow.eval-datasets-v2.side-panel.field-format-options": "",
   "mlflow.eval-datasets-v2.side-panel.source-trace-link": "",
   "mlflow.eval-datasets-v2.trace-modal": "",
   "mlflow.eval-datasets-v2.used-by-runs.close": "",
@@ -1126,7 +1128,12 @@ module.exports = {
   // -- mlflow.experiment-issues --
   "mlflow.experiment-issues.cancel-detection": "",
   "mlflow.experiment-issues.detail.category": "",
+  "mlflow.experiment-issues.detail.proposed-fix.base-branch": "",
   "mlflow.experiment-issues.detail.proposed-fix.copy": "",
+  "mlflow.experiment-issues.detail.proposed-fix.fix-branch": "",
+  "mlflow.experiment-issues.detail.proposed-fix.open-pull-request": "",
+  "mlflow.experiment-issues.detail.proposed-fix.pull-request-dialog": "",
+  "mlflow.experiment-issues.detail.proposed-fix.repository-url": "",
   "mlflow.experiment-issues.detail.proposed-fix.toggle": "",
   "mlflow.experiment-issues.detail.status": "",
   "mlflow.experiment-issues.detail.status.reject": "",
@@ -1230,7 +1237,7 @@ module.exports = {
   "mlflow.experiment-scorers.traces-view-judge-search": "",
   "mlflow.experiment-scorers.traces-view-judge-select-modal": "",
   "mlflow.experiment-scorers.traces-view-judge-template": "",
-  "mlflow.experiment-scorers.traces-view-judge-type-filter": "",
+  "mlflow.experiment-scorers.traces-view-rerun-scorer": "",
 
   // -- mlflow.experiment-side-nav --
   "mlflow.experiment-side-nav.classic-ml.models": "",

@@ -395,6 +395,7 @@ from mlflow.server.auth.routes import (
     AJAX_UNASSIGN_ROLE,
     AJAX_UPDATE_ROLE,
     AJAX_UPDATE_ROLE_PERMISSION,
+    AJAX_UPDATE_SCORER_TAGS,
     AJAX_UPDATE_USER_ADMIN,
     AJAX_UPDATE_USER_PASSWORD,
     ASSIGN_ROLE,
@@ -447,6 +448,7 @@ from mlflow.server.auth.routes import (
     UNASSIGN_ROLE,
     UPDATE_ROLE,
     UPDATE_ROLE_PERMISSION,
+    UPDATE_SCORER_TAGS,
     UPDATE_USER_ADMIN,
     UPDATE_USER_PASSWORD,
     UPLOAD_ARTIFACT,
@@ -469,6 +471,7 @@ from mlflow.server.handlers import (
     _get_normalized_request_json,
     _get_request_message,
     _get_scoped_experiment_ids,
+    _get_scorer_tag_update,
     _get_tracking_store,
     _get_validated_flask_request_json,
     _raw_request_has_field,
@@ -3253,6 +3256,11 @@ def validate_can_read_scorer():
 
 def validate_can_update_scorer():
     return _get_permission_from_scorer_name().can_update
+
+
+def validate_can_update_scorer_tags():
+    _get_scorer_tag_update()
+    return validate_can_update_scorer()
 
 
 def _scorer_version_delete_allowed() -> bool:
@@ -6171,6 +6179,8 @@ BEFORE_REQUEST_VALIDATORS.update({
     # INVOKE_SCORER applies a scorer to EXISTING traces and creates no run, despite what
     # the grouping below suggests; it reads traces and may write assessments.
     (INVOKE_SCORER, "POST"): validate_can_invoke_scorer,
+    (UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
+    (AJAX_UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
     # The schedule dialog calls this right after writing the schedule as experiment tags, and
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,

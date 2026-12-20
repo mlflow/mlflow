@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
-  useDesignSystemTheme,
   ParagraphSkeleton,
   PlusIcon,
   CodeIcon,
@@ -20,13 +19,25 @@ import { useGetScheduledScorers } from './hooks/useGetScheduledScorers';
 import { useSelectedScorerName } from './hooks/useSelectedScorerName';
 import { SCORER_FORM_MODE } from './constants';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
+import {
+  AggregationType,
+  AssessmentDimensionKey,
+  AssessmentFilterKey,
+  AssessmentMetricKey,
+  AssessmentTypeValue,
+  createAssessmentFilter,
+  MetricViewType,
+} from '@databricks/web-shared/model-trace-explorer';
+import { useTraceMetricsQuery } from '../experiment-overview/hooks/useTraceMetricsQuery';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_ASSESSMENT_NAMES = 1000;
 
 interface ExperimentScorersContentContainerProps {
   experimentId: string;
 }
 
 const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContainerProps> = ({ experimentId }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [initialScorerType, setInitialScorerType] = useState<ScorerFormData['scorerType']>('llm');
@@ -36,6 +47,28 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
   const scheduledScorersResult = useGetScheduledScorers(experimentId);
   const selectedScorerName = useSelectedScorerName();
   const scorers = scheduledScorersResult.data?.scheduledScorers || [];
+  const [endTimeMs] = useState(() => Date.now());
+  const feedbackMetrics = useTraceMetricsQuery({
+    experimentIds: [experimentId],
+    viewType: MetricViewType.ASSESSMENTS,
+    metricName: AssessmentMetricKey.ASSESSMENT_COUNT,
+    aggregations: [{ aggregation_type: AggregationType.COUNT }],
+    dimensions: [AssessmentDimensionKey.ASSESSMENT_NAME],
+    filters: [createAssessmentFilter(AssessmentFilterKey.TYPE, AssessmentTypeValue.FEEDBACK)],
+    startTimeMs: endTimeMs - DAY_MS,
+    endTimeMs,
+    enabled: Boolean(experimentId) && scorers.length > 0,
+  });
+  const points = (feedbackMetrics.isSuccess ? feedbackMetrics.data?.data_points : undefined) ?? [];
+  const feedbackCounts = new Map(
+    points.map(({ dimensions, values }) => [
+      dimensions[AssessmentDimensionKey.ASSESSMENT_NAME],
+      values[AggregationType.COUNT],
+    ]),
+  );
+  // shortcut: if the results reach the server limit, an absent name has an unknown count.
+  const countsComplete =
+    feedbackMetrics.isSuccess && !feedbackMetrics.data?.next_page_token && points.length < MAX_ASSESSMENT_NAMES;
   const isLoading = scheduledScorersResult.isLoading;
   const isError = scheduledScorersResult.isError;
   const error = scheduledScorersResult.error;
@@ -122,8 +155,8 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           display: 'flex',
           flexDirection: 'column',
           width: '100%',
-          gap: theme.spacing.sm,
-          padding: theme.spacing.lg,
+          gap: 'var(--db-space-2)',
+          padding: 'var(--db-space-6)',
         }}
       >
         {[...Array(3).keys()].map((i) => (
@@ -147,7 +180,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
         componentId="mlflow.experiment-scorers.selected-scorer-not-found"
         type="info"
         closable={false}
-        css={{ marginBottom: theme.spacing.sm }}
+        css={{ marginBottom: 'var(--db-space-2)' }}
         message={
           <FormattedMessage
             defaultMessage="The judge “{name}” isn't registered in this experiment."
@@ -161,7 +194,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
   // Show empty state when there are no scorers
   if (shouldShowEmptyState) {
     return selectedScorerNotFoundAlert ? (
-      <div css={{ display: 'flex', flexDirection: 'column', height: '100%', padding: theme.spacing.sm }}>
+      <div css={{ display: 'flex', flexDirection: 'column', height: '100%', padding: 'var(--db-space-2)' }}>
         {selectedScorerNotFoundAlert}
         <ScorerEmptyStateRenderer
           onAddLLMScorerClick={handleNewLLMScorerClick}
@@ -191,8 +224,8 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           display: 'flex',
           justifyContent: scorers.length ? 'space-between' : 'flex-end',
           alignItems: 'center',
-          gap: theme.spacing.sm,
-          padding: theme.spacing.sm,
+          gap: 'var(--db-space-2)',
+          padding: 'var(--db-space-2)',
         }}
       >
         {scorers.length > 0 && (
@@ -215,7 +248,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
               <DropdownMenu.Item
                 componentId="mlflow.experiment-scorers.new-custom-code-scorer-menu-item"
                 onClick={handleNewCustomCodeScorerClick}
-                css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}
+                css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)' }}
               >
                 <CodeIcon />
                 <FormattedMessage
@@ -256,13 +289,13 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           css={{
             display: 'flex',
             flexDirection: 'column',
-            gap: theme.spacing.sm,
+            gap: 'var(--db-space-2)',
             width: '100%',
           }}
         >
           {scorers.map((scorer) => (
-            <div key={scorer.name} css={{ display: 'flex', alignItems: 'flex-start', gap: theme.spacing.sm }}>
-              <div css={{ paddingTop: theme.spacing.md, paddingLeft: theme.spacing.sm }}>
+            <div key={scorer.name} css={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--db-space-2)' }}>
+              <div css={{ paddingTop: 'var(--db-space-4)', paddingLeft: 'var(--db-space-2)' }}>
                 <Checkbox
                   componentId="mlflow.experiment-scorers.bulk.select-judge"
                   aria-label={intl.formatMessage(
@@ -284,6 +317,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
               <div css={{ flex: 1, minWidth: 0 }}>
                 <ScorerCardContainer
                   scorer={scorer}
+                  feedbackCount={feedbackCounts.get(scorer.name) ?? (countsComplete ? 0 : undefined)}
                   experimentId={experimentId}
                   {...(scorer.name === selectedScorerName ? { initiallyExpanded: true } : {})}
                 />

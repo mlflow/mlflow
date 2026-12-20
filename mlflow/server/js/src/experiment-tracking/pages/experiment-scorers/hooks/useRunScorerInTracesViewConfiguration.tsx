@@ -4,10 +4,10 @@ import { LLM_TEMPLATE } from '../types';
 import { useGetScheduledScorers } from './useGetScheduledScorers';
 import { useExperimentIds } from '../../../components/experiment-page/hooks/useExperimentIds';
 import { FormattedMessage, useIntl } from 'react-intl';
+import { uniqueId } from 'lodash';
 import {
   Alert,
   Button,
-  PillControl,
   getShadowScrollStyles,
   Input,
   Modal,
@@ -19,8 +19,8 @@ import {
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import ScorerModalRenderer from '../ScorerModalRenderer';
-import { SCORER_FORM_MODE, ScorerEvaluationScope } from '../constants';
+import ScorerFormCreateContainer from '../ScorerFormCreateContainer';
+import { ScorerEvaluationScope } from '../constants';
 import { useRunSerializedScorer } from './useRunSerializedScorer';
 import type { ModelTraceExplorerRunJudgeConfig } from '@databricks/web-shared/model-trace-explorer';
 import type { ScorerEvaluation, ScorerFinishedEvent } from '../useEvaluateTracesAsync';
@@ -31,10 +31,11 @@ import {
   getEndpointNameFromGatewayModel,
 } from '../../../../gateway/utils/gatewayUtils';
 import { TEMPLATE_INSTRUCTIONS_MAP } from '../prompts';
-import { isEmpty } from 'lodash';
 import { useQueryClient } from '@databricks/web-shared/query-client';
 import { invalidateMlflowSearchTracesCache } from '../../../../shared/web-shared/model-trace-explorer/hooks/invalidateMlflowSearchTracesCache';
 import { formatJudgeModelError } from '../utils/judgeModelErrors';
+import { parseRegisteredScorerReference } from '../../../../shared/web-shared/model-trace-explorer/assessmentScorerMetadata';
+import { RerunScorerButton } from './RerunScorerButton';
 
 interface UseRunScorerInTracesViewConfigurationReturnType extends ModelTraceExplorerRunJudgeConfig {
   evaluateTraces: (scorer: LLMScorer | LLM_TEMPLATE, traceIds: string[], endpointName?: string) => void;
@@ -90,8 +91,32 @@ export const useRunScorerInTracesViewConfigurationForExperiment = (
     [evaluateTraces, experimentId, scope],
   );
 
+  const renderRerunScorerButton = useCallback<NonNullable<ModelTraceExplorerRunJudgeConfig['renderRerunScorerButton']>>(
+    ({ assessment, rootSpanId }) => {
+      const sourceType = assessment.source.source_type;
+      if (assessment.valid === false || (sourceType !== 'LLM_JUDGE' && sourceType !== 'CODE')) {
+        return null;
+      }
+      const reference = parseRegisteredScorerReference(assessment.metadata);
+      if (reference?.scorerVersion === undefined) {
+        return null;
+      }
+      return (
+        <RerunScorerButton
+          assessment={assessment}
+          experimentId={experimentId}
+          rootSpanId={rootSpanId}
+          scorerName={reference.scorerName}
+          scorerVersion={reference.scorerVersion}
+        />
+      );
+    },
+    [experimentId],
+  );
+
   return {
     renderRunJudgeModal,
+    renderRerunScorerButton: scope === ScorerEvaluationScope.TRACES ? renderRerunScorerButton : undefined,
     evaluations: allEvaluations as ModelTraceExplorerRunJudgeConfig['evaluations'],
     evaluateTraces,
     allEvaluations: allEvaluations ?? {},
@@ -198,7 +223,7 @@ export const useRunJudgesOnTracesConfigurationForExperiment = (
 };
 
 /**
- * Dropdown for selecting a judge to run against one or more traces.
+ * Selects or creates judges to run on traces or sessions.
  */
 const RunJudgeModalImpl = ({
   experimentId,
@@ -218,23 +243,22 @@ const RunJudgeModalImpl = ({
   const { data, isLoading: loadingScorers } = useGetScheduledScorers(experimentId, { enabled: visible });
   const { templateOptions } = useTemplateOptions(scope);
   const intl = useIntl();
+  const [templateDescriptionId] = useState(() => uniqueId('run-judge-template-'));
 
   const { theme } = useDesignSystemTheme();
   const [searchValue, setSearchValue] = useState<string>('');
-  const [isCreateScorerModalVisible, setIsCreateScorerModalVisible] = useState(false);
-
-  const [judgeSelectionMode, setJudgeSelectionMode] = useState<'llm' | 'template'>('llm');
+  const [isCreatingScorer, setIsCreatingScorer] = useState(false);
 
   const [currentEndpointName, setCurrentEndpointName] = useState<string | undefined>(undefined);
 
   const displayedLLMScorers = useMemo(() => {
     const isDisplayingSessionLevelScorers = scope === ScorerEvaluationScope.SESSIONS;
-    return data?.scheduledScorers.filter(
-      (scorer) =>
+    return (data?.scheduledScorers ?? []).filter(
+      (scorer): scorer is LLMScorer =>
         scorer.type === 'llm' &&
         (scorer.isSessionLevelScorer ?? false) === isDisplayingSessionLevelScorers &&
         scorer.name.toLowerCase().includes(searchValue.toLowerCase()),
-    ) as LLMScorer[];
+    );
   }, [data?.scheduledScorers, searchValue, scope]);
 
   const displayedTemplates = useMemo(() => {
@@ -280,18 +304,142 @@ const RunJudgeModalImpl = ({
       setError(error as Error);
     }
   };
-  if (!visible) {
-    return null;
-  }
+  if (visible) {
+    const picker = (
+      <>
+        <div css={{ display: 'flex', gap: 'var(--db-space-2)', marginBottom: 'var(--db-space-2)' }}>
+          <Input
+            componentId="mlflow.experiment-scorers.traces-view-judge-search"
+            prefix={<SearchIcon />}
+            value={searchValue}
+            onChange={(e) => setSearchValue(e.target.value)}
+            placeholder={intl.formatMessage({
+              defaultMessage: 'Search judges',
+              description: 'Placeholder for scorer search input',
+            })}
+          />
+          <Button
+            componentId="mlflow.experiment-scorers.traces-view-create-judge"
+            icon={<PlusIcon />}
+            onClick={() => setIsCreatingScorer(true)}
+          >
+            <FormattedMessage defaultMessage="Create judge" description="Button to create a new judge" />
+          </Button>
+        </div>
+        {error && (
+          <Alert
+            message={error.message}
+            type="error"
+            componentId="mlflow.experiment-scorers.traces-view-judge-error"
+            css={{ marginBottom: 'var(--db-space-2)' }}
+            closable={false}
+          />
+        )}
+        <div
+          css={{
+            maxHeight: 320,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: theme.spacing.sm,
+            overflowY: 'auto',
+            ...getShadowScrollStyles(theme, { orientation: 'vertical' }),
+          }}
+        >
+          {loadingScorers && <TableSkeleton lines={3} />}
+          {displayedLLMScorers.length > 0 && (
+            <>
+              <Typography.Text bold>
+                <FormattedMessage
+                  defaultMessage="Registered judges"
+                  description="Heading for saved judges in the run judge picker"
+                />
+              </Typography.Text>
+              {displayedLLMScorers.map((scorer) => (
+                <Checkbox
+                  key={scorer.name}
+                  componentId="mlflow.experiment-scorers.traces-view-judge-llm"
+                  isChecked={selectedScorers.some((selected) => selected.name === scorer.name)}
+                  onChange={() => toggleScorer(scorer)}
+                >
+                  {scorer.name}
+                </Checkbox>
+              ))}
+            </>
+          )}
+          {displayedTemplates.length > 0 && (
+            <>
+              <Typography.Text bold>
+                <FormattedMessage
+                  defaultMessage="Pre-built judges"
+                  description="Heading for built-in judges in the run judge picker"
+                />
+              </Typography.Text>
+              {displayedTemplates.map((template) => {
+                const descriptionId = `${templateDescriptionId}-${template.value}`;
+                return (
+                  <div key={template.value} css={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+                    <Checkbox
+                      componentId="mlflow.experiment-scorers.traces-view-judge-template"
+                      isChecked={selectedTemplates.includes(template.value)}
+                      aria-describedby={descriptionId}
+                      onChange={() => toggleTemplate(template.value)}
+                    >
+                      {template.label}
+                    </Checkbox>
+                    <Typography.Hint id={descriptionId} css={{ paddingLeft: theme.spacing.lg }}>
+                      {template.hint}
+                    </Typography.Hint>
+                  </div>
+                );
+              })}
+            </>
+          )}
+          {!loadingScorers && displayedLLMScorers.length === 0 && displayedTemplates.length === 0 && (
+            <Typography.Hint>
+              <FormattedMessage
+                defaultMessage="No judges match your search."
+                description="Empty state for judge picker search"
+              />
+            </Typography.Hint>
+          )}
+        </div>
+        {hasSelectedTemplates && (
+          <div
+            css={{
+              display: 'flex',
+              marginTop: 'var(--db-space-2)',
+              gap: 'var(--db-space-2)',
+              flexDirection: 'column',
+            }}
+          >
+            <Typography.Text bold>
+              <FormattedMessage defaultMessage="Endpoint:" description="Label for endpoint selection" />
+            </Typography.Text>
+            <EndpointSelector
+              currentEndpointName={getEndpointNameFromGatewayModel(currentEndpointName)}
+              onEndpointSelect={(endpointName) => {
+                const modelValue = formatGatewayModelFromEndpoint(endpointName);
+                setCurrentEndpointName(modelValue);
+              }}
+              autoSelectFirstEndpoint
+            />
+          </div>
+        )}
+      </>
+    );
 
-  return (
-    <>
+    return (
       <Modal
         componentId="mlflow.experiment-scorers.traces-view-judge-select-modal"
         visible
-        onCancel={onClose}
+        onCancel={() => {
+          setIsCreatingScorer(false);
+          onClose();
+        }}
         title={
-          scope === ScorerEvaluationScope.SESSIONS ? (
+          isCreatingScorer ? (
+            <FormattedMessage defaultMessage="Create LLM judge" description="Title for new LLM judge modal" />
+          ) : scope === ScorerEvaluationScope.SESSIONS ? (
             <FormattedMessage
               defaultMessage="Run judge on session"
               description="Title for run judge modal in sessions view"
@@ -328,211 +476,38 @@ const RunJudgeModalImpl = ({
           disabled: selectedJudgeCount === 0 || (hasSelectedTemplates && !currentEndpointName),
         }}
         onOk={handleModalConfirm}
+        {...(isCreatingScorer && {
+          footer: null,
+          size: 'wide' as const,
+          verticalSizing: 'maxed_out' as const,
+          css: { width: '100% !important' },
+          dangerouslySetAntdProps: {
+            bodyStyle: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' },
+          },
+        })}
       >
-        <div css={{ display: 'flex', gap: theme.spacing.sm, marginBottom: theme.spacing.sm }}>
-          <Input
-            componentId="mlflow.experiment-scorers.traces-view-judge-search"
-            prefix={<SearchIcon />}
-            value={searchValue}
-            onChange={(e) => setSearchValue(e.target.value)}
-            placeholder={intl.formatMessage({
-              defaultMessage: 'Search judges',
-              description: 'Placeholder for scorer search input',
-            })}
+        {isCreatingScorer ? (
+          <ScorerFormCreateContainer
+            experimentId={experimentId}
+            onClose={() => setIsCreatingScorer(false)}
+            onCreated={() => setSearchValue('')}
+            cancelLabel={
+              <FormattedMessage
+                defaultMessage="Back to judges"
+                description="Button to return to the run judge picker"
+              />
+            }
+            initialScope={scope}
+            initialItemId={itemIds[0]}
           />
-          <Button
-            componentId="mlflow.experiment-scorers.traces-view-create-judge"
-            icon={<PlusIcon />}
-            onClick={() => setIsCreateScorerModalVisible(true)}
-          >
-            <FormattedMessage defaultMessage="Create judge" description="Button to create a new judge" />
-          </Button>
-        </div>
-        <div css={{ marginBottom: theme.spacing.md }}>
-          {error && (
-            <Alert
-              message={error.message}
-              type="error"
-              componentId="mlflow.experiment-scorers.traces-view-judge-error"
-              css={{ marginBottom: theme.spacing.sm }}
-              closable={false}
-            />
-          )}
-          <PillControl.Root
-            size="small"
-            componentId="mlflow.experiment-scorers.traces-view-judge-type-filter"
-            value={judgeSelectionMode}
-            onValueChange={(value) => setJudgeSelectionMode(value as 'llm' | 'template')}
-          >
-            <PillControl.Item value="llm">
-              <FormattedMessage
-                defaultMessage="Custom LLM-as-a-judge ({llmCount})"
-                description="Label for custom LLM judge type filter option"
-                values={{ llmCount: displayedLLMScorers?.length ?? 0 }}
-              />
-            </PillControl.Item>
-            <PillControl.Item value="template">
-              <FormattedMessage
-                defaultMessage="Pre-built LLM-as-a-judge ({templateCount})"
-                description="Label for pre-built LLM judge type filter option"
-                values={{ templateCount: displayedTemplates?.length ?? 0 }}
-              />
-            </PillControl.Item>
-          </PillControl.Root>
-        </div>
-        <div
-          css={{
-            height: 240,
-            display: 'flex',
-            flexDirection: 'column',
-            overflowY: 'auto',
-            ...getShadowScrollStyles(theme, { orientation: 'vertical' }),
-          }}
-        >
-          {judgeSelectionMode === 'llm' && (
-            <>
-              {loadingScorers && <TableSkeleton lines={3} />}
-              {isEmpty(displayedLLMScorers) ? (
-                <div css={{ display: 'flex', justifyContent: 'center' }}>
-                  <Typography.Hint>
-                    <FormattedMessage
-                      defaultMessage="No custom LLM-as-a-judge scorers found"
-                      description="Hint indicating that no custom LLM-as-a-judge scorers were found"
-                    />
-                  </Typography.Hint>
-                </div>
-              ) : (
-                displayedLLMScorers?.map((scorer) => (
-                  <ScorerOption
-                    scorer={scorer}
-                    key={scorer.name}
-                    onClick={() => toggleScorer(scorer)}
-                    selected={selectedScorers.some((s) => s.name === scorer.name)}
-                  />
-                ))
-              )}
-            </>
-          )}
-
-          {judgeSelectionMode === 'template' &&
-            displayedTemplates?.map((template) => (
-              <TemplateOption
-                selected={selectedTemplates.includes(template.value)}
-                template={template}
-                key={template.value}
-                onClick={() => toggleTemplate(template.value)}
-                scope={scope}
-              />
-            ))}
-        </div>
-        {hasSelectedTemplates && (
-          <div
-            css={{
-              display: 'flex',
-              marginTop: theme.spacing.sm,
-              gap: theme.spacing.sm,
-              flexDirection: 'column',
-            }}
-          >
-            <Typography.Text bold>
-              <FormattedMessage defaultMessage="Endpoint:" description="Label for endpoint selection" />
-            </Typography.Text>
-            <EndpointSelector
-              currentEndpointName={getEndpointNameFromGatewayModel(currentEndpointName)}
-              onEndpointSelect={(endpointName) => {
-                const modelValue = formatGatewayModelFromEndpoint(endpointName);
-                setCurrentEndpointName(modelValue);
-              }}
-              autoSelectFirstEndpoint
-            />
-          </div>
+        ) : (
+          picker
         )}
       </Modal>
-      {isCreateScorerModalVisible && (
-        <ScorerModalRenderer
-          visible
-          onClose={() => setIsCreateScorerModalVisible(false)}
-          experimentId={experimentId}
-          mode={SCORER_FORM_MODE.CREATE}
-          initialScorerType="llm"
-          initialScope={scope}
-          initialItemId={itemIds[0]}
-        />
-      )}
-    </>
-  );
-};
+    );
+  }
 
-const ScorerOption = ({
-  scorer,
-  onClick,
-  selected,
-}: {
-  scorer: LLMScorer;
-  onClick: (scorer: LLMScorer) => void;
-  selected: boolean;
-}) => {
-  const { theme } = useDesignSystemTheme();
-  return (
-    <div css={{ height: 48, flexShrink: 0 }}>
-      <Checkbox
-        componentId="mlflow.experiment-scorers.traces-view-judge-llm"
-        isChecked={selected}
-        onChange={() => onClick(scorer)}
-      >
-        <div css={{ display: 'flex', flexDirection: 'column', marginLeft: theme.spacing.xs }}>
-          <Typography.Text css={{ flex: 1 }}>{scorer.name}</Typography.Text>
-          <Typography.Hint>
-            <FormattedMessage defaultMessage="Custom judge" description="Label indicating a custom judge scorer" />
-          </Typography.Hint>
-        </div>
-      </Checkbox>
-    </div>
-  );
-};
-
-const TemplateOption = ({
-  template,
-  onClick,
-  selected,
-  scope,
-}: {
-  template: {
-    value: LLM_TEMPLATE;
-    label: string;
-    hint: string;
-  };
-  onClick: (template: LLM_TEMPLATE) => void;
-  selected: boolean;
-  scope: ScorerEvaluationScope;
-}) => {
-  const { theme } = useDesignSystemTheme();
-  return (
-    <div css={{ height: 48, flexShrink: 0 }}>
-      <Checkbox
-        componentId="mlflow.experiment-scorers.traces-view-judge-template"
-        isChecked={selected}
-        onChange={() => onClick(template.value)}
-      >
-        <div css={{ display: 'flex', flexDirection: 'column', marginLeft: theme.spacing.xs }}>
-          <Typography.Text css={{ flex: 1 }}>{template.label}</Typography.Text>
-          <Typography.Hint>
-            {scope === ScorerEvaluationScope.SESSIONS ? (
-              <FormattedMessage
-                defaultMessage="Pre-built LLM-as-a-judge | Session level"
-                description="Label indicating a pre-built session-level LLM-as-a-judge template"
-              />
-            ) : (
-              <FormattedMessage
-                defaultMessage="Pre-built LLM-as-a-judge | Trace level"
-                description="Label indicating a pre-built trace-level LLM-as-a-judge template"
-              />
-            )}
-          </Typography.Hint>
-        </div>
-      </Checkbox>
-    </div>
-  );
+  return null;
 };
 
 /**
@@ -554,7 +529,6 @@ const JudgesEvaluationStatusBanner = ({
   evaluations: ScorerEvaluation[];
   onDismiss: (requestKey: string) => void;
 }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -590,9 +564,7 @@ const JudgesEvaluationStatusBanner = ({
   }, []);
 
   return (
-    <div
-      css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs, padding: `0 0 ${theme.spacing.xs}px` }}
-    >
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)', padding: '0 0 var(--db-space-1)' }}>
       {evaluations.map((evaluation) => {
         if (evaluation.isLoading) {
           return (
@@ -602,7 +574,7 @@ const JudgesEvaluationStatusBanner = ({
               type="info"
               closable={false}
               message={
-                <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
+                <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
                   <Spinner size="small" />
                   <span>
                     {intl.formatMessage(
