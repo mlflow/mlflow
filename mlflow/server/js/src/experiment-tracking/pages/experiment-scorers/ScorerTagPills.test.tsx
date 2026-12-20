@@ -27,13 +27,13 @@ describe('ScorerTagPills', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Edit judge tag' }));
     const key = dialog.getByRole('textbox', { name: 'Tag key' });
     const save = dialog.getByRole('button', { name: 'Save' });
-    fireEvent.change(key, { target: { value: 'environment' } });
+    fireEvent.change(key, { target: { value: 'environment ' } });
     expect(save).toBeDisabled();
 
-    fireEvent.change(key, { target: { value: 'owner' } });
+    fireEvent.change(key, { target: { value: ' owner ' } });
     await userEvent.click(save);
     expect(await dialog.findByText('Save failed')).toBeVisible();
-    expect(key).toHaveValue('owner');
+    expect(key).toHaveValue(' owner ');
     expect(update).toHaveBeenLastCalledWith({ owner: 'quality' }, ['team']);
 
     await userEvent.click(save);

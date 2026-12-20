@@ -109,7 +109,10 @@ const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
         readOnly={readOnly}
         onUpdateTags={async (tags, deleteKeys) => {
           await updateScorerTags(experimentId, scorer.name, tags, deleteKeys);
-          await invalidateScheduledScorersCache(queryClient, experimentId);
+          await Promise.all([
+            invalidateScheduledScorersCache(queryClient, experimentId),
+            queryClient.invalidateQueries(['mlflow', 'registered-scorer', experimentId, scorer.name]),
+          ]);
         }}
         control={control}
         setValue={setValue}

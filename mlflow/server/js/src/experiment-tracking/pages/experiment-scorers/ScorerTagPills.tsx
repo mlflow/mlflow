@@ -23,7 +23,8 @@ export function ScorerTagPills({
   const [error, setError] = useState<string>();
   const entries = Object.entries(tags);
   const originalKey = draft?.originalKey;
-  const duplicateKey = draft && originalKey !== draft.key && Object.keys(tags).includes(draft.key);
+  const draftKey = draft?.key.trim() ?? '';
+  const duplicateKey = draftKey !== '' && entries.some(([key]) => key !== originalKey && key.trim() === draftKey);
 
   const apply = async (changes: Record<string, string>, deleteKeys: string[]) => {
     if (!onUpdate || saving) {
@@ -121,12 +122,12 @@ export function ScorerTagPills({
           }}
           confirmLoading={saving}
           cancelButtonProps={{ disabled: saving }}
-          okButtonProps={{ disabled: !draft.key.trim() || Boolean(duplicateKey) }}
+          okButtonProps={{ disabled: !draftKey || duplicateKey }}
           okText={<FormattedMessage defaultMessage="Save" description="Save button for the judge tag dialog" />}
           onOk={() =>
             apply(
-              { [draft.key]: draft.value },
-              originalKey !== undefined && originalKey !== draft.key ? [originalKey] : [],
+              { [draftKey]: draft.value },
+              originalKey !== undefined && originalKey !== draftKey ? [originalKey] : [],
             )
           }
         >
