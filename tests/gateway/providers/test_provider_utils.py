@@ -1,12 +1,13 @@
 import contextlib
 import re
 from unittest import mock
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import aiohttp
 import pytest
 from fastapi import HTTPException
 
+from mlflow.gateway.providers import utils as provider_utils
 from mlflow.gateway.providers.utils import (
     SUPPORTED_ACCEPT_ENCODING,
     _aiohttp_post,
@@ -17,7 +18,12 @@ from mlflow.gateway.providers.utils import (
     send_stream_request,
 )
 
-from tests.gateway.tools import MockAsyncResponse, mock_http_client
+from tests.gateway.tools import (
+    MockAsyncResponse,
+    is_under,
+    mock_http_client,
+    requested_proxy_paths,
+)
 
 
 def test_rename_payload_keys():
@@ -561,3 +567,50 @@ async def test_send_request_rejects_dot_segments(send, path):
 
     assert exc_info.value.status_code == 400
     mock_client.post.assert_not_called()
+
+
+async def _send_proxy_request(path):
+    gen = send_proxy_request({}, "https://api.example.com/tenant/v1", path, {})
+    try:
+        await gen.__anext__()
+    finally:
+        await gen.aclose()
+
+
+@pytest.mark.asyncio
+async def test_send_proxy_request_keeps_every_request_under_the_base_url():
+    requested = await requested_proxy_paths(_send_proxy_request)
+
+    assert ("a/a", "/tenant/v1/a/a") in requested
+    assert [(path, url) for path, url in requested if not is_under(url, "/tenant/v1")] == []
+
+
+def _without_control_char_removal(path):
+    path_only = re.split(r"[?#]", path, maxsplit=1)[0]
+    return any(segment in (".", "..") for segment in unquote(path_only).split("/"))
+
+
+def _without_fragment_split(path):
+    path = re.sub(r"[\t\r\n]", "", path).split("?", 1)[0]
+    return any(segment in (".", "..") for segment in unquote(path).split("/"))
+
+
+def _without_decoding(path):
+    path = re.split(r"[?#]", re.sub(r"[\t\r\n]", "", path), maxsplit=1)[0]
+    return any(segment in (".", "..") for segment in path.split("/"))
+
+
+@pytest.mark.parametrize(
+    "weakened_check",
+    [_without_control_char_removal, _without_fragment_split, _without_decoding],
+)
+@pytest.mark.asyncio
+async def test_proxy_path_enumeration_catches_weakened_dot_segment_checks(weakened_check):
+    # Each weakened check drops one step of the fix in https://github.com/mlflow/mlflow/pull/28447.
+    with mock.patch.object(
+        provider_utils, "_has_dot_segment", side_effect=weakened_check
+    ) as mock_check:
+        requested = await requested_proxy_paths(_send_proxy_request)
+
+    mock_check.assert_called()
+    assert any(not is_under(url, "/tenant/v1") for _, url in requested)

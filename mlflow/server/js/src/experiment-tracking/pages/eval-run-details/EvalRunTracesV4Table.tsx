@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { type InputRef, useDesignSystemTheme } from '@databricks/design-system';
-import { useIntl } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
 import { createTraceV4LongIdentifier, type ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import {
   doesTraceSupportV4API,
@@ -37,6 +37,7 @@ import {
   useTracesV4CustomColumnHeaderActions,
   useTracesV4CustomColumns,
 } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4CustomColumns';
+import { useMlflowTraceFilterFields } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import { useTracesV4UnifiedSearch } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4UnifiedSearch';
 import {
   getSessionAssessmentNames,
@@ -377,7 +378,9 @@ export const EvalRunTracesV4Table = ({
     searchInput,
   });
 
+  const filterFields = useMlflowTraceFilterFields(assessments.candidateNames, page.traces, true);
   const toolbarSlots = useTracesV4ToolbarSlots({
+    filterFields,
     filterModel: unifiedSearch.searchFilterModel,
     onFilterChange: unifiedSearch.setSearchFilters,
     hideFilterButton: true,
@@ -420,8 +423,11 @@ export const EvalRunTracesV4Table = ({
           ? 'no-results'
           : 'ready';
   const getErrorDescription = useMemo(() => makeTracesV4ErrorDescription(intl), [intl]);
-  // The cursor API returns no total, so the footer count shows only when the run fits on one page.
-  const isTotalKnown = !page.hasNext && !page.hasPrev;
+  const isSearchingAssessments = controller.assessmentTracesScanned !== undefined;
+  const sessionsMayBeIncomplete =
+    controller.isGroupedBySession && (page.hasNext || page.hasPrev || isSearchingAssessments);
+  // The cursor API returns no total, so the footer count shows only when the results fit on one page.
+  const isTotalKnown = !isSearchingAssessments && !page.hasNext && !page.hasPrev;
   const extraColumns = useMemo(
     () => [...customColumns.columnDefs, ...assessmentColumnDefs],
     [customColumns.columnDefs, assessmentColumnDefs],
@@ -441,7 +447,7 @@ export const EvalRunTracesV4Table = ({
     columnOrder: tableColumnOrder,
     initialColumnSizing: evalRunColumnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,
-    isLoading: controller.isResultsPending,
+    isLoading: controller.isResultsPending && (!isSearchingAssessments || !hasRows),
     isFetching: controller.isResultsPending,
     skeletonRowCount: url.pageSize,
     onTraceSelected: handleTraceSelected,
@@ -451,7 +457,7 @@ export const EvalRunTracesV4Table = ({
     isAllOnPageSelected: bulk.isAllVisibleChecked,
     isSomeOnPageSelected: bulk.isSomeVisibleChecked,
     onToggleBulkRow: bulk.toggle,
-    onToggleBulkRows: controller.isGroupedBySession && (page.hasNext || page.hasPrev) ? undefined : bulk.toggleMany,
+    onToggleBulkRows: sessionsMayBeIncomplete ? undefined : bulk.toggleMany,
     onToggleBulkAll: bulk.toggleAll,
     sort: url.sort,
     dir: url.dir,
@@ -463,7 +469,7 @@ export const EvalRunTracesV4Table = ({
     onHideColumn: handleHideColumn,
     headerBottomOverlay: assessmentHeaderBottomOverlay,
     isGroupedBySession: controller.isGroupedBySession,
-    sessionsMayBeIncomplete: controller.isGroupedBySession && (page.hasNext || page.hasPrev),
+    sessionsMayBeIncomplete,
     onReorderColumn: reorderColumn,
     searchValue: searchInput.input,
     onSearchChange: searchInput.setInput,
@@ -475,6 +481,7 @@ export const EvalRunTracesV4Table = ({
     searchControl: unifiedSearch.renderSearchControl({
       renderFilterEditor: toolbarSlots.renderFilterEditor,
       traces: page.traces,
+      filterFields,
       inputRef: searchInputRef,
       resetKey: runUuid,
       isSearchPending: controller.isResultsPending,
@@ -483,6 +490,15 @@ export const EvalRunTracesV4Table = ({
     rightControls: toolbarSlots.rightControls,
     bannerSlot: (
       <>
+        {controller.assessmentTracesScanned !== undefined && (
+          <div role="status" css={{ padding: theme.spacing.sm }}>
+            <FormattedMessage
+              defaultMessage="Searching assessments. {count, plural, one {# trace checked} other {# traces checked}}."
+              description="Progress while searching an evaluation run by assessment"
+              values={{ count: controller.assessmentTracesScanned }}
+            />
+          </div>
+        )}
         {actions.runJudges?.JudgesStatusBanner}
         {controller.selectedTraceValidation.error ? (
           <EvalRunSelectedTraceErrorAlert onRetry={controller.selectedTraceValidation.refetch} />

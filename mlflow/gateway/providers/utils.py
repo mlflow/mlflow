@@ -3,7 +3,7 @@ import time
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any, AsyncGenerator
-from urllib.parse import unquote, urlparse, urlsplit, urlunparse
+from urllib.parse import unquote, urlparse, urlunparse
 
 from mlflow.environment_variables import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
 from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
@@ -77,10 +77,10 @@ async def _aiohttp_post(
     request_headers["Accept-Encoding"] = SUPPORTED_ACCEPT_ENCODING
     url = append_to_uri_path(base_url, path)
     # Both base_url and path can embed user-configured values (e.g. the model name in path,
-    # or the Azure deployment name in base_url), so check the assembled URL's path: a dot
-    # segment could otherwise move the request outside the intended path on the same host.
-    url_path = urlsplit(url).path
-    if _has_dot_segment(url_path):
+    # or the Azure deployment name in base_url), so check the assembled URL: a dot segment
+    # could otherwise move the request outside the intended path on the same host.
+    # _has_dot_segment drops the query and fragment itself, mirroring how yarl parses the URL.
+    if _has_dot_segment(url):
         raise HTTPException(
             status_code=400,
             detail="Invalid request path: '.' and '..' segments are not allowed.",

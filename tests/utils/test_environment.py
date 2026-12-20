@@ -494,3 +494,122 @@ def test_pip_requirements_validation_skipped_when_env_var_set(monkeypatch):
 )
 def test_remove_incompatible_requirements(input_requirements, expected):
     assert _remove_incompatible_requirements(input_requirements) == expected
+
+
+@pytest.mark.parametrize(
+    ("raise_errors", "fallback", "should_raise"),
+    [
+        ("false", None, True),
+        ("false", ["mlflow"], False),
+        ("true", None, True),
+        ("true", ["mlflow"], True),
+    ],
+)
+def test_infer_pip_requirements_refused_when_model_code_execution_disallowed(
+    raise_errors, fallback, should_raise, monkeypatch, tmp_path, caplog
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.setenv("MLFLOW_REQUIREMENTS_INFERENCE_RAISE_ERRORS", raise_errors)
+    monkeypatch.setenv("MLFLOW_UV_AUTO_DETECT", "false")
+
+    with mock.patch("mlflow.utils.requirements_utils._capture_imported_modules") as capture_mock:
+        if should_raise:
+            with pytest.raises(MlflowException, match="Inferring pip requirements is disallowed"):
+                infer_pip_requirements("path/to/model", "python_function", fallback=fallback)
+            assert "Using fallback requirements" not in caplog.text
+        else:
+            assert (
+                infer_pip_requirements("path/to/model", "python_function", fallback=fallback)
+                == fallback
+            )
+            assert "Inferring pip requirements is disallowed" in caplog.text
+            assert "Using fallback requirements, which may omit dependencies" in caplog.text
+    capture_mock.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("parent_setting", "child_setting"), [("true", "FaLsE"), ("true", "0"), ("false", "true")]
+)
+def test_infer_pip_requirements_requires_both_environments_to_allow_model_code_execution(
+    parent_setting, child_setting, monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", parent_setting)
+    monkeypatch.setenv("MLFLOW_UV_AUTO_DETECT", "false")
+
+    with mock.patch("mlflow.utils.requirements_utils._capture_imported_modules") as capture_mock:
+        with pytest.raises(MlflowException, match="Inferring pip requirements is disallowed"):
+            infer_pip_requirements(
+                "path/to/model",
+                "python_function",
+                extra_env_vars={"MLFLOW_ALLOW_MODEL_CODE_EXECUTION": child_setting},
+            )
+    capture_mock.assert_not_called()
+
+
+def test_infer_pip_requirements_rejects_invalid_model_code_execution_override(monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "true")
+    monkeypatch.setenv("MLFLOW_REQUIREMENTS_INFERENCE_RAISE_ERRORS", "false")
+    monkeypatch.setenv("MLFLOW_UV_AUTO_DETECT", "false")
+
+    with mock.patch("mlflow.utils.requirements_utils._capture_imported_modules") as capture_mock:
+        with pytest.raises(ValueError, match="MLFLOW_ALLOW_MODEL_CODE_EXECUTION value must be one"):
+            infer_pip_requirements(
+                "path/to/model",
+                "python_function",
+                fallback=["mlflow"],
+                extra_env_vars={"MLFLOW_ALLOW_MODEL_CODE_EXECUTION": "invalid"},
+            )
+    capture_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("in_runtime", [True, False], ids=["runtime", "model-serving"])
+@pytest.mark.parametrize("parent_setting", ["true", "false"])
+def test_infer_pip_requirements_allowed_in_databricks_when_model_code_execution_disallowed(
+    in_runtime, parent_setting, monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", parent_setting)
+    monkeypatch.setenv("MLFLOW_UV_AUTO_DETECT", "false")
+
+    with (
+        mock.patch(
+            "mlflow.utils.model_utils.is_in_databricks_runtime", return_value=in_runtime
+        ) as runtime_mock,
+        mock.patch(
+            "mlflow.utils.model_utils.is_in_databricks_model_serving_environment",
+            return_value=not in_runtime,
+        ) as serving_mock,
+        mock.patch(
+            "mlflow.utils.requirements_utils._capture_imported_modules", return_value=[]
+        ) as capture_mock,
+    ):
+        assert (
+            infer_pip_requirements(
+                "path/to/model",
+                "python_function",
+                extra_env_vars={"MLFLOW_ALLOW_MODEL_CODE_EXECUTION": "false"},
+            )
+            == []
+        )
+    runtime_mock.assert_called_once_with()
+    if in_runtime:
+        serving_mock.assert_not_called()
+    else:
+        serving_mock.assert_called_once_with()
+    capture_mock.assert_called_once()
+
+
+def test_infer_pip_requirements_allowed_when_model_code_execution_disallowed_unset(
+    monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", raising=False)
+    monkeypatch.setenv("MLFLOW_UV_AUTO_DETECT", "false")
+
+    with mock.patch(
+        "mlflow.utils.requirements_utils._capture_imported_modules", return_value=[]
+    ) as capture_mock:
+        assert infer_pip_requirements("path/to/model", "python_function") == []
+    capture_mock.assert_called_once()

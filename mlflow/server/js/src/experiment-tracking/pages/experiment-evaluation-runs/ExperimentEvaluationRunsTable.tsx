@@ -11,13 +11,13 @@ import {
   useDesignSystemTheme,
 } from '@databricks/design-system';
 import type { EvalRunsTableColumnDef } from './ExperimentEvaluationRunsTable.constants';
+import { getEvalRunQualityCriteria, type EvalRunQualityCriteria } from './EvalRunQualityCriteria';
 import {
   EVAL_RUNS_COLUMN_SIZES,
   EVAL_RUNS_KEYED_COLUMN_SIZE,
   EVAL_RUNS_UNSELECTABLE_COLUMNS,
   EvalRunsTableColumnId,
   EvalRunsTableKeyedColumnPrefix,
-  getExperimentEvalRunsDefaultColumns,
 } from './ExperimentEvaluationRunsTable.constants';
 import { EvalRunsColumnHeaderMenu, EvalRunsHeaderSortToggle } from './EvalRunsColumnHeaderMenu';
 import type { ColumnSizingState, OnChangeFn, SortDirection, SortingState } from '@tanstack/react-table';
@@ -26,11 +26,7 @@ import type { ExpandedState, Row, RowSelectionState } from '@tanstack/react-tabl
 import { ExperimentEvaluationRunsTableRow } from './ExperimentEvaluationRunsTableRow';
 import type { DatasetWithRunType } from '../../components/experiment-page/components/runs/ExperimentViewDatasetDrawer';
 import { useCallback, useMemo, useRef, useState, forwardRef, type CSSProperties } from 'react';
-import { KeyedValueCell, SortableHeaderCell } from './ExperimentEvaluationRunsTableCellRenderers';
-import {
-  getEvalRunCellValueBasedOnColumn,
-  parseEvalRunsTableKeyedColumnKey,
-} from './ExperimentEvaluationRunsTable.utils';
+import { getVisibleEvalRunsColumns } from './ExperimentEvaluationRunsTable.utils';
 import type { RunEntityOrGroupData } from './ExperimentEvaluationRunsPage.utils';
 import { containsRun, pinBaselineRows } from './evalRunsRowSelection';
 import type { RunEntity, RunEntityWithChildren } from '../../types';
@@ -149,36 +145,25 @@ export const ExperimentEvaluationRunsTable = forwardRef<HTMLDivElement, Experime
       setLocalStorageItem(EVAL_RUNS_COLUMN_SIZING_STORAGE_KEY, EVAL_RUNS_COLUMN_SIZING_STORAGE_VERSION, false, sizing);
     }, []);
 
+    const getQualityCriteria = useMemo(() => {
+      // The Quality column and each metric cell share the same parsed run tag.
+      const criteriaByRun = new WeakMap<RunEntity, EvalRunQualityCriteria | undefined>();
+      return (run: RunEntity) => {
+        if (!criteriaByRun.has(run)) {
+          criteriaByRun.set(run, getEvalRunQualityCriteria(run));
+        }
+        return criteriaByRun.get(run);
+      };
+    }, []);
+
     const columns = useMemo(() => {
-      const allColumns = getExperimentEvalRunsDefaultColumns(viewMode, enableNewEvalRunsUi);
-
-      // add a column for each available metric, param, or tag
-      uniqueColumns.forEach((column) => {
-        const parsedColumn = parseEvalRunsTableKeyedColumnKey(column);
-        const isMetricColumn = parsedColumn?.columnType === EvalRunsTableKeyedColumnPrefix.METRIC;
-
-        allColumns.push({
-          id: column,
-          accessorFn: (row) => {
-            if ('subRuns' in row) {
-              return undefined;
-            }
-            return getEvalRunCellValueBasedOnColumn(column, row);
-          },
-          cell: KeyedValueCell,
-          header: SortableHeaderCell,
-          enableSorting: true,
-          // Use 'basic' (numeric) sorting for metrics, 'alphanumeric' for params/tags
-          sortingFn: isMetricColumn ? 'basic' : 'alphanumeric',
-          meta: {
-            styles: {
-              minWidth: 100,
-              maxWidth: 200,
-            },
-          },
-        });
-      });
-      const filtered = allColumns.filter((column) => selectedColumns[column.id ?? '']);
+      const filtered = getVisibleEvalRunsColumns(
+        viewMode,
+        enableNewEvalRunsUi,
+        uniqueColumns,
+        selectedColumns,
+        getQualityCriteria,
+      );
       if (!enableNewEvalRunsUi) {
         return filtered;
       }
@@ -191,7 +176,7 @@ export const ExperimentEvaluationRunsTable = forwardRef<HTMLDivElement, Experime
         const spec = EVAL_RUNS_COLUMN_SIZES[column.id ?? ''] ?? EVAL_RUNS_KEYED_COLUMN_SIZE;
         return { ...column, ...spec };
       });
-    }, [selectedColumns, uniqueColumns, viewMode, enableNewEvalRunsUi]);
+    }, [selectedColumns, uniqueColumns, viewMode, enableNewEvalRunsUi, getQualityCriteria]);
 
     // Build a map of row ID -> flat run index (excluding group rows)
     // This ensures FIRST_10_RUNS/FIRST_20_RUNS visibility controls work correctly
@@ -273,7 +258,7 @@ export const ExperimentEvaluationRunsTable = forwardRef<HTMLDivElement, Experime
           setIsDrawerOpen,
           flatRunIndexMap,
           ...(enableNewEvalRunsUi
-            ? { enableNewEvalRunsUi, hasExpandableRows, selectionAnchorRowIdRef, baselineRunUuid }
+            ? { enableNewEvalRunsUi, hasExpandableRows, selectionAnchorRowIdRef, baselineRunUuid, getQualityCriteria }
             : {}),
         },
         onRowSelectionChange: setRowSelection,

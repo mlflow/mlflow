@@ -1,4 +1,5 @@
 import { FilterOp, type FilterClause, type FilterFieldDef } from '@databricks/web-shared/traces-table';
+import { isAssessmentRangeOperator, parseAssessmentNumber } from './filterModel';
 import {
   formatTraceSearchFieldName,
   formatTraceSearchValue,
@@ -432,6 +433,13 @@ export const parseTraceSearchQuery = (
       return makeResult('invalid', 'value', true, true, { field, searchField, key, operator, prefix: rawValue });
     }
   }
+  if (
+    (field.id === 'assessment' || field.id === 'expectation') &&
+    isAssessmentRangeOperator(operator) &&
+    parseAssessmentNumber(rawValue) === undefined
+  ) {
+    return makeResult('invalid', 'value', true, true, { field, searchField, key, operator, prefix: rawValue });
+  }
   if (field.valueInput === 'select') {
     const option = field.options?.find(
       (candidate) => candidate.value.toLocaleLowerCase() === value.toLocaleLowerCase(),
@@ -482,11 +490,20 @@ const keySuggestions = (
 const valueOptions = (
   field: FilterFieldDef,
   searchField: TraceSearchField | undefined,
-): { value: string; label: string }[] =>
-  field.valueInput === 'select' ? (field.options ?? []) : (searchField?.values ?? []);
+  key: string | undefined,
+  operator: FilterOp,
+): { value: string; label: string }[] => {
+  if (field.valueInput === 'select') {
+    return field.options ?? [];
+  }
+  if ((field.id === 'assessment' || field.id === 'expectation') && isAssessmentRangeOperator(operator)) {
+    return key === undefined ? [] : (field.getValueOptions?.(key, operator) ?? []);
+  }
+  return searchField?.values ?? [];
+};
 
-const formatValueLabel = (field: FilterFieldDef, value: string, label?: string): string =>
-  formatTraceSearchValue(field, value, label);
+const formatValueLabel = (field: FilterFieldDef, value: string, label?: string, operator?: FilterOp): string =>
+  formatTraceSearchValue(field, value, label, operator);
 
 /** Return progressive field/key/operator/value completions for a recognized query. */
 export const getTraceSearchQuerySuggestions = (
@@ -500,6 +517,8 @@ export const getTraceSearchQuerySuggestions = (
 
   const suggestions: TraceSearchQuerySuggestion[] = [];
   const field = parsed.field;
+  const assessment = field.id === 'assessment' || field.id === 'expectation';
+  const trailingSpace = /\s$/.test(input);
   const displayLabel = displayFieldLabel(field, parsed.key);
   const queryPrefix = makeQueryPrefix(field, parsed.key);
 
@@ -523,17 +542,29 @@ export const getTraceSearchQuerySuggestions = (
     suggestions.push(...keySuggestions(field, parsed.key ?? '', searchFields));
   }
 
+  const completingRangeOperator =
+    assessment &&
+    parsed.stage === 'value' &&
+    parsed.status === 'partial' &&
+    (parsed.operator === FilterOp.LESS_THAN || parsed.operator === FilterOp.GREATER_THAN) &&
+    !parsed.prefix &&
+    !trailingSpace;
   if (
-    parsed.stage === 'operator' &&
-    (parsed.status === 'partial' || parsed.status === 'invalid') &&
-    (!field.requiresKey || parsed.key !== undefined)
+    completingRangeOperator ||
+    (parsed.stage === 'operator' &&
+      (parsed.status === 'partial' || parsed.status === 'invalid') &&
+      (!field.requiresKey || parsed.key !== undefined))
   ) {
     // Once an unsupported/unknown operator is detected, show the field's valid operators as the
     // correction. Never echo the unsupported token back as a suggestion.
-    const operatorPrefix = parsed.status === 'partial' ? (parsed.prefix?.toLocaleLowerCase() ?? '') : '';
+    const operatorPrefix = completingRangeOperator
+      ? parsed.operator
+      : parsed.status === 'partial'
+        ? (parsed.prefix?.toLocaleLowerCase() ?? '')
+        : '';
     suggestions.push(
       ...field.operators
-        .filter((operator) => operator.toLocaleLowerCase().includes(operatorPrefix))
+        .filter((operator) => operator !== FilterOp.IN && operator.toLocaleLowerCase().includes(operatorPrefix ?? ''))
         .map((operator) => ({
           id: `query-operator:${field.id}:${parsed.key ?? ''}:${operator}`,
           kind: 'operator' as const,
@@ -546,13 +577,13 @@ export const getTraceSearchQuerySuggestions = (
   if (parsed.operator && (parsed.stage === 'value' || parsed.status === 'complete')) {
     const operator = parsed.operator;
     const prefix = (parsed.value ?? parsed.prefix ?? '').toLocaleLowerCase();
-    const candidates = valueOptions(field, parsed.searchField)
+    const candidates = valueOptions(field, parsed.searchField, parsed.key, operator)
       .filter((candidate) => candidate.label.toLocaleLowerCase().includes(prefix))
       .map((candidate) => ({
         id: `query-value:${field.id}:${parsed.key ?? ''}:${operator}:${candidate.value}`,
         kind: 'value' as const,
-        label: `${displayLabel} ${operator} ${formatValueLabel(field, candidate.value, candidate.label)}`,
-        query: `${queryPrefix} ${operator} ${formatTraceSearchValue(field, candidate.value)}`,
+        label: `${displayLabel} ${operator} ${formatValueLabel(field, candidate.value, candidate.label, operator)}`,
+        query: `${queryPrefix} ${operator} ${formatTraceSearchValue(field, candidate.value, undefined, operator)}`,
         clause: { field: field.id, key: parsed.key, operator, value: candidate.value },
       }));
     suggestions.push(...candidates);
@@ -564,7 +595,7 @@ export const getTraceSearchQuerySuggestions = (
       suggestions.unshift({
         id: 'query-apply',
         kind: 'apply',
-        label: `${displayLabel} ${parsed.operator} ${formatValueLabel(field, parsed.value ?? '')}`,
+        label: `${displayLabel} ${parsed.operator} ${formatValueLabel(field, parsed.value ?? '', undefined, parsed.operator)}`,
         query: input.trim(),
         clause: parsed.clause,
       });
