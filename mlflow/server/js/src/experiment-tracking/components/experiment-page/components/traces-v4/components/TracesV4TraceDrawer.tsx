@@ -264,13 +264,7 @@ export const TracesV4TraceDrawer = ({
 
   // A trace opened from a session moves between the session's turns, as on the session page.
   // Comparison mode moves between matched comparison rows when the caller provides them.
-  const previousTraceInfo =
-    currentIndex >= 0
-      ? traces
-          .slice(0, currentIndex)
-          .reverse()
-          .find((trace) => idOf(trace) !== traceId)
-      : undefined;
+  const previousTraceInfo = currentIndex > 0 ? traces[currentIndex - 1] : undefined;
   const nextTraceInfo =
     currentIndex >= 0 ? traces.slice(currentIndex + 1).find((trace) => idOf(trace) !== traceId) : undefined;
   const turnIndex = sessionTurns.findIndex((turn) => idOf(turn) === traceId);
