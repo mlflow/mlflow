@@ -1,4 +1,5 @@
 import contextlib
+from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -60,11 +61,16 @@ def set_prediction_context(context: Context | None):
     if context and not isinstance(context, Context):
         raise TypeError(f"Expected context to be an instance of Context, but got: {context}")
 
+    previous_context = _PREDICTION_REQUEST_CTX.get()
     token = _PREDICTION_REQUEST_CTX.set(context)
     try:
         yield
     finally:
-        _PREDICTION_REQUEST_CTX.reset(token)
+        try:
+            _PREDICTION_REQUEST_CTX.reset(token)
+        except ValueError:
+            # A nested streaming scope can finish in a different execution context.
+            _PREDICTION_REQUEST_CTX.set(previous_context)
 
 
 def get_prediction_context() -> Context | None:
@@ -76,3 +82,33 @@ def get_prediction_context() -> Context | None:
         The context for the current prediction request, or None if no context is set.
     """
     return _PREDICTION_REQUEST_CTX.get()
+
+
+class _PredictionContextIterator:
+    def __init__(self, iterator_factory: Callable[[], Iterable[Any]], context: Context):
+        self._context = context
+        self._iterator = self._run(lambda: iter(iterator_factory()))
+
+    def _run(self, method, *args, **kwargs):
+        with set_prediction_context(self._context):
+            try:
+                return method(*args, **kwargs)
+            finally:
+                # A model may leave a nested prediction scope active across a yield.
+                self._context = get_prediction_context()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return self._run(next, self._iterator)
+
+    def __getattr__(self, name):
+        if name not in {"send", "throw", "close"}:
+            raise AttributeError(name)
+        method = self._run(getattr, self._iterator, name)
+
+        def call_with_context(*args, **kwargs):
+            return self._run(method, *args, **kwargs)
+
+        return call_with_context
