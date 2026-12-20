@@ -5419,6 +5419,10 @@
     "defaultMessage": "Test",
     "description": "Column label for the regression test name column"
   },
+  "EcMvUJ": {
+    "defaultMessage": "Generated filter",
+    "description": "AI-generated search filter preview label"
+  },
   "EcjcgN": {
     "defaultMessage": "Metrics",
     "description": "Label for the ungrouped metrics column group in the logged model column selector"
@@ -5914,6 +5918,10 @@
   "GFAm1C": {
     "defaultMessage": "A view named \"{name}\" already exists. Choose a different name.",
     "description": "Error shown when saving an experiment view whose name is already taken"
+  },
+  "GFLimc": {
+    "defaultMessage": "Apply filter",
+    "description": "Apply the AI-generated search filter"
   },
   "GFtcTz": {
     "defaultMessage": "server.json editor",
@@ -6982,6 +6990,10 @@
   "JXPCpU": {
     "defaultMessage": "This is an estimate",
     "description": "Tooltip explaining that trace cost totals are estimates"
+  },
+  "JXk+4C": {
+    "defaultMessage": "Filter with AI",
+    "description": "AI search filter dialog title"
   },
   "JYVQuV": {
     "defaultMessage": "Run ID",
@@ -11339,6 +11351,10 @@
     "defaultMessage": "Remove filter {filter}",
     "description": "Remove an applied search filter"
   },
+  "Wdsatq": {
+    "defaultMessage": "The model did not return a supported filter. Try a simpler request.",
+    "description": "Invalid AI-generated search filter"
+  },
   "WeAgwI": {
     "defaultMessage": "Digest: {digest}",
     "description": "Experiment dataset drawer > digest > label and value"
@@ -12062,6 +12078,10 @@
   "YlavFP": {
     "defaultMessage": "Add section",
     "description": "Experiment page > compare runs > chart section > add section bar"
+  },
+  "Yn7YUn": {
+    "defaultMessage": "Generate filter",
+    "description": "Generate a filter with the selected model"
   },
   "YnHiZ6": {
     "defaultMessage": "Relative Time (hours)",
@@ -12846,6 +12866,10 @@
   "bKSd3c": {
     "defaultMessage": "An unknown error occurred.",
     "description": "Generic message for an unknown error"
+  },
+  "bLNFC5": {
+    "defaultMessage": "Could not reach the selected model. Check the endpoint or try another.",
+    "description": "Gateway filter generation request failed"
   },
   "bMUODD": {
     "defaultMessage": "Cancel detection",
@@ -19819,6 +19843,10 @@
     "defaultMessage": "{action} package {identifier}",
     "description": "Aria label for expanding/collapsing a package row"
   },
+  "w6CFqV": {
+    "defaultMessage": "Describe your filter",
+    "description": "Natural-language filter input label"
+  },
   "w80phd": {
     "defaultMessage": "Error",
     "description": "Title for error fallback component in experiment evaluation runs UI"
@@ -20130,6 +20158,10 @@
   "wxkZxq": {
     "defaultMessage": "No workspaces available",
     "description": "Home page workspaces empty state title for users who can't create workspaces"
+  },
+  "wxl6ri": {
+    "defaultMessage": "Filter with AI",
+    "description": "Open AI filter dialog"
   },
   "wxlu/9": {
     "defaultMessage": "Jump to linked span",

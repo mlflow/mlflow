@@ -765,6 +765,7 @@ const TracesV4PageContentBody = ({
     tagFilters: url.tagFilters,
     setTagFilters: url.setTagFilters,
     searchInput,
+    enableAiFilter: true,
   });
 
   const toolbarSlots = useTracesV4ToolbarSlots({
