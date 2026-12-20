@@ -20,15 +20,15 @@ const IssueDetectionExampleBubbles = () => {
   const bubbleStyles: CSSObject = {
     display: 'flex',
     alignItems: 'center',
-    gap: theme.spacing.sm,
+    gap: 'var(--db-space-2)',
     width: 'fit-content',
     maxWidth: '100%',
     minWidth: 0,
     boxSizing: 'border-box',
-    padding: `${theme.spacing.xs}px ${theme.spacing.sm}px`,
-    color: theme.colors.textSecondary,
-    backgroundColor: theme.colors.backgroundPrimary,
-    border: `1px solid ${theme.colors.borderDecorative}`,
+    padding: 'var(--db-space-1) var(--db-space-2)',
+    color: 'var(--db-text-subtle)',
+    backgroundColor: 'var(--db-surface-base)',
+    border: '1px solid var(--db-border-base)',
     borderRadius: theme.borders.borderRadiusFull,
   };
   const highlightStyles = {
@@ -50,7 +50,7 @@ const IssueDetectionExampleBubbles = () => {
       css={{
         width: theme.responsive.breakpoints.sm,
         maxWidth: '100%',
-        marginBottom: theme.spacing.md,
+        marginBottom: 'var(--db-space-4)',
         containerType: 'inline-size',
       }}
     >
@@ -60,7 +60,7 @@ const IssueDetectionExampleBubbles = () => {
           gridTemplateColumns: 'minmax(0, 1fr)',
           gridTemplateAreas: '"cost" "illustration" "agent" "tool"',
           alignItems: 'center',
-          gap: theme.spacing.sm,
+          gap: 'var(--db-space-2)',
           [`@container (min-width: ${theme.responsive.breakpoints.sm}px)`]: {
             gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
             gridTemplateAreas: '"cost cost ." ". illustration agent" "tool tool ."',
@@ -78,7 +78,7 @@ const IssueDetectionExampleBubbles = () => {
               justifySelf: 'start',
               opacity: 0.7,
               [`@container (min-width: ${theme.responsive.breakpoints.sm}px)`]: {
-                marginLeft: theme.spacing.md,
+                marginLeft: 'var(--db-space-4)',
               },
             }}
           >
@@ -119,7 +119,7 @@ const IssueDetectionExampleBubbles = () => {
               justifySelf: 'start',
               opacity: 0.5,
               [`@container (min-width: ${theme.responsive.breakpoints.sm}px)`]: {
-                marginLeft: theme.spacing.xl,
+                marginLeft: `var(--db-space-8, ${theme.spacing.xl}px)`,
               },
             }}
           >
@@ -202,7 +202,7 @@ export const ExperimentIssuesEmptyState = ({
       dangerouslyAppendEmotionCSS={{ transform: `translateY(-${theme.spacing.md}px)` }}
       image={showIntro ? <IssueDetectionIntroPreview /> : <IssueDetectionExampleBubbles />}
       title={
-        <span css={{ display: 'block', marginBottom: theme.spacing.xs }}>
+        <span css={{ display: 'block', marginBottom: 'var(--db-space-1)' }}>
           {isCleanScan ? (
             <FormattedMessage
               defaultMessage="No issues detected"

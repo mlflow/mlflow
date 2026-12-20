@@ -1121,28 +1121,25 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
       const isSortable = enableSorting && isComparisonSortableTraceColumn(columnId);
       // The consumer sorts comparison rows itself, so it accepts every comparison-sortable id.
       const sortComparison = onSort as (column: TraceSortColumnId, direction: SortDirection) => void;
-      return (
-        <TableHeader
-          key={header.id}
-          componentId={`${COMPONENT_ID}.header`}
-          header={header}
-          column={header.column}
-          setColumnSizing={table.setColumnSizing}
-          style={{
-            ...columnStyles.get(columnId),
-            ...(columnId === 'input' && !isSessionComparison
-              ? { ...pinnedComparisonInputStyle, zIndex: 2 }
-              : undefined),
-          }}
-          // With summary separators, the pinned column's resize bar would sit beside the scrolled
-          // columns' separators; the handle still resizes, it just isn't drawn.
-          css={
-            columnId === 'input' && !isSessionComparison && hasSummaryHeaders
-              ? { '[aria-label="Resize Column"] > div': { visibility: 'hidden' } }
-              : undefined
-          }
-          wrapContent={false}
-        >
+      const headerProps = {
+        componentId: `${COMPONENT_ID}.header`,
+        header,
+        column: header.column,
+        setColumnSizing: table.setColumnSizing,
+        style: {
+          ...columnStyles.get(columnId),
+          ...(columnId === 'input' && !isSessionComparison ? { ...pinnedComparisonInputStyle, zIndex: 2 } : undefined),
+        },
+        // With summary separators, the pinned column's resize bar would sit beside the scrolled
+        // columns' separators; the handle still resizes, it just isn't drawn.
+        css:
+          columnId === 'input' && !isSessionComparison && hasSummaryHeaders
+            ? { '[aria-label="Resize Column"] > div': { visibility: 'hidden' as const } }
+            : undefined,
+        wrapContent: false,
+      } as const;
+      const content = (
+        <>
           {renderSummaryBorder(leafHeaders.indexOf(header) === leafHeaders.length - 1)}
           <TraceColumnHeader
             columnId={columnId}
@@ -1155,7 +1152,8 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
             onSortDescending={isSortable ? () => sortComparison(columnId, 'desc') : noop}
             // Session comparisons always show the grouped leading columns, so they can't be hidden.
             onHide={
-              isSessionComparison && GROUPED_LEADING_COLUMNS.includes(columnId as TraceColumnId)
+              (isSessionComparison && GROUPED_LEADING_COLUMNS.includes(columnId as TraceColumnId)) ||
+              (!isSessionComparison && columnId === 'input')
                 ? undefined
                 : () => onHideColumn(columnId)
             }
@@ -1165,6 +1163,15 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
             summary={columnHeaderSummaries?.[columnId]?.content}
             titleMinHeight={hasSummaryHeaders ? theme.general.heightSm : undefined}
           />
+        </>
+      );
+      return onReorderColumn && !isGroupedBySession && columnId !== 'input' ? (
+        <SortableTraceTableHeader key={header.id} columnId={columnId} {...headerProps}>
+          {content}
+        </SortableTraceTableHeader>
+      ) : (
+        <TableHeader key={header.id} {...headerProps}>
+          {content}
         </TableHeader>
       );
     };
@@ -1685,23 +1692,8 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
       );
     };
 
-    const renderComparisonTable = (rows: TracesComparisonRow[]) => (
-      <div
-        role="region"
-        aria-busy={isFetching}
-        style={tableSizeVariables}
-        aria-label={intl.formatMessage({
-          defaultMessage: 'Traces',
-          description: 'Region label wrapping the traces table',
-        })}
-        css={{
-          display: 'flex',
-          flexDirection: 'column',
-          flex: 1,
-          minHeight: 0,
-          '[role="cell"], [role="cell"] *': { fontSize: `${theme.typography.fontSizeBase}px !important` },
-        }}
-      >
+    const renderComparisonTable = (rows: TracesComparisonRow[]) => {
+      const tableContent = (
         <Table scrollable size="default" css={{ flex: 1, isolation: 'isolate' }}>
           <TableRow
             isHeader
@@ -1734,7 +1726,12 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                 />
               </TableHeader>
             )}
-            {comparisonValueHeaders.map(renderComparisonHeader)}
+            <SortableContext
+              items={isGroupedBySession ? [] : comparisonValueHeaders.map(({ column }) => column.id)}
+              strategy={horizontalListSortingStrategy}
+            >
+              {comparisonValueHeaders.map(renderComparisonHeader)}
+            </SortableContext>
           </TableRow>
           {isLoading
             ? Array.from({ length: skeletonRowCount }, (_, i) => (
@@ -1757,8 +1754,50 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
               ))
             : rows.map((row) => (row.kind === 'session' ? renderSessionComparisonRow(row) : renderComparisonRow(row)))}
         </Table>
-      </div>
-    );
+      );
+      return (
+        <div
+          role="region"
+          aria-busy={isFetching}
+          style={tableSizeVariables}
+          aria-label={intl.formatMessage({
+            defaultMessage: 'Traces',
+            description: 'Region label wrapping the traces table',
+          })}
+          css={{
+            display: 'flex',
+            flexDirection: 'column',
+            flex: 1,
+            minHeight: 0,
+            '[role="cell"], [role="cell"] *': { fontSize: `${theme.typography.fontSizeBase}px !important` },
+          }}
+        >
+          {onReorderColumn ? (
+            <DndContext
+              sensors={headerDragSensors}
+              collisionDetection={pointerXAxisCollisionDetection}
+              onDragStart={handleHeaderDragStart}
+              onDragEnd={handleHeaderDragEnd}
+              onDragCancel={() => setActiveDragColumnId(null)}
+            >
+              {tableContent}
+              {createPortal(
+                <DragOverlay
+                  modifiers={HEADER_DRAG_OVERLAY_MODIFIERS}
+                  style={{ width: HEADER_DRAG_OVERLAY_WIDTH, height: HEADER_DRAG_OVERLAY_HEIGHT }}
+                  zIndex={theme.options.zIndexBase + 1}
+                >
+                  {activeDragHeaderLabel ? <TraceTableHeaderDragOverlay label={activeDragHeaderLabel} /> : null}
+                </DragOverlay>,
+                document.body,
+              )}
+            </DndContext>
+          ) : (
+            tableContent
+          )}
+        </div>
+      );
+    };
 
     if (comparisonRows) {
       return renderComparisonTable(comparisonRows);

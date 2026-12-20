@@ -30,6 +30,7 @@ import { SELECTED_TRACE_ID_QUERY_PARAM } from '../../constants';
 import { useSlashFocusSearch } from '../experiment-evaluation-datasets-v2/hooks/useSlashFocusSearch';
 import { useDeleteTracesMutation } from '../../components/evaluations/hooks/useDeleteTraces';
 import { useTracesV4Density } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Density';
+import { useTracesV4ColumnOrder } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4ColumnOrder';
 import { useTracesV4Notifications } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Notifications';
 import { useTracesV4TraceActions } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4TraceActions';
 import {
@@ -81,19 +82,6 @@ const PREVIEW_LINE_CLAMP_BY_DENSITY = {
   standard: 2,
   tall: 6,
 } as const;
-
-/** Moves `activeColumn` to `targetColumn`'s position in `order`. */
-const moveColumn = (order: string[], activeColumn: string, targetColumn: string): string[] => {
-  const next = [...order];
-  const activeIndex = next.indexOf(activeColumn);
-  const targetIndex = next.indexOf(targetColumn);
-  if (activeIndex === -1 || targetIndex === -1) {
-    return next;
-  }
-  next.splice(activeIndex, 1);
-  next.splice(targetIndex, 0, activeColumn);
-  return next;
-};
 
 /** Evaluation-run composition over the shared V4 traces rendering surface. */
 export const EvalRunTracesV4Table = ({
@@ -220,32 +208,29 @@ export const EvalRunTracesV4Table = ({
     [assessmentColumnDefs, areAssessmentChartsCollapsed, toggleAssessmentCharts],
   );
 
-  // Assessments lead the default order so scores are on the first screen. A drag in the column selector
-  // reorders this view until the run changes.
+  const assessmentColumnIds = useMemo(
+    () => assessments.selectorOptions.map(({ id }) => id),
+    [assessments.selectorOptions],
+  );
+  // Assessments lead the default order so scores are on the first screen.
   const defaultColumnOrder = useMemo(
     () =>
       buildEvalRunTableColumnOrder(
         columns.columnOrder,
-        assessments.visibleIds,
+        assessmentColumnIds,
         page.traces,
         // Session-level judges are feedback too, so they sit with the other feedback columns.
         getSessionAssessmentNames(page.traces),
       ),
-    [assessments.visibleIds, columns.columnOrder, page.traces],
+    [assessmentColumnIds, columns.columnOrder, page.traces],
   );
-  const [reorderedColumns, setReorderedColumns] = useState<string[]>();
-  const evalRunColumnOrder = useMemo(
-    () =>
-      reorderedColumns
-        ? [...new Set([...reorderedColumns.filter((id) => defaultColumnOrder.includes(id)), ...defaultColumnOrder])]
-        : defaultColumnOrder,
-    [defaultColumnOrder, reorderedColumns],
+  const columnOrder = useTracesV4ColumnOrder(
+    persistenceId,
+    columns.columnOrder,
+    assessmentColumnIds,
+    defaultColumnOrder,
   );
-  const reorderColumn = useCallback(
-    (activeColumn: string, targetColumn: string) =>
-      setReorderedColumns(moveColumn(evalRunColumnOrder, activeColumn, targetColumn)),
-    [evalRunColumnOrder],
-  );
+  const evalRunColumnOrder = columnOrder.columnOrder;
   const evalRunColumnSizing = useMemo(
     () => ({ ...EVAL_RUN_DEFAULT_COLUMN_SIZING, ...columnSizing.columnSizing }),
     [columnSizing.columnSizing],
@@ -271,8 +256,8 @@ export const EvalRunTracesV4Table = ({
     columns.resetToDefaults();
     assessments.reset();
     customColumns.reset();
-    setReorderedColumns(undefined);
-  }, [columns, assessments, customColumns]);
+    columnOrder.reset();
+  }, [columns, assessments, customColumns, columnOrder]);
   const handleHideColumn = useCallback(
     (columnId: string) => {
       if (isCustomTraceColumnId(columnId)) {
@@ -391,7 +376,7 @@ export const EvalRunTracesV4Table = ({
     activeFilterCount: controller.activeFilterCount,
     visibleColumns,
     columnOrder: tableColumnOrder,
-    onReorderColumn: reorderColumn,
+    onReorderColumn: columnOrder.reorderColumn,
     onToggleColumn: columns.toggleColumn,
     onResetColumns: resetColumns,
     assessmentColumns: assessments,
@@ -472,7 +457,7 @@ export const EvalRunTracesV4Table = ({
     headerBottomOverlay: assessmentHeaderBottomOverlay,
     isGroupedBySession: controller.isGroupedBySession,
     sessionsMayBeIncomplete,
-    onReorderColumn: reorderColumn,
+    onReorderColumn: columnOrder.reorderColumn,
     searchValue: searchInput.input,
     onSearchChange: searchInput.setInput,
     onSearchClear: searchInput.clear,
