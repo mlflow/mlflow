@@ -326,10 +326,16 @@ export const RunsChartsDraggableCardsGridSection = memo(
     }, []);
 
     const onResizeStop = useCallback(() => {
-      setColumns(immediateColSuggestion.current ?? displayColumns);
-      setCardHeight(immediateRowSuggestion.current ?? cardHeight);
+      const columnsSuggestion = immediateColSuggestion.current;
+      const heightSuggestion = immediateRowSuggestion.current;
+      if (columnsSuggestion !== null && heightSuggestion !== null) {
+        setColumns(columnsSuggestion);
+        setCardHeight(heightSuggestion);
+      }
+      immediateColSuggestion.current = null;
+      immediateRowSuggestion.current = null;
       setResizePreview(null);
-    }, [cardHeight, displayColumns, setCardHeight, setColumns]);
+    }, [setCardHeight, setColumns]);
 
     const onResize = useCallback(
       (width: number, height: number) => {

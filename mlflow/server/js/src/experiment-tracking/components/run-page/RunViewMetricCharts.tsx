@@ -271,7 +271,10 @@ const RunViewMetricChartsImpl = ({
           ...(modelMetricsPresentation && { flexWrap: 'wrap', alignItems: 'center' }),
         }}
       >
-        <RunsChartsFilterInput chartsSearchFilter={chartsSearchFilter} />
+        <RunsChartsFilterInput
+          chartsSearchFilter={chartsSearchFilter}
+          css={modelMetricsPresentation && { flex: '1 1 16rem', minWidth: 0 }}
+        />
         <ToggleButton
           componentId="codegen_mlflow_app_src_experiment-tracking_components_run-page_runviewmetricchartsv2.tsx_244"
           pressed={chartUIState.autoRefreshEnabled}
