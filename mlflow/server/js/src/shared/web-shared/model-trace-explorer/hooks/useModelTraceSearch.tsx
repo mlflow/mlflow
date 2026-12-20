@@ -140,6 +140,7 @@ export const useModelTraceSearch = ({
   comparisonNodeMap?: Record<string, ModelTraceSpanNode>;
 }): {
   searchFilter: string;
+  searchQuery: string;
   setSearchFilter: (filter: string) => void;
   spanFilterState: SpanFilterState;
   setSpanFilterState: (state: SpanFilterState) => void;
@@ -314,6 +315,7 @@ export const useModelTraceSearch = ({
       currentMatchIndex: activeMatchIndex,
     },
     searchFilter: displayedFilter,
+    searchQuery: searchFilter,
     setSearchFilter,
     spanFilterState,
     setSpanFilterState,

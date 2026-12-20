@@ -93,6 +93,7 @@ test('keeps the displayed query paired with its results while matching the lates
   act(() => result.current.setSearchFilter('replacement'));
   rerender({ treeNodes: [{ ...tree, children: [...tree.children, { ...root, key: 'new-span', attributes: {} }] }] });
   expect(result.current.filteredTreeNodes).toBe(needleTree);
+  expect(result.current.searchQuery).toBe('replacement');
   expect(result.current.searchFilter).toBe('needle');
   expect(result.current.matchData.totalMatches).toBe(2);
   act(() => jest.runAllTimers());
