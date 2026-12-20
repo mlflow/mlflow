@@ -76,6 +76,32 @@ def test_convert_lc_message_to_chat_message(message, expected):
         ),
         (
             AIMessage(
+                content=[
+                    {"type": "reasoning", "id": "rs_1", "summary": []},
+                    {
+                        "type": "function_call",
+                        "name": "tool",
+                        "arguments": "{}",
+                        "call_id": "123",
+                        "id": "fc_1",
+                    },
+                ],
+                tool_calls=[{"id": "123", "name": "tool", "args": {}, "type": "tool_call"}],
+            ),
+            ChatMessage(
+                role="assistant",
+                content=[{"type": "reasoning", "id": "rs_1", "summary": []}],
+                tool_calls=[
+                    _ToolCall(
+                        id="123",
+                        type="function",
+                        function=Function(name="tool", arguments="{}"),
+                    )
+                ],
+            ),
+        ),
+        (
+            AIMessage(
                 content="",
                 tool_calls=[{"id": "123", "name": "tool_name", "args": {"arg1": "val1"}}],
             ),

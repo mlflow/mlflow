@@ -19,7 +19,6 @@ if _MLFLOW_RUN_SLOW_TESTS.get():
     from tests.catboost.test_catboost_model_export import reg_model  # noqa: F401
     from tests.h2o.test_h2o_model_export import h2o_iris_model  # noqa: F401
     from tests.helper_functions import get_safe_port
-    from tests.langchain.test_langchain_model_export import fake_chat_model  # noqa: F401
     from tests.lightgbm.test_lightgbm_model_export import lgb_model  # noqa: F401
     from tests.models.test_model import iris_data, sklearn_knn_model  # noqa: F401
     from tests.pmdarima.test_pmdarima_model_export import (  # noqa: F401

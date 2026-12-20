@@ -93,8 +93,7 @@ providing partial information is NOT enough.
 
 You must output your response as a valid JSON object with the following format:
 {{
-  "rationale": "Reason for the assessment. Explain whether the goal has been achieved and why.
-  Start each rationale with `Let's think step by step`",
+  "rationale": "Reason for the assessment. Explain whether the goal has been achieved and why.",
   "result": "yes|no"
 }}"""
 # NB: We include "rationale" to invoke chain-of-thought reasoning for better results.

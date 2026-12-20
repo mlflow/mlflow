@@ -22,6 +22,11 @@ from mlflow.genai.judges import ModelAPI, make_judge
 from mlflow.genai.utils.gateway_utils import _resolve_gateway_uri
 from mlflow.tracing.client import TracingClient
 from mlflow.types.chat import ChatCompletionResponse
+from mlflow.utils.workspace_context import (
+    clear_server_request_workspace,
+    set_server_request_workspace,
+)
+from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -227,6 +232,29 @@ async def test_sanitization_sends_host_and_tls_server_hostname(
     assert kwargs["base_url"] == action_llm_url
     assert kwargs["server_hostname"] == expected_server_hostname
     assert kwargs["headers"].get("Host") == host_header
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("workspace", ["team-a", None])
+async def test_sanitization_sends_request_workspace(workspace):
+    scorer = _SimpleScorer(_feedback(value=False, rationale="contains PII"))
+    guard = JudgeGuardrail(
+        scorer,
+        GuardrailStage.BEFORE,
+        GuardrailAction.SANITIZATION,
+        "test",
+        action_llm_url="http://127.0.0.1:5000",
+        action_endpoint_name="ep-sanitizer",
+    )
+    send = _send_request_returning(_make_request("cleaned"))
+    set_server_request_workspace(workspace)
+    try:
+        with mock.patch("mlflow.gateway.guardrails.send_request", send):
+            await guard.process_request(_make_request("raw"))
+    finally:
+        clear_server_request_workspace()
+
+    assert send.call_args.kwargs["headers"].get(WORKSPACE_HEADER_NAME) == workspace
 
 
 @pytest.mark.asyncio

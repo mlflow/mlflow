@@ -6,6 +6,7 @@ import {
   DialogCombobox,
   DialogComboboxContent,
   DialogComboboxOptionList,
+  DialogComboboxOptionListCheckboxItem,
   DialogComboboxOptionListSearch,
   DialogComboboxOptionListSelectItem,
   DialogComboboxTrigger,
@@ -16,6 +17,7 @@ import {
   Popover,
   SimpleSelect,
   SimpleSelectOption,
+  SimpleSelectOptionGroup,
   Tooltip,
   Typography,
   XCircleFillIcon,
@@ -26,7 +28,7 @@ import {
   type FilterClause,
   type FilterFieldDef,
   type FilterFieldSelectOption,
-  type FilterOp,
+  FilterOp,
   type TraceFilterModel,
   isClauseComplete,
   makeEmptyClause,
@@ -36,8 +38,28 @@ import { ToolbarCollapsibleLabel } from './TracesToolbarResponsive';
 // Module-local static analytics-id namespace (static componentId lint rule).
 const COMPONENT_ID = 'web-shared.traces-table';
 
+/** Lists each group at its first field's position; ungrouped fields stay single entries in place. */
+const groupFieldOptions = (fields: FilterFieldDef[]) => {
+  const entries: Array<{ group?: string; fields: FilterFieldDef[] }> = [];
+  for (const field of fields) {
+    const groupEntry = field.group ? entries.find(({ group }) => group === field.group) : undefined;
+    if (groupEntry) {
+      groupEntry.fields.push(field);
+    } else {
+      entries.push({ group: field.group, fields: [field] });
+    }
+  }
+  return entries;
+};
+
+const renderFieldOption = (field: FilterFieldDef) => (
+  <SimpleSelectOption key={field.id} value={field.id}>
+    {field.label}
+  </SimpleSelectOption>
+);
+
 export interface TraceFilterButtonProps {
-  /** The filterable fields, in dropdown order — drives every row (no field names are hardcoded). */
+  /** Filterable fields; fields sharing a group are listed together at its first member's position. */
   fields: FilterFieldDef[];
   filterModel: TraceFilterModel;
   onChange: (next: TraceFilterModel) => void;
@@ -81,6 +103,11 @@ export interface FilterComboboxProps {
    * trigger. Value comboboxes set this; key comboboxes keep their previous behaviour.
    */
   resetOnOpen?: boolean;
+  /** Checkboxes for several values (`IN`): `values` holds the picks and `onChange` receives the toggled one. */
+  multiSelect?: boolean;
+  values?: string[];
+  /** A fixed list, such as a `'select'` field's options, offers no search or typed values. */
+  fixedOptions?: boolean;
 }
 
 /**
@@ -98,11 +125,31 @@ const FilterCombobox = ({
   onChange,
   zIndex,
   resetOnOpen,
+  multiSelect,
+  values = [],
+  fixedOptions,
 }: FilterComboboxProps) => {
   const intl = useIntl();
   const [searchValue, setSearchValue] = useState('');
   const trimmedSearch = searchValue.trim();
-  const showCustomValue = trimmedSearch.length > 0 && !options.some((option) => option.value === searchValue);
+  const showCustomValue =
+    !fixedOptions && trimmedSearch.length > 0 && !options.some((option) => option.value === searchValue);
+  const selected = multiSelect ? values : value ? [value] : [];
+  const OptionItem = multiSelect ? DialogComboboxOptionListCheckboxItem : DialogComboboxOptionListSelectItem;
+  // Typed values a multi-select already holds stay listed so they can be unchecked.
+  const listedOptions = multiSelect
+    ? [
+        ...options,
+        ...values
+          .filter((item) => !options.some((option) => option.value === item))
+          .map((item) => ({ value: item, label: item })),
+      ]
+    : options;
+  const optionItems = listedOptions.map((option) => (
+    <OptionItem key={option.value} value={option.value} checked={selected.includes(option.value)} onChange={onChange}>
+      {option.label}
+    </OptionItem>
+  ));
 
   const resetSearchOnOpen = (isOpen: boolean) => {
     if (isOpen) {
@@ -117,7 +164,8 @@ const FilterCombobox = ({
     <DialogCombobox
       componentId={`${COMPONENT_ID}.filter.key-combobox`}
       id={id}
-      value={value ? [value] : []}
+      value={selected}
+      multiSelect={multiSelect}
       {...(resetOnOpen ? { onOpenChange: resetSearchOnOpen } : {})}
     >
       <DialogComboboxTrigger
@@ -130,31 +178,29 @@ const FilterCombobox = ({
       />
       <DialogComboboxContent width={160} style={{ zIndex }}>
         <DialogComboboxOptionList>
-          <DialogComboboxOptionListSearch onSearch={setSearchValue}>
-            {options.map((option) => (
-              <DialogComboboxOptionListSelectItem
-                key={option.value}
-                value={option.value}
-                checked={option.value === value}
-                onChange={onChange}
-              >
-                {option.label}
-              </DialogComboboxOptionListSelectItem>
-            ))}
-            {showCustomValue ? (
-              <DialogComboboxOptionListSelectItem
-                key={searchValue}
-                value={searchValue}
-                checked={searchValue === value}
-                onChange={onChange}
-              >
-                {intl.formatMessage(
-                  { defaultMessage: 'Use "{value}"', description: 'Freeform option in the traces filter key combobox' },
-                  { value: searchValue },
-                )}
-              </DialogComboboxOptionListSelectItem>
-            ) : null}
-          </DialogComboboxOptionListSearch>
+          {fixedOptions ? (
+            optionItems
+          ) : (
+            <DialogComboboxOptionListSearch onSearch={setSearchValue}>
+              {optionItems}
+              {showCustomValue ? (
+                <OptionItem
+                  key={searchValue}
+                  value={searchValue}
+                  checked={selected.includes(searchValue)}
+                  onChange={onChange}
+                >
+                  {intl.formatMessage(
+                    {
+                      defaultMessage: 'Use "{value}"',
+                      description: 'Freeform option in the traces filter key combobox',
+                    },
+                    { value: searchValue },
+                  )}
+                </OptionItem>
+              ) : null}
+            </DialogComboboxOptionListSearch>
+          )}
         </DialogComboboxOptionList>
       </DialogComboboxContent>
     </DialogCombobox>
@@ -173,6 +219,13 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
   const operators = field?.operators ?? [];
   const valueOptions = field?.getValueOptions?.(clause.key ?? '', clause.operator) ?? field?.options ?? [];
   const operatorDisabled = operators.length <= 1;
+  const typedInValuesLabel =
+    clause.operator === FilterOp.IN && field?.valueInput !== 'select'
+      ? intl.formatMessage({
+          defaultMessage: 'Values (match case)',
+          description: 'Label for the trace IN filter when entered values should match capitalization',
+        })
+      : undefined;
 
   const fieldId = `${COMPONENT_ID}-filter-field-${index}`;
   const keyId = `${COMPONENT_ID}-filter-key-${index}`;
@@ -208,11 +261,15 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
             });
           }}
         >
-          {fields.map((f) => (
-            <SimpleSelectOption key={f.id} value={f.id}>
-              {f.label}
-            </SimpleSelectOption>
-          ))}
+          {groupFieldOptions(fields).map(({ group, fields: groupFields }) =>
+            group ? (
+              <SimpleSelectOptionGroup key={`group:${group}`} label={group}>
+                {groupFields.map(renderFieldOption)}
+              </SimpleSelectOptionGroup>
+            ) : (
+              groupFields.map(renderFieldOption)
+            ),
+          )}
         </SimpleSelect>
       </div>
 
@@ -278,7 +335,16 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
           contentProps={contentProps}
           value={clause.operator}
           disabled={operatorDisabled}
-          onChange={(e) => onChangeClause(index, { ...clause, operator: e.target.value as FilterOp })}
+          onChange={(e) => {
+            const operator = e.target.value as FilterOp;
+            const { values, ...singleValueClause } = clause;
+            onChangeClause(
+              index,
+              operator === FilterOp.IN
+                ? { ...clause, operator, value: '', values: values ?? (clause.value ? [clause.value] : []) }
+                : { ...singleValueClause, operator, value: values?.[0] ?? clause.value },
+            );
+          }}
         >
           {operators.map((op) => (
             <SimpleSelectOption key={op} value={op}>
@@ -290,9 +356,41 @@ const FilterClauseRow = ({ clause, index, fields, onChangeClause, onDelete }: Fi
 
       <div css={{ display: 'flex', flexDirection: 'column' }}>
         <FormUI.Label htmlFor={valueId}>
-          <FormattedMessage defaultMessage="Value" description="Label for the value input in the traces filter" />
+          {typedInValuesLabel ?? (
+            <FormattedMessage defaultMessage="Value" description="Label for the value input in the traces filter" />
+          )}
         </FormUI.Label>
-        {field?.valueInput === 'select' ? (
+        {clause.operator === FilterOp.IN ? (
+          <FilterCombobox
+            key={`${field?.id}:${clause.key ?? ''}:in`}
+            id={valueId}
+            value=""
+            values={clause.values ?? []}
+            multiSelect
+            fixedOptions={field?.valueInput === 'select'}
+            options={valueOptions}
+            ariaLabel={
+              typedInValuesLabel ??
+              intl.formatMessage({
+                defaultMessage: 'Filter values',
+                description: 'Aria label for the trace filter multi-value combobox used by the IN operator',
+              })
+            }
+            placeholder={intl.formatMessage({
+              defaultMessage: 'Select or type values',
+              description: 'Placeholder for the trace filter multi-value combobox used by the IN operator',
+            })}
+            onChange={(value) => {
+              const values = clause.values ?? [];
+              onChangeClause(index, {
+                ...clause,
+                values: values.includes(value) ? values.filter((item) => item !== value) : [...values, value],
+              });
+            }}
+            zIndex={theme.options.zIndexBase + 100}
+            resetOnOpen
+          />
+        ) : field?.valueInput === 'select' ? (
           <SimpleSelect
             id={valueId}
             componentId={`${COMPONENT_ID}.filter.value-select`}

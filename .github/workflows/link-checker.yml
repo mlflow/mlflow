@@ -2,8 +2,9 @@ name: External Link Checker
 
 on:
   schedule:
-    # Runs at 00:00 UTC every day
-    - cron: "0 13 * * *"
+    # Runs at 22:00 JST every day
+    - cron: "0 22 * * *"
+      timezone: "Asia/Tokyo"
   workflow_dispatch: # Allow manual runs
   pull_request:
     paths:

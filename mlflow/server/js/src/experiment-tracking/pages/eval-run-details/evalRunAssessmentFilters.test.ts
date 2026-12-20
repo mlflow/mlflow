@@ -14,7 +14,7 @@ const feedbackClause = (key: string, value: string, operator = FilterOp.EQUALS) 
   value,
 });
 
-const makeExpectation = (name: string, value: string): ExpectationAssessment =>
+const makeExpectation = (name: string, value: string | number | boolean): ExpectationAssessment =>
   ({
     assessment_id: `exp-${name}`,
     assessment_name: name,
@@ -35,6 +35,37 @@ describe('splitEvalRunAssessmentFilters', () => {
     expect(splitEvalRunAssessmentFilters([state, feedback, expectation, incomplete])).toEqual({
       serverFilterModel: [state, incomplete],
       assessmentFilters: [feedback, expectation],
+    });
+  });
+
+  test('routes valid numeric range clauses to assessmentFilters and drops invalid range clauses from both', () => {
+    const state = { field: 'status', operator: FilterOp.EQUALS, value: 'OK' };
+    const validFeedbackRange = feedbackClause('score', '0.5', FilterOp.GREATER_THAN_OR_EQUALS);
+    const validExpectationRange = {
+      field: 'expectation',
+      key: 'target',
+      operator: FilterOp.LESS_THAN,
+      value: '2.5',
+    };
+    const invalidFeedbackRange = feedbackClause('score', 'abc', FilterOp.GREATER_THAN);
+    const invalidExpectationRange = {
+      field: 'expectation',
+      key: 'target',
+      operator: FilterOp.LESS_THAN_OR_EQUALS,
+      value: '+1',
+    };
+
+    expect(
+      splitEvalRunAssessmentFilters([
+        state,
+        validFeedbackRange,
+        validExpectationRange,
+        invalidFeedbackRange,
+        invalidExpectationRange,
+      ]),
+    ).toEqual({
+      serverFilterModel: [state],
+      assessmentFilters: [validFeedbackRange, validExpectationRange],
     });
   });
 });
@@ -104,6 +135,59 @@ describe('matchesEvalRunAssessmentFilter', () => {
 
     expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('correctness', 'yes'))).toBe(false);
     expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('correctness', 'yes', FilterOp.NOT_EQUALS))).toBe(
+      false,
+    );
+  });
+
+  test('evaluates strict and inclusive numeric range operators on the latest assessment', () => {
+    const trace = makeTrace('tr-1', {
+      assessments: [
+        makeFeedbackAssessment('conciseness', 0.9, { create_time: '2025-01-01T00:00:00.000Z' }),
+        makeFeedbackAssessment('conciseness', 0.4, { create_time: '2025-01-02T00:00:00.000Z' }),
+        makeExpectation('conciseness', 0.8),
+      ],
+    });
+
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('conciseness', '0.4', FilterOp.GREATER_THAN))).toBe(
+      false,
+    );
+    expect(
+      matchesEvalRunAssessmentFilter(trace, feedbackClause('conciseness', '0.4', FilterOp.GREATER_THAN_OR_EQUALS)),
+    ).toBe(true);
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('conciseness', '0.4', FilterOp.LESS_THAN))).toBe(false);
+    expect(
+      matchesEvalRunAssessmentFilter(trace, feedbackClause('conciseness', '0.4', FilterOp.LESS_THAN_OR_EQUALS)),
+    ).toBe(true);
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('conciseness', '0.5', FilterOp.LESS_THAN))).toBe(true);
+    expect(
+      matchesEvalRunAssessmentFilter(trace, {
+        field: 'expectation',
+        key: 'conciseness',
+        operator: FilterOp.GREATER_THAN,
+        value: '0.5',
+      }),
+    ).toBe(true);
+  });
+
+  test('rejects non-numeric assessment values, missing assessments, and invalid range thresholds', () => {
+    const trace = makeTrace('tr-1', {
+      assessments: [
+        makeFeedbackAssessment('string_score', '0.4'),
+        makeFeedbackAssessment('bool_score', true),
+        makeFeedbackAssessment('num_score', 0.4),
+      ],
+    });
+
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('string_score', '0.5', FilterOp.LESS_THAN))).toBe(
+      false,
+    );
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('bool_score', '0.5', FilterOp.GREATER_THAN))).toBe(
+      false,
+    );
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('missing', '0.5', FilterOp.LESS_THAN))).toBe(false);
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('num_score', 'abc', FilterOp.LESS_THAN))).toBe(false);
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('num_score', '+1', FilterOp.LESS_THAN))).toBe(false);
+    expect(matchesEvalRunAssessmentFilter(trace, feedbackClause('num_score', 'Infinity', FilterOp.LESS_THAN))).toBe(
       false,
     );
   });

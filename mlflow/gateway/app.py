@@ -54,6 +54,7 @@ from mlflow.gateway.utils import (
     make_streaming_response,
     translate_http_exception,
 )
+from mlflow.utils.fastapi_utils import fastapi_telemetry_kwargs
 from mlflow.version import VERSION
 
 
@@ -285,6 +286,7 @@ def create_app_from_config(config: GatewayConfig) -> GatewayAPI:
         "endpoints within MLflow",
         version=VERSION,
         docs_url=None,
+        **fastapi_telemetry_kwargs(logs=False),
     )
 
     @app.get("/", include_in_schema=False)

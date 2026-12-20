@@ -949,9 +949,14 @@ class PyFuncModel:
 
         self.input_schema = self.metadata.get_input_schema()
         self.params_schema = self.metadata.get_params_schema()
-        data, params = _validate_prediction_input(
-            data, params, self.input_schema, self.params_schema, self.loader_module
-        )
+        # A signature inferred from type hints describes `predict`'s batch input, so it does not
+        # apply to the single input of `predict_stream`
+        if self.metadata._is_signature_from_type_hint():
+            params = _enforce_params_schema(params, self.params_schema)
+        else:
+            data, params = _validate_prediction_input(
+                data, params, self.input_schema, self.params_schema, self.loader_module
+            )
         data = _convert_llm_input_data(data)
         if isinstance(data, list):
             # `predict_stream` only accepts single input.
@@ -1077,6 +1082,14 @@ def _get_pip_requirements_from_model_path(model_path: str):
     return [req.req_str for req in _parse_requirements(req_file_path, is_constraint=False)]
 
 
+_PYFUNC_MODEL_LOADING_DISALLOWED_MESSAGE = (
+    "Loading PyFunc models is disallowed because a PyFunc model names the Python module "
+    "that loads it, which can run arbitrary code. If you trust this model, set "
+    f"environment variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to "
+    "load it."
+)
+
+
 @trace_disabled  # Suppress traces while loading model
 def load_model(
     model_uri: str,
@@ -1123,12 +1136,7 @@ def load_model(
 
     # Inferring pip requirements loads the user's own model while saving it.
     if not _is_model_code_loading_allowed() and not _MLFLOW_IN_CAPTURE_MODULE_PROCESS.get():
-        raise MlflowException(
-            "Loading PyFunc models is disallowed because a PyFunc model names the Python module "
-            "that loads it, which can run arbitrary code. If you trust this model, set "
-            f"environment variable '{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true' to "
-            "load it."
-        )
+        raise MlflowException(_PYFUNC_MODEL_LOADING_DISALLOWED_MESSAGE)
 
     lineage_header_info = None
     if (
@@ -1272,6 +1280,12 @@ class _ServedPyFuncModel(PyFuncModel):
         self._env_manager = value
 
 
+def _drain_server_output(server_stdout):
+    for line in server_stdout:
+        decoded = line.decode(errors="replace") if isinstance(line, bytes) else line
+        _logger.info("[model server] %s", decoded.rstrip())
+
+
 def _load_model_or_server(
     model_uri: str, env_manager: str, model_config: dict[str, Any] | None = None
 ):
@@ -1348,6 +1362,15 @@ def _load_model_or_server(
             "MLflow model server failed to launch, server process stdout and stderr are:\n"
             + server_output
         ) from e
+
+    if scoring_server_proc.stdout is not None and isinstance(client, ScoringServerClient):
+        # Drain the server output so the pipe buffer doesn't fill up and block the server
+        threading.Thread(
+            target=_drain_server_output,
+            args=(scoring_server_proc.stdout,),
+            daemon=True,
+            name=f"mlflow_pyfunc_model_server_log_drainer_{uuid.uuid4().hex[:8]}",
+        ).start()
 
     return _ServedPyFuncModel(
         model_meta=model_meta,
@@ -1926,7 +1949,6 @@ def _prebuild_env_internal(local_model_path, archive_name, save_path, env_manage
 
 
 def _download_prebuilt_env_if_needed(prebuilt_env_uri):
-    from mlflow.utils.file_utils import get_or_create_tmp_dir
 
     parsed_url = urlparse(prebuilt_env_uri)
     if parsed_url.scheme in {"", "file"}:
@@ -2243,6 +2265,13 @@ def spark_udf(
 
     from mlflow.pyfunc.spark_model_cache import SparkModelCache
     from mlflow.utils._spark_utils import _SparkDirectoryDistributor
+
+    # Refuse before the driver downloads or inspects the model: checking its requirements
+    # can import module names read from the model. With Databricks Connect the model runs on
+    # Databricks, where this setting does not apply, and the required prebuilt environment
+    # means the driver never checks the model's requirements.
+    if not _is_model_code_loading_allowed() and not is_databricks_connect(spark):
+        raise MlflowException(_PYFUNC_MODEL_LOADING_DISALLOWED_MESSAGE)
 
     is_spark_connect = is_spark_connect_mode()
     # Used in test to force install local version of mlflow when starting a model server
@@ -2831,7 +2860,7 @@ e.g., struct<a:int, b:array<int>>.
                     raise MlflowException(
                         message="Cannot apply udf because no column names specified. The udf "
                         f"expects {len(input_schema.inputs)} columns with types: "
-                        "{input_schema.inputs}. Input column names could not be inferred from the"
+                        f"{input_schema.inputs}. Input column names could not be inferred from the"
                         " model signature (column names not found).",
                         error_code=INVALID_PARAMETER_VALUE,
                     )
@@ -3484,6 +3513,7 @@ def log_model(
     model_type: str | None = None,
     step: int = 0,
     model_id: str | None = None,
+    inference: dict[str, Any] | None = None,
 ):
     """
     Log a Pyfunc model with custom inference logic and optional data dependencies as an MLflow
@@ -3712,6 +3742,7 @@ def log_model(
         model_type: {{ model_type }}
         step: {{ step }}
         model_id: {{ model_id }}
+        inference: {{ inference }}
 
     Returns:
         A :py:class:`ModelInfo <mlflow.models.model.ModelInfo>` instance that contains the
@@ -3749,6 +3780,7 @@ def log_model(
         model_type=model_type,
         step=step,
         model_id=model_id,
+        inference=inference,
         # only used for checking python model type
         flavor_name=flavor_name,
     )
