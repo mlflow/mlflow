@@ -73,7 +73,7 @@ export const ExperimentIssuesNextSteps = ({
             </Typography.Text>
             <Typography.Paragraph color="secondary">
               <FormattedMessage
-                defaultMessage="Mark an issue resolved after you ship a fix. Detection can reopen it if the problem returns."
+                defaultMessage="Mark an issue resolved after you ship a fix. If the problem returns, detection reports it as a new issue."
                 description="Experiment issues tab > How to complete the resolution step"
               />
             </Typography.Paragraph>
