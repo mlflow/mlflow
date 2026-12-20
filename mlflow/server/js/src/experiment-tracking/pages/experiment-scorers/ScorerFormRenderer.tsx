@@ -42,6 +42,7 @@ interface ScorerFormRendererProps {
 
 // Extracted form content component
 interface ScorerFormContentProps {
+  experimentId: string;
   mode: ScorerFormMode;
   control: Control<ScorerFormData>;
   setValue: UseFormSetValue<ScorerFormData>;
@@ -51,6 +52,7 @@ interface ScorerFormContentProps {
 }
 
 const ScorerFormContent: React.FC<ScorerFormContentProps> = ({
+  experimentId,
   mode,
   control,
   setValue,
@@ -63,6 +65,7 @@ const ScorerFormContent: React.FC<ScorerFormContentProps> = ({
       {/* Conditional Form Content */}
       {scorerType === 'llm' ? (
         <LLMScorerFormRenderer
+          experimentId={experimentId}
           mode={mode}
           control={control as Control<LLMScorerFormData>}
           setValue={setValue as UseFormSetValue<LLMScorerFormData>}
@@ -162,6 +165,7 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
                   }}
                 >
                   <ScorerFormContent
+                    experimentId={experimentId}
                     mode={mode}
                     control={control}
                     setValue={setValue}
@@ -210,6 +214,7 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
           }}
         >
           <ScorerFormContent
+            experimentId={experimentId}
             mode={mode}
             control={control}
             setValue={setValue}
