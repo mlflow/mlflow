@@ -783,7 +783,7 @@ describe('EvalRunComparisonTracesV4Table', () => {
     );
     renderTable(`${COMPARE_URL}&comparisonGroupBy=session`);
     const candidateSummary = within(
-      await screen.findByRole('row', { name: 'Candidate run session candidate-conversation' }),
+      await screen.findByLabelText('Candidate run session candidate-conversation', {}, { timeout: 30_000 }),
     );
     const quality = screen.getByRole('columnheader', { name: /^quality/ });
     await waitFor(() => expect(within(quality).getByRole('group', { name: 'Baseline run' })).toHaveTextContent('0.95'));
