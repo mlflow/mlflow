@@ -26,13 +26,13 @@ describe.each([
   ['legacy', FeedbackItemContent],
   ['v2', V2FeedbackItemContent],
 ] as const)('%s assessment pane', (_variant, FeedbackContent) => {
-  function renderFeedback(value: FeedbackAssessment) {
+  function renderFeedback(value: FeedbackAssessment, route = '/experiments/:experimentId/traces') {
     return render(
       <IntlProvider locale="en">
         <DesignSystemProvider>
-          <MemoryRouter initialEntries={['/experiments/123/traces']}>
+          <MemoryRouter initialEntries={[route.replace(':experimentId', '123')]}>
             <Routes>
-              <Route path="/experiments/:experimentId/traces" element={<FeedbackContent feedback={value} />} />
+              <Route path={route} element={<FeedbackContent feedback={value} />} />
             </Routes>
           </MemoryRouter>
         </DesignSystemProvider>
@@ -45,11 +45,26 @@ describe.each([
 
     expect(screen.getByRole('link', { name: 'quality / review' })).toHaveAttribute(
       'href',
-      '/experiments/123/judges?selectedScorerName=quality+%2F+review',
+      '/experiments/123/judges?selectedScorerName=quality+%2F+review&selectedScorerVersion=7',
     );
     expect(screen.getByText('v7')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'View trace' })).toBeInTheDocument();
   });
+
+  test.each(['/experiments/:experimentId/traces', '/traces'])(
+    'links to the recorded registration experiment from %s',
+    (route) => {
+      renderFeedback(
+        { ...feedback, metadata: { ...feedback.metadata, 'mlflow.assessment.scorerExperimentId': '456' } },
+        route,
+      );
+
+      expect(screen.getByRole('link', { name: 'quality / review' })).toHaveAttribute(
+        'href',
+        '/experiments/456/judges?selectedScorerName=quality+%2F+review&selectedScorerVersion=7',
+      );
+    },
+  );
 
   test('suppresses scorer provenance for human overrides', () => {
     renderFeedback({ ...feedback, source: { source_type: 'HUMAN', source_id: 'Avery Chen' } });

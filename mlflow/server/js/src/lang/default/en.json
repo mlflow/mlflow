@@ -655,6 +655,10 @@
     "defaultMessage": "Select a framework and follow the instructions to log traces with MLflow.",
     "description": "Helper text shown at the top of the log traces drawer"
   },
+  "03RJAt": {
+    "defaultMessage": "Trace text",
+    "description": "Scrollable large trace text region"
+  },
   "050N3C": {
     "defaultMessage": "Evaluate and improve the quality, cost, latency of your GenAI app",
     "description": "Title of the empty state for the evaluation runs page"
@@ -7323,6 +7327,10 @@
     "defaultMessage": "Machine learning",
     "description": "A short label for custom experiments automatically identified as being focused on machine learning"
   },
+  "KYNFG/": {
+    "defaultMessage": "Couldn't load version {version} of judge “{name}”.",
+    "description": "Shown when a linked judge version could not be loaded"
+  },
   "KZ5npa": {
     "defaultMessage": "Hide run details",
     "description": "Collapse the evaluation run traces sidebar"
@@ -8530,6 +8538,10 @@
   "OCBP3+": {
     "defaultMessage": "Specific user",
     "description": "Budget scope option limiting the policy to one user"
+  },
+  "OCKR3j": {
+    "defaultMessage": "Large content is displayed as plain text.",
+    "description": "Explains why large trace payloads are rendered without Markdown or syntax highlighting"
   },
   "OCZ6Y6": {
     "defaultMessage": "Git branch",
@@ -20135,6 +20147,10 @@
     "defaultMessage": "Input",
     "description": "Label indicating that the logged model was the input of the experiment run. Displayed in logged model list table on the run page."
   },
+  "wvOjGS": {
+    "defaultMessage": "Loading turn messages",
+    "description": "Accessible label for the placeholder shown while a session turn's messages load"
+  },
   "wvirRa": {
     "defaultMessage": "Cancel",
     "description": "Demo data deletion cancel button"
@@ -20254,6 +20270,10 @@
   "xC8q5P": {
     "defaultMessage": "Traces logged here will appear in this table. Try widening the time range.",
     "description": "Description for the traces empty state"
+  },
+  "xCDwJs": {
+    "defaultMessage": "Loading judge version…",
+    "description": "Loading state for the judge version linked from an evaluation run"
   },
   "xDQZlj": {
     "defaultMessage": "{count, plural, one {# reviewer} other {# reviewers}} selected",
