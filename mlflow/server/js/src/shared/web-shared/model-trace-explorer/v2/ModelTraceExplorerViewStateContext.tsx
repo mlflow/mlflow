@@ -119,7 +119,7 @@ export type ModelTraceExplorerViewControls = Omit<
   ModelTraceExplorerViewState,
   'rootNode' | 'nodeMap' | 'topLevelNodes' | 'selectedNode'
 >;
-const ModelTraceExplorerViewControlsContext = createContext<ModelTraceExplorerViewControls>(DEFAULT_VIEW_STATE);
+export const ModelTraceExplorerViewControlsContext = createContext<ModelTraceExplorerViewControls>(DEFAULT_VIEW_STATE);
 export const useModelTraceExplorerViewControls = () => useContext(ModelTraceExplorerViewControlsContext);
 
 export const useModelTraceExplorerViewState = (): ModelTraceExplorerViewState => {
