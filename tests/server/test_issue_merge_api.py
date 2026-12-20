@@ -62,7 +62,7 @@ def test_github_rejects_invalid_signature(webhook, signature):
 
 
 @pytest.mark.parametrize(
-    "merged,repository", [(False, GITHUB_REPO), (True, GITHUB_REPO + "-other")]
+    ("merged", "repository"), [(False, GITHUB_REPO), (True, GITHUB_REPO + "-other")]
 )
 def test_github_ignores_other_events(webhook, merged, repository):
     client, resolver = webhook
