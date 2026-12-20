@@ -1,11 +1,13 @@
 import {
   Button,
   ChevronDownIcon,
+  CloseIcon,
   DropdownMenu,
   OverflowIcon,
   TrashIcon,
   useDesignSystemTheme,
 } from '@databricks/design-system';
+import { Toolbar } from '@databricks/design-system/development';
 import { compact } from 'lodash';
 import { useContext, useMemo, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
@@ -38,6 +40,8 @@ const MAX_COMPARE = 3;
 interface TracesV4ActionsButtonProps {
   /** Number of currently-selected traces — shown in the button label. */
   selectionCount: number;
+  /** Use the floating toolbar and expose a control that clears the selection. */
+  onClearSelection?: () => void;
   // Note: the Databricks build can disable Delete for UC-backed traces; OSS traces are always
   // deletable, so this button has no disabled/disabledReason props and Delete is always enabled.
   onDelete: () => void;
@@ -67,6 +71,7 @@ interface TracesV4ActionsButtonProps {
  */
 export const TracesV4ActionsButton = ({
   selectionCount,
+  onClearSelection,
   onDelete,
   experimentId,
   actions,
@@ -113,6 +118,188 @@ export const TracesV4ActionsButton = ({
   // Compare needs 2–3 traces; Edit tags acts on a single trace (both match `GenAITracesTableActions`).
   const canCompare = selectionCount >= MIN_COMPARE && selectionCount <= MAX_COMPARE;
   const canEditTags = selectionCount === 1;
+  const canCompareInDrawer = selectedComparisonTraceIds.length === 2;
+
+  const openCompare = () => {
+    if (!isComparisonV2Enabled) {
+      setShowCompare(true);
+      return;
+    }
+    const [baselineTraceId, candidateTraceId] = selectedComparisonTraceIds;
+    setSearchParams((params) => {
+      params.set(BASELINE_TRACE_ID_PARAM, baselineTraceId);
+      params.set(CANDIDATE_TRACE_ID_PARAM, candidateTraceId);
+      params.set(TRACE_ID_PARAM, candidateTraceId);
+      params.delete(PAIRWISE_REVIEW_MODE_PARAM);
+      params.delete('spanId');
+      return params;
+    });
+  };
+  const editTags = () => {
+    const [trace] = selectedTraceInfos;
+    if (trace) {
+      actions.editTags.showEditTagsModalForTrace(trace);
+    }
+  };
+  const comparisonModal = showCompare && (
+    <GenAITraceComparisonModal traceIds={selectedTraceIds} onClose={() => setShowCompare(false)} />
+  );
+
+  if (onClearSelection) {
+    return (
+      <>
+        <div
+          css={{
+            position: 'absolute',
+            insetInline: theme.spacing.md,
+            bottom: theme.spacing.md,
+            display: 'flex',
+            justifyContent: 'center',
+            zIndex: theme.options.zIndexBase + 2,
+            pointerEvents: 'none',
+          }}
+        >
+          <Toolbar.Root
+            aria-label={intl.formatMessage({
+              defaultMessage: 'Bulk actions',
+              description: 'Accessible label for the selected traces floating toolbar',
+            })}
+            css={{
+              pointerEvents: 'auto',
+              minWidth: 0,
+              maxWidth: '100%',
+              borderColor: theme.colors.border,
+              boxShadow: theme.shadows.md,
+            }}
+            onKeyDown={(event) => {
+              // Escape from a portaled picker should close the picker and keep the selection.
+              if (
+                event.key === 'Escape' &&
+                event.target instanceof Node &&
+                event.currentTarget.contains(event.target)
+              ) {
+                onClearSelection();
+              }
+            }}
+          >
+            <span
+              role="status"
+              css={{
+                flexShrink: 0,
+                paddingInline: theme.spacing.sm,
+                fontWeight: theme.typography.typographyBoldFontWeight,
+              }}
+            >
+              <FormattedMessage
+                defaultMessage="{count} selected"
+                description="Number of traces selected for bulk actions"
+                values={{ count: selectionCount }}
+              />
+            </span>
+            <Toolbar.Button asChild>
+              <Button
+                componentId="mlflow.traces-v4.actions.clear"
+                type="tertiary"
+                icon={<CloseIcon />}
+                aria-label={intl.formatMessage({
+                  defaultMessage: 'Clear selection',
+                  description: 'Accessible label for the button that deselects all traces',
+                })}
+                onClick={onClearSelection}
+              />
+            </Toolbar.Button>
+            <Toolbar.Separator />
+            <div
+              css={{
+                display: 'flex',
+                alignItems: 'center',
+                minWidth: 0,
+                gap: theme.spacing.xs,
+                overflowX: 'auto',
+                scrollbarWidth: 'thin',
+                padding: theme.spacing.xs,
+                '& > *': { flexShrink: 0 },
+              }}
+            >
+              {actions.runJudges && (
+                <Toolbar.Button asChild>
+                  <Button
+                    componentId="mlflow.traces-v4.actions.run-judges"
+                    onClick={() => actions.runJudges?.showRunJudgesModal(selectedTraceIds)}
+                  >
+                    <FormattedMessage
+                      defaultMessage="Run scorers"
+                      description="Bulk action that runs scorers on the selected traces"
+                    />
+                  </Button>
+                </Toolbar.Button>
+              )}
+              <Toolbar.Button asChild>
+                <Button
+                  componentId="mlflow.traces-v4.actions.add-to-dataset"
+                  onClick={() => showAddToEvaluationDatasetModal?.(selectedEntries)}
+                >
+                  <FormattedMessage
+                    defaultMessage="Add to evaluation datasets"
+                    description="Bulk action that adds the selected traces to evaluation datasets"
+                  />
+                </Button>
+              </Toolbar.Button>
+              <AddToReviewQueueDropdown experimentId={experimentId} selectedTraceInfos={selectedTraceInfos}>
+                <Toolbar.Button asChild>
+                  <Button componentId="mlflow.traces-v4.actions.flag-for-review">
+                    <FormattedMessage
+                      defaultMessage="Flag for review"
+                      description="Bulk action that assigns the selected traces to a review queue"
+                    />
+                  </Button>
+                </Toolbar.Button>
+              </AddToReviewQueueDropdown>
+              <Toolbar.Separator />
+              {(!isComparisonV2Enabled || canCompareInDrawer) && (
+                <Toolbar.Button asChild>
+                  <Button
+                    componentId="mlflow.traces-v4.actions.compare"
+                    disabled={!isComparisonV2Enabled && !canCompare}
+                    onClick={openCompare}
+                  >
+                    {isComparisonV2Enabled ? (
+                      <FormattedMessage
+                        defaultMessage="Compare traces"
+                        description="Bulk action that compares exactly two selected traces in the trace drawer"
+                      />
+                    ) : (
+                      <FormattedMessage
+                        defaultMessage="Compare"
+                        description="Bulk action that opens a side-by-side comparison of the selected traces"
+                      />
+                    )}
+                  </Button>
+                </Toolbar.Button>
+              )}
+              <Toolbar.Button asChild>
+                <Button componentId="mlflow.traces-v4.actions.edit-tags" disabled={!canEditTags} onClick={editTags}>
+                  <FormattedMessage
+                    defaultMessage="Edit tags"
+                    description="Bulk action that edits the tags on the single selected trace"
+                  />
+                </Button>
+              </Toolbar.Button>
+              <Toolbar.Button asChild>
+                <Button componentId="mlflow.traces-v4.actions.delete" icon={<TrashIcon />} onClick={onDelete}>
+                  <FormattedMessage
+                    defaultMessage="Delete"
+                    description="Bulk action that deletes the selected traces"
+                  />
+                </Button>
+              </Toolbar.Button>
+            </div>
+          </Toolbar.Root>
+        </div>
+        {comparisonModal}
+      </>
+    );
+  }
 
   const trigger = (
     <Button
@@ -163,7 +350,7 @@ export const TracesV4ActionsButton = ({
             <>
               <DropdownMenu.Item
                 componentId="mlflow.traces-v4.actions.compare"
-                onClick={() => setShowCompare(true)}
+                onClick={openCompare}
                 disabled={!canCompare}
               >
                 <FormattedMessage
@@ -226,12 +413,7 @@ export const TracesV4ActionsButton = ({
               componentId="mlflow.traces-v4.actions.edit-tags"
               css={groupItemStyles}
               disabled={!canEditTags}
-              onClick={() => {
-                const [trace] = selectedTraceInfos;
-                if (trace) {
-                  actions.editTags.showEditTagsModalForTrace(trace);
-                }
-              }}
+              onClick={editTags}
             >
               <FormattedMessage
                 defaultMessage="Edit tags"
@@ -245,7 +427,7 @@ export const TracesV4ActionsButton = ({
               <FormattedMessage defaultMessage="Delete" description="Bulk action that deletes the selected traces" />
             </DropdownMenu.Item>
           </DropdownMenu.Group>
-          {isComparisonV2Enabled && selectedComparisonTraceIds.length === 2 && (
+          {isComparisonV2Enabled && canCompareInDrawer && (
             <>
               <DropdownMenu.Separator />
               <DropdownMenu.Group>
@@ -258,17 +440,7 @@ export const TracesV4ActionsButton = ({
                 <DropdownMenu.Item
                   componentId="mlflow.traces-v4.actions.compare"
                   css={groupItemStyles}
-                  onClick={() => {
-                    const [baselineTraceId, candidateTraceId] = selectedComparisonTraceIds;
-                    setSearchParams((params) => {
-                      params.set(BASELINE_TRACE_ID_PARAM, baselineTraceId);
-                      params.set(CANDIDATE_TRACE_ID_PARAM, candidateTraceId);
-                      params.set(TRACE_ID_PARAM, candidateTraceId);
-                      params.delete(PAIRWISE_REVIEW_MODE_PARAM);
-                      params.delete('spanId');
-                      return params;
-                    });
-                  }}
+                  onClick={openCompare}
                 >
                   <FormattedMessage
                     defaultMessage="Compare traces"
@@ -280,7 +452,7 @@ export const TracesV4ActionsButton = ({
           )}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
-      {showCompare && <GenAITraceComparisonModal traceIds={selectedTraceIds} onClose={() => setShowCompare(false)} />}
+      {comparisonModal}
     </>
   );
 };

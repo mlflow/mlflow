@@ -2498,6 +2498,7 @@ module.exports = {
 
   // -- mlflow.traces-v4 --
   "mlflow.traces-v4.actions.add-to-dataset": "",
+  "mlflow.traces-v4.actions.clear": "",
   "mlflow.traces-v4.actions.compare": "",
   "mlflow.traces-v4.actions.delete": "",
   "mlflow.traces-v4.actions.edit-tags": "",
