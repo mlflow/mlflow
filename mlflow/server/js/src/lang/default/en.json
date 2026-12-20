@@ -3355,6 +3355,10 @@
     "defaultMessage": "No matching users",
     "description": "Review queue: no users match the owner search"
   },
+  "8O8CY1": {
+    "defaultMessage": "No runs yet",
+    "description": "Issues header > No previous detection runs"
+  },
   "8Oqhz5": {
     "defaultMessage": "Copy failed — clipboard unavailable.",
     "description": "Error toast shown when copying a saved experiment view share link fails"
@@ -4342,6 +4346,10 @@
   "BKcEJt": {
     "defaultMessage": "{count, plural, one {# trace} other {# traces}}",
     "description": "Experiment issues tab > List row > Number of traces the issue affects"
+  },
+  "BL8FMt": {
+    "defaultMessage": "The last run checked {count, plural, one {# trace} other {# traces}}.",
+    "description": "Issues header > Number of traces checked by the latest detection"
   },
   "BMUd0e": {
     "defaultMessage": "Create evaluation datasets in order to iteratively evaluate and improve your app. For example, build a dataset from production traces with negative feedback. {learnMoreLink}",
@@ -5698,6 +5706,10 @@
   "FslHqc": {
     "defaultMessage": "Icon URL {number}",
     "description": "Registry icon editor label for an icon URL"
+  },
+  "Ftd3UI": {
+    "defaultMessage": "{count, plural, one {# record selected} other {# records selected}}",
+    "description": "Count of selected records in the dataset records selection bar"
   },
   "FxQYyX": {
     "defaultMessage": "Select your workflow type. Choose GenAI when working on apps and agents, and select model training when working on classical ML or deep learning problems.",
@@ -7283,6 +7295,10 @@
     "defaultMessage": "The dataset may have been deleted, or you may not have access to it.",
     "description": "Body shown when the V2 evaluation dataset detail page fails to fetch its dataset"
   },
+  "KhdQj0": {
+    "defaultMessage": "Scheduled runs are off.",
+    "description": "Issues header > Detection schedule status"
+  },
   "KhkUNo": {
     "defaultMessage": "Relative change is unavailable because the baseline is zero.",
     "description": "Tooltip explanation for a comparison against a zero baseline"
@@ -7874,6 +7890,10 @@
   "MYcELD": {
     "defaultMessage": "Enter display name",
     "description": "Placeholder for server display name input"
+  },
+  "MYoszc": {
+    "defaultMessage": "Collapse all",
+    "description": "Collapse all truncated messages in the session drawer"
   },
   "MZCW9F": {
     "defaultMessage": "Labeling schemas",
@@ -8603,6 +8623,10 @@
     "defaultMessage": "Close",
     "description": "Error modal close button text"
   },
+  "OfUkiT": {
+    "defaultMessage": "Clear selection",
+    "description": "Clear selection action in the dataset records selection bar"
+  },
   "Ofjush": {
     "defaultMessage": "Assessments",
     "description": "Trace filter field dropdown section for feedback and expectation fields"
@@ -8682,6 +8706,10 @@
   "OxQK9l": {
     "defaultMessage": "Key name is required",
     "description": "Error message when key name is empty"
+  },
+  "OxhRjR": {
+    "defaultMessage": "Delete",
+    "description": "Delete action in the dataset records selection bar"
   },
   "Oy0YDb": {
     "defaultMessage": "Compare selected runs",
@@ -9743,6 +9771,10 @@
     "defaultMessage": "Cancel",
     "description": "Cancel button text for creating model in the model registry"
   },
+  "SClAT7": {
+    "defaultMessage": "{lastRun} · {cadence}",
+    "description": "Issues header > Latest detection run and the configured schedule cadence"
+  },
   "SFfu70": {
     "defaultMessage": "Select a version",
     "description": "Placeholder for the version picker on the playground prompt-registry modal"
@@ -9786,6 +9818,10 @@
   "SJk8DQ": {
     "defaultMessage": "Pre-built LLM-as-a-judge ({templateCount})",
     "description": "Label for pre-built LLM judge type filter option"
+  },
+  "SK8kYZ": {
+    "defaultMessage": "Not scheduled",
+    "description": "Issues header > Detection schedule is off"
   },
   "SKxS0C": {
     "defaultMessage": "No questions configured for this queue.",
@@ -9850,6 +9886,10 @@
   "SYa+JC": {
     "defaultMessage": "Select a prompt",
     "description": "Placeholder for the prompt picker on the playground prompt-registry modal"
+  },
+  "SZM9FN": {
+    "defaultMessage": "Last run {age}",
+    "description": "Issues header > Time since the latest detection started"
   },
   "SZQjTs": {
     "defaultMessage": "Result",
@@ -9926,6 +9966,10 @@
   "SpBqON": {
     "defaultMessage": "Improvement",
     "description": "Improvement outcome option"
+  },
+  "SpDn57": {
+    "defaultMessage": "Last run",
+    "description": "Issues header > Latest detection time unavailable"
   },
   "SqV8Km": {
     "defaultMessage": "Human",
@@ -12739,10 +12783,6 @@
     "defaultMessage": "Parameters",
     "description": "Table title text for parameters table in the model comparison page"
   },
-  "bTU+PV": {
-    "defaultMessage": "Selected records",
-    "description": "Aria label for the inline bulk-selection group on the V2 dataset records toolbar"
-  },
   "bUdkau": {
     "defaultMessage": "Try selecting a longer time range.",
     "description": "Suggestion to select a longer time range"
@@ -13059,10 +13099,6 @@
     "defaultMessage": "Hide assessments",
     "description": "Tooltip for a button that closes the assessments pane"
   },
-  "cRN9pa": {
-    "defaultMessage": "Delete ({count})",
-    "description": "Delete button in the V2 dataset records inline bulk-selection group"
-  },
   "cSQJ9N": {
     "defaultMessage": "Select sessions",
     "description": "Button to select sessions"
@@ -13318,6 +13354,10 @@
   "dA7hRP": {
     "defaultMessage": "Could not save. Try again.",
     "description": "Inline error shown when logging thumbs feedback fails in a custom trace view"
+  },
+  "dD0CC2": {
+    "defaultMessage": "Expand all",
+    "description": "Expand all truncated messages in the session drawer"
   },
   "dDbfnY": {
     "defaultMessage": "{count} {count, plural, one {hour} other {hours}}",
@@ -16515,10 +16555,6 @@
     "defaultMessage": "Models",
     "description": "Run page > Overview > Metrics table > Models column header"
   },
-  "mW3Ql9": {
-    "defaultMessage": "Clear selection",
-    "description": "Clear-selection button in the V2 dataset records inline bulk-selection group"
-  },
   "mWl3Qv": {
     "defaultMessage": "{toolName} was called in {toolCallId}",
     "description": "A message that shows the tool call ID of a tool call chat message."
@@ -16950,6 +16986,10 @@
   "nhqO2Z": {
     "defaultMessage": "Save",
     "description": "Experiment page > artifact compare view > prompt lab artifact synchronization > cancel button label"
+  },
+  "niS8OZ": {
+    "defaultMessage": "Selected records",
+    "description": "Accessible name of the selection bar below the dataset records table"
   },
   "nicnCg": {
     "defaultMessage": "{label} (R)",
@@ -20626,6 +20666,10 @@
   "zC/uKl": {
     "defaultMessage": "Auto-refresh",
     "description": "Run page > Charts tab > Auto-refresh toggle button"
+  },
+  "zCc7N8": {
+    "defaultMessage": "Unread.",
+    "description": "Experiment issues tab > Unread issue row"
   },
   "zCtyPo": {
     "defaultMessage": "Local",

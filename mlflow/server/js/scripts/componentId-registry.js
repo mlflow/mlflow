@@ -2560,6 +2560,7 @@ module.exports = {
   "mlflow.traces-v4.session-load-newer": "",
   "mlflow.traces-v4.session-load-older": "",
   "mlflow.traces-v4.session-refresh": "",
+  "mlflow.traces-v4.session-toggle-all-messages": "",
   "mlflow.traces-v4.session-toggle-turn-metric": "",
   "mlflow.traces-v4.session-turn-metric-tooltip": "",
   "mlflow.traces-v4.session-turn-settings": "",
