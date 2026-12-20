@@ -5,7 +5,7 @@ import { useNavigate } from '../../../common/utils/RoutingUtils';
 import Routes from '../../routes';
 import { CancelIssueDetectionButton } from './CancelIssueDetectionButton';
 import { IssueDetectionSettingsControl } from './IssueDetectionSettingsControl';
-import { ExperimentIssuesScheduleControl } from './ExperimentIssuesScheduleControl';
+import { ExperimentIssuesScheduleControl, type LastDetectionRun } from './ExperimentIssuesScheduleControl';
 import { ExperimentIssuesFilterControl } from './ExperimentIssuesToolbar';
 import type { ExperimentIssuesToolbarControls } from './useExperimentIssuesListControls';
 
@@ -23,6 +23,7 @@ export interface ExperimentIssuesActionBarProps {
   /** Loading state comes from the OSS job lifecycle. */
   isDetecting: boolean;
   detectionEnabled: boolean;
+  lastRun: LastDetectionRun;
 
   onRunDetection: () => void;
   /**
@@ -46,6 +47,7 @@ export const ExperimentIssuesActionBar = ({
   onSearchClear,
   isDetecting,
   detectionEnabled,
+  lastRun,
   onRunDetection,
   onCancelDetection,
 }: ExperimentIssuesActionBarProps) => {
@@ -109,7 +111,7 @@ export const ExperimentIssuesActionBar = ({
       {detectionEnabled && (
         <>
           <IssueDetectionSettingsControl experimentId={experimentId} />
-          <ExperimentIssuesScheduleControl experimentId={experimentId} />
+          <ExperimentIssuesScheduleControl experimentId={experimentId} lastRun={lastRun} />
         </>
       )}
       {detectionEnabled &&
