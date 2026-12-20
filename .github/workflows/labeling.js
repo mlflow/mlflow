@@ -17,7 +17,9 @@ module.exports = async ({ github, context }) => {
   });
   // Labels added or removed by a user
   const userLabels = events
-    .filter(({ event, actor }) => ["labeled", "unlabeled"].includes(event) && actor?.type === "User")
+    .filter(
+      ({ event, actor }) => ["labeled", "unlabeled"].includes(event) && actor?.type === "User"
+    )
     .map(({ label }) => label.name);
   console.log("User labels:", userLabels);
 
