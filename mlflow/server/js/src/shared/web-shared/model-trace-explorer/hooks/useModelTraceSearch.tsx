@@ -163,7 +163,10 @@ export const useModelTraceSearch = ({
   const [spanFilterState, setSpanFilterState] = useState<SpanFilterState>(() => getDefaultSpanFilterState(treeNodes));
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const normalizedFilter = searchFilter.toLowerCase().trim();
+  const traceId = treeNodes[0]?.traceId;
   const previousSearch = useRef<{
+    traceId: string | undefined;
+    nodeMap: Record<string, ModelTraceSpanNode>;
     filter: string;
     spanFilters: SpanFilterState;
     matches: SearchMatch[];
@@ -175,7 +178,6 @@ export const useModelTraceSearch = ({
     matches: Map<ModelTraceSpanNode, SearchMatch[]>;
   }>();
   const runningScan = useRef<RunningSearchScan>();
-  const traceId = treeNodes[0]?.traceId;
 
   useEffect(() => {
     const scan = runningScan.current;
@@ -292,7 +294,21 @@ export const useModelTraceSearch = ({
   useLayoutEffect(() => {
     if (waitingForMatches) return;
     const previous = previousSearch.current;
-    previousSearch.current = { filter: displayedFilter, spanFilters: spanFilterState, matches };
+    previousSearch.current = { traceId, nodeMap, filter: displayedFilter, spanFilters: spanFilterState, matches };
+    const sameSearch = previous?.filter === displayedFilter && previous.spanFilters === spanFilterState;
+    if (!previous || previous.traceId !== traceId || !sameSearch) {
+      setExpandedKeys(new Set(Object.values(nodeMap).map((node) => node.key)));
+    } else if (previous.nodeMap !== nodeMap) {
+      // Preserve manual expansion for spans that survived a refresh and expand newly visible spans.
+      setExpandedKeys((expanded) => {
+        const next = new Set(
+          Object.values(nodeMap)
+            .filter(({ key }) => expanded.has(key) || !Object.hasOwn(previous.nodeMap, key))
+            .map(({ key }) => key),
+        );
+        return next.size === expanded.size && [...next].every((key) => expanded.has(key)) ? expanded : next;
+      });
+    }
     if (filteredTreeNodes.length === 0) {
       return;
     }
@@ -322,7 +338,7 @@ export const useModelTraceSearch = ({
       return;
     }
 
-    if (previous?.filter === displayedFilter && previous.spanFilters === spanFilterState) {
+    if (previous && sameSearch) {
       const active = previous.matches[activeMatchIndex];
       const nextIndex = active
         ? matches.findIndex(
@@ -346,7 +362,7 @@ export const useModelTraceSearch = ({
     selectMatch(0);
     // don't subscribe to selectedNode to prevent infinite loop
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredTreeNodes, matches, displayedFilter, spanFilterState, selectMatch, waitingForMatches]);
+  }, [filteredTreeNodes, matches, displayedFilter, spanFilterState, selectMatch, waitingForMatches, traceId]);
 
   return {
     matchData: {

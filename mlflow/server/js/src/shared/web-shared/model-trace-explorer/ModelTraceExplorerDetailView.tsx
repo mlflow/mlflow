@@ -1,6 +1,6 @@
 import { Global } from '@emotion/react';
-import { clamp, values, isString } from 'lodash';
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { clamp, isString } from 'lodash';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useDesignSystemTheme } from '@databricks/design-system';
 import { useResizeObserver } from '@databricks/web-shared/hooks';
@@ -15,12 +15,7 @@ import { useModelTraceSearch } from './hooks/useModelTraceSearch';
 import { ModelTraceExplorerRightPaneTabs, RIGHT_PANE_MIN_WIDTH } from './right-pane/ModelTraceExplorerRightPaneTabs';
 import { TimelineTree } from './timeline-tree/TimelineTree';
 import { getModelTraceTimelineRange } from './ModelTraceExplorer.utils';
-import {
-  DEFAULT_EXPAND_DEPTH,
-  getMaxModelTraceSpanNodeDepth,
-  getTimelineTreeNodesMap,
-  SPAN_INDENT_WIDTH,
-} from './timeline-tree/TimelineTree.utils';
+import { getMaxModelTraceSpanNodeDepth, SPAN_INDENT_WIDTH } from './timeline-tree/TimelineTree.utils';
 import { DEFAULT_WORKFLOW_LAYOUT_CONFIG, EXPANDED_WORKFLOW_LAYOUT_CONFIG } from './graph-view/GraphView.types';
 import { computeWorkflowPathToRoot } from './graph-view/GraphView.utils';
 import { computeWorkflowLayout } from './graph-view/GraphView.workflow';
@@ -286,11 +281,6 @@ export const ModelTraceExplorerDetailView = ({
       onSelectSpan?.(node?.key);
     }
   };
-
-  useLayoutEffect(() => {
-    const list = values(getTimelineTreeNodesMap(filteredTreeNodes, DEFAULT_EXPAND_DEPTH)).map((node) => node.key);
-    setExpandedKeys(new Set(list));
-  }, [filteredTreeNodes, setExpandedKeys]);
 
   const leftPaneMinWidth = useMemo(() => {
     const minWidthForSpans =
