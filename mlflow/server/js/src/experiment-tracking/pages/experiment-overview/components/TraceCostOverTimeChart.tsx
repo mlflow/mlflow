@@ -108,7 +108,7 @@ export const TraceCostOverTimeChart: React.FC = () => {
             <FormattedMessage defaultMessage="Total Cost" description="Subtitle for the cost over time chart total" />
           }
         />
-        <div css={{ display: 'flex', gap: theme.spacing.sm, flexShrink: 0 }}>
+        <div css={{ display: 'flex', gap: 'var(--db-space-2)', flexShrink: 0 }}>
           <CostDimensionToggle
             componentId="mlflow.overview.usage.trace_cost_over_time.dimension"
             value={dimension}
@@ -130,7 +130,12 @@ export const TraceCostOverTimeChart: React.FC = () => {
       </div>
 
       {/* Chart */}
-      <div css={{ height: DEFAULT_CHART_CONTENT_HEIGHT, marginTop: theme.spacing.sm }}>
+      <div
+        css={{
+          height: DEFAULT_CHART_CONTENT_HEIGHT,
+          marginTop: 'var(--db-space-2)',
+        }}
+      >
         {hasData && displayedItems.length > 0 ? (
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={chartData} margin={{ top: 10, right: 30, left: 10, bottom: 0 }}>
@@ -182,7 +187,7 @@ export const TraceCostOverTimeChart: React.FC = () => {
         )}
       </div>
       {shouldEnableNewEvalRunsUi() && (
-        <Typography.Text size="sm" color="secondary" css={{ marginTop: theme.spacing.xs }}>
+        <Typography.Text size="sm" color="secondary" css={{ marginTop: 'var(--db-space-1)' }}>
           <FormattedMessage {...estimatedCostMessages.tooltip} />
         </Typography.Text>
       )}

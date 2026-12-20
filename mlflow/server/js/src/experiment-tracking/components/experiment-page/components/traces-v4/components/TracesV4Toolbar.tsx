@@ -65,6 +65,7 @@ export interface TracesV4ToolbarParams {
   onToggleSessionGrouping: (next: boolean) => void;
   sessionLevelControl?: React.ReactNode;
   selectionCount: number;
+  showSelectionDropdown?: boolean;
   onBulkDelete: () => void;
   /** True while any trace-search query is fetching — drives the refresh button's spin state. */
   isRefreshing: boolean;
@@ -76,9 +77,8 @@ export interface TracesV4ToolbarParams {
   /** Opens the AI issue-detection modal (seeded with the current selection). Omit to hide the button. */
   onDetectIssues?: () => void;
   /**
-   * A detection already in flight, which the button offers to cancel rather than starting a
-   * second one. Omit when none is running. `isStarting` covers the gap before the run exists:
-   * the button spins, since there is nothing to cancel yet.
+   * The latest detection in flight, which the primary control offers to cancel. A selected-trace
+   * action can start a concurrent run. `isStarting` covers the gap before the run exists.
    */
   inProgressIssueDetection?: { isStarting: boolean; onCancel?: () => Promise<void> };
   /** The "Views" saved-views dropdown, rendered far left (before the date selector). Omit to hide it. */
@@ -193,6 +193,7 @@ export const useTracesV4ToolbarSlots = ({
   density,
   onDensityChange,
   selectionCount,
+  showSelectionDropdown = true,
   onBulkDelete,
   isRefreshing,
   experimentId,
@@ -217,7 +218,6 @@ export const useTracesV4ToolbarSlots = ({
 }: TracesV4ToolbarParams): TracesV4ToolbarSlots => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
-  const hasSelection = selectionCount > 0;
   const tracesViewLabel = intl.formatMessage({
     defaultMessage: 'Traces',
     description: 'Trace table view switcher option',
@@ -506,7 +506,14 @@ export const useTracesV4ToolbarSlots = ({
           }}
           columnGroups={columnGroups}
         />
-        {hasSelection && (
+        {selectionCount > 0 &&
+          shouldEnableIssueDetection() &&
+          onDetectIssues &&
+          inProgressIssueDetection &&
+          !inProgressIssueDetection.isStarting && (
+            <DetectIssuesButton componentId="mlflow.traces-v4.detect-selected-issues-button" onClick={onDetectIssues} />
+          )}
+        {showSelectionDropdown && selectionCount > 0 && (
           <TracesV4ActionsButton
             selectionCount={selectionCount}
             onDelete={onBulkDelete}

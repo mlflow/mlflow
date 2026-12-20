@@ -26,6 +26,7 @@ import {
 import { EMA } from '../../MetricsPlotView';
 import RunsMetricsLegendWrapper from './RunsMetricsLegendWrapper';
 import { useNodeLevelMetricsFilterContext } from '../../run-page/node-level-metric-charts/contexts/NodeLevelMetricsFilterContext';
+import { useModelMetricsChartPresentation } from '../hooks/useModelMetricsChartPresentation';
 import {
   shouldEnableRelativeTimeDateAxis,
   shouldEnableChartExpressions,
@@ -110,7 +111,11 @@ const getDataTraceForRun = ({
   let yValues;
   if (xAxisKey === RunsChartsLineChartXAxisType.METRIC) {
     const ySteps = new Set((sortedMetricsHistory ?? []).map(({ step }) => step));
-    const xValuesWithSteps = prepareXAxisDataForMetricType(ySteps, runEntry.metricsHistory[selectedXAxisMetricKey]);
+    const xValuesWithSteps = prepareXAxisDataForMetricType(
+      ySteps,
+      runEntry.metricsHistory[selectedXAxisMetricKey],
+      xAxisScaleType,
+    );
     const stepOrder = xValuesWithSteps.map(({ step }) => step);
     const xSteps = new Set(stepOrder);
     const yValueHistory = orderBySteps(sortedMetricsHistory ?? [], stepOrder).filter(({ step }) => xSteps.has(step));
@@ -208,7 +213,11 @@ const getBandTraceForRun = ({
       return {};
     }
     const ySteps = new Set(max.map(({ step }) => step));
-    const xValuesWithSteps = prepareXAxisDataForMetricType(ySteps, runEntry.metricsHistory[selectedXAxisMetricKey]);
+    const xValuesWithSteps = prepareXAxisDataForMetricType(
+      ySteps,
+      runEntry.metricsHistory[selectedXAxisMetricKey],
+      xAxisScaleType,
+    );
     const stepOrder = xValuesWithSteps.map((e) => e.step);
     const xSteps = new Set(stepOrder);
     const xValues = xValuesWithSteps.map((e) => e.value);
@@ -450,6 +459,7 @@ const prepareMetricHistoryByAxisType = (
 const prepareXAxisDataForMetricType = (
   ySteps: Set<number>,
   metricHistory?: MetricEntity[],
+  xAxisScaleType?: 'linear' | 'log',
 ): Array<{
   value: number | undefined;
   step: number;
@@ -464,6 +474,7 @@ const prepareXAxisDataForMetricType = (
       value: normalizeChartValue(datapoint.value),
       step: datapoint.step,
     }))
+    .filter(({ value }) => xAxisScaleType !== 'log' || (isNumber(value) && value > 0))
     .sort((a, b) => {
       // sort by value in ascending order
       return Number(a.value) - Number(b.value);
@@ -481,7 +492,10 @@ const getXAxisPlotlyType = (
   ) {
     return 'date';
   }
-  if (xAxisKey === RunsChartsLineChartXAxisType.STEP && xAxisScaleType === 'log') {
+  if (
+    (xAxisKey === RunsChartsLineChartXAxisType.STEP || xAxisKey === RunsChartsLineChartXAxisType.METRIC) &&
+    xAxisScaleType === 'log'
+  ) {
     return 'log';
   }
   return 'linear';
@@ -524,6 +538,7 @@ export const RunsMetricsLinePlot = React.memo(
     positionInSection = 0,
   }: RunsMetricsLinePlotProps) => {
     const { theme } = useDesignSystemTheme();
+    const modelMetricsPresentation = useModelMetricsChartPresentation();
     const { evaluateExpression } = useChartExpressionParser();
     const filterContext = useNodeLevelMetricsFilterContext();
     const getNodeLevelCustomLineStyle = filterContext?.getCustomLineStyle;
@@ -681,24 +696,34 @@ export const RunsMetricsLinePlot = React.memo(
 
     const yAxisParams: Partial<LayoutAxis> = useMemo(() => {
       return {
-        tickfont: { size: 11, color: theme.colors.textSecondary },
+        tickfont: {
+          size: modelMetricsPresentation ? theme.typography.fontSizeSm : 11,
+          color: theme.colors.textSecondary,
+        },
+        ...(modelMetricsPresentation && { automargin: true }),
         type: scaleType === 'log' ? 'log' : 'linear',
         fixedrange: lockXAxisZoom,
         range: yRange,
         autorange: yRange === undefined,
         tickformat: 'f',
       };
-    }, [scaleType, lockXAxisZoom, theme, yRange]);
+    }, [scaleType, lockXAxisZoom, theme, yRange, modelMetricsPresentation]);
 
     const xAxisParams: Partial<LayoutAxis> = useMemo(() => {
       return {
         title: xAxisKeyLabel,
-        tickfont: { size: 11, color: theme.colors.textSecondary },
+        tickfont: {
+          size: modelMetricsPresentation ? theme.typography.fontSizeSm : 11,
+          color: theme.colors.textSecondary,
+        },
+        titlefont: modelMetricsPresentation
+          ? { size: theme.typography.fontSizeSm, color: theme.colors.textSecondary }
+          : undefined,
         range: xRange,
         autorange: xRange === undefined,
         type: xAxisPlotlyType,
       };
-    }, [theme, xAxisKeyLabel, xRange, xAxisPlotlyType]);
+    }, [theme, xAxisKeyLabel, xRange, xAxisPlotlyType, modelMetricsPresentation]);
 
     const [layout, setLayout] = useState<Partial<Layout>>({
       width: width || layoutWidth,
@@ -791,7 +816,7 @@ export const RunsMetricsLinePlot = React.memo(
       onUnhover: unhoverCallback,
       xAxisKeyLabel,
       xAxisKey: dynamicXAxisKey,
-      xAxisScaleType: xAxisKey === RunsChartsLineChartXAxisType.STEP ? xAxisScaleType : 'linear',
+      xAxisScaleType: xAxisPlotlyType === 'log' ? 'log' : 'linear',
       setHoveredPointIndex,
       positionInSection,
     });

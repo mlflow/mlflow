@@ -838,6 +838,15 @@ CREATE TABLE review_queue_users (
 )
 
 
+CREATE TABLE scorer_tags (
+	scorer_id VARCHAR(36) NOT NULL,
+	key VARCHAR(250) NOT NULL,
+	value TEXT NOT NULL,
+	CONSTRAINT scorer_tag_pk PRIMARY KEY (scorer_id, key),
+	CONSTRAINT fk_scorer_tags_scorer_id FOREIGN KEY(scorer_id) REFERENCES scorers (scorer_id) ON DELETE CASCADE
+)
+
+
 CREATE TABLE scorer_versions (
 	scorer_id VARCHAR(36) NOT NULL,
 	scorer_version INTEGER NOT NULL,

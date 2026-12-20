@@ -21,7 +21,7 @@ import { snapCenterToCursor } from '@dnd-kit/modifiers';
 import { horizontalListSortingStrategy, SortableContext, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useIntl } from '@databricks/i18n';
-import type { CSSObject } from '@emotion/react';
+import { keyframes, type CSSObject } from '@emotion/react';
 // This react-table package predates `useReactTableWithDeepMemo`. Use the canonical
 // `useReactTable_unverifiedWithReact18` (the same hook `GenAiTracesTableBody` uses for react-query
 // data): `data` comes reference-stable from `useTracesPageQuery`, and `columns`/`meta` are memoized
@@ -55,6 +55,7 @@ import type {
   TraceSortColumnId,
   TraceTableColumn,
   TracesComparisonRow,
+  TracesTableSkeletonAnimation,
 } from './types';
 import { getVisibleColumnDefs, type TracesTableMeta } from './columns';
 import { getContentColumnMaxSizes } from './getColumnMaxSizes';
@@ -136,6 +137,17 @@ const comparisonSlotId = (traceId: string, runUuid: string) => JSON.stringify([t
 // Clicks on these inside a matched comparison row keep their own behaviour instead of opening the comparison.
 const INTERACTIVE_ELEMENT_SELECTOR =
   'a, button, input, select, textarea, label, [role="button"], [role="link"], [role="checkbox"]';
+
+const SKELETON_ROW_PULSE = keyframes({ from: { opacity: 1 }, to: { opacity: 0.5 } });
+const PULSE_SKELETON_ROW_CSS: CSSObject = {
+  // OSS TableSkeleton draws its animated line as the status element's direct div child.
+  '& [role="status"] > div': { animation: 'none' },
+  animation: `${SKELETON_ROW_PULSE} 1.4s ease-in-out alternate 14`,
+  '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+};
+const STATIC_SKELETON_LINE_TOKENS: CSSProperties & Partial<Record<`--db-${string}`, string>> = {
+  '--db-skeleton-animation-duration': '0s',
+};
 
 // The header row is horizontal, so collision is decided purely by pointer-X distance to each header's
 // horizontal center — closer center wins. Falls back to `closestCenter` before the pointer is known.
@@ -310,6 +322,8 @@ export interface TracesTableProps {
   isFetching: boolean;
   /** Rows rendered by the skeleton on first load — equals the page size so the swap can't shift height. */
   skeletonRowCount: number;
+  /** Loading treatment for skeleton rows; defaults to the design-system shimmer. */
+  skeletonAnimation?: TracesTableSkeletonAnimation;
   onTraceSelected: (trace: ModelTraceInfoV3) => void;
   selectedTraceId?: string;
   /** Cross-page bulk selection keyed by `trace_id`; the table only reads `.has(trace_id)` per row. */
@@ -351,6 +365,10 @@ export interface TracesTableProps {
   previewLineClamp?: number;
   /** Control rendered over the bottom edge of the header row, such as a toggle for rich headers. */
   headerBottomOverlay?: React.ReactNode;
+  /** The consumer's control pinned over the bottom of this table region. */
+  bottomOverlay?: React.ReactNode;
+  /** Scrollable space below the rows so bottomOverlay never traps the last row. */
+  bottomInset?: number;
   /** Reorders columns when a user drags one header onto another; absent → headers aren't draggable. */
   onReorderColumn?: (activeColumn: string, targetColumn: string) => void;
   /** When true, session-level column aggregates (e.g. token totals) are suppressed because the
@@ -411,6 +429,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
     isLoading,
     isFetching,
     skeletonRowCount,
+    skeletonAnimation = 'shimmer',
     onTraceSelected,
     selectedTraceId,
     selectedForBulk,
@@ -436,6 +455,8 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
     getSessionTreePath,
     previewLineClamp = 1,
     headerBottomOverlay,
+    bottomOverlay,
+    bottomInset,
     onReorderColumn,
     sessionsMayBeIncomplete = false,
   }: TracesTableProps) {
@@ -758,6 +779,9 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
     const dataRowStyle: CSSProperties = isolateBodyRows
       ? { ...baseDataRowStyle, isolation: 'isolate' }
       : baseDataRowStyle;
+    const pulseSkeleton = skeletonAnimation === 'pulse';
+    const skeletonRowCss = pulseSkeleton ? PULSE_SKELETON_ROW_CSS : undefined;
+    const skeletonRowStyle = pulseSkeleton ? { ...dataRowStyle, ...STATIC_SKELETON_LINE_TOKENS } : dataRowStyle;
     const sessionRowStyle: CSSProperties = isolateBodyRows ? { ...rowWidthStyle, isolation: 'isolate' } : rowWidthStyle;
 
     // 8px activation distance: a pointerdown/up without moving 8px is a click (header sort fires); only
@@ -1714,7 +1738,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
           </TableRow>
           {isLoading
             ? Array.from({ length: skeletonRowCount }, (_, i) => (
-                <TableRow key={`skeleton-${i}`} css={rowPaddingCss} style={dataRowStyle}>
+                <TableRow key={`skeleton-${i}`} css={{ ...rowPaddingCss, ...skeletonRowCss }} style={skeletonRowStyle}>
                   {leafHeaders.map((header) => (
                     <TableCell
                       key={header.id}
@@ -1740,6 +1764,8 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
       return renderComparisonTable(comparisonRows);
     }
 
+    const bottomClearance = bottomInset ? <div aria-hidden css={{ height: bottomInset, flexShrink: 0 }} /> : null;
+
     return (
       <div
         role="region"
@@ -1754,6 +1780,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
           flexDirection: 'column',
           flex: 1,
           minHeight: 0,
+          position: bottomOverlay ? 'relative' : undefined,
           // Keep every cell at the base font size so density affects row height alone: the DS
           // typography class carries a theme-specific prefix (`du-bois-light-`/`du-bois-dark-`), so
           // pin the whole cell subtree rather than fighting individual styles.
@@ -1838,8 +1865,8 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                 ? Array.from({ length: skeletonRowCount }, (_, i) => (
                     <TableRow
                       key={`skeleton-${i}`}
-                      css={{ ...rowPaddingCss, ...dataSelectCellAlign }}
-                      style={dataRowStyle}
+                      css={{ ...rowPaddingCss, ...dataSelectCellAlign, ...skeletonRowCss }}
+                      style={skeletonRowStyle}
                     >
                       <TableRowSelectCell componentId={`${COMPONENT_ID}.row-select.skeleton`} noCheckbox />
                       {isGroupedBySession && renderSessionToggleSpacer()}
@@ -1974,6 +2001,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                       );
                     })
                   : table.getRowModel().rows.map((row) => renderTraceRow(row))}
+              {bottomClearance}
             </Table>
             {createPortal(
               <DragOverlay
@@ -2050,8 +2078,8 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
               ? Array.from({ length: skeletonRowCount }, (_, i) => (
                   <TableRow
                     key={`skeleton-${i}`}
-                    css={{ ...rowPaddingCss, ...dataSelectCellAlign }}
-                    style={dataRowStyle}
+                    css={{ ...rowPaddingCss, ...dataSelectCellAlign, ...skeletonRowCss }}
+                    style={skeletonRowStyle}
                   >
                     <TableRowSelectCell componentId={`${COMPONENT_ID}.row-select.skeleton`} noCheckbox />
                     {isGroupedBySession && renderSessionToggleSpacer()}
@@ -2181,8 +2209,10 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                     );
                   })
                 : table.getRowModel().rows.map((row) => renderTraceRow(row))}
+            {bottomClearance}
           </Table>
         )}
+        {bottomOverlay}
       </div>
     );
   },

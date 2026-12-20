@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, test } from '@jest/globals';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import { rest } from 'msw';
 import { setupServer } from '@mlflow/mlflow/src/common/utils/setup-msw';
@@ -96,6 +96,44 @@ const renderDrawer = ({ traceId, initialUrl = URL }: { traceId?: string; initial
   });
 
 describe('TracesV4TraceDrawer', () => {
+  test('navigates past duplicate trace IDs in both directions', async () => {
+    const nextTrace = makeTaggedTrace('tr-001', {});
+    const traces = [ON_PAGE_TRACE, ON_PAGE_TRACE, nextTrace, nextTrace];
+    server.use(
+      rest.get(TRACE_INFO_V3_ENDPOINT, (req, res, ctx) =>
+        res(
+          ctx.json({
+            trace: { trace_info: traces.find((trace) => trace.trace_id === req.params['traceId']), spans: [] },
+          }),
+        ),
+      ),
+    );
+    const NavigatingDrawer = () => {
+      const [params, setParams] = useSearchParams();
+      return (
+        <TracesV4TraceDrawer
+          traceId={params.get('traceId') ?? ON_PAGE_LONG_ID}
+          onClose={noop}
+          experimentId={EXPERIMENT_ID}
+          traces={traces}
+          onSelectTrace={(traceId) => setParams({ traceId })}
+        />
+      );
+    };
+    renderTracesV4Page({
+      initialUrl: URL,
+      routes: [{ path: PATH, element: <NavigatingDrawer /> }],
+      history,
+      experimentId: EXPERIMENT_ID,
+    });
+    await findDrawer();
+    fireEvent.click(screen.getByRole('button', { name: 'Next trace' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next trace' })).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Previous trace' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Previous trace' })).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Next trace' })).toBeEnabled();
+  });
+
   test('embeddings without a span callback retain read-only span URLs', async () => {
     state.spans = ['root', 'child'].map((name, index) => ({
       name,

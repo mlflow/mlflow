@@ -1,40 +1,135 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
-  useDesignSystemTheme,
   ParagraphSkeleton,
   PlusIcon,
   CodeIcon,
   Spacer,
   SplitButton,
   DropdownMenu,
-  CursorPagination,
+  Checkbox,
 } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
 import ScorerCardContainer from './ScorerCardContainer';
 import ScorerModalRenderer from './ScorerModalRenderer';
 import ScorerEmptyStateRenderer from './ScorerEmptyStateRenderer';
-import { shouldPaginateScorers } from '../../../common/utils/FeatureUtils';
+import { getBulkScorers, ScorerBulkActions, type ScorerBulkAction } from './ScorerBulkActions';
+import { deleteScheduledScorers, updateOnlineScoringConfig } from './api';
 import { useGetScheduledScorers } from './hooks/useGetScheduledScorers';
-import { useSelectedScorerName } from './hooks/useSelectedScorerName';
+import { useSelectedScorer } from './hooks/useSelectedScorer';
+import { LinkedScorerVersion } from './LinkedScorerVersion';
 import { SCORER_FORM_MODE } from './constants';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
+import {
+  AggregationType,
+  AssessmentDimensionKey,
+  AssessmentFilterKey,
+  AssessmentMetricKey,
+  AssessmentTypeValue,
+  createAssessmentFilter,
+  MetricViewType,
+} from '@databricks/web-shared/model-trace-explorer';
+import { useTraceMetricsQuery } from '../experiment-overview/hooks/useTraceMetricsQuery';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_ASSESSMENT_NAMES = 1000;
 
 interface ExperimentScorersContentContainerProps {
   experimentId: string;
 }
 
 const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContainerProps> = ({ experimentId }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [initialScorerType, setInitialScorerType] = useState<ScorerFormData['scorerType']>('llm');
+  const [selectedNames, setSelectedNames] = useState<string[]>([]);
+  const [failedNames, setFailedNames] = useState<string[]>([]);
+  const [isBulkPending, setIsBulkPending] = useState(false);
   const scheduledScorersResult = useGetScheduledScorers(experimentId);
-  const selectedScorerName = useSelectedScorerName();
+  const selection = useSelectedScorer();
   const scorers = scheduledScorersResult.data?.scheduledScorers || [];
+  const [endTimeMs] = useState(() => Date.now());
+  const feedbackMetrics = useTraceMetricsQuery({
+    experimentIds: [experimentId],
+    viewType: MetricViewType.ASSESSMENTS,
+    metricName: AssessmentMetricKey.ASSESSMENT_COUNT,
+    aggregations: [{ aggregation_type: AggregationType.COUNT }],
+    dimensions: [AssessmentDimensionKey.ASSESSMENT_NAME],
+    filters: [createAssessmentFilter(AssessmentFilterKey.TYPE, AssessmentTypeValue.FEEDBACK)],
+    startTimeMs: endTimeMs - DAY_MS,
+    endTimeMs,
+    enabled: Boolean(experimentId) && scorers.length > 0,
+  });
+  const points = (feedbackMetrics.isSuccess ? feedbackMetrics.data?.data_points : undefined) ?? [];
+  const feedbackCounts = new Map(
+    points.map(({ dimensions, values }) => [
+      dimensions[AssessmentDimensionKey.ASSESSMENT_NAME],
+      values[AggregationType.COUNT],
+    ]),
+  );
+  // shortcut: if the results reach the server limit, an absent name has an unknown count.
+  const countsComplete =
+    feedbackMetrics.isSuccess && !feedbackMetrics.data?.next_page_token && points.length < MAX_ASSESSMENT_NAMES;
+  const selectedScorer = scorers.find((scorer) => scorer.name === selection?.name);
+  const linkedVersion =
+    selection?.version !== undefined && selectedScorer?.version !== selection.version ? (
+      <LinkedScorerVersion experimentId={experimentId} name={selection.name} version={selection.version} />
+    ) : null;
   const isLoading = scheduledScorersResult.isLoading;
   const isError = scheduledScorersResult.isError;
   const error = scheduledScorersResult.error;
+  const selectedScorers = scorers.filter((scorer) => selectedNames.includes(scorer.name));
+
+  useEffect(() => {
+    const availableScorers = scheduledScorersResult.data?.scheduledScorers;
+    if (availableScorers) {
+      setSelectedNames((names) => {
+        const availableNames = new Set(availableScorers.map(({ name }) => name));
+        const remaining = names.filter((name) => availableNames.has(name));
+        return remaining.length === names.length ? names : remaining;
+      });
+    }
+  }, [scheduledScorersResult.data]);
+
+  const changeSelection = (names: string[]) => {
+    setSelectedNames(names);
+    setFailedNames([]);
+  };
+
+  const runBulkAction = async (action: ScorerBulkAction) => {
+    setIsBulkPending(true);
+    setFailedNames([]);
+    try {
+      let targets = getBulkScorers(selectedScorers, action);
+      if (action !== 'delete') {
+        const latest = await scheduledScorersResult.refetch();
+        if (latest.isError || !latest.data || latest.data.onlineConfigsUnavailable) {
+          setFailedNames(targets.map(({ name }) => name));
+          return;
+        }
+        const names = new Set(targets.map(({ name }) => name));
+        targets = getBulkScorers(
+          latest.data.scheduledScorers.filter(({ name }) => names.has(name)),
+          action,
+        );
+      }
+      const results = await Promise.allSettled(
+        targets.map((scorer) =>
+          action === 'delete'
+            ? deleteScheduledScorers(experimentId, [scorer.name])
+            : updateOnlineScoringConfig(experimentId, scorer.name, action === 'start' ? 1 : 0, scorer.filterString),
+        ),
+      );
+      const succeeded = new Set(
+        targets.filter((_, index) => results[index].status === 'fulfilled').map(({ name }) => name),
+      );
+      setFailedNames(targets.filter((_, index) => results[index].status === 'rejected').map(({ name }) => name));
+      setSelectedNames((names) => names.filter((name) => !succeeded.has(name)));
+      await scheduledScorersResult.refetch();
+    } finally {
+      setIsBulkPending(false);
+    }
+  };
 
   const handleNewLLMScorerClick = () => {
     setInitialScorerType('llm');
@@ -66,8 +161,8 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           display: 'flex',
           flexDirection: 'column',
           width: '100%',
-          gap: theme.spacing.sm,
-          padding: theme.spacing.lg,
+          gap: 'var(--db-space-2)',
+          padding: 'var(--db-space-6)',
         }}
       >
         {[...Array(3).keys()].map((i) => (
@@ -86,17 +181,17 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
 
   // A link can name a judge registered in another experiment, which this page doesn't list.
   const selectedScorerNotFoundAlert =
-    selectedScorerName && !scorers.some((scorer) => scorer.name === selectedScorerName) ? (
+    selection && !linkedVersion && !selectedScorer ? (
       <Alert
         componentId="mlflow.experiment-scorers.selected-scorer-not-found"
         type="info"
         closable={false}
-        css={{ marginBottom: theme.spacing.sm }}
+        css={{ marginBottom: 'var(--db-space-2)' }}
         message={
           <FormattedMessage
             defaultMessage="The judge “{name}” isn't registered in this experiment."
             description="Shown on the judges page when a link names a judge that this experiment doesn't have"
-            values={{ name: selectedScorerName }}
+            values={{ name: selection.name }}
           />
         }
       />
@@ -104,9 +199,9 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
 
   // Show empty state when there are no scorers
   if (shouldShowEmptyState) {
-    return selectedScorerNotFoundAlert ? (
-      <div css={{ display: 'flex', flexDirection: 'column', height: '100%', padding: theme.spacing.sm }}>
-        {selectedScorerNotFoundAlert}
+    return linkedVersion || selectedScorerNotFoundAlert ? (
+      <div css={{ display: 'flex', flexDirection: 'column', height: '100%', padding: 'var(--db-space-2)' }}>
+        {linkedVersion ?? selectedScorerNotFoundAlert}
         <ScorerEmptyStateRenderer
           onAddLLMScorerClick={handleNewLLMScorerClick}
           onAddCustomCodeScorerClick={handleNewCustomCodeScorerClick}
@@ -133,11 +228,22 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
       <div
         css={{
           display: 'flex',
-          justifyContent: 'flex-end',
+          justifyContent: scorers.length ? 'space-between' : 'flex-end',
           alignItems: 'center',
-          padding: theme.spacing.sm,
+          gap: 'var(--db-space-2)',
+          padding: 'var(--db-space-2)',
         }}
       >
+        {scorers.length > 0 && (
+          <ScorerBulkActions
+            allSelected={selectedScorers.length === scorers.length}
+            selected={selectedScorers}
+            onSelectAll={(checked) => changeSelection(checked ? scorers.map(({ name }) => name) : [])}
+            isPending={isBulkPending}
+            monitoringUnavailable={scheduledScorersResult.data?.onlineConfigsUnavailable}
+            onAction={runBulkAction}
+          />
+        )}
         <SplitButton
           type="primary"
           icon={<PlusIcon />}
@@ -148,7 +254,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
               <DropdownMenu.Item
                 componentId="mlflow.experiment-scorers.new-custom-code-scorer-menu-item"
                 onClick={handleNewCustomCodeScorerClick}
-                css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}
+                css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)' }}
               >
                 <CodeIcon />
                 <FormattedMessage
@@ -163,7 +269,21 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
         </SplitButton>
       </div>
       <Spacer size="sm" />
-      {selectedScorerNotFoundAlert}
+      {linkedVersion ?? selectedScorerNotFoundAlert}
+      {failedNames.length > 0 && (
+        <Alert
+          componentId="mlflow.experiment-scorers.bulk.action-error"
+          type="error"
+          closable={false}
+          message={
+            <FormattedMessage
+              defaultMessage="Could not update these judges: {names}."
+              description="Error showing which judges failed in a bulk operation"
+              values={{ names: failedNames.join(', ') }}
+            />
+          }
+        />
+      )}
       {/* Content area */}
       <div
         css={{
@@ -175,17 +295,40 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           css={{
             display: 'flex',
             flexDirection: 'column',
-            gap: theme.spacing.sm,
+            gap: 'var(--db-space-2)',
             width: '100%',
           }}
         >
           {scorers.map((scorer) => (
-            <ScorerCardContainer
-              key={scorer.name}
-              scorer={scorer}
-              experimentId={experimentId}
-              {...(scorer.name === selectedScorerName ? { initiallyExpanded: true } : {})}
-            />
+            <div key={scorer.name} css={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--db-space-2)' }}>
+              <div css={{ paddingTop: 'var(--db-space-4)', paddingLeft: 'var(--db-space-2)' }}>
+                <Checkbox
+                  componentId="mlflow.experiment-scorers.bulk.select-judge"
+                  aria-label={intl.formatMessage(
+                    {
+                      defaultMessage: 'Select judge {name}',
+                      description: 'Checkbox to select a judge for bulk actions',
+                    },
+                    { name: scorer.name },
+                  )}
+                  isChecked={selectedNames.includes(scorer.name)}
+                  isDisabled={isBulkPending}
+                  onChange={(checked) =>
+                    changeSelection(
+                      checked ? [...selectedNames, scorer.name] : selectedNames.filter((name) => name !== scorer.name),
+                    )
+                  }
+                />
+              </div>
+              <div css={{ flex: 1, minWidth: 0 }}>
+                <ScorerCardContainer
+                  scorer={scorer}
+                  feedbackCount={feedbackCounts.get(scorer.name) ?? (countsComplete ? 0 : undefined)}
+                  experimentId={experimentId}
+                  {...(!linkedVersion && scorer === selectedScorer ? { initiallyExpanded: true } : {})}
+                />
+              </div>
+            </div>
           ))}
         </div>
       </div>

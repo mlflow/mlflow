@@ -128,11 +128,16 @@ def test_scorer_scope_direct_workspace_isolation(workspace_tracking_store):
         assert [s.experiment_id for s in store.list_scorers(b, scorer_scope=scope)] == [b]
         with pytest.raises(MlflowException, match="No Experiment"):
             store.list_scorers(a, scorer_scope=scope)
+        with pytest.raises(MlflowException, match="No Experiment"):
+            store.update_scorer_tags(a, "same", {"team": "other"}, [])
+        store.update_scorer_tags(b, "same", {"team": "local"}, [])
+        assert store.get_scorer(b, "same").tags == {"team": "local"}
     with WorkspaceContext("scope-a"):
         assert [
             s.experiment_id
             for s in store.list_scorers_across_experiments([a, b], scorer_scope=scope)
         ] == [a]
+        assert store.get_scorer(a, "same").tags == {}
 
 
 def _create_run(
