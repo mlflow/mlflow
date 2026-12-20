@@ -3739,6 +3739,10 @@
     "defaultMessage": "Automatic evaluation",
     "description": "Accordion section header for automatic evaluation settings"
   },
+  "9IFS6Y": {
+    "defaultMessage": "Tag key",
+    "description": "Key input for a judge tag"
+  },
   "9IIkwh": {
     "defaultMessage": "Cost breakdown",
     "description": "Header for cost breakdown"
@@ -5626,6 +5630,10 @@
   "FNEy+/": {
     "defaultMessage": "Used by {custom} and {user}:",
     "description": "Manage review questions: heading above the affected-queue list when the experiment also has user queues (which inherit every question)"
+  },
+  "FR/e/Z": {
+    "defaultMessage": "Tag value",
+    "description": "Value input for a judge tag"
   },
   "FRNRtM": {
     "defaultMessage": "{action} endpoint {url}",
@@ -10667,6 +10675,10 @@
     "defaultMessage": "No questions defined for this experiment yet.",
     "description": "Manage review questions: empty state"
   },
+  "UTJMnT": {
+    "defaultMessage": "Could not save judge tags.",
+    "description": "Fallback error for a failed judge tag update"
+  },
   "UU4BgN": {
     "defaultMessage": "Load older",
     "description": "Load earlier turns in this trace session"
@@ -11098,6 +11110,10 @@
   "VfGJFc": {
     "defaultMessage": "Deleted traces cannot be restored. Are you sure you want to proceed?",
     "description": "Experiment page > traces view controls > Delete traces modal > Confirmation message"
+  },
+  "Vgq4Sd": {
+    "defaultMessage": "Add tag",
+    "description": "Button that opens the add judge tag dialog"
   },
   "VhkBIs": {
     "defaultMessage": "Experiment settings",
@@ -13303,6 +13319,10 @@
     "defaultMessage": "Schema",
     "description": "Table title text for schema table in the model comparison page"
   },
+  "cKJdEA": {
+    "defaultMessage": "Edit tag {tag}",
+    "description": "Accessible name of an editable judge tag pill"
+  },
   "cKPKvb": {
     "defaultMessage": "Delete",
     "description": "Button to delete the experiment"
@@ -14299,6 +14319,10 @@
     "defaultMessage": "Find in trace",
     "description": "Accessible label and tooltip for opening the trace search row"
   },
+  "fGbERw": {
+    "defaultMessage": "Add judge tag",
+    "description": "Title for the add judge tag dialog"
+  },
   "fHI22G": {
     "defaultMessage": "JSON",
     "description": "Label for the JSON render mode in the model trace explorer inputs/outputs tab"
@@ -15130,6 +15154,10 @@
   "hTAhHj": {
     "defaultMessage": "Delete",
     "description": "Confirm-button text for the V4 traces bulk-delete modal"
+  },
+  "hTjSuM": {
+    "defaultMessage": "Save",
+    "description": "Save button for the judge tag dialog"
   },
   "hUfxmd": {
     "defaultMessage": "OK",
@@ -16554,6 +16582,10 @@
   "lbKTmC": {
     "defaultMessage": "← Back to form",
     "description": "Return from the skill API example to the form"
+  },
+  "ld1KKd": {
+    "defaultMessage": "Remove tag",
+    "description": "Remove the current judge tag"
   },
   "ld2Xn9": {
     "defaultMessage": "Compare",
@@ -19671,6 +19703,10 @@
     "defaultMessage": "Tags",
     "description": "Traces table tags column name"
   },
+  "vGTWJo": {
+    "defaultMessage": "Edit judge tag",
+    "description": "Title for the edit judge tag dialog"
+  },
   "vHNP+J": {
     "defaultMessage": "Add tags",
     "description": "Button text to add tags to a trace in the experiment traces table"
@@ -20010,6 +20046,10 @@
   "wFvyI1": {
     "defaultMessage": "Registered at:",
     "description": "A label for the registration timestamp in the prompt details page"
+  },
+  "wH+mPj": {
+    "defaultMessage": "A tag with this key already exists.",
+    "description": "Duplicate judge tag key error"
   },
   "wI3m6U": {
     "defaultMessage": "Status",
