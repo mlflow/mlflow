@@ -548,6 +548,33 @@ def test_evaluation_result_load_refuses_results_on_python_path(tmp_path, monkeyp
     assert not hasattr(sys, "table_module_imported")
 
 
+def test_evaluation_result_load_refuses_symlinked_results_on_python_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    real_results = tmp_path / "real_results"
+    _write_evaluation_result(real_results, "results.artifacts.table_module.Table")
+    python_path_dir = tmp_path / "python_path"
+    python_path_dir.mkdir()
+    (python_path_dir / "results").symlink_to(real_results, target_is_directory=True)
+    monkeypatch.syspath_prepend(str(python_path_dir))
+
+    with pytest.raises(MlflowException, match="inside a directory on the Python path"):
+        EvaluationResult.load(python_path_dir / "results")
+    assert not hasattr(sys, "table_module_imported")
+
+
+def test_evaluation_result_load_refuses_python_path_entry_inside_results(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    results = tmp_path / "results"
+    _write_evaluation_result(results, "table_module.Table")
+    monkeypatch.syspath_prepend(str(results / "artifacts"))
+
+    with pytest.raises(MlflowException, match="inside a directory on the Python path"):
+        EvaluationResult.load(results)
+    assert not hasattr(sys, "table_module_imported")
+
+
 @pytest.mark.parametrize("allow_code_execution", ["true", "false"])
 def test_evaluation_result_load_artifact_class_outside_python_path(
     tmp_path, monkeypatch, allow_code_execution
