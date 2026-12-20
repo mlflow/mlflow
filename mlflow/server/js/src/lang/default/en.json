@@ -14319,6 +14319,10 @@
     "defaultMessage": "JSON",
     "description": "Label for the JSON render mode in the model trace explorer inputs/outputs tab"
   },
+  "fI5n6r": {
+    "defaultMessage": "Enter a GitHub pull request or GitLab merge request URL that ends at its number.",
+    "description": "Error shown when an issue link is not a valid pull request or merge request URL"
+  },
   "fIoh61": {
     "defaultMessage": "No matching reviewers",
     "description": "Review queue: no reviewers match the search"

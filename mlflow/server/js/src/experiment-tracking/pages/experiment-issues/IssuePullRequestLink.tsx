@@ -15,6 +15,7 @@ export const IssuePullRequestLink = ({ issue }: { issue: Issue }) => {
   const [isOpen, setIsOpen] = useState(false);
   const mutation = useSetIssuePullRequestLink(issue.experiment_id, issue.issue_id);
   const link = parseIssuePullRequestUrl(draft);
+  const invalidLink = draft.trim() !== '' && !link;
   const removing = Boolean(saved && !draft.trim());
   const title = saved ? (
     <FormattedMessage defaultMessage="Edit pull request link" description="Action to edit a saved issue fix link" />
@@ -77,7 +78,21 @@ export const IssuePullRequestLink = ({ issue }: { issue: Issue }) => {
             componentId="mlflow.experiment-issues.detail.proposed-fix.link-pull-request-url"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
+            aria-invalid={invalidLink}
+            aria-describedby={invalidLink ? `${inputId}-error` : undefined}
           />
+          {invalidLink && (
+            <FormUI.Message
+              type="error"
+              id={`${inputId}-error`}
+              message={
+                <FormattedMessage
+                  defaultMessage="Enter a GitHub pull request or GitLab merge request URL that ends at its number."
+                  description="Error shown when an issue link is not a valid pull request or merge request URL"
+                />
+              }
+            />
+          )}
           {mutation.isError && (
             <Alert
               componentId="mlflow.experiment-issues.detail.proposed-fix.link-pull-request-error"
