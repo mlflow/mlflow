@@ -1075,6 +1075,10 @@
     "defaultMessage": "Create judge",
     "description": "Create judge button text"
   },
+  "1XroiU": {
+    "defaultMessage": "Repository URL",
+    "description": "Label for the code host repository URL"
+  },
   "1YGQOY": {
     "defaultMessage": "Duplicate run",
     "description": "Experiment page > artifact compare view > run column header > \"duplicate run\" button label"
@@ -2826,6 +2830,10 @@
   "6tR8R9": {
     "defaultMessage": "View Sessions in Traces tab →",
     "description": "Link from the legacy Sessions page to the equivalent view in the Traces tab"
+  },
+  "6uIscz": {
+    "defaultMessage": "Open pull request",
+    "description": "Button and modal title for opening a pull request from a pushed issue fix"
   },
   "6uTK7/": {
     "defaultMessage": "{removed} removed lines and {added} added lines",
@@ -4610,6 +4618,10 @@
   "BynfX2": {
     "defaultMessage": "No matching queues",
     "description": "Add to review queue: no custom queues match the search"
+  },
+  "BzvEk4": {
+    "defaultMessage": "Base branch",
+    "description": "Label for the target branch of the pull request"
   },
   "C+nay+": {
     "defaultMessage": "Evaluation",
@@ -17399,6 +17411,10 @@
     "defaultMessage": "Copied from",
     "description": "Label name for source model version metadata in model version page"
   },
+  "oajAKs": {
+    "defaultMessage": "Continue to code host",
+    "description": "Action opening the code host pull request form in a new tab"
+  },
   "obI80o": {
     "defaultMessage": "Data details for",
     "description": "Text for data details for the experiment run in the dataset drawer"
@@ -18331,6 +18347,10 @@
     "defaultMessage": "Define your own guardrail with a custom name and instructions.",
     "description": "Custom guardrail type description"
   },
+  "rOm+8+": {
+    "defaultMessage": "Push your fix branch to GitHub or GitLab, then review and submit the change there.",
+    "description": "Instructions for opening the code host pull request form from an MLflow issue"
+  },
   "rP2kUc": {
     "defaultMessage": "Filter value",
     "description": "Aria label for the trace filter value input"
@@ -18910,6 +18930,10 @@
   "tE/dvG": {
     "defaultMessage": "Failed to save record",
     "description": "Generic fallback save-error text for the dataset record side panel (edit mode)"
+  },
+  "tEKd/Z": {
+    "defaultMessage": "Fix branch",
+    "description": "Label for the branch with the pushed issue fix"
   },
   "tEW/jO": {
     "defaultMessage": "Save the current playground messages as a new prompt version in the registry.",
