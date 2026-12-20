@@ -147,7 +147,11 @@ class ScorerVersion(_MlflowObject):
 
     @property
     def tags(self) -> dict[str, str]:
-        """The registered scorer's tags, shared across versions."""
+        """The registered scorer's tags, shared across versions.
+
+        The SQLAlchemy store populates these tags. The Python REST store does not
+        deserialize tags from the tracking server's scorer responses yet.
+        """
         return self._tags
 
     @classmethod

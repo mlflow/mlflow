@@ -7203,7 +7203,8 @@ def _list_scorers():
         else:
             experiment_ids = _search_active_experiment_ids(store)
         scorers = store.list_scorers_across_experiments(experiment_ids, **kwargs)
-    return jsonify({"scorers": [_scorer_to_json(scorer) for scorer in scorers]} if scorers else {})
+    data = {"scorers": [_scorer_to_json(scorer) for scorer in scorers]} if scorers else {}
+    return Response(json.dumps(data), mimetype="application/json")
 
 
 @catch_mlflow_exception
@@ -7219,7 +7220,8 @@ def _list_scorer_versions():
     scorers = _get_tracking_store().list_scorer_versions(
         request_message.experiment_id, request_message.name
     )
-    return jsonify({"scorers": [_scorer_to_json(scorer) for scorer in scorers]} if scorers else {})
+    data = {"scorers": [_scorer_to_json(scorer) for scorer in scorers]} if scorers else {}
+    return Response(json.dumps(data), mimetype="application/json")
 
 
 @catch_mlflow_exception
@@ -7238,7 +7240,9 @@ def _get_scorer():
         request_message.name,
         request_message.version if request_message.HasField("version") else None,
     )
-    return jsonify({"scorer": _scorer_to_json(scorer_version)})
+    return Response(
+        json.dumps({"scorer": _scorer_to_json(scorer_version)}), mimetype="application/json"
+    )
 
 
 def _get_scorer_tag_update():
