@@ -68,7 +68,7 @@ export const HighlightedTextArea: React.FC<HighlightedTextAreaProps> = ({
       return (
         <span
           css={{
-            color: 'var(--db-text-suggestion)',
+            color: theme.colors.textPlaceholder,
           }}
         >
           {placeholder}
@@ -86,7 +86,7 @@ export const HighlightedTextArea: React.FC<HighlightedTextAreaProps> = ({
             key={index}
             css={{
               backgroundColor: theme.colors.tagDefault,
-              color: 'var(--db-text-base)',
+              color: theme.colors.textPrimary,
               borderRadius: theme.borders.borderRadiusSm,
               padding: '1px 2px',
               margin: '0 -2px', // Compensate for padding to maintain text flow
@@ -104,8 +104,8 @@ export const HighlightedTextArea: React.FC<HighlightedTextAreaProps> = ({
   // Shared styles for both textarea and backdrop to ensure perfect alignment
   const sharedStyles = {
     fontFamily: 'inherit',
-    fontSize: 'var(--db-font-size-base)',
-    lineHeight: 'var(--db-line-height-base)',
+    fontSize: theme.typography.fontSizeBase,
+    lineHeight: theme.typography.lineHeightBase,
     padding: '8px 12px',
     border: `1px solid transparent`,
     borderRadius: theme.borders.borderRadiusSm,
@@ -136,9 +136,9 @@ export const HighlightedTextArea: React.FC<HighlightedTextAreaProps> = ({
           right: 0,
           overflow: 'hidden',
           pointerEvents: 'none',
-          backgroundColor: readOnly ? 'var(--db-surface-disabled)' : 'var(--db-surface-base)',
-          color: 'var(--db-text-base)',
-          border: isFocused ? '1px solid var(--db-accent-border)' : '1px solid var(--db-border-base)',
+          backgroundColor: readOnly ? theme.colors.actionDisabledBackground : 'var(--db-surface-base)',
+          color: theme.colors.textPrimary,
+          border: isFocused ? `1px solid ${theme.colors.actionPrimaryBackgroundDefault}` : '1px solid var(--db-border-base)',
           // Match textarea's default height
           minHeight: `${rows * 1.5}em`,
         }}
@@ -171,7 +171,7 @@ export const HighlightedTextArea: React.FC<HighlightedTextAreaProps> = ({
           position: 'relative',
           backgroundColor: 'transparent',
           color: 'transparent',
-          caretColor: 'var(--db-text-base)',
+          caretColor: theme.colors.textPrimary,
           resize: 'vertical',
           minHeight: `${rows * 1.5}em`,
           // Ensure textarea is on top
