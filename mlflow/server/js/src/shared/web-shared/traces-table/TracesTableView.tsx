@@ -18,7 +18,7 @@ import type {
   TracesTableSkeletonAnimation,
 } from './types';
 import { TracesTable, type TracesTableProps } from './TracesTable';
-import { TracesTableToolbar } from './TracesTableToolbar';
+import { TracesTableToolbar, type TracesTableSearchDraft } from './TracesTableToolbar';
 import { TracesPaginationBar } from './TracesPaginationBar';
 import {
   type ErrorDescriptionGetter,
@@ -106,7 +106,8 @@ export interface TracesTableViewProps {
   onReorderColumn?: (activeColumn: string, targetColumn: string) => void;
 
   // Toolbar passthrough.
-  searchValue: string;
+  searchValue?: string;
+  searchDraft?: TracesTableSearchDraft;
   onSearchChange: (next: string) => void;
   onSearchClear: () => void;
   searchInputRef?: RefObject<InputRef>;
@@ -182,6 +183,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
     bannerSlot,
     customEmptyState,
     searchValue,
+    searchDraft,
     onSearchChange,
     onSearchClear,
     searchInputRef,
@@ -343,6 +345,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
     <>
       <TracesTableToolbar
         searchValue={searchValue}
+        searchDraft={searchDraft}
         onSearchChange={onSearchChange}
         onSearchClear={onSearchClear}
         searchInputRef={searchInputRef}
