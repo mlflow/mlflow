@@ -6,6 +6,7 @@ import Routes from '../../routes';
 import { CancelIssueDetectionButton } from './CancelIssueDetectionButton';
 import { IssueDetectionSettingsControl } from './IssueDetectionSettingsControl';
 import { ExperimentIssuesScheduleControl, type LastDetectionRun } from './ExperimentIssuesScheduleControl';
+import { ExperimentIssuesNextSteps } from './ExperimentIssuesNextSteps';
 import { ExperimentIssuesFilterControl } from './ExperimentIssuesToolbar';
 import type { ExperimentIssuesToolbarControls } from './useExperimentIssuesListControls';
 
@@ -13,6 +14,7 @@ const COMPONENT_ID = 'mlflow.experiment-issues.action-bar';
 
 export interface ExperimentIssuesActionBarProps {
   experimentId: string;
+  showNextSteps: boolean;
   controls: ExperimentIssuesToolbarControls;
   /** The search box's text as typed, which may not have been committed to the search yet. */
   searchInput: string;
@@ -40,6 +42,7 @@ export interface ExperimentIssuesActionBarProps {
  */
 export const ExperimentIssuesActionBar = ({
   experimentId,
+  showNextSteps,
   controls,
   searchInput,
   onSearchInputChange,
@@ -54,6 +57,14 @@ export const ExperimentIssuesActionBar = ({
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const navigate = useNavigate();
+  const renderNextSteps = (openSchedule?: () => void) =>
+    showNextSteps && (
+      <ExperimentIssuesNextSteps
+        experimentId={experimentId}
+        onOpenSchedule={openSchedule}
+        onFilterOpenIssues={() => controls.setStatuses(['pending'])}
+      />
+    );
   return (
     <div
       role="toolbar"
@@ -108,11 +119,17 @@ export const ExperimentIssuesActionBar = ({
           onClick={() => navigate(Routes.getIssueDetectionRunsRoute(experimentId))}
         />
       </Tooltip>
-      {detectionEnabled && (
+      {detectionEnabled ? (
         <>
           <IssueDetectionSettingsControl experimentId={experimentId} />
-          <ExperimentIssuesScheduleControl experimentId={experimentId} lastRun={lastRun} />
+          <ExperimentIssuesScheduleControl
+            experimentId={experimentId}
+            lastRun={lastRun}
+            renderNextSteps={renderNextSteps}
+          />
         </>
+      ) : (
+        renderNextSteps()
       )}
       {detectionEnabled &&
         // A run that exists can be cancelled, so the action becomes that rather than a disabled

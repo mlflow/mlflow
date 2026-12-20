@@ -1798,6 +1798,14 @@ service MlflowService {
       endpoints: [
         {
           method: "DELETE"
+          path: "/mlflow/datasets/{dataset_id}/tags"
+          since: {
+            major: 3
+            minor: 0
+          }
+        },
+        {
+          method: "DELETE"
           path: "/mlflow/datasets/{dataset_id}/tags/{key}"
           since: {
             major: 3

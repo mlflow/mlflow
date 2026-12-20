@@ -1,4 +1,3 @@
-// eslint-disable-next-line import/no-extraneous-dependencies
 import { type DragDropManager, createDragDropManager } from 'dnd-core';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useDrag, useDrop, DndProvider } from 'react-dnd';
