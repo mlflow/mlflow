@@ -4,11 +4,10 @@ import { fetchAPI, getAjaxUrl } from '../../../../common/utils/FetchUtils';
 import { REVIEW_QUEUES_API_BASE } from './constants';
 import { LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY } from './useListReviewQueueItemsQuery';
 
-interface SetReviewQueueItemAssigneesParams {
+type SetReviewQueueItemAssigneesParams = {
   queue_id: string;
-  item_id: string;
   assignees: string[];
-}
+} & ({ item_id: string } | { item_ids: string[]; operation: 'add' | 'remove' });
 
 export const useSetReviewQueueItemAssigneesMutation = () => {
   const queryClient = useQueryClient();

@@ -240,6 +240,7 @@ export const ReviewQueueList = ({
   const selectionAnchor = useRef<string>();
   const selectable = Boolean(onRemoveItems);
   const [editingAssignees, setEditingAssignees] = useState<ReviewQueueItem>();
+  const [bulkAssign, setBulkAssign] = useState<{ itemIds: string[]; operation: 'add' | 'remove' }>();
   const [autoAssign, setAutoAssign] = useState<{ queueId: string; itemIds?: string[] }>();
   const queueId = items[0]?.queue_id;
   const canAutoAssign = canAssignItems && Boolean(queueReviewers?.length) && items.length > 0;
@@ -586,6 +587,38 @@ export const ReviewQueueList = ({
             </DropdownMenu.Root>
           )}
           {canAutoAssign && queueId && selected.size > 0 && (
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button componentId="mlflow.experiment-review-queue.list.bulk-assign" disabled={selected.size > 100}>
+                  <FormattedMessage
+                    defaultMessage="Edit selected assignees"
+                    description="Open the selected-item reviewer actions"
+                  />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end">
+                <DropdownMenu.Item
+                  componentId="mlflow.experiment-review-queue.list.bulk-add-assignees"
+                  onClick={() => setBulkAssign({ itemIds: [...selected], operation: 'add' })}
+                >
+                  <FormattedMessage
+                    defaultMessage="Add assignees"
+                    description="Add reviewers to selected review queue items"
+                  />
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  componentId="mlflow.experiment-review-queue.list.bulk-remove-assignees"
+                  onClick={() => setBulkAssign({ itemIds: [...selected], operation: 'remove' })}
+                >
+                  <FormattedMessage
+                    defaultMessage="Remove assignees"
+                    description="Remove reviewers from selected review queue items"
+                  />
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          )}
+          {canAutoAssign && queueId && selected.size > 0 && (
             <Tooltip
               componentId="mlflow.experiment-review-queue.list.auto-assign-limit"
               content={
@@ -778,9 +811,16 @@ export const ReviewQueueList = ({
       )}
       {editingAssignees && queueReviewers && (
         <ReviewQueueItemAssigneesModal
-          item={editingAssignees}
+          target={{ item: editingAssignees }}
           reviewers={queueReviewers}
           onClose={() => setEditingAssignees(undefined)}
+        />
+      )}
+      {bulkAssign && queueReviewers && queueId && (
+        <ReviewQueueItemAssigneesModal
+          target={{ queueId, ...bulkAssign }}
+          reviewers={queueReviewers}
+          onClose={() => setBulkAssign(undefined)}
         />
       )}
     </div>

@@ -3507,6 +3507,10 @@
     "defaultMessage": "e.g. environment",
     "description": "Experiment issues tab > Schedule modal placeholder for the metadata filter key"
   },
+  "8KSae3": {
+    "defaultMessage": "Add assignees",
+    "description": "Add reviewers to selected review queue items"
+  },
   "8Ks2en": {
     "defaultMessage": "Type something to search run names",
     "description": "Focused evaluation runs search placeholder"
@@ -7295,6 +7299,10 @@
     "defaultMessage": "Top K",
     "description": "Label for the top-k input on the playground parameters panel"
   },
+  "JiVYjO": {
+    "defaultMessage": "{operation, select, add {Add assignees} remove {Remove assignees} other {Edit assignees}}",
+    "description": "Title of the modal to update assignees on selected review queue items"
+  },
   "Jj2kRy": {
     "defaultMessage": "No details for assessment",
     "description": "Evaluation review > assessments > no history"
@@ -7702,6 +7710,10 @@
   "Kwz1fc": {
     "defaultMessage": "Artifacts",
     "description": "Label for the artifacts tab on the logged model details page"
+  },
+  "Kx1Xb0": {
+    "defaultMessage": "Edit selected assignees",
+    "description": "Open the selected-item reviewer actions"
   },
   "Kx6YYt": {
     "defaultMessage": "Mean",
@@ -17202,6 +17214,10 @@
   "mFQ3Pf": {
     "defaultMessage": "No evidence details were recorded for this trace.",
     "description": "Experiment issues tab > Evidence card > No assessment or legacy evidence"
+  },
+  "mG4dFq": {
+    "defaultMessage": "Remove assignees",
+    "description": "Remove reviewers from selected review queue items"
   },
   "mGUpJv": {
     "defaultMessage": "Failed to create record",

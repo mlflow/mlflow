@@ -6,6 +6,7 @@ import React from 'react';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 
+import { ReviewQueueItemAssigneesModal } from './ReviewQueueItemAssigneesModal';
 import { ReviewQueueList } from './ReviewQueueList';
 import type { ReviewQueueItem, ReviewStatus } from './types';
 
@@ -133,6 +134,23 @@ describe('ReviewQueueList', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(mockSetAssignees).toHaveBeenCalledWith(
       { queue_id: 'rq-1', item_id: 'tr-1', assignees: ['bob'] },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
+  });
+
+  it('adds assignees to the selected items without replacing their existing assignments', () => {
+    renderWithProviders(
+      <ReviewQueueItemAssigneesModal
+        target={{ queueId: 'rq-1', itemIds: ['tr-1', 'tr-2'], operation: 'add' }}
+        reviewers={['alice', 'bob']}
+        onClose={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('combobox'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'bob' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockSetAssignees).toHaveBeenLastCalledWith(
+      { queue_id: 'rq-1', item_ids: ['tr-1', 'tr-2'], operation: 'add', assignees: ['bob'] },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
   });
