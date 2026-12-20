@@ -7871,6 +7871,10 @@
     "defaultMessage": "Enter display name",
     "description": "Placeholder for server display name input"
   },
+  "MYoszc": {
+    "defaultMessage": "Collapse all",
+    "description": "Collapse all truncated messages in the session drawer"
+  },
   "MZCW9F": {
     "defaultMessage": "Labeling schemas",
     "description": "Label for the labeling schemas tab in the MLflow experiment navbar"
@@ -13310,6 +13314,10 @@
   "dA7hRP": {
     "defaultMessage": "Could not save. Try again.",
     "description": "Inline error shown when logging thumbs feedback fails in a custom trace view"
+  },
+  "dD0CC2": {
+    "defaultMessage": "Expand all",
+    "description": "Expand all truncated messages in the session drawer"
   },
   "dDbfnY": {
     "defaultMessage": "{count} {count, plural, one {hour} other {hours}}",
