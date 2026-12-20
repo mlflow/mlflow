@@ -6,11 +6,13 @@ from mlflow.entities import (
     Assessment,
     AssessmentSource,
     AssessmentSourceType,
+    Expectation,
     Feedback,
     TraceInfo,
     TraceLocation,
     TraceState,
 )
+from mlflow.entities.assessment import ExpectationValue
 from mlflow.entities.trace_status import TraceStatus
 from mlflow.environment_variables import MLFLOW_ALLOW_FILE_STORE
 from mlflow.store.tracking.file_store import FileStore
@@ -74,3 +76,30 @@ def test_deprecated_end_trace_v2_keeps_existing_assessments(store: FileStore):
     )
 
     assert store.get_trace_info(trace_info.request_id).assessments == [created]
+
+
+def test_update_expectation_preserves_and_replaces_rationale(store: FileStore):
+    exp_id = store.create_experiment("exp")
+    store.start_trace(_trace_info(exp_id, "tr-1"))
+    created = store.create_assessment(
+        Expectation(
+            trace_id="tr-1",
+            name="should_escalate",
+            value="yes",
+            rationale="Asked for a human twice.",
+        )
+    )
+
+    store.update_assessment(
+        trace_id="tr-1",
+        assessment_id=created.assessment_id,
+        expectation=ExpectationValue(value="no"),
+    )
+    retrieved = store.get_assessment("tr-1", created.assessment_id)
+    assert retrieved.value == "no"
+    assert retrieved.rationale == "Asked for a human twice."
+
+    store.update_assessment(
+        trace_id="tr-1", assessment_id=created.assessment_id, rationale="Changed my mind."
+    )
+    assert store.get_assessment("tr-1", created.assessment_id).rationale == "Changed my mind."

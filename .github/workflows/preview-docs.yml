@@ -101,10 +101,10 @@ jobs:
         env:
           COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
           PULL_NUMBER: ${{ steps.pr_number.outputs.value }}
-          WORKFLOW_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           STAGE: ${{ steps.netlify_deploy.outcome == 'success' && 'completed' || 'failed' }}
           NETLIFY_URL: ${{ steps.netlify_deploy.outputs.deploy_url }}
-          DOCS_WORKFLOW_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          DOCS_WORKFLOW_RUN_URL: ${{ github.event.workflow_run.html_url }}/attempts/${{ github.event.workflow_run.run_attempt }}
         with:
           retries: 3
           script: |

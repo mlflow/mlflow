@@ -78,86 +78,100 @@ class Tool:
 TOOLS = [
     Tool(
         name="taplo",
-        version="0.9.3",
+        version="0.10.0",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/tamasfe/taplo/releases/download/0.9.3/taplo-linux-x86_64.gz",
-                "889efcfa067b179fda488427d3b13ce2d679537da8b9ed8138ba415db7da2a5e",
+                "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-linux-x86_64.gz",
+                "8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/tamasfe/taplo/releases/download/0.9.3/taplo-darwin-aarch64.gz",
-                "39b84d62d6a47855b2c64148cde9c9ca5721bf422b8c9fe9c92776860badde5f",
+                "https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-darwin-aarch64.gz",
+                "713734314c3e71894b9e77513c5349835eefbd52908445a0d73b0c7dc469347d",
             ),
         },
     ),
     Tool(
         name="typos",
-        version="1.39.2",
+        version="1.53.0",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/crate-ci/typos/releases/download/v1.39.2/typos-v1.39.2-x86_64-unknown-linux-musl.tar.gz",
-                "4acfb2123a9a295d34a411ad90af23717d06914c58023ab1a12b6605f0ce3e3c",
+                "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-unknown-linux-musl.tar.gz",
+                "e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/crate-ci/typos/releases/download/v1.39.2/typos-v1.39.2-aarch64-apple-darwin.tar.gz",
-                "1dac53624939bf7b638df8cd168af46532f4fbad2b512c8b092cdf1487b94612",
+                "https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-aarch64-apple-darwin.tar.gz",
+                "a4877e9ec7062dcd4115a65184c31452dbdc59f06e42c81e13a2230710d92717",
             ),
         },
     ),
     Tool(
         name="conftest",
-        version="0.63.0",
+        version="0.71.1",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/open-policy-agent/conftest/releases/download/v0.63.0/conftest_0.63.0_Linux_x86_64.tar.gz",
-                "59b354bedf0d761fb562404a8af3015a48415636382f975a2037ca81c0c6202f",
+                "https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz",
+                "c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/open-policy-agent/conftest/releases/download/v0.63.0/conftest_0.63.0_Darwin_arm64.tar.gz",
-                "026378585ed42609f23996663c2feea9535bc19dc3909a99dabe776b7708b85c",
+                "https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Darwin_arm64.tar.gz",
+                "e1cc50d2590b6c5e3da6912666a71264bae82d60bdd62d7ae2b99971ccc8eedd",
             ),
         },
     ),
     Tool(
         name="regal",
-        version="0.36.1",
+        version="0.43.0",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/open-policy-agent/regal/releases/download/v0.36.1/regal_Linux_x86_64",
-                "75509b89de9d2fa12ac30157cc7269e7abc61e8c4c407a29ce897b681a78f8a4",
+                "https://github.com/open-policy-agent/regal/releases/download/v0.43.0/regal_Linux_x86_64",
+                "5e7d030064e307d54e6ffa3d85b8d9052d3d40b7afa10262c86c886f8a76559d",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/open-policy-agent/regal/releases/download/v0.36.1/regal_Darwin_arm64",
-                "66d1578885bf8fb7a4bd7b435a74acf8205af7fc49d6db84b6df0cddba9d7591",
+                "https://github.com/open-policy-agent/regal/releases/download/v0.43.0/regal_Darwin_arm64",
+                "23a6e4ef62f288c53e65d770e9325e6d8a9c35ca3f33f6ffb5943c1f381ef540",
             ),
         },
         version_args=["version"],
     ),
     Tool(
         name="buf",
-        version="1.59.0",
+        version="1.76.0",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/bufbuild/buf/releases/download/v1.59.0/buf-Linux-x86_64",
-                "d7462609e3814629c642ac10f0e7e27ec7e8e21d1dd75742f4434c31619e986b",
+                "https://github.com/bufbuild/buf/releases/download/v1.76.0/buf-Linux-x86_64",
+                "a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/bufbuild/buf/releases/download/v1.59.0/buf-Darwin-arm64",
-                "71f060640b9f1a3fce43db31eb8e8faf714a3bfbbcb70617946bdeba3aadf56b",
+                "https://github.com/bufbuild/buf/releases/download/v1.76.0/buf-Darwin-arm64",
+                "e911a56bc976944429e4435e754a7bcd2431354e797be622eeed891611f2664c",
             ),
         },
     ),
     Tool(
         name="rg",
-        version="15.2.0",
+        version="16.0.0",
         assets={
             ("linux", "x86_64"): (
-                "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz",
-                "33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c",
+                "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz",
+                "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0",
             ),
             ("darwin", "arm64"): (
-                "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-apple-darwin.tar.gz",
-                "3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4",
+                "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-apple-darwin.tar.gz",
+                "5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1",
+            ),
+        },
+    ),
+    Tool(
+        name="lychee",
+        version="0.24.2",
+        assets={
+            ("linux", "x86_64"): (
+                "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-musl.tar.gz",
+                "73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5",
+            ),
+            ("darwin", "arm64"): (
+                "https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-aarch64-apple-darwin.tar.gz",
+                "c9d3740ea2d891854d37116c9fba840f37b6e7c89d330e7db84ac333631c4977",
             ),
         },
     ),
@@ -228,7 +242,7 @@ def extract_gzip(download_path: Path, dest: Path) -> None:
 def extract_tar(download_path: Path, dest: Path, binary_name: str) -> None:
     with tarfile.open(download_path, mode="r:*") as tar:
         for member in tar:
-            if member.isfile() and member.name.endswith(binary_name):
+            if member.isfile() and Path(member.name).name == binary_name:
                 f = tar.extractfile(member)
                 if f is not None:
                     dest.write_bytes(f.read())

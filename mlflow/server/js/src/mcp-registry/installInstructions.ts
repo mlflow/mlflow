@@ -248,12 +248,24 @@ export function buildRemoteInstruction(remote: ServerJSONTransport, serverName: 
     };
   }
 
+  if (transport !== TransportType.STREAMABLE_HTTP && transport !== TransportType.SSE) {
+    return {
+      kind: 'fallback',
+      label,
+      claudeCodeCommand: null,
+      mcpJsonConfig: null,
+      notes: [],
+      fallbackReason: `This endpoint uses ${transport} transport, which requires manual setup. See the publisher's documentation for connection steps.`,
+      fallbackUrl: remote.url,
+    };
+  }
+
   const resolvedUrl = resolveUrl(remote.url, remote.variables);
   const headers = remote.headers ?? [];
   const requiredHeaders = headers.filter((h) => h.isRequired !== false);
   const optionalHeaders = headers.filter((h) => h.isRequired === false);
 
-  const cliParts = ['claude mcp add', `--transport ${cliTransport}`, serverName, shellQuote(resolvedUrl)];
+  const cliParts = ['claude mcp add', `--transport ${shellQuote(cliTransport)}`, serverName, shellQuote(resolvedUrl)];
 
   for (const header of requiredHeaders) {
     const value = resolveInputValue(header);
@@ -353,6 +365,25 @@ export function buildPackageInstruction(
       fallbackReason: fallbackUrl
         ? `This package uses a custom registry (${pkg.registryType}). See the publisher's documentation for setup steps.`
         : `This package uses a custom registry (${pkg.registryType}). Contact the publisher for installation instructions.`,
+      fallbackUrl,
+    };
+  }
+
+  if (
+    transport !== TransportType.STDIO &&
+    transport !== TransportType.STREAMABLE_HTTP &&
+    transport !== TransportType.SSE
+  ) {
+    const fallbackUrl = pkg.websiteUrl ?? fallbackContext?.websiteUrl ?? fallbackContext?.repositoryUrl;
+    return {
+      kind: 'fallback',
+      label,
+      claudeCodeCommand: null,
+      mcpJsonConfig: null,
+      notes: [],
+      fallbackReason: fallbackUrl
+        ? `This package uses ${transport} transport, which requires manual setup. See the publisher's documentation for setup steps.`
+        : `This package uses ${transport} transport, which requires manual setup. Contact the publisher for setup instructions.`,
       fallbackUrl,
     };
   }
@@ -485,7 +516,7 @@ function buildStdioPackage({
   let claudeCodeCommand: string | null = null;
   if (!unsafeForCli) {
     const separator = lookup(RUNNER_SEPARATORS, runner) ?? '';
-    const innerParts = [runner, ...registryFlags, ...cliRuntimeArgs];
+    const innerParts = [runner, ...registryFlags.map(shellQuote), ...cliRuntimeArgs];
     if (runner === 'npx') innerParts.push('-y');
     if (runner === 'docker') innerParts.push('run', '-i', '--rm');
     for (const env of envVars) {
@@ -493,7 +524,7 @@ function buildStdioPackage({
         innerParts.push('-e', shellQuote(env.name));
       }
     }
-    innerParts.push(packageSpec);
+    innerParts.push(shellQuote(packageSpec));
     if (separator) innerParts.push(separator);
     innerParts.push(...cliPackageArgs);
 
@@ -576,7 +607,7 @@ function buildNetworkPackage({
   const cliTransport = mapTransportForCli(transport);
   let unsafeForCli = unsafePackageMetadata;
 
-  const startParts = [runner, ...registryFlags];
+  const startParts = [runner, ...registryFlags.map(shellQuote)];
   for (const arg of runtimeArgs) {
     const resolved = resolveArgForCli(arg);
     if (resolved === null) {
@@ -587,7 +618,7 @@ function buildNetworkPackage({
   }
   if (!unsafeForCli) {
     if (runner === 'npx') startParts.push('-y');
-    startParts.push(packageSpec);
+    startParts.push(shellQuote(packageSpec));
     const sep = lookup(RUNNER_SEPARATORS, runner);
     if (sep) startParts.push(sep);
     for (const arg of packageArgs) {
@@ -629,7 +660,7 @@ function buildNetworkPackage({
   let claudeCodeCommand: string | null = null;
   if (!unsafeForCli) {
     const step1 = [...envExports, startParts.join(' ')].join('\n');
-    const step2 = `claude mcp add --transport ${cliTransport} ${serverName} ${shellQuote(resolvedUrl)}`;
+    const step2 = `claude mcp add --transport ${shellQuote(cliTransport)} ${serverName} ${shellQuote(resolvedUrl)}`;
     claudeCodeCommand = `# Step 1: Start the server\n${step1}\n\n# Step 2: Connect\n${step2}`;
   } else {
     notes.push('CLI command omitted due to unsafe characters in fixed values. Use .mcp.json instead.');

@@ -4,23 +4,21 @@ import subprocess
 import sys
 
 RUFF = [sys.executable, "-m", "ruff", "check", "--output-format=concise"]
-MESSAGE_REGEX = re.compile(r"^.+:\d+:\d+: ([A-Z0-9]+) (\[\*\] )?.+$")
+MESSAGE_REGEX = re.compile(r"^.+:\d+:\d+: ([a-z][a-z0-9-]+): (\[\*\] )?.+$")
 
 
 def transform(stdout: str, is_maintainer: bool) -> str:
     transformed = []
     for line in stdout.splitlines():
         if m := MESSAGE_REGEX.match(line):
-            if m.group(2) is not None:
-                command = (
-                    "`ruff --fix .` or comment `/autoformat`" if is_maintainer else "`ruff --fix .`"
-                )
+            rule, fixable = m.groups()
+            if fixable:
+                command = "`ruff check --fix .`"
+                if is_maintainer:
+                    command += " or comment `/autoformat`"
                 line = f"{line}. Run {command} to fix this error."
-            else:
-                line = (
-                    f"{line}. See https://docs.astral.sh/ruff/rules/{m.group(1)} for how to fix "
-                    f"this error."
-                )
+            elif rule != "invalid-syntax":
+                line = f"{line}. See https://docs.astral.sh/ruff/rules/{rule}/"
         transformed.append(line)
     return "\n".join(transformed)
 

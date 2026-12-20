@@ -252,7 +252,7 @@ def test_autolog_does_not_terminate_active_run(dataset_binomial):
     mlflow.end_run()
 
 
-def test_extra_tags_spark_autolog(dataset_binomial):
+def test_autolog_does_not_leave_run_active(dataset_binomial):
     mlflow.pyspark.ml.autolog()
     lr = LinearRegression()
     lr.fit(dataset_binomial)

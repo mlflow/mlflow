@@ -488,9 +488,6 @@ class ConversationSimulator:
                 f"user_agent_class must be a subclass of BaseSimulatedUserAgent, "
                 f"got {user_agent_class.__name__}"
             )
-        # Store original dataset reference if test_cases is an EvaluationDataset, so we can
-        # preserve the dataset name when creating the evaluation dataset.
-        self._source_dataset = test_cases if isinstance(test_cases, EvaluationDataset) else None
         self.test_cases = test_cases
         self.max_turns = max_turns
         self.user_model = user_model or get_default_simulation_model()
@@ -499,8 +496,16 @@ class ConversationSimulator:
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name == "test_cases":
+            # Snapshot the identity of the managed dataset that supplied the test cases so
+            # evaluation logs it as the run input. A live reference would pick up records merged
+            # after this point, which were never simulated. Set only after validation so a
+            # rejected value keeps the old source.
+            source_dataset = value if isinstance(value, EvaluationDataset) else None
             value = self._normalize_test_cases(value)
             self._validate_test_cases(value)
+            if source_dataset is not None:
+                source_dataset = source_dataset._to_mlflow_entity()
+            super().__setattr__("_source_dataset", source_dataset)
         super().__setattr__(name, value)
 
     def _normalize_test_cases(
@@ -509,12 +514,20 @@ class ConversationSimulator:
         from pandas import DataFrame
 
         if isinstance(test_cases, EvaluationDataset):
-            records = test_cases.to_df()["inputs"].to_list()
+            df = test_cases.to_df()
+            records = df["inputs"].to_list()
             if not records or not (records[0].keys() & _REQUIRED_TEST_CASE_KEYS):
                 raise ValueError(
                     "EvaluationDataset passed to ConversationSimulator must contain "
                     "conversational test cases with a 'goal' field in the 'inputs' column"
                 )
+            if "expectations" in df:
+                records = [
+                    {**inputs, "expectations": expectations}
+                    if isinstance(expectations, dict)
+                    else inputs
+                    for inputs, expectations in zip(records, df["expectations"])
+                ]
             return records
 
         if isinstance(test_cases, DataFrame):
