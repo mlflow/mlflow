@@ -376,7 +376,10 @@ export const useExperimentLoggedModelListPageTableColumns = ({
                   // Might be revisited if performance becomes an issue.
                   for (const metric of data.data?.metrics ?? []) {
                     if (metric.key === metricKey) {
-                      if (metric.dataset_name === datasetName || (!datasetName && !metric.dataset_name)) {
+                      if (
+                        (metric.dataset_name === datasetName || (!datasetName && !metric.dataset_name)) &&
+                        (isUngroupedMetricColumn || metric.dataset_digest === datasetDigest)
+                      ) {
                         return metric.value;
                       }
                     }
