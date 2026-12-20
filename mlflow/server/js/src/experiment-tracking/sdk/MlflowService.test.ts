@@ -165,8 +165,8 @@ describe('logged model API paths', () => {
     requests.flatMap(([name, request]) =>
       ['m-1/artifacts/directories', '.', '..'].map((id) => [name, request, id] as const),
     ),
-  )('rejects a logged model ID that would change the endpoint (%s, %s)', (_name, request, loggedModelId) => {
-    expect(() => request(loggedModelId)).toThrow('Invalid logged model ID');
+  )('rejects a logged model ID that would change the endpoint (%s, %s)', async (_name, request, loggedModelId) => {
+    await expect(request(loggedModelId)).rejects.toThrow('Invalid logged model ID');
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
