@@ -2510,8 +2510,12 @@ module.exports = {
   "mlflow.trace-analysis.view-span": "",
 
   // -- mlflow.trace-assessment-schema --
+  "mlflow.trace-assessment-schema.answer": "",
+  "mlflow.trace-assessment-schema.comment": "",
   "mlflow.trace-assessment-schema.load-error": "",
   "mlflow.trace-assessment-schema.picker": "",
+  "mlflow.trace-assessment-schema.reset": "",
+  "mlflow.trace-assessment-schema.save": "",
   "mlflow.trace-assessment-schema.save-error": "",
 
   // -- mlflow.trace-comparison --

@@ -13063,6 +13063,10 @@
     "defaultMessage": "Status",
     "description": "Header title for the status column in the logged model list table"
   },
+  "atno8A": {
+    "defaultMessage": "Comment",
+    "description": "Optional comment on a trace schema answer"
+  },
   "au61Yy": {
     "defaultMessage": "Maximum",
     "description": "Experiment page > group by runs control > maximum aggregate function"
@@ -16171,6 +16175,10 @@
     "defaultMessage": "Weekly",
     "description": "Budget reset period of 1 week"
   },
+  "jUvTHj": {
+    "defaultMessage": "Save",
+    "description": "Save the answer to a trace assessment question"
+  },
   "jW3Cwp": {
     "defaultMessage": "User",
     "description": "Trace filter field: user"
@@ -17886,6 +17894,10 @@
   "oWtdfc": {
     "defaultMessage": "Failed Calls",
     "description": "Label for failed calls statistic"
+  },
+  "oXFPEG": {
+    "defaultMessage": "Reset",
+    "description": "Clear the recorded trace schema answer"
   },
   "oY+vPi": {
     "defaultMessage": "Showing all runs",

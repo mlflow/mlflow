@@ -1,4 +1,8 @@
-import { TraceAssessmentSchemaSections } from '@mlflow/mlflow/src/experiment-tracking/components/label-schemas/TraceAssessmentSchemaSections';
+import { getTraceSchemaAnswers } from '@mlflow/mlflow/src/experiment-tracking/components/label-schemas/traceSchemaAnswers';
+import {
+  TraceAssessmentSchemaSections,
+  useTraceAssessmentSchemas,
+} from '@mlflow/mlflow/src/experiment-tracking/components/label-schemas/TraceAssessmentSchemaSections';
 import { uniqBy } from 'lodash';
 import { useMemo, type ReactNode } from 'react';
 
@@ -53,22 +57,25 @@ export const AssessmentsPane = ({
   const { theme } = useDesignSystemTheme();
   const { setAssessmentsPaneExpanded } = useModelTraceExplorerViewControls();
 
-  const { feedbacks, expectations } = useMemo(() => {
+  const { experimentId } = useModelTraceExplorerContext();
+  const schemaState = useTraceAssessmentSchemas(activeSpanId || sessionId ? undefined : experimentId);
+  const { answers, feedbacks, expectations } = useMemo(() => {
+    const answers = getTraceSchemaAnswers(traceId, schemaState.selected, allAssessments, schemaState.sourceId);
+    const answerIds = new Set(Array.from(answers.values(), ({ assessment_id }) => assessment_id));
     const feedbacks: FeedbackAssessment[] = [];
     const expectations: ExpectationAssessment[] = [];
-
     for (const assessment of allAssessments) {
+      if (answerIds.has(assessment.assessment_id)) {
+        continue;
+      }
       if ('feedback' in assessment) {
         feedbacks.push(assessment);
       } else if ('expectation' in assessment) {
         expectations.push(assessment);
       }
     }
-
-    return { feedbacks, expectations };
-  }, [allAssessments]);
-
-  const { experimentId } = useModelTraceExplorerContext();
+    return { answers, feedbacks, expectations };
+  }, [traceId, schemaState.selected, schemaState.sourceId, allAssessments]);
   const runJudgeConfiguration = useModelTraceExplorerRunJudgesContext();
 
   return (
@@ -123,9 +130,7 @@ export const AssessmentsPane = ({
           <Spacer size="sm" shrinks={false} />
         </>
       )}
-      {experimentId && !activeSpanId && !sessionId && (
-        <TraceAssessmentSchemaSections key={experimentId} experimentId={experimentId} />
-      )}
+      <TraceAssessmentSchemaSections state={schemaState} answers={answers} traceId={traceId} />
       <AssessmentsPaneFeedbackSection
         enableRunScorer={
           enableRunScorer &&
