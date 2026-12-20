@@ -49,9 +49,9 @@ describe('EvalRunQualityCriteriaModal', () => {
 
   test('shows labels associated with the metric and comparator comboboxes', () => {
     renderModal(jest.fn());
-    expect(screen.getByText('Metric', { selector: 'label' })).toBeVisible();
+    expect(screen.getByText('Metric').closest('label')).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'Metric' })).toBeVisible();
-    expect(screen.getByText('Passes when', { selector: 'label' })).toBeVisible();
+    expect(screen.getByText('Passes when').closest('label')).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'Passes when' })).toBeVisible();
   });
 

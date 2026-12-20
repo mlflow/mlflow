@@ -198,17 +198,20 @@ export const EvalRunQualityCriteriaModal = ({ run, onClose }: { run: RunEntity; 
                 </SimpleSelectOption>
               </SimpleSelect>
             </div>
-            <label css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
-              <FormattedMessage defaultMessage="Target" description="Label for a quality rule threshold" />
+            <div>
+              <FormUI.Label htmlFor={`quality-criteria-threshold-${index}`}>
+                <FormattedMessage defaultMessage="Target" description="Label for a quality rule threshold" />
+              </FormUI.Label>
               <Input
                 componentId="mlflow.eval-runs.quality-criteria.threshold"
+                id={`quality-criteria-threshold-${index}`}
                 type="number"
                 step="any"
                 value={rule.threshold}
                 disabled={isLoading}
                 onChange={(event) => updateRule(index, { ...rule, threshold: event.target.value })}
               />
-            </label>
+            </div>
             <Button
               componentId="mlflow.eval-runs.quality-criteria.remove-rule"
               icon={<TrashIcon />}
