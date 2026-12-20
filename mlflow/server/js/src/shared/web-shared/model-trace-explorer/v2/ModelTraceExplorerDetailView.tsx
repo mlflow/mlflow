@@ -320,6 +320,7 @@ export const ModelTraceExplorerDetailView = ({
   const {
     matchData,
     searchFilter,
+    searchQuery,
     setSearchFilter,
     spanFilterState,
     setSpanFilterState,
@@ -422,7 +423,7 @@ export const ModelTraceExplorerDetailView = ({
             }}
           >
             <ModelTraceExplorerSearchBox
-              searchFilter={searchFilter}
+              searchFilter={searchQuery}
               setSearchFilter={setSearchFilter}
               matchData={matchData}
               handleNextSearchMatch={handleNextSearchMatch}
@@ -467,7 +468,7 @@ export const ModelTraceExplorerDetailView = ({
           }}
         >
           <ModelTraceExplorerSearchBox
-            searchFilter={searchFilter}
+            searchFilter={searchQuery}
             setSearchFilter={setSearchFilter}
             matchData={matchData}
             handleNextSearchMatch={handleNextSearchMatch}
