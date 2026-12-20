@@ -458,7 +458,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_TRACE_SPANS_LOCATION,
 )
 from mlflow.utils.promptlab_utils import _create_promptlab_run_impl
-from mlflow.utils.proto_json_utils import message_to_json, parse_dict
+from mlflow.utils.proto_json_utils import message_to_dict, message_to_json, parse_dict
 from mlflow.utils.providers import (
     get_all_providers,
     get_models,
@@ -7161,12 +7161,18 @@ def _get_scorer_list_scope():
     return scope
 
 
+def _scorer_to_json(scorer):
+    data = message_to_dict(scorer.to_proto())
+    if scorer.tags:
+        data["tags"] = scorer.tags
+    return data
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 def _list_scorers():
     request_message = _get_list_scorers_request()
     scope = _get_scorer_list_scope()
-    response_message = ListScorers.Response()
     store = _get_tracking_store()
     kwargs = {} if scope is None else {"scorer_scope": scope}
     field = request_message.DESCRIPTOR.fields_by_name["experiment_ids"]
@@ -7197,10 +7203,7 @@ def _list_scorers():
         else:
             experiment_ids = _search_active_experiment_ids(store)
         scorers = store.list_scorers_across_experiments(experiment_ids, **kwargs)
-    response_message.scorers.extend([scorer.to_proto() for scorer in scorers])
-    response = Response(mimetype="application/json")
-    response.set_data(message_to_json(response_message))
-    return response
+    return jsonify({"scorers": [_scorer_to_json(scorer) for scorer in scorers]} if scorers else {})
 
 
 @catch_mlflow_exception
@@ -7213,14 +7216,10 @@ def _list_scorer_versions():
             "name": [_assert_required, _assert_string],
         },
     )
-    response_message = ListScorerVersions.Response()
     scorers = _get_tracking_store().list_scorer_versions(
         request_message.experiment_id, request_message.name
     )
-    response_message.scorers.extend([scorer.to_proto() for scorer in scorers])
-    response = Response(mimetype="application/json")
-    response.set_data(message_to_json(response_message))
-    return response
+    return jsonify({"scorers": [_scorer_to_json(scorer) for scorer in scorers]} if scorers else {})
 
 
 @catch_mlflow_exception
@@ -7234,16 +7233,39 @@ def _get_scorer():
             "version": [_assert_intlike],
         },
     )
-    response_message = GetScorer.Response()
     scorer_version = _get_tracking_store().get_scorer(
         request_message.experiment_id,
         request_message.name,
         request_message.version if request_message.HasField("version") else None,
     )
-    response_message.scorer.CopyFrom(scorer_version.to_proto())
-    response = Response(mimetype="application/json")
-    response.set_data(message_to_json(response_message))
-    return response
+    return jsonify({"scorer": _scorer_to_json(scorer_version)})
+
+
+def _get_scorer_tag_update():
+    body = _get_request_json()
+    if not isinstance(body, dict):
+        raise MlflowException.invalid_parameter_value("Expected a JSON object.")
+    _validate_request_json_with_schema(
+        body,
+        {
+            "experiment_id": [_assert_required, _assert_string],
+            "name": [_assert_required, _assert_string],
+            "tags": [_assert_dict],
+            "delete_keys": [_assert_array, _assert_item_type_string],
+        },
+        proto_parsing_succeeded=None,
+    )
+    tags = body.get("tags", {})
+    if any(not isinstance(value, str) for value in tags.values()):
+        raise MlflowException.invalid_parameter_value("Scorer tag values must be strings.")
+    return body["experiment_id"], body["name"], tags, body.get("delete_keys", [])
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _update_scorer_tags():
+    _get_tracking_store().update_scorer_tags(*_get_scorer_tag_update())
+    return jsonify({})
 
 
 @catch_mlflow_exception
@@ -8795,6 +8817,10 @@ def get_endpoints(get_handler=get_handler):
     return (
         get_service_endpoints(MlflowService, get_handler)
         + get_internal_online_scoring_endpoints()
+        + [
+            (path, _update_scorer_tags, ["POST"])
+            for path in _get_paths("/mlflow/scorers/update-tags", version=3)
+        ]
         + get_service_endpoints(ModelRegistryService, get_handler)
         + get_service_endpoints(MlflowArtifactsService, get_handler)
         + get_service_endpoints(WebhookService, get_handler)

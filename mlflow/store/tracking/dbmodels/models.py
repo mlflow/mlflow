@@ -2531,6 +2531,20 @@ class SqlScorer(Base):
         return f"<SqlScorer ({self.experiment_id}, {self.scorer_name}, {self.scorer_id})>"
 
 
+class SqlScorerTag(Base):
+    __tablename__ = "scorer_tags"
+
+    scorer_id = Column(
+        String(36), ForeignKey("scorers.scorer_id", ondelete="CASCADE"), nullable=False
+    )
+    key = Column(String(250), nullable=False)
+    value = Column(Text(), nullable=False)
+
+    scorer = relationship("SqlScorer", backref=backref("tags", cascade="all, delete-orphan"))
+
+    __table_args__ = (PrimaryKeyConstraint("scorer_id", "key", name="scorer_tag_pk"),)
+
+
 class SqlScorerVersion(Base):
     """
     DB model for storing scorer version information. These are recorded in
@@ -2588,6 +2602,7 @@ class SqlScorerVersion(Base):
             serialized_scorer=self.serialized_scorer,
             creation_time=self.creation_time,
             scorer_id=self.scorer_id,
+            tags={tag.key: tag.value for tag in self.scorer.tags},
         )
 
 
