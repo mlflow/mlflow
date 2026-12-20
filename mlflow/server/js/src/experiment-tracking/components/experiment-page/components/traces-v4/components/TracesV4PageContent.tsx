@@ -484,6 +484,7 @@ const TracesV4PageContentBody = ({
 
   const deleteTracesMutation = useDeleteTracesMutation();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [floatingBarHeight, setFloatingBarHeight] = useState(0);
   // Snapshot ids when the modal opens so a refetch/clear mid-prompt can't zero the count or
   // turn confirm into a no-op (mirrors the datasets-v2 delete flow).
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
@@ -935,13 +936,17 @@ const TracesV4PageContentBody = ({
       <TracesV4ActionsButton
         selectionCount={bulk.selected.size}
         onClearSelection={bulk.clear}
+        onFloatingBarHeightChange={setFloatingBarHeight}
         onDelete={openDelete}
         experimentId={experimentId}
         actions={actions}
         selectedTraceInfos={selectedTraceInfos}
       />
     ),
-    bottomInset: bulk.selected.size > 0 ? theme.general.heightBase + theme.spacing.md * 3 : undefined,
+    bottomInset:
+      bulk.selected.size > 0
+        ? (floatingBarHeight || theme.general.heightBase + theme.spacing.md) + theme.spacing.md * 2
+        : undefined,
     // States
     onClearFilters: clearFilters,
     onRetry: page.refetch,

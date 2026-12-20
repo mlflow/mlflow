@@ -9,7 +9,7 @@ import {
 } from '@databricks/design-system';
 import { Toolbar } from '@databricks/design-system/development';
 import { compact } from 'lodash';
-import { useContext, useMemo, useState } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import {
   createTraceV4LongIdentifier,
@@ -42,6 +42,7 @@ interface TracesV4ActionsButtonProps {
   selectionCount: number;
   /** Use the floating toolbar and expose a control that clears the selection. */
   onClearSelection?: () => void;
+  onFloatingBarHeightChange?: (height: number) => void;
   // Note: the Databricks build can disable Delete for UC-backed traces; OSS traces are always
   // deletable, so this button has no disabled/disabledReason props and Delete is always enabled.
   onDelete: () => void;
@@ -72,6 +73,7 @@ interface TracesV4ActionsButtonProps {
 export const TracesV4ActionsButton = ({
   selectionCount,
   onClearSelection,
+  onFloatingBarHeightChange,
   onDelete,
   experimentId,
   actions,
@@ -95,6 +97,19 @@ export const TracesV4ActionsButton = ({
   const [showReviewQueue, setShowReviewQueue] = useState(false);
   const [showCompare, setShowCompare] = useState(false);
   const { AddToReviewQueueDropdown } = actions;
+  const floatingBar = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const bar = floatingBar.current;
+    if (!bar || !onFloatingBarHeightChange) {
+      return undefined;
+    }
+    const measure = () => onFloatingBarHeightChange(Math.ceil(bar.getBoundingClientRect().height));
+    measure();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined;
+    observer?.observe(bar);
+    return () => observer?.disconnect();
+  }, [onFloatingBarHeightChange]);
 
   // Run-judges takes bare trace ids; the dataset modal takes eval entries.
   const selectedTraceIds = useMemo(
@@ -160,6 +175,7 @@ export const TracesV4ActionsButton = ({
           }}
         >
           <Toolbar.Root
+            ref={floatingBar}
             aria-label={intl.formatMessage({
               defaultMessage: 'Bulk actions',
               description: 'Accessible label for the selected traces floating toolbar',
@@ -215,10 +231,9 @@ export const TracesV4ActionsButton = ({
                 alignItems: 'center',
                 minWidth: 0,
                 gap: theme.spacing.xs,
-                overflowX: 'auto',
-                scrollbarWidth: 'thin',
+                flexWrap: 'wrap',
                 padding: theme.spacing.xs,
-                '& > *': { flexShrink: 0 },
+                '& > *': { maxWidth: '100%' },
               }}
             >
               {actions.runJudges && (
