@@ -693,7 +693,7 @@ def _create_provider(
                 endpoint_type=endpoint_type,
             )
             configs.append(gateway_endpoint_config)
-            weights.append(int(model_config.weight * 100))  # Convert to percentage
+            weights.append(model_config.weight)
 
         primary_provider = TrafficRouteProvider(
             configs=configs,

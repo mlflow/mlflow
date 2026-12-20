@@ -2083,6 +2083,7 @@ class FileStore(AbstractStore):
                 span_id=existing_assessment.span_id,
                 create_time_ms=existing_assessment.create_time_ms,
                 last_update_time_ms=updated_timestamp,
+                rationale=rationale if rationale is not None else existing_assessment.rationale,
             )
         else:
             if feedback is not None:
