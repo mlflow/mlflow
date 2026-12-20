@@ -2535,9 +2535,16 @@ class SqlScorerTag(Base):
     __tablename__ = "scorer_tags"
 
     scorer_id = Column(
-        String(36), ForeignKey("scorers.scorer_id", ondelete="CASCADE"), nullable=False
+        String(36),
+        ForeignKey("scorers.scorer_id", name="fk_scorer_tags_scorer_id", ondelete="CASCADE"),
+        nullable=False,
     )
-    key = Column(String(250), nullable=False)
+    key = Column(
+        String(250)
+        .with_variant(MYSQL_VARCHAR(250, collation="utf8mb4_bin"), "mysql")
+        .with_variant(MSSQL_VARCHAR(250, collation="SQL_Latin1_General_CP1_CS_AS"), "mssql"),
+        nullable=False,
+    )
     value = Column(Text(), nullable=False)
 
     scorer = relationship("SqlScorer", backref=backref("tags", cascade="all, delete-orphan"))

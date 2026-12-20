@@ -41,3 +41,15 @@ def test_invalid_scorer_tag_update_leaves_tags_intact(store):
     with pytest.raises(MlflowException, match="not found"):
         store.update_scorer_tags(experiment_id, "JUDGE", {"team": "other"}, [])
     assert store.get_scorer(experiment_id, "judge").tags == {"team": "support"}
+
+
+def test_deleting_last_scorer_version_discards_tags(store):
+    experiment_id = store.create_experiment("tag-cleanup")
+    store.register_scorer(experiment_id, "judge", "{}")
+    store.update_scorer_tags(experiment_id, "judge", {"Team": "support", "team": "quality"}, [])
+    assert store.get_scorer(experiment_id, "judge").tags == {"Team": "support", "team": "quality"}
+
+    store.delete_scorer(experiment_id, "judge", version=1)
+    with pytest.raises(MlflowException, match="not found"):
+        store.update_scorer_tags(experiment_id, "judge", {"stale": "yes"}, [])
+    assert store.register_scorer(experiment_id, "judge", "{}").tags == {}

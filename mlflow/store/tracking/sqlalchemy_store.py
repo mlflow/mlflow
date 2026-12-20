@@ -3470,8 +3470,16 @@ class SqlAlchemyStore(
         experiment = self.get_experiment(experiment_id)
         self._check_experiment_is_active(experiment)
         with self.ManagedSessionMaker(read_only=False) as session:
-            scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
-            if scorer is None:
+            scorer = self._get_sql_scorer_exact(
+                session, int(experiment.experiment_id), name, for_update=True
+            )
+            if scorer is None or (
+                session
+                .query(SqlScorerVersion.scorer_id)
+                .filter_by(scorer_id=scorer.scorer_id)
+                .first()
+                is None
+            ):
                 raise MlflowException(
                     f"Scorer with name '{name}' not found for experiment {experiment_id}.",
                     RESOURCE_DOES_NOT_EXIST,
@@ -3539,7 +3547,9 @@ class SqlAlchemyStore(
         self._check_experiment_is_active(experiment)
 
         with self.ManagedSessionMaker(read_only=False) as session:
-            scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
+            scorer = self._get_sql_scorer_exact(
+                session, int(experiment.experiment_id), name, for_update=True
+            )
 
             if scorer is None:
                 raise MlflowException(
@@ -3585,6 +3595,12 @@ class SqlAlchemyStore(
                 ).delete()
 
                 session.delete(scorer)
+            else:
+                session.flush()
+                session.query(SqlScorerTag).filter(
+                    SqlScorerTag.scorer_id == scorer.scorer_id,
+                    ~exists().where(SqlScorerVersion.scorer_id == scorer.scorer_id),
+                ).delete(synchronize_session=False)
 
     def list_scorer_versions(self, experiment_id, name) -> list[ScorerVersion]:
         """
@@ -3662,31 +3678,33 @@ class SqlAlchemyStore(
             return [config.to_mlflow_entity() for config in results]
 
     @staticmethod
-    def _find_sql_scorer_by_collation(session, experiment_id: int, name: str) -> SqlScorer | None:
+    def _find_sql_scorer_by_collation(
+        session, experiment_id: int, name: str, *, for_update=False
+    ) -> SqlScorer | None:
         """Return the experiment's scorer whose name equals ``name`` in SQL.
 
         MySQL and SQL Server compare strings without case by default (MySQL also without accents,
         and SQL Server without trailing spaces), so the scorer's name can differ from ``name``.
         Use ``_get_sql_scorer_exact`` to act on the scorer that ``name`` names.
         """
-        return (
-            session
-            .query(SqlScorer)
-            .filter(
-                # ``Experiment.experiment_id`` (the entity field) is a
-                # string while the column is INTEGER; psycopg v3 binds
-                # strings as typed VARCHAR, which PostgreSQL rejects
-                # ("operator does not exist: integer = character
-                # varying"), so callers pass int(). Safe: the id of a
-                # validated experiment is always a stringified integer.
-                SqlScorer.experiment_id == experiment_id,
-                SqlScorer.scorer_name == name,
-            )
-            .first()
+        query = session.query(SqlScorer).filter(
+            # ``Experiment.experiment_id`` (the entity field) is a
+            # string while the column is INTEGER; psycopg v3 binds
+            # strings as typed VARCHAR, which PostgreSQL rejects
+            # ("operator does not exist: integer = character
+            # varying"), so callers pass int(). Safe: the id of a
+            # validated experiment is always a stringified integer.
+            SqlScorer.experiment_id == experiment_id,
+            SqlScorer.scorer_name == name,
         )
+        if for_update:
+            query = query.with_for_update().with_hint(SqlScorer, "WITH (UPDLOCK)", "mssql")
+        return query.first()
 
     @classmethod
-    def _get_sql_scorer_exact(cls, session, experiment_id: int, name: str) -> SqlScorer | None:
+    def _get_sql_scorer_exact(
+        cls, session, experiment_id: int, name: str, *, for_update=False
+    ) -> SqlScorer | None:
         """Return the experiment's scorer named exactly ``name``, or None.
 
         Permission grants on a scorer are keyed by the name in the request, so a scorer that
@@ -3694,7 +3712,9 @@ class SqlAlchemyStore(
         request for ``JUDGE`` would act on ``judge`` without the grants on ``judge``. Do not
         replace this check with a case-insensitive comparison: collations also ignore accents.
         """
-        scorer = cls._find_sql_scorer_by_collation(session, experiment_id, name)
+        scorer = cls._find_sql_scorer_by_collation(
+            session, experiment_id, name, for_update=for_update
+        )
         return scorer if scorer is not None and scorer.scorer_name == name else None
 
     @staticmethod
