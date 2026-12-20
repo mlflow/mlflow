@@ -23,6 +23,10 @@ index before driving MLflow, then use the matching feature file as the recipe.
 - Generalized tool use is abstracted: how the harness is invoked — its sessions, flags, and init
   scripts — lives in these conventions or in a script the skill ships, and recipes only call it.
   Feature-specific detail stays in the recipe even when it repeats.
+- On the frontend dev server, a webpack "Uncaught runtime errors" overlay can cover the page and
+  make clicks fail with "a click ... would land in a frame". Remove it with
+  `$browser eval "document.getElementById('webpack-dev-server-client-overlay')?.remove(); 'ok'"`
+  and retry the action. Record the error the overlay showed in your notes.
 - Write each step as a shell command, so any agent can run it.
 - Treat every command as literal. Keep quoted names and flags unchanged.
 
@@ -90,3 +94,7 @@ maintenance pass and are never removed without a maintainer's approval.
 
 - [Experiment rename](./experiment-rename.md): renaming an experiment in the Settings tab or through `experiments/update`.
 - [Run tags](./run-tags.md): setting and deleting run tags in the Overview tab's Tags box, and through `runs/set-tag` and `runs/delete-tag`.
+- [Trace explorer](./trace-explorer.md): searching an experiment's Traces tab, opening the trace drawer, Find in trace, and `GET /api/3.0/mlflow/traces/<trace_id>`.
+- [Experiment issues](./experiment-issues.md): the Issues tab's list, resolve and reopen actions, pull request links, and `issues/search`.
+- [Judges](./judges.md): the Judges tab's judge cards, judge tags, and bulk delete, with `scorers/list` and `scorers/update-tags`.
+- [Evaluation runs](./evaluation-runs.md): the Evaluation runs tab, an evaluation run's details page, and searching its traces.
