@@ -29,7 +29,9 @@ import { EndpointSelector } from '../../../components/EndpointSelector';
 import {
   formatGatewayModelFromEndpoint,
   getEndpointNameFromGatewayModel,
+  isExplicitGatewayModel,
 } from '../../../../gateway/utils/gatewayUtils';
+import { SERVER_FEATURE_KEYS, useFeatureEnabled } from '../../../hooks/useServerInfo';
 import { TEMPLATE_INSTRUCTIONS_MAP } from '../prompts';
 import { useQueryClient } from '@databricks/web-shared/query-client';
 import { invalidateMlflowSearchTracesCache } from '../../../../shared/web-shared/model-trace-explorer/hooks/invalidateMlflowSearchTracesCache';
@@ -240,6 +242,7 @@ const RunJudgeModalImpl = ({
   onClose: () => void;
   scope?: ScorerEvaluationScope;
 }) => {
+  const gatewayEnabled = useFeatureEnabled(SERVER_FEATURE_KEYS.GATEWAY);
   const { data, isLoading: loadingScorers } = useGetScheduledScorers(experimentId, { enabled: visible });
   const { templateOptions } = useTemplateOptions(scope);
   const intl = useIntl();
@@ -276,6 +279,10 @@ const RunJudgeModalImpl = ({
 
   const selectedJudgeCount = selectedScorers.length + selectedTemplates.length;
   const hasSelectedTemplates = selectedTemplates.length > 0;
+  const hasUnavailableSelection =
+    !gatewayEnabled && (hasSelectedTemplates || selectedScorers.some((scorer) => isExplicitGatewayModel(scorer.model)));
+  const runJudgeDisabled =
+    selectedJudgeCount === 0 || (hasSelectedTemplates && !currentEndpointName) || hasUnavailableSelection;
 
   const toggleScorer = (scorer: LLMScorer) => {
     setSelectedScorers((prev) => {
@@ -292,7 +299,7 @@ const RunJudgeModalImpl = ({
   };
 
   const handleModalConfirm = async () => {
-    if (selectedJudgeCount === 0) {
+    if (runJudgeDisabled) {
       return;
     }
     setError(undefined);
@@ -326,6 +333,20 @@ const RunJudgeModalImpl = ({
             <FormattedMessage defaultMessage="Create judge" description="Button to create a new judge" />
           </Button>
         </div>
+        {!gatewayEnabled && (
+          <Alert
+            componentId="mlflow.experiment-scorers.traces-view-judge-gateway-disabled"
+            type="warning"
+            message={
+              <FormattedMessage
+                defaultMessage="AI Gateway is disabled on this server. Judges that require a Gateway endpoint are unavailable."
+                description="Warning when AI Gateway judges cannot be selected"
+              />
+            }
+            closable={false}
+            css={{ marginBottom: 'var(--db-space-2)' }}
+          />
+        )}
         {error && (
           <Alert
             message={error.message}
@@ -354,16 +375,20 @@ const RunJudgeModalImpl = ({
                   description="Heading for saved judges in the run judge picker"
                 />
               </Typography.Text>
-              {displayedLLMScorers.map((scorer) => (
-                <Checkbox
-                  key={scorer.name}
-                  componentId="mlflow.experiment-scorers.traces-view-judge-llm"
-                  isChecked={selectedScorers.some((selected) => selected.name === scorer.name)}
-                  onChange={() => toggleScorer(scorer)}
-                >
-                  {scorer.name}
-                </Checkbox>
-              ))}
+              {displayedLLMScorers.map((scorer) => {
+                const selected = selectedScorers.some((item) => item.name === scorer.name);
+                return (
+                  <Checkbox
+                    key={scorer.name}
+                    componentId="mlflow.experiment-scorers.traces-view-judge-llm"
+                    isChecked={selected}
+                    isDisabled={!selected && !gatewayEnabled && isExplicitGatewayModel(scorer.model)}
+                    onChange={() => toggleScorer(scorer)}
+                  >
+                    {scorer.name}
+                  </Checkbox>
+                );
+              })}
             </>
           )}
           {displayedTemplates.length > 0 && (
@@ -375,12 +400,14 @@ const RunJudgeModalImpl = ({
                 />
               </Typography.Text>
               {displayedTemplates.map((template) => {
+                const selected = selectedTemplates.includes(template.value);
                 const descriptionId = `${templateDescriptionId}-${template.value}`;
                 return (
                   <div key={template.value} css={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
                     <Checkbox
                       componentId="mlflow.experiment-scorers.traces-view-judge-template"
-                      isChecked={selectedTemplates.includes(template.value)}
+                      isChecked={selected}
+                      isDisabled={!selected && !gatewayEnabled}
                       aria-describedby={descriptionId}
                       onChange={() => toggleTemplate(template.value)}
                     >
@@ -403,7 +430,7 @@ const RunJudgeModalImpl = ({
             </Typography.Hint>
           )}
         </div>
-        {hasSelectedTemplates && (
+        {gatewayEnabled && hasSelectedTemplates && (
           <div
             css={{
               display: 'flex',
@@ -472,9 +499,7 @@ const RunJudgeModalImpl = ({
                 description: 'Button text for running a judge',
               })
         }
-        okButtonProps={{
-          disabled: selectedJudgeCount === 0 || (hasSelectedTemplates && !currentEndpointName),
-        }}
+        okButtonProps={{ disabled: runJudgeDisabled }}
         onOk={handleModalConfirm}
         {...(isCreatingScorer && {
           footer: null,
