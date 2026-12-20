@@ -26,6 +26,9 @@ const BLOCK_SELECTOR = 'p, pre, div, li, td, th, dt, dd, h1, h2, h3, h4, h5, h6'
 const MAX_HIGHLIGHTS = 2000;
 
 type TextPart = { node: Text; end: number };
+type VirtualTraceSearchRegion = { count: number; select: (index: number | undefined) => void };
+
+export const virtualTraceSearchRegions = new WeakMap<Element, VirtualTraceSearchRegion>();
 
 function* matchTextParts(parts: TextPart[], text: string, pattern: RegExp) {
   let index = 0;
@@ -43,14 +46,37 @@ function* matchTextParts(parts: TextPart[], text: string, pattern: RegExp) {
   }
 }
 
-export function* findTraceSearchRanges(root: Element, query: string) {
+export function* findTraceSearchRanges(
+  root: Element,
+  query: string,
+  visitVirtualRegion?: (region: VirtualTraceSearchRegion) => void,
+) {
   if (!query) return;
   const pattern = new RegExp(escapeRegExp(query), 'gi');
-  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
+      const element = node as Element;
+      if (visitVirtualRegion && virtualTraceSearchRegions.has(element)) return NodeFilter.FILTER_ACCEPT;
+      return NodeFilter.FILTER_SKIP;
+    },
+  });
   let parts: TextPart[] = [];
   let text = '';
   let previousBlock: Element | null = null;
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+  for (let next = walker.nextNode(); next; next = walker.nextNode()) {
+    if (next.nodeType === Node.ELEMENT_NODE) {
+      const element = next as Element;
+      yield* matchTextParts(parts, text, pattern);
+      parts = [];
+      text = '';
+      if (element.closest(FIELD_SELECTOR) === root && !element.parentElement?.closest(SKIP_SELECTOR)) {
+        const region = virtualTraceSearchRegions.get(element);
+        if (region) visitVirtualRegion?.(region);
+      }
+      continue;
+    }
+    const node = next as Text;
     const parent = node.parentElement;
     if (!node.data || !parent) continue;
     const skip = parent.closest(FIELD_SELECTOR) !== root || parent.closest(SKIP_SELECTOR);
@@ -80,9 +106,11 @@ export function useTraceSearchHighlights(query: string, activeMatch: SearchMatch
     if (!root || !query || typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') return;
 
     let revealed = false;
+    let previousVirtualRegion: VirtualTraceSearchRegion | undefined;
     const paint = () => {
       const matches = new Highlight();
       let activeRange: Range | undefined;
+      let virtualSelection: { region: VirtualTraceSearchRegion; index: number } | undefined;
       let lastVisibleActiveFieldRange: Range | undefined;
       let remaining = MAX_HIGHLIGHTS;
       for (const field of root.querySelectorAll(FIELD_SELECTOR)) {
@@ -93,7 +121,16 @@ export function useTraceSearchHighlights(query: string, activeMatch: SearchMatch
           !field.querySelector('[data-trace-search-virtual-active]');
         if (!remaining && !isActiveField) continue;
         let occurrence = 0;
-        for (const range of findTraceSearchRanges(field, query)) {
+        let fieldVirtualSelection: typeof virtualSelection;
+        const visitVirtualRegion = (region: VirtualTraceSearchRegion) => {
+          // Count unmounted rows in the same rendered order as ordinary highlights.
+          if (isActiveField && !activeMatch.isKeyMatch) {
+            const index = activeMatch.matchIndex - occurrence;
+            if (index >= 0 && index < region.count) fieldVirtualSelection = { region, index };
+          }
+          occurrence += region.count;
+        };
+        for (const range of findTraceSearchRanges(field, query, visitVirtualRegion)) {
           const isTitle =
             occurrence === 0 &&
             range.startContainer.textContent === field.getAttribute('data-trace-search-field-title');
@@ -112,9 +149,13 @@ export function useTraceSearchHighlights(query: string, activeMatch: SearchMatch
           }
           if (!remaining && (!isActiveField || activeRange)) break;
         }
+        virtualSelection ??= fieldVirtualSelection;
       }
       // Formatted views can omit repeated or hidden fields from the serialized span.
-      activeRange ??= lastVisibleActiveFieldRange;
+      if (previousVirtualRegion?.select !== virtualSelection?.region.select) previousVirtualRegion?.select(undefined);
+      virtualSelection?.region.select(virtualSelection.index);
+      previousVirtualRegion = virtualSelection?.region;
+      activeRange = virtualSelection ? undefined : (activeRange ?? lastVisibleActiveFieldRange);
       if (activeRange) matches.delete(activeRange);
       CSS.highlights.set(name, matches);
       CSS.highlights.set(activeName, activeRange ? new Highlight(activeRange) : new Highlight());
@@ -136,6 +177,7 @@ export function useTraceSearchHighlights(query: string, activeMatch: SearchMatch
     return () => {
       observer.disconnect();
       repaint.cancel();
+      previousVirtualRegion?.select(undefined);
       CSS.highlights.delete(name);
       CSS.highlights.delete(activeName);
     };

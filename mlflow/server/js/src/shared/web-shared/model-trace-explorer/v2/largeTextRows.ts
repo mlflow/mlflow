@@ -29,7 +29,7 @@ export function getLargeTextRows(text: string): TextRow[] {
 export function getLargeTextSearchRows(text: string, rows: TextRow[], query: string) {
   const matches: (RowMatches | undefined)[] = [];
   const pattern = escapeRegExp(query.trim());
-  if (!pattern) return { pattern, matches };
+  if (!pattern) return { pattern, matches, matchCount: 0 };
 
   const regex = new RegExp(pattern, 'gi');
   let rowIndex = 0;
@@ -47,5 +47,5 @@ export function getLargeTextSearchRows(text: string, rows: TextRow[], query: str
     }
     matchIndex++;
   }
-  return { pattern, matches };
+  return { pattern, matches, matchCount: matchIndex };
 }
