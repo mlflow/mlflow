@@ -14,6 +14,7 @@ import { useGuardedTransition } from '../hooks/useGuardedTransition';
 import { useSlashFocusSearch } from '../hooks/useSlashFocusSearch';
 import { DatasetsBreadcrumbs } from './DatasetsBreadcrumbs';
 import { DatasetRecordsToolbar } from './DatasetRecordsToolbar';
+import { DatasetRecordsSelectionBar } from './DatasetRecordsSelectionBar';
 import { DatasetRecordsTable } from './DatasetRecordsTable';
 import { DatasetRecordsEmptyState, DatasetRecordsNoResultsEmptyState } from './DatasetRecordsEmptyState';
 import { DatasetRecordsLoadingSkeleton } from './DatasetRecordsLoadingSkeleton';
@@ -387,9 +388,6 @@ export const DatasetDetailPageContent = ({ experimentId, datasetId, dataset }: D
                     </>
                   )
                 }
-                selectionCount={bulk.selected.size}
-                onBulkDelete={handleOpenBulkDelete}
-                onBulkClear={bulk.clear}
               />
               {flags.hasNoSearchResults ? (
                 <DatasetRecordsNoResultsEmptyState searchQuery={url.search} onClearSearch={() => url.setSearch('')} />
@@ -436,6 +434,13 @@ export const DatasetDetailPageContent = ({ experimentId, datasetId, dataset }: D
                     />
                   </div>
                 </div>
+              )}
+              {bulk.selected.size > 0 && (
+                <DatasetRecordsSelectionBar
+                  count={bulk.selected.size}
+                  onDelete={handleOpenBulkDelete}
+                  onClear={bulk.clear}
+                />
               )}
             </>
           )}
