@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { DesignSystemProvider } from '@databricks/design-system';
@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '../../query-client/queryClient
 import { computeWorkflowLayout } from '../graph-view/GraphView.workflow';
 import { MOCK_TRACE } from '../ModelTraceExplorer.test-utils';
 import { ModelTraceExplorer } from './ModelTraceExplorer';
+import type { SelectedSpanRequest } from './ModelTraceExplorerViewStateContext';
 import { ModelTraceExplorerPreferencesProvider } from './ModelTraceExplorerPreferencesContext';
 import { ModelTraceExplorerContextProvider } from './ModelTraceExplorerContext';
 
@@ -24,20 +25,51 @@ jest.mock('../graph-view/GraphViewWorkflowCanvas', () => ({
   ),
 }));
 
-const renderExplorer = (enableGraphView = true) =>
-  render(
+const renderExplorer = (enableGraphView = true) => {
+  const client = new QueryClient();
+  const explorer = (selectedSpanId?: string, selectedSpanRequest?: SelectedSpanRequest) => (
     <IntlProvider locale="en">
       <DesignSystemProvider>
-        <QueryClientProvider client={new QueryClient()}>
+        <QueryClientProvider client={client}>
           <ModelTraceExplorerPreferencesProvider initialRenderMode="default">
             <ModelTraceExplorerContextProvider>
-              <ModelTraceExplorer modelTrace={MOCK_TRACE} enableGraphView={enableGraphView} />
+              <ModelTraceExplorer
+                modelTrace={MOCK_TRACE}
+                enableGraphView={enableGraphView}
+                selectedSpanId={selectedSpanId}
+                selectedSpanRequest={selectedSpanRequest}
+              />
             </ModelTraceExplorerContextProvider>
           </ModelTraceExplorerPreferencesProvider>
         </QueryClientProvider>
       </DesignSystemProvider>
-    </IntlProvider>,
+    </IntlProvider>
   );
+  const { rerender } = render(explorer());
+  return { openEvidence: (spanId: string) => rerender(explorer(spanId, {})) };
+};
+
+it('expands the ancestor and reveals an evidence span even when it has no matching excerpt', async () => {
+  const scrolledRows = jest.fn();
+  const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolledRows(this);
+  };
+  try {
+    const { openEvidence } = renderExplorer(false);
+    const parentToggle = await screen.findByTestId('toggle-span-expanded-_generate_response');
+    const evidenceRowId = 'timeline-tree-node-rephrase_chat_to_queue';
+    await userEvent.click(parentToggle);
+    expect(screen.queryByTestId(evidenceRowId)).not.toBeInTheDocument();
+
+    openEvidence('rephrase_chat_to_queue');
+
+    const evidenceRow = await screen.findByTestId(evidenceRowId);
+    await waitFor(() => expect(scrolledRows).toHaveBeenCalledWith(evidenceRow));
+  } finally {
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  }
+});
 
 describe('workflow layout work', () => {
   afterEach(() => {

@@ -15,6 +15,7 @@ import { useModelTraceExplorerContext } from './ModelTraceExplorerContext';
 import type { ModelTraceExplorerResizablePaneRef } from './ModelTraceExplorerResizablePane';
 import ModelTraceExplorerResizablePane from './ModelTraceExplorerResizablePane';
 import ModelTraceExplorerSearchBox from './ModelTraceExplorerSearchBox';
+import type { SelectedSpanRequest } from './ModelTraceExplorerViewStateContext';
 import { useModelTraceExplorerViewState } from './ModelTraceExplorerViewStateContext';
 import { useModelTraceSearch } from '../hooks/useModelTraceSearch';
 import { ModelTraceExplorerRightPaneTabs, RIGHT_PANE_MIN_WIDTH } from './right-pane/ModelTraceExplorerRightPaneTabs';
@@ -150,6 +151,7 @@ export const ModelTraceExplorerDetailView = ({
     selectedNode: viewStateSelectedNode,
     setSelectedNode: setViewStateSelectedNode,
     spanEvidenceMatch,
+    spanEvidenceSelection,
     setSelectedNodeAndTab,
     comparisonNodeMap,
   } = useModelTraceExplorerViewState();
@@ -187,6 +189,8 @@ export const ModelTraceExplorerDetailView = ({
     expandedKeys,
     setExpandedKeys,
     treeContainerRef,
+    revealSpanInTree,
+    focusSpanInTree,
     handleSelectWorkflowNode,
     handleNavigateSpan,
     selectedNode,
@@ -345,14 +349,22 @@ export const ModelTraceExplorerDetailView = ({
     }
   }, [isSearchVisible, setSearchFilter]);
 
+  const lastRevealedRequest = useRef<SelectedSpanRequest>();
+  useEffect(() => {
+    if (showSpanTree && spanEvidenceSelection && lastRevealedRequest.current !== spanEvidenceSelection.request) {
+      lastRevealedRequest.current = spanEvidenceSelection.request;
+      revealSpanInTree(spanEvidenceSelection.span);
+    }
+  }, [showSpanTree, spanEvidenceSelection, revealSpanInTree]);
+
   const handleSelectLinkedSpan = useCallback(
     (spanId: string) => {
       const linkedSpan = nodeMap[spanId];
       if (linkedSpan) {
-        onSelectNode(linkedSpan);
+        focusSpanInTree(linkedSpan);
       }
     },
-    [nodeMap, onSelectNode],
+    [nodeMap, focusSpanInTree],
   );
 
   const leftPaneMinWidth = useMemo(() => {
