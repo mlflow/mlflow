@@ -281,7 +281,7 @@ const RunJudgeModalImpl = ({
   if (visible) {
     const picker = (
       <>
-        <div css={{ display: 'flex', gap: theme.spacing.sm, marginBottom: theme.spacing.sm }}>
+        <div css={{ display: 'flex', gap: 'var(--db-space-2)', marginBottom: 'var(--db-space-2)' }}>
           <Input
             componentId="mlflow.experiment-scorers.traces-view-judge-search"
             prefix={<SearchIcon />}
@@ -305,7 +305,7 @@ const RunJudgeModalImpl = ({
             message={error.message}
             type="error"
             componentId="mlflow.experiment-scorers.traces-view-judge-error"
-            css={{ marginBottom: theme.spacing.sm }}
+            css={{ marginBottom: 'var(--db-space-2)' }}
             closable={false}
           />
         )}
@@ -381,8 +381,8 @@ const RunJudgeModalImpl = ({
           <div
             css={{
               display: 'flex',
-              marginTop: theme.spacing.sm,
-              gap: theme.spacing.sm,
+              marginTop: 'var(--db-space-2)',
+              gap: 'var(--db-space-2)',
               flexDirection: 'column',
             }}
           >
@@ -503,7 +503,6 @@ const JudgesEvaluationStatusBanner = ({
   evaluations: ScorerEvaluation[];
   onDismiss: (requestKey: string) => void;
 }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -539,9 +538,7 @@ const JudgesEvaluationStatusBanner = ({
   }, []);
 
   return (
-    <div
-      css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs, padding: `0 0 ${theme.spacing.xs}px` }}
-    >
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)', padding: '0 0 var(--db-space-1)' }}>
       {evaluations.map((evaluation) => {
         if (evaluation.isLoading) {
           return (
@@ -551,7 +548,7 @@ const JudgesEvaluationStatusBanner = ({
               type="info"
               closable={false}
               message={
-                <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
+                <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
                   <Spinner size="small" />
                   <span>
                     {intl.formatMessage(

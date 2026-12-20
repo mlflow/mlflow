@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  useDesignSystemTheme,
   Typography,
   FormUI,
   Slider,
@@ -26,7 +25,6 @@ interface EvaluateTracesSectionProps {
 }
 
 const EvaluateTracesSection: React.FC<EvaluateTracesSectionProps> = ({ experimentId, control, mode, setValue }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
 
@@ -82,7 +80,7 @@ const EvaluateTracesSection: React.FC<EvaluateTracesSectionProps> = ({ experimen
   };
 
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)' }}>
       <div
         css={{
           display: 'flex',
@@ -121,7 +119,7 @@ const EvaluateTracesSection: React.FC<EvaluateTracesSectionProps> = ({ experimen
         />
       </div>
       {!autoEvalSupported && (
-        <FormUI.Hint css={{ marginTop: theme.spacing.xs }}>
+        <FormUI.Hint css={{ marginTop: 'var(--db-space-1)' }}>
           {hasExpectations ? (
             <FormattedMessage
               defaultMessage="Automatic evaluation is not available for judges that use expectations."
@@ -159,9 +157,9 @@ const EvaluateTracesSection: React.FC<EvaluateTracesSectionProps> = ({ experimen
               css={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: theme.spacing.md,
-                paddingTop: theme.spacing.md,
-                paddingLeft: theme.spacing.lg,
+                gap: 'var(--db-space-4)',
+                paddingTop: 'var(--db-space-4)',
+                paddingLeft: 'var(--db-space-6)',
               }}
             >
               {/* Sample Rate Slider */}
@@ -208,9 +206,9 @@ const EvaluateTracesSection: React.FC<EvaluateTracesSectionProps> = ({ experimen
                       </Slider.Root>
                       <div
                         css={{
-                          marginTop: theme.spacing.xs,
-                          fontSize: theme.typography.fontSizeSm,
-                          color: theme.colors.textSecondary,
+                          marginTop: 'var(--db-space-1)',
+                          fontSize: 'var(--db-font-size-sm)',
+                          color: 'var(--db-text-subtle)',
                           textAlign: 'left',
                         }}
                       >
