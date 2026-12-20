@@ -16,6 +16,7 @@ import {
   buildTraceSearchFields,
   formatTraceSearchFieldName,
   formatTraceSearchValue,
+  formatTraceSearchValueList,
   getTraceSearchExamples,
 } from '../utils/traceSearchSuggestions';
 import { getTraceSearchQuerySuggestions, parseTraceSearchQuery } from '../utils/traceSearchQuery';
@@ -31,6 +32,7 @@ const NO_ASSESSMENT_NAMES: string[] = [];
 
 export interface TracesV4SearchProps {
   traces: ModelTraceInfoV3[];
+  filterFields?: FilterFieldDef[];
   value: string;
   onChange: (value: string) => void;
   onClear: () => void;
@@ -84,21 +86,38 @@ interface FilterQueryLabelProps {
   fieldKey?: string;
   operator?: FilterOp;
   value?: string;
+  /** An `IN` clause's value list; shown instead of `value`. */
+  values?: string[];
   displayValue?: string;
   suffix?: string;
 }
 
-const FilterQueryLabel = ({ field, fieldKey, operator, value, displayValue, suffix }: FilterQueryLabelProps) => (
+const FilterQueryLabel = ({
+  field,
+  fieldKey,
+  operator,
+  value,
+  values,
+  displayValue,
+  suffix,
+}: FilterQueryLabelProps) => (
   <QueryLabel
     field={formatTraceSearchFieldName(typeof field === 'string' ? field : field.id, fieldKey)}
     operator={operator}
-    value={value ? formatTraceSearchValue(field, value, displayValue, operator) : undefined}
+    value={
+      values
+        ? formatTraceSearchValueList(values)
+        : value
+          ? formatTraceSearchValue(field, value, displayValue, operator)
+          : undefined
+    }
     suffix={suffix}
   />
 );
 
 export const TracesV4Search = ({
   traces,
+  filterFields,
   value,
   onChange,
   onClear,
@@ -115,7 +134,8 @@ export const TracesV4Search = ({
 }: TracesV4SearchProps) => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
-  const fields = useMlflowTraceFilterFields(NO_ASSESSMENT_NAMES, traces);
+  const defaultFields = useMlflowTraceFilterFields(NO_ASSESSMENT_NAMES, traces);
+  const fields = filterFields ?? defaultFields;
   const searchFields = useMemo(() => buildTraceSearchFields(fields, traces), [fields, traces]);
   const [open, setOpen] = useState(false);
   const pillRailRef = useRef<HTMLDivElement>(null);
@@ -163,18 +183,18 @@ export const TracesV4Search = ({
   const [inputFocused, setInputFocused] = useState(false);
   const fieldDefinition = (clause: FilterClause) => fields.find((field) => field.id === clause.field) ?? clause.field;
   const clauseText = (clause: FilterClause) =>
-    `${formatTraceSearchFieldName(clause.field, clause.key)} ${clause.operator} ${formatTraceSearchValue(
-      fieldDefinition(clause),
-      clause.value,
-      undefined,
-      clause.operator,
-    )}`;
+    `${formatTraceSearchFieldName(clause.field, clause.key)} ${clause.operator} ${
+      clause.values
+        ? formatTraceSearchValueList(clause.values)
+        : formatTraceSearchValue(fieldDefinition(clause), clause.value, undefined, clause.operator)
+    }`;
   const clauseLabel = (clause: FilterClause) => (
     <FilterQueryLabel
       field={fieldDefinition(clause)}
       fieldKey={clause.key}
       operator={clause.operator}
       value={clause.value}
+      values={clause.values}
     />
   );
   const remember = (entry: RecentSearch) => {
@@ -193,12 +213,18 @@ export const TracesV4Search = ({
   );
   const querySuggestionLabel = (suggestion: (typeof querySuggestions)[number]): ReactNode => {
     const parsedSuggestion = parseTraceSearchQuery(suggestion.query, fields, searchFields);
+    const listValues =
+      parsedSuggestion.clause?.values ??
+      (parsedSuggestion.listValues && parsedSuggestion.prefix
+        ? [...parsedSuggestion.listValues, parsedSuggestion.prefix]
+        : undefined);
     return parsedSuggestion.field ? (
       <FilterQueryLabel
         field={parsedSuggestion.field}
         fieldKey={parsedSuggestion.key}
         operator={parsedSuggestion.operator}
         value={parsedSuggestion.value}
+        values={listValues}
         suffix={
           suggestion.kind === 'key' && parsedSuggestion.field.requiresKey && parsedSuggestion.key === undefined
             ? '.'

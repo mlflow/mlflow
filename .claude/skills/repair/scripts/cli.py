@@ -21,6 +21,8 @@ CHECK_PAGE_SIZE = 20
 CONNECTION_BATCH_SIZE = 20
 REPO = "mlflow/mlflow"
 PR_BUDGET = 5
+MAX_NO_ACTION_RETRIES = 2
+NO_ACTION_COOLDOWN = timedelta(hours=8)
 HISTORY_MARKER = "<!-- repair-history-v2 -->"
 APP = "mlflow-app[bot]"
 APP_ID = 191841109
@@ -279,7 +281,17 @@ def context_hash(context: dict[str, Any]) -> str:
 def skip_reason(context: dict[str, Any], history: dict[str, Any]) -> str | None:
     entry = history.get(context_hash(context))
     if entry and os.environ.get("REPAIR_FORCE") != "true":
-        return f"context already processed: {entry['run_url']}"
+        # Leave budget for new failures even if the base changes on every pass.
+        retry_no_action = (
+            entry.get("actions") == []
+            and entry.get("replay_count", 0) < MAX_NO_ACTION_RETRIES
+            and "base_sha" in entry
+            and entry["base_sha"] != context["base_sha"]
+            and datetime.now(timezone.utc) - datetime.fromisoformat(entry["recorded_at"])
+            >= NO_ACTION_COOLDOWN
+        )
+        if not retry_no_action:
+            return f"context already processed: {entry['run_url']}"
     if len(history) >= PR_BUDGET:
         return f"PR budget exhausted ({PR_BUDGET} attempts)"
     return None
@@ -505,12 +517,17 @@ def record(args: argparse.Namespace) -> int:
     comment_id, history = read_history(pr)
     key = context_hash(context)
     # Keep the latest run under the context hash and count each live replay toward the budget.
-    if (previous := history.get(key)) and previous["run_url"] != args.run_url:
+    previous = history.get(key, {})
+    replay_count = previous.get("replay_count", 0)
+    if previous and previous["run_url"] != args.run_url:
         history[previous["run_url"]] = previous
+        replay_count += 1
     history[key] = {
         **result,
         "run_url": args.run_url,
         "head_sha": context["head_sha"],
+        "base_sha": context["base_sha"],
+        "replay_count": replay_count,
         "outcome": os.environ["REPAIR_OUTCOME"],
         "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

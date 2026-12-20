@@ -56,6 +56,12 @@ describe('filterModel', () => {
     test('a clause with a non-blank key is complete', () => {
       expect(isClauseComplete({ field: 'tag', operator: FilterOp.EQUALS, value: 'prod', key: 'env' })).toBe(true);
     });
+
+    test('an IN clause is complete once it lists at least one value', () => {
+      expect(isClauseComplete({ field: 'state', operator: FilterOp.IN, value: '', values: ['OK'] })).toBe(true);
+      expect(isClauseComplete({ field: 'state', operator: FilterOp.IN, value: '', values: [] })).toBe(false);
+      expect(isClauseComplete({ field: 'state', operator: FilterOp.IN, value: 'OK' })).toBe(false);
+    });
   });
 
   describe('countActiveFilters', () => {

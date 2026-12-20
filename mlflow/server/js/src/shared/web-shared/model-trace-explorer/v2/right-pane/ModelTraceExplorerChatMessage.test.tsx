@@ -93,3 +93,103 @@ describe('ModelTraceExplorerChatMessage attachments', () => {
     expect(blobsByUrl.get(src)?.type).toBe('audio/wav');
   });
 });
+
+describe('ModelTraceExplorerChatMessage tool call syntax', () => {
+  it('renders structured arguments and highlights SQL while preserving scalar values', () => {
+    const { container } = renderWithProviders(
+      <ModelTraceExplorerChatMessage
+        message={{
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'call-1',
+              function: {
+                name: 'query_inventory',
+                arguments: JSON.stringify({
+                  options: { limit: 10, cached: false },
+                  query: 'SELECT id\nFROM inventory',
+                  region: 'west',
+                  cursor: null,
+                }),
+              },
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(container.querySelector('code .token')).toHaveTextContent('SELECT');
+    expect(screen.getByText('"cached"')).toBeVisible();
+    expect(screen.getByText('false')).toBeVisible();
+    expect(screen.getByText('west')).toBeVisible();
+    expect(screen.getByText('null')).toBeVisible();
+  });
+
+  it.each(['```py\ndef report():\n    return 3\n```', 'def report():\n    return 3'])(
+    'highlights Python tool output without showing fences',
+    (content) => {
+      const { container } = renderWithProviders(
+        <ModelTraceExplorerChatMessage message={{ role: 'tool', tool_call_id: 'call-1', content }} />,
+      );
+
+      const snippet = container.querySelector('code');
+      expect(snippet?.querySelector('.token')).toHaveTextContent('def');
+      expect(snippet).toHaveTextContent('return 3');
+      expect(snippet).not.toHaveTextContent('```');
+    },
+  );
+
+  it('renders markdown around a fenced example in tool output', () => {
+    const content = '# Quickstart\n\n```python\nfrom inventory import report\n```\n\n**Example**';
+    renderWithProviders(<ModelTraceExplorerChatMessage message={{ role: 'tool', content }} />);
+
+    expect(screen.getByRole('heading', { name: 'Quickstart' })).toBeVisible();
+    expect(screen.getByText('Example', { selector: 'strong' })).toBeVisible();
+  });
+
+  it.each([
+    'Example import:\nfrom inventory import report',
+    'from inventory import report\n\n```python\nreport()\n```',
+  ])('does not treat mixed tool output as a code snippet', (content) => {
+    const { container } = renderWithProviders(
+      <ModelTraceExplorerChatMessage message={{ role: 'tool', tool_call_id: 'call-1', content }} />,
+    );
+
+    expect(container.querySelector('code')).toBeNull();
+    expect(screen.getByText(/from inventory import report/)).toBeVisible();
+  });
+
+  it.each([
+    ['select * from inventory', 'select'],
+    ['select id from inventory;', 'select'],
+    ['const task =\n  (item) => item', 'const'],
+    ['final class Result<T> {', 'final'],
+  ])('highlights code in tool output (%s)', (content, keyword) => {
+    const { container } = renderWithProviders(
+      <ModelTraceExplorerChatMessage message={{ role: 'tool', tool_call_id: 'call-1', content }} />,
+    );
+
+    expect(container.querySelector('code .token')).toHaveTextContent(keyword);
+  });
+
+  it.each(['Select items from the list first.', 'select items from the list first.'])(
+    'preserves plain tool output (%s)',
+    (content) => {
+      const { container } = renderWithProviders(
+        <ModelTraceExplorerChatMessage message={{ role: 'tool', tool_call_id: 'call-1', content }} />,
+      );
+
+      expect(screen.getByText(content)).toBeVisible();
+      expect(container.querySelector('pre')).toBeNull();
+    },
+  );
+
+  it('preserves structured tool output', () => {
+    renderWithProviders(
+      <ModelTraceExplorerChatMessage message={{ role: 'tool', tool_call_id: 'call-1', content: '{"count": 3}' }} />,
+    );
+
+    expect(screen.getByText('"count"')).toBeVisible();
+  });
+});

@@ -66,6 +66,7 @@ export interface TracesV4ToolbarParams {
   isGroupedBySession: boolean;
   /** Toggle session grouping on/off. */
   onToggleSessionGrouping: (next: boolean) => void;
+  sessionLevelControl?: React.ReactNode;
   selectionCount: number;
   onBulkDelete: () => void;
   /** True while any trace-search query is fetching — drives the refresh button's spin state. */
@@ -213,6 +214,7 @@ export const useTracesV4ToolbarSlots = ({
   showSessionViewSwitch = false,
   isGroupedBySession,
   onToggleSessionGrouping,
+  sessionLevelControl,
   columnOrder,
   onReorderColumn,
   fixedColumns = [],
@@ -449,6 +451,7 @@ export const useTracesV4ToolbarSlots = ({
       <>
         {savedViewsButton}
         {sessionViewSwitch}
+        {sessionLevelControl}
         <TracesV4DateSelector experimentId={experimentId} />
       </>
     ),

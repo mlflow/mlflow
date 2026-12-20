@@ -1,10 +1,7 @@
 import { describe, expect, test } from '@jest/globals';
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
-import {
-  getConsistentScorerDigest,
-  getConsistentScorerReference,
-  parseRegisteredScorerReference,
-} from './scorerLineage';
+import { parseRegisteredScorerReference } from '@databricks/web-shared/model-trace-explorer/assessmentScorerMetadata';
+import { getConsistentScorerDigest, getConsistentScorerReference } from './scorerLineage';
 
 const registeredScorerMetadata = (scorerName: string, scorerVersion?: string): Record<string, string> => ({
   'mlflow.assessment.scorerName': scorerName,
