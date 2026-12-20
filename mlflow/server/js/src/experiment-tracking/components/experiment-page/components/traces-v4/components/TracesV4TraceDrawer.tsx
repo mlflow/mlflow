@@ -25,9 +25,8 @@ import {
   type ModelTrace,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
-import { getTraceSpanOutline } from '@databricks/web-shared/model-trace-explorer/api';
 import { shouldEnableRedesignedTraceExplorer } from '@databricks/web-shared/model-trace-explorer/shouldEnableRedesignedTraceExplorer';
-import { useQuery, useQueryClient } from '@databricks/web-shared/query-client';
+import { useQueryClient } from '@databricks/web-shared/query-client';
 import {
   convertTraceInfoV3ToRunEvalEntry,
   doesTraceSupportV4API,
@@ -41,10 +40,12 @@ import { useRegisterAssistantContext } from '@mlflow/mlflow/src/assistant';
 import { EvaluationsReviewDetailsHeader } from '@databricks/web-shared/genai-traces-table/components/EvaluationsReviewDetails';
 import { useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import {
+  DRAWER_TRACE_OUTLINE_QUERY_KEY,
   getDrawerTraceQueryKey,
   pruneTraceCache,
   subscribeToTraceCachePruning,
   useGetTrace,
+  useGetTraceOutline,
 } from '../hooks/useGetTrace';
 import { useProgressiveTrace } from '../hooks/useProgressiveTrace';
 import { useTracesV4SessionTurns } from '../hooks/useTracesV4SessionTurns';
@@ -180,13 +181,7 @@ export const TracesV4TraceDrawer = ({
     (currentInfo?.state === 'OK' || currentInfo?.state === 'ERROR') &&
     getSpansLocation(currentInfo) === TRACKING_STORE_SPANS_LOCATION &&
     Number(currentInfo.trace_metadata?.['mlflow.trace.sizeBytes']) >= MIN_OUTLINE_TRACE_BYTES;
-  const { data: outlineSpans, isError: outlineFailed } = useQuery({
-    queryKey: ['traceSpanOutline', currentInfo?.trace_id],
-    queryFn: ({ signal }) => getTraceSpanOutline(currentInfo?.trace_id ?? '', signal),
-    enabled: loadOutline,
-    cacheTime: 0,
-    retry: false,
-  });
+  const { spans: outlineSpans, failed: outlineFailed } = useGetTraceOutline(currentInfo?.trace_id, loadOutline);
   const {
     spans: progressiveSpans,
     hasSpanContent,
@@ -303,6 +298,7 @@ export const TracesV4TraceDrawer = ({
       }
       // Matches `useGetTrace`'s query key so the drawer's own view reflects the edit.
       queryClient.invalidateQueries({ queryKey: ['getTrace'] });
+      queryClient.invalidateQueries({ queryKey: [DRAWER_TRACE_OUTLINE_QUERY_KEY, currentInfo?.trace_id] });
     },
   });
 

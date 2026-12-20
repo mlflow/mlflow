@@ -3,7 +3,7 @@ import { describe, expect, test } from '@jest/globals';
 import type { ModelTrace } from '@databricks/web-shared/model-trace-explorer';
 import { QueryClient, QueryObserver } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 
-import { pruneTraceCache, subscribeToTraceCachePruning } from './useGetTrace';
+import { DRAWER_TRACE_OUTLINE_QUERY_KEY, pruneTraceCache, subscribeToTraceCachePruning } from './useGetTrace';
 
 const createTrace = (payloads: string[]): ModelTrace =>
   ({
@@ -50,6 +50,19 @@ describe('pruneTraceCache', () => {
 
     expect(queryClient.getQueryData(['getTrace', 'old', undefined])).toBeUndefined();
     expect(queryClient.getQueryData(['getTrace', 'new', undefined])).toBeDefined();
+  });
+
+  test('evicts a recent outline before an older complete trace', () => {
+    const queryClient = new QueryClient();
+    const oneMiB = 'x'.repeat(1024 * 1024);
+    const outlineKey = [DRAWER_TRACE_OUTLINE_QUERY_KEY, 'outline'];
+    setTrace(queryClient, 'complete', createTrace(Array(63).fill(oneMiB)), 1);
+    queryClient.setQueryData(outlineKey, createTrace([oneMiB, oneMiB]).data.spans, { updatedAt: 2 });
+
+    pruneTraceCache(queryClient);
+
+    expect(queryClient.getQueryData(['getTrace', 'complete', undefined])).toBeDefined();
+    expect(queryClient.getQueryData(outlineKey)).toBeUndefined();
   });
 
   test('does not retain a single trace larger than the cache budget', () => {
