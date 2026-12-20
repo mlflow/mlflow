@@ -17,6 +17,7 @@ interface ScorerModalRendererProps {
   existingScorer?: ScheduledScorer;
   initialScorerType?: ScorerFormData['scorerType'];
   initialScope?: ScorerEvaluationScope;
+  initialTemplate?: string;
   initialItemId?: string;
 }
 
@@ -28,6 +29,7 @@ const ScorerModalRenderer: React.FC<ScorerModalRendererProps> = ({
   existingScorer,
   initialScorerType,
   initialScope,
+  initialTemplate,
   initialItemId,
 }) => {
   const isRunningScorersFeatureEnabled = isRunningScorersEnabled();
@@ -79,6 +81,7 @@ const ScorerModalRenderer: React.FC<ScorerModalRendererProps> = ({
           onClose={onClose}
           initialScorerType={initialScorerType}
           initialScope={initialScope}
+          initialTemplate={initialTemplate}
           initialItemId={initialItemId}
         />
       )}

@@ -2,11 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   ParagraphSkeleton,
-  PlusIcon,
-  CodeIcon,
   Spacer,
-  SplitButton,
-  DropdownMenu,
   Checkbox,
   Input,
   LegacySelect,
@@ -24,7 +20,7 @@ import { useSelectedScorer } from './hooks/useSelectedScorer';
 import { LinkedScorerVersion } from './LinkedScorerVersion';
 import { SCORER_FORM_MODE } from './constants';
 import { matchesScorerFilters, scorerTagOptions } from './utils/scorerFilters';
-import type { ScorerFormData } from './utils/scorerTransformUtils';
+import { ScorerCreationPicker, type ScorerCreationOption } from './ScorerCreationPicker';
 import {
   AggregationType,
   AssessmentDimensionKey,
@@ -45,10 +41,9 @@ interface ExperimentScorersContentContainerProps {
 
 const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContainerProps> = ({ experimentId }) => {
   const intl = useIntl();
-  const [isModalVisible, setIsModalVisible] = useState(false);
+  const [creation, setCreation] = useState<ScorerCreationOption>();
   const [nameFilter, setNameFilter] = useState('');
   const [tagFilter, setTagFilter] = useState<string[]>([]);
-  const [initialScorerType, setInitialScorerType] = useState<ScorerFormData['scorerType']>('llm');
   const [selectedNames, setSelectedNames] = useState<string[]>([]);
   const [failedNames, setFailedNames] = useState<string[]>([]);
   const [isBulkPending, setIsBulkPending] = useState(false);
@@ -139,22 +134,8 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
     }
   };
 
-  const handleNewLLMScorerClick = () => {
-    setInitialScorerType('llm');
-    setIsModalVisible(true);
-  };
-
-  const handleNewCustomCodeScorerClick = () => {
-    setInitialScorerType('custom-code');
-    setIsModalVisible(true);
-  };
-
-  // If no scorers exist and we're not currently showing the modal, show empty state
-  const shouldShowEmptyState = scorers.length === 0 && !isModalVisible && !isLoading;
-
-  const closeModal = () => {
-    setIsModalVisible(false);
-  };
+  const shouldShowEmptyState = scorers.length === 0 && !creation && !isLoading;
+  const creationPicker = <ScorerCreationPicker onSelect={setCreation} />;
 
   // Handle error state - throw error to be caught by PanelBoundary
   if (isError && error) {
@@ -210,16 +191,10 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
     return linkedVersion || selectedScorerNotFoundAlert ? (
       <div css={{ display: 'flex', flexDirection: 'column', height: '100%', padding: 'var(--db-space-2)' }}>
         {linkedVersion ?? selectedScorerNotFoundAlert}
-        <ScorerEmptyStateRenderer
-          onAddLLMScorerClick={handleNewLLMScorerClick}
-          onAddCustomCodeScorerClick={handleNewCustomCodeScorerClick}
-        />
+        <ScorerEmptyStateRenderer action={creationPicker} />
       </div>
     ) : (
-      <ScorerEmptyStateRenderer
-        onAddLLMScorerClick={handleNewLLMScorerClick}
-        onAddCustomCodeScorerClick={handleNewCustomCodeScorerClick}
-      />
+      <ScorerEmptyStateRenderer action={creationPicker} />
     );
   }
 
@@ -244,7 +219,6 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
         overflow: 'auto',
       }}
     >
-      {/* Header with New judge split button */}
       <div
         css={{
           display: 'flex',
@@ -291,30 +265,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
             onAction={runBulkAction}
           />
         )}
-        <SplitButton
-          css={{ marginLeft: 'auto' }}
-          type="primary"
-          icon={<PlusIcon />}
-          componentId="mlflow.experiment-scorers.new-scorer-button"
-          onClick={handleNewLLMScorerClick}
-          menu={
-            <DropdownMenu.Content>
-              <DropdownMenu.Item
-                componentId="mlflow.experiment-scorers.new-custom-code-scorer-menu-item"
-                onClick={handleNewCustomCodeScorerClick}
-                css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)' }}
-              >
-                <CodeIcon />
-                <FormattedMessage
-                  defaultMessage="Custom code judge"
-                  description="Menu item text to create a new custom code judge"
-                />
-              </DropdownMenu.Item>
-            </DropdownMenu.Content>
-          }
-        >
-          <FormattedMessage defaultMessage="New LLM judge" description="Button text to create a new LLM judge" />
-        </SplitButton>
+        <div css={{ marginLeft: 'auto' }}>{creationPicker}</div>
       </div>
       <Spacer size="sm" />
       {linkedVersion ?? selectedScorerNotFoundAlert}
@@ -388,14 +339,17 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           ))}
         </div>
       </div>
-      {/* New Scorer Modal */}
-      <ScorerModalRenderer
-        visible={isModalVisible}
-        onClose={closeModal}
-        experimentId={experimentId}
-        mode={SCORER_FORM_MODE.CREATE}
-        initialScorerType={initialScorerType}
-      />
+      {creation && (
+        <ScorerModalRenderer
+          visible
+          onClose={() => setCreation(undefined)}
+          experimentId={experimentId}
+          mode={SCORER_FORM_MODE.CREATE}
+          initialScorerType={creation.type}
+          initialScope={'scope' in creation ? creation.scope : undefined}
+          initialTemplate={'template' in creation ? creation.template : undefined}
+        />
+      )}
     </div>
   );
 };
