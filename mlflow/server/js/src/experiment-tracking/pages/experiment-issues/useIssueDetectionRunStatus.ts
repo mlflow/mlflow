@@ -1,0 +1,35 @@
+import { BadRequestError, NotFoundError, PermissionError, UnauthorizedError } from '@databricks/web-shared/errors';
+import { useQuery } from '@databricks/web-shared/query-client';
+
+import { fetchAPI, getAjaxUrl } from '../../../common/utils/FetchUtils';
+import { useActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
+import { RUNNING_POLL_INTERVAL_MS } from './detectionRunHistory';
+
+interface IssueDetectionRun {
+  status: 'running' | 'succeeded' | 'failed' | 'canceled';
+}
+
+export const useIssueDetectionRunStatus = (runId: string | undefined) => {
+  const workspace = useActiveWorkspace();
+  return useQuery<IssueDetectionRun, Error>({
+    queryKey: ['ISSUE_DETECTION_RUN_STATUS', workspace, runId],
+    queryFn: async ({ signal }) => {
+      const response: { issue_detection_run: IssueDetectionRun } = await fetchAPI(
+        getAjaxUrl(`ajax-api/3.0/mlflow/issues/detection-runs/${encodeURIComponent(runId ?? '')}`),
+        { signal },
+      );
+      return response.issue_detection_run;
+    },
+    enabled: Boolean(runId),
+    retry: (failureCount, error) =>
+      failureCount < 3 &&
+      !(
+        error instanceof BadRequestError ||
+        error instanceof NotFoundError ||
+        error instanceof PermissionError ||
+        error instanceof UnauthorizedError
+      ),
+    refetchInterval: (run, query) =>
+      run?.status === 'running' && !query.state.error ? RUNNING_POLL_INTERVAL_MS : false,
+  });
+};
