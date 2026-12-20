@@ -5,9 +5,9 @@ import os
 import uuid
 from typing import Any
 
-from sqlalchemy import case, func
+from sqlalchemy import case
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import aliased, joinedload
+from sqlalchemy.orm import joinedload
 
 from mlflow.entities import (
     FallbackConfig,
@@ -53,7 +53,6 @@ from mlflow.store.tracking._secret_cache import (
     SecretCache,
 )
 from mlflow.store.tracking.dbmodels.models import (
-    SqlExperiment,
     SqlGatewayBudgetPolicy,
     SqlGatewayEndpoint,
     SqlGatewayEndpointBinding,
@@ -63,8 +62,6 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlGatewayGuardrailConfig,
     SqlGatewayModelDefinition,
     SqlGatewaySecret,
-    SqlTraceInfo,
-    SqlTraceMetadata,
 )
 from mlflow.telemetry.events import (
     GatewayCreateBudgetPolicyEvent,
@@ -86,7 +83,6 @@ from mlflow.telemetry.events import (
     GatewayUpdateSecretEvent,
 )
 from mlflow.telemetry.track import record_usage_event
-from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.utils.crypto import (
     KEKManager,
     _encrypt_secret,
@@ -99,7 +95,7 @@ from mlflow.utils.mlflow_tags import (
 )
 from mlflow.utils.search_utils import SearchUtils
 from mlflow.utils.time import get_current_time_millis
-from mlflow.utils.validation import _parse_experiment_id
+from mlflow.utils.validation import _parse_experiment_id, _validate_gateway_traffic_weights
 
 
 def _validate_one_of(
@@ -111,6 +107,21 @@ def _validate_one_of(
             f"Exactly one of {param1_name} or {param2_name} must be provided",
             error_code=INVALID_PARAMETER_VALUE,
         )
+
+
+def _validate_endpoint_model_weights(
+    model_configs: list[GatewayEndpointModelConfig | SqlGatewayEndpointModelMapping],
+    routing_strategy: RoutingStrategy | str | None,
+) -> None:
+    _validate_gateway_traffic_weights(
+        [config.weight for config in model_configs], require_positive_total=False
+    )
+    if routing_strategy == RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT:
+        _validate_gateway_traffic_weights([
+            config.weight
+            for config in model_configs
+            if config.linkage_type == GatewayModelLinkageType.PRIMARY
+        ])
 
 
 def _validate_exclude_content(exclude_content: bool | None, usage_tracking: bool) -> None:
@@ -667,6 +678,7 @@ class SqlAlchemyGatewayStoreMixin:
                 "Endpoint must have at least one model configuration",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        _validate_endpoint_model_weights(model_configs, routing_strategy)
         _validate_exclude_content(exclude_content, usage_tracking)
 
         with self.ManagedSessionMaker(read_only=False) as session:
@@ -825,6 +837,14 @@ class SqlAlchemyGatewayStoreMixin:
             sql_endpoint = self._get_entity_or_raise(
                 session, SqlGatewayEndpoint, {"endpoint_id": endpoint_id}, "GatewayEndpoint"
             )
+
+            if model_configs is not None or routing_strategy is not None:
+                _validate_endpoint_model_weights(
+                    model_configs if model_configs is not None else sql_endpoint.model_mappings,
+                    routing_strategy
+                    if routing_strategy is not None
+                    else sql_endpoint.routing_strategy,
+                )
 
             if name is not None:
                 sql_endpoint.name = name
@@ -1017,6 +1037,10 @@ class SqlAlchemyGatewayStoreMixin:
                 "GatewayModelDefinition",
             )
 
+            _validate_endpoint_model_weights(
+                [*sql_endpoint.model_mappings, model_config], sql_endpoint.routing_strategy
+            )
+
             mapping_id = f"m-{uuid.uuid4().hex}"
             current_time = get_current_time_millis()
 
@@ -1078,8 +1102,8 @@ class SqlAlchemyGatewayStoreMixin:
             if linkage_type:
                 query = query.filter(SqlGatewayEndpointModelMapping.linkage_type == linkage_type)
 
-            sql_mapping = query.first()
-            if not sql_mapping:
+            sql_mappings = query.all()
+            if not sql_mappings:
                 sql_endpoint = (
                     self
                     ._get_query(session, SqlGatewayEndpoint)
@@ -1098,7 +1122,21 @@ class SqlAlchemyGatewayStoreMixin:
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
 
-            session.delete(sql_mapping)
+            sql_endpoint = self._get_entity_or_raise(
+                session, SqlGatewayEndpoint, {"endpoint_id": endpoint_id}, "GatewayEndpoint"
+            )
+            if sql_endpoint.routing_strategy == RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT:
+                _validate_endpoint_model_weights(
+                    [
+                        mapping
+                        for mapping in sql_endpoint.model_mappings
+                        if mapping not in sql_mappings
+                    ],
+                    sql_endpoint.routing_strategy,
+                )
+
+            for sql_mapping in sql_mappings:
+                session.delete(sql_mapping)
             self._invalidate_secret_cache()
 
     def create_endpoint_binding(
@@ -1454,53 +1492,6 @@ class SqlAlchemyGatewayStoreMixin:
                 .order_by(SqlGatewayBudgetPolicy.budget_policy_id)
                 .all()
             ]
-
-    def sum_gateway_trace_cost(
-        self,
-        start_time_ms: int,
-        end_time_ms: int,
-        workspace: str | None = None,
-        endpoint_id: str | None = None,
-        username: str | None = None,
-    ) -> float:
-        with self.ManagedSessionMaker() as session:
-            query = (
-                session
-                .query(func.coalesce(func.sum(SqlTraceInfo.total_cost), 0.0))
-                .join(
-                    SqlTraceMetadata,
-                    SqlTraceMetadata.request_id == SqlTraceInfo.request_id,
-                )
-                .filter(
-                    SqlTraceMetadata.key == TraceMetadataKey.GATEWAY_ENDPOINT_ID,
-                    SqlTraceInfo.timestamp_ms >= start_time_ms,
-                    SqlTraceInfo.timestamp_ms < end_time_ms,
-                )
-            )
-
-            if endpoint_id is not None:
-                query = query.filter(SqlTraceMetadata.value == endpoint_id)
-
-            if workspace is not None:
-                query = query.join(
-                    SqlExperiment,
-                    SqlExperiment.experiment_id == SqlTraceInfo.experiment_id,
-                ).filter(SqlExperiment.workspace == workspace)
-
-            if username is not None:
-                # Filter to traces whose recorded auth username matches the username.
-                # Uses a separate aliased join because SqlTraceMetadata is already
-                # joined above for the gateway-endpoint marker.
-                user_metadata = aliased(SqlTraceMetadata)
-                query = query.join(
-                    user_metadata,
-                    user_metadata.request_id == SqlTraceInfo.request_id,
-                ).filter(
-                    user_metadata.key == TraceMetadataKey.AUTH_USERNAME,
-                    user_metadata.value == username,
-                )
-
-            return float(query.scalar())
 
     # Guardrail APIs
 
