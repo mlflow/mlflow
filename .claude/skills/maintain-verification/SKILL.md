@@ -37,7 +37,7 @@ in docs).
 ## Pass
 
 If an argument path is passed (for example in CI), use it as `tmp_dir`; otherwise create one with
-`mktemp -d`. Always create `$tmp_dir/out/media` and `$tmp_dir/work`.
+`mktemp -d`. An optional `max_new_features=<n>` argument limits step 3's additions. Always create `$tmp_dir/out/media` and `$tmp_dir/work`.
 
 ### 0. Locate the target
 
@@ -82,8 +82,10 @@ or `git fetch --deepen=<n>`). When `gh` is available, also check recent
 `feature-verify` PR comments for `recipe_failed`, `new_gotcha`, and `unmapped` learnings. Require
 a concrete source path before calling a surface missing. Add every missing surface you
 find: put a surface that extends a mapped feature into that feature's file as a sub-feature, and
-give each new area its own feature file. Follow every rule in the map's feature entry contract,
-and prove each addition in the live pass like any other feature.
+give each new area its own feature file. With `max_new_features=<n>`, add at most `n` new feature
+files, starting with the areas that have the most user-facing commits in the window, and list the
+rest under "Deferred" in `summary.md`; the next pass's sweep finds them again. Follow every rule in
+the map's feature entry contract, and prove each addition in the live pass like any other feature.
 
 ### 4. Live pass
 

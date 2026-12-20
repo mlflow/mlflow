@@ -35,6 +35,10 @@ on:
           - high
           - xhigh
           - max
+      max_new_features:
+        description: "Most new feature files to add in this pass (blank adds every missing one)"
+        required: false
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}
@@ -103,7 +107,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.open_pr == ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 135
+    timeout-minutes: 75
     permissions:
       contents: read
     cache-mode: read
@@ -343,6 +347,7 @@ jobs:
           AGENT_BROWSER_SCREENSHOT_DIR: ${{ env.MAINTAIN_TMP_DIR }}/out/media
           MODEL: ${{ needs.gate.outputs.model }}
           EFFORT: ${{ needs.gate.outputs.effort }}
+          MAX_NEW_FEATURES: ${{ inputs.max_new_features }}
           SESSION_ID: ${{ steps.session.outputs.id }}
           # OpenTelemetry export through the telemetry proxy, as in triage.yml.
           CLAUDE_CODE_ENABLE_TELEMETRY: ${{ steps.telemetry.outcome == 'success' && '1' || '0' }}
@@ -363,6 +368,11 @@ jobs:
           OTEL_RESOURCE_ATTRIBUTES: github.run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           mkdir -p "$MAINTAIN_TMP_DIR/out/media" "$MAINTAIN_TMP_DIR/work"
+          prompt="/maintain-verification $MAINTAIN_TMP_DIR"
+          if [ -n "$MAX_NEW_FEATURES" ]; then
+            [[ "$MAX_NEW_FEATURES" =~ ^[1-9][0-9]?$ ]] || { echo "::error::max_new_features must be 1-99."; exit 1; }
+            prompt+=" max_new_features=$MAX_NEW_FEATURES"
+          fi
           token=$(cat /proc/sys/kernel/random/uuid)
           echo "::stop-commands::$token"
           # Claude Code's OTel exporter may connect to localhost:8081 directly rather than through
@@ -372,18 +382,18 @@ jobs:
             relay=(bash -c 'socat TCP-LISTEN:8081,bind=127.0.0.1,fork,reuseaddr "UNIX-CONNECT:$0" & exec "$@"' "$TELEMETRY_SOCKET")
           fi
           # WebFetch's domain safety check calls api.anthropic.com, which the sandbox cannot reach.
-          timeout --kill-after=10s 120m srt --settings "$RUNNER_TEMP/maintain-srt.json" -- \
+          timeout --kill-after=10s 60m srt --settings "$RUNNER_TEMP/maintain-srt.json" -- \
             "${relay[@]}" env -u NO_PROXY -u no_proxy claude \
             --model "$MODEL" \
             --session-id "$SESSION_ID" \
             --effort "$EFFORT" \
-            --max-budget-usd 25 \
+            --max-budget-usd 8 \
             --permission-mode auto \
             --disallowed-tools "WebSearch,WebFetch,Monitor,ScheduleWakeup" \
             --print \
             --verbose \
             --output-format stream-json \
-            "/maintain-verification $MAINTAIN_TMP_DIR" \
+            "$prompt" \
             | .claude/scripts/stream.sh "$RUNNER_TEMP/stream.jsonl" || { echo "::$token::"; exit 1; }
           echo "::$token::"
       - name: Stop gateway proxy
