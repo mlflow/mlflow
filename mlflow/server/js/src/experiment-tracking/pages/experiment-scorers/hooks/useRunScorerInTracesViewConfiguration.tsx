@@ -464,7 +464,7 @@ const RunJudgeModalImpl = ({
           <ScorerFormCreateContainer
             experimentId={experimentId}
             onClose={() => setIsCreatingScorer(false)}
-            onCreated={setSearchValue}
+            onCreated={() => setSearchValue('')}
             cancelLabel={
               <FormattedMessage
                 defaultMessage="Back to judges"
