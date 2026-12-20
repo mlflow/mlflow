@@ -558,3 +558,29 @@ def test_auto_assign_review_queue_items_passes_preview_to_store():
         item_ids=["tr-1"],
     )
     assert response.get_json() == {"items": [{"item_id": "tr-1", "assignees": ["amy", "bob"]}]}
+
+
+def test_modify_item_assignees_accepts_a_batch_and_operation():
+    body = {
+        "queue_id": "rq-1",
+        "item_ids": ["tr-1", "tr-2"],
+        "assignees": ["bob"],
+        "operation": "add",
+    }
+    items = [_item_entity(id) for id in body["item_ids"]]
+    for item in items:
+        item.assignees = ["bob"]
+    with (
+        Flask(__name__).test_request_context(method="POST", json=body),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        writer = mock_store.return_value.modify_review_queue_item_assignees
+        writer.return_value = items
+        response = _set_review_queue_item_assignees()
+
+    writer.assert_called_once_with(
+        "rq-1", item_ids=["tr-1", "tr-2"], assignees=["bob"], operation="add"
+    )
+    assert response.get_json() == {
+        "items": [{"item_id": item.item_id, "assignees": ["bob"]} for item in items]
+    }
