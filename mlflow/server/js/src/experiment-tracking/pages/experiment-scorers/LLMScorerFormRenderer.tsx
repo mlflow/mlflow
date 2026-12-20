@@ -52,6 +52,7 @@ export interface LLMScorerFormData {
 }
 
 interface LLMScorerFormRendererProps {
+  experimentId?: string;
   mode: ScorerFormMode;
   control: Control<LLMScorerFormData>;
   setValue: UseFormSetValue<LLMScorerFormData>;
@@ -539,6 +540,7 @@ const GuidelinesSection: React.FC<GuidelinesSectionProps> = ({ mode, control }) 
 };
 
 const LLMScorerFormRenderer: React.FC<LLMScorerFormRendererProps> = ({
+  experimentId,
   mode,
   control,
   setValue,
@@ -589,7 +591,9 @@ const LLMScorerFormRenderer: React.FC<LLMScorerFormRendererProps> = ({
     </>
   );
 
-  const automaticEvaluationSection = <EvaluateTracesSection control={control} mode={mode} setValue={setValue} />;
+  const automaticEvaluationSection = (
+    <EvaluateTracesSection experimentId={experimentId} control={control} mode={mode} setValue={setValue} />
+  );
 
   // In DISPLAY mode, render original flat layout without accordion
   if (mode === SCORER_FORM_MODE.DISPLAY) {

@@ -15,14 +15,16 @@ import { type ScorerFormMode, SCORER_FORM_MODE, ScorerEvaluationScope } from './
 import { hasTemplateVariable } from './utils/templateUtils';
 import { isAutoEvaluationSupported } from './utils/scorerUtils';
 import { isExpectationsTemplate } from './types';
+import { WeeklyScorerEstimate } from './WeeklyScorerEstimate';
 
 interface EvaluateTracesSectionProps {
+  experimentId?: string;
   control: Control<any>;
   mode: ScorerFormMode;
   setValue?: UseFormSetValue<any>;
 }
 
-const EvaluateTracesSection: React.FC<EvaluateTracesSectionProps> = ({ control, mode, setValue }) => {
+const EvaluateTracesSection: React.FC<EvaluateTracesSectionProps> = ({ experimentId, control, mode, setValue }) => {
   const intl = useIntl();
   const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
 
@@ -43,6 +45,7 @@ const EvaluateTracesSection: React.FC<EvaluateTracesSectionProps> = ({ control, 
     control,
     name: 'model',
   });
+  const filterString = useWatch({ control, name: 'filterString' });
   const llmTemplate = useWatch({
     control,
     name: 'llmTemplate',
@@ -146,6 +149,9 @@ const EvaluateTracesSection: React.FC<EvaluateTracesSectionProps> = ({ control, 
             />
           </Button>
 
+          {experimentId && autoEvalSupported && !isSessionLevelScorer && (
+            <WeeklyScorerEstimate experimentId={experimentId} sampleRate={sampleRate} filter={filterString} />
+          )}
           {isAdvancedOpen && (
             <div
               css={{
