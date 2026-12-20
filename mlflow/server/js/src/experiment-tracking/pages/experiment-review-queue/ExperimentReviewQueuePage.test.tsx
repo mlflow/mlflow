@@ -38,7 +38,7 @@ const makeItem = (itemId: string, queueId = 'rq-1'): ReviewQueueItem => ({
   last_update_time_ms: 1,
 });
 
-let mockReviewQueues = [queue];
+let mockReviewQueues: ReviewQueue[] = [queue];
 let mockLabelSchemas: LabelSchema[] = [];
 let mockPersonalReview: {
   sourceQueues: ReviewQueue[];
@@ -76,8 +76,9 @@ jest.mock('./hooks/useGetOrCreateUserQueueMutation', () => ({
   useGetOrCreateUserQueueMutation: () => ({ getOrCreateUserQueueAsync: jest.fn(() => Promise.resolve()) }),
 }));
 let mockCanEdit = true;
+let mockCanManage = false;
 jest.mock('./hooks/useCanManageReviews', () => ({
-  useCanManageReviews: () => false,
+  useCanManageReviews: () => mockCanManage,
   useCanEditReviews: () => mockCanEdit,
 }));
 jest.mock('../../../account/hooks', () => ({
@@ -114,6 +115,7 @@ jest.mock('../../components/experiment-page/components/traces-v3/ExperimentCusto
 }));
 // FocusedReview's own view switching is covered by FocusedReview.customView.test.tsx; the stub exposes the
 // props the page hands it so this test checks the page's wiring.
+jest.mock('./ManageQuestionsModal', () => ({ ManageQuestionsModal: () => <div>manage questions modal</div> }));
 jest.mock('./FocusedReview', () => ({
   FocusedReview: ({
     item,
@@ -252,5 +254,47 @@ describe('ExperimentReviewQueuePage', () => {
 
     expect(await screen.findByText('1 question')).toBeInTheDocument();
     expect(screen.queryByText(/focused tr-2/)).not.toBeInTheDocument();
+  });
+});
+
+describe('ExperimentReviewQueuePage empty state', () => {
+  beforeEach(() => {
+    mockReviewQueues = [];
+  });
+
+  afterEach(() => {
+    mockReviewQueues = [queue];
+    mockCanEdit = true;
+    mockCanManage = false;
+  });
+
+  it('offers queue creation and question management to a user who can do both', async () => {
+    mockCanEdit = true;
+    mockCanManage = true;
+    renderPage('');
+
+    expect(await screen.findByText('Set up human review for your traces')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New queue' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Manage questions' }));
+    expect(screen.getByText('manage questions modal')).toBeInTheDocument();
+  });
+
+  it('offers only queue creation to an editor who cannot manage questions', async () => {
+    mockCanEdit = true;
+    mockCanManage = false;
+    renderPage('');
+
+    expect(await screen.findByRole('button', { name: 'New queue' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Manage questions' })).not.toBeInTheDocument();
+  });
+
+  it('shows the onboarding text without actions to a view-only user', async () => {
+    mockCanEdit = false;
+    mockCanManage = false;
+    renderPage('');
+
+    expect(await screen.findByText('Set up human review for your traces')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New queue' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Manage questions' })).not.toBeInTheDocument();
   });
 });

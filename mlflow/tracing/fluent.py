@@ -32,6 +32,7 @@ from mlflow.tracing.constant import (
     STREAM_CHUNK_EVENT_VALUE_KEY,
     SpanAttributeKey,
     TraceMetadataKey,
+    TraceTagKey,
 )
 from mlflow.tracing.context import _USER_TRACE_CONTEXT
 from mlflow.tracing.provider import (
@@ -1550,7 +1551,7 @@ def update_current_trace(
 
         You can use this function either within a function decorated with ``@mlflow.trace`` or
         within the scope of the `with mlflow.start_span` context manager. If there is no active
-        trace found, this function will raise an exception.
+        trace found, this function logs a warning and returns without updating any trace.
 
         Using within a function decorated with `@mlflow.trace`:
 
@@ -1988,7 +1989,15 @@ def _merge_trace(
     with trace_manager.get_trace(target_trace_id) as parent_trace:
         # Order of merging is important to ensure the parent trace's metadata is
         # not overwritten by the child trace's metadata if they have the same key.
-        parent_trace.info.tags = trace.info.tags | parent_trace.info.tags
+        # MLflow system tags (e.g. mlflow.artifactLocation) describe the child trace's own
+        # storage and identity, so they must not propagate to the parent trace. Linked prompts
+        # describe the merged spans, which now belong to the parent, so they are kept.
+        child_tags = {
+            k: v
+            for k, v in trace.info.tags.items()
+            if not k.startswith("mlflow.") or k == TraceTagKey.LINKED_PROMPTS
+        }
+        parent_trace.info.tags = child_tags | parent_trace.info.tags
         parent_trace.info.trace_metadata = {
             **trace.info.request_metadata,
             **parent_trace.info.trace_metadata,

@@ -213,8 +213,8 @@ message DetectIssues {
   optional string filter_string = 2;
 
   // The model the run analyzes traces with, as "<provider>:/<model>" or "gateway:/<endpoint>".
-  // When unset, the run uses the model saved in the experiment's issue detection schedule.
-  optional string model = 3;
+  // A run doesn't use the model saved in the experiment's issue detection schedule.
+  optional string model = 3 [(validate_required) = true];
 
   // The IDs of the traces the run analyzes, all in this experiment, at most 500. Cannot be combined
   // with filter_string.
@@ -226,6 +226,11 @@ message DetectIssues {
   // started, instead of starting another. Requests with different tokens, or without one, each
   // start a run. At most 64 characters, with no control characters.
   optional string idempotency_token = 5;
+
+  // The ID of a stored AI Gateway secret the run's model calls its provider with. Only with a
+  // "<provider>:/<model>" model, and only on an MLflow tracking server. When authentication is
+  // enabled, the caller needs USE on the secret.
+  optional string secret_id = 6;
 
   message Response {
     // The run that started, or that an earlier request with the same idempotency_token started.
