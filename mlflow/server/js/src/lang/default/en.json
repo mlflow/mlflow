@@ -3151,6 +3151,10 @@
     "defaultMessage": "Grid view",
     "description": "Aria label for grid view toggle"
   },
+  "7RMD0K": {
+    "defaultMessage": "Source run artifacts",
+    "description": "Artifact browser section for the logged model’s source run"
+  },
   "7RNlsx": {
     "defaultMessage": "MLflow API documentation",
     "description": "Link to the MLflow API documentation for the Trace object"
@@ -13027,6 +13031,10 @@
     "defaultMessage": "Your changes will be lost if you leave this panel without saving.",
     "description": "Body text for the discard-unsaved-changes prompt on the dataset record side panel"
   },
+  "anSWwm": {
+    "defaultMessage": "Logged model artifacts",
+    "description": "Artifact browser section for the current logged model"
+  },
   "ap/pp3": {
     "defaultMessage": "Up to {max} options.",
     "description": "Categorical options hint"
@@ -18202,10 +18210,6 @@
   "pc3vZy": {
     "defaultMessage": "Fail",
     "description": "Label for an assessment with a 'fail' value"
-  },
-  "pcNJvo": {
-    "defaultMessage": "You're viewing artifacts assigned to a <link>logged model</link> associated with this run.",
-    "description": "Alert message to inform the user that they are viewing artifacts assigned to a logged model associated with this run."
   },
   "pcn2Ff": {
     "defaultMessage": "via endpoint:",

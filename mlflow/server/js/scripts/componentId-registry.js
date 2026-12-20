@@ -564,7 +564,6 @@ module.exports = {
   "mlflow.artifact_view.markdown_source_tooltip": "",
 
   // -- mlflow.artifacts --
-  "mlflow.artifacts.logged_model_fallback_info": "",
   "mlflow.artifacts.model_version.link": "",
   "mlflow.artifacts.model_version.status": "",
 
@@ -1418,7 +1417,6 @@ module.exports = {
   "mlflow.experiment_side_nav.assistant_tooltip": "",
 
   // -- mlflow.experiment_tracking --
-  "mlflow.experiment_tracking.artifacts.logged_model_fallback_link": "",
   "mlflow.experiment_tracking.artifacts.model_version_link": "",
   "mlflow.experiment_tracking.charts.tooltip_run_link": "",
   "mlflow.experiment_tracking.common.line_smooth_slider": "",
