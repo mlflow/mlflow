@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
@@ -47,14 +47,30 @@ export function ModelTraceExplorerLargeText({
   });
 
   useEffect(() => {
-    if (activeRow >= 0 && !scrollRef.current?.querySelector('[aria-current="true"]')) {
-      virtualizer.scrollToIndex(activeRow, { align: 'center' });
-    }
-  }, [activeRow, search, virtualizer]);
+    const region = scrollRef.current;
+    if (!region || activeRow < 0) return;
 
-  const revealMatch = useCallback((node: HTMLElement | null) => {
-    node?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, []);
+    let remainingFrames = 60;
+    let wasVisible = false;
+    const reveal = () => {
+      const mark = region.querySelector<HTMLElement>('[aria-current="true"]');
+      const line = mark?.getClientRects()[0];
+      const bounds = region.getBoundingClientRect();
+      const visible = Boolean(line && line.top >= bounds.top - 1 && line.bottom <= bounds.bottom + 1);
+      if (visible && wasVisible) return;
+      if (mark && line) {
+        const block = mark.getBoundingClientRect().height > bounds.height ? 'start' : 'nearest';
+        mark.scrollIntoView({ block, inline: 'nearest' });
+      } else {
+        virtualizer.scrollToIndex(activeRow, { align: 'start' });
+      }
+      wasVisible = visible;
+      // A wrapped row changes the estimated offset after it mounts and is measured.
+      if (--remainingFrames > 0) frame = requestAnimationFrame(reveal);
+    };
+    let frame = requestAnimationFrame(reveal);
+    return () => cancelAnimationFrame(frame);
+  }, [activeMatchIndex, activeRow, search, virtualizer]);
 
   const renderRow = (index: number) => {
     const row = rows[index];
@@ -81,7 +97,6 @@ export function ModelTraceExplorerLargeText({
         text.slice(cursor, start),
         <mark
           key={offset}
-          ref={reveal ? revealMatch : undefined}
           aria-current={reveal ? true : undefined}
           css={{
             color: theme.colors.grey800,

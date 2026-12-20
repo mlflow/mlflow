@@ -54,21 +54,25 @@ export function ModelTraceExplorerCodeSnippetBody({
   );
   const isPartialYaml = yamlPreview?.isComplete === false;
   const isSearching = Boolean(searchFilter) && !isNil(activeMatch);
+  const isLargePayload = data.length > LARGE_TRACE_TEXT_LIMIT;
   const needsSearchYaml = useMemo(
-    () => isPartialYaml && isSearching && yamlJsonMayContain(data, searchFilter),
-    [isPartialYaml, isSearching, data, searchFilter],
+    () => isPartialYaml && isSearching && !isLargePayload && yamlJsonMayContain(data, searchFilter),
+    [isPartialYaml, isSearching, isLargePayload, data, searchFilter],
   );
   const searchedYaml = useCachedPayloadResult('yaml', needsSearchYaml ? data : undefined, () =>
     needsSearchYaml ? formatJsonStringAsYaml(data) : '',
   );
   const searchableData = isYamlRenderMode ? (isPartialYaml ? searchedYaml : (yamlPreview?.text ?? eagerYaml)) : data;
+  const useLargeSearch = isLargePayload || searchableData.length > LARGE_TRACE_TEXT_LIMIT;
+  // Match indices belong to the serialized value. YAML folding can split a match across lines.
+  const searchData = useLargeSearch ? data : searchableData;
   const containsMatches = useMemo(
-    () => isSearching && searchableData.toLowerCase().includes(searchFilter),
-    [isSearching, searchFilter, searchableData],
+    () => isSearching && searchData.toLowerCase().includes(searchFilter),
+    [isSearching, searchFilter, searchData],
   );
   const [isContentLong, setIsContentLong] = useState(false);
   const [expanded, setExpanded] = useState(initialExpanded || containsMatches);
-  const needsExpandedYaml = isPartialYaml && expanded && !needsSearchYaml;
+  const needsExpandedYaml = isPartialYaml && expanded && !needsSearchYaml && !(useLargeSearch && containsMatches);
   const expandedYaml = useCachedPayloadResult('yaml', needsExpandedYaml ? data : undefined, () =>
     needsExpandedYaml ? formatJsonStringAsYaml(data) : '',
   );
@@ -135,11 +139,11 @@ export function ModelTraceExplorerCodeSnippetBody({
   const PreWithRef = useCallback((preProps: any) => <pre {...preProps} ref={snippetRef} />, []);
 
   if (containsMatches && activeMatch) {
-    if (Math.max(data.length, searchableData.length) > LARGE_TRACE_TEXT_LIMIT) {
+    if (useLargeSearch) {
       return (
         <ModelTraceExplorerLargeText
-          text={searchableData}
-          copyText={searchableData}
+          text={searchData}
+          copyText={searchData}
           searchFilter={searchFilter}
           activeMatchIndex={containsActiveMatch && !activeMatch.isKeyMatch ? activeMatch.matchIndex : undefined}
         />

@@ -88,6 +88,25 @@ describe('collapsed YAML serialization', () => {
     matchIndex: 0,
   };
 
+  it('uses serialized match positions when YAML would fold a large search value', async () => {
+    const data = JSON.stringify({ context: `${'a '.repeat(53)}needle compass ${'a '.repeat(60_000)}` }, null, 2);
+    render(
+      <ModelTraceExplorerCodeSnippetBody
+        data={data}
+        renderMode={CodeSnippetRenderMode.YAML}
+        searchFilter="needle compass"
+        activeMatch={activeMatch}
+        containsActiveMatch
+      />,
+      { wrapper: Wrapper },
+    );
+
+    const region = screen.getByRole('region', { name: 'Trace text' });
+    expect(region.querySelector('[aria-current="true"]')).toHaveTextContent('needle compass');
+    await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(global.navigator.clipboard.writeText).toHaveBeenCalledWith(data);
+  });
+
   it('shares the full dump across search, expansion and remounts under the pane cache', async () => {
     const data = JSON.stringify(records);
     const CachedWrapper = ({ children }: { children: React.ReactNode }) => (
