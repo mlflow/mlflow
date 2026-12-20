@@ -50,6 +50,13 @@ export async function listScheduledScorers(
     .catch(catchNetworkErrorIfExists) as Promise<ListScorersResponse>;
 }
 
+export async function getRegisteredScorer(experimentId: string, name: string, version: number) {
+  const params = new URLSearchParams({ experiment_id: experimentId, name, version: String(version) });
+  return fetchOrFail(getAjaxUrl(`ajax-api/3.0/mlflow/scorers/get?${params.toString()}`))
+    .then((res) => res.json())
+    .catch(catchNetworkErrorIfExists) as Promise<{ scorer: MLflowScorer }>;
+}
+
 /**
  * Update scheduled scorers for an experiment
  */

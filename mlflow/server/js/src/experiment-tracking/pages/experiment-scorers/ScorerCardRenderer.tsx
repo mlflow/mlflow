@@ -62,6 +62,7 @@ const ScorerCardOverflowMenu: React.FC<ScorerCardOverflowMenuProps> = ({ onDelet
 interface ScorerCardRendererProps {
   scorer: ScheduledScorer;
   feedbackCount?: number;
+  readOnly?: boolean;
   isExpanded: boolean;
   onCardClick: () => void;
   onExpandToggle: (e: React.MouseEvent) => void;
@@ -75,6 +76,7 @@ interface ScorerCardRendererProps {
 const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
   scorer,
   feedbackCount,
+  readOnly,
   isExpanded,
   onCardClick,
   onExpandToggle,
@@ -132,8 +134,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
             </Tag>
           </div>
           {feedbackCount !== undefined && <ScorerFeedbackCount count={feedbackCount} />}
-          {/* Metadata such as sample rate, filter string and version - only show when collapsed */}
-          {!isExpanded && (!isNil(scorer.sampleRate) || scorer.filterString || !isNil(scorer.version)) ? (
+          {(!isExpanded || readOnly) && (!isNil(scorer.sampleRate) || scorer.filterString || !isNil(scorer.version)) ? (
             <div
               css={{
                 display: 'flex',
@@ -179,24 +180,26 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
             </div>
           ) : null}
         </div>
-        <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)' }}>
-          <Tag
-            componentId="mlflow.experiment-scorers.scorer-status-tag"
-            color={getStatusTag(scorer, intl).color}
-            icon={getStatusTag(scorer, intl).icon}
-          >
-            {getStatusTag(scorer, intl).text}
-          </Tag>
-          <Button
-            componentId="codegen_no_dynamic_mlflow_web_js_src_experiment_tracking_pages_experiment_scorers_scorercardrenderer_179"
-            size="small"
-            icon={<PencilIcon />}
-            onClick={onEditClick}
-          >
-            <FormattedMessage defaultMessage="Edit" description="Edit button for judge" />
-          </Button>
-          <ScorerCardOverflowMenu onDelete={onDeleteClick} />
-        </div>
+        {!readOnly && (
+          <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)' }}>
+            <Tag
+              componentId="mlflow.experiment-scorers.scorer-status-tag"
+              color={getStatusTag(scorer, intl).color}
+              icon={getStatusTag(scorer, intl).icon}
+            >
+              {getStatusTag(scorer, intl).text}
+            </Tag>
+            <Button
+              componentId="codegen_no_dynamic_mlflow_web_js_src_experiment_tracking_pages_experiment_scorers_scorercardrenderer_179"
+              size="small"
+              icon={<PencilIcon />}
+              onClick={onEditClick}
+            >
+              <FormattedMessage defaultMessage="Edit" description="Edit button for judge" />
+            </Button>
+            <ScorerCardOverflowMenu onDelete={onDeleteClick} />
+          </div>
+        )}
       </div>
       {/* Expanded content - aligned with scorer name, display mode only */}
       {isExpanded && (
@@ -211,6 +214,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
           {scorer.type === 'llm' && (
             <LLMScorerFormRenderer
               mode={SCORER_FORM_MODE.DISPLAY}
+              hideMonitoring={readOnly}
               control={control as Control<LLMScorerFormData>}
               setValue={setValue as UseFormSetValue<LLMScorerFormData>}
               getValues={getValues as UseFormGetValues<LLMScorerFormData>}
@@ -220,6 +224,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
             <CustomCodeScorerFormRenderer
               control={control as Control<CustomCodeScorerFormData>}
               mode={SCORER_FORM_MODE.DISPLAY}
+              hideMonitoring={readOnly}
             />
           )}
         </div>

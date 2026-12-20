@@ -53,6 +53,7 @@ export interface LLMScorerFormData {
 
 interface LLMScorerFormRendererProps {
   experimentId?: string;
+  hideMonitoring?: boolean;
   mode: ScorerFormMode;
   control: Control<LLMScorerFormData>;
   setValue: UseFormSetValue<LLMScorerFormData>;
@@ -546,6 +547,7 @@ const LLMScorerFormRenderer: React.FC<LLMScorerFormRendererProps> = ({
   setValue,
   getValues,
   onScopeChange,
+  hideMonitoring,
 }) => {
   const selectedTemplate = useWatch({ control, name: 'llmTemplate' });
   const accordionRef = useRef<ScorerFormAccordionHandle>(null);
@@ -616,7 +618,7 @@ const LLMScorerFormRenderer: React.FC<LLMScorerFormRendererProps> = ({
           <OutputTypeSection mode={mode} control={control} />
         )}
         {isScorerModelSelectionEnabled() && <ModelSectionRenderer mode={mode} control={control} setValue={setValue} />}
-        <EvaluateTracesSection control={control} mode={mode} setValue={setValue} />
+        {!hideMonitoring && <EvaluateTracesSection control={control} mode={mode} setValue={setValue} />}
       </div>
     );
   }
