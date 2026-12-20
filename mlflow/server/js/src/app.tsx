@@ -45,6 +45,8 @@ const DesignTokenCompatibilityStyles = () => {
           '--db-space-6': `${theme.spacing.lg}px`,
           '--db-space-8': `${theme.spacing.xl}px`,
           '--db-size-2': `${theme.spacing.sm}px`,
+          '--db-size-3': `${theme.typography.fontSizeSm}px`,
+          '--db-size-5': '20px',
           '--db-size-4': `${theme.spacing.md}px`,
           '--db-size-6': `${theme.spacing.lg}px`,
           '--db-size-8': `${theme.spacing.xl}px`,
