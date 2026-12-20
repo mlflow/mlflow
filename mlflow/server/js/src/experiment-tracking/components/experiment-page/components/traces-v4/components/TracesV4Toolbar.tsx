@@ -18,6 +18,7 @@ import {
   type TraceFilterButtonProps,
   type ColumnSelectorOption,
   type FilterFieldDef,
+  type GenericColumnOption,
   type SortDirection,
   type ReorderableTraceColumnOption,
   type TraceColumnId,
@@ -48,6 +49,8 @@ export interface TracesV4ToolbarParams {
   columnOrder: string[];
   /** Reorders a column (drag or Ctrl+Arrow) in the column selector; moves `active` to `target`. */
   onReorderColumn: (activeColumn: string, targetColumn: string) => void;
+  /** Always-visible columns pinned before the reorderable Display options. */
+  fixedColumns?: GenericColumnOption[];
   /** Assessment column selection (dynamic, per-page) rendered as a group in the column selector. */
   assessmentColumns: TracesV4AssessmentColumns;
   /** Custom (tag + metadata) column selection (dynamic, per-page). Omit to offer no custom columns. */
@@ -215,6 +218,7 @@ export const useTracesV4ToolbarSlots = ({
   sessionLevelControl,
   columnOrder,
   onReorderColumn,
+  fixedColumns = [],
 }: TracesV4ToolbarParams): TracesV4ToolbarSlots => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
@@ -300,21 +304,34 @@ export const useTracesV4ToolbarSlots = ({
         },
         { column: name },
       );
-    return columnOrder.flatMap((id) => {
-      const standard = standardById.get(id as TraceColumnId);
-      if (standard) {
-        return [{ ...standard, reorderLabel: reorderLabelFor(columnDisplayText[id as TraceColumnId]) }];
-      }
-      const assessment = assessmentById.get(id);
-      if (assessment) {
-        return [{ ...assessment, reorderLabel: reorderLabelFor(String(assessment.label)) }];
-      }
-      return [];
-    });
+    const fixedColumnIds = new Set(fixedColumns.map(({ id }) => id));
+    return [
+      ...fixedColumns.map((option) => ({
+        ...option,
+        disabled: true,
+        reorderDisabled: true,
+        reorderLabel: reorderLabelFor(typeof option.label === 'string' ? option.label : option.id),
+      })),
+      ...columnOrder.flatMap((id) => {
+        if (fixedColumnIds.has(id)) {
+          return [];
+        }
+        const standard = standardById.get(id as TraceColumnId);
+        if (standard) {
+          return [{ ...standard, reorderLabel: reorderLabelFor(columnDisplayText[id as TraceColumnId]) }];
+        }
+        const assessment = assessmentById.get(id);
+        if (assessment) {
+          return [{ ...assessment, reorderLabel: reorderLabelFor(String(assessment.label)) }];
+        }
+        return [];
+      }),
+    ];
   }, [
     columnOrder,
     assessmentColumns.selectorOptions,
     columnDisplayText,
+    fixedColumns,
     intl,
     isGroupedBySession,
     groupedLockedColumns,

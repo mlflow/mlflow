@@ -185,7 +185,7 @@ export const ExperimentIssuesFilterControl = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              minHeight: theme.general.heightSm,
+              minHeight: `var(--db-size-8, ${theme.general.heightSm}px)`,
             }}
           >
             <Typography.Title level={4} withoutMargins>
@@ -213,9 +213,9 @@ export const ExperimentIssuesFilterControl = ({
             css={{
               display: 'flex',
               flexDirection: 'column',
-              gap: theme.spacing.md,
-              borderTop: `1px solid ${theme.colors.border}`,
-              paddingTop: theme.spacing.md,
+              gap: 'var(--db-space-4)',
+              borderTop: '1px solid var(--db-border-base)',
+              paddingTop: 'var(--db-space-4)',
             }}
           >
             <div
@@ -223,7 +223,7 @@ export const ExperimentIssuesFilterControl = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: theme.spacing.md,
+                gap: 'var(--db-space-4)',
               }}
             >
               <Typography.Text color="secondary">{severityRowLabel}</Typography.Text>
@@ -271,7 +271,7 @@ export const ExperimentIssuesFilterControl = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: theme.spacing.md,
+                gap: 'var(--db-space-4)',
               }}
             >
               <Typography.Text color="secondary">{categoryRowLabel}</Typography.Text>
@@ -337,7 +337,7 @@ export const ExperimentIssuesFilterControl = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: theme.spacing.md,
+                gap: 'var(--db-space-4)',
               }}
             >
               <Typography.Text color="secondary">{statusRowLabel}</Typography.Text>
@@ -398,7 +398,6 @@ export const ExperimentIssuesSortControl = ({
   controls: ExperimentIssuesToolbarControls;
   labeled?: boolean;
 }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { sortKey, setSortKey } = controls;
   return (
@@ -411,7 +410,7 @@ export const ExperimentIssuesSortControl = ({
             size="small"
             endIcon={<ChevronDownIcon />}
           >
-            <span css={{ display: 'inline-flex', alignItems: 'baseline', gap: theme.spacing.sm }}>
+            <span css={{ display: 'inline-flex', alignItems: 'baseline', gap: 'var(--db-space-2)' }}>
               <Typography.Text color="secondary">
                 <FormattedMessage
                   defaultMessage="Sort"
@@ -457,7 +456,6 @@ export const ExperimentIssuesSortControl = ({
 
 /** A dismissible chip for each active filter value, or nothing when no filter is set. */
 export const ExperimentIssuesFilterChips = ({ controls }: { controls: ExperimentIssuesToolbarControls }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { severities, setSeverities, categories, setCategories, statuses, setStatuses, hasActiveFilters } = controls;
 
@@ -514,7 +512,7 @@ export const ExperimentIssuesFilterChips = ({ controls }: { controls: Experiment
     return null;
   }
   return (
-    <div css={{ display: 'flex', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+    <div css={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--db-space-2)' }}>
       {severities.map((severity) =>
         chip({
           componentId: `${COMPONENT_ID}.chip.severity.${severity}`,

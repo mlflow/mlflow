@@ -15,7 +15,6 @@ export const UsageTrackingConfigurator = ({
   componentId = 'mlflow.gateway.edit-endpoint.usage-tracking',
 }: UsageTrackingConfiguratorProps) => {
   const { theme } = useDesignSystemTheme();
-
   return (
     <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
       <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
@@ -30,7 +29,7 @@ export const UsageTrackingConfigurator = ({
         </Typography.Text>
       </div>
 
-      <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
+      <Typography.Text color="secondary">
         <FormattedMessage
           defaultMessage="When enabled, all requests to this endpoint will be logged as traces. This allows you to monitor usage, debug issues, and analyze performance."
           description="Usage tracking description"

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, jest, test } from '@jest/globals';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { createEvent, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TracesTable, type TracesTableProps } from './TracesTable';
 import { TracesTableView, type TracesTableViewProps } from './TracesTableView';
@@ -449,6 +449,47 @@ describe('TracesTable comparison rows', () => {
     expect(screen.getByRole('columnheader', { name: 'Run' })).toBeVisible();
     expect(screen.queryByText('Shared input')).not.toBeInTheDocument();
     expect(screen.getAllByRole('row')).toHaveLength(4);
+  });
+
+  test('makes comparison value headers draggable while Input and Run stay fixed', async () => {
+    const onReorderColumn = jest.fn();
+    await renderWithProviders(<TracesTable {...comparisonProps({ onReorderColumn })} />);
+    const inputHeader = screen.getByRole('columnheader', { name: /Input/ });
+    const inputLabel = within(inputHeader).getByText('Input');
+    const inputPointerDown = createEvent.pointerDown(inputLabel, {
+      pointerId: 1,
+      button: 0,
+      buttons: 1,
+      clientX: 0,
+      clientY: 0,
+    });
+    Object.defineProperty(inputPointerDown, 'isPrimary', { value: true });
+    fireEvent(inputLabel, inputPointerDown);
+    fireEvent.pointerMove(document, { pointerId: 1, buttons: 1, clientX: 20, clientY: 0 });
+    expect(inputHeader).not.toHaveStyle({ backgroundColor: 'rgba(34, 114, 180, 0.08)' });
+    expect(screen.getAllByText('Input')).toHaveLength(1);
+    expect(onReorderColumn).not.toHaveBeenCalled();
+    fireEvent.pointerUp(document, { pointerId: 1, button: 0, buttons: 0, clientX: 20, clientY: 0 });
+
+    const outputHeader = screen.getByRole('columnheader', { name: /Output/ });
+    const outputLabel = within(outputHeader).getByText('Output');
+    const pointerDown = createEvent.pointerDown(outputLabel, {
+      pointerId: 2,
+      button: 0,
+      buttons: 1,
+      clientX: 0,
+      clientY: 0,
+    });
+    Object.defineProperty(pointerDown, 'isPrimary', { value: true });
+    fireEvent(outputLabel, pointerDown);
+    fireEvent.pointerMove(document, { pointerId: 2, buttons: 1, clientX: 20, clientY: 0 });
+
+    expect(outputHeader).toHaveStyle({ backgroundColor: 'rgba(34, 114, 180, 0.08)' });
+    await waitFor(() => expect(screen.getAllByText('Output')).toHaveLength(2));
+    expect(screen.getByRole('columnheader', { name: 'Run' })).not.toHaveStyle({
+      backgroundColor: 'rgba(34, 114, 180, 0.08)',
+    });
+    fireEvent.pointerUp(document, { pointerId: 2, button: 0, buttons: 0, clientX: 20, clientY: 0 });
   });
 
   describe('comparison Run column', () => {

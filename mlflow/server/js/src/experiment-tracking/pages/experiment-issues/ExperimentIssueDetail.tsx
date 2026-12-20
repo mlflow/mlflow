@@ -46,17 +46,17 @@ export const ExperimentIssueDetailHeader = ({
     issue.severity === 'high' ? 'error' : issue.severity === 'medium' ? 'warning' : 'secondary';
 
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
-      <div css={{ display: 'flex', alignItems: 'flex-start', gap: theme.spacing.md }}>
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
+      <div css={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--db-space-4)' }}>
         <div css={{ flex: 1, minWidth: 0 }}>
-          <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm, minWidth: 0 }}>
+          <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)', minWidth: 0 }}>
             <IssueCompletionIcon status={issue.status} />
             <Typography.Title level={3} withoutMargins>
               {issue.name}
             </Typography.Title>
           </div>
         </div>
-        <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs, flexShrink: 0 }}>
+        <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)', flexShrink: 0 }}>
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <Button
@@ -102,7 +102,7 @@ export const ExperimentIssueDetailHeader = ({
           </DropdownMenu.Root>
         </div>
       </div>
-      <div css={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+      <div css={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--db-space-2)' }}>
         {issue.severity && (
           <Typography.Text bold color={severityColor}>
             {intl.formatMessage(SEVERITY_LABELS[issue.severity ?? 'not_an_issue'])}
@@ -123,9 +123,8 @@ export const ExperimentIssueDetailHeader = ({
  * image URL can't send data out from every reader's browser.
  */
 export const ExperimentIssueDescription = ({ description }: { description: string }) => {
-  const { theme } = useDesignSystemTheme();
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
       <IssueDetailSectionTitle>
         <FormattedMessage
           defaultMessage="Description"
