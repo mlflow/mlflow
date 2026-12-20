@@ -245,7 +245,11 @@ class Routes {
   }
 
   static getExperimentPageTabSingleChatSessionRoute(experimentId: string, sessionId: string) {
-    return generatePath(RoutePaths.experimentPageTabSingleChatSession, { experimentId, sessionId });
+    // generatePath does not encode params; useParams decodes them, so encode here to keep `/`, `#`, `?`, `%` intact.
+    return generatePath(RoutePaths.experimentPageTabSingleChatSession, {
+      experimentId,
+      sessionId: encodeURIComponent(sessionId),
+    });
   }
 
   static getExperimentPageDatasetDetailRoute(experimentId: string, datasetId: string) {

@@ -8,7 +8,6 @@ import {
   decodeViewColumns,
   decodeViewColumnOrder,
   getTraceV4SavedViewShareUrl,
-  getTraceV4SavedViewTagKey,
   getTraceV4SavedViewIdFromTagKey,
   urlHasCapturedV4ViewState,
   TRACE_V4_SAVED_VIEW_TAG_PREFIX,
@@ -49,12 +48,6 @@ describe('applyV4ViewQuery', () => {
 });
 
 describe('tracesV4SavedViewState tag-key helpers', () => {
-  test('round-trips a view id through the tag key', () => {
-    const key = getTraceV4SavedViewTagKey('abc');
-    expect(key).toBe(`${TRACE_V4_SAVED_VIEW_TAG_PREFIX}abc`);
-    expect(getTraceV4SavedViewIdFromTagKey(key)).toBe('abc');
-  });
-
   test('a key that is exactly the prefix (no id) is not a saved-view key', () => {
     expect(getTraceV4SavedViewIdFromTagKey(TRACE_V4_SAVED_VIEW_TAG_PREFIX)).toBeNull();
   });
@@ -72,7 +65,7 @@ describe('captureV4ViewState', () => {
   test('captures the whitelisted URL view params and drops the transient ones', () => {
     const state = captureV4ViewState(
       params(
-        'q=refund&sort=duration&dir=asc&pageSize=50&page=3&traceId=abc123&startTimeLabel=LAST_7_DAYS&groupBy=session',
+        'q=refund&sort=duration&dir=asc&pageSize=50&page=3&traceId=abc123&spanId=child&startTimeLabel=LAST_7_DAYS&groupBy=session&sessionLevel=1',
       ),
       ['start_time', 'input', 'duration'],
     );
@@ -86,9 +79,11 @@ describe('captureV4ViewState', () => {
     expect(out.get('startTimeLabel')).toBe('LAST_7_DAYS');
     // Session grouping is a URL-backed view param, so it round-trips like the rest.
     expect(out.get('groupBy')).toBe('session');
+    expect(out.get('sessionLevel')).toBe('1');
     // Transient state is never part of a saved view.
     expect(out.get('page')).toBeNull();
     expect(out.get('traceId')).toBeNull();
+    expect(out.get('spanId')).toBeNull();
   });
 
   test('preserves repeatable tag filters in order', () => {
@@ -170,14 +165,6 @@ describe('captureV4ViewState', () => {
     expect(state.single.cols).toBe('start_time,input'); // live columns win, not the URL's cols
     const out = params(buildV4ViewQuery(state, 'view-b'));
     expect(out.get(TRACE_V4_SHARE_URL_PARAM_KEY)).toBe('view-b'); // the new id, not the old one
-  });
-});
-
-describe('buildV4ViewQuery', () => {
-  test('always sets the share key to the given view id', () => {
-    const state = captureV4ViewState(params('q=x'), ['start_time']);
-    const out = params(buildV4ViewQuery(state, 'my-id'));
-    expect(out.get(TRACE_V4_SHARE_URL_PARAM_KEY)).toBe('my-id');
   });
 });
 

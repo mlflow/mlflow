@@ -3,7 +3,7 @@
 Use `--input-mode human` on local MLflow URLs, and initialize each session on its first `open`:
 
 ```bash
-agent-browser --session verify --input-mode human \
+agent-browser --session review --input-mode human \
   --init-script "$trusted_checkout/.claude/scripts/browser-init.js" open <url>
 ```
 
@@ -14,8 +14,8 @@ stores the system preference, so the starting theme varies and `set media dark` 
 afterwards. Set the key and reload for each theme, `true` for dark and `false` for light:
 
 ```bash
-agent-browser --session verify storage local set _mlflow_dark_mode_toggle_enabled true
-agent-browser --session verify reload
+agent-browser --session review storage local set _mlflow_dark_mode_toggle_enabled true
+agent-browser --session review reload
 ```
 
 Capture each theme under its own name, such as `<name>-light.png` and `<name>-dark.png`, and
@@ -34,7 +34,7 @@ on the base and the PR.
 Capture a screenshot when it shows the result of a check, and look at it before citing it:
 
 ```bash
-agent-browser --session verify screenshot "$tmp_dir/out/media/<name>.png"
+agent-browser --session review screenshot "$tmp_dir/out/media/<name>.png"
 ```
 
 ## Recordings
@@ -49,9 +49,9 @@ agent-browser --session verify screenshot "$tmp_dir/out/media/<name>.png"
 4. Replay while recording:
 
 ```bash
-agent-browser --session verify record start "$tmp_dir/out/media/<name>.mp4" --cursor --contact-sheet
-timeout 120 agent-browser --session verify batch --bail < "$tmp_dir/work/steps.json"
-agent-browser --session verify record stop
+agent-browser --session review record start "$tmp_dir/out/media/<name>.mp4" --cursor --contact-sheet
+timeout 120 agent-browser --session review batch --bail < "$tmp_dir/work/steps.json"
+agent-browser --session review record stop
 ```
 
 Add captions and short waits around subtle actions such as Back or key presses, so a viewer can

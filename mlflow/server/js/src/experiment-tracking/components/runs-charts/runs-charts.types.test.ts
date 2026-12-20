@@ -236,6 +236,69 @@ describe('RunsChartsCardConfig.getBaseChartAndSectionConfigs', () => {
   });
 });
 
+describe('RunsChartsCardConfig.updateChartAndSectionConfigs', () => {
+  const createRunData = (uuid: string, step: number): RunsChartsRunData => ({
+    uuid,
+    displayName: uuid,
+    metrics: { eval_MAE: { key: 'eval_MAE', value: 0.5, step, timestamp: 0 } },
+    params: {},
+    tags: {},
+    images: {},
+  });
+
+  const getChartType = (charts: RunsChartsCardConfig[]) =>
+    charts.find((chart) => 'metricKey' in chart && chart.metricKey === 'eval_MAE')?.type;
+
+  const updateCharts = (initialRunsData: RunsChartsRunData[], runsData: RunsChartsRunData[]) => {
+    const { resultChartSet, resultSectionSet } = RunsChartsCardConfig.getBaseChartAndSectionConfigs({
+      runsData: initialRunsData,
+    });
+    return RunsChartsCardConfig.updateChartAndSectionConfigs({
+      compareRunCharts: resultChartSet,
+      compareRunSections: resultSectionSet,
+      runsData,
+      isAccordionReordered: false,
+    });
+  };
+
+  test('converts a generated bar chart to a line chart when a run has multiple steps', () => {
+    const { resultChartSet, isResultUpdated } = updateCharts(
+      [createRunData('run_a', 0)],
+      [createRunData('run_a', 0), createRunData('run_b', 4)],
+    );
+
+    expect(isResultUpdated).toBe(true);
+    expect(getChartType(resultChartSet)).toBe(RunsChartType.LINE);
+  });
+
+  test('converts a generated line chart back to a bar chart when no run has multiple steps', () => {
+    const { resultChartSet, isResultUpdated } = updateCharts(
+      [createRunData('run_a', 0), createRunData('run_b', 4)],
+      [createRunData('run_a', 0)],
+    );
+
+    expect(isResultUpdated).toBe(true);
+    expect(getChartType(resultChartSet)).toBe(RunsChartType.BAR);
+  });
+
+  test('does not change the type of a user-configured chart', () => {
+    const { resultChartSet, resultSectionSet } = RunsChartsCardConfig.getBaseChartAndSectionConfigs({
+      runsData: [createRunData('run_a', 4)],
+    });
+    const userConfiguredCharts = resultChartSet.map((chart) => ({ ...chart, isGenerated: false }));
+
+    const { resultChartSet: updatedChartSet, isResultUpdated } = RunsChartsCardConfig.updateChartAndSectionConfigs({
+      compareRunCharts: userConfiguredCharts,
+      compareRunSections: resultSectionSet,
+      runsData: [createRunData('run_a', 0)],
+      isAccordionReordered: false,
+    });
+
+    expect(isResultUpdated).toBe(false);
+    expect(getChartType(updatedChartSet)).toBe(RunsChartType.LINE);
+  });
+});
+
 describe('RunsChartsCardConfig.getDisplayNameForUpdatedMetricSelection', () => {
   test('preserves the display name when a legacy chart selection is normalized', () => {
     const config = new RunsChartsBarCardConfig(true);

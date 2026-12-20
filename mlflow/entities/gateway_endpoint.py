@@ -132,7 +132,8 @@ class GatewayEndpointModelConfig(_MlflowObject):
     Args:
         model_definition_id: ID of the model definition to attach.
         linkage_type: Type of linkage (PRIMARY or FALLBACK).
-        weight: Routing weight for traffic distribution (default 1.0).
+        weight: Finite, non-negative routing weight (default 1.0). Traffic-split endpoints
+            require at least one primary model with a positive weight.
         fallback_order: Order for fallback attempts (only for FALLBACK linkages, None for PRIMARY).
     """
 
@@ -345,6 +346,11 @@ class GatewayEndpoint(_MlflowObject):
         fallback_config: Fallback configuration entity (if routing_strategy is FALLBACK).
         experiment_id: ID of the MLflow experiment where traces for this endpoint are logged.
         usage_tracking: Whether usage tracking is enabled for this endpoint.
+        exclude_content: Whether request/response content is excluded from traces.
+            When True, prompts, messages, and model responses are redacted from
+            traces while usage metadata (token counts, latency, status) is kept.
+            Calls that guardrails make to other gateway endpoints (``gateway:/`` judge
+            models, sanitization action endpoints) follow those endpoints' own setting.
         workspace: Workspace that owns the endpoint.
     """
 
@@ -360,6 +366,7 @@ class GatewayEndpoint(_MlflowObject):
     fallback_config: FallbackConfig | None = None
     experiment_id: str | None = None
     usage_tracking: bool = True
+    exclude_content: bool = False
     workspace: str | None = None
 
     def __post_init__(self):
@@ -386,6 +393,7 @@ class GatewayEndpoint(_MlflowObject):
             proto.experiment_id = self.experiment_id
 
         proto.usage_tracking = self.usage_tracking
+        proto.exclude_content = self.exclude_content
 
         return proto
 
@@ -421,6 +429,7 @@ class GatewayEndpoint(_MlflowObject):
             fallback_config=fallback_config,
             experiment_id=experiment_id,
             usage_tracking=usage_tracking,
+            exclude_content=proto.exclude_content,
         )
 
 

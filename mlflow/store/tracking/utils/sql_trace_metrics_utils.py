@@ -439,6 +439,22 @@ def _get_column_to_aggregate(view_type: MetricViewType, metric_name: str) -> Col
     )
 
 
+# The value column holds JSON text, where the same number is `4` when logged as an int and `4.0`
+# when logged as a float, or through a client or server that turns an int into a float. Dropping
+# a trailing `.0` puts them in one group. The constants are inlined rather than bound, because
+# MSSQL requires the same SQL text in SELECT and GROUP BY.
+_ASSESSMENT_VALUE_DIMENSION = case(
+    (
+        and_(
+            SqlAssessments.is_numeric_value == true(),
+            SqlAssessments.value.like(literal_column("'%.0'")),
+        ),
+        func.replace(SqlAssessments.value, literal_column("'.0'"), literal_column("''")),
+    ),
+    else_=SqlAssessments.value,
+)
+
+
 def _apply_dimension_to_query(
     query: Query, dimension: str, view_type: MetricViewType, db_type: str
 ) -> tuple[Query, Column]:
@@ -488,7 +504,7 @@ def _apply_dimension_to_query(
                         AssessmentMetricDimensionKey.ASSESSMENT_NAME
                     )
                 case AssessmentMetricDimensionKey.ASSESSMENT_VALUE:
-                    return query, SqlAssessments.value.label(
+                    return query, _ASSESSMENT_VALUE_DIMENSION.label(
                         AssessmentMetricDimensionKey.ASSESSMENT_VALUE
                     )
     raise MlflowException.invalid_parameter_value(
