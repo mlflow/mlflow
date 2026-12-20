@@ -2493,6 +2493,11 @@ module.exports = {
   "mlflow.trace-analysis.analyze": "",
   "mlflow.trace-analysis.error": "",
 
+  // -- mlflow.trace-assessment-schema --
+  "mlflow.trace-assessment-schema.load-error": "",
+  "mlflow.trace-assessment-schema.picker": "",
+  "mlflow.trace-assessment-schema.save-error": "",
+
   // -- mlflow.trace-comparison --
   "mlflow.trace-comparison.review": "",
   "mlflow.trace-comparison.review-tooltip": "",

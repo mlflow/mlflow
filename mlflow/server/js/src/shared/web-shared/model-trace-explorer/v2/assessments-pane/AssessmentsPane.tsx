@@ -1,3 +1,4 @@
+import { TraceAssessmentSchemaSections } from '@mlflow/mlflow/src/experiment-tracking/components/label-schemas/TraceAssessmentSchemaSections';
 import { uniqBy } from 'lodash';
 import { useMemo, type ReactNode } from 'react';
 
@@ -7,6 +8,7 @@ import { FormattedMessage } from '@databricks/i18n';
 import { ASSESSMENT_PANE_MIN_WIDTH } from '../../assessments-pane/AssessmentsPane.utils';
 import { isEvaluatingTracesInDetailsViewEnabled, shouldUseTracesV4API } from '../../FeatureUtils';
 import type { Assessment, ExpectationAssessment, FeedbackAssessment } from '../ModelTrace.types';
+import { useModelTraceExplorerContext } from '../ModelTraceExplorerContext';
 import { useModelTraceExplorerViewControls } from '../ModelTraceExplorerViewStateContext';
 import { useTraceCachedActions } from '../../hooks/useTraceCachedActions';
 import { AssessmentsPaneExpectationsSection } from '../../assessments-pane/AssessmentsPaneExpectationsSection';
@@ -66,6 +68,7 @@ export const AssessmentsPane = ({
     return { feedbacks, expectations };
   }, [allAssessments]);
 
+  const { experimentId } = useModelTraceExplorerContext();
   const runJudgeConfiguration = useModelTraceExplorerRunJudgesContext();
 
   return (
@@ -119,6 +122,9 @@ export const AssessmentsPane = ({
           {traceAnalysis}
           <Spacer size="sm" shrinks={false} />
         </>
+      )}
+      {experimentId && !activeSpanId && !sessionId && (
+        <TraceAssessmentSchemaSections key={experimentId} experimentId={experimentId} />
       )}
       <AssessmentsPaneFeedbackSection
         enableRunScorer={
