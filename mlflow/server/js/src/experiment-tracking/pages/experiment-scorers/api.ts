@@ -59,6 +59,7 @@ export interface MLflowScorer {
   serialized_scorer: string;
   creation_time: number;
   scorer_id: string;
+  tags?: Record<string, string>;
 }
 
 /**
