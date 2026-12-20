@@ -13,6 +13,7 @@ import { FormattedMessage, useIntl } from 'react-intl';
 
 import { Link } from '../../../common/utils/RoutingUtils';
 import { IssueDetectionIllustration } from './IssueDetectionIllustration';
+import { IssueDetectionIntroPreview } from './IssueDetectionIntroPreview';
 
 const IssueDetectionExampleBubbles = () => {
   const { theme } = useDesignSystemTheme();
@@ -189,10 +190,17 @@ export const ExperimentIssuesEmptyState = ({
           description: 'Experiment issues tab > Empty state action to run issue detection',
         });
 
+  const showIntro =
+    !runHistoryRoute &&
+    !hasCompletedDetectionRuns &&
+    !hasTimedOutDetectionRun &&
+    !hasFailedDetectionRun &&
+    !isCleanScan;
+
   return (
     <Empty
       dangerouslyAppendEmotionCSS={{ transform: `translateY(-${theme.spacing.md}px)` }}
-      image={<IssueDetectionExampleBubbles />}
+      image={showIntro ? <IssueDetectionIntroPreview /> : <IssueDetectionExampleBubbles />}
       title={
         <span css={{ display: 'block', marginBottom: theme.spacing.xs }}>
           {isCleanScan ? (

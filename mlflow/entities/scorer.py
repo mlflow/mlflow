@@ -30,6 +30,7 @@ class ScorerVersion(_MlflowObject):
         serialized_scorer (str): JSON-serialized string containing the scorer's metadata and code.
         creation_time (int): Unix timestamp (in milliseconds) when this version was created.
         scorer_id (str, optional): The unique identifier for the scorer.
+        tags (dict[str, str], optional): Tags shared by all versions of the scorer.
 
     Example:
         .. code-block:: python
@@ -58,6 +59,7 @@ class ScorerVersion(_MlflowObject):
         serialized_scorer: str,
         creation_time: int,
         scorer_id: str | None = None,
+        tags: dict[str, str] | None = None,
     ) -> None:
         self._experiment_id = experiment_id
         self._scorer_name = scorer_name
@@ -65,6 +67,7 @@ class ScorerVersion(_MlflowObject):
         self._serialized_scorer = serialized_scorer
         self._creation_time = creation_time
         self._scorer_id = scorer_id
+        self._tags = dict(tags or {})
 
     @property
     def experiment_id(self) -> str:
@@ -141,6 +144,15 @@ class ScorerVersion(_MlflowObject):
             str: The unique identifier (UUID) for the scorer, or None if not available.
         """
         return self._scorer_id
+
+    @property
+    def tags(self) -> dict[str, str]:
+        """The registered scorer's tags, shared across versions.
+
+        The SQLAlchemy store populates these tags. The Python REST store does not
+        deserialize tags from the tracking server's scorer responses yet.
+        """
+        return self._tags
 
     @classmethod
     def from_proto(cls, proto: ProtoScorer) -> "ScorerVersion":

@@ -6,19 +6,18 @@ import { chunk } from 'lodash';
 const MAX_PARALLEL_REQUESTS = 20;
 
 // TODO: migrate this to the batch get traces API in a shared location when it is available
+export const fetchDatasetTraces = async (traceIds: string[]) => {
+  const results = [];
+  for (const ids of chunk(traceIds, MAX_PARALLEL_REQUESTS)) {
+    const traces = await Promise.all(ids.map((traceId) => getTrace(traceId)));
+    results.push(...traces);
+  }
+  return results;
+};
+
 export const useFetchTraces = ({ traceIds }: { traceIds: string[] }) => {
   return useQuery({
     queryKey: [FETCH_TRACES_QUERY_KEY, traceIds],
-    queryFn: async ({ queryKey: [, traceIds] }) => {
-      const chunks = chunk(traceIds, MAX_PARALLEL_REQUESTS);
-
-      const results = [];
-      for (const chunk of chunks) {
-        const traces = await Promise.all(chunk.map((traceId) => getTrace(traceId)));
-        results.push(...traces);
-      }
-
-      return results;
-    },
+    queryFn: () => fetchDatasetTraces(traceIds),
   });
 };
