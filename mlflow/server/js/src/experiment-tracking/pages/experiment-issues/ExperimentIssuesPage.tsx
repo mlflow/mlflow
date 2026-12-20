@@ -359,6 +359,7 @@ const ExperimentIssuesContent = ({ experimentId, workspace }: { experimentId: st
         <div css={{ flexShrink: 0, paddingBottom: theme.spacing.md, borderBottom: `1px solid ${theme.colors.border}` }}>
           <ExperimentIssuesActionBar
             experimentId={experimentId}
+            showNextSteps={hasShownIssues.current}
             controls={controls}
             searchInput={controls.search.input}
             onSearchInputChange={controls.search.setInput}

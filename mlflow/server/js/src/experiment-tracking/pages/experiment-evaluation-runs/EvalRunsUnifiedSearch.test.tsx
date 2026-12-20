@@ -69,7 +69,12 @@ describe('EvalRunsUnifiedSearch', () => {
           { key: 'agent_tokens/mean', value: 42 },
         ],
       },
-      inputs: { datasetInputs: [{ dataset: { name: 'returns-dataset' } }] },
+      inputs: {
+        datasetInputs: [
+          { dataset: { name: 'inline-returns', source: '{}' } },
+          { dataset: { name: 'returns-dataset', source: JSON.stringify({ dataset_id: 'd-returns' }) } },
+        ],
+      },
     } as RunEntity;
     renderWithDesignSystem(<Harness runs={[observedRun]} />);
 

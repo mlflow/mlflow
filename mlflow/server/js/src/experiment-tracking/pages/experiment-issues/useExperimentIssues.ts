@@ -71,15 +71,15 @@ export const useExperimentIssue = (experimentId: string, issueId?: string) => {
   });
 };
 
-export const useHasExperimentIssues = (experimentId: string, enabled: boolean) => {
+export const useHasExperimentIssues = (experimentId: string, enabled: boolean, status?: IssueStatus) => {
   const workspace = useActiveWorkspace();
   return useQuery<IssuesPage, Error>({
-    queryKey: [...issueListKey(workspace, experimentId), 'any'],
+    queryKey: [...issueListKey(workspace, experimentId), 'any', status],
     queryFn: ({ signal }) =>
       fetchAPI(getAjaxUrl('ajax-api/3.0/mlflow/issues/search'), {
         method: 'POST',
         signal,
-        body: { experiment_id: experimentId, max_results: 1, view: 'basic' },
+        body: { experiment_id: experimentId, max_results: 1, view: 'basic', statuses: status ? [status] : undefined },
       }),
     enabled,
     retry: false,
