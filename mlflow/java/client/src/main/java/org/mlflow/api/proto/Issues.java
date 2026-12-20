@@ -18553,30 +18553,30 @@ public final class Issues {
     /**
      * <pre>
      * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-     * When unset, the run uses the model saved in the experiment's issue detection schedule.
+     * A run doesn't use the model saved in the experiment's issue detection schedule.
      * </pre>
      *
-     * <code>optional string model = 3;</code>
+     * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
      * @return Whether the model field is set.
      */
     boolean hasModel();
     /**
      * <pre>
      * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-     * When unset, the run uses the model saved in the experiment's issue detection schedule.
+     * A run doesn't use the model saved in the experiment's issue detection schedule.
      * </pre>
      *
-     * <code>optional string model = 3;</code>
+     * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
      * @return The model.
      */
     java.lang.String getModel();
     /**
      * <pre>
      * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-     * When unset, the run uses the model saved in the experiment's issue detection schedule.
+     * A run doesn't use the model saved in the experiment's issue detection schedule.
      * </pre>
      *
-     * <code>optional string model = 3;</code>
+     * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
      * @return The bytes for model.
      */
     com.google.protobuf.ByteString
@@ -19666,10 +19666,10 @@ public final class Issues {
     /**
      * <pre>
      * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-     * When unset, the run uses the model saved in the experiment's issue detection schedule.
+     * A run doesn't use the model saved in the experiment's issue detection schedule.
      * </pre>
      *
-     * <code>optional string model = 3;</code>
+     * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
      * @return Whether the model field is set.
      */
     @java.lang.Override
@@ -19679,10 +19679,10 @@ public final class Issues {
     /**
      * <pre>
      * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-     * When unset, the run uses the model saved in the experiment's issue detection schedule.
+     * A run doesn't use the model saved in the experiment's issue detection schedule.
      * </pre>
      *
-     * <code>optional string model = 3;</code>
+     * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
      * @return The model.
      */
     @java.lang.Override
@@ -19703,10 +19703,10 @@ public final class Issues {
     /**
      * <pre>
      * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-     * When unset, the run uses the model saved in the experiment's issue detection schedule.
+     * A run doesn't use the model saved in the experiment's issue detection schedule.
      * </pre>
      *
-     * <code>optional string model = 3;</code>
+     * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
      * @return The bytes for model.
      */
     @java.lang.Override
@@ -20621,10 +20621,10 @@ public final class Issues {
       /**
        * <pre>
        * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-       * When unset, the run uses the model saved in the experiment's issue detection schedule.
+       * A run doesn't use the model saved in the experiment's issue detection schedule.
        * </pre>
        *
-       * <code>optional string model = 3;</code>
+       * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
        * @return Whether the model field is set.
        */
       public boolean hasModel() {
@@ -20633,10 +20633,10 @@ public final class Issues {
       /**
        * <pre>
        * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-       * When unset, the run uses the model saved in the experiment's issue detection schedule.
+       * A run doesn't use the model saved in the experiment's issue detection schedule.
        * </pre>
        *
-       * <code>optional string model = 3;</code>
+       * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
        * @return The model.
        */
       public java.lang.String getModel() {
@@ -20656,10 +20656,10 @@ public final class Issues {
       /**
        * <pre>
        * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-       * When unset, the run uses the model saved in the experiment's issue detection schedule.
+       * A run doesn't use the model saved in the experiment's issue detection schedule.
        * </pre>
        *
-       * <code>optional string model = 3;</code>
+       * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
        * @return The bytes for model.
        */
       public com.google.protobuf.ByteString
@@ -20678,10 +20678,10 @@ public final class Issues {
       /**
        * <pre>
        * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-       * When unset, the run uses the model saved in the experiment's issue detection schedule.
+       * A run doesn't use the model saved in the experiment's issue detection schedule.
        * </pre>
        *
-       * <code>optional string model = 3;</code>
+       * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
        * @param value The model to set.
        * @return This builder for chaining.
        */
@@ -20698,10 +20698,10 @@ public final class Issues {
       /**
        * <pre>
        * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-       * When unset, the run uses the model saved in the experiment's issue detection schedule.
+       * A run doesn't use the model saved in the experiment's issue detection schedule.
        * </pre>
        *
-       * <code>optional string model = 3;</code>
+       * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
        * @return This builder for chaining.
        */
       public Builder clearModel() {
@@ -20713,10 +20713,10 @@ public final class Issues {
       /**
        * <pre>
        * The model the run analyzes traces with, as "&lt;provider&gt;:/&lt;model&gt;" or "gateway:/&lt;endpoint&gt;".
-       * When unset, the run uses the model saved in the experiment's issue detection schedule.
+       * A run doesn't use the model saved in the experiment's issue detection schedule.
        * </pre>
        *
-       * <code>optional string model = 3;</code>
+       * <code>optional string model = 3 [(.mlflow.validate_required) = true];</code>
        * @param value The bytes for model to set.
        * @return This builder for chaining.
        */
@@ -24051,20 +24051,20 @@ public final class Issues {
       "unt\030\003 \001(\003\"\207\001\n\021IssueDetectionRun\022\016\n\006run_i" +
       "d\030\001 \001(\t\022\025\n\rexperiment_id\030\002 \001(\t\022\016\n\006status" +
       "\030\003 \001(\t\022\022\n\nstart_time\030\004 \001(\003\022\020\n\010end_time\030\005" +
-      " \001(\003\022\025\n\rerror_message\030\006 \001(\t\"\335\001\n\014DetectIs" +
+      " \001(\003\022\025\n\rerror_message\030\006 \001(\t\"\343\001\n\014DetectIs" +
       "sues\022\033\n\rexperiment_id\030\001 \001(\tB\004\370\206\031\001\022\025\n\rfil" +
-      "ter_string\030\002 \001(\t\022\r\n\005model\030\003 \001(\t\022\021\n\ttrace" +
-      "_ids\030\004 \003(\t\022\031\n\021idempotency_token\030\005 \001(\t\022\021\n" +
-      "\tsecret_id\030\006 \001(\t\032I\n\010Response\022=\n\023issue_de" +
-      "tection_run\030\001 \001(\0132 .mlflow.issues.IssueD" +
-      "etectionRun\"w\n\024GetIssueDetectionRun\022\024\n\006r" +
-      "un_id\030\001 \001(\tB\004\370\206\031\001\032I\n\010Response\022=\n\023issue_d" +
-      "etection_run\030\001 \001(\0132 .mlflow.issues.Issue" +
-      "DetectionRun\"z\n\027CancelIssueDetectionRun\022" +
-      "\024\n\006run_id\030\001 \001(\tB\004\370\206\031\001\032I\n\010Response\022=\n\023iss" +
-      "ue_detection_run\030\001 \001(\0132 .mlflow.issues.I" +
-      "ssueDetectionRunB\031\n\024org.mlflow.api.proto" +
-      "\220\001\001"
+      "ter_string\030\002 \001(\t\022\023\n\005model\030\003 \001(\tB\004\370\206\031\001\022\021\n" +
+      "\ttrace_ids\030\004 \003(\t\022\031\n\021idempotency_token\030\005 " +
+      "\001(\t\022\021\n\tsecret_id\030\006 \001(\t\032I\n\010Response\022=\n\023is" +
+      "sue_detection_run\030\001 \001(\0132 .mlflow.issues." +
+      "IssueDetectionRun\"w\n\024GetIssueDetectionRu" +
+      "n\022\024\n\006run_id\030\001 \001(\tB\004\370\206\031\001\032I\n\010Response\022=\n\023i" +
+      "ssue_detection_run\030\001 \001(\0132 .mlflow.issues" +
+      ".IssueDetectionRun\"z\n\027CancelIssueDetecti" +
+      "onRun\022\024\n\006run_id\030\001 \001(\tB\004\370\206\031\001\032I\n\010Response\022" +
+      "=\n\023issue_detection_run\030\001 \001(\0132 .mlflow.is" +
+      "sues.IssueDetectionRunB\031\n\024org.mlflow.api" +
+      ".proto\220\001\001"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,

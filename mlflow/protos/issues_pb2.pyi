@@ -572,7 +572,7 @@ class DetectIssues(_message.Message):
     """
     model: _builtins.str
     """The model the run analyzes traces with, as "<provider>:/<model>" or "gateway:/<endpoint>".
-    When unset, the run uses the model saved in the experiment's issue detection schedule.
+    A run doesn't use the model saved in the experiment's issue detection schedule.
     """
     idempotency_token: _builtins.str
     """A token the caller generates to make the request safe to retry, such as a random UUID: a new

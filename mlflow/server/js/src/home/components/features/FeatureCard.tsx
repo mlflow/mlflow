@@ -1,16 +1,15 @@
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 import type { FeatureDefinition } from './feature-definitions';
-import { useHomePageViewState } from '../../HomePageViewStateContext';
 import { Link } from '../../../common/utils/RoutingUtils';
 
 interface FeatureCardProps {
   feature: FeatureDefinition;
   componentId: string;
+  onOpen?: () => void;
 }
 
-export const FeatureCard = ({ feature, componentId }: FeatureCardProps) => {
+export const FeatureCard = ({ feature, componentId, onOpen }: FeatureCardProps) => {
   const { theme } = useDesignSystemTheme();
-  const { openLogTracesDrawer } = useHomePageViewState();
 
   const containerStyles = {
     overflow: 'hidden',
@@ -85,7 +84,7 @@ export const FeatureCard = ({ feature, componentId }: FeatureCardProps) => {
     minWidth: 240,
   };
 
-  if (feature.hasDrawer) {
+  if (onOpen) {
     return (
       <Link
         componentId={componentId}
@@ -93,7 +92,7 @@ export const FeatureCard = ({ feature, componentId }: FeatureCardProps) => {
         disableWorkspacePrefix
         onClick={(e: React.MouseEvent) => {
           e.preventDefault();
-          openLogTracesDrawer();
+          onOpen();
         }}
         css={wrapperStyles}
       >
