@@ -144,7 +144,7 @@ describe('CompareRunScatter', () => {
     const instance = wrapper.find(CompareRunScatterImpl).instance();
     expect(instance.state.disabled).toBe(false);
     const plot = wrapper.find(LazyPlot).props();
-    expect(plot.layout?.legend).toMatchObject({ orientation: 'h', y: -0.2 });
+    expect(plot.layout?.legend).toMatchObject({ orientation: 'h', y: -0.25 });
     expect(plot.data).toEqual([
       expect.objectContaining({ marker: { color: '#aabbcc', size: 10 } }),
       expect.objectContaining({ marker: { color: '#ddeeff', size: 10 } }),

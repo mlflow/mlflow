@@ -156,10 +156,12 @@ export class CompareRunScatterImpl extends Component<CompareRunScatterImplProps,
             margin: {
               t: 30,
             },
+            // Leave room for wrapped legend entries without shrinking the plot area.
+            height: 450 + 24 * Math.max(0, data.length - 4),
             showlegend: true,
             legend: {
               orientation: 'h',
-              y: -0.2,
+              y: -0.25,
               title: {
                 text: this.props.intl.formatMessage({
                   defaultMessage: 'Run ID',
