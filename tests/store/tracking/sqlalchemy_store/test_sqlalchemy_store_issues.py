@@ -17,7 +17,11 @@ from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import TraceLocation
 from mlflow.exceptions import MlflowException
 from mlflow.store.tracking.dbmodels.models import SqlIssue
-from mlflow.utils.issue_utils import ISSUE_PULL_REQUEST_URL_KEY, issue_page_token
+from mlflow.utils.issue_utils import (
+    ISSUE_PULL_REQUEST_URL_KEY,
+    issue_page_token,
+    read_issue_pull_request_link,
+)
 from mlflow.utils.time import get_current_time_millis
 
 DEFAULT_EXPERIMENT_ID = "0"
@@ -1207,6 +1211,31 @@ def test_issue_pull_request_link_round_trip(store, url):
 
     store.update_issue(issue.issue_id, delete_metadata_keys=[key])
     assert store.get_issue(issue.issue_id).metadata == {"owner": "team"}
+
+
+def test_merged_pull_request_resolves_only_its_linked_open_issues(store):
+    key = ISSUE_PULL_REQUEST_URL_KEY
+    url = "https://github.com/team/support/pull/7"
+    linked = store.create_issue("0", "Valid link", "", metadata={key: url, "team": "support"})
+    other = store.create_issue("0", "Other PR", "", metadata={key: url + "7"})
+    rejected = store.create_issue(
+        "0", "Rejected", "", status=IssueStatus.REJECTED, metadata={key: url}
+    )
+    different_experiment = store.create_experiment("Different experiment")
+    separate = store.create_issue(different_experiment, "Separate", "", metadata={key: url})
+
+    assert store.resolve_issues_for_merged_pull_request(0, url) == 1
+    updated = store.get_issue(linked.issue_id)
+    assert updated.status == IssueStatus.RESOLVED
+    assert updated.metadata["team"] == "support"
+    assert read_issue_pull_request_link(updated.metadata[key]) == (url, True)
+    assert store.get_issue(other.issue_id).status == IssueStatus.PENDING
+    assert store.get_issue(rejected.issue_id).status == IssueStatus.REJECTED
+    assert store.get_issue(separate.issue_id).status == IssueStatus.PENDING
+
+    store.update_issue(linked.issue_id, status=IssueStatus.PENDING)
+    assert store.resolve_issues_for_merged_pull_request(0, url) == 0
+    assert store.get_issue(linked.issue_id).status == IssueStatus.PENDING
 
 
 @pytest.mark.parametrize("value", ["x" * 1000, "\x00" * 1000], ids=["ascii", "json-escaped"])

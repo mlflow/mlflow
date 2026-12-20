@@ -482,6 +482,7 @@ from mlflow.server.handlers import (
 from mlflow.server.handlers import (
     _disable_if_workspaces_disabled as _disable_if_workspaces_disabled,
 )
+from mlflow.server.issue_merge_api import ISSUE_MERGE_WEBHOOK_PATH
 from mlflow.server.job_api import search_jobs as _search_jobs_endpoint
 from mlflow.server.jobs import get_job
 from mlflow.server.mcp_server_api import (
@@ -10963,6 +10964,10 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
     @app.middleware("http")
     async def fastapi_permission_middleware(request, call_next):
         path = get_routed_asgi_path(request)
+
+        if request.method == "POST" and path == _add_static_prefix(ISSUE_MERGE_WEBHOOK_PATH):
+            # The webhook handler verifies its provider credential and experiment scope.
+            return await call_next(request)
 
         # Skip routes that do not require login, including server-info.
         if is_unprotected_route(path):

@@ -33,6 +33,24 @@ def _validate_issue_pull_request_url(url: str) -> None:
     )
 
 
+def read_issue_pull_request_link(value: str) -> tuple[str, bool]:
+    if not value.startswith("{"):
+        _validate_issue_pull_request_url(value)
+        return value, False
+
+    try:
+        merged = json.loads(value)
+    except (ValueError, RecursionError):
+        merged = None
+    if not isinstance(merged, dict) or merged.get("merged") is not True:
+        raise MlflowException.invalid_parameter_value("Invalid merged issue pull request link")
+    url = merged.get("url")
+    if not isinstance(url, str):
+        raise MlflowException.invalid_parameter_value("Invalid merged issue pull request link")
+    _validate_issue_pull_request_url(url)
+    return url, True
+
+
 def validate_issue_fields(
     *,
     name=None,
@@ -103,7 +121,7 @@ def validate_issue_fields(
             "metadata must be a string map with at most 100 entries"
         )
     if metadata and ISSUE_PULL_REQUEST_URL_KEY in metadata:
-        _validate_issue_pull_request_url(metadata[ISSUE_PULL_REQUEST_URL_KEY])
+        read_issue_pull_request_link(metadata[ISSUE_PULL_REQUEST_URL_KEY])
     if set(metadata or {}) & set(delete_metadata_keys or []):
         raise MlflowException.invalid_parameter_value("Cannot update and delete the same key")
 
