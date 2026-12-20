@@ -14,10 +14,13 @@ original report. Do not include a `verdict`.
 
 ## Visual aids
 
-For both initial triage and follow-ups, include an [explanatory diagram](../viz-aid.md)
-when you reproduce the bug on the current checkout or confirm that it reproduces only
-on the reported version. Skip the diagram if screenshots or recordings already show
-the symptom. Create it after verifying the reproduction and any proposed fix.
+Include an [explanatory diagram](../viz-aid.md) in the issue comment when you reproduce
+the bug on the current checkout or confirm that it reproduces only on the reported
+version. Create it after verifying the reproduction and any proposed fix.
+
+Skip the diagram if screenshots or recordings already show the symptom. If the initial
+triage comment already includes a diagram, you can omit it from the follow-up reply.
+The [PR requirements](../output.md#optional-pull-request) still apply.
 
 ## Pull request eligibility
 

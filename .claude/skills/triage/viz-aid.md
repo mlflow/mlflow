@@ -19,6 +19,7 @@ nothing. Open it with `file://` in its own `agent-browser` session (`--session v
 viewport to 800px wide at device scale factor 2, and screenshot just the figure element into
 `$out_dir/media`. Check the screenshot for clipped or overlapping text and close the session.
 
-In the initial report, place the diagram in the Summary right after the verdict line.
-In a follow-up, append it to the short reply. The image Markdown counts toward the
-comment length limit. When proposing a PR, also include the diagram in `pull_request.body`.
+When including a diagram in an issue comment, place it right after the verdict line in
+the initial Summary or at the end of a follow-up reply. The image Markdown counts toward
+the comment length limit. If the same run includes a diagram in both the comment and
+`pull_request.body`, reuse the same screenshot.
