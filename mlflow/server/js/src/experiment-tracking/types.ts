@@ -416,6 +416,7 @@ export type ChartSectionConfig = {
   isReordered: boolean; // Whether the charts in the section has been reordered
   columns?: number;
   cardHeight?: number;
+  autoFillSparse?: boolean;
 };
 
 export type RunViewMetricConfig = {
