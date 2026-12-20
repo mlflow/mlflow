@@ -19,7 +19,7 @@ from opentelemetry import trace as trace_api
 from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
 from opentelemetry.sdk.resources import Resource as _OTelResource
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
-from sqlalchemy.dialects import mssql, mysql, postgresql
+from sqlalchemy.dialects import mssql, mysql, postgresql, sqlite
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -3082,6 +3082,78 @@ def test_search_traces_with_span_name_like_filters(store: SqlAlchemyStore):
     traces, _ = store.search_traces([exp_id], filter_string='span.name LIKE "%base.%"')
     assert len(traces) == 1
     assert traces[0].request_id == trace3_id
+
+
+@pytest.mark.parametrize(
+    ("field", "expected_id"),
+    [("request", "request-match"), ("trace.response", "response-match")],
+)
+def test_search_traces_with_preview_filters(store: SqlAlchemyStore, field, expected_id):
+    experiment_id = store.create_experiment("trace_preview_filters")
+    previews = [
+        ("request-match", "Order 42", "Pending"),
+        ("response-match", "Pending", "Order 42"),
+        ("lowercase", "order 42", "order 42"),
+        ("trailing-text", "Order 42 pending", "Order 42 pending"),
+        ("missing", None, None),
+    ]
+    for trace_id, request, response in previews:
+        store.start_trace(
+            TraceInfo(
+                trace_id=trace_id,
+                trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+                request_time=0,
+                state=TraceState.OK,
+                request_preview=request,
+                response_preview=response,
+            )
+        )
+
+    traces, _ = store.search_traces([experiment_id], filter_string=f"{field} = 'Order 42'")
+    assert {trace.request_id for trace in traces} == {expected_id}
+
+    regex_filter = f"{field} RLIKE '^Order [0-9]+$'"
+    if IS_MSSQL:
+        with pytest.raises(
+            MlflowException, match="RLIKE operator is not supported for MSSQL"
+        ) as exc:
+            store.search_traces([experiment_id], filter_string=regex_filter)
+        assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    else:
+        traces, _ = store.search_traces([experiment_id], filter_string=regex_filter)
+        assert {trace.request_id for trace in traces} == {expected_id}
+
+        traces, _ = store.search_traces([experiment_id], filter_string=f"{field} RLIKE '.*'")
+        assert {trace.request_id for trace in traces} == {case[0] for case in previews[:-1]}
+
+
+@pytest.mark.parametrize(
+    ("dialect", "expected_sql"),
+    [
+        (sqlite.dialect(), "trace_info.request_preview REGEXP"),
+        (postgresql.dialect(), "trace_info.request_preview ~"),
+        (mysql.dialect(), "AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin"),
+        (mssql.dialect(), None),
+    ],
+)
+def test_trace_preview_regex_uses_dialect_expression(dialect, expected_sql):
+    pattern = r"^O'Reilly\.[0-9]+$"
+    filter_string = r"request RLIKE '^O''Reilly\.[0-9]+$'"
+    if expected_sql is None:
+        with pytest.raises(MlflowException, match="RLIKE operator is not supported for MSSQL"):
+            sqlalchemy_store_module._get_filter_clauses_for_search_traces(
+                filter_string, None, dialect.name, None
+            )
+        return
+
+    clauses, *_ = sqlalchemy_store_module._get_filter_clauses_for_search_traces(
+        filter_string, None, dialect.name, None
+    )
+    compiled = clauses[0].compile(dialect=dialect)
+    assert expected_sql in str(compiled)
+    if dialect.name == MYSQL:
+        assert "REGEXP" in str(compiled)
+    assert list(compiled.params.values()) == [pattern]
 
 
 @pytest.mark.skipif(IS_MSSQL, reason="RLIKE is not supported for MSSQL database dialect.")

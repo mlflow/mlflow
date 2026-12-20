@@ -70,6 +70,7 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 | **Trace IDs**                             | `trace.run_id`                                                       | `=`                                                                                 | trace.run_id = "run_id"                     |
 | **Trace Name**                            | `trace.name`                                                         | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IN`, `NOT IN`                                 | trace.name IN ('plan', 'summarize')         |
 | **Client Request ID**                     | `trace.client_request_id`                                            | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | trace.client_request_id = 'request-id'      |
+| **Request and Response Previews**         | `trace.request`, `trace.response`                                    | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                          | trace.request RLIKE "^Order [0-9]+$"       |
 | **Linked Prompts**                        | `prompt`                                                             | `=` (format: `"name/version"`)                                                      | prompt = "qa-system-prompt/4"               |
 | **Span Name/Type**                        | `span.name`, `span.type`                                             | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`                                                 | span.type RLIKE "^LLM"                      |
 | **Tags**                                  | `tag.<key>`                                                          | `=`, `!=`, `LIKE`, `ILIKE`, `RLIKE`, `IS NULL`, `IS NOT NULL`                       | tag.key = "value"                           |
@@ -92,6 +93,10 @@ The `search_traces` API uses a SQL-like Domain Specific Language (DSL) for query
 - `LIKE`: Case-sensitive pattern matching (use `%` for wildcards)
 - `ILIKE`: Case-insensitive pattern matching (use `%` for wildcards)
 - `RLIKE`: Regular expression matching
+
+Request and response predicates match the stored previews, which may be truncated.
+Regular expressions on these previews are supported on SQLite, MySQL, and PostgreSQL.
+SQL Server and the local FileStore return an unsupported-filter error.
 
 ### Example Queries
 

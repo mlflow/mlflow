@@ -268,14 +268,14 @@ export const useMlflowTraceFilterFields = (
         id: 'input',
         group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Input', description: 'Trace filter field: request/input' }),
-        operators: [FilterOp.CONTAINS],
+        operators: [FilterOp.CONTAINS, FilterOp.RLIKE, FilterOp.EQUALS],
         ...scalarValueInput('input'),
       },
       {
         id: 'output',
         group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Output', description: 'Trace filter field: response/output' }),
-        operators: [FilterOp.CONTAINS],
+        operators: [FilterOp.CONTAINS, FilterOp.RLIKE, FilterOp.EQUALS],
         ...scalarValueInput('output'),
       },
       {
@@ -568,9 +568,11 @@ const compileClause = (
     case 'source':
       return compileSourceClause(operator, value, sourceRegexSupported);
     case 'input':
-      return `span.content ILIKE '%${v}%'`;
-    case 'output':
-      return `span.content ILIKE '%${v}%'`;
+    case 'output': {
+      if (operator === FilterOp.CONTAINS) return `span.content ILIKE '%${v}%'`;
+      const previewField = field === 'input' ? 'request' : 'response';
+      return `${previewField} ${operator} '${v}'`;
+    }
     case 'span_name':
       return compileSpanTextClause('span.name', operator, value);
     case 'span_type':
