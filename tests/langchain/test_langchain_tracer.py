@@ -29,9 +29,10 @@ from opentelemetry.sdk.trace import TracerProvider as SdkTracerProvider
 import mlflow
 from mlflow.entities import Document as MlflowDocument
 from mlflow.entities import SpanLogLevel, Trace
-from mlflow.entities.span import NoOpSpan
+from mlflow.entities.span import NO_OP_SPAN_TRACE_ID, NoOpSpan
 from mlflow.entities.span_event import SpanEvent
 from mlflow.entities.span_status import SpanStatus, SpanStatusCode
+from mlflow.environment_variables import MLFLOW_TRACE_SAMPLING_RATIO
 from mlflow.exceptions import MlflowException
 from mlflow.langchain.langchain_tracer import (
     MlflowLangchainTracer,
@@ -45,6 +46,7 @@ from mlflow.tracing.provider import (
     safe_set_span_in_context,
     trace_disabled,
 )
+from mlflow.tracing.sampling import _SAMPLING_RATIO_OVERRIDE
 
 from tests.tracing.helper import get_traces
 
@@ -898,6 +900,54 @@ def test_tracer_starts_new_trace_when_ended_root_span_remains_in_context():
     for trace in traces:
         assert len(trace.data.spans) == 1
         assert trace.data.spans[0].parent_id is None
+
+
+def test_tracer_samples_new_trace_after_dropped_root_span_remains_in_context(monkeypatch):
+    monkeypatch.setenv(MLFLOW_TRACE_SAMPLING_RATIO.name, "0.0")
+    mlflow.tracing.reset()
+    tracer = MlflowLangchainTracer(run_inline=True)
+    serialized = {"id": ["langchain", "RunnableSequence"]}
+
+    def run_dropped_then_sampled_root_chains():
+        dropped_run_id = uuid.uuid4()
+        tracer.on_chain_start(serialized, {"input": 0}, run_id=dropped_run_id)
+        assert tracer._run_span_mapping[str(dropped_run_id)].span.trace_id == NO_OP_SPAN_TRACE_ID
+        # End the span in a copied context, as LangChain does for async inline callbacks,
+        # so that the dropped root span stays current in the caller's context.
+        contextvars.copy_context().run(tracer.on_chain_end, {"output": 0}, run_id=dropped_run_id)
+
+        _SAMPLING_RATIO_OVERRIDE.set(1.0)
+        sampled_run_id = uuid.uuid4()
+        tracer.on_chain_start(serialized, {"input": 1}, run_id=sampled_run_id)
+        contextvars.copy_context().run(tracer.on_chain_end, {"output": 1}, run_id=sampled_run_id)
+
+    contextvars.copy_context().run(run_dropped_then_sampled_root_chains)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert len(traces[0].data.spans) == 1
+    assert traces[0].data.spans[0].parent_id is None
+
+
+def test_tracer_keeps_active_dropped_root_span_as_parent(monkeypatch):
+    monkeypatch.setenv(MLFLOW_TRACE_SAMPLING_RATIO.name, "0.0")
+    mlflow.tracing.reset()
+    tracer = MlflowLangchainTracer(run_inline=True)
+    serialized = {"id": ["langchain", "RunnableSequence"]}
+
+    def run_root_chain_inside_dropped_root_chain():
+        outer_run_id = uuid.uuid4()
+        inner_run_id = uuid.uuid4()
+        tracer.on_chain_start(serialized, {"input": 0}, run_id=outer_run_id)
+        _SAMPLING_RATIO_OVERRIDE.set(1.0)
+        tracer.on_chain_start(serialized, {"input": 1}, run_id=inner_run_id)
+        assert tracer._run_span_mapping[str(inner_run_id)].span.trace_id == NO_OP_SPAN_TRACE_ID
+        tracer.on_chain_end({"output": 1}, run_id=inner_run_id)
+        tracer.on_chain_end({"output": 0}, run_id=outer_run_id)
+
+    contextvars.copy_context().run(run_root_chain_inside_dropped_root_chain)
+
+    assert get_traces() == []
 
 
 def test_tracer_keeps_remote_parent_when_ended_nested_span_remains_in_context():

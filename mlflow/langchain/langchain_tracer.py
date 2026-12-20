@@ -1,5 +1,6 @@
 import ast
 import logging
+import weakref
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Optional, Sequence
@@ -51,6 +52,12 @@ _logger = logging.getLogger(__name__)
 
 _should_attach_span_to_context = ContextVar("should_attach_span_to_context", default=True)
 
+# Ended root spans dropped by the sampler, mapped to the span that was current when they started.
+# Unlike recording spans, these non-recording spans don't record when they end.
+_ended_dropped_root_span_parents: "weakref.WeakKeyDictionary[otel_trace.Span, otel_trace.Span]" = (
+    weakref.WeakKeyDictionary()
+)
+
 
 @contextmanager
 def _maybe_detach_ended_current_span(parent_span: LiveSpan | None):
@@ -63,8 +70,23 @@ def _maybe_detach_ended_current_span(parent_span: LiveSpan | None):
     become a child of that ended span instead of the root of a new trace. Keep the ended span's
     remote parent, if any, so that distributed tracing still links the new trace.
     """
+    if parent_span is not None:
+        yield
+        return
+
     current_span = get_current_otel_span()
-    if parent_span is not None or getattr(current_span, "end_time", None) is None:
+    # A root span dropped by the sampler leaves a non-recording span behind instead. Restore the
+    # context it started in so that later calls are sampled as new roots, while still inheriting
+    # an unsampled or remote parent, if any.
+    if (
+        not current_span.is_recording()
+        and (start_parent := _ended_dropped_root_span_parents.get(current_span)) is not None
+    ):
+        with safe_set_span_in_context(NoOpSpan(otel_span=start_parent)):
+            yield
+        return
+
+    if getattr(current_span, "end_time", None) is None:
         yield
         return
 
@@ -119,6 +141,8 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
         # run_id: audio output format from invocation_params (e.g. "wav", "mp3").
         # Used in on_llm_end to reconstruct audio content blocks for OpenAI audio models.
         self._run_audio_format: dict[str, str] = {}
+        # run_id: the span that was current when a root span dropped by the sampler started.
+        self._dropped_root_span_parents: dict[str, otel_trace.Span] = {}
 
     def _get_span_by_run_id(self, run_id: UUID) -> LiveSpan | None:
         if span_with_token := self._run_span_mapping.get(str(run_id), None):
@@ -169,6 +193,7 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
             maybe_set_prediction_context(self._prediction_context),
             _maybe_detach_ended_current_span(parent_span),
         ):  # When parent_run_id is None, this is root component so start trace
+            start_context_span = get_current_otel_span()
             span = start_span_no_context(
                 name=span_name,
                 span_type=span_type,
@@ -181,6 +206,8 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
             # Debugging purpose
             if span.trace_id == NO_OP_SPAN_TRACE_ID:
                 _logger.debug("No Op span was created, the trace will not be recorded.")
+                if parent_span is None:
+                    self._dropped_root_span_parents[str(run_id)] = start_context_span
 
         # Attach the span to the current context to mark it "active"
         token = set_span_in_context(span) if _should_attach_span_to_context.get() else None
@@ -320,6 +347,8 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
         finally:
             # Span should be detached from the context even when the client.end_span fails
             st = self._run_span_mapping.pop(str(run_id), None)
+            if (start_parent := self._dropped_root_span_parents.pop(str(run_id), None)) is not None:
+                _ended_dropped_root_span_parents[span._span] = start_parent
             if _should_attach_span_to_context.get():
                 if st.token is None:
                     raise MlflowException(
@@ -358,6 +387,7 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
 
         self._run_span_mapping = {}
         self._run_audio_format = {}
+        self._dropped_root_span_parents = {}
 
     def _assign_span_name(self, serialized: dict[str, Any] | None, default_name="unknown") -> str:
         # LangGraph passes `serialized=None` for some runnables (e.g. a lambda used as a
