@@ -3,11 +3,12 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from '@databricks/i18n';
 import { DesignSystemProvider } from '@databricks/design-system';
+import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 import { TestRouter, testRoute } from '../../../common/utils/RoutingTestUtils';
 import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
 import ExperimentScorersContentContainer from './ExperimentScorersContentContainer';
 import { useGetScheduledScorers } from './hooks/useGetScheduledScorers';
-import { deleteScheduledScorers, updateOnlineScoringConfig } from './api';
+import { deleteScheduledScorers, getRegisteredScorer, updateOnlineScoringConfig } from './api';
 import type { ScheduledScorer } from './types';
 
 jest.mock('../../../common/utils/FeatureUtils', () => ({
@@ -20,21 +21,33 @@ jest.mock('../experiment-overview/hooks/useTraceMetricsQuery', () => ({
 }));
 jest.mock('./ScorerCardContainer', () => ({
   __esModule: true,
-  default: ({ scorer, initiallyExpanded }: { scorer: { name: string }; initiallyExpanded?: boolean }) => (
-    <div data-testid={`scorer-card-${scorer.name}`}>{initiallyExpanded === undefined ? 'default' : 'expanded'}</div>
+  default: ({
+    scorer,
+    initiallyExpanded,
+    readOnly,
+  }: {
+    scorer: { name: string; version?: number };
+    initiallyExpanded?: boolean;
+    readOnly?: boolean;
+  }) => (
+    <div data-testid={`scorer-card-${scorer.name}`}>
+      {initiallyExpanded ? 'expanded' : 'default'}
+      {readOnly && ` · read-only version ${scorer.version}`}
+    </div>
   ),
 }));
 jest.mock('./ScorerModalRenderer', () => ({ __esModule: true, default: () => null }));
 
 jest.mock('./api', () => ({
   deleteScheduledScorers: jest.fn(),
+  getRegisteredScorer: jest.fn(),
   updateOnlineScoringConfig: jest.fn(),
 }));
 
 const renderPage = (
   url: string,
   scorerNames = ['quality', 'tone'],
-  scorers: ScheduledScorer[] = scorerNames.map((name) => ({ name, type: 'llm' })),
+  scorers: ScheduledScorer[] = scorerNames.map((name) => ({ name, type: 'llm', version: 3 })),
 ) => {
   const data = { scheduledScorers: scorers };
   jest.mocked(useGetScheduledScorers).mockReturnValue({
@@ -44,6 +57,7 @@ const renderPage = (
     isError: false,
     error: null,
   } as unknown as ReturnType<typeof useGetScheduledScorers>);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <TestRouter
       initialEntries={[url]}
@@ -51,7 +65,9 @@ const renderPage = (
         testRoute(
           <IntlProvider locale="en">
             <DesignSystemProvider>
-              <ExperimentScorersContentContainer experimentId="exp-1" />
+              <QueryClientProvider client={queryClient}>
+                <ExperimentScorersContentContainer experimentId="exp-1" />
+              </QueryClientProvider>
             </DesignSystemProvider>
           </IntlProvider>,
           '/experiments/:experimentId/judges',
@@ -59,6 +75,7 @@ const renderPage = (
       ]}
     />,
   );
+  return queryClient;
 };
 
 describe('ExperimentScorersContentContainer linked scorer', () => {
@@ -69,6 +86,36 @@ describe('ExperimentScorersContentContainer linked scorer', () => {
     expect(screen.getByTestId('scorer-card-quality')).toHaveTextContent('expanded');
     expect(screen.getByTestId('scorer-card-tone')).toHaveTextContent('default');
     expect(screen.queryByText(/isn't registered in this experiment/)).not.toBeInTheDocument();
+  });
+
+  test('opens the exact historical version read-only and leaves the current judge collapsed', async () => {
+    jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
+    const response = {
+      scorer: {
+        experiment_id: 1,
+        scorer_name: 'quality',
+        scorer_version: 2,
+        serialized_scorer: '{"builtin_scorer_class":"RelevanceToQuery"}',
+        creation_time: 0,
+        scorer_id: 'scorer-1',
+      },
+    };
+    jest.mocked(getRegisteredScorer).mockResolvedValueOnce(response);
+    const queryClient = renderPage('/experiments/exp-1/judges?selectedScorerName=quality&selectedScorerVersion=2');
+
+    expect(await screen.findByText('expanded · read-only version 2')).toBeInTheDocument();
+    expect(getRegisteredScorer).toHaveBeenCalledWith('exp-1', 'quality', 2);
+    expect(queryClient.getQueryData(['mlflow', 'registered-scorer', 'exp-1', 'quality', 2])).toEqual(response);
+    expect(screen.getAllByTestId('scorer-card-quality')[1]).toHaveTextContent('default');
+  });
+
+  test('shows when the requested version is missing without expanding the current judge', async () => {
+    jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
+    jest.mocked(getRegisteredScorer).mockRejectedValueOnce(new Error('version not found'));
+    renderPage('/experiments/exp-1/judges?selectedScorerName=quality&selectedScorerVersion=2');
+
+    expect(await screen.findByText("Couldn't load version 2 of judge “quality”.")).toBeInTheDocument();
+    expect(screen.getByTestId('scorer-card-quality')).toHaveTextContent('default');
   });
 
   test("flag on: says so when the linked scorer isn't registered in this experiment", () => {

@@ -1,4 +1,4 @@
-import { type RefObject } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type InputRef, useDesignSystemTheme } from '@databricks/design-system';
 import type { ModelTraceInfoV3 } from '../model-trace-explorer/ModelTrace.types';
 import type { ColumnSizingState } from '@tanstack/react-table';
@@ -15,9 +15,10 @@ import type {
   TraceHrefGetter,
   TraceSortColumnId,
   TraceTableColumn,
+  TracesTableSkeletonAnimation,
 } from './types';
 import { TracesTable, type TracesTableProps } from './TracesTable';
-import { TracesTableToolbar } from './TracesTableToolbar';
+import { TracesTableToolbar, type TracesTableSearchDraft } from './TracesTableToolbar';
 import { TracesPaginationBar } from './TracesPaginationBar';
 import {
   type ErrorDescriptionGetter,
@@ -61,6 +62,8 @@ export interface TracesTableViewProps {
   isLoading: boolean;
   isFetching: boolean;
   skeletonRowCount: number;
+  /** Passthrough: skeleton row loading treatment; defaults to the design-system shimmer. */
+  skeletonAnimation?: TracesTableSkeletonAnimation;
   onTraceSelected: (trace: ModelTraceInfoV3) => void;
   selectedTraceId?: string;
   selectedForBulk: ReadonlyMap<string, ModelTraceInfoV3>;
@@ -90,6 +93,8 @@ export interface TracesTableViewProps {
   getSessionTreePath?: TracesTableProps['getSessionTreePath'];
   /** Blanks session-level column aggregates when the page may not hold every trace of a session — forwarded to the table. */
   sessionsMayBeIncomplete?: boolean;
+  /** Start a replacement search before rendering the table's loading rows. Default false. */
+  deferLoadingStart?: boolean;
   /** Maximum lines shown by input and output previews before truncation. Defaults to one line. */
   previewLineClamp?: number;
   /** Control rendered over the bottom edge of the table header row. */
@@ -101,7 +106,8 @@ export interface TracesTableViewProps {
   onReorderColumn?: (activeColumn: string, targetColumn: string) => void;
 
   // Toolbar passthrough.
-  searchValue: string;
+  searchValue?: string;
+  searchDraft?: TracesTableSearchDraft;
   onSearchChange: (next: string) => void;
   onSearchClear: () => void;
   searchInputRef?: RefObject<InputRef>;
@@ -177,6 +183,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
     bannerSlot,
     customEmptyState,
     searchValue,
+    searchDraft,
     onSearchChange,
     onSearchClear,
     searchInputRef,
@@ -224,7 +231,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
     paginationBarInner
   );
 
-  const table = (
+  const currentTable = (
     <TracesTable
       traces={props.traces}
       comparisonRows={props.comparisonRows}
@@ -241,6 +248,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
       isLoading={props.isLoading}
       isFetching={props.isFetching}
       skeletonRowCount={props.skeletonRowCount}
+      skeletonAnimation={props.skeletonAnimation}
       onTraceSelected={props.onTraceSelected}
       selectedTraceId={props.selectedTraceId}
       selectedForBulk={props.selectedForBulk}
@@ -272,6 +280,28 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
       onReorderColumn={props.onReorderColumn}
     />
   );
+
+  const isLoading = Boolean(props.isLoading);
+  const isTableShown = !customEmptyState && (viewState === 'loading' || viewState === 'ready');
+  const [tableIsLoading, setTableIsLoading] = useState(isLoading);
+  const committedTableRef = useRef<{ element: React.ReactElement; isShown: boolean } | undefined>(undefined);
+  const committedTable = committedTableRef.current;
+  const keepsCommittedTable = Boolean(
+    props.deferLoadingStart && isLoading && !tableIsLoading && isTableShown && committedTable?.isShown,
+  );
+  if (props.deferLoadingStart && !keepsCommittedTable && tableIsLoading !== isLoading) {
+    setTableIsLoading(isLoading);
+  }
+  const table = keepsCommittedTable && committedTable ? committedTable.element : currentTable;
+  useLayoutEffect(() => {
+    committedTableRef.current = { element: table, isShown: isTableShown };
+  });
+  // Keep deferring through urgent fetch notifications; catch up after the request's microtasks run.
+  useEffect(() => {
+    if (keepsCommittedTable) {
+      setTableIsLoading(true);
+    }
+  }, [keepsCommittedTable]);
 
   const renderRegion = () => {
     if (customEmptyState) {
@@ -315,6 +345,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
     <>
       <TracesTableToolbar
         searchValue={searchValue}
+        searchDraft={searchDraft}
         onSearchChange={onSearchChange}
         onSearchClear={onSearchClear}
         searchInputRef={searchInputRef}
@@ -329,7 +360,18 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
         rightControls={rightControls}
       />
       {bannerSlot}
-      <div css={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: theme.spacing.sm }}>
+      <div
+        aria-busy={keepsCommittedTable ? true : undefined}
+        css={{
+          display: 'flex',
+          flexDirection: 'column',
+          flex: 1,
+          minHeight: 0,
+          gap: theme.spacing.sm,
+          // Hide the previous result while its replacement loading render is deferred.
+          ...(keepsCommittedTable ? { '& [role="row"] ~ [role="row"]': { visibility: 'hidden' } } : undefined),
+        }}
+      >
         {renderRegion()}
       </div>
     </>

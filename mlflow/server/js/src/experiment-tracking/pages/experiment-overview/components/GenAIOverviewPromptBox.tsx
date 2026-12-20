@@ -143,7 +143,7 @@ export const GenAIOverviewPromptBox = ({
               inset: 0,
               opacity: 0,
               boxSizing: 'border-box',
-              border: `2px solid ${theme.colors.actionDefaultBorderFocus}`,
+              border: '2px solid var(--db-accent-border)',
               borderRadius: 'inherit',
               pointerEvents: 'none',
               animation: `${contextBorderPulse} ${theme.animation.transitionDuration * 4}ms ease-out`,
@@ -190,9 +190,9 @@ export const GenAIOverviewPromptBox = ({
         css={{
           display: 'flex',
           alignItems: 'center',
-          gap: theme.spacing.sm,
+          gap: 'var(--db-space-2)',
           minHeight: theme.spacing.xl + theme.spacing.md,
-          padding: `0 ${theme.spacing.lg}px`,
+          padding: '0 var(--db-space-6)',
         }}
       >
         <div css={{ position: 'relative', minWidth: 0, flex: 1 }}>
@@ -204,7 +204,7 @@ export const GenAIOverviewPromptBox = ({
                 inset: 0,
                 display: 'flex',
                 alignItems: 'center',
-                color: theme.colors.textPlaceholder,
+                color: 'var(--db-text-suggestion)',
                 pointerEvents: 'none',
                 animation: `${placeholderSlideIn} ${theme.animation.transitionDuration}ms ease-out`,
               }}
@@ -255,14 +255,14 @@ export const GenAIOverviewPromptBox = ({
             componentId="mlflow.genai-overview.submit-prompt"
             icon={<ArrowRightIcon />}
             css={{
-              borderRadius: `${theme.borders.borderRadiusFull}px !important`,
+              borderRadius: 'var(--db-shape-pill) !important',
               paddingRight: theme.spacing.sm,
               paddingLeft: theme.spacing.sm,
               flexShrink: 0,
               '&&': {
                 '&[class*="btn-icon-only"]': {
                   '&&:enabled:not(:hover), &&:disabled': {
-                    background: `${theme.colors.backgroundSecondary} !important`,
+                    background: 'var(--db-surface-subtle) !important',
                   },
                 },
               },

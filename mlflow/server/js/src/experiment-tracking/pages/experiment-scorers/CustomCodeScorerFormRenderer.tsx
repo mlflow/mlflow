@@ -54,9 +54,14 @@ export interface CustomCodeScorerFormData {
 interface CustomCodeScorerFormRendererProps {
   control: Control<CustomCodeScorerFormData>;
   mode: ScorerFormMode;
+  hideMonitoring?: boolean;
 }
 
-const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> = ({ control, mode }) => {
+const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> = ({
+  control,
+  mode,
+  hideMonitoring,
+}) => {
   const { theme } = useDesignSystemTheme();
 
   const code = useWatch({ control, name: 'code' });
@@ -199,7 +204,7 @@ mlflow.genai.evaluate(
         />
       </div>
 
-      <EvaluateTracesSection control={control} mode={mode} />
+      {!hideMonitoring && <EvaluateTracesSection control={control} mode={mode} />}
     </div>
   );
 };

@@ -14,7 +14,7 @@ from mlflow.genai.evaluation.constant import (
     AgentEvaluationReserverKey,
 )
 from mlflow.genai.scorers import Scorer
-from mlflow.genai.scorers.base import _to_python_scalar
+from mlflow.genai.scorers.base import SCORER_BACKEND_TRACKING, _to_python_scalar
 from mlflow.genai.scorers.scorer_utils import get_scorer_definition_digest
 from mlflow.models import EvaluationMetric
 from mlflow.tracing.constant import AssessmentMetadataKey
@@ -437,7 +437,7 @@ def _standardize_scorer_value(scorer_name: str, value: Any) -> list[Feedback]:
 def add_scorer_metadata(scorer: "Scorer", feedbacks: list[Feedback]) -> None:
     """
     Attach scorer provenance to generated feedbacks: the definition digest of every scorer, plus
-    the name, version and resource name of a registered scorer.
+    the name, version, experiment ID or resource name of a registered scorer.
     """
     metadata = {}
     if scorer_digest := get_scorer_definition_digest(scorer):
@@ -445,6 +445,10 @@ def add_scorer_metadata(scorer: "Scorer", feedbacks: list[Feedback]) -> None:
     if (scorer_version := getattr(scorer, "scorer_version", None)) is not None:
         metadata[AssessmentMetadataKey.SCORER_NAME] = scorer.name
         metadata[AssessmentMetadataKey.SCORER_VERSION] = str(scorer_version)
+        if getattr(scorer, "_registered_backend", None) == SCORER_BACKEND_TRACKING and (
+            experiment_id := getattr(scorer, "_experiment_id", None)
+        ):
+            metadata[AssessmentMetadataKey.SCORER_EXPERIMENT_ID] = experiment_id
         if scorer_resource_name := getattr(scorer, "canonical_resource_name", None):
             metadata[AssessmentMetadataKey.SCORER_RESOURCE_NAME] = scorer_resource_name
         if scorer_resource_name_type := getattr(scorer, "canonical_resource_name_type", None):

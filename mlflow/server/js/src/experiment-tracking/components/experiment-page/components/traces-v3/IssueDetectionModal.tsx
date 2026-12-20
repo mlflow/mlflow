@@ -161,6 +161,7 @@ export const IssueDetectionModal: React.FC<IssueDetectionModalProps> = ({
               jobId: response.job_id,
               runId: response.run_id,
               traceCount: selectedTraceIds.length,
+              startTimeMs: response.startTimeMs,
             });
           }
           onClose();
