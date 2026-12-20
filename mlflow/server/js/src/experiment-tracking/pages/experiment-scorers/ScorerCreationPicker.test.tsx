@@ -1,7 +1,7 @@
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 import { describe, expect, jest, test } from '@jest/globals';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { SCORER_TYPE, ScorerEvaluationScope } from './constants';
@@ -31,6 +31,7 @@ describe('ScorerCreationPicker', () => {
     fireEvent.change(search, { target: { value: 'earlier in the conversation' } });
     expect(screen.queryByText('Trace templates')).not.toBeInTheDocument();
     await userEvent.click(screen.getByText('Knowledge retention'));
+    await waitFor(() => expect(screen.queryByPlaceholderText('Search judge templates')).not.toBeInTheDocument());
     expect(onSelect).toHaveBeenCalledWith({
       type: SCORER_TYPE.LLM,
       scope: ScorerEvaluationScope.SESSIONS,

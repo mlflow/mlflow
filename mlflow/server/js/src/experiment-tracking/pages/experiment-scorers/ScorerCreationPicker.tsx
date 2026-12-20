@@ -25,7 +25,14 @@ export type ScorerCreationOption =
 
 export function ScorerCreationPicker({ onSelect }: { onSelect: (option: ScorerCreationOption) => void }) {
   const intl = useIntl();
+  const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const changeOpen = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) {
+      setSearch('');
+    }
+  };
   const { templateOptions: traceTemplates } = useTemplateOptions(ScorerEvaluationScope.TRACES);
   const { templateOptions: sessionTemplates } = useTemplateOptions(ScorerEvaluationScope.SESSIONS);
   const customCode = {
@@ -79,13 +86,14 @@ export function ScorerCreationPicker({ onSelect }: { onSelect: (option: ScorerCr
           value={value}
           checked={false}
           icon={value === SCORER_TYPE.CUSTOM_CODE ? <CodeIcon /> : <SparkleDoubleIcon />}
-          onChange={() =>
+          onChange={() => {
+            changeOpen(false);
             onSelect(
               value === SCORER_TYPE.CUSTOM_CODE
                 ? { type: SCORER_TYPE.CUSTOM_CODE }
                 : { type: SCORER_TYPE.LLM, template: value, scope },
-            )
-          }
+            );
+          }}
         >
           {label}
           <DialogComboboxHintRow>{hint}</DialogComboboxHintRow>
@@ -102,11 +110,8 @@ export function ScorerCreationPicker({ onSelect }: { onSelect: (option: ScorerCr
     <DialogCombobox
       componentId="mlflow.experiment-scorers.creation-picker"
       id="mlflow-experiment-scorers-creation-picker"
-      onOpenChange={(open) => {
-        if (!open) {
-          setSearch('');
-        }
-      }}
+      open={open}
+      onOpenChange={changeOpen}
     >
       <DialogComboboxCustomButtonTriggerWrapper>
         <Button componentId="mlflow.experiment-scorers.new-scorer-button" type="primary" icon={<PlusIcon />}>
