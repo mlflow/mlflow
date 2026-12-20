@@ -213,6 +213,22 @@ describe('RunDetailsSidebar layout', () => {
     expect(screen.getByRole('link', { name: 'View prompt router version 5' })).toBeInTheDocument();
   });
 
+  it('links to the recorded scorer experiment and version when present', async () => {
+    await renderSidebar({
+      scorers: [
+        createScorer({
+          name: 'quality',
+          displayName: 'Quality',
+          scorerReference: { experimentId: 'exp-other', scorerName: 'quality', scorerVersion: 2 },
+        }),
+      ],
+    });
+    expect(screen.getByRole('link', { name: 'View scorer Quality' })).toHaveAttribute(
+      'href',
+      '/experiments/exp-other/judges?selectedScorerName=quality&selectedScorerVersion=2',
+    );
+  });
+
   it('links a scorer to the registered scorer that produced its assessments', async () => {
     await renderSidebar({
       scorers: [

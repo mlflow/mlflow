@@ -204,7 +204,7 @@ describe('RunViewOverview integration', () => {
     });
 
     // Non-empty description
-    expect(screen.getByText('existing description')).toBeInTheDocument();
+    expect(await screen.findByText('existing description')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Edit description' }));
     const textArea = await screen.findByTestId('text-area');

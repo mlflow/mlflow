@@ -1452,6 +1452,14 @@ class AbstractStore(
         """
         raise NotImplementedError(self.__class__.__name__)
 
+    def update_scorer_tags(
+        self, experiment_id: str, name: str, tags: dict[str, str], delete_keys: list[str]
+    ) -> None:
+        """Set and remove registered scorer tags in a single update."""
+        raise MlflowNotImplementedException(
+            f"Scorer tag updates are not supported by {self.__class__.__name__}."
+        )
+
     def delete_scorer(self, experiment_id, name, version=None) -> None:
         """
         Delete all versions of a scorer for an experiment.

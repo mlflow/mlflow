@@ -1,4 +1,4 @@
-import { type RefObject } from 'react';
+import { type ReactNode, type RefObject } from 'react';
 import { Button, Input, type InputRef, PlusIcon, SearchIcon, useDesignSystemTheme } from '@databricks/design-system';
 import { useIntl } from 'react-intl';
 
@@ -11,7 +11,7 @@ export interface DatasetRecordsToolbarProps {
   isRefreshing: boolean;
   /** Timestamp (ms) of the last successful records fetch — drives the refresh tooltip. */
   lastRefreshTime: number | undefined;
-  onAddRecord: () => void;
+  addRecordControl: ReactNode;
   /** Slot for additional toolbar controls (column selector, etc.). */
   trailingControls?: React.ReactNode;
   /** Additional action rendered before Add record. */
@@ -27,7 +27,7 @@ export const DatasetRecordsToolbar = ({
   onRefresh,
   isRefreshing,
   lastRefreshTime,
-  onAddRecord,
+  addRecordControl,
   trailingControls,
   beforeAddRecordControl,
   searchInputRef,
@@ -65,17 +65,7 @@ export const DatasetRecordsToolbar = ({
       {trailingControls}
       <div css={{ flex: 1 }} />
       {beforeAddRecordControl}
-      <Button
-        componentId="mlflow.eval-datasets-v2.records.add-record"
-        type="primary"
-        icon={<PlusIcon />}
-        onClick={onAddRecord}
-      >
-        {intl.formatMessage({
-          defaultMessage: 'Add record',
-          description: 'Primary button text for adding a new dataset record on the V2 dataset records page',
-        })}
-      </Button>
+      {addRecordControl}
     </div>
   );
 };

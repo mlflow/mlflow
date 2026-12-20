@@ -1,4 +1,4 @@
-import { describe, test, expect, jest, beforeEach } from '@jest/globals';
+import { afterEach, describe, test, expect, jest, beforeEach } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
 import { NotFoundError } from '@databricks/web-shared/errors';
 import { act, renderWithDesignSystem, screen, waitFor } from '../../../../../common/utils/TestUtils.react18';
@@ -7,11 +7,21 @@ import {
   getSubmittedIssueDetectionJob,
   getSubmittedIssueDetectionJobs,
   IssueDetectionJobNotifications,
+  ISSUE_DETECTION_RUNS_OBSERVED_EVENT,
   recordSubmittedIssueDetectionJob,
   type SubmittedIssueDetectionJob,
 } from './IssueDetectionJobNotifications';
 import { JobStatus, useFetchJobStatus, type UseFetchJobStatusResult } from '../../../run-page/hooks/useFetchJobStatus';
 import { useNavigate, useSearchParams } from '../../../../../common/utils/RoutingUtils';
+import { setActiveWorkspace } from '../../../../../workspaces/utils/WorkspaceUtils';
+import { useIssueDetectionRunStatus } from '../../../../pages/experiment-issues/useIssueDetectionRunStatus';
+
+jest.mock('../../../../pages/experiment-issues/useIssueDetectionRunStatus', () => ({
+  ...jest.requireActual<typeof import('../../../../pages/experiment-issues/useIssueDetectionRunStatus')>(
+    '../../../../pages/experiment-issues/useIssueDetectionRunStatus',
+  ),
+  useIssueDetectionRunStatus: jest.fn(),
+}));
 
 jest.mock('../../../run-page/hooks/useFetchJobStatus', () => ({
   ...jest.requireActual<typeof import('../../../run-page/hooks/useFetchJobStatus')>(
@@ -91,6 +101,63 @@ describe('IssueDetectionJobNotifications', () => {
     jest.mocked(useNavigate).mockReturnValue(mockNavigate);
     jest.mocked(useSearchParams).mockReturnValue([new URLSearchParams(), jest.fn()] as any);
     jest.mocked(useFetchJobStatus).mockImplementation(() => createMockJobStatus(undefined));
+  });
+
+  afterEach(() => {
+    setActiveWorkspace(null);
+  });
+
+  const observe = (workspace: string) => {
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(ISSUE_DETECTION_RUNS_OBSERVED_EVENT, {
+          detail: [{ experimentId: 'exp-1', runId: 'external-run', workspace }],
+        }),
+      );
+    });
+  };
+
+  const observedRunStatus = (status: 'running' | 'succeeded', error: Error | null = null) => {
+    jest.mocked(useIssueDetectionRunStatus).mockReturnValue({
+      data: { status, start_time: '1760000000000' },
+      error,
+    } as ReturnType<typeof useIssueDetectionRunStatus>);
+  };
+
+  test('notifies once after a transient status error and links to the run workspace', async () => {
+    setActiveWorkspace('original');
+    jest
+      .mocked(useSearchParams)
+      .mockReturnValue([new URLSearchParams('startTimeLabel=LAST_24_HOURS&workspace=current'), jest.fn()] as any);
+    observedRunStatus('running');
+    const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    observe('original');
+    expect(screen.queryByText('Issue detection started')).not.toBeInTheDocument();
+
+    observedRunStatus('running', new Error('Connection lost'));
+    rerender(<IssueDetectionJobNotifications />);
+
+    observedRunStatus('succeeded');
+    rerender(<IssueDetectionJobNotifications />);
+    await screen.findByText('Issue detection completed');
+    expect(screen.getByText(/^Started /)).toBeInTheDocument();
+    observe('original');
+    expect(screen.getAllByText('Issue detection completed')).toHaveLength(1);
+
+    await userEvent.click(screen.getByText('View issues'));
+    expect(mockNavigate).toHaveBeenCalledWith(
+      '/experiments/exp-1/issues?startTimeLabel=LAST_24_HOURS&workspace=original',
+    );
+  });
+
+  test('does not notify for a stale active row whose status is already terminal', () => {
+    setActiveWorkspace('original');
+    observedRunStatus('succeeded');
+    renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    observe('original');
+
+    expect(useIssueDetectionRunStatus).toHaveBeenCalledWith('external-run', { pollOnTransientError: true });
+    expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
   });
 
   test('renders no visible UI', () => {

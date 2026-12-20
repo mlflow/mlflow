@@ -1,5 +1,5 @@
 import { compact } from 'lodash';
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { copyModelTraceSpanNode } from '../copyModelTraceSpanNode';
 
@@ -154,7 +154,12 @@ export const useModelTraceSearch = ({
   const [searchFilter, setSearchFilter] = useState<string>('');
   const [spanFilterState, setSpanFilterState] = useState<SpanFilterState>(() => getDefaultSpanFilterState(treeNodes));
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
-  const treeNodesKeys = useMemo(() => treeNodes.map((n) => n.key).join(','), [treeNodes]);
+  const normalizedFilter = searchFilter.toLowerCase().trim();
+  const previousSearch = useRef<{
+    filter: string;
+    spanFilters: SpanFilterState;
+    matches: SearchMatch[];
+  }>();
   const { filteredTreeNodes, matches } = useMemo(() => {
     if (!treeNodes || treeNodes.length === 0) {
       return {
@@ -167,18 +172,16 @@ export const useModelTraceSearch = ({
     const hasComparisonNodes = Object.keys(comparisonNodeMap).length > 0;
     const merged = treeNodes.map((root) =>
       hasComparisonNodes
-        ? searchComparisonTree(root, searchFilter, spanFilterState, comparisonNodeMap)
-        : searchTree(root, searchFilter, spanFilterState),
+        ? searchComparisonTree(root, normalizedFilter, spanFilterState, comparisonNodeMap)
+        : searchTree(root, normalizedFilter, spanFilterState),
     );
     return {
       filteredTreeNodes: merged.flatMap((r) => r.filteredTreeNodes),
       matches: merged.flatMap((r) => r.matches),
     };
-    // use the span IDs to determine whether the state should be recomputed.
-    // using the whole object seems to cause the state to be reset at
-    // unexpected times.
+    // Trace metadata can update without replacing the span tree.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [treeNodesKeys, searchFilter, spanFilterState, modelTraceInfo, comparisonNodeMap]);
+  }, [treeNodes, normalizedFilter, spanFilterState, modelTraceInfo, comparisonNodeMap]);
 
   const nodeMap = useMemo(() => {
     return getTimelineTreeNodesMap(filteredTreeNodes);
@@ -211,6 +214,8 @@ export const useModelTraceSearch = ({
   }, [activeMatchIndex, selectMatch]);
 
   useLayoutEffect(() => {
+    const previous = previousSearch.current;
+    previousSearch.current = { filter: normalizedFilter, spanFilters: spanFilterState, matches };
     if (filteredTreeNodes.length === 0) {
       return;
     }
@@ -240,12 +245,31 @@ export const useModelTraceSearch = ({
       return;
     }
 
-    // when matches update, select the first match
-    setActiveMatchIndex(0);
-    setSelectedNodeAndTab(matches[0].span, getTabForMatch(matches[0]));
+    if (previous?.filter === normalizedFilter && previous.spanFilters === spanFilterState) {
+      const active = previous.matches[activeMatchIndex];
+      const nextIndex = active
+        ? matches.findIndex(
+            (match) =>
+              match.span.traceId === active.span.traceId &&
+              match.span.key === active.span.key &&
+              match.section === active.section &&
+              match.key === active.key &&
+              match.isKeyMatch === active.isKeyMatch &&
+              match.matchIndex === active.matchIndex,
+          )
+        : -1;
+      if (nextIndex >= 0) {
+        setActiveMatchIndex(nextIndex);
+        const refreshedSelection = nodeMap[selectedNode?.key ?? ''] ?? matches[nextIndex].span;
+        if (refreshedSelection !== selectedNode) setSelectedNode(refreshedSelection);
+        return;
+      }
+    }
+
+    selectMatch(0);
     // don't subscribe to selectedNode to prevent infinite loop
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredTreeNodes, matches, setSelectedNodeAndTab]);
+  }, [filteredTreeNodes, matches, normalizedFilter, spanFilterState, selectMatch]);
 
   return {
     matchData: {
@@ -253,7 +277,7 @@ export const useModelTraceSearch = ({
       totalMatches: matches.length,
       currentMatchIndex: activeMatchIndex,
     },
-    searchFilter: searchFilter.toLowerCase().trim(),
+    searchFilter: normalizedFilter,
     setSearchFilter,
     spanFilterState,
     setSpanFilterState,

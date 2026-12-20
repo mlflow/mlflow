@@ -228,8 +228,7 @@ export class MetricsPlotPanel extends React.Component<MetricsPlotPanelProps, Met
   // state updates, e.g. in a setState callback
   updateUrlState = (updatedState: any) => {
     const { runUuids, metricKey, location, navigate } = this.props;
-    // @ts-expect-error TS(2345): Argument of type 'string | string[] | ParsedQs | P... Remove this comment to see the full error message
-    const experimentIds = JSON.parse(qs.parse(location.search)['experiments']);
+    const experimentIds = JSON.parse(String(qs.parse(location.search, { ignoreQueryPrefix: true })['experiments']));
     const newState = {
       ...this.getUrlState(),
       ...updatedState,

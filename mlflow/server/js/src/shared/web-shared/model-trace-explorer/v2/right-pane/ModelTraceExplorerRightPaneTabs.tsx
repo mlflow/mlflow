@@ -14,7 +14,7 @@ import { ModelTraceExplorerRightPaneHeader } from './ModelTraceExplorerRightPane
 import { ModelTraceExplorerPayloadCacheProvider } from './ModelTraceExplorerPayloadCache';
 import { SimplifiedAssessmentView } from './SimplifiedAssessmentView';
 import type { ModelTrace, ModelTraceExplorerTab, ModelTraceSpanNode, SearchMatch } from '../ModelTrace.types';
-import { getDefaultActiveTab, getSpanExceptionCount, getTraceLevelAssessments } from '../ModelTraceExplorer.utils';
+import { getSpanExceptionCount, getTraceLevelAssessments, hasSpanContent } from '../ModelTraceExplorer.utils';
 import { ModelTraceExplorerBadge } from '../../ModelTraceExplorerBadge';
 import ModelTraceExplorerResizablePane from '../ModelTraceExplorerResizablePane';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
@@ -140,10 +140,7 @@ function ModelTraceExplorerRightPaneTabsImpl({
     (activeSpan.events?.length ?? 0) > 0 || hasException || hasComparisonEvents || hasComparisonException;
   const linkCount = activeSpan.links?.length ?? 0;
   const hasLinks = linkCount > 0;
-  const hasComparisonContent = selectedComparisonNode
-    ? getDefaultActiveTab({ ...selectedComparisonNode, events: [] }) === 'content'
-    : false;
-  const hasContent = getDefaultActiveTab({ ...activeSpan, events: [] }) === 'content' || hasComparisonContent;
+  const hasContent = hasSpanContent(activeSpan) || hasSpanContent(selectedComparisonNode);
   const contentLineCounts = selectedNodeComparisonRole
     ? sumLineCounts([
         getFieldLineCounts(baselineFields.inputs, candidateFields.inputs),

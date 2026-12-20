@@ -427,6 +427,21 @@ describe('Experiment Issues', () => {
     );
     expect(screen.getByRole('textbox', { name: 'Search issues by title' })).toHaveValue('Slow');
   });
+  test('shows the next steps until an issue is resolved and filters to open issues from the checklist', async () => {
+    renderPage('?issueStatus=all');
+    const trigger = await screen.findByRole('button', { name: 'Next steps' });
+    await userEvent.click(trigger);
+    const checklist = screen.getByRole('dialog', { name: 'Next steps' });
+    expect(within(checklist).getByText('First detection complete')).toBeInTheDocument();
+    await userEvent.click(within(checklist).getByRole('button', { name: 'Filter to open issues' }));
+    expect(screen.queryByRole('dialog', { name: 'Next steps' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Current URL')).not.toHaveTextContent('issueStatus=all'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark resolved' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Next steps' })).not.toBeInTheDocument());
+  });
+
   test('opens the detection run history from the toolbar, ahead of the settings gear', async () => {
     // The schedule dialog's footer link was the only way in, which is a narrow door for a page
     // that lists the ad-hoc runs started from this very toolbar.
@@ -636,7 +651,9 @@ describe('Experiment Issues', () => {
         name: mode.includes('empty') ? 'Run issue detection' : 'Detect issues in traces',
       });
       await waitFor(() => expect(client.isFetching()).toBe(0));
-      expect(searches.filter((body) => body['max_results'] === 1)).toHaveLength(mode === 'filtered-empty' ? 1 : 0);
+      expect(searches.filter((body) => body['max_results'] === 1 && body['statuses'] === undefined)).toHaveLength(
+        mode === 'filtered-empty' ? 1 : 0,
+      );
     },
   );
   test('retries a failed existence check without calling it a completed empty scan', async () => {
@@ -867,6 +884,7 @@ describe('Experiment Issues', () => {
       expect(screen.queryByText('Unable to update detection progress')).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toHaveAttribute('aria-busy', 'false');
       expect(screen.getByRole('button', { name: 'Detect issues in traces' })).toBeEnabled();
+      await screen.findByRole('button', { name: 'Next steps' });
       const searchCount = searches.length;
       await act(async () => {
         await client.invalidateQueries(['LATEST_ISSUE_DETECTION']);

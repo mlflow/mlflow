@@ -207,4 +207,5 @@ export interface EvaluateChatAssessmentsParams extends EvaluateChatParamsBase {
  */
 export type EvaluateTracesParams = (EvaluateChatCompletionsParams | EvaluateChatAssessmentsParams) & {
   saveAssessment?: boolean;
+  registeredScorer?: { name: string; version: number };
 };

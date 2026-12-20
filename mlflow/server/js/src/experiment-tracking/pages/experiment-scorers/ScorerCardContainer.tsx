@@ -13,15 +13,19 @@ import { useRegisterAssistantContext } from '@mlflow/mlflow/src/assistant';
 
 interface ScorerCardContainerProps {
   scorer: ScheduledScorer;
+  feedbackCount?: number;
   experimentId: string;
   /** Open the card on first render, for a link that points at this scorer. */
   initiallyExpanded?: boolean;
+  readOnly?: boolean;
 }
 
 const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
   scorer,
+  feedbackCount,
   experimentId,
   initiallyExpanded = false,
+  readOnly = false,
 }) => {
   const [isExpanded, setIsExpanded] = useState(initiallyExpanded);
   const [activeModal, setActiveModal] = useState<'delete' | 'edit' | null>(null);
@@ -92,11 +96,13 @@ const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
     <FormProvider {...form}>
       <ScorerCardRenderer
         scorer={scorer}
+        feedbackCount={feedbackCount}
         isExpanded={isExpanded}
         onCardClick={handleCardClick}
         onExpandToggle={handleExpandToggle}
         onEditClick={handleEditClick}
         onDeleteClick={handleDeleteClick}
+        readOnly={readOnly}
         control={control}
         setValue={setValue}
         getValues={getValues}
