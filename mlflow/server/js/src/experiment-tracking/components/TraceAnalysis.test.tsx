@@ -26,6 +26,8 @@ jest.mock('./EndpointSelector', () => ({
 
 const invoke = jest.mocked(PlaygroundApi.chatCompletion);
 
+const selectSpan = jest.fn();
+
 const root = {
   key: 'root',
   title: 'Retrieval',
@@ -39,7 +41,12 @@ const root = {
 const mount = (spans: React.ComponentProps<typeof TraceAnalysis>['spans'] = { root }) =>
   renderWithIntl(
     <DesignSystemProvider>
-      <TraceAnalysis traceId="tr-test" spans={spans} renderAssessments={(analysis) => <>{analysis}</>} />
+      <TraceAnalysis
+        traceId="tr-test"
+        spans={spans}
+        onSelectSpan={selectSpan}
+        renderAssessments={(analysis) => <>{analysis}</>}
+      />
     </DesignSystemProvider>,
   );
 
@@ -165,4 +172,39 @@ test('keeps the selected endpoint available for retry after an empty result', as
   expect(await screen.findByText(/Trace analysis failed/)).toBeVisible();
   await user.click(analyze);
   expect(await screen.findByText('Analysis ready.')).toBeVisible();
+});
+
+test('links findings to spans in the request and ignores unsupported evidence', async () => {
+  invoke.mockResolvedValue({
+    choices: [
+      {
+        message: {
+          role: 'assistant',
+          content:
+            '```json\n' +
+            JSON.stringify({
+              summary: 'Reviewed the retrieval.',
+              findings: [
+                { description: 'The result was unusually long.', span_id: 'root' },
+                { description: 'Unsupported evidence.', span_id: 'missing' },
+                { description: 'Malformed evidence.', span_id: ['root'] },
+              ],
+            }) +
+            '\n```',
+        },
+      },
+    ],
+  });
+  const user = userEvent.setup();
+  mount();
+
+  await user.click(screen.getByRole('button', { name: 'Select test endpoint' }));
+  await user.click(screen.getByRole('button', { name: 'Analyze trace' }));
+
+  expect(await screen.findByText('Reviewed the retrieval.')).toBeVisible();
+  expect(screen.getByText('The result was unusually long.')).toBeVisible();
+  expect(screen.queryByText('Unsupported evidence.')).not.toBeInTheDocument();
+  expect(screen.queryByText('Malformed evidence.')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'View span: Retrieval' }));
+  expect(selectSpan).toHaveBeenCalledWith('root');
 });

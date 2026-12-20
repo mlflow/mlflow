@@ -6623,6 +6623,10 @@
     "defaultMessage": "Add",
     "description": "MCP server version detail add metadata button"
   },
+  "HxCMt8": {
+    "defaultMessage": "Findings",
+    "description": "Span-linked findings from AI trace analysis"
+  },
   "HyBP+D": {
     "defaultMessage": "Tags",
     "description": "Title text for the tags section under details tab on the model view\n                   page"
@@ -16194,6 +16198,10 @@
   "jmQK7U": {
     "defaultMessage": "Ref is only used for Git sources.",
     "description": "Validation error when a skill ref is set for a non-Git source"
+  },
+  "jmvuA3": {
+    "defaultMessage": "View span: {spanName}",
+    "description": "Button to open the span that supports an AI trace finding"
   },
   "jnbWGa": {
     "defaultMessage": "Path: {path}",

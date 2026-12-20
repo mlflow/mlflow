@@ -332,7 +332,12 @@ function ModelTraceExplorerRightPaneTabsImpl({
     displayReadOnlyAssessments || selectedNodeComparisonRole ? (
       renderAssessments()
     ) : (
-      <TraceAnalysis traceId={activeSpan.traceId} spans={nodeMap} renderAssessments={renderAssessments} />
+      <TraceAnalysis
+        traceId={activeSpan.traceId}
+        spans={nodeMap}
+        onSelectSpan={onSelectSpan}
+        renderAssessments={renderAssessments}
+      />
     );
 
   return !hideAssessments && assessmentsPaneEnabled && assessmentsPaneExpanded ? (
