@@ -87,6 +87,7 @@ from mlflow.genai.evaluation.utils import (
 )
 from mlflow.genai.scorers.aggregation import compute_aggregated_metrics
 from mlflow.genai.scorers.base import Scorer
+from mlflow.genai.scorers.builtin_scorers import RetrievalRelevance
 from mlflow.genai.utils.trace_utils import (
     _does_store_support_trace_linking,
     batch_link_traces_to_run,
@@ -862,6 +863,13 @@ def run(
         if getattr(scorer, "pass_if", None) is not None
     }
 
+    # RetrievalRelevance passes on its per-document verdicts; its per-span precision is a metric.
+    metric_only_feedback_names = {
+        f"{scorer.name}/precision"
+        for scorer in (scorers or [])
+        if isinstance(scorer, RetrievalRelevance)
+    }
+
     # result_df also carries dataset expectations and feedback logged on the traces outside
     # this run, so tell EvaluationResult.passed which columns of each row are this run's scorer
     # verdicts. eval_results already includes the session-level feedback attached above.
@@ -889,6 +897,7 @@ def run(
         quality_criteria=quality_criteria or [],
         scorer_feedback_names_by_trace=scorer_feedback_names_by_trace,
         scorer_names_by_feedback_by_trace=scorer_names_by_feedback_by_trace,
+        metric_only_feedback_names=metric_only_feedback_names,
     )
 
 

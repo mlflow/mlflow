@@ -3,10 +3,19 @@ import pandas as pd
 import pytest
 
 import mlflow
+from mlflow.entities.assessment import Feedback
 from mlflow.entities.dataset_record_source import DatasetRecordSource, DatasetRecordSourceType
 from mlflow.genai.evaluation.entities import EvalItem, EvaluationResult
 from mlflow.genai.evaluation.quality_criteria import QualityCriteriaRule
 from mlflow.genai.judges import CategoricalRating
+from mlflow.tracing.constant import AssessmentMetadataKey
+
+
+def _logged_feedback(name, value, run_id="r1"):
+    feedback = Feedback(
+        name=name, value=value, metadata={AssessmentMetadataKey.SOURCE_RUN_ID: run_id}
+    )
+    return feedback.to_dictionary()
 
 
 def test_eval_item_from_dataset_row_extracts_source():
@@ -235,6 +244,88 @@ def test_feedback_named_like_another_scorer_does_not_inherit_its_pass_if():
         },
     )
     assert result.reason == "policy_check: value='no'"
+
+
+@pytest.mark.parametrize("verdicts", [["yes", "no"], ["no", "yes"]])
+def test_every_same_name_feedback_is_checked(verdicts):
+    df = pd.DataFrame([
+        {
+            "trace_id": "tr-1",
+            "retrieval_groundedness/value": verdicts[-1],
+            "assessments": [_logged_feedback("retrieval_groundedness", v) for v in verdicts],
+        }
+    ])
+    result = EvaluationResult(
+        run_id="r1",
+        metrics={},
+        result_df=df,
+        scorer_feedback_names_by_trace={"tr-1": {"retrieval_groundedness"}},
+    )
+    assert result.reason == "retrieval_groundedness: value='no'"
+
+
+def test_same_name_feedback_from_another_run_is_not_checked():
+    df = pd.DataFrame([
+        {
+            "trace_id": "tr-1",
+            "judged/value": "no",
+            "assessments": [
+                _logged_feedback("judged", "yes"),
+                _logged_feedback("judged", "no", run_id="other-run"),
+            ],
+        }
+    ])
+    result = EvaluationResult(
+        run_id="r1",
+        metrics={},
+        result_df=df,
+        scorer_feedback_names_by_trace={"tr-1": {"judged"}},
+    )
+    assert result.passed, result.reason
+
+
+def test_pass_if_is_applied_to_every_same_name_feedback():
+    df = pd.DataFrame([
+        {
+            "trace_id": "tr-1",
+            "score/value": 0.9,
+            "assessments": [_logged_feedback("score", 0.5), _logged_feedback("score", 0.9)],
+        }
+    ])
+    result = EvaluationResult(
+        run_id="r1", metrics={}, result_df=df, pass_criteria={"score": lambda v: v >= 0.8}
+    )
+    assert result.reason == "score: value=0.5"
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "expected_reason"),
+    [
+        (["yes", "yes"], ""),
+        (["yes", "no"], "retrieval_relevance: value='no'"),
+    ],
+)
+def test_metric_only_feedback_is_not_checked(verdicts, expected_reason):
+    precision = verdicts.count("yes") / len(verdicts)
+    df = pd.DataFrame([
+        {
+            "trace_id": "tr-1",
+            "retrieval_relevance/value": verdicts[-1],
+            "retrieval_relevance/precision/value": precision,
+            "assessments": [
+                _logged_feedback("retrieval_relevance/precision", precision),
+                *(_logged_feedback("retrieval_relevance", v) for v in verdicts),
+            ],
+        }
+    ])
+    result = EvaluationResult(
+        run_id="r1",
+        metrics={},
+        result_df=df,
+        metric_only_feedback_names={"retrieval_relevance/precision"},
+    )
+    assert result.passed is (expected_reason == "")
+    assert result.reason == expected_reason
 
 
 def test_pass_if_raising_is_reported_not_propagated():
