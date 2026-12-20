@@ -187,7 +187,16 @@ def _annotate_issue_traces(
     include_timing = CATEGORY_LATENCY in (categories or [])
     write_denied = Event()
 
+    def _raise_if_write_denied(error: Exception) -> None:
+        if isinstance(error, MlflowException) and error.error_code == ErrorCode.Name(
+            PERMISSION_DENIED
+        ):
+            write_denied.set()
+            raise error
+
     def _annotate_one(item: _AnnotationWorkItem) -> str | None:
+        if write_denied.is_set():
+            return None
         trace = trace_lookup.get(item.trace_id)
         trace_content = (
             format_trace_content(trace, include_timing=include_timing)
@@ -265,11 +274,7 @@ def _annotate_issue_traces(
         try:
             _log(evidence)
         except Exception as error:
-            if isinstance(error, MlflowException) and error.error_code == ErrorCode.Name(
-                PERMISSION_DENIED
-            ):
-                write_denied.set()
-                raise
+            _raise_if_write_denied(error)
             if evidence is None:
                 _logger.debug("Failed to log issue for trace %s", item.trace_id, exc_info=True)
                 return None
@@ -286,14 +291,12 @@ def _annotate_issue_traces(
                 item.trace_id,
                 exc_info=True,
             )
+            if write_denied.is_set():
+                return None
             try:
                 _log(None)
             except Exception as error:
-                if isinstance(error, MlflowException) and error.error_code == ErrorCode.Name(
-                    PERMISSION_DENIED
-                ):
-                    write_denied.set()
-                    raise
+                _raise_if_write_denied(error)
                 _logger.debug("Failed to log issue for trace %s", item.trace_id, exc_info=True)
                 return None
         return annotation

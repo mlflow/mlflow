@@ -556,7 +556,7 @@ def test_annotate_traces_permission_denial_fails_the_run():
         patch(
             "mlflow.genai.discovery.pipeline._call_llm",
             return_value=_make_litellm_response("Annotation."),
-        ),
+        ) as mock_call_llm,
         patch(
             "mlflow.genai.discovery.pipeline.mlflow.log_issue",
             side_effect=MlflowException("No write access", error_code=PERMISSION_DENIED),
@@ -572,7 +572,8 @@ def test_annotate_traces_permission_denial_fails_the_run():
             "openai:/gpt-5-mini",
         )
 
-    assert mock_log_issue.call_count == 1
+    mock_call_llm.assert_called_once()
+    mock_log_issue.assert_called_once()
 
 
 def test_annotate_traces_multiple_issues_annotated_independently():
