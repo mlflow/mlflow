@@ -3,6 +3,10 @@ import { flushSync } from 'react-dom';
 
 import { InfoFillIcon, InfoPopover, Tooltip, useDesignSystemTheme } from '@databricks/design-system';
 import { UnifiedSearch, type UnifiedSearchOption } from '../../components/UnifiedSearch';
+import {
+  isSearchRunsExpression,
+  RunsAiFilterButton,
+} from '../../components/experiment-page/components/runs/RunsAiFilterButton';
 import { RunsSearchTooltipContent } from '../../components/experiment-page/components/runs/RunsSearchTooltipContent';
 import { FormattedMessage, useIntl } from 'react-intl';
 
@@ -117,11 +121,6 @@ const parseQuery = (query: string, fields: EvalRunsFilterFieldDef[]): ParsedQuer
     clause: { field: field.id, operator, value: clauseValue },
   };
 };
-
-// Accepts every form shown in the search help (`RunsSearchTooltipContent`), e.g. `metric.` and `IN (...)`.
-const isSearchRunsExpression = (value: string) =>
-  /^(?:attributes?|metrics?|params?|tags?|datasets?)\./i.test(value) &&
-  /\s(?:=|!=|>=|<=|>|<|(?:NOT\s+)?(?:LIKE|ILIKE|RLIKE|IN)|IS\s+(?:NOT\s+)?NULL)(?:\s|$|\()/i.test(value);
 
 const buildObservedExamples = (runs: RunEntity[], fields: EvalRunsFilterFieldDef[]): EvalRunsFilterClause[] => {
   const examples: EvalRunsFilterClause[] = [];
@@ -460,6 +459,7 @@ export const EvalRunsUnifiedSearch = ({
       chips={chips}
       suffix={
         <div css={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {!isAIMode && <RunsAiFilterButton onApply={runTextSearch} />}
           {requestErrorMessage ? (
             <Tooltip componentId="mlflow.eval-runs.unified-search.error" content={requestErrorMessage}>
               <InfoFillIcon aria-label={requestErrorMessage} css={{ color: theme.colors.textValidationDanger }} />
