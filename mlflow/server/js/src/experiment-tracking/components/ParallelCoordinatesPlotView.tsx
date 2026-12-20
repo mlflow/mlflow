@@ -7,7 +7,7 @@
 
 import React from 'react';
 import { connect } from 'react-redux';
-import { findLast, invert, isEqual, max, min, range, sortBy, uniq } from 'lodash';
+import { invert, isEqual, range, sortBy, uniq } from 'lodash';
 import { LazyPlot } from './LazyPlot';
 
 const AXIS_LABEL_CLS = '.pcp-plot .parcoords .y-axis .axis-heading .axis-title';
@@ -19,6 +19,7 @@ type ParallelCoordinatesPlotViewProps = {
   metricKeys: string[];
   paramDimensions: any[];
   metricDimensions: any[];
+  runColors: string[];
 };
 
 type ParallelCoordinatesPlotViewState = any;
@@ -43,10 +44,8 @@ export class ParallelCoordinatesPlotView extends React.Component<
 
   getData() {
     const { sequence } = this.state;
-    const { paramDimensions, metricDimensions, metricKeys } = this.props;
-    const lastMetricKey = this.findLastKeyFromState(metricKeys);
-    const lastMetricDimension = this.props.metricDimensions.find((d) => d.label === lastMetricKey);
-    const colorScaleConfigs = ParallelCoordinatesPlotView.getColorScaleConfigsForDimension(lastMetricDimension);
+    const { paramDimensions, metricDimensions, runColors } = this.props;
+    const colorScaleConfigs = ParallelCoordinatesPlotView.getRunColorScaleConfigs(runColors);
     // This make sure axis order consistency across renders.
     const orderedDimensions = ParallelCoordinatesPlotView.getDimensionsOrderedBySequence(
       [...paramDimensions, ...metricDimensions],
@@ -67,22 +66,27 @@ export class ParallelCoordinatesPlotView extends React.Component<
 
   static getLabelElementsFromDom = () => Array.from(document.querySelectorAll(AXIS_LABEL_CLS));
 
-  findLastKeyFromState(keys: any) {
-    const { sequence } = this.state;
-    const keySet = new Set(keys);
-    return findLast(sequence, (key) => keySet.has(key));
-  }
-
-  static getColorScaleConfigsForDimension(dimension: any) {
-    if (!dimension) return null;
-    const cmin = min(dimension.values);
-    const cmax = max(dimension.values);
+  static getRunColorScaleConfigs(runColors: string[]) {
+    const numRuns = runColors.length;
+    if (numRuns === 0) return null;
+    if (numRuns === 1) {
+      return {
+        showscale: false,
+        colorscale: [
+          [0, runColors[0]],
+          [1, runColors[0]],
+        ],
+        cmin: 0,
+        cmax: 1,
+        color: [0],
+      };
+    }
     return {
-      showscale: true,
-      colorscale: 'Jet',
-      cmin,
-      cmax,
-      color: dimension.values,
+      showscale: false,
+      colorscale: runColors.map((color, index) => [index / (numRuns - 1), color]),
+      cmin: 0,
+      cmax: numRuns - 1,
+      color: runColors.map((_, index) => index),
     };
   }
 
@@ -100,20 +104,15 @@ export class ParallelCoordinatesPlotView extends React.Component<
       });
   };
 
-  maybeUpdateStateForColorScale = (currentSequenceFromPlotly: any) => {
-    const rightmostMetricKeyFromState = this.findLastKeyFromState(this.props.metricKeys);
-    const metricsKeySet = new Set(this.props.metricKeys);
-    const rightmostMetricKeyFromPlotly = findLast(currentSequenceFromPlotly, (key) => metricsKeySet.has(key));
-    // Currently we always render color scale based on the rightmost metric axis, so if that changes
-    // we need to setState with the new axes sequence to trigger a rerender.
-    if (rightmostMetricKeyFromState !== rightmostMetricKeyFromPlotly) {
+  updateAxisOrder = (currentSequenceFromPlotly: string[]) => {
+    if (!isEqual(this.state.sequence, currentSequenceFromPlotly)) {
       this.setState({ sequence: currentSequenceFromPlotly });
     }
   };
 
   handlePlotUpdate = ({ data: [{ dimensions }] }: any) => {
     this.updateMetricAxisLabelStyle();
-    this.maybeUpdateStateForColorScale(dimensions.map((d: any) => d.label));
+    this.updateAxisOrder(dimensions.map((d: any) => d.label));
   };
 
   render() {
