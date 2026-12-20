@@ -5695,6 +5695,10 @@
     "defaultMessage": "Icon URL {number}",
     "description": "Registry icon editor label for an icon URL"
   },
+  "Ftd3UI": {
+    "defaultMessage": "{count, plural, one {# record selected} other {# records selected}}",
+    "description": "Count of selected records in the dataset records selection bar"
+  },
   "FxQYyX": {
     "defaultMessage": "Select your workflow type. Choose GenAI when working on apps and agents, and select model training when working on classical ML or deep learning problems.",
     "description": "Tooltip for workflow switch"
@@ -8603,6 +8607,10 @@
     "defaultMessage": "Close",
     "description": "Error modal close button text"
   },
+  "OfUkiT": {
+    "defaultMessage": "Clear selection",
+    "description": "Clear selection action in the dataset records selection bar"
+  },
   "Ofjush": {
     "defaultMessage": "Assessments",
     "description": "Trace filter field dropdown section for feedback and expectation fields"
@@ -8682,6 +8690,10 @@
   "OxQK9l": {
     "defaultMessage": "Key name is required",
     "description": "Error message when key name is empty"
+  },
+  "OxhRjR": {
+    "defaultMessage": "Delete",
+    "description": "Delete action in the dataset records selection bar"
   },
   "Oy0YDb": {
     "defaultMessage": "Compare selected runs",
@@ -12735,10 +12747,6 @@
     "defaultMessage": "Parameters",
     "description": "Table title text for parameters table in the model comparison page"
   },
-  "bTU+PV": {
-    "defaultMessage": "Selected records",
-    "description": "Aria label for the inline bulk-selection group on the V2 dataset records toolbar"
-  },
   "bUdkau": {
     "defaultMessage": "Try selecting a longer time range.",
     "description": "Suggestion to select a longer time range"
@@ -13054,10 +13062,6 @@
   "cQQnzX": {
     "defaultMessage": "Hide assessments",
     "description": "Tooltip for a button that closes the assessments pane"
-  },
-  "cRN9pa": {
-    "defaultMessage": "Delete ({count})",
-    "description": "Delete button in the V2 dataset records inline bulk-selection group"
   },
   "cSQJ9N": {
     "defaultMessage": "Select sessions",
@@ -16515,10 +16519,6 @@
     "defaultMessage": "Models",
     "description": "Run page > Overview > Metrics table > Models column header"
   },
-  "mW3Ql9": {
-    "defaultMessage": "Clear selection",
-    "description": "Clear-selection button in the V2 dataset records inline bulk-selection group"
-  },
   "mWl3Qv": {
     "defaultMessage": "{toolName} was called in {toolCallId}",
     "description": "A message that shows the tool call ID of a tool call chat message."
@@ -16950,6 +16950,10 @@
   "nhqO2Z": {
     "defaultMessage": "Save",
     "description": "Experiment page > artifact compare view > prompt lab artifact synchronization > cancel button label"
+  },
+  "niS8OZ": {
+    "defaultMessage": "Selected records",
+    "description": "Accessible name of the selection bar below the dataset records table"
   },
   "nicnCg": {
     "defaultMessage": "{label} (R)",
