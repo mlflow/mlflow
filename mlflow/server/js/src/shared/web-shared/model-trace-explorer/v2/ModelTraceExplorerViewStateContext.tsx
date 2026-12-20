@@ -211,7 +211,9 @@ export const ModelTraceExplorerViewStateProvider = ({
     for (const excerpt of selectedSpanRequestOnRender?.highlights ?? []) {
       const searchFilter = excerpt.trim().toLowerCase();
       if (!searchFilter) continue;
-      const match = getMatchesFromSpan(selectedNode, searchFilter).find(
+      // Match the serialized span and keep the raw text for the drawer highlight.
+      const escapedSearchFilter = JSON.stringify(searchFilter).slice(1, -1);
+      const match = getMatchesFromSpan(selectedNode, escapedSearchFilter).find(
         ({ section, isKeyMatch }) =>
           (section === 'inputs' || section === 'outputs' || section === 'attributes' || section === 'events') &&
           !isKeyMatch,
