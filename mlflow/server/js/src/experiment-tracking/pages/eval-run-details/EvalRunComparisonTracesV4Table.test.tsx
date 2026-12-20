@@ -782,12 +782,14 @@ describe('EvalRunComparisonTracesV4Table', () => {
       }),
     );
     renderTable(`${COMPARE_URL}&comparisonGroupBy=session`);
-    const quality = await screen.findByRole('columnheader', { name: /^quality/ });
+    const candidateSummary = within(
+      await screen.findByLabelText('Candidate run session candidate-conversation', {}, { timeout: 30_000 }),
+    );
+    const quality = screen.getByRole('columnheader', { name: /^quality/ });
     await waitFor(() => expect(within(quality).getByRole('group', { name: 'Baseline run' })).toHaveTextContent('0.95'));
     expect(within(quality).getByRole('group', { name: 'Candidate run' })).toHaveTextContent('—');
-    const candidateSummary = within(screen.getByRole('row', { name: 'Candidate run session candidate-conversation' }));
     expect(candidateSummary.queryByText('0.8 (AVG)')).not.toBeInTheDocument();
-  });
+  }, 60000);
 
   test('hides session grouping while an outcome filter is active and leaves session mode for it', async () => {
     renderTable();

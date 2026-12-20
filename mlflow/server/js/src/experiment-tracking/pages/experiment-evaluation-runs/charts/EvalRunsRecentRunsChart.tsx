@@ -327,6 +327,8 @@ const EvalRunsBarTooltip = ({
   );
 };
 
+export type ChartMetricSelection = { keys: string[]; clearedMetricKeys?: string[] };
+
 export interface EvalRunsRecentRunsChartProps {
   runs?: RunEntity[];
   /** Uses the same chart in a denser layout for narrow surfaces such as drawers. */
@@ -343,7 +345,8 @@ export interface EvalRunsRecentRunsChartProps {
   metricKeys: string[];
   /** Assessments selected independently in the chart picker. */
   selectedMetricKeys?: string[];
-  onSelectedMetricKeysChange: (keys: string[]) => void;
+  clearedMetricKeys?: string[];
+  onSelectedMetricKeysChange: (selection: ChartMetricSelection) => void;
 }
 
 /**
@@ -359,6 +362,7 @@ export const EvalRunsRecentRunsChart = ({
   isLoading = false,
   metricKeys,
   selectedMetricKeys,
+  clearedMetricKeys,
   onSelectedMetricKeysChange,
 }: EvalRunsRecentRunsChartProps) => {
   const { theme } = useDesignSystemTheme();
@@ -401,16 +405,18 @@ export const EvalRunsRecentRunsChart = ({
       getDefaultChartMetricKeys(visibleRuns, metricKeys, compact ? COMPACT_ASSESSMENT_LIMIT : DEFAULT_ASSESSMENT_LIMIT),
     [visibleRuns, metricKeys, compact],
   );
-  // Keep explicit preferences, but recover when none have values in the displayed runs.
-  // An intentional empty selection remains empty.
   const resolvedMetricKeys = useMemo(() => {
     if (selectedMetricKeys === undefined) return defaultMetricKeys;
     if (selectedMetricKeys.length === 0) return selectedMetricKeys;
+    // Keep the chart empty after Unselect all for the same available assessments.
+    if (clearedMetricKeys?.length === metricKeys.length && clearedMetricKeys.every((key) => safeKeyByMetric.has(key))) {
+      return selectedMetricKeys;
+    }
     const hasSelectedValues = visibleRuns.some((run) =>
       run.data.metrics?.some((metric) => selectedMetricKeys.includes(metric.key) && Number.isFinite(metric.value)),
     );
     return hasSelectedValues || defaultMetricKeys.length === 0 ? selectedMetricKeys : defaultMetricKeys;
-  }, [selectedMetricKeys, defaultMetricKeys, visibleRuns]);
+  }, [selectedMetricKeys, defaultMetricKeys, visibleRuns, clearedMetricKeys, metricKeys, safeKeyByMetric]);
   const selectedMetrics = useMemo(
     () => metricKeys.filter((key) => resolvedMetricKeys.includes(key)),
     [metricKeys, resolvedMetricKeys],
@@ -487,7 +493,7 @@ export const EvalRunsRecentRunsChart = ({
 
   const allAssessmentsLabel = intl.formatMessage({
     defaultMessage: 'All assessments',
-    description: 'Eval-runs chart: metric picker option for charting every assessment column',
+    description: 'Eval-runs chart: metric picker label when every assessment is selected',
   });
   const selectedMetricSet = useMemo(() => new Set(selectedMetrics), [selectedMetrics]);
   const allAssessmentsSelected = metricKeys.length > 0 && selectedMetrics.length === metricKeys.length;
@@ -508,6 +514,11 @@ export const EvalRunsRecentRunsChart = ({
             description: 'Eval-runs chart: metric picker label when no assessments are selected',
           });
 
+  const setMetricSelection = (keys: string[]) => {
+    const hasHiddenOnly = keys.length > 0 && !keys.some((key) => safeKeyByMetric.has(key));
+    onSelectedMetricKeysChange(hasHiddenOnly ? { keys, clearedMetricKeys: metricKeys } : { keys });
+  };
+
   const toggleMetric = (metric: string) => {
     const nextSelected = new Set([
       ...resolvedMetricKeys,
@@ -518,7 +529,7 @@ export const EvalRunsRecentRunsChart = ({
     } else {
       nextSelected.add(metric);
     }
-    onSelectedMetricKeysChange(Array.from(nextSelected));
+    setMetricSelection(Array.from(nextSelected));
   };
 
   const activeHoveredBar =
@@ -867,20 +878,37 @@ export const EvalRunsRecentRunsChart = ({
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="end">
               {metricKeys.length > 0 && (
-                <DropdownMenu.CheckboxItem
-                  componentId="mlflow.eval-runs.chart.metric-all-toggle"
-                  checked={allAssessmentsSelected}
-                  onSelect={(event) => {
-                    event.preventDefault();
-                    const hiddenKeys = (selectedMetricKeys ?? []).filter((key) => !metricKeys.includes(key));
-                    onSelectedMetricKeysChange(allAssessmentsSelected ? hiddenKeys : [...hiddenKeys, ...metricKeys]);
-                  }}
-                >
-                  <DropdownMenu.ItemIndicator />
-                  {allAssessmentsLabel}
-                </DropdownMenu.CheckboxItem>
+                <>
+                  <DropdownMenu.Item
+                    componentId="mlflow.eval-runs.chart.metric-select-all"
+                    disabled={allAssessmentsSelected}
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      const hiddenKeys = (selectedMetricKeys ?? []).filter((key) => !metricKeys.includes(key));
+                      setMetricSelection([...hiddenKeys, ...metricKeys]);
+                    }}
+                  >
+                    <FormattedMessage
+                      defaultMessage="Select all"
+                      description="Select all available assessments in the evaluation runs chart"
+                    />
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Item
+                    componentId="mlflow.eval-runs.chart.metric-unselect-all"
+                    disabled={selectedMetrics.length === 0}
+                    onSelect={(event) => {
+                      event.preventDefault();
+                      setMetricSelection((selectedMetricKeys ?? []).filter((key) => !safeKeyByMetric.has(key)));
+                    }}
+                  >
+                    <FormattedMessage
+                      defaultMessage="Unselect all"
+                      description="Clear all selected assessments in the evaluation runs chart"
+                    />
+                  </DropdownMenu.Item>
+                  <DropdownMenu.Separator />
+                </>
               )}
-              {metricKeys.length > 0 && <DropdownMenu.Separator />}
               {metricKeys.map((key) => (
                 <DropdownMenu.CheckboxItem
                   key={key}

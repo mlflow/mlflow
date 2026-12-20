@@ -172,6 +172,7 @@ def test_candidate_changes_with_run_settings(
 TRIAGE_PR = {
     "number": 123,
     "state": "OPEN",
+    "reviewDecision": "APPROVED",
     "isDraft": False,
     "author": {"login": "app/mlflow-app"},
     "isCrossRepository": False,
@@ -210,6 +211,17 @@ def test_candidate_excludes_internal_issue_fixes(
     else:
         approvals.assert_not_called()
         gh.assert_not_called()
+
+
+def test_candidate_skips_requested_changes(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BASE_BRANCH", "master")
+    gh = Mock()
+    monkeypatch.setattr(cli, "gh", gh)
+
+    assert cli.candidate(TRIAGE_PR | {"reviewDecision": "CHANGES_REQUESTED"}) is None
+    gh.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -521,6 +533,7 @@ def test_auto_merge_summarizes_all_verdicts_and_only_submits_positives(
     [
         ({}, [], "Enabled auto-merge"),
         ({"mergeStateStatus": "BLOCKED"}, [], "Enabled auto-merge"),
+        ({"reviewDecision": "CHANGES_REQUESTED"}, [], "ineligible"),
         ({"mergeStateStatus": "BLOCKED"}, ["mlflow-review[bot]"], "ineligible"),
         ({"mergeStateStatus": "DIRTY"}, [], "Waiting"),
         ({"mergeStateStatus": "UNKNOWN"}, [], "Waiting"),
@@ -553,6 +566,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         "number": 123,
         "id": "PR_123",
         "mergeStateStatus": "CLEAN",
+        "reviewDecision": "APPROVED",
         "state": "OPEN",
         "isDraft": False,
         "isCrossRepository": False,
@@ -599,7 +613,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     cli.auto_merge()
 
     pulls.assert_called_once_with(["123"])
-    if change.keys() & {"isCrossRepository", "isDraft", "state"}:
+    if change.keys() & {"isCrossRepository", "isDraft", "state", "reviewDecision"}:
         approvals.assert_not_called()
     else:
         approvals.assert_called_once_with(123)

@@ -118,6 +118,7 @@ export const ExperimentEvaluationRunsDisplayButton = ({
   const sortOptions = useMemo(() => {
     const knownSortableColumns = [
       EvalRunsTableColumnId.runName,
+      EvalRunsTableColumnId.quality,
       EvalRunsTableColumnId.status,
       EvalRunsTableColumnId.createdAt,
       EvalRunsTableColumnId.dataset,

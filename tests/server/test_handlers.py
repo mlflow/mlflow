@@ -9679,6 +9679,25 @@ def test_get_artifact_handler_serves_foreign_host_when_scheme_allowed(monkeypatc
     mock_get_repo.assert_called_once_with("ftp://internal-host:21/pub/run1/artifacts")
 
 
+@pytest.mark.parametrize(
+    ("handler", "method"),
+    [(_download_artifact, "GET"), (_upload_artifact, "PUT")],
+)
+def test_proxied_artifact_handlers_return_404_under_no_serve_artifacts(
+    monkeypatch, handler, method
+):
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "false")
+
+    with app.test_request_context(method=method):
+        response = handler("model.pkl")
+
+    assert response.status_code == 404
+    assert response.mimetype == "application/json"
+    body = json.loads(response.get_data(as_text=True))
+    assert body["error_code"] == "ENDPOINT_NOT_FOUND"
+    assert "--serve-artifacts" in body["message"]
+
+
 def test_get_artifact_handler_http_root_under_no_serve_artifacts_is_refused(monkeypatch):
     monkeypatch.delenv(SERVE_ARTIFACTS_ENV_VAR, raising=False)
     mock_run = mock.MagicMock()
