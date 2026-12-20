@@ -1,6 +1,7 @@
 import { render, waitFor } from '@testing-library/react';
 import { IntlProvider } from '@databricks/i18n';
 import { FormProvider, useForm } from 'react-hook-form';
+import { useFeatureEnabled } from '../../hooks/useServerInfo';
 import SampleScorerOutputPanelContainer from './SampleScorerOutputPanelContainer';
 import { useEvaluateTraces } from './useEvaluateTraces';
 import type { TraceJudgeEvaluationResult } from './useEvaluateTraces.common';
@@ -33,13 +34,9 @@ jest.mock('../../../common/utils/FeatureUtils', () => ({
   isScorerModelSelectionEnabled: () => false,
   shouldSupportRunningDatabricksProviderJudgesFromUI: () => true,
 }));
-jest.mock('../../../gateway/utils/gatewayUtils', () => ({
-  ModelProvider: { GATEWAY: 'gateway', DATABRICKS: 'databricks', OTHER: 'other' },
-  getModelProvider: (model: string | undefined) => {
-    if (!model || model.startsWith('gateway:/')) return 'gateway';
-    if (model.startsWith('databricks:/')) return 'databricks';
-    return 'other';
-  },
+jest.mock('../../hooks/useServerInfo', () => ({
+  SERVER_FEATURE_KEYS: { GATEWAY: 'gateway' },
+  useFeatureEnabled: jest.fn(),
 }));
 const experimentId = 'exp-123';
 
@@ -119,6 +116,7 @@ describe('SampleScorerOutputPanelContainer', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(useFeatureEnabled).mockReturnValue(true);
 
     mockedUseEvaluateTraces.mockReturnValue([
       mockEvaluateTraces,
@@ -354,6 +352,20 @@ describe('SampleScorerOutputPanelContainer', () => {
 
       expect(onScorerFinished).not.toHaveBeenCalled();
     });
+  });
+
+  it('blocks a Gateway model preview when AI Gateway is disabled', async () => {
+    jest.mocked(useFeatureEnabled).mockReturnValue(false);
+    renderComponent({
+      defaultValues: { model: 'gateway:/quality-check.v1' },
+      selectedItemIds: ['trace-1'],
+    });
+
+    const { isRunScorerDisabled, runScorerDisabledTooltip, handleRunScorer } = mockedRenderer.mock.calls[0][0];
+    expect(isRunScorerDisabled).toBe(true);
+    expect(runScorerDisabledTooltip).toMatch(/AI Gateway is disabled/i);
+    await handleRunScorer();
+    expect(mockEvaluateTraces).not.toHaveBeenCalled();
   });
 
   describe('Run scorer disabled reason precedence', () => {
