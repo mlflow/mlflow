@@ -12,6 +12,13 @@ When proposing a PR, still describe the suggested fix in full in the issue comme
 Write a concise, free-form `comment` addressing the request without repeating the
 original report. Do not include a `verdict`.
 
+## Visual aids
+
+For both initial triage and follow-ups, include an [explanatory diagram](../viz-aid.md)
+when you reproduce the bug on the current checkout or confirm that it reproduces only
+on the reported version. Skip the diagram if screenshots or recordings already show
+the symptom. Create it after verifying the reproduction and any proposed fix.
+
 ## Pull request eligibility
 
 Only propose a PR when the bug reproduces at the current checkout and the fix is
