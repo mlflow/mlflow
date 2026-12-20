@@ -1,0 +1,140 @@
+import collections
+import subprocess
+import sys
+import threading
+import time
+from io import BytesIO, StringIO
+from unittest import mock
+
+import pytest
+
+import mlflow.pyfunc
+from mlflow.exceptions import MlflowException
+from mlflow.models import Model
+from mlflow.pyfunc.scoring_server.client import ScoringServerClient, StdinScoringServerClient
+from mlflow.utils import env_manager as _EnvManager
+
+
+@pytest.fixture
+def start_model_server(tmp_path, monkeypatch):
+    model_path = tmp_path / "model"
+    model_path.mkdir()
+    Model().save(model_path / "MLmodel")
+    processes = []
+    # Environment restoration is external to the startup pipe lifecycle under test.
+    backend = mock.Mock()
+    monkeypatch.setattr(mlflow.pyfunc, "get_flavor_backend", lambda *a, **kw: backend)
+    monkeypatch.setattr(mlflow.pyfunc, "check_port_connectivity", lambda: True)
+
+    def start(code, wait_ready, http=True):
+        def serve(**kwargs):
+            process = subprocess.Popen(
+                [sys.executable, "-c", code], stdout=kwargs["stdout"], stderr=kwargs["stderr"]
+            )
+            processes.append(process)
+            return process
+
+        backend.serve.side_effect = serve
+        backend.serve_stdin.side_effect = lambda *a, **kw: serve(stdout=None, stderr=None)
+        monkeypatch.setattr(mlflow.pyfunc, "check_port_connectivity", lambda: http)
+        monkeypatch.setattr(ScoringServerClient, "wait_server_ready", wait_ready)
+        monkeypatch.setattr(StdinScoringServerClient, "wait_server_ready", wait_ready)
+        return mlflow.pyfunc._load_model_or_server(str(model_path), _EnvManager.VIRTUALENV)
+
+    yield start, processes
+
+    for process in processes:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=10)
+    for thread in threading.enumerate():
+        if thread.name.startswith("mlflow_pyfunc_model_server_log_drainer_"):
+            thread.join(timeout=10)
+    for process in processes:
+        if process.stdout is not None:
+            process.stdout.close()
+
+
+@pytest.mark.parametrize("newline", ["", "\n"])
+def test_startup_output_is_drained_before_readiness(start_model_server, tmp_path, newline):
+    start, processes = start_model_server
+    ready = tmp_path / "ready"
+    code = (
+        "import pathlib,sys,time; "
+        f"sys.stdout.write('x' * 1_000_000 + {newline!r}); sys.stdout.flush(); "
+        f"pathlib.Path({str(ready)!r}).touch(); time.sleep(60)"
+    )
+
+    def wait_ready(self, **kwargs):
+        deadline = time.monotonic() + 5
+        while not ready.exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("startup output blocked readiness")
+            time.sleep(0.01)
+
+    model = start(code, wait_ready)
+    assert model.pid == processes[0].pid
+    assert ready.exists()
+
+
+def test_startup_failure_reports_bounded_output_tail(start_model_server):
+    start, processes = start_model_server
+    code = (
+        "import os; os.write(1, b'x' * 1_000_000); "
+        "os.write(1, b'\\xff final startup failure\\n'); raise SystemExit(7)"
+    )
+
+    def wait_ready(self, scoring_server_proc, **kwargs):
+        scoring_server_proc.wait(timeout=5)
+        raise RuntimeError("server exited")
+
+    with pytest.raises(MlflowException, match="final startup failure") as exc:
+        start(code, wait_ready)
+    assert isinstance(exc.value.__cause__, RuntimeError)
+    assert len(str(exc.value)) < 300_000
+    assert processes[0].returncode == 7
+    assert processes[0].stdout.closed
+    assert not any(
+        t.name.startswith("mlflow_pyfunc_model_server_log_drainer_") for t in threading.enumerate()
+    )
+
+
+def test_readiness_failure_kills_and_reaps_server(start_model_server):
+    start, processes = start_model_server
+
+    def wait_ready(self, **kwargs):
+        raise TimeoutError("readiness failed")
+
+    with pytest.raises(MlflowException, match="MLflow model server failed to launch") as exc:
+        start("import time; time.sleep(60)", wait_ready)
+    assert isinstance(exc.value.__cause__, TimeoutError)
+    assert processes[0].returncode is not None
+    assert processes[0].stdout.closed
+    assert not any(
+        t.name.startswith("mlflow_pyfunc_model_server_log_drainer_") for t in threading.enumerate()
+    )
+
+
+def test_stdin_readiness_failure_without_captured_output(start_model_server):
+    start, processes = start_model_server
+
+    def wait_ready(self, **kwargs):
+        raise RuntimeError("stdin server failed")
+
+    with pytest.raises(MlflowException, match="MLflow model server failed to launch") as exc:
+        start("import time; time.sleep(60)", wait_ready, http=False)
+    assert str(exc.value.__cause__) == "stdin server failed"
+    assert processes[0].stdout is None
+    assert processes[0].returncode is not None
+
+
+@pytest.mark.parametrize(
+    "stream", [BytesIO(b"x" * 100_000 + b"\xff"), StringIO("x" * 100_000 + "\ufffd")]
+)
+def test_output_drainer_bounds_unterminated_chunks(caplog, stream):
+    tail = collections.deque(maxlen=2)
+    with caplog.at_level("INFO", logger=mlflow.pyfunc.__name__):
+        mlflow.pyfunc._drain_server_output(stream, tail)
+    assert len("".join(tail)) <= 8192
+    assert "".join(tail).endswith("\ufffd")
+    assert max(len(record.args[0]) for record in caplog.records) <= 4096

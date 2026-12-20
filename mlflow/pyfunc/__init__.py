@@ -1280,9 +1280,11 @@ class _ServedPyFuncModel(PyFuncModel):
         self._env_manager = value
 
 
-def _drain_server_output(server_stdout):
-    for line in server_stdout:
+def _drain_server_output(server_stdout, output_tail=None):
+    while line := server_stdout.readline(4096):
         decoded = line.decode(errors="replace") if isinstance(line, bytes) else line
+        if output_tail is not None:
+            output_tail.append(decoded)
         _logger.info("[model server] %s", decoded.rstrip())
 
 
@@ -1348,6 +1350,18 @@ def _load_model_or_server(
         client = StdinScoringServerClient(scoring_server_proc)
 
     _logger.info(f"Scoring server process started at PID: {scoring_server_proc.pid}")
+    server_output_tail = collections.deque(maxlen=64)
+    output_thread = None
+    if scoring_server_proc.stdout is not None and isinstance(client, ScoringServerClient):
+        # Startup logs can fill the pipe before the server becomes ready.
+        output_thread = threading.Thread(
+            target=_drain_server_output,
+            args=(scoring_server_proc.stdout, server_output_tail),
+            daemon=True,
+            name=f"mlflow_pyfunc_model_server_log_drainer_{uuid.uuid4().hex[:8]}",
+        )
+        output_thread.start()
+
     try:
         client.wait_server_ready(timeout=90, scoring_server_proc=scoring_server_proc)
     except Exception as e:
@@ -1355,22 +1369,21 @@ def _load_model_or_server(
             # the scoring server is still running but client can't connect to it.
             # kill the server.
             scoring_server_proc.kill()
-        server_output, _ = scoring_server_proc.communicate(timeout=15)
+        if output_thread is not None:
+            # The drainer owns stdout; communicate() would race it for failure logs.
+            scoring_server_proc.wait(timeout=15)
+            output_thread.join(timeout=15)
+            if not output_thread.is_alive():
+                scoring_server_proc.stdout.close()
+            server_output = "".join(server_output_tail)
+        else:
+            server_output, _ = scoring_server_proc.communicate(timeout=15)
         if isinstance(server_output, bytes):
-            server_output = server_output.decode("UTF-8")
+            server_output = server_output.decode("UTF-8", errors="replace")
         raise MlflowException(
             "MLflow model server failed to launch, server process stdout and stderr are:\n"
-            + server_output
+            + (server_output or "")
         ) from e
-
-    if scoring_server_proc.stdout is not None and isinstance(client, ScoringServerClient):
-        # Drain the server output so the pipe buffer doesn't fill up and block the server
-        threading.Thread(
-            target=_drain_server_output,
-            args=(scoring_server_proc.stdout,),
-            daemon=True,
-            name=f"mlflow_pyfunc_model_server_log_drainer_{uuid.uuid4().hex[:8]}",
-        ).start()
 
     return _ServedPyFuncModel(
         model_meta=model_meta,
