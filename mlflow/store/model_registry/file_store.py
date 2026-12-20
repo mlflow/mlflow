@@ -56,6 +56,7 @@ from mlflow.utils.file_utils import (
     read_file,
     write_to,
 )
+from mlflow.utils.os import is_windows
 from mlflow.utils.search_utils import SearchModelUtils, SearchModelVersionUtils, SearchUtils
 from mlflow.utils.string_utils import is_string_type
 from mlflow.utils.time import get_current_time_millis
@@ -63,6 +64,7 @@ from mlflow.utils.validation import (
     _REGISTERED_MODEL_ALIAS_LATEST,
     _validate_alias_name,
     _validate_alias_name_reserved,
+    _validate_file_store_key,
     _validate_model_version,
     _validate_model_version_tag,
     _validate_registered_model_tag,
@@ -88,6 +90,15 @@ def _validate_model_name(name):
     if contains_percent(name):
         raise MlflowException(
             f"Invalid name: '{name}'. Registered model name cannot contain '%' character",
+            INVALID_PARAMETER_VALUE,
+        )
+    # The name is used directly as a folder name under `models/`. Windows drops trailing spaces
+    # and periods from the last path segment, so "m." names the folder of "m" and ". " names
+    # `models/` itself.
+    if is_windows() and name.rstrip(" .") != name:
+        raise MlflowException(
+            f"Invalid name: '{name}'. On Windows, registered model name cannot end in a space "
+            "or period",
             INVALID_PARAMETER_VALUE,
         )
 
@@ -475,6 +486,7 @@ class FileStore(AbstractStore):
     def _get_registered_model_tag_path(self, name, tag_name):
         _validate_model_name(name)
         _validate_tag_name(tag_name)
+        _validate_file_store_key(tag_name)
         registered_model_path = self._get_registered_model_path(name)
         if not exists(registered_model_path):
             raise MlflowException(
@@ -528,7 +540,7 @@ class FileStore(AbstractStore):
             for alias_file in alias_files
         ]
 
-    def _writeable_value(self, tag_value):
+    def _writable_value(self, tag_value):
         if tag_value is None:
             return ""
         elif is_string_type(tag_value):
@@ -550,7 +562,7 @@ class FileStore(AbstractStore):
         _validate_registered_model_tag(tag.key, tag.value)
         tag_path = self._get_registered_model_tag_path(name, tag.key)
         make_containing_dirs(tag_path)
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
         updated_time = get_current_time_millis()
         self._update_registered_model_last_updated_time(name, updated_time)
 
@@ -967,6 +979,7 @@ class FileStore(AbstractStore):
 
     def _get_registered_model_version_tag_path(self, name, version, tag_name):
         _validate_tag_name(tag_name)
+        _validate_file_store_key(tag_name)
         self._fetch_file_model_version_if_exists(name, version)
         registered_model_version_path = self._get_model_version_dir(name, version)
         return os.path.join(registered_model_version_path, FileStore.TAGS_FOLDER_NAME, tag_name)
@@ -986,7 +999,7 @@ class FileStore(AbstractStore):
         _validate_model_version_tag(tag.key, tag.value)
         tag_path = self._get_registered_model_version_tag_path(name, version, tag.key)
         make_containing_dirs(tag_path)
-        write_to(tag_path, self._writeable_value(tag.value))
+        write_to(tag_path, self._writable_value(tag.value))
         updated_time = get_current_time_millis()
         self._update_registered_model_last_updated_time(name, updated_time)
 
@@ -1037,7 +1050,7 @@ class FileStore(AbstractStore):
         _validate_alias_name_reserved(alias)
         self._fetch_file_model_version_if_exists(name, version)
         make_containing_dirs(alias_path)
-        write_to(alias_path, self._writeable_value(version))
+        write_to(alias_path, self._writable_value(version))
         updated_time = get_current_time_millis()
         self._update_registered_model_last_updated_time(name, updated_time)
 

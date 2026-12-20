@@ -8,6 +8,7 @@ from typing import Any
 
 import pydantic
 from opentelemetry.sdk.trace import Event as OTelEvent
+from opentelemetry.trace import Status, StatusCode
 
 import mlflow
 from mlflow.entities import LiveSpan, SpanStatus, SpanStatusCode, SpanType
@@ -116,9 +117,15 @@ def _scrub_span_events(span: LiveSpan) -> None:
 
 def _clear_error_description(span: LiveSpan) -> None:
     # The status description carries the error message, which can echo content too;
-    # the ERROR code itself is kept.
-    if span.status.status_code == SpanStatusCode.ERROR and span.status.description:
-        span.set_status(SpanStatusCode.ERROR)
+    # the ERROR code itself is kept. Assign the OpenTelemetry status directly: since
+    # opentelemetry-sdk 1.46.0, `set_status` ignores a same-code update that drops the
+    # description (https://github.com/open-telemetry/opentelemetry-python/issues/5661).
+    # Read the status once so the check and the replacement see the same value; `set_status`
+    # takes no lock, so a concurrent update from a still-open child can't be fully excluded.
+    otel_span = span._span
+    status = otel_span._status
+    if status.status_code is StatusCode.ERROR and status.description:
+        otel_span._status = Status(StatusCode.ERROR)
 
 
 _SCRUB_STEPS = (

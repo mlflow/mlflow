@@ -86,7 +86,8 @@ def remove_runllm(docs: Path) -> list[str]:
     for path in _text_files(docs):
         if path.name == "runllm.js" and path.read_text() != LOADER:
             path.write_text(LOADER)
-            changes.append(f"{path.relative_to(docs)} now loads https://mlflow.org/ask-mlflow.js")
+            relative_path = path.relative_to(docs).as_posix()
+            changes.append(f"{relative_path} now loads https://mlflow.org/ask-mlflow.js")
 
     page = docs / GENAI_PAGE
     if page.is_file() and "<SearchBox" in (text := page.read_text()):
@@ -97,7 +98,7 @@ def remove_runllm(docs: Path) -> list[str]:
         # A layout this script doesn't know is left alone, and the check reports it.
         if imports == boxes == 1 and "SearchBox" not in new:
             page.write_text(new)
-            changes.append(f'Removed the "Ask AI" box from {GENAI_PAGE}')
+            changes.append(f'Removed the "Ask AI" box from {GENAI_PAGE.as_posix()}')
 
     box_dir = docs / SEARCH_BOX_DIR
     if box_dir.is_dir():
@@ -108,7 +109,7 @@ def remove_runllm(docs: Path) -> list[str]:
         ]
         if not users:
             shutil.rmtree(box_dir)
-            changes.append(f"Deleted {SEARCH_BOX_DIR}, which nothing uses anymore")
+            changes.append(f"Deleted {SEARCH_BOX_DIR.as_posix()}, which nothing uses anymore")
     return changes
 
 
@@ -117,7 +118,8 @@ def find_leftovers(docs: Path) -> list[str]:
     for path in _text_files(docs):
         for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             if LEFTOVER.search(line):
-                leftovers.append(f"{path.relative_to(docs)}:{number}: {line.strip()[:120]}")
+                relative_path = path.relative_to(docs).as_posix()
+                leftovers.append(f"{relative_path}:{number}: {line.strip()[:120]}")
     return leftovers
 
 
@@ -150,7 +152,7 @@ def main() -> None:
     args = parser.parse_args()
     docs = Path(args.docs)
     if not docs.is_dir():
-        sys.exit(f"{docs} is not a directory")
+        sys.exit(f"{docs.as_posix()} is not a directory")
 
     changes = remove_runllm(docs)
     if leftovers := find_leftovers(docs):
