@@ -29,6 +29,7 @@ import {
   ModelTraceExplorerRunJudgesContextProvider,
   ModelTraceExplorerUpdateTraceContextProvider,
   ModelTraceExplorerPreferencesProvider,
+  parseV4TraceId,
   shouldEnableAssessmentsInSessions,
   shouldEnableModelTraceExplorerCustomTraceView,
   shouldUseTracesV4API,
@@ -293,6 +294,19 @@ export const findSessionRedirectTrace = (traceInfos: ModelTraceInfoV3[], selecte
       (doesTraceSupportV4API(traceInfo) && createTraceV4LongIdentifier(traceInfo) === selectedTraceId),
   ) ?? [...traceInfos].sort((left, right) => Date.parse(left.request_time) - Date.parse(right.request_time))[0];
 
+/** The drawer ID for a canonical trace link in this experiment, or undefined for links that need lookup. */
+export const getSessionRedirectTraceId = (selectedTraceId: string | null, experimentId: string) => {
+  const traceId = selectedTraceId ? parseV4TraceId(selectedTraceId)?.trace_id : undefined;
+  if (!traceId) {
+    return undefined;
+  }
+  const canonicalTraceId = createTraceV4LongIdentifier({
+    trace_id: traceId,
+    trace_location: createTraceLocationForExperiment(experimentId),
+  });
+  return canonicalTraceId === selectedTraceId ? traceId : undefined;
+};
+
 /**
  * With the new evaluation runs UI, a session opens in the Traces tab's drawer, grouped by session, so
  * this route sends the link there and keeps the parameters it came with.
@@ -307,32 +321,42 @@ const ExperimentSingleChatSessionRedirect = () => {
 
   const selectedTraceId = useMemo(() => new URLSearchParams(search).get(SELECTED_TRACE_ID_QUERY_PARAM), [search]);
   const locations = useMemo(() => [createTraceLocationForExperiment(experimentId)], [experimentId]);
+  const linkedTraceId = getSessionRedirectTraceId(selectedTraceId, experimentId);
   const filters = useMemo(() => getChatSessionsFilter({ sessionId }), [sessionId]);
-  const { data: traceInfos, isLoading } = useSearchMlflowTraces({ locations, filters });
+  const { data: traceInfos, isLoading } = useSearchMlflowTraces({
+    locations,
+    filters,
+    disabled: linkedTraceId !== undefined,
+  });
 
   useLayoutEffect(() => {
-    if (isLoading || traceInfos === undefined) {
-      return;
+    let traceId = linkedTraceId;
+    if (traceId === undefined) {
+      if (isLoading || traceInfos === undefined) {
+        return;
+      }
+      const selectedTrace = findSessionRedirectTrace(traceInfos, selectedTraceId);
+      traceId = selectedTrace
+        ? doesTraceSupportV4API(selectedTrace)
+          ? createTraceV4LongIdentifier(selectedTrace)
+          : selectedTrace.trace_id
+        : undefined;
     }
-    const selectedTrace = findSessionRedirectTrace(traceInfos, selectedTraceId);
     const searchParams = new URLSearchParams(search);
     searchParams.delete(SELECTED_TRACE_ID_QUERY_PARAM);
     searchParams.set('groupBy', 'session');
     searchParams.set('startTimeLabel', 'ALL');
     searchParams.set(TRACE_DRAWER_VIEW_MODE_QUERY_PARAM, 'session');
     searchParams.set(TRACE_DRAWER_SESSION_ID_QUERY_PARAM, sessionId);
-    if (selectedTrace) {
-      searchParams.set(
-        'traceId',
-        doesTraceSupportV4API(selectedTrace) ? createTraceV4LongIdentifier(selectedTrace) : selectedTrace.trace_id,
-      );
+    if (traceId) {
+      searchParams.set('traceId', traceId);
     } else {
       searchParams.delete('traceId');
     }
     navigate(`${Routes.getExperimentPageTracesTabRoute(experimentId)}?${searchParams.toString()}${hash}`, {
       replace: true,
     });
-  }, [experimentId, hash, isLoading, navigate, search, selectedTraceId, sessionId, traceInfos]);
+  }, [experimentId, hash, isLoading, linkedTraceId, navigate, search, selectedTraceId, sessionId, traceInfos]);
 
   return (
     <div css={{ display: 'flex', flex: 1, alignItems: 'center', justifyContent: 'center' }}>

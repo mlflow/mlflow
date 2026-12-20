@@ -160,6 +160,46 @@ describe('IssueDetectionJobNotifications', () => {
     expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
   });
 
+  test('pauses an observed run in another workspace and reports completion after returning', async () => {
+    setActiveWorkspace('original');
+    observedRunStatus('running');
+    const { rerender } = renderWithDesignSystem(<IssueDetectionJobNotifications />);
+    observe('original');
+
+    act(() => setActiveWorkspace('other'));
+    expect(useIssueDetectionRunStatus).toHaveBeenLastCalledWith(undefined, { pollOnTransientError: true });
+    observedRunStatus('succeeded');
+    rerender(<IssueDetectionJobNotifications />);
+    expect(screen.queryByText('Issue detection completed')).not.toBeInTheDocument();
+
+    act(() => setActiveWorkspace('original'));
+    expect(await screen.findByText('Issue detection completed')).toBeInTheDocument();
+  });
+
+  test('keeps the notification and destination when an open dialog blocks navigation', async () => {
+    mockJobStatus(JobStatus.SUCCEEDED, undefined, { issues: 2, total_traces_analyzed: 10 });
+    renderWithDesignSystem(
+      <>
+        <div role="dialog" aria-label="Settings draft" style={{ visibility: 'visible' }} />
+        <IssueDetectionJobNotifications />
+      </>,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Settings draft' });
+    const rects = jest.spyOn(dialog, 'getClientRects').mockReturnValue({ length: 1 } as DOMRectList);
+    act(() => {
+      recordSubmittedIssueDetectionJob(submittedJob);
+    });
+
+    await userEvent.click(await screen.findByText('View issues'));
+    expect(screen.getByText('Close the open dialog before continuing.')).toBeInTheDocument();
+    expect(screen.getByText('Issue detection completed')).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    rects.mockReturnValue({ length: 0 } as DOMRectList);
+    await userEvent.click(screen.getByText('View issues'));
+    expect(mockNavigate).toHaveBeenCalledWith('/experiments/exp-1/issues');
+  });
+
   test('renders no visible UI', () => {
     mockJobStatus(JobStatus.RUNNING);
     const { container } = renderWithDesignSystem(<IssueDetectionJobNotifications />);

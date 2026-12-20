@@ -267,16 +267,18 @@ const TrackedIssueDetectionJobNotification = ({
   onTerminalStatus: (job: SubmittedIssueDetectionJob, status: JobStatus, result: unknown) => void;
   onStopTracking: (job: SubmittedIssueDetectionJob) => void;
 }) => {
+  const workspace = useActiveWorkspace();
+  const active = job.workspace === undefined || job.workspace === workspace;
   const { status, result, error } = useFetchJobStatus({
     jobId: job.jobId,
-    enabled: true,
+    enabled: active,
   });
 
   useEffect(() => {
-    if (error instanceof NotFoundError) {
+    if (active && error instanceof NotFoundError) {
       onStopTracking(job);
     }
-  }, [error, job, onStopTracking]);
+  }, [active, error, job, onStopTracking]);
 
   useEffect(() => {
     if (isSubmittedIssueDetectionJobExpired(job)) {
@@ -290,27 +292,30 @@ const TrackedIssueDetectionJobNotification = ({
   }, [job, onStopTracking]);
 
   useEffect(() => {
-    if (status && isJobComplete(status)) {
+    if (active && status && isJobComplete(status)) {
       onTerminalStatus(job, status, result);
     }
-  }, [job, onTerminalStatus, result, status]);
+  }, [active, job, onTerminalStatus, result, status]);
 
   return null;
 };
 
 const ObservedIssueDetectionRun = ({
   run,
+  active,
   complete,
   stop,
 }: {
   run: IssueDetectionRunReference;
+  active: boolean;
   complete: (run: IssueDetectionRunReference, status: JobStatus, startTimeMs?: number, errorMessage?: string) => void;
   stop: (run: IssueDetectionRunReference) => void;
 }) => {
   const observedActive = useRef(false);
-  const { data, error } = useIssueDetectionRunStatus(run.runId, { pollOnTransientError: true });
+  const { data, error } = useIssueDetectionRunStatus(active ? run.runId : undefined, { pollOnTransientError: true });
 
   useEffect(() => {
+    if (!active) return;
     if (error) {
       if (isPermanentIssueDetectionRunStatusError(error)) stop(run);
       return;
@@ -324,7 +329,7 @@ const ObservedIssueDetectionRun = ({
       }
       stop(run);
     }
-  }, [complete, data, error, run, stop]);
+  }, [active, complete, data, error, run, stop]);
 
   return null;
 };
@@ -351,6 +356,30 @@ export const IssueDetectionJobNotifications = () => {
       return queryString ? `${route}?${queryString}` : route;
     },
     [preservedQueryString],
+  );
+  const followNotification = useCallback(
+    (key: string, route: string, runWorkspace?: string | null) => {
+      const dialogOpen = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).some(
+        (element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden',
+      );
+      if (dialogOpen) {
+        notification.info({
+          key: 'issue-detection-close-dialog',
+          placement: 'topRight',
+          duration: 8,
+          message: (
+            <FormattedMessage
+              defaultMessage="Close the open dialog before continuing."
+              description="Following an issue detection notification would leave an open dialog"
+            />
+          ),
+        });
+        return;
+      }
+      notification.close(key);
+      navigate(withPreservedQueryString(route, runWorkspace));
+    },
+    [navigate, notification, withPreservedQueryString],
   );
   const stopTrackingJob = useCallback((trackedJob: SubmittedIssueDetectionJob) => {
     removeSubmittedIssueDetectionJob(trackedJob);
@@ -423,15 +452,13 @@ export const IssueDetectionJobNotifications = () => {
             />{' '}
             <Typography.Link
               componentId="mlflow.traces.issue-detection.started-toast.view-progress"
-              onClick={() => {
-                notification.close(startedKey);
-                navigate(
-                  withPreservedQueryString(
-                    Routes.getIssueDetectionRunsRoute(startedNotificationJob.experimentId),
-                    startedNotificationJob.workspace,
-                  ),
-                );
-              }}
+              onClick={() =>
+                followNotification(
+                  startedKey,
+                  Routes.getIssueDetectionRunsRoute(startedNotificationJob.experimentId),
+                  startedNotificationJob.workspace,
+                )
+              }
             >
               <FormattedMessage
                 defaultMessage="View progress"
@@ -442,7 +469,7 @@ export const IssueDetectionJobNotifications = () => {
         ),
       });
     });
-  }, [startedNotificationJobs, notification, navigate, withPreservedQueryString]);
+  }, [startedNotificationJobs, notification, followNotification]);
 
   const notifyCompletion = useCallback(
     (
@@ -501,10 +528,7 @@ export const IssueDetectionJobNotifications = () => {
                 {'jobId' in run && <FormattedMessage {...summary.descriptor} values={summary.values} />}{' '}
                 <Typography.Link
                   componentId="mlflow.traces.issue-detection.completed-toast.view-results"
-                  onClick={() => {
-                    notification.close(completedKey);
-                    navigate(withPreservedQueryString(getIssuesTabRoute(run.experimentId), run.workspace));
-                  }}
+                  onClick={() => followNotification(completedKey, getIssuesTabRoute(run.experimentId), run.workspace)}
                 >
                   {'jobId' in run && issueCount <= 1 ? (
                     <FormattedMessage
@@ -538,12 +562,9 @@ export const IssueDetectionJobNotifications = () => {
                 {errorMessage && <div>{errorMessage.replace(/\s+/g, ' ').trim().slice(0, 500)}</div>}
                 <Typography.Link
                   componentId="mlflow.traces.issue-detection.failed-toast.view-details"
-                  onClick={() => {
-                    notification.close(completedKey);
-                    navigate(
-                      withPreservedQueryString(Routes.getIssueDetectionRunsRoute(run.experimentId), run.workspace),
-                    );
-                  }}
+                  onClick={() =>
+                    followNotification(completedKey, Routes.getIssueDetectionRunsRoute(run.experimentId), run.workspace)
+                  }
                 >
                   <FormattedMessage
                     defaultMessage="View details"
@@ -556,7 +577,7 @@ export const IssueDetectionJobNotifications = () => {
         }
       }
     },
-    [intl, notification, navigate, withPreservedQueryString],
+    [intl, notification, followNotification],
   );
   const handleTerminalStatus = useCallback(
     (job: SubmittedIssueDetectionJob, status: JobStatus, result: unknown) => {
@@ -580,12 +601,16 @@ export const IssueDetectionJobNotifications = () => {
       {observedRuns
         .filter(
           (run) =>
-            run.workspace === workspace &&
-            !notifiedRunKeysRef.current.has(runKey(run)) &&
-            !trackedJobs.some((job) => runKey(job) === runKey(run)),
+            !notifiedRunKeysRef.current.has(runKey(run)) && !trackedJobs.some((job) => runKey(job) === runKey(run)),
         )
         .map((run) => (
-          <ObservedIssueDetectionRun key={runKey(run)} run={run} complete={completeObserved} stop={stopObserved} />
+          <ObservedIssueDetectionRun
+            key={runKey(run)}
+            run={run}
+            active={run.workspace === workspace}
+            complete={completeObserved}
+            stop={stopObserved}
+          />
         ))}
       {trackedJobs.map((job) => (
         <TrackedIssueDetectionJobNotification
