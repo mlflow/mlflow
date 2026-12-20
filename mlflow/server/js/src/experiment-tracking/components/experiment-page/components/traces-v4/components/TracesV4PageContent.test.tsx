@@ -501,7 +501,7 @@ describe('TracesV4PageContent', () => {
       await user.click(await findTraceRow('tr-000'));
 
       const drawer = await screen.findByRole('dialog');
-      await user.click(within(drawer).getByRole('button', { name: 'Default view' }));
+      await user.click(await within(drawer).findByRole('button', { name: 'Default view' }));
       expect(await screen.findByRole('menuitem', { name: 'Create custom view' })).toBeInTheDocument();
     }, 20000);
   });
