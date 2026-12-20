@@ -7,16 +7,18 @@ import { QueryClient, QueryClientProvider } from '../../../common/utils/reactQue
 import { setupServer } from '../../../common/utils/setup-msw';
 import { TestRouter, testRoute } from '../../../common/utils/RoutingTestUtils';
 import ExperimentScorersContentContainer from './ExperimentScorersContentContainer';
-import { ScorerFeedbackCount } from './ScorerFeedbackCount';
 
 jest.mock('./hooks/useGetScheduledScorers', () => ({
   useGetScheduledScorers: () => ({ data: { scheduledScorers: [{ name: 'quality' }, { name: 'tone' }] } }),
 }));
-jest.mock('./ScorerCardContainer', () => ({
-  __esModule: true,
-  default: ({ feedbackCount }: { feedbackCount?: number }) =>
-    feedbackCount === undefined ? null : <ScorerFeedbackCount count={feedbackCount} />,
-}));
+jest.mock('./ScorerCardContainer', () => {
+  const { ScorerFeedbackCount } = jest.requireActual<typeof import('./ScorerFeedbackCount')>('./ScorerFeedbackCount');
+  return {
+    __esModule: true,
+    default: ({ feedbackCount }: { feedbackCount?: number }) =>
+      feedbackCount === undefined ? null : <ScorerFeedbackCount count={feedbackCount} />,
+  };
+});
 jest.mock('./ScorerModalRenderer', () => ({ __esModule: true, default: () => null }));
 
 const server = setupServer();
