@@ -3,7 +3,7 @@ import { first } from 'lodash';
 import { useState } from 'react';
 import { FormattedMessage } from 'react-intl';
 import { Link } from '../../../common/utils/RoutingUtils';
-import { RegisterModel } from '../../../model-registry/components/RegisterModel';
+import { LazyRegisterModel } from '../../../model-registry/components/LazyRegisterModel';
 import Routes from '../../routes';
 import type { LoggedModelProto } from '../../types';
 
@@ -30,7 +30,7 @@ export const RunViewHeaderRegisterFromLoggedModelV3Button = ({
     return (
       <>
         {selectedModelToRegister?.info?.artifact_uri && (
-          <RegisterModel
+          <LazyRegisterModel
             runUuid={runUuid}
             modelPath={selectedModelToRegister.info.artifact_uri}
             loggedModelId={selectedModelToRegister.info.model_id}
@@ -97,7 +97,7 @@ export const RunViewHeaderRegisterFromLoggedModelV3Button = ({
   }
 
   return (
-    <RegisterModel
+    <LazyRegisterModel
       disabled={false}
       runUuid={runUuid}
       modelPath={singleModel.info.artifact_uri}
