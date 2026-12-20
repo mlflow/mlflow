@@ -5,8 +5,13 @@ import { SerializedTraceData, TraceData } from '../../core/entities/trace_data';
 import { TraceInfo } from '../../core/entities/trace_info';
 import { JSONBig } from '../../core/utils/json';
 import { makeRequest } from '../utils';
-import { isLocalArtifactUri, toAbsoluteLocalPath } from '../../core/utils/artifact_uri';
+import {
+  getArtifactUriScheme,
+  isLocalArtifactUri,
+  toAbsoluteLocalPath,
+} from '../../core/utils/artifact_uri';
 import { ArtifactsClient } from './base';
+import { S3ArtifactStore } from './s3';
 import { AuthProvider, HeadersProvider } from '../../auth';
 
 /**
@@ -23,10 +28,12 @@ const TRACE_DATA_FILE_NAME = 'traces.json';
 export class MlflowArtifactsClient implements ArtifactsClient {
   private readonly host: string;
   private headersProvider: HeadersProvider;
+  private readonly s3: S3ArtifactStore;
 
-  constructor(options: { host: string; authProvider: AuthProvider }) {
+  constructor(options: { host: string; authProvider: AuthProvider; s3?: S3ArtifactStore }) {
     this.host = options.host;
     this.headersProvider = options.authProvider.getHeadersProvider();
+    this.s3 = options.s3 ?? new S3ArtifactStore();
   }
 
   /**
@@ -43,6 +50,14 @@ export class MlflowArtifactsClient implements ArtifactsClient {
 
     if (isLocalArtifactUri(artifactUri)) {
       await this.uploadTraceDataLocal(artifactUri, traceData);
+      return;
+    }
+
+    // A server started with `--no-serve-artifacts` returns its S3 artifact root; write
+    // to it directly with the client's AWS credentials, as Python's S3ArtifactRepository does.
+    if (getArtifactUriScheme(artifactUri) === 's3') {
+      const body = JSONBig.stringify(traceData.toJson());
+      await this.s3.putText(artifactUri, TRACE_DATA_FILE_NAME, body);
       return;
     }
 
@@ -77,6 +92,11 @@ export class MlflowArtifactsClient implements ArtifactsClient {
       return this.downloadTraceDataLocal(artifactUri);
     }
 
+    if (getArtifactUriScheme(artifactUri) === 's3') {
+      const contents = await this.s3.getText(artifactUri, TRACE_DATA_FILE_NAME);
+      return parseTraceDataJson(contents);
+    }
+
     // Download the trace data file
     const artifactUrl = this.resolveArtifactUri(artifactUri, TRACE_DATA_FILE_NAME);
     const traceDataJson = await makeRequest<SerializedTraceData>(
@@ -101,13 +121,7 @@ export class MlflowArtifactsClient implements ArtifactsClient {
   private async downloadTraceDataLocal(artifactUri: string): Promise<TraceData> {
     const filePath = join(toAbsoluteLocalPath(artifactUri), TRACE_DATA_FILE_NAME);
     const contents = await readFile(filePath, 'utf8');
-    try {
-      return TraceData.fromJson(JSONBig.parse(contents) as SerializedTraceData);
-    } catch (error) {
-      throw new Error(
-        `Failed to parse trace data JSON: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+    return parseTraceDataJson(contents);
   }
 
   /**
@@ -145,5 +159,15 @@ export class MlflowArtifactsClient implements ArtifactsClient {
     // Construct the final HTTP URL
     const cleanHost = this.host.replace(/\/$/, ''); // Remove trailing slash
     return `${cleanHost}${baseApiPath}${url.pathname}/${fileName}`;
+  }
+}
+
+function parseTraceDataJson(contents: string): TraceData {
+  try {
+    return TraceData.fromJson(JSONBig.parse(contents) as SerializedTraceData);
+  } catch (error) {
+    throw new Error(
+      `Failed to parse trace data JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }

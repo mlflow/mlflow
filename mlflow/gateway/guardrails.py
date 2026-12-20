@@ -25,6 +25,8 @@ from mlflow.gateway.providers.utils import send_request
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.utils.gateway_utils import server_gateway_uri
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, INVALID_STATE
+from mlflow.utils.workspace_context import get_request_workspace
+from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
 if TYPE_CHECKING:
     from mlflow.genai.scorers import Scorer
@@ -202,6 +204,8 @@ class JudgeGuardrail(Guardrail):
             kwargs["inputs"] = inputs
         if outputs is not None:
             kwargs["outputs"] = outputs
+        # A judge on a gateway:/ model calls that endpoint over HTTP, which traces the call
+        # under its own tracing mode (see `_sanitize` for why exclusion isn't propagated).
         with server_gateway_uri(self.gateway_uri):
             return self.scorer(**kwargs)
 
@@ -298,6 +302,10 @@ class JudgeGuardrail(Guardrail):
             )
 
         url = self.action_llm_url
+        # Like a judge on a gateway:/ model, the action endpoint traces this call under its
+        # own tracing mode, so content exclusion on the guarded endpoint does not carry
+        # over. It is not propagated on purpose: any client could send the same marker to
+        # hide its own requests from an endpoint that keeps full traces.
         path = f"gateway/{self.action_endpoint_name}/mlflow/invocations"
         body: dict[str, Any] = {
             "messages": [
@@ -327,6 +335,10 @@ class JudgeGuardrail(Guardrail):
         )
         # Bypass guardrails on the sanitization call to prevent recursive loops.
         headers[_SANITIZE_BYPASS_HEADER] = "1"
+        # Resolve the action endpoint in the guarded request's workspace. Without the header,
+        # the server resolves the name in the default workspace.
+        if ws := get_request_workspace():
+            headers[WORKSPACE_HEADER_NAME] = ws
         if self.host_header:
             headers["Host"] = self.host_header
         server_hostname = self._tls_server_hostname(url)

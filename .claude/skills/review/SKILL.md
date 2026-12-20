@@ -86,15 +86,21 @@ Specify the entry point, input, and expected result for each check.
 
 ## 4. Run the planned checks
 
-Run each check through its planned entry point. Record the input and the observed result
+Run every practical check through its planned entry point. Record the input and the observed result
 (the returned value or visible state), then compare it with the expected result. Group checks
 that share setup and use fresh data when an earlier check could affect the result.
+Try routine local setup before concluding that a check is impractical.
 Install missing dependencies as needed (e.g., `uv run --with pyspark python check.py`).
-The binary tools from `bin/install.py` (e.g., `conftest`, `regal`, `buf`) are installed in
+The binary tools from [bin/install.py](../../../bin/install.py) (e.g., `conftest`, `regal`, `buf`) are installed in
 `$trusted_checkout/bin`.
 
-- Exercise HTTP endpoints against a running server and UI flows in the browser. Mock external
-  providers. Check visual changes in both light and dark themes. Logic-only changes need one theme.
+- Exercise HTTP endpoints against a running server and UI flows in the browser.
+  Check visual changes in both light and dark themes. Logic-only changes need one theme.
+- When a check depends on real model provider behavior, make a live call through the affected
+  integration using the [local model gateway](../model-providers.md). Use small, synthetic inputs
+  and only the endpoints listed there. Report the model and that the call went through the gateway.
+  Mock other external services. If the gateway lacks the provider, model, or feature, use a mock
+  where useful and state what remains unverified.
 - For refactors, cleanups, and dependency bumps, verify that the affected features still work.
 
 Before starting a server, read [Servers](references/servers.md).
@@ -137,6 +143,10 @@ and on the PR. Drop the regression claim if both behaved the same. Report a cand
 could not exercise only on conclusive source evidence, and say what kept you from running it.
 Include findings discovered while running the checks. If a review thread
 already covers a finding, mention it in the body and account for it in the verdict.
+
+When a runtime check is impractical, you can still approve if the source conclusively
+establishes the expected behavior and no material finding remains. In the review body,
+explain what made the check impractical and cite the code path that supports approval.
 
 Label the diff with the following command, then use its labels for each inline comment's
 `side` and `line`.

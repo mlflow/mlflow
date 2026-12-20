@@ -96,6 +96,19 @@ def test_fetch_traces_falls_back_to_artifact_repo(trace_loader, mock_store):
     mock_artifact_repo.download_trace_data.assert_called_once()
 
 
+def test_fetch_traces_scopes_both_lookups_to_experiment_ids(trace_loader, mock_store):
+    mock_store.batch_get_traces.return_value = []
+    mock_store.batch_get_trace_infos.return_value = []
+
+    with patch("mlflow.genai.scorers.online.trace_loader.get_artifact_repository") as mock_get_repo:
+        result = trace_loader.fetch_traces(["tr-001"], experiment_ids=["exp-1"])
+
+    assert result == []
+    mock_store.batch_get_traces.assert_called_once_with(["tr-001"], experiment_ids=["exp-1"])
+    mock_store.batch_get_trace_infos.assert_called_once_with(["tr-001"], experiment_ids=["exp-1"])
+    mock_get_repo.assert_not_called()
+
+
 def test_fetch_traces_mixed_storage_locations(trace_loader, mock_store):
     # trace_0 returned by batch_get_traces (in SQL store)
     sql_trace = MagicMock(spec=Trace)

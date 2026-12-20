@@ -180,6 +180,7 @@ def log_model(
     model_id: str | None = None,
     export_model: bool = False,
     serialization_format: Literal["pickle", "pt2"] | None = None,
+    inference: dict[str, Any] | None = None,
     **kwargs,
 ):
     """
@@ -246,6 +247,7 @@ def log_model(
             virtually executing model.forward) and only supports Numpy array / Tensor or a list
             of Numpy arrays / Tensors as inputs. For details, see
             https://docs.pytorch.org/docs/stable/user_guide/torch_compiler/export/pt2_archive.html.
+        inference: {{ inference }}
         kwargs: kwargs to pass to ``torch.save`` method.
 
     Returns:
@@ -347,6 +349,7 @@ def log_model(
         export_model=export_model,
         serialization_format=serialization_format,
         **kwargs,
+        inference=inference,
     )
 
 
@@ -571,18 +574,10 @@ def save_model(
             torch.from_numpy(v) if isinstance(v, np.ndarray) else v for v in input_example
         ]
 
-        # `torch.export` specializes size-0 and size-1 dimensions to constants. Marking such a
-        # dimension as a hard dynamic `Dim` raises a ConstraintViolation ("You marked ... as
-        # dynamic but your code specialized it to be a constant (1)"), which breaks logging a
-        # model whose `input_example` has a batch size of 1. `Dim.AUTO` (available in torch>=2.6)
-        # lets the exporter decide dynamic-vs-static per dimension and tolerates specialization,
-        # so a size-1 dimension is exported as static instead of failing. On older torch we fall
-        # back to only marking dimensions whose example size is > 1 as dynamic.
-        #
-        # Note: a size-1 dimension is exported as STATIC on every supported torch version
-        # (`Dim.AUTO` specializes it on torch>=2.6; the fallback skips it on torch 2.4-2.5), so a
-        # dynamic batch dimension requires an `input_example` with a batch size > 1. This is
-        # expected behavior, not a limitation of this code.
+        # torch.export specializes size-0 and size-1 dimensions to constants. Dim.AUTO
+        # allows this specialization. On torch 2.4, which lacks Dim.AUTO, only mark
+        # dimensions larger than 1 as dynamic to avoid a constraint violation.
+        # A dynamic batch dimension requires an input example with batch size > 1.
         dynamic_shapes = []
         # `strict=True` so a signature/`input_example` arity mismatch fails loudly instead of
         # silently truncating and misaligning `dynamic_shapes` with the exported inputs.
@@ -601,7 +596,7 @@ def save_model(
                     # requires the same-index dynamic dims to use one `Dim`. Per-input-unique
                     # names make it treat them as independent and then raise "Constraints
                     # violated" when it discovers they must be equal. `Dim.AUTO` infers this
-                    # coupling automatically on torch>=2.6.
+                    # coupling automatically.
                     dynamic_shape[dim_idx] = ExportDim(f"dim_{dim_idx}")
             dynamic_shapes.append(dynamic_shape or None)
 
@@ -964,29 +959,18 @@ def _load_model(path, device=None, **kwargs):
         is_exported_model = False
         model_path = path
 
-    if Version(torch.__version__) >= Version("1.5.0"):
-        if is_exported_model:
-            if Version(torch.__version__) < Version("2.4"):
-                raise MlflowException(
-                    "The model is exported by `torch.export` API. To load the model, "
-                    "`torch` package version must be >= 2.4"
-                )
-            if not _is_pickle_loading_allowed():
-                _validate_pt2_archive_is_pickle_free(model_path)
-            pytorch_model = torch.export.load(model_path, **kwargs).module()
-        else:
-            _load_by_pickle_check(False)
-            pytorch_model = torch.load(model_path, **kwargs)
+    if is_exported_model:
+        if Version(torch.__version__) < Version("2.4"):
+            raise MlflowException(
+                "The model is exported by `torch.export` API. To load the model, "
+                "`torch` package version must be >= 2.4"
+            )
+        if not _is_pickle_loading_allowed():
+            _validate_pt2_archive_is_pickle_free(model_path)
+        pytorch_model = torch.export.load(model_path, **kwargs).module()
     else:
-        try:
-            # load the model as an eager model.
-            _load_by_pickle_check(False)
-            pytorch_model = torch.load(model_path, **kwargs)
-        except Exception:
-            # If fails, assume the model as a scripted model
-            # `torch.jit.load` does not accept `pickle_module`.
-            kwargs.pop("pickle_module", None)
-            pytorch_model = torch.jit.load(model_path, **kwargs)
+        _load_by_pickle_check(False)
+        pytorch_model = torch.load(model_path, **kwargs)
 
     if not is_exported_model:
         pytorch_model.eval()
@@ -1120,12 +1104,9 @@ def _load_pyfunc(path, model_config=None, weights_only=False):
     # `False` to `True`. this can cause pickle deserialization errors when loading
     # models, unless the model classes have been explicitly marked as safe using
     # `torch.serialization.add_safe_globals()`
-    if Version(torch.__version__) >= Version("2.6.0"):
-        return _PyTorchWrapper(
-            _load_model(path, device=device, weights_only=weights_only), device=device
-        )
-
-    return _PyTorchWrapper(_load_model(path, device=device), device=device)
+    return _PyTorchWrapper(
+        _load_model(path, device=device, weights_only=weights_only), device=device
+    )
 
 
 class _PyTorchWrapper:
@@ -1379,8 +1360,7 @@ def autolog(
             new model version of the registered model with this name. The registered model is
             created if it does not already exist.
         extra_tags: A dictionary of extra tags to set on each managed run created by autologging.
-        checkpoint: Enable automatic model checkpointing, this feature only supports
-            pytorch-lightning >= 1.6.0.
+        checkpoint: Enable automatic model checkpointing.
         checkpoint_monitor: In automatic model checkpointing, the metric name to monitor if
             you set `model_checkpoint_save_best_only` to True.
         checkpoint_mode: one of {"min", "max"}. In automatic model checkpointing,
