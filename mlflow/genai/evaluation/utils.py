@@ -445,8 +445,10 @@ def add_scorer_metadata(scorer: "Scorer", feedbacks: list[Feedback]) -> None:
     if (scorer_version := getattr(scorer, "scorer_version", None)) is not None:
         metadata[AssessmentMetadataKey.SCORER_NAME] = scorer.name
         metadata[AssessmentMetadataKey.SCORER_VERSION] = str(scorer_version)
-        if scorer._registered_backend == SCORER_BACKEND_TRACKING and scorer._experiment_id:
-            metadata[AssessmentMetadataKey.SCORER_EXPERIMENT_ID] = scorer._experiment_id
+        if getattr(scorer, "_registered_backend", None) == SCORER_BACKEND_TRACKING and (
+            experiment_id := getattr(scorer, "_experiment_id", None)
+        ):
+            metadata[AssessmentMetadataKey.SCORER_EXPERIMENT_ID] = experiment_id
         if scorer_resource_name := getattr(scorer, "canonical_resource_name", None):
             metadata[AssessmentMetadataKey.SCORER_RESOURCE_NAME] = scorer_resource_name
         if scorer_resource_name_type := getattr(scorer, "canonical_resource_name_type", None):
