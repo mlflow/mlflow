@@ -7,6 +7,7 @@ interface ScheduledScorerBase {
   filterString?: string;
   type: 'llm' | 'custom-code';
   version?: number;
+  tags?: Record<string, string>;
   // Whether the UI disables monitoring for this scorer. If disabled, the UI
   // will not show the form fields for monitoring (sample rate, filter string, etc.)
   disableMonitoring?: boolean;
@@ -170,6 +171,7 @@ export type ScorerConfig = {
   sample_rate?: number;
   filter_string?: string;
   scorer_version?: number;
+  tags?: Record<string, string>;
   is_session_level_scorer?: boolean;
 };
 

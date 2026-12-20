@@ -188,4 +188,26 @@ describe('ExperimentScorersContentContainer bulk actions', () => {
     expect(screen.getByRole('checkbox', { name: 'Select judge quality' })).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Select judge tone' })).toBeChecked();
   });
+
+  test('selects and deletes only visible judges when filters are active', async () => {
+    const user = userEvent.setup();
+    jest.mocked(deleteScheduledScorers).mockClear().mockResolvedValue({});
+    renderPage('/experiments/exp-1/judges');
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select judge quality' }));
+    const search = screen.getByRole('textbox', { name: 'Search by judge name' });
+    await user.type(search, 'tone');
+    expect(screen.getByRole('checkbox', { name: 'Select all judges' })).not.toBeChecked();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select all judges' }));
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+    const modal = await screen.findByRole('dialog', { name: 'Delete judges' });
+    expect(within(modal).getByText('Delete 1 selected judge? This action cannot be undone.')).toBeVisible();
+    await user.click(within(modal).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => {
+      expect(deleteScheduledScorers).toHaveBeenCalledTimes(1);
+      expect(deleteScheduledScorers).toHaveBeenCalledWith('exp-1', ['tone']);
+    });
+  });
 });

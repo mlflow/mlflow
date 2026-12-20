@@ -2219,6 +2219,10 @@
     "defaultMessage": "Tools",
     "description": "Section header for tool definitions inside the playground settings drawer"
   },
+  "4rdr3o": {
+    "defaultMessage": "Search by judge name",
+    "description": "Accessible label and placeholder for the judge name filter"
+  },
   "4teUQ8": {
     "defaultMessage": "Add traces to dataset",
     "description": "Title of the trace picker for adding records to an unnamed evaluation dataset"
@@ -10527,6 +10531,10 @@
     "defaultMessage": "Examples:",
     "description": "Text header for examples of mlflow search syntax"
   },
+  "U3gtsH": {
+    "defaultMessage": "No judges match your filters.",
+    "description": "Shown when the judge search and tag filters match no judges"
+  },
   "U4ox5k": {
     "defaultMessage": "Experiments",
     "description": "Sidebar link for experiments tab"
@@ -17526,6 +17534,10 @@
   "oY3m3p": {
     "defaultMessage": "Clear zoom",
     "description": "Clear the eval runs chart zoom selection"
+  },
+  "oYDSXm": {
+    "defaultMessage": "Filter by tags",
+    "description": "Accessible label and placeholder for the judge tag filter"
   },
   "oZ4C/F": {
     "defaultMessage": "Once you have endpoints with usage tracking enabled, logs will appear here.",
