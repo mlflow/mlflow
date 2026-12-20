@@ -21,6 +21,7 @@ import { getTypeDisplayName, getTypeIcon, getTypeColor, getStatusTag } from './s
 import LLMScorerFormRenderer, { type LLMScorerFormData } from './LLMScorerFormRenderer';
 import CustomCodeScorerFormRenderer, { type CustomCodeScorerFormData } from './CustomCodeScorerFormRenderer';
 import { SCORER_FORM_MODE } from './constants';
+import { ScorerFeedbackCount } from './ScorerFeedbackCount';
 
 interface ScorerCardOverflowMenuProps {
   onDelete: () => void;
@@ -60,6 +61,7 @@ const ScorerCardOverflowMenu: React.FC<ScorerCardOverflowMenuProps> = ({ onDelet
 };
 
 interface ScorerCardRendererProps {
+  experimentId: string;
   scorer: ScheduledScorer;
   isExpanded: boolean;
   onCardClick: () => void;
@@ -72,6 +74,7 @@ interface ScorerCardRendererProps {
 }
 
 const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
+  experimentId,
   scorer,
   isExpanded,
   onCardClick,
@@ -130,6 +133,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
               {getTypeDisplayName(scorer, intl)}
             </Tag>
           </div>
+          <ScorerFeedbackCount experimentId={experimentId} scorerName={scorer.name} />
           {/* Metadata such as sample rate, filter string and version - only show when collapsed */}
           {!isExpanded && (!isNil(scorer.sampleRate) || scorer.filterString || !isNil(scorer.version)) ? (
             <div
