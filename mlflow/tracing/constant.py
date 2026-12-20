@@ -34,6 +34,7 @@ class TraceMetadataKey:
 
     # Gateway-specific metadata keys
     GATEWAY_ENDPOINT_ID = "mlflow.gateway.endpointId"
+    GATEWAY_SPAN_ID = "mlflow.gateway.spanId"
     GATEWAY_REQUEST_TYPE = "mlflow.gateway.requestType"
     GATEWAY_CALLER = "mlflow.gateway.caller"
     # "true" on traces of endpoints with `exclude_content` enabled: request/response content

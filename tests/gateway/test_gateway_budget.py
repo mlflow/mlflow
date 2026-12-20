@@ -804,6 +804,7 @@ def test_check_budget_limit_creates_error_trace_when_exceeded():
     assert trace is not None
     root_span = trace.data.spans[0]
     assert root_span.name == "gateway/test-endpoint"
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_SPAN_ID] == root_span.span_id
     assert root_span.status.status_code == SpanStatusCode.ERROR
     assert len(root_span.events) == 1
     assert root_span.events[0].name == "exception"

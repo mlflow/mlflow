@@ -162,6 +162,8 @@ const TracesV3LogsImpl = React.memo(
     additionalFilters,
     disableActions = false,
     customDefaultSelectedColumns,
+    columnsOverride,
+    enableRowSelection = true,
     toolbarAddons,
     toolbarCornerAddons,
     enableSavedViews = false,
@@ -191,6 +193,9 @@ const TracesV3LogsImpl = React.memo(
     additionalFilters?: TableFilter[];
     disableActions?: boolean;
     customDefaultSelectedColumns?: (column: TracesTableColumn) => boolean;
+    /** Replaces the visible column set and uses the supplied order. Other columns remain filterable. */
+    columnsOverride?: TracesTableColumn[];
+    enableRowSelection?: boolean;
     toolbarAddons?: React.ReactNode;
     // Rendered in the toolbar's top-right corner, above the sampled-count badge, for page-level
     // controls (saved views) that should sit apart from the filter/sort/column cluster. Wrapped in
@@ -252,7 +257,7 @@ const TracesV3LogsImpl = React.memo(
     // Get metadata
     const {
       assessmentInfos,
-      allColumns,
+      allColumns: metadataColumns,
       totalCount,
       evaluatedTraces,
       isLoading: isMetadataLoading,
@@ -266,6 +271,13 @@ const TracesV3LogsImpl = React.memo(
       disabled: isQueryDisabled,
       scorerDescriptionsByName,
     });
+
+    const allColumns = columnsOverride ?? metadataColumns;
+    const filterColumns = useMemo(() => {
+      if (!columnsOverride) return metadataColumns;
+      const overriddenIds = new Set(columnsOverride.map(({ id }) => id));
+      return [...columnsOverride, ...metadataColumns.filter(({ id }) => !overriddenIds.has(id))];
+    }, [columnsOverride, metadataColumns]);
 
     // Setup table states
     const [searchQuery, setSearchQuery] = useState<string>('');
@@ -285,11 +297,11 @@ const TracesV3LogsImpl = React.memo(
 
     const defaultSelectedColumns = useCallback(
       (allColumns: TracesTableColumn[]) => {
-        const { responseHasContent, inputHasContent, tokensHasContent } = checkColumnContents(evaluatedTraces);
-
+        if (columnsOverride) return allColumns;
         if (customDefaultSelectedColumns) {
           return allColumns.filter(customDefaultSelectedColumns);
         }
+        const { responseHasContent, inputHasContent, tokensHasContent } = checkColumnContents(evaluatedTraces);
         const hasSessionIds = evaluatedTraces.some((t) =>
           Boolean(t.traceInfo?.trace_metadata?.[SESSION_ID_METADATA_KEY]),
         );
@@ -311,7 +323,7 @@ const TracesV3LogsImpl = React.memo(
             (hasIssues && col.id === ISSUES_COLUMN_ID),
         );
       },
-      [evaluatedTraces, customDefaultSelectedColumns],
+      [evaluatedTraces, customDefaultSelectedColumns, columnsOverride],
     );
 
     const { selectedColumns, toggleColumns, setSelectedColumns } = useSelectedColumns(
@@ -622,6 +634,8 @@ const TracesV3LogsImpl = React.memo(
                 setFilters={setFilters}
                 filters={filters}
                 selectedColumns={effectiveColumns}
+                preserveColumnOrder={Boolean(columnsOverride)}
+                enableRowSelection={enableRowSelection}
                 tableSort={effectiveSort}
                 onTraceTagsEdit={showEditTagsModalForTrace}
                 isTableLoading={isTableLoading}
@@ -698,6 +712,8 @@ const TracesV3LogsImpl = React.memo(
                   setFilters={setFilters}
                   filters={filters}
                   selectedColumns={effectiveColumns}
+                  preserveColumnOrder={Boolean(columnsOverride)}
+                  enableRowSelection={enableRowSelection}
                   tableSort={effectiveSort}
                   onTraceTagsEdit={showEditTagsModalForTrace}
                   isTableLoading={isTableLoading}
@@ -768,10 +784,12 @@ const TracesV3LogsImpl = React.memo(
               traceInfos={traceInfos}
               tableFilterOptions={tableFilterOptions}
               countInfo={countInfo}
-              traceActions={traceActions}
+              traceActions={enableRowSelection ? traceActions : undefined}
               tableSort={toolbarTableSort}
               setTableSort={toolbarSetTableSort}
               allColumns={allColumns}
+              filterColumns={filterColumns}
+              preserveColumnOrder={Boolean(columnsOverride)}
               selectedColumns={toolbarSelectedColumns}
               toggleColumns={toolbarToggleColumns}
               setSelectedColumns={toolbarSetSelectedColumns}
@@ -799,7 +817,7 @@ const TracesV3LogsImpl = React.memo(
               }
               isGroupedBySession={forceGroupBySession || isGroupedBySession}
               forceGroupBySession={forceGroupBySession}
-              onToggleSessionGrouping={onToggleSessionGrouping}
+              onToggleSessionGrouping={columnsOverride ? undefined : onToggleSessionGrouping}
               onDetectIssues={disableActions ? undefined : () => setIsIssueDetectionModalOpen(true)}
             />
             {JudgesStatusBanner}

@@ -19,6 +19,7 @@ from mlflow.gateway.tracing_utils import (
     _gateway_span_attributes,
     _gateway_span_name,
     _get_model_span_info,
+    _record_gateway_trace_metadata,
     build_gateway_trace_metadata,
 )
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
@@ -205,8 +206,7 @@ def _create_budget_error_trace(
             trace_destination=MlflowExperimentLocation(endpoint_config.experiment_id),
             attributes=_gateway_span_attributes(endpoint_config),
         ) as span:
-            if metadata:
-                mlflow.update_current_trace(metadata=metadata)
+            _record_gateway_trace_metadata(metadata or {})
             span.record_exception(exception)
     except Exception:
         _logger.debug("Failed to create budget error trace", exc_info=True)

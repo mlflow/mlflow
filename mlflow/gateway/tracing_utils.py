@@ -238,6 +238,13 @@ def build_gateway_trace_metadata(
     return combined_metadata
 
 
+def _record_gateway_trace_metadata(metadata: dict[str, Any]) -> None:
+    if span := mlflow.get_current_active_span():
+        mlflow.update_current_trace(
+            metadata={**metadata, TraceMetadataKey.GATEWAY_SPAN_ID: span.span_id}
+        )
+
+
 def _dump_payload(value: Any) -> Any:
     """Serialize pydantic request payloads without None fields so the trace input
     shows only the fields the caller actually sent, not every optional parameter.
@@ -458,7 +465,7 @@ def maybe_traced_gateway_call(
 
         @functools.wraps(func)
         async def wrapper(*args, **kwargs):
-            mlflow.update_current_trace(metadata=combined_metadata)
+            _record_gateway_trace_metadata(combined_metadata)
             _maybe_unwrap_single_arg_input(args, kwargs)
             chunks = []
             try:
@@ -480,7 +487,7 @@ def maybe_traced_gateway_call(
 
         @functools.wraps(func)
         async def wrapper(*args, **kwargs):
-            mlflow.update_current_trace(metadata=combined_metadata)
+            _record_gateway_trace_metadata(combined_metadata)
             _maybe_unwrap_single_arg_input(args, kwargs)
             try:
                 result = await func(*args, **kwargs)
@@ -497,7 +504,7 @@ def maybe_traced_gateway_call(
 
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-            mlflow.update_current_trace(metadata=combined_metadata)
+            _record_gateway_trace_metadata(combined_metadata)
             _maybe_unwrap_single_arg_input(args, kwargs)
             try:
                 result = func(*args, **kwargs)

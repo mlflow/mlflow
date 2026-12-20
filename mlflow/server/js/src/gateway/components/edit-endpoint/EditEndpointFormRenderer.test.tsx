@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from '../../../common/utils/RoutingUtils';
 import { renderWithDesignSystem, screen } from '../../../common/utils/TestUtils.react18';
 import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
+import type { TracesTableColumn } from '@databricks/web-shared/genai-traces-table';
 import { EditEndpointFormRenderer } from './EditEndpointFormRenderer';
 import type { EditEndpointFormData } from '../../hooks/useEditEndpointForm';
 import type { Endpoint } from '../../types';
@@ -19,7 +20,17 @@ jest.mock('../../../common/components/long-form/LongFormSummary', () => ({
   LongFormSummary: ({ children }: any) => children,
 }));
 jest.mock('../../../experiment-tracking/components/experiment-page/components/traces-v3/TracesV3Logs', () => ({
-  TracesV3Logs: () => null,
+  TracesV3Logs: ({ columnsOverride }: { columnsOverride: TracesTableColumn[] }) => (
+    <table>
+      <thead>
+        <tr>
+          {columnsOverride.map(({ id, label }) => (
+            <th key={id}>{label}</th>
+          ))}
+        </tr>
+      </thead>
+    </table>
+  ),
 }));
 jest.mock('../../../experiment-tracking/hooks/useMonitoringConfig', () => ({
   MonitoringConfigProvider: ({ children }: any) => children,
@@ -135,6 +146,19 @@ describe('EditEndpointFormRenderer', () => {
       '/experiments/1/traces',
     );
     expect(screen.getByTestId('current-location')).toHaveTextContent(url);
+  });
+
+  test('passes the seven gateway columns to the shared traces table in display order', () => {
+    renderWithDesignSystem(<TestHarness experimentId="1" initialEntry="/?tab=traces" />);
+    expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
+      'Time',
+      'Trace ID',
+      'Span ID',
+      'Service',
+      'State',
+      'Principal',
+      'Execution time',
+    ]);
   });
 
   test('disables Guardrails tab when experiment id is missing', () => {
