@@ -5999,6 +5999,10 @@
     "defaultMessage": "Tools",
     "description": "MCP server version detail tools tab"
   },
+  "GPfRNe": {
+    "defaultMessage": "AI Gateway is disabled on this server, so this judge cannot run in the preview.",
+    "description": "Tooltip for the disabled sample judge button when the model requires AI Gateway"
+  },
   "GRaplV": {
     "defaultMessage": "Context sufficiency",
     "description": "Evaluation results > known type of evaluation result assessment > context sufficiency assessment. Used to indicate if the retrieved context is sufficient to generate the expected response. Label displayed if user provided custom value, e.g. \"Context Sufficiency: mostly sufficient\""
@@ -14998,6 +15002,10 @@
   "h9x9X7": {
     "defaultMessage": "Time range",
     "description": "Label for the time range select dropdown"
+  },
+  "h9xud5": {
+    "defaultMessage": "AI Gateway is disabled on this server.",
+    "description": "Hint explaining why endpoint selection is unavailable"
   },
   "hACf1k": {
     "defaultMessage": "No traces yet. Log traces to this experiment first.",
