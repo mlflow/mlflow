@@ -1619,6 +1619,10 @@
     "defaultMessage": "Share",
     "description": "Label for the share trace button"
   },
+  "32slEr": {
+    "defaultMessage": "Mark an issue resolved after you ship a fix. If the problem returns, detection reports it as a new issue.",
+    "description": "Experiment issues tab > How to complete the resolution step"
+  },
   "35bW7o": {
     "defaultMessage": "Step 2: Run the judge",
     "description": "Step 2 title for custom code judge creation"
@@ -2070,6 +2074,10 @@
   "4U/RVz": {
     "defaultMessage": "False",
     "description": "Label for an assessment with a 'false' boolean value"
+  },
+  "4UDu6k": {
+    "defaultMessage": "First detection complete",
+    "description": "Experiment issues tab > Completed first detection step"
   },
   "4UgBtX": {
     "defaultMessage": "Install for",
@@ -10327,6 +10335,10 @@
     "defaultMessage": "Enter a skill name.",
     "description": "Validation error when skill registration has no name"
   },
+  "TnqQyk": {
+    "defaultMessage": "Filter to open issues",
+    "description": "Experiment issues tab > Filter the issue list to open status from the checklist"
+  },
   "Tpj2su": {
     "defaultMessage": "Attributes",
     "description": "Label for the attributes column group in the logged model column selector"
@@ -11510,6 +11522,10 @@
   "X8lcGb": {
     "defaultMessage": "Time in milliseconds",
     "description": "Placeholder for the duration filter value input"
+  },
+  "X9ustz": {
+    "defaultMessage": "Resolve an issue",
+    "description": "Experiment issues tab > Resolve an issue checklist step"
   },
   "XAWjad": {
     "defaultMessage": "These settings apply to this experiment only. For settings across MLflow, go to <link>Settings</link>.",
@@ -16303,6 +16319,10 @@
     "defaultMessage": "The following variable names contain spaces which is disallowed: {invalidNames}",
     "description": "Experiment page > new run modal > variable name validation > including spaces error"
   },
+  "lN6NLC": {
+    "defaultMessage": "Next steps",
+    "description": "Experiment issues tab > Setup checklist title"
+  },
   "lNO3kK": {
     "defaultMessage": "No parameters to display.",
     "description": "Text shown when there are no parameters to display"
@@ -19322,6 +19342,10 @@
   "uqr+Me": {
     "defaultMessage": "A category name cannot contain {braces}.",
     "description": "Issue detection settings modal > Error shown when the typed custom category contains doubled braces"
+  },
+  "ur3eU8": {
+    "defaultMessage": "Set a schedule",
+    "description": "Experiment issues tab > Open the detection schedule from the checklist"
   },
   "urvfNd": {
     "defaultMessage": "Cancel",
