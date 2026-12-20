@@ -209,6 +209,7 @@ _SECRET_DECRYPTION_CALL_SITES = {
     ),
     # The gateway decrypts the secret a model definition binds, not one the caller names.
     ("mlflow/store/tracking/gateway/config_resolver.py", "<module>"): (),
+    ("mlflow/store/tracking/gateway/config_resolver.py", "_get_decrypted_secret"): (),
     ("mlflow/store/tracking/gateway/config_resolver.py", "get_resource_endpoint_configs"): (
         "validate_can_create_gateway_model_definition",
         "validate_can_update_gateway_model_definition",
@@ -567,10 +568,11 @@ def test_metric_history_bulk_interval_rest_prefix_is_gated():
 
 
 def test_demo_routes_gating():
-    # generate is authenticated-open; delete hard-deletes the shared demo -> admin-only.
+    # generate writes into the request workspace -> create checks; delete hard-deletes the
+    # shared demo -> admin-only.
     gen = a._find_validator(_Req("/ajax-api/3.0/mlflow/demo/generate", "POST"))
     dele = a._find_validator(_Req("/ajax-api/3.0/mlflow/demo/delete", "POST"))
-    assert gen is a._allow_authenticated
+    assert gen is a.validate_can_generate_demo
     assert dele is a.sender_is_admin
 
 

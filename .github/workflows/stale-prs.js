@@ -4,6 +4,7 @@
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const STALE_DAYS = 30;
 const MAX_CLOSES = 50;
+const INTERNAL_REPO_MENTION = /(?<![\w-])mlflow\/internal(?:\.git)?(?![\w-]|\.[\w-])/i;
 const closeMessage = (days) =>
   `Closing due to inactivity (no activity for ${days} days). Feel free to reopen if still relevant.`;
 
@@ -20,9 +21,9 @@ const QUERY = `
         nodes {
           number
           url
+          title
+          body
           createdAt
-          author { login __typename }
-          authorAssociation
           timelineItems(
             last: 10
             itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, PULL_REQUEST_COMMIT, REOPENED_EVENT]
@@ -78,18 +79,6 @@ const isStale = (lastActivityDate) => {
   return (Date.now() - lastActivityDate) / MS_PER_DAY > STALE_DAYS;
 };
 
-const shouldProcessPR = (pr) => {
-  // Skip PRs not authored by members or bots
-  const memberAssociations = ["MEMBER", "OWNER", "COLLABORATOR"];
-  const isMember = memberAssociations.includes(pr.authorAssociation);
-  const isBotAuthor = pr.author?.__typename === "Bot";
-  if (!isMember && !isBotAuthor) {
-    return false;
-  }
-
-  return true;
-};
-
 module.exports = async ({ context, github }) => {
   const { owner, repo } = context.repo;
   let closeCount = 0;
@@ -113,7 +102,7 @@ module.exports = async ({ context, github }) => {
           return;
         }
 
-        if (!shouldProcessPR(pr)) {
+        if (INTERNAL_REPO_MENTION.test(pr.title) || INTERNAL_REPO_MENTION.test(pr.body)) {
           continue;
         }
 

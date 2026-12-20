@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useRevealTraceSearchMatch } from '../ModelTraceExplorerSearchHighlights';
 
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
@@ -16,6 +17,7 @@ export const ModelTraceExplorerTextFieldRenderer = ({
 }): React.ReactElement | null => {
   const { theme } = useDesignSystemTheme();
   const [expanded, setExpanded] = useState(false);
+  useRevealTraceSearchMatch(value, setExpanded);
 
   const isExpandable = value.length > STRING_TRUNCATION_LIMIT;
   const displayValue =

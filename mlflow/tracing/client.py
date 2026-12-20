@@ -302,6 +302,9 @@ class TracingClient:
             locations=locations,
         )
 
+    def _search_traces_max_workers(self) -> int:
+        return MLFLOW_SEARCH_TRACES_MAX_THREADS.get()
+
     def search_traces(
         self,
         experiment_ids: list[str] | None = None,
@@ -389,9 +392,11 @@ class TracingClient:
         next_max_results = max_results
         next_token = page_token
 
-        max_workers = MLFLOW_SEARCH_TRACES_MAX_THREADS.get()
         executor = (
-            ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="MlflowTracingSearch")
+            ThreadPoolExecutor(
+                max_workers=self._search_traces_max_workers(),
+                thread_name_prefix="MlflowTracingSearch",
+            )
             if include_spans
             else nullcontext()
         )
@@ -421,13 +426,21 @@ class TracingClient:
 
         return PagedList(traces, next_token)
 
-    def batch_get_traces(self, trace_ids: list[str], location: str | None = None) -> list[Trace]:
+    def batch_get_traces(
+        self,
+        trace_ids: list[str],
+        location: str | None = None,
+        experiment_ids: list[str] | None = None,
+    ) -> list[Trace]:
         """
         Retrieve multiple traces by their IDs.
 
         Args:
             trace_ids: List of trace IDs to retrieve.
             location: Optional location (e.g., "catalog.schema" for UC schema) to search for traces.
+            experiment_ids: Optional list of experiment IDs to scope every store lookup to,
+                including the metadata lookup that selects artifact-backed downloads. Traces
+                in other experiments are skipped before their span data is loaded.
 
         Returns:
             List of Trace objects.
@@ -435,17 +448,20 @@ class TracingClient:
         if not trace_ids:
             return []
 
+        # Omit the argument when unscoped so stores without scope support keep working.
+        scope = {} if experiment_ids is None else {"experiment_ids": experiment_ids}
+
         # If location is provided, this is a UC schema/v4 call - delegate directly
         if location is not None:
-            return self.store.batch_get_traces(trace_ids, location)
+            return self.store.batch_get_traces(trace_ids, location, **scope)
 
         # Get trace infos (metadata only) to determine where spans are stored.
         # Fall back to store.batch_get_traces directly if the store doesn't
         # implement batch_get_trace_infos (e.g. DatabricksRestStore).
         try:
-            trace_infos = self.store.batch_get_trace_infos(trace_ids)
+            trace_infos = self.store.batch_get_trace_infos(trace_ids, **scope)
         except MlflowNotImplementedException:
-            return self.store.batch_get_traces(trace_ids, location)
+            return self.store.batch_get_traces(trace_ids, location, **scope)
 
         trace_infos_by_location = self._group_trace_infos_by_location(trace_infos)
 
@@ -453,19 +469,26 @@ class TracingClient:
         with ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="MlflowTracingBatchGet"
         ) as executor:
-            return self._load_traces_by_location(trace_infos_by_location, executor)
+            return self._load_traces_by_location(
+                trace_infos_by_location, executor, experiment_ids=experiment_ids
+            )
 
     def _download_spans_from_batch_get_traces(
-        self, trace_ids: list[str], location: str | None, executor: ThreadPoolExecutor
+        self,
+        trace_ids: list[str],
+        location: str | None,
+        executor: ThreadPoolExecutor,
+        experiment_ids: list[str] | None = None,
     ) -> list[Trace]:
         """
         Fetch full traces including spans from the store batch-get path.
         BatchGetTrace endpoint only support up to 10 traces in a single call.
         """
         traces = []
+        scope = {} if experiment_ids is None else {"experiment_ids": experiment_ids}
 
         def _fetch_minibatch(ids: list[str]) -> list[Trace]:
-            return self.store.batch_get_traces(ids, location) or []
+            return self.store.batch_get_traces(ids, location, **scope) or []
 
         batch_size = _MLFLOW_SEARCH_TRACES_MAX_BATCH_SIZE.get()
         batches = [trace_ids[i : i + batch_size] for i in range(0, len(trace_ids), batch_size)]
@@ -477,6 +500,7 @@ class TracingClient:
         self,
         trace_infos_by_location: dict[str, list[TraceInfo]],
         executor: ThreadPoolExecutor,
+        experiment_ids: list[str] | None = None,
     ) -> list[Trace]:
         traces = []
         for location, location_trace_infos in trace_infos_by_location.items():
@@ -494,7 +518,10 @@ class TracingClient:
                 batch_get_location = None if location == SpansLocation.ARCHIVE_REPO else location
                 traces.extend(
                     self._download_spans_from_batch_get_traces(
-                        [t.trace_id for t in location_trace_infos], batch_get_location, executor
+                        [t.trace_id for t in location_trace_infos],
+                        batch_get_location,
+                        executor,
+                        experiment_ids=experiment_ids,
                     )
                 )
         return traces

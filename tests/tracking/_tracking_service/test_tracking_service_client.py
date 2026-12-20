@@ -17,6 +17,15 @@ def newTrackingServiceClient():
     return TrackingServiceClient("databricks://scope:key")
 
 
+def test_injected_store_does_not_resolve_tracking_uri():
+    store = mock.Mock(spec=["get_experiment"])
+    with mock.patch("mlflow.tracking._tracking_service.utils._get_store") as resolve_store:
+        client = TrackingServiceClient(tracking_uri=None, store=store)
+        assert client.get_experiment("123") is store.get_experiment.return_value
+    store.get_experiment.assert_called_once_with("123")
+    resolve_store.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("artifact_uri", "databricks_uri", "uri_for_repo"),
     [
