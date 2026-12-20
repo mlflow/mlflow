@@ -400,6 +400,7 @@ Required Permissions for accessing prompt optimization jobs:
 
 :::note
 Prompt optimization jobs inherit permissions from their parent experiment. When you create a job within an experiment, the job's permissions are determined by your permissions on that experiment.
+Creating a job also requires `EDIT` on the source prompt, because the job registers the optimized result as a new version of it. When `reflection_model` is a `gateway:/` endpoint, creating a job also requires `USE` on that endpoint.
 :::
 
 <table>
@@ -416,7 +417,7 @@ Prompt optimization jobs inherit permissions from their parent experiment. When 
       <td>Create Prompt Optimization Job</td>
       <td>`3.0/mlflow/prompt-optimization/jobs`</td>
       <td>`POST`</td>
-      <td>can_update (on experiment)</td>
+      <td>can_update (on experiment and source prompt), and can_use (on the gateway endpoint named by `reflection_model`, if any)</td>
     </tr>
     <tr>
       <td>Get Prompt Optimization Job</td>
