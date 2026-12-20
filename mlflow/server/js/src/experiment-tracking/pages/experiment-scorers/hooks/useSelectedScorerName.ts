@@ -1,7 +1,9 @@
 import { useSearchParams } from '../../../../common/utils/RoutingUtils';
 import { shouldEnableNewEvalRunsUi } from '../../../../common/utils/FeatureUtils';
 
-export const SELECTED_SCORER_NAME_QUERY_PARAM_KEY = 'selectedScorerName';
+import { SELECTED_SCORER_NAME_QUERY_PARAM_KEY } from '@databricks/web-shared/model-trace-explorer/routes';
+
+export { SELECTED_SCORER_NAME_QUERY_PARAM_KEY };
 
 /**
  * The scorer a link asked the scorers page to open, such as a scorer listed on an evaluation run. Only read with

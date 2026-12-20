@@ -19,6 +19,7 @@ MAX_RATIONALE_LENGTH = 500
 FIELDS = [
     "id",
     "mergeStateStatus",
+    "reviewDecision",
     "number",
     "state",
     "isDraft",
@@ -67,6 +68,7 @@ class AutoMergeRequest(TypedDict):
 class PullRequest(TypedDict):
     id: str
     mergeStateStatus: str
+    reviewDecision: str
     number: int
     state: str
     isDraft: bool
@@ -212,6 +214,8 @@ def candidate(pr: PullRequest, *, requested: bool = False) -> tuple[Candidate, l
         if not triage or pr["state"] != "OPEN" or pr["isDraft"]:
             return None
         if pr["baseRefName"] != os.environ["BASE_BRANCH"]:
+            return None
+        if pr["reviewDecision"] == "CHANGES_REQUESTED":
             return None
         # For now, skip fixes for mlflow/internal issues, which get a `triage/issue-x<hash>` branch.
         if not re.fullmatch(ISSUE_BRANCH, pr["headRefName"]) or "mlflow/internal" in pr["body"]:

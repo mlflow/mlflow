@@ -56,10 +56,9 @@ from mlflow.tracing.utils.processor import apply_span_processors
 
 _logger = logging.getLogger(__name__)
 
-# Inline base64 counts toward the trace ingest request limit (30 MiB), and spans are exported
-# in batches of up to 5 by default. Capping each span's inline media at 4 MiB of raw bytes
-# (about 5.3 MiB as base64) keeps a full default batch under that limit, so one large item
-# can't drop the whole batch.
+# Inline base64 counts toward the trace ingest limit of 10 MiB per request. Capping each span's
+# inline media at 4 MiB of raw bytes (about 5.3 MiB as base64) leaves room in a request for the
+# rest of the span, and the store splits each batch of spans into requests that fit.
 _UC_INLINE_MEDIA_BUDGET_BYTES = 4 * 1024 * 1024
 _uc_inline_media_budget_warning_logged = False
 
