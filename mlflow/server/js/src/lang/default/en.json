@@ -163,6 +163,10 @@
     "defaultMessage": "Are you sure you want to delete {count, plural, one {# trace} other {# traces}}? This action cannot be undone.",
     "description": "Body for the V4 traces bulk-delete confirmation modal"
   },
+  "+YhKtR": {
+    "defaultMessage": "Existing records with the same inputs were updated.",
+    "description": "Trace import success toast detail when matching evaluation dataset records were updated"
+  },
   "+a87Om": {
     "defaultMessage": "{count, plural, one {# question} other {# questions}} selected",
     "description": "Queue settings: questions dropdown selected-count summary"
@@ -1371,6 +1375,10 @@
     "defaultMessage": "Reviewers",
     "description": "Create review queue: reviewers field label"
   },
+  "2S1iAN": {
+    "defaultMessage": "The selected traces are unavailable or have no record inputs.",
+    "description": "Detail when none of the traces selected for import can become evaluation dataset records"
+  },
   "2Us2jl": {
     "defaultMessage": "X axis",
     "description": "Label for X axis in Contour chart configurator in compare runs chart config modal"
@@ -2170,6 +2178,10 @@
   "4qjOWx": {
     "defaultMessage": "Tools",
     "description": "Section header for tool definitions inside the playground settings drawer"
+  },
+  "4teUQ8": {
+    "defaultMessage": "Add traces to dataset",
+    "description": "Title of the trace picker for adding records to an unnamed evaluation dataset"
   },
   "4tpkvx": {
     "defaultMessage": "Show change from baseline",
@@ -3454,6 +3466,10 @@
   "8flziy": {
     "defaultMessage": "Time (Wall)",
     "description": "Radio button option to choose the time wall control option for the X-axis for metric graph on the experiment runs"
+  },
+  "8fqD3r": {
+    "defaultMessage": "Add record",
+    "description": "Menu for adding records to an evaluation dataset"
   },
   "8ggGk8": {
     "defaultMessage": "Build a continuous quality loop in 4 steps",
@@ -6379,10 +6395,6 @@
     "defaultMessage": "Registered models",
     "description": "Title for the registered models section on the run details page"
   },
-  "HnSLPT": {
-    "defaultMessage": "Add record",
-    "description": "Primary button text for adding a new dataset record on the V2 dataset records page"
-  },
   "HnTIOq": {
     "defaultMessage": "Session",
     "description": "Title for the trace drawer when it shows a session"
@@ -8122,6 +8134,10 @@
   "NCOYl+": {
     "defaultMessage": "Remove chart context",
     "description": "Accessible label for removing selected chart context from the Overview prompt"
+  },
+  "NCyt3Y": {
+    "defaultMessage": "Add traces to {name}",
+    "description": "Title of the trace picker for adding records to a named evaluation dataset"
   },
   "NDEhn/": {
     "defaultMessage": "Configure chart",
@@ -11951,6 +11967,10 @@
     "defaultMessage": "Time",
     "description": "Header for the traces table start-time column"
   },
+  "YhInSl": {
+    "defaultMessage": "Saved {count, plural, one {# trace} other {# traces}} to the dataset",
+    "description": "Success toast when traces are added to the open evaluation dataset"
+  },
   "Yhydp3": {
     "defaultMessage": "Relevance",
     "description": "Evaluation results > known type of evaluation result assessment > relevance assessment. Used to indicate if the result is relevant to query in context of LLMs evaluation. Label displayed if user provided custom value, e.g. \"Relevance: moderate\""
@@ -12319,6 +12339,10 @@
     "defaultMessage": "Outputs",
     "description": "Model trace explorer > selected span > outputs header"
   },
+  "Ztv9o4": {
+    "defaultMessage": "From traces",
+    "description": "Menu item that opens the trace picker to add records to an evaluation dataset"
+  },
   "ZvJTXB": {
     "defaultMessage": "No tables selected",
     "description": "Experiment page > artifact compare view > empty state for no tables selected > title"
@@ -12434,10 +12458,6 @@
   "aIP7Kb": {
     "defaultMessage": "Cancel",
     "description": "Cancel button text for confirmation pop-up to delete a tag from\n                     table in MLflow"
-  },
-  "aJoAu+": {
-    "defaultMessage": "Add record",
-    "description": "Primary button text for adding a new dataset record from the empty state"
   },
   "aKLV4O": {
     "defaultMessage": "{count} {unit}",
@@ -13022,6 +13042,10 @@
   "c78liw": {
     "defaultMessage": "YAML",
     "description": "Label for the YAML render mode dropdown item in the model trace explorer inputs/outputs section"
+  },
+  "c8ZP/l": {
+    "defaultMessage": "Manually",
+    "description": "Menu item that opens the manual dataset record editor"
   },
   "cAKSkQ": {
     "defaultMessage": "Select a cell to display preview",
@@ -13627,6 +13651,10 @@
     "defaultMessage": "Added or updated records in {count, plural, one {# dataset} other {# datasets}}",
     "description": "Success toast on the playground when adding the prompt created a record in some datasets and updated a record with the same inputs in others"
   },
+  "e/7wF1": {
+    "defaultMessage": "From traces (single-turn datasets only)",
+    "description": "Disabled trace import action for a multi-turn evaluation dataset"
+  },
   "e/mGnD": {
     "defaultMessage": "Variables",
     "description": "Title of the playground variables drawer"
@@ -14071,6 +14099,10 @@
     "defaultMessage": "Saved to this experiment. Anyone with access can open this view from the link or the Views list.",
     "description": "Confirmation shown after saving an experiment view, explaining that the link opens the saved view"
   },
+  "fDIfoP": {
+    "defaultMessage": "Could not add traces",
+    "description": "Title for an error adding selected traces to an evaluation dataset"
+  },
   "fEmW0O": {
     "defaultMessage": "Couldn't load evaluation runs",
     "description": "Error shown when evaluation runs using a dataset cannot be loaded"
@@ -14502,6 +14534,10 @@
   "gST1At": {
     "defaultMessage": "Key",
     "description": "Label for the key field for tags in the GenAI Traces Table Filter form"
+  },
+  "gT0JrU": {
+    "defaultMessage": "Skipped {count, plural, one {# incomplete trace} other {# incomplete traces}}.",
+    "description": "Trace import success toast detail for unavailable or incomplete traces skipped during import"
   },
   "gTBNSD": {
     "defaultMessage": "Operator",
@@ -16990,6 +17026,10 @@
   "nYSJgH": {
     "defaultMessage": "Show all parent spans",
     "description": "Checkbox label for a setting that enables showing all parent spans in the trace explorer regardless of filter conditions."
+  },
+  "nZeAS6": {
+    "defaultMessage": "Add ({count})",
+    "description": "Confirm button in the dataset trace picker, showing the number of selected traces"
   },
   "naMdqM": {
     "defaultMessage": "{run} has no comparable scorer results with baseline {baseline}.",
