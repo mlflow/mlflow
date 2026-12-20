@@ -1,3 +1,4 @@
+import contextvars
 import json
 import random
 import time
@@ -873,6 +874,29 @@ def test_chat_model_no_provider_when_type_missing():
 def test_tracer_run_inline_parameter(run_tracer_inline):
     tracer = MlflowLangchainTracer(run_inline=run_tracer_inline)
     assert tracer.run_inline == run_tracer_inline
+
+
+def test_tracer_starts_new_trace_when_ended_root_span_remains_in_context():
+    tracer = MlflowLangchainTracer(run_inline=True)
+    serialized = {"id": ["langchain", "RunnableSequence"]}
+
+    def run_sequential_root_chains():
+        for i in range(2):
+            run_id = uuid.uuid4()
+            tracer.on_chain_start(serialized, {"input": i}, run_id=run_id)
+            # End the span in a copied context, as LangChain does for async inline callbacks,
+            # so that the ended root span stays current in the caller's context.
+            contextvars.copy_context().run(tracer.on_chain_end, {"output": i}, run_id=run_id)
+
+    # Keep the leftover ended span out of the test's own context.
+    contextvars.copy_context().run(run_sequential_root_chains)
+
+    traces = get_traces()
+    assert len(traces) == 2
+    assert traces[0].info.trace_id != traces[1].info.trace_id
+    for trace in traces:
+        assert len(trace.data.spans) == 1
+        assert trace.data.spans[0].parent_id is None
 
 
 @pytest.mark.parametrize("use_default_tracer_provider", ["true", "false"])
