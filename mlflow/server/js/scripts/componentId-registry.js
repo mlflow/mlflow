@@ -1146,6 +1146,7 @@ module.exports = {
   "mlflow.experiment-issues.evidence.show-more": "",
   "mlflow.experiment-issues.evidence.view-span": "",
   "mlflow.experiment-issues.evidence.view-trace": "",
+  "mlflow.experiment-issues.intro-preview": "",
   "mlflow.experiment-issues.load-more": "",
   "mlflow.experiment-issues.page-error": "",
   "mlflow.experiment-issues.read-error": "",
