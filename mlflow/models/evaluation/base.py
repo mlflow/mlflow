@@ -611,8 +611,13 @@ class _ResultsImportBlocker(importlib.abc.MetaPathFinder):
         self._results_dir = pathlib.Path(path).resolve()
 
     def find_spec(self, fullname, path=None, target=None):
-        for finder in sys.meta_path:
-            if finder is self or not hasattr(finder, "find_spec"):
+        # Overlapping loads, such as from several threads, each add a blocker. Skip all of them
+        # when searching so they don't call each other recursively, and check the spec against
+        # every active blocker because the import system only consults the first one.
+        finders = list(sys.meta_path)
+        blockers = [f for f in finders if isinstance(f, _ResultsImportBlocker)]
+        for finder in finders:
+            if isinstance(finder, _ResultsImportBlocker) or not hasattr(finder, "find_spec"):
                 continue
             if (spec := finder.find_spec(fullname, path, target)) is not None:
                 break
@@ -620,13 +625,15 @@ class _ResultsImportBlocker(importlib.abc.MetaPathFinder):
             return None
         locations = [spec.origin] if spec.has_location and spec.origin else []
         locations.extend(spec.submodule_search_locations or [])
-        if any(pathlib.Path(loc).resolve().is_relative_to(self._results_dir) for loc in locations):
-            raise MlflowException(
-                f"Loading the evaluation results at '{self._path}' is disallowed because artifact "
-                f"class '{self._class_name}' would be imported from files in the results. If you "
-                "trust these results, set environment variable "
-                f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true'."
-            )
+        resolved = [pathlib.Path(loc).resolve() for loc in locations]
+        for blocker in blockers:
+            if any(loc.is_relative_to(blocker._results_dir) for loc in resolved):
+                raise MlflowException(
+                    f"Loading the evaluation results at '{blocker._path}' is disallowed because "
+                    f"artifact class '{blocker._class_name}' would be imported from files in the "
+                    "results. If you trust these results, set environment variable "
+                    f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true'."
+                )
         return spec
 
 

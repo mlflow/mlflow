@@ -46,6 +46,7 @@ from mlflow.models.evaluation import (
 )
 from mlflow.models.evaluation.artifacts import ImageEvaluationArtifact
 from mlflow.models.evaluation.base import (
+    _block_imports_from_results,
     _get_model_from_deployment_endpoint_uri,
     _is_model_deployment_endpoint_uri,
     _start_run_or_reuse_active_run,
@@ -606,6 +607,32 @@ def test_evaluation_result_load_refuses_python_path_entry_inside_results(tmp_pat
 
     with pytest.raises(MlflowException, match="inside a directory on the Python path"):
         EvaluationResult.load(results)
+    assert not hasattr(sys, "table_module_imported")
+
+
+def test_nested_results_import_blockers_check_every_results_dir(tmp_path, monkeypatch):
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    outer_results = tmp_path / "outer_results"
+    _write_evaluation_result(outer_results, "plugin.table_module.Table")
+    plugin_dir = tmp_path / "python_path" / "plugin"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "__init__.py").touch()
+    (plugin_dir / "table_module.py").symlink_to(outer_results / "artifacts" / "table_module.py")
+    (plugin_dir / "other_module.py").touch()
+    monkeypatch.syspath_prepend(str(tmp_path / "python_path"))
+
+    try:
+        with (
+            _block_imports_from_results(outer_results, "plugin.table_module.Table"),
+            _block_imports_from_results(tmp_path / "inner_results", "plugin.other_module.Table"),
+        ):
+            import plugin.other_module  # noqa: F401
+
+            with pytest.raises(MlflowException, match="outer_results"):
+                import plugin.table_module  # noqa: F401
+    finally:
+        for name in ["plugin", "plugin.other_module", "plugin.table_module"]:
+            sys.modules.pop(name, None)
     assert not hasattr(sys, "table_module_imported")
 
 
