@@ -28,9 +28,11 @@ import {
 } from '@databricks/web-shared/model-trace-explorer';
 import { doesTraceSupportV4API, MLFLOW_SOURCE_RUN_KEY, RunName } from '@databricks/web-shared/genai-traces-table';
 import {
+  buildSessionTree,
   EMPTY_FILTER_MODEL,
   TRACE_COLUMN_IDS,
   TracesErrorAlert,
+  type SessionTreeNode,
   type SessionHrefGetter,
   type SessionSelectionHandler,
   type TraceColumnId,
@@ -626,26 +628,33 @@ const TracesV4PageContentBody = ({
     if (!sessionDrawerEnabled) {
       return [];
     }
-    const firstTraceBySession = new Map<string, { sessionId: string; traceId: string }>();
+    const targetFor = (trace: ModelTraceInfoV3) => ({
+      sessionId: trace.trace_metadata?.[SESSION_ID_METADATA_KEY] ?? '',
+      traceId: doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id,
+    });
+    if (hierarchyGroup && levels) {
+      const levelNames = levels.slice(0, hierarchyDepth);
+      const entries = buildSessionTree(page.traces, (trace) => {
+        const path = parseSessionPath(trace.trace_metadata?.[SESSION_ID_METADATA_KEY] ?? '');
+        return path ? { path, levelNames } : undefined;
+      });
+      const groupsAtDepth = (
+        node: SessionTreeNode<ModelTraceInfoV3>,
+      ): { key: string; sessionId: string; traceId: string }[] =>
+        node.depth === hierarchyDepth
+          ? [{ key: node.key, ...targetFor(node.descendantItems[0]) }]
+          : node.childNodes.flatMap(groupsAtDepth);
+      return entries.flatMap((entry) => ('node' in entry ? groupsAtDepth(entry.node) : []));
+    }
+    const firstTraceBySession = new Map<string, ModelTraceInfoV3>();
     for (const trace of page.traces) {
       const sessionId = trace.trace_metadata?.[SESSION_ID_METADATA_KEY];
-      if (!sessionId) {
-        continue;
-      }
-      const path = hierarchyGroup ? parseSessionPath(sessionId, hierarchyGroup.path.length) : undefined;
-      if (hierarchyGroup && !path) {
-        continue;
-      }
-      const key = path ? JSON.stringify(path.slice(0, hierarchyDepth)) : sessionId;
-      if (!firstTraceBySession.has(key)) {
-        firstTraceBySession.set(key, {
-          sessionId,
-          traceId: doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id,
-        });
+      if (sessionId && !firstTraceBySession.has(sessionId)) {
+        firstTraceBySession.set(sessionId, trace);
       }
     }
-    return Array.from(firstTraceBySession, ([key, target]) => ({ key, ...target }));
-  }, [hierarchyDepth, hierarchyGroup, page.traces, sessionDrawerEnabled]);
+    return Array.from(firstTraceBySession, ([key, trace]) => ({ key, ...targetFor(trace) }));
+  }, [hierarchyDepth, hierarchyGroup, levels, page.traces, sessionDrawerEnabled]);
   const drawerSessionProps = useMemo<TracesV4TraceDrawerSession | undefined>(() => {
     if (!sessionDrawerEnabled || !drawerSessionId) {
       return undefined;

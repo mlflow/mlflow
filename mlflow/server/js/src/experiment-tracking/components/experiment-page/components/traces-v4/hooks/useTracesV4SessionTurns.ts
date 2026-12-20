@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { BadRequestError } from '@databricks/web-shared/errors';
-import { useInfiniteQuery } from '@databricks/web-shared/query-client';
+import { useInfiniteQuery, useQueryClient } from '@databricks/web-shared/query-client';
 import {
   createTraceLocationForExperiment,
   SEARCH_MLFLOW_TRACES_QUERY_KEY,
@@ -32,6 +32,8 @@ const useSessionTurnPages = (
   hasAnchor: boolean,
   hierarchyGroup?: SessionHierarchyGroup,
 ) => {
+  const queryClient = useQueryClient();
+  const likeOnlyKey = ['session-group-like-only', experimentId];
   const older = direction === 'older';
   const firstBounds: TurnPageBounds = older
     ? { startMs: anchorMs - SESSION_WINDOW_MS, endMs: hasAnchor ? anchorMs + 1 : undefined }
@@ -50,7 +52,7 @@ const useSessionTurnPages = (
     refetchOnWindowFocus: false,
     queryFn: async ({ pageParam = firstBounds, signal }) => {
       const sessionKey = `request_metadata."${SESSION_ID_METADATA_KEY}"`;
-      let sessionClause = hierarchyGroup
+      const sessionClause = hierarchyGroup
         ? `${sessionKey} RLIKE '${sessionHierarchyPattern(hierarchyGroup)}'`
         : `${sessionKey} = '${escapeFilterValue(sessionId ?? '')}'`;
       const search = async (bounds: TurnPageBounds, pageSize: number) => {
@@ -61,43 +63,50 @@ const useSessionTurnPages = (
         if (bounds.endMs !== undefined) {
           timeClauses.push(`attributes.timestamp_ms < ${bounds.endMs}`);
         }
-        const fetchPage = () =>
+        const fetchPage = (useLike: boolean, pageToken?: string) =>
           fetchTracesPage(
             {
               locations: [createTraceLocationForExperiment(experimentId)],
-              filter: [sessionClause, ...timeClauses].join(' AND '),
+              filter: [useLike ? `${sessionKey} LIKE '%"%'` : sessionClause, ...timeClauses].join(' AND '),
               orderBy: [`timestamp ${older ? 'DESC' : 'ASC'}`],
-              pageSize,
+              pageSize: useLike ? SESSION_PAGE_SIZE : pageSize,
             },
-            bounds.pageToken,
+            pageToken,
             signal,
           );
-        let response;
-        try {
-          response = await fetchPage();
-        } catch (error) {
-          if (
-            !hierarchyGroup ||
-            !(error instanceof BadRequestError) ||
-            !error.message.includes('RLIKE operator is not supported')
-          ) {
-            throw error;
+        let nextPageToken = bounds.pageToken;
+        let traces: ModelTraceInfoV3[];
+        do {
+          const useLike = Boolean(hierarchyGroup && queryClient.getQueryData<boolean>(likeOnlyKey));
+          let response;
+          try {
+            response = await fetchPage(useLike, nextPageToken);
+          } catch (error) {
+            if (
+              !hierarchyGroup ||
+              useLike ||
+              !(error instanceof BadRequestError) ||
+              !error.message.includes('RLIKE operator is not supported')
+            ) {
+              throw error;
+            }
+            queryClient.setQueryData(likeOnlyKey, true);
+            response = await fetchPage(true, nextPageToken);
           }
-          // SQL Server supports LIKE. Verify the exact path after each bounded search.
-          sessionClause = `${sessionKey} LIKE '%"%'`;
-          response = await fetchPage();
-        }
-        const candidates = response.trace_infos ?? [];
-        const traces = hierarchyGroup
-          ? candidates.filter((trace) => {
-              const path = parseSessionPath(
-                trace.trace_metadata?.[SESSION_ID_METADATA_KEY] ?? '',
-                hierarchyGroup.path.length,
-              );
-              return path && hierarchyGroup.path.every((value, index) => value === path[index]);
-            })
-          : candidates;
-        return { traces, nextPageToken: response.next_page_token };
+          const candidates = response.trace_infos ?? [];
+          traces = hierarchyGroup
+            ? candidates.filter((trace) => {
+                const path = parseSessionPath(
+                  trace.trace_metadata?.[SESSION_ID_METADATA_KEY] ?? '',
+                  hierarchyGroup.path.length,
+                );
+                return path && hierarchyGroup.path.every((value, index) => value === path[index]);
+              })
+            : candidates;
+          nextPageToken = response.next_page_token;
+          // A LIKE page can contain only other groups. Follow its cursor until we have a match.
+        } while (!traces.length && nextPageToken);
+        return { traces, nextPageToken };
       };
       const bounds = pageParam as TurnPageBounds;
       const { traces, nextPageToken } = await search(bounds, SESSION_PAGE_SIZE);
@@ -111,8 +120,7 @@ const useSessionTurnPages = (
       const remaining = older ? { endMs: boundary } : { startMs: boundary };
       try {
         const probe = await search(remaining, 1);
-        // A LIKE probe can return a different path while leaving more candidates to search.
-        return { traces, nextBounds: probe.traces.length || probe.nextPageToken ? remaining : undefined };
+        return { traces, nextBounds: probe.traces.length ? remaining : undefined };
       } catch (error) {
         if (signal?.aborted) {
           throw error;

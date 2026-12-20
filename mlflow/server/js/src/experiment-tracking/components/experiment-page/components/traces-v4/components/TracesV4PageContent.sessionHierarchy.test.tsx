@@ -48,3 +48,27 @@ test('opens a hierarchy group with a shareable URL and a bounded group search', 
     );
   });
 });
+
+test('navigates between nested groups in table order when their traces are interleaved', async () => {
+  const user = userEvent.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
+  const sessionHierarchy = JSON.stringify({
+    version: 1,
+    levels: [{ name: 'Trip' }, { name: 'Topic' }, { name: 'Turn' }],
+  });
+  const booking = '["coast","booking","1"]';
+  state.pages = {
+    '': {
+      traces: [
+        makeSessionTrace('dining', '["coast","dining","1"]'),
+        makeSessionTrace('hike', '["mountain","hike","1"]'),
+        makeSessionTrace('booking', booking),
+      ],
+    },
+  };
+  renderPage({ initialUrl: `${URL}?groupBy=session&sessionLevel=2`, sessionHierarchy });
+
+  await user.click(await screen.findByRole('button', { name: 'Expand session Trip: coast' }));
+  await user.click(screen.getByRole('button', { name: 'Topic: dining' }));
+  await user.click(await screen.findByRole('button', { name: 'Next trace' }));
+  expect(new URLSearchParams(env.lastSearch).get('traceDrawerSessionId')).toBe(booking);
+});
