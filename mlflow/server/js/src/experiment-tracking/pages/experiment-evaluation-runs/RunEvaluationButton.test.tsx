@@ -110,13 +110,33 @@ describe('RunEvaluationButton', () => {
     );
   };
 
-  it('labels the page action Run evaluation and opens the same trace eval flow', async () => {
+  it('opens the trace eval flow from the page action setup dialog', async () => {
     renderButton('exp-1', true);
 
-    expect(screen.queryByRole('button', { name: 'Evaluate traces' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Run evaluation' }));
+    expect(await screen.findByRole('dialog', { name: 'Set up an evaluation' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
 
-    expect(await screen.findByRole('dialog')).toHaveTextContent('Evaluate traces');
+    expect(await screen.findByRole('dialog', { name: 'Evaluate traces' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Search judges')).toBeInTheDocument();
+  });
+
+  it('shows copyable Python for the current experiment and resets the chooser on close', async () => {
+    renderButton('exp-7', true);
+    await user.click(screen.getByRole('button', { name: 'Run evaluation' }));
+    await user.click(screen.getByRole('button', { name: 'Use code' }));
+
+    const codeDialog = await screen.findByRole('dialog', { name: 'Run evaluation with Python' });
+    expect(codeDialog).toHaveTextContent('mlflow.set_experiment(experiment_id="exp-7")');
+    await user.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(await navigator.clipboard.readText()).toContain('mlflow.set_experiment(experiment_id="exp-7")');
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog', { name: 'Run evaluation with Python' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Run evaluation' }));
+    expect(await screen.findByRole('dialog', { name: 'Set up an evaluation' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Set up an evaluation' })).not.toBeInTheDocument();
   });
 
   it('opens straight into the trace eval flow (no tabs, no code-snippet content)', async () => {

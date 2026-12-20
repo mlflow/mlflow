@@ -2691,6 +2691,10 @@
     "defaultMessage": "e.g. production",
     "description": "Experiment issues tab > Schedule modal placeholder for the metadata filter value"
   },
+  "6NGi6m": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel the evaluation setup dialog"
+  },
   "6OPA3U": {
     "defaultMessage": "Metadata:",
     "description": "Skill version tags label"
@@ -3806,6 +3810,10 @@
   "9QLHlI": {
     "defaultMessage": "Version status",
     "description": "Aria label for MCP server version status selector"
+  },
+  "9R3tis": {
+    "defaultMessage": "Run evaluation with Python",
+    "description": "Title of the evaluation code dialog"
   },
   "9RA9+t": {
     "defaultMessage": "{runCount} · {turnCount}",
@@ -5171,6 +5179,10 @@
     "defaultMessage": "Tokens",
     "description": "Trace comparison metric label"
   },
+  "DWRvK3": {
+    "defaultMessage": "Evaluate traces",
+    "description": "Option to evaluate traces in the UI"
+  },
   "DXkWqG": {
     "defaultMessage": "Assessment",
     "description": "Accessible label for the monitoring assessment selector"
@@ -6026,6 +6038,10 @@
   "GPfRNe": {
     "defaultMessage": "AI Gateway is disabled on this server, so this judge cannot run in the preview.",
     "description": "Tooltip for the disabled sample judge button when the model requires AI Gateway"
+  },
+  "GRJ14T": {
+    "defaultMessage": "Done",
+    "description": "Close the evaluation code dialog"
   },
   "GRaplV": {
     "defaultMessage": "Context sufficiency",
@@ -11331,6 +11347,10 @@
     "defaultMessage": "Value:",
     "description": "Label for tag value in modal"
   },
+  "WBNNkR": {
+    "defaultMessage": "Use code",
+    "description": "Option to run evaluation with Python"
+  },
   "WCG4Z9": {
     "defaultMessage": "Inputs",
     "description": "Column selector label for the inputs column"
@@ -11574,6 +11594,10 @@
   "WpqCm4": {
     "defaultMessage": "Value for {name}",
     "description": "Placeholder for a variable-value textarea on the playground page"
+  },
+  "WpwPSg": {
+    "defaultMessage": "Run this example in Python to start an evaluation in this experiment.",
+    "description": "Instructions for the evaluation code example"
   },
   "Wpwofy": {
     "defaultMessage": "Max {max} options",
@@ -16331,6 +16355,10 @@
     "defaultMessage": "Enter a valid URL",
     "description": "Registry icon editor error for an empty icon URL"
   },
+  "kTcozG": {
+    "defaultMessage": "Pick traces and choose judges to run on them.",
+    "description": "Description of the trace evaluation setup option"
+  },
   "kTkJkb": {
     "defaultMessage": "Parallel coordinates chart does not support aggregated string values. Use other parameters or disable run grouping to continue.",
     "description": "Experiment page > compare runs > parallel coordinates chart configuration modal > unsupported string values warning"
@@ -19427,6 +19455,10 @@
     "defaultMessage": "Load prompt",
     "description": "Label for the playground top-bar button that opens the registered prompt picker"
   },
+  "u6FHpl": {
+    "defaultMessage": "Set up an evaluation",
+    "description": "Title of the evaluation setup dialog"
+  },
   "u9ZeuA": {
     "defaultMessage": "State",
     "description": "Usage overview > metrics filter > state column option label"
@@ -21346,6 +21378,10 @@
   "zjXq2X": {
     "defaultMessage": "The model will be registered as a new version of {selectedModel}.",
     "description": "Explantory text for registering a model"
+  },
+  "zlu/Ck": {
+    "defaultMessage": "Run an evaluation from a Python script or notebook.",
+    "description": "Description of the code-based evaluation setup option"
   },
   "zmMR5p": {
     "defaultMessage": "An error occurred while rendering this component.",
