@@ -20,6 +20,19 @@ import { useGetScheduledScorers } from './hooks/useGetScheduledScorers';
 import { useSelectedScorerName } from './hooks/useSelectedScorerName';
 import { SCORER_FORM_MODE } from './constants';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
+import {
+  AggregationType,
+  AssessmentDimensionKey,
+  AssessmentFilterKey,
+  AssessmentMetricKey,
+  AssessmentTypeValue,
+  createAssessmentFilter,
+  MetricViewType,
+} from '@databricks/web-shared/model-trace-explorer';
+import { useTraceMetricsQuery } from '../experiment-overview/hooks/useTraceMetricsQuery';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_ASSESSMENT_NAMES = 1000;
 
 interface ExperimentScorersContentContainerProps {
   experimentId: string;
@@ -36,6 +49,28 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
   const scheduledScorersResult = useGetScheduledScorers(experimentId);
   const selectedScorerName = useSelectedScorerName();
   const scorers = scheduledScorersResult.data?.scheduledScorers || [];
+  const [endTimeMs] = useState(() => Date.now());
+  const feedbackMetrics = useTraceMetricsQuery({
+    experimentIds: [experimentId],
+    viewType: MetricViewType.ASSESSMENTS,
+    metricName: AssessmentMetricKey.ASSESSMENT_COUNT,
+    aggregations: [{ aggregation_type: AggregationType.COUNT }],
+    dimensions: [AssessmentDimensionKey.ASSESSMENT_NAME],
+    filters: [createAssessmentFilter(AssessmentFilterKey.TYPE, AssessmentTypeValue.FEEDBACK)],
+    startTimeMs: endTimeMs - DAY_MS,
+    endTimeMs,
+    enabled: Boolean(experimentId) && scorers.length > 0,
+  });
+  const points = (feedbackMetrics.isSuccess ? feedbackMetrics.data?.data_points : undefined) ?? [];
+  const feedbackCounts = new Map(
+    points.map(({ dimensions, values }) => [
+      dimensions[AssessmentDimensionKey.ASSESSMENT_NAME],
+      values[AggregationType.COUNT],
+    ]),
+  );
+  // shortcut: if the results reach the server limit, an absent name has an unknown count.
+  const countsComplete =
+    feedbackMetrics.isSuccess && !feedbackMetrics.data?.next_page_token && points.length < MAX_ASSESSMENT_NAMES;
   const isLoading = scheduledScorersResult.isLoading;
   const isError = scheduledScorersResult.isError;
   const error = scheduledScorersResult.error;
@@ -284,6 +319,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
               <div css={{ flex: 1, minWidth: 0 }}>
                 <ScorerCardContainer
                   scorer={scorer}
+                  feedbackCount={feedbackCounts.get(scorer.name) ?? (countsComplete ? 0 : undefined)}
                   experimentId={experimentId}
                   {...(scorer.name === selectedScorerName ? { initiallyExpanded: true } : {})}
                 />

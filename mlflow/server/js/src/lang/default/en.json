@@ -13115,6 +13115,10 @@
     "defaultMessage": "Maximum number of language tokens returned from evaluation.",
     "description": "Experiment page > prompt lab > max tokens parameter help text"
   },
+  "cFGMXJ": {
+    "defaultMessage": "{count, plural, one {# feedback entry} other {# feedback entries}} on traces from the last 24 hours",
+    "description": "Count of feedback entries with the judge's name on traces started during the past 24 hours"
+  },
   "cG3WWQ": {
     "defaultMessage": "Availability searches time out",
     "description": "Experiment issues tab > Example issue found in traces"
