@@ -2041,6 +2041,7 @@ module.exports = {
   "mlflow.model_registry.version_view.copied_from_link": "",
   "mlflow.model_registry.version_view.source_model_link": "",
   "mlflow.model_registry.version_view.source_run_link": "",
+  "mlflow.model_registry.version_view.status_alert": "",
 
   // -- mlflow.model_trace_explorer --
   "mlflow.model_trace_explorer.assessment_scorer_link": "",
