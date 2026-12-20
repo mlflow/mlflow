@@ -12,6 +12,7 @@ import { parseSessionPath, sessionHierarchyPattern, type SessionHierarchyGroup }
 
 const SESSION_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const SESSION_PAGE_SIZE = 100;
+const MAX_SESSION_SEARCH_PAGES = 4;
 
 interface TurnPageBounds {
   startMs?: number;
@@ -55,7 +56,7 @@ const useSessionTurnPages = (
       const sessionClause = hierarchyGroup
         ? `${sessionKey} RLIKE '${sessionHierarchyPattern(hierarchyGroup)}'`
         : `${sessionKey} = '${escapeFilterValue(sessionId ?? '')}'`;
-      const search = async (bounds: TurnPageBounds, pageSize: number) => {
+      const search = async (bounds: TurnPageBounds, pageSize: number, maxPages: number) => {
         const timeClauses: string[] = [];
         if (bounds.startMs !== undefined) {
           timeClauses.push(`attributes.timestamp_ms >= ${bounds.startMs}`);
@@ -76,6 +77,7 @@ const useSessionTurnPages = (
           );
         let nextPageToken = bounds.pageToken;
         let traces: ModelTraceInfoV3[];
+        let pageCount = 0;
         do {
           const useLike = Boolean(hierarchyGroup && queryClient.getQueryData<boolean>(likeOnlyKey));
           let response;
@@ -104,12 +106,13 @@ const useSessionTurnPages = (
               })
             : candidates;
           nextPageToken = response.next_page_token;
-          // A LIKE page can contain only other groups. Follow its cursor until we have a match.
-        } while (!traces.length && nextPageToken);
+          pageCount++;
+          // LIKE can return pages of unrelated groups. Leave the cursor for the next action.
+        } while (!traces.length && nextPageToken && pageCount < maxPages);
         return { traces, nextPageToken };
       };
       const bounds = pageParam as TurnPageBounds;
-      const { traces, nextPageToken } = await search(bounds, SESSION_PAGE_SIZE);
+      const { traces, nextPageToken } = await search(bounds, SESSION_PAGE_SIZE, MAX_SESSION_SEARCH_PAGES);
       if (nextPageToken) {
         return { traces, nextBounds: { ...bounds, pageToken: nextPageToken } };
       }
@@ -119,8 +122,14 @@ const useSessionTurnPages = (
       }
       const remaining = older ? { endMs: boundary } : { startMs: boundary };
       try {
-        const probe = await search(remaining, 1);
-        return { traces, nextBounds: probe.traces.length ? remaining : undefined };
+        const probe = await search(remaining, 1, 1);
+        if (probe.traces.length) {
+          return { traces, nextBounds: remaining };
+        }
+        if (probe.nextPageToken) {
+          return { traces, nextBounds: { ...remaining, pageToken: probe.nextPageToken } };
+        }
+        return { traces };
       } catch (error) {
         if (signal?.aborted) {
           throw error;
