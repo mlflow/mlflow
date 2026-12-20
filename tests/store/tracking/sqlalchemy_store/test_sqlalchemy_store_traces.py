@@ -7613,8 +7613,12 @@ def test_get_trace_span_outline(store: SqlAlchemyStore) -> None:
     assert "events" not in outline[child.span_id]
     assert not store.get_trace_span_outline("missing_trace")
 
+    content = store.get_trace_span_content(trace_id, [child.span_id, "0000000000000003"])
+    assert [span.span_id for span in content.spans] == [child.span_id]
+
     store.set_trace_tag(trace_id, TraceTagKey.SPANS_LOCATION, SpansLocation.ARCHIVE_REPO.value)
     assert not store.get_trace_span_outline(trace_id)
+    assert not store.get_trace_span_content(trace_id, [child.span_id]).spans
 
 
 def test_get_trace_returns_lazy_spans_that_skip_materialization_on_to_dict(

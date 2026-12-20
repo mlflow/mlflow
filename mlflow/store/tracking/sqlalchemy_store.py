@@ -41,6 +41,7 @@ from mlflow.entities import (
     ScorerVersion,
     SourceType,
     Trace,
+    TraceData,
     TraceInfo,
     ViewType,
     _DatasetSummary,
@@ -565,6 +566,9 @@ class SqlAlchemyStore(
 
     def get_trace_span_outline(self, trace_id: str) -> list[dict[str, Any]]:
         return self.trace_store.get_trace_span_outline(trace_id)
+
+    def get_trace_span_content(self, trace_id: str, span_ids: list[str]) -> TraceData:
+        return self.trace_store.get_trace_span_content(trace_id, span_ids)
 
     def get_trace(self, trace_id: str, *, allow_partial: bool = False) -> Trace:
         return self.trace_store.get_trace(trace_id=trace_id, allow_partial=allow_partial)

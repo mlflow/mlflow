@@ -107,7 +107,15 @@ export const subscribeToTraceCachePruning = (queryClient: QueryClient): (() => v
  * Inlined in the V4 dir because OSS has no shared/app-tree equivalent; the V4 drawer is its only
  * consumer here.
  */
-export function useGetTrace(traceId: string, selectedSqlWarehouseId?: string, rowTraceInfo?: ModelTraceInfoV3) {
+export const getDrawerTraceQueryKey = (traceId: string, warehouseId?: string) =>
+  ['getTrace', traceId, warehouseId] as const;
+
+export function useGetTrace(
+  traceId: string,
+  selectedSqlWarehouseId?: string,
+  rowTraceInfo?: ModelTraceInfoV3,
+  fetchFullTrace = true,
+) {
   // V4 format is "trace:/catalog.schema/trace_id"; V3 is the bare id.
   const parsedTrace = useMemo(() => {
     if (!traceId) return null;
@@ -141,9 +149,9 @@ export function useGetTrace(traceId: string, selectedSqlWarehouseId?: string, ro
     [parsedTrace, getTraceV4, selectedSqlWarehouseId, rowTraceInfo],
   );
 
-  const enabled = Boolean(traceId);
+  const enabled = Boolean(traceId) && fetchFullTrace;
   const result = useQuery({
-    queryKey: ['getTrace', traceId, selectedSqlWarehouseId],
+    queryKey: getDrawerTraceQueryKey(traceId, selectedSqlWarehouseId),
     queryFn: fetchTrace,
     enabled,
     staleTime: 5 * 60 * 1000,

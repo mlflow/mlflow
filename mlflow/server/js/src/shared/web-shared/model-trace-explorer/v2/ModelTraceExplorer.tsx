@@ -25,7 +25,7 @@ export const ModelTraceExplorerImpl = ({
   onSelectSpan,
   collapseAssessmentPane,
   showLoadingState,
-  isSpanContentLoading = false,
+  isSpanContentLoading,
   // Seeds the initial tree-vs-timeline toggle; the AI Gateway opts into timeline (true).
   initialShowTimelineTreeGantt,
   enableGraphView = true,
@@ -46,7 +46,7 @@ export const ModelTraceExplorerImpl = ({
    */
   collapseAssessmentPane?: boolean | 'force-open';
   showLoadingState?: boolean;
-  isSpanContentLoading?: boolean;
+  isSpanContentLoading?: (spanId: string) => boolean;
   initialShowTimelineTreeGantt?: boolean;
   /**
    * When `false`, the graph view canvas and its toggle button are hidden entirely.
@@ -63,10 +63,11 @@ export const ModelTraceExplorerImpl = ({
   initialActiveView?: 'summary' | 'detail';
 }): JSX.Element => {
   const [modelTrace, setModelTrace] = useState(initialModelTrace);
-  const [wasSpanContentLoading, setWasSpanContentLoading] = useState(isSpanContentLoading);
-  if (wasSpanContentLoading !== isSpanContentLoading) {
+  const isProgressivelyLoading = Boolean(isSpanContentLoading);
+  const [wasProgressivelyLoading, setWasProgressivelyLoading] = useState(isProgressivelyLoading);
+  if (wasProgressivelyLoading !== isProgressivelyLoading) {
     // The outline and the complete trace can have the same number of spans.
-    setWasSpanContentLoading(isSpanContentLoading);
+    setWasProgressivelyLoading(isProgressivelyLoading);
     setModelTrace(initialModelTrace);
   }
   const [forceDisplay, setForceDisplay] = useState(false);
@@ -115,7 +116,7 @@ export const ModelTraceExplorerImpl = ({
   return (
     <ContextProviders traceId={traceId}>
       <ModelTraceExplorerViewStateProvider
-        modelTrace={modelTrace}
+        modelTrace={isProgressivelyLoading ? initialModelTrace : modelTrace}
         selectedSpanIdOnRender={selectedSpanId}
         selectedSpanRequestOnRender={selectedSpanRequest}
         assessmentsPaneEnabled={assessmentsPaneEnabled}
