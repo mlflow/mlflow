@@ -2,6 +2,7 @@ import {
   Alert,
   Button,
   DangerModal,
+  FormUI,
   Input,
   Modal,
   PlusIcon,
@@ -156,40 +157,47 @@ export const EvalRunQualityCriteriaModal = ({ run, onClose }: { run: RunEntity; 
               alignItems: 'end',
             }}
           >
-            <SimpleSelect
-              componentId="mlflow.eval-runs.quality-criteria.metric"
-              id={`quality-criteria-metric-${index}`}
-              label={intl.formatMessage({ defaultMessage: 'Metric', description: 'Label for a quality rule metric' })}
-              value={rule.metricKey}
-              disabled={isLoading}
-              onChange={(event) => updateRule(index, { ...rule, metricKey: event.target.value })}
-            >
-              {[rule.metricKey, ...unselectedKeys].sort().map((metricKey) => (
-                <SimpleSelectOption key={metricKey} value={metricKey}>
-                  {metricKey}
+            <div>
+              <FormUI.Label htmlFor={`quality-criteria-metric-${index}`}>
+                <FormattedMessage defaultMessage="Metric" description="Label for a quality rule metric" />
+              </FormUI.Label>
+              <SimpleSelect
+                componentId="mlflow.eval-runs.quality-criteria.metric"
+                id={`quality-criteria-metric-${index}`}
+                css={{ width: '100%' }}
+                value={rule.metricKey}
+                disabled={isLoading}
+                onChange={(event) => updateRule(index, { ...rule, metricKey: event.target.value })}
+              >
+                {[rule.metricKey, ...unselectedKeys].sort().map((metricKey) => (
+                  <SimpleSelectOption key={metricKey} value={metricKey}>
+                    {metricKey}
+                  </SimpleSelectOption>
+                ))}
+              </SimpleSelect>
+            </div>
+            <div>
+              <FormUI.Label htmlFor={`quality-criteria-operator-${index}`}>
+                <FormattedMessage defaultMessage="Passes when" description="Label for a quality rule comparator" />
+              </FormUI.Label>
+              <SimpleSelect
+                componentId="mlflow.eval-runs.quality-criteria.comparator"
+                id={`quality-criteria-operator-${index}`}
+                css={{ width: '100%' }}
+                value={rule.comparator}
+                disabled={isLoading}
+                onChange={(event) =>
+                  updateRule(index, { ...rule, comparator: event.target.value as EvalRunQualityComparator })
+                }
+              >
+                <SimpleSelectOption value={EvalRunQualityComparator.GREATER_THAN_OR_EQUAL}>
+                  <FormattedMessage defaultMessage="≥" description="Greater-than-or-equal quality rule comparator" />
                 </SimpleSelectOption>
-              ))}
-            </SimpleSelect>
-            <SimpleSelect
-              componentId="mlflow.eval-runs.quality-criteria.comparator"
-              id={`quality-criteria-operator-${index}`}
-              label={intl.formatMessage({
-                defaultMessage: 'Passes when',
-                description: 'Label for a quality rule comparator',
-              })}
-              value={rule.comparator}
-              disabled={isLoading}
-              onChange={(event) =>
-                updateRule(index, { ...rule, comparator: event.target.value as EvalRunQualityComparator })
-              }
-            >
-              <SimpleSelectOption value={EvalRunQualityComparator.GREATER_THAN_OR_EQUAL}>
-                <FormattedMessage defaultMessage="≥" description="Greater-than-or-equal quality rule comparator" />
-              </SimpleSelectOption>
-              <SimpleSelectOption value={EvalRunQualityComparator.LESS_THAN_OR_EQUAL}>
-                <FormattedMessage defaultMessage="≤" description="Less-than-or-equal quality rule comparator" />
-              </SimpleSelectOption>
-            </SimpleSelect>
+                <SimpleSelectOption value={EvalRunQualityComparator.LESS_THAN_OR_EQUAL}>
+                  <FormattedMessage defaultMessage="≤" description="Less-than-or-equal quality rule comparator" />
+                </SimpleSelectOption>
+              </SimpleSelect>
+            </div>
             <label css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
               <FormattedMessage defaultMessage="Target" description="Label for a quality rule threshold" />
               <Input

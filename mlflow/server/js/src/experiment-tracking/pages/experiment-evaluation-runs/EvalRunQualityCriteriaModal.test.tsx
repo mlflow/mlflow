@@ -47,6 +47,14 @@ describe('EvalRunQualityCriteriaModal', () => {
       </QueryClientProvider>,
     );
 
+  test('shows labels associated with the metric and comparator comboboxes', () => {
+    renderModal(jest.fn());
+    expect(screen.getByText('Metric', { selector: 'label' })).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Metric' })).toBeVisible();
+    expect(screen.getByText('Passes when', { selector: 'label' })).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Passes when' })).toBeVisible();
+  });
+
   test('validates the threshold and preserves the draft for a retry after a failed save', async () => {
     const setTag = jest
       .spyOn(MlflowService, 'setTag')
