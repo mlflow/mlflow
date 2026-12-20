@@ -17,6 +17,13 @@ const queryFn = async ({
 }: QueryFunctionContext<UseGetLoggedModelQueryKey>): Promise<UseGetLoggedModelQueryResponseType> =>
   fetchAPI(getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}`));
 
+export const getLoggedModelQueryOptions = (loggedModelId: string) => ({
+  queryKey: getQueryKey(loggedModelId),
+  queryFn,
+  refetchOnWindowFocus: false as const,
+  retry: false as const,
+});
+
 /**
  * Retrieve logged model from API based on its ID
  */
@@ -33,11 +40,8 @@ export const useGetLoggedModelQuery = ({
     UseGetLoggedModelQueryResponseType,
     UseGetLoggedModelQueryKey
   >({
-    queryKey: getQueryKey(loggedModelId ?? ''),
-    queryFn,
+    ...getLoggedModelQueryOptions(loggedModelId ?? ''),
     cacheTime: 0,
-    refetchOnWindowFocus: false,
-    retry: false,
     enabled,
   });
 

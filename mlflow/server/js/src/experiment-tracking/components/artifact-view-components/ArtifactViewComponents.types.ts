@@ -19,3 +19,9 @@ export interface LoggedModelArtifactViewerProps {
    */
   isFallbackToLoggedModelArtifacts?: boolean;
 }
+
+/** A source tree stays in its section while the selected source renders in the shared preview. */
+export interface ArtifactBrowserSourceView {
+  previewContainer: HTMLElement | null;
+  onSelect: (path: string) => void;
+}

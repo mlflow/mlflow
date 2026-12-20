@@ -2,6 +2,9 @@ import { jest, describe, beforeEach, it, expect, afterEach, test } from '@jest/g
 import { last } from 'lodash';
 import { render, screen, waitFor } from '@testing-library/react';
 import ArtifactPage from './ArtifactPage';
+import { RunViewArtifactTab } from './run-page/RunViewArtifactTab';
+import { QueryClient, QueryClientProvider } from '../../common/utils/reactQueryHooks';
+import * as FetchUtils from '../../common/utils/FetchUtils';
 import { MockedReduxStoreProvider } from '../../common/utils/TestUtils';
 import { MlflowService } from '../sdk/MlflowService';
 import { ArtifactNode } from '../utils/ArtifactUtils';
@@ -198,6 +201,75 @@ describe('Artifact page, artifact files rendering integration test', () => {
       expect(screen.getByTitle(baseFilename)).toBeInTheDocument();
       expect(screen.queryByText('Artifact loading')).not.toBeInTheDocument();
     });
+  });
+
+  it('browses run and related model trees with one preview', async () => {
+    const runUuid = 'test-run-uuid';
+    const modelId = 'm-test';
+    const fetchModel = jest.spyOn(FetchUtils, 'fetchAPI').mockResolvedValue({
+      model: { info: { model_id: modelId, name: 'Forecast model', experiment_id: 'test-experiment-id' } },
+    });
+    const listModelArtifacts = jest.spyOn(MlflowService, 'listArtifactsLoggedModel').mockResolvedValue({});
+    const rootWithFile = (path: string) =>
+      new ArtifactNode(true, undefined, {
+        [path]: new ArtifactNode(false, { path, is_dir: false, file_size: 20 }, undefined),
+      });
+    const state: DeepPartial<ReduxState> = {
+      apis: alwaysFulfilledResponseApiStub,
+      entities: {
+        modelVersionsByModel: {},
+        artifactsByRunUuid: {
+          [runUuid]: rootWithFile('run-notes.txt'),
+          [modelId]: rootWithFile('model-notes.txt'),
+        },
+      },
+    };
+    mockArtifactRetrieval('artifact content');
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { cacheTime: 0 } } });
+    render(
+      <RunViewArtifactTab
+        runUuid={runUuid}
+        experimentId="test-experiment-id"
+        runTags={{}}
+        runOutputs={{
+          __typename: 'MlflowRunOutputs',
+          modelOutputs: [{ __typename: 'MlflowModelOutput', modelId, step: '0' }],
+        }}
+      />,
+      {
+        wrapper: ({ children }) => (
+          <TestRouter
+            routes={[
+              testRoute(
+                <DesignSystemProvider>
+                  <IntlProvider locale="en">
+                    <QueryClientProvider client={queryClient}>
+                      <MockedReduxStoreProvider state={state}>{children}</MockedReduxStoreProvider>
+                    </QueryClientProvider>
+                  </IntlProvider>
+                </DesignSystemProvider>,
+              ),
+            ]}
+          />
+        ),
+      },
+    );
+
+    await userEvent.click(await screen.findByText('run-notes.txt'));
+    expect(fetchModel).toHaveBeenCalledWith(expect.stringContaining(`/logged-models/${modelId}`));
+    expect(await screen.findByTitle('run-notes.txt')).toBeVisible();
+    expect(listModelArtifacts).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Forecast model' }));
+    await userEvent.click(await screen.findByText('model-notes.txt'));
+    expect(await screen.findByTitle('model-notes.txt')).toBeVisible();
+    expect(screen.queryByTitle('run-notes.txt')).not.toBeInTheDocument();
+    expect(listModelArtifacts).toHaveBeenCalledWith(expect.objectContaining({ loggedModelId: modelId }));
+
+    await userEvent.click(screen.getByText('run-notes.txt'));
+    expect(await screen.findByTitle('run-notes.txt')).toBeVisible();
+    expect(screen.getByText('model-notes.txt')).toBeVisible();
   });
 
   it('renders model artifact', async () => {

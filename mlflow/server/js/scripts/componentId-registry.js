@@ -553,6 +553,9 @@ module.exports = {
   "mlflow.ai-filter.open-tooltip": "",
   "mlflow.ai-filter.request": "",
 
+  // -- mlflow.artifact-browser --
+  "mlflow.artifact-browser.source": "",
+
   // -- mlflow.artifact_view --
   "mlflow.artifact_view.download_artifact": "",
   "mlflow.artifact_view.markdown_render_mode": "",

@@ -219,6 +219,8 @@ export const RunPage = (props: RunPageProps) => {
             <RunViewArtifactTab
               runUuid={safeRunUuid}
               runTags={tags}
+              runName={runInfo.runName}
+              runInputs={runInputs}
               runOutputs={runOutputs}
               experimentId={safeExperimentId}
               artifactUri={runInfo.artifactUri ?? undefined}
