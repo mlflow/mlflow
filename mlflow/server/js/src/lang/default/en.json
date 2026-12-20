@@ -2159,6 +2159,10 @@
     "defaultMessage": "Copy code",
     "description": "Aria label for copying a code block in a rendered skill markdown file"
   },
+  "4fp+RB": {
+    "defaultMessage": "{error} Contact your experiment or API key admin for access.",
+    "description": "Issue detection permission error with guidance for requesting access"
+  },
   "4g2H7S": {
     "defaultMessage": "Prompt content is required",
     "description": "A validation state for the chat prompt content in the prompt creation modal"
@@ -3186,6 +3190,10 @@
   "7mgmG6": {
     "defaultMessage": "Tags",
     "description": "Experiment tracking > runs charts > cards > RunsChartsDifferenceChartCard > tags heading"
+  },
+  "7moqCO": {
+    "defaultMessage": "Input",
+    "description": "Fixed input column in the comparison Display menu"
   },
   "7nAMnb": {
     "defaultMessage": "Please input a name for the new model.",
@@ -11147,6 +11155,10 @@
     "defaultMessage": "Couldn't check whether this name is already registered: {reason} Try again.",
     "description": "Error when the skill name availability check fails before registration"
   },
+  "VuGz6B": {
+    "defaultMessage": "Session",
+    "description": "Fixed session column in the comparison Display menu"
+  },
   "VuqpXo": {
     "defaultMessage": "AI Registry",
     "description": "Sidebar label for the AI Registry section"
@@ -14502,6 +14514,10 @@
   "g3CQwd": {
     "defaultMessage": "In order to register model in Unity Catalog, copy and run the following code in the notebook:",
     "description": "Instruction to register model in Unity Catalog on the logged model details page"
+  },
+  "g3h5P3": {
+    "defaultMessage": "Run",
+    "description": "Fixed run column in the comparison Display menu"
   },
   "g4Gj7e": {
     "defaultMessage": "Enter a name for this custom view",

@@ -1,4 +1,4 @@
-import { Button, HistoryIcon, Input, SearchIcon, Tooltip, useDesignSystemTheme } from '@databricks/design-system';
+import { Button, HistoryIcon, Input, SearchIcon, Tooltip } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { DetectIssuesButton } from '@databricks/web-shared/genai-traces-table/components/DetectIssuesButton';
 import { useNavigate } from '../../../common/utils/RoutingUtils';
@@ -54,7 +54,6 @@ export const ExperimentIssuesActionBar = ({
   onRunDetection,
   onCancelDetection,
 }: ExperimentIssuesActionBarProps) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const navigate = useNavigate();
   const renderNextSteps = (openSchedule?: () => void) =>
@@ -73,7 +72,7 @@ export const ExperimentIssuesActionBar = ({
         description:
           'Experiment issues tab > Accessible label of the row with the search, filters and detection actions',
       })}
-      css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}
+      css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}
     >
       {/* Sized by its wrapper, so the box shrinks before the actions on the right wrap. */}
       <div css={{ flex: '0 1 400px', minWidth: 0 }}>
