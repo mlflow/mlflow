@@ -34,7 +34,7 @@ $defs:
           - const: already_resolved
             description: stopped failing; cite a later passing scheduled run or a closed issue.
           - const: rerun
-            description: suspected flaky failure worth retrying once on the first attempt.
+            description: transient error or suspected flaky failure worth retrying once on the first attempt.
           - const: uncertain
             description: insufficient evidence or an incomplete investigation.
       summary:

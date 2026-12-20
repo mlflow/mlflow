@@ -1339,13 +1339,14 @@ class SqlAssessments(Base):
                 value=parsed_value,
                 source=source,
                 trace_id=self.trace_id,
+                rationale=self.rationale,
                 metadata=parsed_metadata,
                 span_id=self.span_id,
                 create_time_ms=self.created_timestamp,
                 last_update_time_ms=self.last_updated_timestamp,
+                overrides=self.overrides,
+                valid=self.valid,
             )
-            assessment.overrides = self.overrides
-            assessment.valid = self.valid
         elif assessment_type_value == "issue":
             assessment = IssueReference(
                 issue_id=self.name,
@@ -4433,8 +4434,10 @@ class SqlMCPServer(Base):
             if not isinstance(parent_server_json, dict):
                 parent_server_json = json.loads(parent_server_json)
         description = self.description
+        description_source = "server" if description is not None else None
         if description is None and parent_server_json is not None:
             description = parent_server_json.get("description")
+            description_source = "version" if description is not None else None
         icons = _resolve_mcp_server_icons(
             self.icons,
             parent_server_json.get("icons") if parent_server_json is not None else None,
@@ -4455,6 +4458,7 @@ class SqlMCPServer(Base):
             last_updated_by=self.last_updated_by,
             creation_timestamp=self.created_at,
             last_updated_timestamp=self.last_updated_at,
+            description_source=description_source,
         )
 
 
