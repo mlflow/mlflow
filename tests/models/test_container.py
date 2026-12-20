@@ -1,5 +1,7 @@
 import os
 import re
+import signal
+import subprocess
 import sys
 from pathlib import Path
 from unittest import mock
@@ -10,7 +12,12 @@ import yaml
 import mlflow.models
 from mlflow.environment_variables import MLFLOW_ALLOW_MODEL_CODE_EXECUTION
 from mlflow.exceptions import MlflowException
-from mlflow.models.container import _install_model_dependencies_to_env, _serve_pyfunc
+from mlflow.models.container import (
+    _await_subprocess_exit_any,
+    _install_model_dependencies_to_env,
+    _serve_pyfunc,
+    _sigterm_handler,
+)
 from mlflow.utils import env_manager as em
 
 
@@ -359,7 +366,9 @@ def test_serve_pyfunc_inference_server_address(monkeypatch, disable_nginx, expec
         mock.patch("mlflow.models.container.Popen") as popen,
         mock.patch("mlflow.models.container.check_call") as check_call,
         mock.patch("mlflow.models.container.signal.signal") as signal,
-        mock.patch("mlflow.models.container._await_subprocess_exit_any") as await_exit,
+        mock.patch(
+            "mlflow.models.container._await_subprocess_exit_any", return_value=([101, 102], 0)
+        ) as await_exit,
         mock.patch("mlflow.models.container._sigterm_handler") as sigterm_handler,
     ):
         _serve_pyfunc(model, em.LOCAL)
@@ -375,4 +384,67 @@ def test_serve_pyfunc_inference_server_address(monkeypatch, disable_nginx, expec
         assert check_call.call_count == 2
     signal.assert_called_once()
     await_exit.assert_called_once()
-    sigterm_handler.assert_called_once_with(await_exit.return_value)
+    sigterm_handler.assert_called_once_with(await_exit.return_value[0], exit_code=0)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Container supervision uses POSIX wait and signals"
+)
+@pytest.mark.parametrize("returncode", [0, 3, 17, "SIGTERM", "SIGKILL"])
+def test_await_subprocess_exit_any_preserves_status(returncode):
+    if isinstance(returncode, str):
+        returncode = -getattr(signal, returncode)
+    command = (
+        f"import sys; sys.exit({returncode})"
+        if returncode >= 0
+        else f"import os; os.kill(os.getpid(), {-returncode})"
+    )
+    with subprocess.Popen([sys.executable, "-c", command]) as proc:
+        pids, exit_code = _await_subprocess_exit_any([proc])
+
+    assert pids == [proc.pid]
+    assert exit_code == (returncode if returncode >= 0 else 128 - returncode)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Container supervision uses POSIX wait and signals"
+)
+def test_await_subprocess_exit_any_ignores_unrelated_children():
+    procs = [mock.Mock(pid=101), mock.Mock(pid=102)]
+    with mock.patch("mlflow.models.container.os.wait", side_effect=[(103, 0), (102, 7 << 8)]):
+        assert _await_subprocess_exit_any(procs) == ([101, 102], 7)
+
+
+@pytest.mark.parametrize("exit_code", [0, 3, 137])
+def test_serve_pyfunc_propagates_child_status(monkeypatch, exit_code):
+    monkeypatch.setenv("DISABLE_NGINX", "false")
+    monkeypatch.setenv("MLFLOW_MODELS_WORKERS", "1")
+    model = mock.Mock(flavors={"python_function": {}})
+    with (
+        mock.patch(
+            "mlflow.models.container.Popen", side_effect=[mock.Mock(pid=101), mock.Mock(pid=102)]
+        ),
+        mock.patch("mlflow.models.container.check_call"),
+        mock.patch("mlflow.models.container.signal.signal"),
+        mock.patch(
+            "mlflow.models.container._await_subprocess_exit_any",
+            return_value=([101, 102], exit_code),
+        ),
+        mock.patch("mlflow.models.container.os.kill") as kill,
+    ):
+        with pytest.raises(SystemExit, match=f"^{exit_code}$") as exc:
+            _serve_pyfunc(model, em.LOCAL)
+
+    assert exc.value.code == exit_code
+    assert kill.call_args_list == [mock.call(101, signal.SIGTERM), mock.call(102, signal.SIGTERM)]
+
+
+def test_sigterm_handler_exits_gracefully_if_child_already_exited():
+    with mock.patch(
+        "mlflow.models.container.os.kill", side_effect=[ProcessLookupError(), None]
+    ) as kill:
+        with pytest.raises(SystemExit, match="^0$") as exc:
+            _sigterm_handler([101, 102])
+
+    assert exc.value.code == 0
+    assert kill.call_args_list == [mock.call(101, signal.SIGTERM), mock.call(102, signal.SIGTERM)]
