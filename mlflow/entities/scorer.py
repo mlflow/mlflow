@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from mlflow.entities._mlflow_object import _MlflowObject
 from mlflow.protos.service_pb2 import Scorer as ProtoScorer
+from mlflow.utils.proto_json_utils import parse_dict
 
 if TYPE_CHECKING:
     from mlflow.genai.scorers.base import SerializedScorer
@@ -147,15 +148,13 @@ class ScorerVersion(_MlflowObject):
 
     @property
     def tags(self) -> dict[str, str]:
-        """The registered scorer's tags, shared across versions.
-
-        The SQLAlchemy store populates these tags. The Python REST store does not
-        deserialize tags from the tracking server's scorer responses yet.
-        """
+        """The registered scorer's tags, shared across versions."""
         return self._tags
 
     @classmethod
-    def from_proto(cls, proto: ProtoScorer) -> "ScorerVersion":
+    def from_proto(
+        cls, proto: ProtoScorer, *, tags: dict[str, str] | None = None
+    ) -> "ScorerVersion":
         """
         Create a ScorerVersion instance from a protobuf message.
 
@@ -165,6 +164,7 @@ class ScorerVersion(_MlflowObject):
 
         Args:
             proto: A protobuf message containing scorer version data.
+            tags: Scorer tags from the tracking server response, if present.
 
         Returns:
             ScorerVersion: A new ScorerVersion instance populated with data from the protobuf.
@@ -181,7 +181,14 @@ class ScorerVersion(_MlflowObject):
             serialized_scorer=proto.serialized_scorer,
             creation_time=proto.creation_time,
             scorer_id=proto.scorer_id if proto.HasField("scorer_id") else None,
+            tags=tags,
         )
+
+    @classmethod
+    def _from_json(cls, data: dict) -> "ScorerVersion":
+        proto = ProtoScorer()
+        parse_dict(data, proto)
+        return cls.from_proto(proto, tags=data.get("tags"))
 
     def to_proto(self) -> ProtoScorer:
         """
