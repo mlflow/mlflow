@@ -1,5 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { JSON_SCHEMA, safeLoad } from 'js-yaml';
+import { FAILSAFE_SCHEMA, safeLoad, Schema, Type } from 'js-yaml';
+
+// js-yaml 3's JSON_SCHEMA still resolves YAML 1.1 numbers such as 10:30.
+const recordYamlSchemaDefinition = {
+  include: [FAILSAFE_SCHEMA],
+  implicit: [
+    new Type('tag:yaml.org,2002:null', {
+      kind: 'scalar',
+      resolve: (value: string | null) => value === null || value === 'null',
+      construct: () => null,
+    }),
+    new Type('tag:yaml.org,2002:bool', {
+      kind: 'scalar',
+      resolve: (value: string | null) => value === 'true' || value === 'false',
+      construct: (value: string) => value === 'true',
+    }),
+    new Type('tag:yaml.org,2002:float', {
+      kind: 'scalar',
+      resolve: (value: string | null) => value !== null && /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(value),
+      construct: Number,
+    }),
+  ],
+};
+const recordYamlSchema = new Schema(recordYamlSchemaDefinition);
 
 interface UseDatasetRecordEditorStateParams {
   /**
@@ -104,7 +127,7 @@ export const useDatasetRecordEditorState = ({
         setDraft({ text: '', yamlDraft });
         return;
       }
-      const value: unknown = safeLoad(yamlDraft, { schema: JSON_SCHEMA });
+      const value: unknown = safeLoad(yamlDraft, { schema: recordYamlSchema });
       if (!value || typeof value !== 'object' || Array.isArray(value)) {
         throw new Error('YAML must be an object');
       }

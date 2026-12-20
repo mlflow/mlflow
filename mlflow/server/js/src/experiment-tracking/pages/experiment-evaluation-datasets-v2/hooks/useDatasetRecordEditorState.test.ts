@@ -31,7 +31,22 @@ describe('useDatasetRecordEditorState', () => {
     expect(result.current.isDirty).toBe(false);
   });
 
-  test.each(['foo: [', '- item', 'foo: &loop {self: *loop}', 'foo: .inf'])(
+  test.each([
+    ['10:30', '10:30'],
+    ['01234', '01234'],
+    ['0x1F', '0x1F'],
+    ['1_000', '1_000'],
+    ['-1.25e2', -125],
+    ['3', 3],
+    ['false', false],
+    ['null', null],
+  ])('preserves the JSON type of the YAML scalar %s', (source, expected) => {
+    const { result } = renderHook(() => useDatasetRecordEditorState({ initialValue: {} }));
+    act(() => result.current.setYamlText(`value: ${source}`));
+    expect(result.current.parsed).toEqual({ value: expected });
+  });
+
+  test.each(['foo: [', '- item', 'foo: &loop {self: *loop}', 'foo: 1e999'])(
     'keeps the invalid YAML draft %s and prevents save',
     (source) => {
       const { result } = renderHook(() =>

@@ -11867,6 +11867,10 @@
     "defaultMessage": "{count, plural, one {# regressed comparison group} other {# regressed comparison groups}} compared with baseline",
     "description": "Count of matched session summaries or standalone traces that regressed against baseline"
   },
+  "YWm9oy": {
+    "defaultMessage": "Fix invalid fields to save",
+    "description": "Status text shown in the dataset record drawer footer when at least one field has an invalid draft"
+  },
   "YXS+Tk": {
     "defaultMessage": "You're viewing a shared view. Your changes won't be saved unless you override your own view.",
     "description": "Traces page > shared view banner explaining that changes are not persisted while previewing"
@@ -15490,10 +15494,6 @@
   "j77+aP": {
     "defaultMessage": "Fail",
     "description": "Evaluation results > overall assessment > fail value label. Displayed if evaluation result is overall considered as disapproved by LLM judge or human."
-  },
-  "j78ek+": {
-    "defaultMessage": "Fix invalid JSON to save",
-    "description": "Status text shown in the dataset record drawer footer when at least one editor has malformed JSON"
   },
   "j7EuZ0": {
     "defaultMessage": "Ask Assistant",
