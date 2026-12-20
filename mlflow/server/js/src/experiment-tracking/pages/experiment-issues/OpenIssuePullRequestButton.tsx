@@ -2,23 +2,32 @@ import { Button, FormUI, Input, Modal, Typography, useDesignSystemTheme } from '
 import { useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 
-export const getIssuePullRequestFormUrl = (repository: string, baseBranch: string, fixBranch: string) => {
+const parseRepository = (repository: string) => {
   const target = /^https:\/\/(github\.com|gitlab\.com)\/([\w.-]+(?:\/[\w.-]+)+)\/?$/i.exec(repository.trim());
+  if (!target) {
+    return undefined;
+  }
+
+  const [, host, clonePath] = target;
+  const isGitHub = host.toLowerCase() === 'github.com';
+  const path = clonePath.replace(/\.git$/i, '');
+  const parts = path.split('/');
+  if ((isGitHub && parts.length !== 2) || parts.some((part) => !part || part === '.' || part === '..')) {
+    return undefined;
+  }
+  return { isGitHub, path };
+};
+
+export const getIssuePullRequestFormUrl = (repository: string, baseBranch: string, fixBranch: string) => {
+  const target = parseRepository(repository);
   const base = baseBranch.trim();
   const head = fixBranch.trim();
   if (!target || !base || !head || base === head) {
     return undefined;
   }
 
-  const [, host, path] = target;
-  const parts = path.split('/');
-  if (parts.some((part) => part === '.' || part === '..')) {
-    return undefined;
-  }
-  if (host.toLowerCase() === 'github.com') {
-    if (parts.length !== 2) {
-      return undefined;
-    }
+  const { isGitHub, path } = target;
+  if (isGitHub) {
     try {
       return `https://github.com/${path}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}?expand=1`;
     } catch {
@@ -41,6 +50,7 @@ export const OpenIssuePullRequestButton = ({ issueId }: { issueId: string }) => 
   const [baseBranch, setBaseBranch] = useState('main');
   const [fixBranch, setFixBranch] = useState('');
   const formUrl = getIssuePullRequestFormUrl(repository, baseBranch, fixBranch);
+  const invalidRepository = repository.trim() !== '' && !parseRepository(repository);
   const title = intl.formatMessage({
     defaultMessage: 'Open pull request',
     description: 'Button and modal title for opening a pull request from a pushed issue fix',
@@ -89,7 +99,21 @@ export const OpenIssuePullRequestButton = ({ issueId }: { issueId: string }) => 
               value={repository}
               onChange={(event) => setRepository(event.target.value)}
               placeholder="https://github.com/owner/repository"
+              aria-invalid={invalidRepository}
+              aria-describedby={invalidRepository ? `${id}-repository-error` : undefined}
             />
+            {invalidRepository && (
+              <FormUI.Message
+                type="error"
+                id={`${id}-repository-error`}
+                message={
+                  <FormattedMessage
+                    defaultMessage="Enter an HTTPS repository URL from GitHub or GitLab."
+                    description="Error for a repository URL that cannot open the code host pull request form"
+                  />
+                }
+              />
+            )}
           </div>
           <div>
             <FormUI.Label htmlFor={`${id}-base`}>

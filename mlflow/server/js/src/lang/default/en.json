@@ -239,6 +239,10 @@
     "defaultMessage": "None",
     "description": "A short label for experiments with no experiment kind"
   },
+  "+knlxS": {
+    "defaultMessage": "Enter an HTTPS repository URL from GitHub or GitLab.",
+    "description": "Error for a repository URL that cannot open the code host pull request form"
+  },
   "+l0GmX": {
     "defaultMessage": "Last seen",
     "description": "Experiment issues tab > Sort by the most recent trace the issue affected option"

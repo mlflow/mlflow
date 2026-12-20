@@ -6,7 +6,9 @@ import { getIssuePullRequestFormUrl, OpenIssuePullRequestButton } from './OpenIs
 
 describe('getIssuePullRequestFormUrl', () => {
   test('uses branch query parameters for a nested GitLab project', () => {
-    const url = new URL(getIssuePullRequestFormUrl('https://gitlab.com/team/subgroup/project', 'main', 'fix/refund')!);
+    const url = new URL(
+      getIssuePullRequestFormUrl('https://gitlab.com/team/subgroup/project.git/', 'main', 'fix/refund')!,
+    );
     expect(url.pathname).toBe('/team/subgroup/project/-/merge_requests/new');
     expect(url.searchParams.get('merge_request[source_branch]')).toBe('fix/refund');
     expect(url.searchParams.get('merge_request[target_branch]')).toBe('main');
@@ -15,6 +17,7 @@ describe('getIssuePullRequestFormUrl', () => {
   test.each([
     ['https://github.com.evil.example/team/repo', 'main', 'fix'],
     ['https://gitlab.com/team/../repo', 'main', 'fix'],
+    ['https://gitlab.com/team/subgroup/.git', 'main', 'fix'],
     ['https://name:secret@github.com/team/repo', 'main', 'fix'],
     ['https://github.com/team/repo/pull/1', 'main', 'fix'],
     ['https://github.com/team/repo', 'main', 'main'],
@@ -31,7 +34,11 @@ test('opens the GitHub form for a pushed fix branch', async () => {
     await user.click(screen.getByRole('button', { name: 'Open pull request' }));
     const submit = screen.getByRole('button', { name: 'Continue to code host' });
     expect(submit).toBeDisabled();
-    await user.type(screen.getByLabelText('Repository URL'), 'https://github.com/team/repo');
+    const repository = screen.getByLabelText('Repository URL');
+    await user.type(repository, 'git@github.com:team/repo.git');
+    expect(screen.getByText('Enter an HTTPS repository URL from GitHub or GitLab.')).toBeVisible();
+    await user.clear(repository);
+    await user.type(repository, 'https://github.com/team/repo.git');
     await user.type(screen.getByLabelText('Fix branch'), 'fix/refund');
     await user.click(submit);
     expect(open).toHaveBeenCalledWith(
