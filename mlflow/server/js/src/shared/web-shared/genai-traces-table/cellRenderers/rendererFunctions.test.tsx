@@ -1,0 +1,38 @@
+import { expect, jest, test } from '@jest/globals';
+import { screen } from '@testing-library/react';
+
+import { useDesignSystemTheme } from '@databricks/design-system';
+import { useIntl } from '@databricks/i18n';
+
+import { traceInfoCellRenderer } from './rendererFunctions';
+import { COST_COLUMN_ID } from '../hooks/useTableColumns';
+import type { EvalTraceComparisonEntry } from '../types';
+import { convertTraceInfoV3ToRunEvalEntry } from '../utils/TraceUtils';
+import { makeTrace } from '../../traces-table/test-utils/mockTraces';
+import { renderWithProviders } from '../../traces-table/test-utils/renderWithProviders';
+
+const ComparisonCostCell = ({ entry }: { entry: EvalTraceComparisonEntry }) => {
+  const { theme } = useDesignSystemTheme();
+  const intl = useIntl();
+  return traceInfoCellRenderer(true, COST_COLUMN_ID, entry, jest.fn(), intl, theme);
+};
+
+test('renders recorded cost, zero, and missing cost in comparison rows', async () => {
+  const currentRunValue = convertTraceInfoV3ToRunEvalEntry(makeTrace('current'));
+  const zeroCost = convertTraceInfoV3ToRunEvalEntry(
+    makeTrace('zero', { trace_metadata: { 'mlflow.trace.cost': JSON.stringify({ total_cost: 0 }) } }),
+  );
+  const missingCost = convertTraceInfoV3ToRunEvalEntry(makeTrace('missing', { trace_metadata: {} }));
+
+  await renderWithProviders(
+    <>
+      <ComparisonCostCell entry={{ currentRunValue, otherRunValue: zeroCost }} />
+      <ComparisonCostCell entry={{ otherRunValue: missingCost }} />
+    </>,
+  );
+
+  expect(screen.getByText(/\$0\.003$/)).toBeVisible();
+  expect(screen.getByText(/\$0\.00$/)).toBeVisible();
+  expect(screen.getByText('-')).toBeVisible();
+  expect(screen.getByText('null')).toBeVisible();
+});
