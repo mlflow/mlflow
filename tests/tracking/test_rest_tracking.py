@@ -3900,7 +3900,31 @@ def test_search_evaluation_datasets(mlflow_client, store_type):
     assert names == sorted(names)
 
 
-def test_evaluation_dataset_tag_operations(mlflow_client, store_type):
+@pytest.mark.parametrize(
+    "key",
+    [
+        "new_tag",
+        "hash#key",
+        "query?key",
+        "percent%key",
+        "space key",
+        "a/b",
+        "/leading",
+        "//leading",
+        "a//b",
+        "trailing/",
+        "literal%2Fkey",
+        "literal%252Fkey",
+        "資料",
+        "資料/品質",
+        "a&b=+c",
+        "../relative",
+        ".",
+        "..",
+        "",
+    ],
+)
+def test_evaluation_dataset_tag_operations(mlflow_client, store_type, key):
     if store_type == "file":
         pytest.skip("Evaluation datasets not supported for FileStore")
 
@@ -3912,18 +3936,53 @@ def test_evaluation_dataset_tag_operations(mlflow_client, store_type):
         tags={"initial": "value", "env": "dev"},
     )
 
-    mlflow_client.set_dataset_tags(dataset.dataset_id, {"env": "staging", "new_tag": "new_value"})
+    mlflow_client.set_dataset_tags(dataset.dataset_id, {"env": "staging", key: "new_value"})
 
     updated = mlflow_client.get_dataset(dataset.dataset_id)
     assert updated.tags["initial"] == "value"  # Original tag preserved
     assert updated.tags["env"] == "staging"  # Updated tag
-    assert updated.tags["new_tag"] == "new_value"  # New tag added
+    assert updated.tags[key] == "new_value"
 
-    mlflow_client.delete_dataset_tag(dataset.dataset_id, "new_tag")
+    mlflow_client.delete_dataset_tag(dataset.dataset_id, key)
+    mlflow_client.delete_dataset_tag(dataset.dataset_id, key)
 
     final = mlflow_client.get_dataset(dataset.dataset_id)
-    assert "new_tag" not in final.tags
+    assert key not in final.tags
+    assert final.tags["initial"] == "value"
     assert final.tags["env"] == "staging"  # Other tags preserved
+
+
+def test_evaluation_dataset_tag_deletion_preserves_distinct_keys(mlflow_client, store_type):
+    if store_type == "file":
+        pytest.skip("Evaluation datasets not supported for FileStore")
+
+    experiment_id = mlflow_client.create_experiment("distinct_tag_keys")
+    tags = dict.fromkeys(["a", "a#b", "a?b", "a/b", "a%2Fb", "a%252Fb"], "value")
+    dataset = mlflow_client.create_dataset(
+        name="distinct_tags", experiment_id=experiment_id, tags=tags
+    )
+    expected_tags = dict(dataset.tags)
+    for key in ["a#b", "a?b", "a/b", "a%2Fb", "a%252Fb"]:
+        mlflow_client.delete_dataset_tag(dataset.dataset_id, key)
+        del expected_tags[key]
+        assert mlflow_client.get_dataset(dataset.dataset_id).tags == expected_tags
+
+
+@pytest.mark.parametrize("prefix", ["api", "ajax-api"])
+def test_evaluation_dataset_tag_deletion_legacy_route(mlflow_client, store_type, prefix):
+    if store_type == "file":
+        pytest.skip("Evaluation datasets not supported for FileStore")
+
+    experiment_id = mlflow_client.create_experiment("legacy_tag_route")
+    dataset = mlflow_client.create_dataset(
+        name="legacy_tags", experiment_id=experiment_id, tags={"legacy": "value", "keep": "value"}
+    )
+    expected_tags = {key: value for key, value in dataset.tags.items() if key != "legacy"}
+    response = requests.delete(
+        f"{mlflow_client.tracking_uri}/{prefix}/3.0/mlflow/datasets/{dataset.dataset_id}/tags/legacy"
+    )
+    assert response.status_code == 200
+    assert mlflow_client.get_dataset(dataset.dataset_id).tags == expected_tags
 
 
 def test_evaluation_dataset_delete(mlflow_client, store_type):

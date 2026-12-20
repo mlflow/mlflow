@@ -213,7 +213,7 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
                 display: 'flex',
                 justifyContent: 'flex-end',
                 alignItems: 'center',
-                paddingRight: theme.spacing.md,
+                paddingRight: 'var(--db-space-4)',
               }}
             >
               <div css={{ display: 'flex', gap: 'var(--db-space-2)', alignItems: 'center' }}>

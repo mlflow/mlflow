@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   ParagraphSkeleton,
@@ -7,13 +7,14 @@ import {
   Spacer,
   SplitButton,
   DropdownMenu,
-  CursorPagination,
+  Checkbox,
 } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
 import ScorerCardContainer from './ScorerCardContainer';
 import ScorerModalRenderer from './ScorerModalRenderer';
 import ScorerEmptyStateRenderer from './ScorerEmptyStateRenderer';
-import { shouldPaginateScorers } from '../../../common/utils/FeatureUtils';
+import { getBulkScorers, ScorerBulkActions, type ScorerBulkAction } from './ScorerBulkActions';
+import { deleteScheduledScorers, updateOnlineScoringConfig } from './api';
 import { useGetScheduledScorers } from './hooks/useGetScheduledScorers';
 import { useSelectedScorerName } from './hooks/useSelectedScorerName';
 import { SCORER_FORM_MODE } from './constants';
@@ -27,12 +28,67 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
   const intl = useIntl();
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [initialScorerType, setInitialScorerType] = useState<ScorerFormData['scorerType']>('llm');
+  const [selectedNames, setSelectedNames] = useState<string[]>([]);
+  const [failedNames, setFailedNames] = useState<string[]>([]);
+  const [isBulkPending, setIsBulkPending] = useState(false);
   const scheduledScorersResult = useGetScheduledScorers(experimentId);
   const selectedScorerName = useSelectedScorerName();
   const scorers = scheduledScorersResult.data?.scheduledScorers || [];
   const isLoading = scheduledScorersResult.isLoading;
   const isError = scheduledScorersResult.isError;
   const error = scheduledScorersResult.error;
+  const selectedScorers = scorers.filter((scorer) => selectedNames.includes(scorer.name));
+
+  useEffect(() => {
+    const availableScorers = scheduledScorersResult.data?.scheduledScorers;
+    if (availableScorers) {
+      setSelectedNames((names) => {
+        const availableNames = new Set(availableScorers.map(({ name }) => name));
+        const remaining = names.filter((name) => availableNames.has(name));
+        return remaining.length === names.length ? names : remaining;
+      });
+    }
+  }, [scheduledScorersResult.data]);
+
+  const changeSelection = (names: string[]) => {
+    setSelectedNames(names);
+    setFailedNames([]);
+  };
+
+  const runBulkAction = async (action: ScorerBulkAction) => {
+    setIsBulkPending(true);
+    setFailedNames([]);
+    try {
+      let targets = getBulkScorers(selectedScorers, action);
+      if (action !== 'delete') {
+        const latest = await scheduledScorersResult.refetch();
+        if (latest.isError || !latest.data || latest.data.onlineConfigsUnavailable) {
+          setFailedNames(targets.map(({ name }) => name));
+          return;
+        }
+        const names = new Set(targets.map(({ name }) => name));
+        targets = getBulkScorers(
+          latest.data.scheduledScorers.filter(({ name }) => names.has(name)),
+          action,
+        );
+      }
+      const results = await Promise.allSettled(
+        targets.map((scorer) =>
+          action === 'delete'
+            ? deleteScheduledScorers(experimentId, [scorer.name])
+            : updateOnlineScoringConfig(experimentId, scorer.name, action === 'start' ? 1 : 0, scorer.filterString),
+        ),
+      );
+      const succeeded = new Set(
+        targets.filter((_, index) => results[index].status === 'fulfilled').map(({ name }) => name),
+      );
+      setFailedNames(targets.filter((_, index) => results[index].status === 'rejected').map(({ name }) => name));
+      setSelectedNames((names) => names.filter((name) => !succeeded.has(name)));
+      await scheduledScorersResult.refetch();
+    } finally {
+      setIsBulkPending(false);
+    }
+  };
 
   const handleNewLLMScorerClick = () => {
     setInitialScorerType('llm');
@@ -131,11 +187,22 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
       <div
         css={{
           display: 'flex',
-          justifyContent: 'flex-end',
+          justifyContent: scorers.length ? 'space-between' : 'flex-end',
           alignItems: 'center',
+          gap: 'var(--db-space-2)',
           padding: 'var(--db-space-2)',
         }}
       >
+        {scorers.length > 0 && (
+          <ScorerBulkActions
+            allSelected={selectedScorers.length === scorers.length}
+            selected={selectedScorers}
+            onSelectAll={(checked) => changeSelection(checked ? scorers.map(({ name }) => name) : [])}
+            isPending={isBulkPending}
+            monitoringUnavailable={scheduledScorersResult.data?.onlineConfigsUnavailable}
+            onAction={runBulkAction}
+          />
+        )}
         <SplitButton
           type="primary"
           icon={<PlusIcon />}
@@ -162,6 +229,20 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
       </div>
       <Spacer size="sm" />
       {selectedScorerNotFoundAlert}
+      {failedNames.length > 0 && (
+        <Alert
+          componentId="mlflow.experiment-scorers.bulk.action-error"
+          type="error"
+          closable={false}
+          message={
+            <FormattedMessage
+              defaultMessage="Could not update these judges: {names}."
+              description="Error showing which judges failed in a bulk operation"
+              values={{ names: failedNames.join(', ') }}
+            />
+          }
+        />
+      )}
       {/* Content area */}
       <div
         css={{
@@ -178,12 +259,34 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           }}
         >
           {scorers.map((scorer) => (
-            <ScorerCardContainer
-              key={scorer.name}
-              scorer={scorer}
-              experimentId={experimentId}
-              {...(scorer.name === selectedScorerName ? { initiallyExpanded: true } : {})}
-            />
+            <div key={scorer.name} css={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--db-space-2)' }}>
+              <div css={{ paddingTop: 'var(--db-space-4)', paddingLeft: 'var(--db-space-2)' }}>
+                <Checkbox
+                  componentId="mlflow.experiment-scorers.bulk.select-judge"
+                  aria-label={intl.formatMessage(
+                    {
+                      defaultMessage: 'Select judge {name}',
+                      description: 'Checkbox to select a judge for bulk actions',
+                    },
+                    { name: scorer.name },
+                  )}
+                  isChecked={selectedNames.includes(scorer.name)}
+                  isDisabled={isBulkPending}
+                  onChange={(checked) =>
+                    changeSelection(
+                      checked ? [...selectedNames, scorer.name] : selectedNames.filter((name) => name !== scorer.name),
+                    )
+                  }
+                />
+              </div>
+              <div css={{ flex: 1, minWidth: 0 }}>
+                <ScorerCardContainer
+                  scorer={scorer}
+                  experimentId={experimentId}
+                  {...(scorer.name === selectedScorerName ? { initiallyExpanded: true } : {})}
+                />
+              </div>
+            </div>
           ))}
         </div>
       </div>

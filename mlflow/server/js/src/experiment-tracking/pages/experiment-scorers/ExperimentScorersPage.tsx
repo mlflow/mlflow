@@ -121,7 +121,7 @@ const ExperimentScorersPage: React.FC<ExperimentScorersPageProps> = () => {
         </div>
       ) : // Show the actual scorers UI when feature flag is on
       experimentId ? (
-        <ExperimentScorersContentContainer experimentId={experimentId || ''} />
+        <ExperimentScorersContentContainer key={experimentId} experimentId={experimentId} />
       ) : null}
     </ErrorBoundary>
   );
