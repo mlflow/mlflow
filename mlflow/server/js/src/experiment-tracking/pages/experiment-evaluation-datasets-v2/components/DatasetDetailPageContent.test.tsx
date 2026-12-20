@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, jest, test } from '@jest/globals';
-import { screen } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { rest } from 'msw';
 
@@ -139,4 +139,35 @@ describe('DatasetDetailPageContent evaluation runs panel', () => {
     expect(screen.queryByRole('button', { name: 'Evaluation Runs' })).not.toBeInTheDocument();
     expect(screen.queryByRole('complementary', { name: 'Evaluation Runs' })).not.toBeInTheDocument();
   });
+});
+
+test('shows record selection actions below the table, clears rows, and confirms deletion', async () => {
+  let deletedIds: string[] = [];
+  server.use(
+    rest.delete(/\/ajax-api\/3\.0\/mlflow\/datasets\/ds-1\/records$/, async (req, res, ctx) => {
+      const body = await req.json<{ dataset_record_ids: string[] }>();
+      deletedIds = body.dataset_record_ids;
+      return res(ctx.json({}));
+    }),
+  );
+  const user = userEvent.setup();
+  renderContent();
+
+  const row = await screen.findByRole('checkbox', { name: 'Select record r-1' });
+  expect(screen.queryByRole('region', { name: 'Selected records' })).not.toBeInTheDocument();
+  await user.click(row);
+  const bar = screen.getByRole('region', { name: 'Selected records' });
+  expect(within(bar).getByText('1 record selected')).toBeInTheDocument();
+  await user.click(within(bar).getByRole('button', { name: 'Clear selection' }));
+  expect(row).not.toBeChecked();
+  expect(bar).not.toBeInTheDocument();
+
+  await user.click(row);
+  const selectedRecords = screen.getByRole('region', { name: 'Selected records' });
+  await user.click(within(selectedRecords).getByRole('button', { name: 'Delete' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Delete records' });
+  expect(within(confirmation).getByText(/delete 1 record/)).toBeInTheDocument();
+  await user.click(within(confirmation).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(deletedIds).toEqual(['r-1']));
+  await waitFor(() => expect(selectedRecords).not.toBeInTheDocument());
 });
