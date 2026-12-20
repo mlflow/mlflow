@@ -16,6 +16,7 @@ import { createTraceV4LongIdentifier } from '../../model-trace-explorer/ModelTra
 import { getAssessmentValue } from '../../model-trace-explorer/assessments-pane/utils';
 import { ModelTraceSpanType } from '../../model-trace-explorer/ModelTrace.types';
 
+import { getLlmMessagePreview } from './LlmMessagePreview';
 import { doesTraceSupportV4API } from './TraceLocationUtils';
 import {
   MLFLOW_ASSESSMENT_SOURCE_RUN_ID,
@@ -25,7 +26,6 @@ import {
   getEvaluationResultAssessmentValue,
   KnownEvaluationResultAssessmentStringValue,
   stringifyValue,
-  tryExtractUserMessageContent,
 } from '../components/GenAiEvaluationTracesReview.utils';
 import { KnownEvaluationResultAssessmentName } from '../enum';
 import { CUSTOM_METADATA_COLUMN_ID, TAGS_COLUMN_ID } from '../hooks/useTableColumns';
@@ -366,15 +366,7 @@ export const convertTraceInfoV3ToRunEvalEntry = (
   try {
     inputs = JSON.parse(rawInputs);
 
-    // Try to parse OpenAI messages first (most common case)
-    const messages = inputs['messages'];
-    if (Array.isArray(messages) && !isNil(messages[0]?.content)) {
-      inputsTitle = messages[messages.length - 1]?.content;
-    } else {
-      // Try to extract user message content from various chat formats (openai, langchain, anthropic)
-      const extractedContent = tryExtractUserMessageContent(inputs);
-      inputsTitle = extractedContent ?? stringifyValue(inputs);
-    }
+    inputsTitle = getLlmMessagePreview(inputs, 'input') ?? stringifyValue(inputs);
   } catch {
     inputs = {
       request: rawInputs,

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { TraceCostCell, TraceIdCell, TraceTokensCell } from './TraceCell';
+import { TraceCostCell, TraceIdCell, TraceInputCell, TraceOutputCell, TraceTokensCell } from './TraceCell';
 import { makeTrace } from './test-utils/mockTraces';
 import { renderWithProviders } from './test-utils/renderWithProviders';
 import { shouldEnableNewEvalRunsUi } from '../../../common/utils/FeatureUtils';
@@ -91,4 +91,24 @@ describe('TraceTokensCell', () => {
 
     expect(screen.getByText('-')).toBeVisible();
   });
+});
+
+test('renders structured previews on the correct side of a trace', async () => {
+  const request = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'When does this ship?' }] }] });
+  const response = JSON.stringify({
+    candidates: [{ content: { role: 'model', parts: [{ text: 'Tomorrow morning.' }] } }],
+  });
+  const trace = makeTrace('chat', { request_preview: request, response_preview: response });
+  const props = { trace, onSelect: jest.fn(), accessibleLabel: 'Open trace', previewLineClamp: 1 };
+  await renderWithProviders(
+    <>
+      <TraceInputCell {...props} />
+      <TraceOutputCell {...props} />
+      <TraceInputCell {...props} trace={{ ...trace, request_preview: response }} />
+    </>,
+  );
+
+  expect(screen.getByText('When does this ship?')).toBeVisible();
+  expect(screen.getByText('Tomorrow morning.')).toBeVisible();
+  expect(screen.getByText(response)).toBeVisible();
 });

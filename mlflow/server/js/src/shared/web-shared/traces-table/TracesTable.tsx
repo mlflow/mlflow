@@ -36,6 +36,7 @@ import {
   getTraceInfoInputs,
   getTraceInfoOutputs,
 } from '../genai-traces-table/utils/TraceUtils';
+import { formatLlmMessagePreview } from '../genai-traces-table/utils/LlmMessagePreview';
 import { Link } from '../genai-traces-table/utils/RoutingUtils';
 import { type ColumnSizingState, flexRender, getCoreRowModel, type Row } from '@tanstack/react-table';
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -1256,10 +1257,10 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
           // so the preview starts at the left edge and truncates instead of clipping on both sides.
           dangerouslyAppendWrapperCss={{ width: '100%', minWidth: 0 }}
         >
-          {renderSessionPreview(comparison.input)}
+          {renderSessionPreview(formatLlmMessagePreview(comparison.input ?? '', 'input'))}
         </Button>
       ) : (
-        renderSessionPreview(comparison.input)
+        renderSessionPreview(formatLlmMessagePreview(comparison.input ?? '', 'input'))
       );
       return (
         <div
@@ -1589,9 +1590,14 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                               {!first ? (
                                 <Typography.Text color="secondary">—</Typography.Text>
                               ) : header.column.id === 'input' ? (
-                                renderSessionPreview(getTraceInfoInputPreview(first), 'secondary')
+                                renderSessionPreview(
+                                  formatLlmMessagePreview(getTraceInfoInputPreview(first), 'input'),
+                                  'secondary',
+                                )
                               ) : header.column.id === 'output' ? (
-                                renderSessionPreview(getTraceInfoOutputs(last ?? first))
+                                renderSessionPreview(
+                                  formatLlmMessagePreview(getTraceInfoOutputs(last ?? first), 'output'),
+                                )
                               ) : (header.column.id === 'start_time' || header.column.id === 'state') && cell ? (
                                 flexRender(cell.column.columnDef.cell, cell.getContext())
                               ) : (
@@ -2013,10 +2019,16 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                                   {header.column.id === 'session'
                                     ? renderGroupedSessionLabel(sessionId, rows[0].original, hierarchy)
                                     : header.column.id === 'input'
-                                      ? renderSessionPreview(getTraceInfoInputs(rows[0].original), 'secondary')
+                                      ? renderSessionPreview(
+                                          formatLlmMessagePreview(getTraceInfoInputs(rows[0].original), 'input'),
+                                          'secondary',
+                                        )
                                       : header.column.id === 'output'
                                         ? renderSessionPreview(
-                                            getTraceInfoOutputs(rows.at(-1)?.original ?? rows[0].original),
+                                            formatLlmMessagePreview(
+                                              getTraceInfoOutputs(rows.at(-1)?.original ?? rows[0].original),
+                                              'output',
+                                            ),
                                           )
                                         : header.column.id === 'start_time' && firstCell
                                           ? flexRender(firstCell.column.columnDef.cell, firstCell.getContext())
@@ -2224,10 +2236,16 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                                 {header.column.id === 'session'
                                   ? renderGroupedSessionLabel(sessionId, rows[0].original, hierarchy)
                                   : header.column.id === 'input'
-                                    ? renderSessionPreview(getTraceInfoInputs(rows[0].original), 'secondary')
+                                    ? renderSessionPreview(
+                                        formatLlmMessagePreview(getTraceInfoInputs(rows[0].original), 'input'),
+                                        'secondary',
+                                      )
                                     : header.column.id === 'output'
                                       ? renderSessionPreview(
-                                          getTraceInfoOutputs(rows.at(-1)?.original ?? rows[0].original),
+                                          formatLlmMessagePreview(
+                                            getTraceInfoOutputs(rows.at(-1)?.original ?? rows[0].original),
+                                            'output',
+                                          ),
                                         )
                                       : header.column.id === 'start_time' && firstCell
                                         ? flexRender(firstCell.column.columnDef.cell, firstCell.getContext())
