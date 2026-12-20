@@ -159,6 +159,10 @@ export const FocusedReview = ({
   onBack,
   onSelect,
   onSetStatus,
+  getItemKey = (value) => value.item_id,
+  headerAccessory,
+  allReviewedMessage,
+  resolveNextPendingItem,
 }: {
   item: ReviewQueueItem;
   items: ReviewQueueItem[];
@@ -181,6 +185,14 @@ export const FocusedReview = ({
   onBack: () => void;
   onSelect: (itemId: string) => void;
   onSetStatus: (status: ReviewStatus) => Promise<void>;
+  /** Stable navigation key; personal review uses queue + trace because a trace can be in multiple queues. */
+  getItemKey?: (item: ReviewQueueItem) => string;
+  /** Optional control shown beside Exit review, such as the personal source picker. */
+  headerAccessory?: React.ReactNode;
+  /** Personal aggregate completion message; single queues keep the default. */
+  allReviewedMessage?: string;
+  /** Re-check pending rows before advancing after a shared-queue status write. */
+  resolveNextPendingItem?: (candidates: ReviewQueueItem[]) => Promise<{ nextItemKey?: string }>;
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
@@ -277,10 +289,11 @@ export const FocusedReview = ({
   );
 
   // Position in the queue + adjacent traces for prev/next navigation.
-  const currentIndex = items.findIndex((i) => i.item_id === item.item_id);
-  const prevItemId = currentIndex > 0 ? items[currentIndex - 1].item_id : undefined;
+  const currentKey = getItemKey(item);
+  const currentIndex = items.findIndex((candidate) => getItemKey(candidate) === currentKey);
+  const prevItemId = currentIndex > 0 ? getItemKey(items[currentIndex - 1]) : undefined;
   const nextItemId =
-    currentIndex !== -1 && currentIndex < items.length - 1 ? items[currentIndex + 1].item_id : undefined;
+    currentIndex !== -1 && currentIndex < items.length - 1 ? getItemKey(items[currentIndex + 1]) : undefined;
 
   // Progress across the queue: terminal (complete/declined) traces are reviewed.
   const reviewedCount = items.filter((i) => i.status === 'COMPLETE' || i.status === 'DECLINED').length;
@@ -299,10 +312,11 @@ export const FocusedReview = ({
   });
 
   // The next still-pending trace after the current one, wrapping around.
-  const nextPendingItemId = items
+  const pendingCandidates = items
     .slice(currentIndex + 1)
     .concat(items.slice(0, Math.max(currentIndex, 0)))
-    .find((i) => i.item_id !== item.item_id && i.status === 'PENDING')?.item_id;
+    .filter((candidate) => getItemKey(candidate) !== currentKey && candidate.status === 'PENDING');
+  const nextPendingItemId = pendingCandidates[0] ? getItemKey(pendingCandidates[0]) : undefined;
 
   const showSubmitError = (e: unknown) =>
     Utils.displayGlobalErrorNotification(
@@ -382,16 +396,19 @@ export const FocusedReview = ({
         return;
       }
       await onSetStatus('COMPLETE');
+      const checked = await resolveNextPendingItem?.(pendingCandidates).catch(() => undefined);
       // Keep the reviewer moving: jump to the next still-pending trace, or
       // return to the queue list once everything has been reviewed.
-      if (nextPendingItemId) {
-        onSelect(nextPendingItemId);
+      const nextItemKey = checked ? checked.nextItemKey : nextPendingItemId;
+      if (nextItemKey) {
+        onSelect(nextItemKey);
       } else {
         Utils.displayGlobalInfoNotification(
-          intl.formatMessage({
-            defaultMessage: 'All items in this queue have been reviewed!',
-            description: 'Review focused view: toast shown when all queue items are reviewed',
-          }),
+          allReviewedMessage ??
+            intl.formatMessage({
+              defaultMessage: 'All items in this queue have been reviewed!',
+              description: 'Review focused view: toast shown when all queue items are reviewed',
+            }),
         );
         onBack();
       }
@@ -414,6 +431,7 @@ export const FocusedReview = ({
         <Button componentId={`${CID}.back`} type="tertiary" icon={<CloseSmallIcon />} onClick={onBack}>
           <FormattedMessage defaultMessage="Exit review" description="Review focused view: exit review button" />
         </Button>
+        {headerAccessory}
         <div css={{ flex: 1 }} />
         <StatusTag status={item.status} />
         {/* Progress across the queue's traces: count/percentage + segmented bar. */}

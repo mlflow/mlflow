@@ -259,7 +259,7 @@ export const ExperimentLoggedModelDetailsPageRunsTable = ({
         css={{
           padding: theme.spacing.sm,
           border: `1px solid ${theme.colors.border}`,
-          borderRadius: theme.general.borderRadiusBase,
+          borderRadius: theme.borders.borderRadiusMd,
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',

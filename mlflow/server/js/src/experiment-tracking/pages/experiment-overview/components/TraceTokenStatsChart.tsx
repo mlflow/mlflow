@@ -72,7 +72,12 @@ export const TraceTokenStatsChart: React.FC<TraceTokenStatsChartProps> = ({ titl
       />
 
       {/* Chart */}
-      <div css={{ height: DEFAULT_CHART_CONTENT_HEIGHT, marginTop: theme.spacing.sm }}>
+      <div
+        css={{
+          height: DEFAULT_CHART_CONTENT_HEIGHT,
+          marginTop: 'var(--db-space-2)',
+        }}
+      >
         {hasData ? (
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={chartData} margin={{ top: 10, right: 30, left: 10, bottom: 0 }}>
