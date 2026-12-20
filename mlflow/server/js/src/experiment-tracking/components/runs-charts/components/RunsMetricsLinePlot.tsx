@@ -26,6 +26,7 @@ import {
 import { EMA } from '../../MetricsPlotView';
 import RunsMetricsLegendWrapper from './RunsMetricsLegendWrapper';
 import { useNodeLevelMetricsFilterContext } from '../../run-page/node-level-metric-charts/contexts/NodeLevelMetricsFilterContext';
+import { useModelMetricsChartPresentation } from '../hooks/useModelMetricsChartPresentation';
 import {
   shouldEnableRelativeTimeDateAxis,
   shouldEnableChartExpressions,
@@ -524,6 +525,7 @@ export const RunsMetricsLinePlot = React.memo(
     positionInSection = 0,
   }: RunsMetricsLinePlotProps) => {
     const { theme } = useDesignSystemTheme();
+    const modelMetricsPresentation = useModelMetricsChartPresentation();
     const { evaluateExpression } = useChartExpressionParser();
     const filterContext = useNodeLevelMetricsFilterContext();
     const getNodeLevelCustomLineStyle = filterContext?.getCustomLineStyle;
@@ -681,24 +683,34 @@ export const RunsMetricsLinePlot = React.memo(
 
     const yAxisParams: Partial<LayoutAxis> = useMemo(() => {
       return {
-        tickfont: { size: 11, color: theme.colors.textSecondary },
+        tickfont: {
+          size: modelMetricsPresentation ? theme.typography.fontSizeSm : 11,
+          color: theme.colors.textSecondary,
+        },
+        ...(modelMetricsPresentation && { automargin: true }),
         type: scaleType === 'log' ? 'log' : 'linear',
         fixedrange: lockXAxisZoom,
         range: yRange,
         autorange: yRange === undefined,
         tickformat: 'f',
       };
-    }, [scaleType, lockXAxisZoom, theme, yRange]);
+    }, [scaleType, lockXAxisZoom, theme, yRange, modelMetricsPresentation]);
 
     const xAxisParams: Partial<LayoutAxis> = useMemo(() => {
       return {
         title: xAxisKeyLabel,
-        tickfont: { size: 11, color: theme.colors.textSecondary },
+        tickfont: {
+          size: modelMetricsPresentation ? theme.typography.fontSizeSm : 11,
+          color: theme.colors.textSecondary,
+        },
+        titlefont: modelMetricsPresentation
+          ? { size: theme.typography.fontSizeSm, color: theme.colors.textSecondary }
+          : undefined,
         range: xRange,
         autorange: xRange === undefined,
         type: xAxisPlotlyType,
       };
-    }, [theme, xAxisKeyLabel, xRange, xAxisPlotlyType]);
+    }, [theme, xAxisKeyLabel, xRange, xAxisPlotlyType, modelMetricsPresentation]);
 
     const [layout, setLayout] = useState<Partial<Layout>>({
       width: width || layoutWidth,
