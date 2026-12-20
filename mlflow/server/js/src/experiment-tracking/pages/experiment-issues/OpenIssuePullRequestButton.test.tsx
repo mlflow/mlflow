@@ -17,6 +17,7 @@ describe('getIssuePullRequestFormUrl', () => {
   test.each([
     ['https://github.com.evil.example/team/repo', 'main', 'fix'],
     ['https://gitlab.com/team/../repo', 'main', 'fix'],
+    ['https://gitlab.com/team/repo/-/tree/main', 'main', 'fix'],
     ['https://gitlab.com/team/subgroup/.git', 'main', 'fix'],
     ['https://name:secret@github.com/team/repo', 'main', 'fix'],
     ['https://github.com/team/repo/pull/1', 'main', 'fix'],

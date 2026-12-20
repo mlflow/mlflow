@@ -12,7 +12,10 @@ const parseRepository = (repository: string) => {
   const isGitHub = host.toLowerCase() === 'github.com';
   const path = clonePath.replace(/\.git$/i, '');
   const parts = path.split('/');
-  if ((isGitHub && parts.length !== 2) || parts.some((part) => !part || part === '.' || part === '..')) {
+  if (
+    (isGitHub ? parts.length !== 2 : parts.includes('-')) ||
+    parts.some((part) => !part || part === '.' || part === '..')
+  ) {
     return undefined;
   }
   return { isGitHub, path };
