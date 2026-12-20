@@ -1,5 +1,5 @@
 import { compact } from 'lodash';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { copyModelTraceSpanNode } from '../copyModelTraceSpanNode';
 
@@ -17,6 +17,7 @@ import {
   getTimelineTreeNodesList,
   getTimelineTreeNodesMap,
 } from '../timeline-tree/TimelineTree.utils';
+import { collectModelTraceSearchMatches } from './collectModelTraceSearchMatches';
 
 const EMPTY_COMPARISON_NODE_MAP: Record<string, ModelTraceSpanNode> = {};
 
@@ -160,6 +161,28 @@ export const useModelTraceSearch = ({
     spanFilters: SpanFilterState;
     matches: SearchMatch[];
   }>();
+  const hasComparisonNodes = Object.keys(comparisonNodeMap).length > 0;
+  const [collection, setCollection] = useState<{
+    treeNodes: ModelTraceSpanNode[];
+    filter: string;
+    matches: Map<ModelTraceSpanNode, SearchMatch[]>;
+  }>();
+  useEffect(() => {
+    if (!normalizedFilter || hasComparisonNodes) {
+      setCollection(undefined);
+      return undefined;
+    }
+    return collectModelTraceSearchMatches(treeNodes, normalizedFilter, (matches) => {
+      setCollection({ treeNodes, filter: normalizedFilter, matches });
+    });
+  }, [treeNodes, normalizedFilter, hasComparisonNodes]);
+
+  // Reuse a completed query while typing against the same data. A refreshed tree
+  // needs fresh occurrences before its payload can be highlighted.
+  const displayedCollection =
+    normalizedFilter && !hasComparisonNodes && collection?.treeNodes === treeNodes ? collection : undefined;
+  const displayedFilter = hasComparisonNodes ? normalizedFilter : (displayedCollection?.filter ?? '');
+  const waitingForMatches = Boolean(normalizedFilter && !hasComparisonNodes && !displayedCollection);
   const { filteredTreeNodes, matches } = useMemo(() => {
     if (!treeNodes || treeNodes.length === 0) {
       return {
@@ -169,11 +192,10 @@ export const useModelTraceSearch = ({
     }
 
     // Run search over each root and merge results
-    const hasComparisonNodes = Object.keys(comparisonNodeMap).length > 0;
     const merged = treeNodes.map((root) =>
       hasComparisonNodes
-        ? searchComparisonTree(root, normalizedFilter, spanFilterState, comparisonNodeMap)
-        : searchTree(root, normalizedFilter, spanFilterState),
+        ? searchComparisonTree(root, displayedFilter, spanFilterState, comparisonNodeMap)
+        : searchTree(root, displayedFilter, spanFilterState, (span) => displayedCollection?.matches.get(span) ?? []),
     );
     return {
       filteredTreeNodes: merged.flatMap((r) => r.filteredTreeNodes),
@@ -181,7 +203,15 @@ export const useModelTraceSearch = ({
     };
     // Trace metadata can update without replacing the span tree.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [treeNodes, normalizedFilter, spanFilterState, modelTraceInfo, comparisonNodeMap]);
+  }, [
+    treeNodes,
+    displayedFilter,
+    spanFilterState,
+    modelTraceInfo,
+    comparisonNodeMap,
+    hasComparisonNodes,
+    displayedCollection,
+  ]);
 
   const nodeMap = useMemo(() => {
     return getTimelineTreeNodesMap(filteredTreeNodes);
@@ -214,8 +244,9 @@ export const useModelTraceSearch = ({
   }, [activeMatchIndex, selectMatch]);
 
   useLayoutEffect(() => {
+    if (waitingForMatches) return;
     const previous = previousSearch.current;
-    previousSearch.current = { filter: normalizedFilter, spanFilters: spanFilterState, matches };
+    previousSearch.current = { filter: displayedFilter, spanFilters: spanFilterState, matches };
     if (filteredTreeNodes.length === 0) {
       return;
     }
@@ -245,7 +276,7 @@ export const useModelTraceSearch = ({
       return;
     }
 
-    if (previous?.filter === normalizedFilter && previous.spanFilters === spanFilterState) {
+    if (previous?.filter === displayedFilter && previous.spanFilters === spanFilterState) {
       const active = previous.matches[activeMatchIndex];
       const nextIndex = active
         ? matches.findIndex(
@@ -269,7 +300,7 @@ export const useModelTraceSearch = ({
     selectMatch(0);
     // don't subscribe to selectedNode to prevent infinite loop
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredTreeNodes, matches, normalizedFilter, spanFilterState, selectMatch]);
+  }, [filteredTreeNodes, matches, displayedFilter, spanFilterState, selectMatch, waitingForMatches]);
 
   return {
     matchData: {
@@ -277,7 +308,7 @@ export const useModelTraceSearch = ({
       totalMatches: matches.length,
       currentMatchIndex: activeMatchIndex,
     },
-    searchFilter: normalizedFilter,
+    searchFilter: displayedFilter,
     setSearchFilter,
     spanFilterState,
     setSpanFilterState,
