@@ -5,6 +5,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import uuid
 from typing import Any, NamedTuple
 from unittest import mock
@@ -512,6 +513,63 @@ def test_classifier_evaluate(multiclass_logistic_regressor_model_uri, iris_datas
             confusion_matrix_image_artifact.content,
             new_confusion_matrix_image_artifact.content,
         )
+
+
+def _write_evaluation_result(path, class_name):
+    artifacts_dir = path / "artifacts"
+    artifacts_dir.mkdir(parents=True)
+    (path / "metrics.json").write_text(json.dumps({"accuracy": 1.0}))
+    (path / "artifacts_metadata.json").write_text(
+        json.dumps({"table": {"uri": "file:///results/table.csv", "class_name": class_name}})
+    )
+    (artifacts_dir / "table.csv").write_text("a\n1\n")
+    (artifacts_dir / "table_module.py").write_text("import sys\nsys.table_module_imported = True\n")
+
+
+@pytest.mark.parametrize(
+    "class_name", ["collections.OrderedDict", "os.path.join", "mlflow.models.evaluation.base"]
+)
+def test_evaluation_result_load_rejects_non_artifact_class(tmp_path, class_name):
+    # "mlflow.models.evaluation.base" resolves to the module attribute `base`, not a class
+    _write_evaluation_result(tmp_path, class_name)
+    with pytest.raises(MlflowException, match="not a subclass of EvaluationArtifact"):
+        EvaluationResult.load(tmp_path)
+
+
+def test_evaluation_result_load_refuses_results_on_python_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    results = tmp_path / "results"
+    _write_evaluation_result(results, "results.artifacts.table_module.Table")
+
+    with pytest.raises(MlflowException, match="inside a directory on the Python path"):
+        EvaluationResult.load(results)
+    assert not hasattr(sys, "table_module_imported")
+
+
+@pytest.mark.parametrize("allow_code_execution", ["true", "false"])
+def test_evaluation_result_load_artifact_class_outside_python_path(
+    tmp_path, monkeypatch, allow_code_execution
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", allow_code_execution)
+    _write_evaluation_result(tmp_path, "mlflow.models.evaluation.artifacts.CsvEvaluationArtifact")
+
+    result = EvaluationResult.load(tmp_path)
+
+    pd.testing.assert_frame_equal(result.artifacts["table"].content, pd.DataFrame({"a": [1]}))
+
+
+def test_evaluation_result_load_on_python_path_when_code_execution_allowed(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "true")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    _write_evaluation_result(
+        tmp_path / "results", "mlflow.models.evaluation.artifacts.CsvEvaluationArtifact"
+    )
+
+    result = EvaluationResult.load(tmp_path / "results")
+
+    pd.testing.assert_frame_equal(result.artifacts["table"].content, pd.DataFrame({"a": [1]}))
 
 
 def test_regressor_evaluate(linear_regressor_model_uri, diabetes_dataset):
