@@ -4679,10 +4679,6 @@
     "defaultMessage": "Estimated LLM cost",
     "description": "Trace span metric option"
   },
-  "CAzD7g": {
-    "defaultMessage": "Custom judge",
-    "description": "Label indicating a custom judge scorer"
-  },
   "CBnbqy": {
     "defaultMessage": "Next",
     "description": "Evaluation review > assessments > next button"
@@ -5162,10 +5158,6 @@
   "Dhr3pC": {
     "defaultMessage": "No traces found",
     "description": "No traces found message"
-  },
-  "Dk2itm": {
-    "defaultMessage": "Pre-built LLM-as-a-judge | Trace level",
-    "description": "Label indicating a pre-built trace-level LLM-as-a-judge template"
   },
   "DkO9C5": {
     "defaultMessage": "Use {identity}",
@@ -9707,10 +9699,6 @@
     "defaultMessage": "Create",
     "description": "Create review queue: confirm button"
   },
-  "RpxR8e": {
-    "defaultMessage": "Custom LLM-as-a-judge ({llmCount})",
-    "description": "Label for custom LLM judge type filter option"
-  },
   "Rqy/A/": {
     "defaultMessage": "Loading...",
     "description": "Loading message for gateway page"
@@ -9766,6 +9754,10 @@
   "RzZVxC": {
     "defaultMessage": "An error occurred while rendering this component.",
     "description": "Description of error fallback component"
+  },
+  "RzeMXd": {
+    "defaultMessage": "Back to judges",
+    "description": "Button to return to the run judge picker"
   },
   "S+cwv0": {
     "defaultMessage": "Select sessions",
@@ -9886,10 +9878,6 @@
   "SJfGgb": {
     "defaultMessage": "Raw answer",
     "description": "Label for the raw data of an unrecognized decision answer"
-  },
-  "SJk8DQ": {
-    "defaultMessage": "Pre-built LLM-as-a-judge ({templateCount})",
-    "description": "Label for pre-built LLM judge type filter option"
   },
   "SK8kYZ": {
     "defaultMessage": "Not scheduled",
@@ -10874,6 +10862,10 @@
   "VN5B4N": {
     "defaultMessage": "General",
     "description": "Accordion section header for general settings"
+  },
+  "VNUC8q": {
+    "defaultMessage": "No judges match your search.",
+    "description": "Empty state for judge picker search"
   },
   "VNZMMs": {
     "defaultMessage": "No endpoints available",
@@ -12151,6 +12143,10 @@
     "defaultMessage": "Operator",
     "description": "Usage overview > filter row > operator dropdown aria label"
   },
+  "ZC0GQQ": {
+    "defaultMessage": "Registered judges",
+    "description": "Heading for saved judges in the run judge picker"
+  },
   "ZGhYvh": {
     "defaultMessage": "No traces in this queue yet",
     "description": "Review queue: empty queue title"
@@ -12754,10 +12750,6 @@
   "b5Aw4a": {
     "defaultMessage": "Delete{count, select, 0 {} other { ({count})}}",
     "description": "Delete guardrails button with optional count"
-  },
-  "b6VGsd": {
-    "defaultMessage": "Pre-built LLM-as-a-judge | Session level",
-    "description": "Label indicating a pre-built session-level LLM-as-a-judge template"
   },
   "b7OpMB": {
     "defaultMessage": "Data Type",
@@ -17235,6 +17227,10 @@
     "defaultMessage": "Medium",
     "description": "Experiment issues tab > Medium severity label"
   },
+  "o/T9nj": {
+    "defaultMessage": "Pre-built judges",
+    "description": "Heading for built-in judges in the run judge picker"
+  },
   "o0NwZU": {
     "defaultMessage": "Quality metrics computed by scorers.",
     "description": "Description for the scorer insights section"
@@ -19490,10 +19486,6 @@
   "vGJdix": {
     "defaultMessage": "Tags",
     "description": "Traces table tags column name"
-  },
-  "vGf4dg": {
-    "defaultMessage": "No custom LLM-as-a-judge scorers found",
-    "description": "Hint indicating that no custom LLM-as-a-judge scorers were found"
   },
   "vHNP+J": {
     "defaultMessage": "Add tags",
