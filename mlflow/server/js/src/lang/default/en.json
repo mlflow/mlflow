@@ -2811,6 +2811,10 @@
     "defaultMessage": "Both runs reference the same trace.",
     "description": "Tooltip explaining the same trace badge in a trace comparison header"
   },
+  "6ocbch": {
+    "defaultMessage": "Could not re-run the judge. {error}",
+    "description": "Notification when a judge cannot be re-run on a trace"
+  },
   "6sFPJF": {
     "defaultMessage": "Learn more",
     "description": "Link text for production monitoring documentation"
@@ -9179,6 +9183,10 @@
     "defaultMessage": "Add a timeout to availability searches",
     "description": "Experiment issues tab > Example fix for a repeated tool failure"
   },
+  "Q9r0LN": {
+    "defaultMessage": "The judge did not finish successfully.",
+    "description": "Fallback message for a failed judge retry job"
+  },
   "QAYpoR": {
     "defaultMessage": "Dataset",
     "description": "Visible label for adding a trace to a dataset"
@@ -12078,6 +12086,10 @@
   "Yx79Vd": {
     "defaultMessage": "Confirm",
     "description": "A label for the confirmation button in the modal displayed when the experiment type could not be inferred"
+  },
+  "YxDrLw": {
+    "defaultMessage": "Re-run",
+    "description": "Run the registered judge again on the trace"
   },
   "Yy18iD": {
     "defaultMessage": "Add a custom expectation to this session.",
@@ -16134,6 +16146,10 @@
   "keSIQ4": {
     "defaultMessage": "null",
     "description": "null assessment label"
+  },
+  "kfGvN2": {
+    "defaultMessage": "The judge did not return a result for this feedback.",
+    "description": "Error when a judge retry did not produce a replacement for the failed feedback"
   },
   "kgJSBI": {
     "defaultMessage": "Delete",

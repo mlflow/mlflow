@@ -34,6 +34,8 @@ import { TEMPLATE_INSTRUCTIONS_MAP } from '../prompts';
 import { useQueryClient } from '@databricks/web-shared/query-client';
 import { invalidateMlflowSearchTracesCache } from '../../../../shared/web-shared/model-trace-explorer/hooks/invalidateMlflowSearchTracesCache';
 import { formatJudgeModelError } from '../utils/judgeModelErrors';
+import { parseRegisteredScorerReference } from '../../../../shared/web-shared/model-trace-explorer/assessmentScorerMetadata';
+import { RerunScorerButton } from './RerunScorerButton';
 
 interface UseRunScorerInTracesViewConfigurationReturnType extends ModelTraceExplorerRunJudgeConfig {
   evaluateTraces: (scorer: LLMScorer | LLM_TEMPLATE, traceIds: string[], endpointName?: string) => void;
@@ -89,8 +91,32 @@ export const useRunScorerInTracesViewConfigurationForExperiment = (
     [evaluateTraces, experimentId, scope],
   );
 
+  const renderRerunScorerButton = useCallback<NonNullable<ModelTraceExplorerRunJudgeConfig['renderRerunScorerButton']>>(
+    ({ assessment, rootSpanId }) => {
+      const sourceType = assessment.source.source_type;
+      if (assessment.valid === false || (sourceType !== 'LLM_JUDGE' && sourceType !== 'CODE')) {
+        return null;
+      }
+      const reference = parseRegisteredScorerReference(assessment.metadata);
+      if (reference?.scorerVersion === undefined) {
+        return null;
+      }
+      return (
+        <RerunScorerButton
+          assessment={assessment}
+          experimentId={experimentId}
+          rootSpanId={rootSpanId}
+          scorerName={reference.scorerName}
+          scorerVersion={reference.scorerVersion}
+        />
+      );
+    },
+    [experimentId],
+  );
+
   return {
     renderRunJudgeModal,
+    renderRerunScorerButton: scope === ScorerEvaluationScope.TRACES ? renderRerunScorerButton : undefined,
     evaluations: allEvaluations as ModelTraceExplorerRunJudgeConfig['evaluations'],
     evaluateTraces,
     allEvaluations: allEvaluations ?? {},
