@@ -56,6 +56,17 @@ describe('useDatasetRecordEditorState', () => {
     expect(result.current.parsed).toEqual({ ...initialValue, question: 'What is MLflow? Explain.' });
   });
 
+  test.each(['answer\n\n', 'first line\nsecond line '])(
+    'preserves trailing whitespace in a YAML block scalar after an unrelated edit',
+    (response) => {
+      const initialValue = { question: 'original question', response };
+      const { result } = renderHook(() => useDatasetRecordEditorState({ initialValue }));
+      const yamlDraft = safeDump(initialValue, { noRefs: true }).replace('original question', 'updated question');
+      act(() => result.current.setYamlText(yamlDraft));
+      expect(result.current.parsed).toEqual({ question: 'updated question', response });
+    },
+  );
+
   test.each(['foo: [', '- item', 'foo: &loop {self: *loop}', 'foo: 1e999'])(
     'keeps the invalid YAML draft %s and prevents save',
     (source) => {

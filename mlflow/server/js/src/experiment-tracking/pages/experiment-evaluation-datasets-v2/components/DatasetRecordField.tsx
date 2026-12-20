@@ -102,7 +102,7 @@ export const DatasetRecordField = ({ field, ariaLabel, onSave }: DatasetRecordFi
         <LazyJsonRecordEditor
           key={format}
           language={format}
-          value={isYaml ? (field.yamlDraft ?? safeDump(field.parsed, { noRefs: true }).trimEnd()) : field.text}
+          value={isYaml ? (field.yamlDraft ?? safeDump(field.parsed, { noRefs: true })) : field.text}
           onChange={isYaml ? field.setYamlText : field.setText}
           ariaLabel={ariaLabel}
           errorMessage={
