@@ -3118,9 +3118,7 @@ def test_read_scorer_tags(method, args, route, params, tags):
         record["tags"] = tags
     body = {"scorer": record} if route == "get" else {"scorers": [record]}
     response = mock.Mock(status_code=200, text=json.dumps(body), headers={})
-    with mock.patch(
-        "mlflow.store.tracking.rest_store.http_request", return_value=response
-    ) as request:
+    with mock.patch("mlflow.utils.rest_utils.http_request", return_value=response) as request:
         result = getattr(store, method)(*args)
 
     request.assert_called_once_with(
