@@ -65,6 +65,7 @@ export interface TracesV4ToolbarParams {
   onToggleSessionGrouping: (next: boolean) => void;
   sessionLevelControl?: React.ReactNode;
   selectionCount: number;
+  showSelectionDropdown?: boolean;
   onBulkDelete: () => void;
   /** True while any trace-search query is fetching — drives the refresh button's spin state. */
   isRefreshing: boolean;
@@ -193,6 +194,7 @@ export const useTracesV4ToolbarSlots = ({
   density,
   onDensityChange,
   selectionCount,
+  showSelectionDropdown = true,
   onBulkDelete,
   isRefreshing,
   experimentId,
@@ -217,7 +219,6 @@ export const useTracesV4ToolbarSlots = ({
 }: TracesV4ToolbarParams): TracesV4ToolbarSlots => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
-  const hasSelection = selectionCount > 0;
   const tracesViewLabel = intl.formatMessage({
     defaultMessage: 'Traces',
     description: 'Trace table view switcher option',
@@ -506,7 +507,7 @@ export const useTracesV4ToolbarSlots = ({
           }}
           columnGroups={columnGroups}
         />
-        {hasSelection && (
+        {showSelectionDropdown && selectionCount > 0 && (
           <TracesV4ActionsButton
             selectionCount={selectionCount}
             onDelete={onBulkDelete}
