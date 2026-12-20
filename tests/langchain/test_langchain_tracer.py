@@ -22,17 +22,27 @@ from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters.character import CharacterTextSplitter
+from opentelemetry import trace as otel_trace
+from opentelemetry.sdk.trace import TracerProvider as SdkTracerProvider
 
 import mlflow
 from mlflow.entities import Document as MlflowDocument
 from mlflow.entities import SpanLogLevel, Trace
+from mlflow.entities.span import NoOpSpan
 from mlflow.entities.span_event import SpanEvent
 from mlflow.entities.span_status import SpanStatus, SpanStatusCode
 from mlflow.exceptions import MlflowException
-from mlflow.langchain.langchain_tracer import MlflowLangchainTracer
+from mlflow.langchain.langchain_tracer import (
+    MlflowLangchainTracer,
+    _maybe_detach_ended_current_span,
+)
 from mlflow.langchain.model import _LangChainModelWrapper
 from mlflow.tracing.constant import SpanAttributeKey
-from mlflow.tracing.provider import trace_disabled
+from mlflow.tracing.provider import (
+    get_current_otel_span,
+    safe_set_span_in_context,
+    trace_disabled,
+)
 
 from tests.tracing.helper import get_traces
 
@@ -863,3 +873,35 @@ def test_chat_model_no_provider_when_type_missing():
 def test_tracer_run_inline_parameter(run_tracer_inline):
     tracer = MlflowLangchainTracer(run_inline=run_tracer_inline)
     assert tracer.run_inline == run_tracer_inline
+
+
+@pytest.mark.parametrize("use_default_tracer_provider", ["true", "false"])
+def test_maybe_detach_ended_current_span_keeps_remote_parent(
+    monkeypatch, use_default_tracer_provider
+):
+    monkeypatch.setenv("MLFLOW_USE_DEFAULT_TRACER_PROVIDER", use_default_tracer_provider)
+    remote_parent = otel_trace.SpanContext(
+        trace_id=0x1234,
+        span_id=0x5678,
+        is_remote=True,
+        trace_flags=otel_trace.TraceFlags(otel_trace.TraceFlags.SAMPLED),
+    )
+    ended_span = (
+        SdkTracerProvider()
+        .get_tracer(__name__)
+        .start_span(
+            "ended",
+            context=otel_trace.set_span_in_context(otel_trace.NonRecordingSpan(remote_parent)),
+        )
+    )
+    ended_span.end()
+
+    with safe_set_span_in_context(NoOpSpan(otel_span=ended_span)):
+        with _maybe_detach_ended_current_span(None):
+            current_span = get_current_otel_span()
+            assert current_span is not ended_span
+            assert current_span.get_span_context() == remote_parent
+        assert get_current_otel_span() is ended_span
+
+        with _maybe_detach_ended_current_span(MagicMock()):
+            assert get_current_otel_span() is ended_span
