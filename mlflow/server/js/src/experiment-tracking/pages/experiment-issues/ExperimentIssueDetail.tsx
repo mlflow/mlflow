@@ -6,7 +6,6 @@ import {
   DropdownMenu,
   Typography,
   UndoIcon,
-  useDesignSystemTheme,
 } from '@databricks/design-system';
 import { GenAIMarkdownRenderer } from '../../../shared/web-shared/genai-markdown-renderer';
 import { FormattedMessage, useIntl } from 'react-intl';
@@ -42,7 +41,6 @@ export const ExperimentIssueDetailHeader = ({
   onUpdateStatus,
   isUpdatingStatus,
 }: ExperimentIssueDetailProps) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const severityColor: 'error' | 'warning' | 'secondary' =
     issue.severity === 'high' ? 'error' : issue.severity === 'medium' ? 'warning' : 'secondary';
