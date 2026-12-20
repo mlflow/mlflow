@@ -7,7 +7,7 @@ import { IntlProvider } from '@databricks/i18n';
 
 import Utils from '../../../common/utils/Utils';
 import { LabelSchemaFormModal } from './LabelSchemaFormModal';
-import type { LabelSchema } from './types';
+import type { LabelSchema, LabelSchemaType } from './types';
 
 const mockUpdateAsync = jest.fn();
 const mockCreateAsync = jest.fn();
@@ -55,11 +55,17 @@ const editingSchema: LabelSchema = {
 
 const mockOnClose = jest.fn();
 // `editingSchema = null` opens the modal in create mode; otherwise it edits.
-const renderModal = (editing: LabelSchema | null = editingSchema) =>
+const renderModal = (editing: LabelSchema | null = editingSchema, traceQuestionType?: LabelSchemaType) =>
   render(
     <IntlProvider locale="en">
       <DesignSystemProvider>
-        <LabelSchemaFormModal experimentId="exp-1" editingSchema={editing} visible onClose={mockOnClose} />
+        <LabelSchemaFormModal
+          experimentId="exp-1"
+          editingSchema={editing}
+          traceQuestionType={traceQuestionType}
+          visible
+          onClose={mockOnClose}
+        />
       </DesignSystemProvider>
     </IntlProvider>,
   );
@@ -101,6 +107,17 @@ describe('LabelSchemaFormModal save', () => {
     expect(mockUpdateAsync).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(mockOnClose).toHaveBeenCalledTimes(1));
     expect(Utils.displayGlobalErrorNotification).not.toHaveBeenCalled();
+  });
+
+  it('creates a trace expectation using the type of the picker that opened it', async () => {
+    mockCreateAsync.mockImplementation(() => Promise.resolve({ label_schema: editingSchema }));
+    renderModal(null, 'EXPECTATION');
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }));
+
+    expect(mockCreateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ experiment_id: 'exp-1', type: 'EXPECTATION' }),
+    );
+    await waitFor(() => expect(mockOnClose).toHaveBeenCalledTimes(1));
   });
 
   it('surfaces a toast and keeps the modal open when creating fails', async () => {

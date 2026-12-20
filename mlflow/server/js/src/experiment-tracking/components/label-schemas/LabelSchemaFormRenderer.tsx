@@ -36,6 +36,7 @@ export interface LabelSchemaFormRendererProps {
    * server enforces this); the form disables them. Create allows all three.
    */
   isEdit: boolean;
+  lockAnswerType?: boolean;
   errors: FormErrors;
   /** Watch values are passed in by the parent so the renderer is pure. */
   watchedValues: Pick<LabelSchemaFormData, 'inputKind'>;
@@ -43,7 +44,13 @@ export interface LabelSchemaFormRendererProps {
 
 const COMPONENT_PREFIX = 'mlflow.experiment-label-schemas.form';
 
-export const LabelSchemaFormRenderer = ({ control, isEdit, errors, watchedValues }: LabelSchemaFormRendererProps) => {
+export const LabelSchemaFormRenderer = ({
+  control,
+  isEdit,
+  lockAnswerType,
+  errors,
+  watchedValues,
+}: LabelSchemaFormRendererProps) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { inputKind } = watchedValues;
@@ -130,7 +137,7 @@ export const LabelSchemaFormRenderer = ({ control, isEdit, errors, watchedValues
               layout="horizontal"
               value={field.value}
               onChange={(e) => field.onChange(e.target.value as LabelSchemaType)}
-              disabled={isEdit}
+              disabled={isEdit || lockAnswerType}
             >
               <Radio value="FEEDBACK">
                 <FormattedMessage defaultMessage="Feedback" description="Review question answer type: feedback" />

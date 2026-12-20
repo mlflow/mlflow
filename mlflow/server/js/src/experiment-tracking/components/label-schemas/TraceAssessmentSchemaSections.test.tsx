@@ -90,6 +90,7 @@ describe('TraceAssessmentSchemaSections', () => {
     const feedbackRegion = await screen.findByRole('region', { name: 'Feedback questions' });
     await user.click(within(feedbackRegion).getByRole('combobox'));
     const option = await screen.findByRole('option', { name: 'Accurate answer' });
+    expect(screen.queryByRole('option', { name: 'Create question' })).not.toBeInTheDocument();
     await user.click(option);
     expect(await within(feedbackRegion).findByText('Check the answer against the order details.')).toBeVisible();
     expect(within(feedbackRegion).getByRole('combobox', { name: /1 options selected: Accurate answer/ })).toBeVisible();
@@ -107,10 +108,11 @@ describe('TraceAssessmentSchemaSections', () => {
     expect(within(expectations).getByText('Link to the shipment details.')).toBeVisible();
   });
 
-  it('shows the picker when the server resolves MANAGE', async () => {
+  it('shows Create question when the server resolves MANAGE', async () => {
     renderQuestions('MANAGE');
     const expectations = await screen.findByRole('region', { name: 'Expectation questions' });
-    expect(await within(expectations).findByRole('combobox')).toBeVisible();
+    await userEvent.click(await within(expectations).findByRole('combobox'));
+    expect(await screen.findByRole('option', { name: 'Create question' })).toBeVisible();
   });
 
   it.each(['READ', 'DENY'] as const)('shows selected questions without pickers for %s', async (permission) => {
