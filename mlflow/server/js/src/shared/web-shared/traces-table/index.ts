@@ -19,6 +19,7 @@ export type {
   TracesComparisonRow,
   ComparisonCellRenderer,
   TraceColumnHeaderSummary,
+  TracesTableSkeletonAnimation,
 } from './types';
 
 // Constants
