@@ -1202,7 +1202,9 @@ def test_multipart_download_limits_and_sorts_chunk_errors(
     ]
     assert details[5:] == ([f"- ... and {num_chunks - 5} more chunk(s)"] if num_chunks > 5 else [])
     assert exc_info.value.__cause__ is errors[0]
-    assert mock_download.call_count == 2 * num_chunks
+    # `download_chunk` runs in worker threads, where `call_count += 1` can lose increments.
+    # `call_args_list.append` is atomic, so its length is reliable.
+    assert len(mock_download.call_args_list) == 2 * num_chunks
     assert mock_as_completed.call_count == 2
     mock_get_presigned.assert_called_once()
     assert not file_path.exists()

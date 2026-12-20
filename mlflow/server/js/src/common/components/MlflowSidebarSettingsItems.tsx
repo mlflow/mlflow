@@ -20,11 +20,17 @@ const matchSettingsSection =
 
 const isSettingsExitLinkActive = () => false;
 
+// `returnTo` comes from the URL, and the router renders absolute URLs (other origins, `javascript:`
+// and other schemes) verbatim as the link's `href`, so only in-app paths are accepted. Browsers
+// drop tabs and newlines from URLs, so they are removed before checking for `//` and `/\`.
+const isInAppPath = (value: string) => /^\/(?![/\\])/.test(value.replace(/[\t\n\r]/g, ''));
+
 export const MlflowSidebarSettingsItems = ({ collapsed }: { collapsed: boolean }) => {
   const { theme } = useDesignSystemTheme();
   const [searchParams] = useSearchParams();
 
-  const returnToParam = searchParams.get(SETTINGS_RETURN_TO_PARAM) ?? undefined;
+  const rawReturnTo = searchParams.get(SETTINGS_RETURN_TO_PARAM);
+  const returnToParam = rawReturnTo && isInAppPath(rawReturnTo) ? rawReturnTo : undefined;
   const exitTo = returnToParam ?? ExperimentTrackingRoutes.rootRoute;
 
   const sectionTo = (section: string) => {

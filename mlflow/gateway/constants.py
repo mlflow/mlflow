@@ -70,3 +70,16 @@ MLFLOW_AI_GATEWAY_MOSAICML_CHAT_SUPPORTED_MODEL_PREFIXES = ["llama2"]
 GATEWAY_DISABLED_MESSAGE = (
     "The AI Gateway feature is disabled. Set MLFLOW_ENABLE_AI_GATEWAY=true to enable it."
 )
+
+
+class GatewaySpanAttributeKey:
+    """Attributes the gateway sets on its own spans, besides MLflow's ``mlflow.*`` ones."""
+
+    ENDPOINT_ID = "endpoint_id"
+    ENDPOINT_NAME = "endpoint_name"
+    SERVER_URL = "server_url"
+    ACTION = "action"
+    METHOD = "method"
+    STREAMING = "streaming"
+    # The caller's path and query string, so it can carry request content
+    PROXY_PATH = "proxy_path"
