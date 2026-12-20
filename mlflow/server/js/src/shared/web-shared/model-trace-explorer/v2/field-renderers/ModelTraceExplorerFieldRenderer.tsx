@@ -478,6 +478,7 @@ export const ModelTraceExplorerFieldRenderer = ({
       data={data ?? ''}
       initialRenderMode={CodeSnippetRenderMode.YAML}
       searchFilter={data && data.length > LARGE_TRACE_TEXT_LIMIT ? searchFilter : undefined}
+      highlightTitle={false}
       activeMatch={activeMatch}
       containsActiveMatch={containsActiveMatch}
     />
