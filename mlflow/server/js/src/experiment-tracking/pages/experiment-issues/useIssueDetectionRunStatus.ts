@@ -7,9 +7,20 @@ import { RUNNING_POLL_INTERVAL_MS } from './detectionRunHistory';
 
 interface IssueDetectionRun {
   status: 'running' | 'succeeded' | 'failed' | 'canceled';
+  start_time?: string | number;
+  error_message?: string;
 }
 
-export const useIssueDetectionRunStatus = (runId: string | undefined) => {
+export const isPermanentIssueDetectionRunStatusError = (error: unknown) =>
+  error instanceof BadRequestError ||
+  error instanceof NotFoundError ||
+  error instanceof PermissionError ||
+  error instanceof UnauthorizedError;
+
+export const useIssueDetectionRunStatus = (
+  runId: string | undefined,
+  { pollOnTransientError = false }: { pollOnTransientError?: boolean } = {},
+) => {
   const workspace = useActiveWorkspace();
   return useQuery<IssueDetectionRun, Error>({
     queryKey: ['ISSUE_DETECTION_RUN_STATUS', workspace, runId],
@@ -21,15 +32,12 @@ export const useIssueDetectionRunStatus = (runId: string | undefined) => {
       return response.issue_detection_run;
     },
     enabled: Boolean(runId),
-    retry: (failureCount, error) =>
-      failureCount < 3 &&
-      !(
-        error instanceof BadRequestError ||
-        error instanceof NotFoundError ||
-        error instanceof PermissionError ||
-        error instanceof UnauthorizedError
-      ),
-    refetchInterval: (run, query) =>
-      run?.status === 'running' && !query.state.error ? RUNNING_POLL_INTERVAL_MS : false,
+    retry: (failureCount, error) => failureCount < 3 && !isPermanentIssueDetectionRunStatusError(error),
+    refetchInterval: (run, { state: { error } }) => {
+      const shouldPoll = error
+        ? pollOnTransientError && !isPermanentIssueDetectionRunStatusError(error)
+        : run?.status === 'running';
+      return shouldPoll ? RUNNING_POLL_INTERVAL_MS : false;
+    },
   });
 };

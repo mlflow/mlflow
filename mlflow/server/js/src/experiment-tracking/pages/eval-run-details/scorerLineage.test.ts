@@ -85,6 +85,25 @@ describe('getConsistentScorerReference', () => {
     ).toBeUndefined();
   });
 
+  test('requires the same registration experiment across assessments', () => {
+    const fromExperiment = (experimentId: string) =>
+      traceWithAssessments([
+        {
+          name: 'quality',
+          metadata: {
+            ...registeredScorerMetadata('quality', '2'),
+            'mlflow.assessment.scorerExperimentId': experimentId,
+          },
+        },
+      ]);
+    expect(getConsistentScorerReference([fromExperiment('123'), fromExperiment('123')], 'quality')).toEqual({
+      experimentId: '123',
+      scorerName: 'quality',
+      scorerVersion: 2,
+    });
+    expect(getConsistentScorerReference([fromExperiment('123'), fromExperiment('456')], 'quality')).toBeUndefined();
+  });
+
   test('returns nothing when no assessment has the name', () => {
     expect(getConsistentScorerReference([traceWithAssessments([{ name: 'safety' }])], 'quality')).toBeUndefined();
     expect(getConsistentScorerReference([], 'quality')).toBeUndefined();

@@ -17,6 +17,7 @@ interface ScorerCardContainerProps {
   experimentId: string;
   /** Open the card on first render, for a link that points at this scorer. */
   initiallyExpanded?: boolean;
+  readOnly?: boolean;
 }
 
 const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
@@ -24,6 +25,7 @@ const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
   feedbackCount,
   experimentId,
   initiallyExpanded = false,
+  readOnly = false,
 }) => {
   const [isExpanded, setIsExpanded] = useState(initiallyExpanded);
   const [activeModal, setActiveModal] = useState<'delete' | 'edit' | null>(null);
@@ -100,6 +102,7 @@ const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
         onExpandToggle={handleExpandToggle}
         onEditClick={handleEditClick}
         onDeleteClick={handleDeleteClick}
+        readOnly={readOnly}
         control={control}
         setValue={setValue}
         getValues={getValues}

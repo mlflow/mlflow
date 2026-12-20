@@ -655,6 +655,10 @@
     "defaultMessage": "Select a framework and follow the instructions to log traces with MLflow.",
     "description": "Helper text shown at the top of the log traces drawer"
   },
+  "03RJAt": {
+    "defaultMessage": "Trace text",
+    "description": "Scrollable large trace text region"
+  },
   "050N3C": {
     "defaultMessage": "Evaluate and improve the quality, cost, latency of your GenAI app",
     "description": "Title of the empty state for the evaluation runs page"
@@ -2819,6 +2823,10 @@
     "defaultMessage": "Both runs reference the same trace.",
     "description": "Tooltip explaining the same trace badge in a trace comparison header"
   },
+  "6ocbch": {
+    "defaultMessage": "Could not re-run the judge. {error}",
+    "description": "Notification when a judge cannot be re-run on a trace"
+  },
   "6sFPJF": {
     "defaultMessage": "Learn more",
     "description": "Link text for production monitoring documentation"
@@ -4218,6 +4226,10 @@
   "AkU1/U": {
     "defaultMessage": "No value",
     "description": "Eval-runs metric timeline tooltip value when a run has no value for a metric"
+  },
+  "AktOxg": {
+    "defaultMessage": "Started {startTime}.",
+    "description": "Start time shown in an issue detection completion notification"
   },
   "AlKCj1": {
     "defaultMessage": "{count, plural, one {# comparison group} other {# comparison groups}}",
@@ -7315,6 +7327,10 @@
     "defaultMessage": "Machine learning",
     "description": "A short label for custom experiments automatically identified as being focused on machine learning"
   },
+  "KYNFG/": {
+    "defaultMessage": "Couldn't load version {version} of judge “{name}”.",
+    "description": "Shown when a linked judge version could not be loaded"
+  },
   "KZ5npa": {
     "defaultMessage": "Hide run details",
     "description": "Collapse the evaluation run traces sidebar"
@@ -8523,6 +8539,10 @@
     "defaultMessage": "Specific user",
     "description": "Budget scope option limiting the policy to one user"
   },
+  "OCKR3j": {
+    "defaultMessage": "Large content is displayed as plain text.",
+    "description": "Explains why large trace payloads are rendered without Markdown or syntax highlighting"
+  },
   "OCZ6Y6": {
     "defaultMessage": "Git branch",
     "description": "Column label for the git branch the trace was produced on"
@@ -9202,6 +9222,10 @@
   "Q8ewOs": {
     "defaultMessage": "Add a timeout to availability searches",
     "description": "Experiment issues tab > Example fix for a repeated tool failure"
+  },
+  "Q9r0LN": {
+    "defaultMessage": "The judge did not finish successfully.",
+    "description": "Fallback message for a failed judge retry job"
   },
   "QAYpoR": {
     "defaultMessage": "Dataset",
@@ -12110,6 +12134,10 @@
   "Yx79Vd": {
     "defaultMessage": "Confirm",
     "description": "A label for the confirmation button in the modal displayed when the experiment type could not be inferred"
+  },
+  "YxDrLw": {
+    "defaultMessage": "Re-run",
+    "description": "Run the registered judge again on the trace"
   },
   "Yy18iD": {
     "defaultMessage": "Add a custom expectation to this session.",
@@ -16175,6 +16203,10 @@
     "defaultMessage": "null",
     "description": "null assessment label"
   },
+  "kfGvN2": {
+    "defaultMessage": "The judge did not return a result for this feedback.",
+    "description": "Error when a judge retry did not produce a replacement for the failed feedback"
+  },
   "kgJSBI": {
     "defaultMessage": "Delete",
     "description": "A label for the confirm button in the delete prompt modal"
@@ -20111,6 +20143,10 @@
     "defaultMessage": "Input",
     "description": "Label indicating that the logged model was the input of the experiment run. Displayed in logged model list table on the run page."
   },
+  "wvOjGS": {
+    "defaultMessage": "Loading turn messages",
+    "description": "Accessible label for the placeholder shown while a session turn's messages load"
+  },
   "wvirRa": {
     "defaultMessage": "Cancel",
     "description": "Demo data deletion cancel button"
@@ -20230,6 +20266,10 @@
   "xC8q5P": {
     "defaultMessage": "Traces logged here will appear in this table. Try widening the time range.",
     "description": "Description for the traces empty state"
+  },
+  "xCDwJs": {
+    "defaultMessage": "Loading judge version…",
+    "description": "Loading state for the judge version linked from an evaluation run"
   },
   "xDQZlj": {
     "defaultMessage": "{count, plural, one {# reviewer} other {# reviewers}} selected",

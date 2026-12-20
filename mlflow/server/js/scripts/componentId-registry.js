@@ -1221,6 +1221,7 @@ module.exports = {
   "mlflow.experiment-scorers.judges-error-banner": "",
   "mlflow.experiment-scorers.judges-running-banner": "",
   "mlflow.experiment-scorers.judges-success-banner": "",
+  "mlflow.experiment-scorers.linked-version-unavailable": "",
   "mlflow.experiment-scorers.list-element-type-select": "",
   "mlflow.experiment-scorers.model-input": "",
   "mlflow.experiment-scorers.name-input": "",
@@ -1237,6 +1238,7 @@ module.exports = {
   "mlflow.experiment-scorers.traces-view-judge-search": "",
   "mlflow.experiment-scorers.traces-view-judge-select-modal": "",
   "mlflow.experiment-scorers.traces-view-judge-template": "",
+  "mlflow.experiment-scorers.traces-view-rerun-scorer": "",
 
   // -- mlflow.experiment-side-nav --
   "mlflow.experiment-side-nav.classic-ml.models": "",
@@ -2039,6 +2041,7 @@ module.exports = {
   "mlflow.model_registry.version_view.copied_from_link": "",
   "mlflow.model_registry.version_view.source_model_link": "",
   "mlflow.model_registry.version_view.source_run_link": "",
+  "mlflow.model_registry.version_view.status_alert": "",
 
   // -- mlflow.model_trace_explorer --
   "mlflow.model_trace_explorer.assessment_scorer_link": "",
