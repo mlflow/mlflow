@@ -111,6 +111,7 @@ export const IssueCompletionIcon = ({ status }: { status: IssueStatus }) => {
 export interface ExperimentIssueRowProps {
   issue: Issue;
   isSelected: boolean;
+  isUnread: boolean;
   onSelect: () => void;
   /**
    * The trace count to show, or null to show none. Defaults to the exact SQL trace count.
@@ -140,6 +141,7 @@ export interface ExperimentIssueRowProps {
 export const ExperimentIssueRow = ({
   issue,
   isSelected,
+  isUnread,
   onSelect,
   affectedTraceCount = issue.trace_count ?? null,
 }: ExperimentIssueRowProps) => {
@@ -169,7 +171,23 @@ export const ExperimentIssueRow = ({
           {issue.name}
         </Typography.Text>
       }
-      titleActions={<Typography.Hint css={{ whiteSpace: 'nowrap' }}>{age}</Typography.Hint>}
+      titleActions={
+        <span css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
+          {isUnread && (
+            <span
+              aria-hidden="true"
+              css={{
+                width: 7,
+                height: 7,
+                flexShrink: 0,
+                borderRadius: theme.borders.borderRadiusFull,
+                backgroundColor: theme.colors.actionPrimaryBackgroundDefault,
+              }}
+            />
+          )}
+          <Typography.Hint css={{ whiteSpace: 'nowrap' }}>{age}</Typography.Hint>
+        </span>
+      }
       // The card's own chrome is padding, a full border, a radius and a shadow per row; a flush
       // 61px list row undoes those. dangerouslyAppendEmotionCSS is applied after the container
       // styles, so this wins on ordering without needing !important.
@@ -229,6 +247,11 @@ export const ExperimentIssueRow = ({
         }}
       >
         <span id={descriptionId} hidden>
+          {isUnread && (
+            <>
+              <FormattedMessage defaultMessage="Unread." description="Experiment issues tab > Unread issue row" />{' '}
+            </>
+          )}
           {issue.categories?.map((category) => (
             <span key={category}>{categoryDescription(category)} </span>
           ))}
