@@ -542,6 +542,7 @@ module.exports = {
   "web-shared.genai-traces-table.key-value-tag.full-view-tooltip": "",
   "web-shared.time-ago": "",
   "web-shared.traces-table.column-reorder.handle": "",
+  "web-shared.traces-table.header-menu.filter-by-column": "",
   "workspace_selector": "",
   "workspace_selector.tooltip": "",
 

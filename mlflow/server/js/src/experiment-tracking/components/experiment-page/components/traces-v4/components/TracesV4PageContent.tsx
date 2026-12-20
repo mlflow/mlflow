@@ -37,6 +37,7 @@ import {
   type SessionSelectionHandler,
   type TraceColumnId,
   type TraceHrefGetter,
+  type TraceFilterButtonHandle,
   type TracesTableViewProps,
   type TracesTableViewState,
 } from '@databricks/web-shared/traces-table';
@@ -76,6 +77,7 @@ import {
 } from '../hooks/useTracesV4DrawerSessionUrlState';
 import { TracesV4TableSurface } from './TracesV4TableSurface';
 import type { TracesV4TraceDrawerSession } from './TracesV4TraceDrawer';
+import { getTraceColumnFilter } from '../utils/traceColumnFilter';
 import { useTracesV4ToolbarSlots } from './TracesV4Toolbar';
 import { TracesV4ActionsButton } from './TracesV4ActionsButton';
 import { TracesV4DeleteModal } from './TracesV4DeleteModal';
@@ -768,7 +770,17 @@ const TracesV4PageContentBody = ({
     enableAiFilter: true,
   });
 
+  const filterButtonRef = useRef<TraceFilterButtonHandle>(null);
+  const getColumnFilterAction = useCallback(
+    (columnId: string) => {
+      const filter = getTraceColumnFilter(columnId, page.traces);
+      return filter ? () => filterButtonRef.current?.openForField(filter.field, filter.key) : undefined;
+    },
+    [page.traces],
+  );
+
   const toolbarSlots = useTracesV4ToolbarSlots({
+    filterButtonRef,
     validateFilters: (model) => validateMetadataFilters(model, intl),
     filterModel: unifiedSearchEnabled ? unifiedSearch.searchFilterModel : filterModel,
     onFilterChange: unifiedSearchEnabled ? unifiedSearch.setSearchFilters : controller.setFilterModel,
@@ -853,6 +865,7 @@ const TracesV4PageContentBody = ({
     visibleColumns: columns.visibleColumns,
     extraColumns,
     columnHeaderActions,
+    getColumnFilterAction,
     columnOrder: columnOrder.columnOrder,
     initialColumnSizing: columnSizing.columnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,

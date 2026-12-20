@@ -9295,6 +9295,10 @@
     "defaultMessage": "Run judge",
     "description": "Button text for running a single judge from the run evaluation modal"
   },
+  "Q3im8a": {
+    "defaultMessage": "Filter by this column",
+    "description": "Menu option to open the trace filters for the selected column"
+  },
   "Q5CR/y": {
     "defaultMessage": "Create a new key if a different name is needed.",
     "description": "Tooltip suggestion to create new key for different name"
