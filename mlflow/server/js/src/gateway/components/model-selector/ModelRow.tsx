@@ -29,9 +29,7 @@ export const ModelRow = ({ model, isSelected, onSelect }: ModelRowProps) => {
         '&:hover': {
           backgroundColor: isSelected
             ? theme.colors.actionDefaultBackgroundHover
-            : theme.isDarkMode
-              ? 'rgba(189, 205, 219, 0.04)'
-              : 'rgba(82, 82, 82, 0.04)',
+            : theme.colors.tableBackgroundUnselectedHover,
         },
         borderBottom: `1px solid ${theme.colors.borderDecorative}`,
         '&:last-child': {

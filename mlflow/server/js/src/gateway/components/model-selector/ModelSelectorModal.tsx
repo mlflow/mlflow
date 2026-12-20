@@ -258,9 +258,7 @@ export const ModelSelectorModal = ({
                 componentId="mlflow.gateway.model-selector-modal.filter-button"
                 endIcon={<ChevronDownIcon />}
                 css={{
-                  border: hasActiveFilters
-                    ? `1px solid ${theme.isDarkMode ? '#4299e0' : theme.colors.actionDefaultBorderFocus} !important`
-                    : '',
+                  border: hasActiveFilters ? `1px solid ${theme.colors.actionPrimaryBackgroundDefault} !important` : '',
                   backgroundColor: hasActiveFilters ? `${theme.colors.actionDefaultBackgroundHover} !important` : '',
                 }}
               >
@@ -278,7 +276,7 @@ export const ModelSelectorModal = ({
                       css={{
                         fontSize: 12,
                         cursor: 'pointer',
-                        color: theme.isDarkMode ? '#92a4b3' : '#6f6f6f',
+                        color: theme.colors.textSecondary,
                         '&:hover': { color: theme.colors.textPrimary },
                       }}
                       onClick={handleClearFilters}

@@ -67,7 +67,7 @@ const PlacementTooltipContent = ({ stage }: { stage: GuardrailStage }) => {
                   borderRadius: theme.general.borderRadiusBase,
                   fontSize: theme.typography.fontSizeSm,
                   fontWeight: isActive ? theme.typography.typographyBoldFontWeight : 'normal',
-                  color: isActive ? (theme.isDarkMode ? '#11171c' : theme.colors.white) : theme.colors.textSecondary,
+                  color: isActive ? theme.colors.actionPrimaryTextDefault : theme.colors.textSecondary,
                   backgroundColor: isActive ? activeColor : 'transparent',
                   border: `1px solid ${isActive ? activeColor : 'transparent'}`,
                   whiteSpace: 'nowrap',
