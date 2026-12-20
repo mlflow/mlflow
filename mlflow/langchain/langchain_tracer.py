@@ -35,6 +35,7 @@ from mlflow.tracing.provider import (
 )
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 from mlflow.tracing.utils import (
+    encode_span_id,
     maybe_set_prediction_context,
     set_span_chat_tools,
 )
@@ -68,6 +69,15 @@ def _maybe_detach_ended_current_span(parent_span: LiveSpan | None):
         return
 
     parent = getattr(current_span, "parent", None)
+    trace_manager = InMemoryTraceManager.get_instance()
+    trace_id = trace_manager.get_mlflow_trace_id_from_otel_id(current_span.context.trace_id)
+    # The ended span can be a nested span (e.g., a LangGraph node) whose root has also ended, so
+    # walk up its local ancestors to find the remote parent of the trace, if any.
+    while trace_id and parent is not None and not parent.is_remote:
+        ancestor = trace_manager.get_span_from_id(trace_id, encode_span_id(parent.span_id))
+        if ancestor is None:
+            break
+        parent = ancestor._span.parent
     otel_span = otel_trace.NonRecordingSpan(parent) if parent and parent.is_remote else None
     with safe_set_span_in_context(NoOpSpan(otel_span=otel_span or otel_trace.INVALID_SPAN)):
         yield

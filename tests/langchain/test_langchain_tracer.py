@@ -39,6 +39,7 @@ from mlflow.langchain.langchain_tracer import (
 )
 from mlflow.langchain.model import _LangChainModelWrapper
 from mlflow.tracing.constant import SpanAttributeKey
+from mlflow.tracing.distributed import set_tracing_context_from_http_request_headers
 from mlflow.tracing.provider import (
     get_current_otel_span,
     safe_set_span_in_context,
@@ -897,6 +898,36 @@ def test_tracer_starts_new_trace_when_ended_root_span_remains_in_context():
     for trace in traces:
         assert len(trace.data.spans) == 1
         assert trace.data.spans[0].parent_id is None
+
+
+def test_tracer_keeps_remote_parent_when_ended_nested_span_remains_in_context():
+    tracer = MlflowLangchainTracer(run_inline=True)
+    remote_trace_id = "abab" * 8
+    remote_span_id = "cdcd" * 4
+    headers = {"traceparent": f"00-{remote_trace_id}-{remote_span_id}-01"}
+
+    def run_sequential_graphs():
+        root_spans = []
+        for i in range(2):
+            root_run_id = uuid.uuid4()
+            node_run_id = uuid.uuid4()
+            tracer.on_chain_start({"id": ["LangGraph"]}, {"input": i}, run_id=root_run_id)
+            root_spans.append(tracer._run_span_mapping[str(root_run_id)].span)
+            tracer.on_chain_start(
+                {"id": ["node"]}, {"input": i}, run_id=node_run_id, parent_run_id=root_run_id
+            )
+            # End both spans in copied contexts, as LangChain does for async inline callbacks,
+            # so that the ended nested span stays current in the caller's context.
+            contextvars.copy_context().run(tracer.on_chain_end, {"output": i}, run_id=node_run_id)
+            contextvars.copy_context().run(tracer.on_chain_end, {"output": i}, run_id=root_run_id)
+        return root_spans
+
+    with set_tracing_context_from_http_request_headers(headers):
+        root_spans = contextvars.copy_context().run(run_sequential_graphs)
+
+    for span in root_spans:
+        assert span._span.context.trace_id == int(remote_trace_id, 16)
+        assert span.parent_id == remote_span_id
 
 
 @pytest.mark.parametrize("use_default_tracer_provider", ["true", "false"])
