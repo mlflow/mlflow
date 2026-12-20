@@ -164,11 +164,14 @@ describe('compileFilterModel', () => {
   });
 
   describe('arbitrary tag / metadata key clauses (read clause.key)', () => {
-    test.each(['my key', 'my-key', '1key', 'v1.0', 'model.2b', '日本語'])('quotes the metadata key %j', (key) => {
-      expect(compileFilterModel([{ field: 'metadata', operator: FilterOp.CONTAINS, value: 'v', key }])).toEqual([
-        `request_metadata.\`${key}\` ILIKE '%v%'`,
-      ]);
-    });
+    test.each(['my key', 'my-key', '1key', 'v1.0', 'model.2b', 'in', 'from', 'case', '日本語'])(
+      'quotes the metadata key %j',
+      (key) => {
+        expect(compileFilterModel([{ field: 'metadata', operator: FilterOp.CONTAINS, value: 'v', key }])).toEqual([
+          `request_metadata.\`${key}\` ILIKE '%v%'`,
+        ]);
+      },
+    );
 
     test.each(['my`key', 'my"key', 'my;key', 'my\\key', 'notes--v2', 'my/*key', 'my*/key', 'my\nkey'])(
       'rejects an unsupported metadata key %j before applying the draft',
@@ -179,7 +182,7 @@ describe('compileFilterModel', () => {
       },
     );
 
-    test('combines quoted and dotted metadata keys without changing valid values', () => {
+    test('quotes dotted metadata keys without changing valid values', () => {
       const model = [
         { field: 'metadata', operator: FilterOp.EQUALS, value: "O'Reilly", key: 'my key' },
         { field: 'metadata', operator: FilterOp.EQUALS, value: 'prod', key: 'custom.key' },
@@ -187,7 +190,7 @@ describe('compileFilterModel', () => {
       expect(validateMetadataFilters(model, createIntl({ locale: 'en' }))).toBeUndefined();
       expect(compileFilterModel(model)).toEqual([
         "request_metadata.`my key` = 'O''Reilly'",
-        "request_metadata.custom.key = 'prod'",
+        "request_metadata.`custom.key` = 'prod'",
       ]);
     });
 
@@ -206,13 +209,13 @@ describe('compileFilterModel', () => {
     test('a metadata clause compiles to a request_metadata.<key> clause', () => {
       expect(
         compileFilterModel([{ field: 'metadata', operator: FilterOp.EQUALS, value: 'v1', key: 'custom.key' }]),
-      ).toEqual(["request_metadata.custom.key = 'v1'"]);
+      ).toEqual(["request_metadata.`custom.key` = 'v1'"]);
     });
 
     test('a metadata CONTAINS clause compiles to ILIKE (backend has no CONTAINS token)', () => {
       expect(
         compileFilterModel([{ field: 'metadata', operator: FilterOp.CONTAINS, value: 'abc', key: 'custom.key' }]),
-      ).toEqual(["request_metadata.custom.key ILIKE '%abc%'"]);
+      ).toEqual(["request_metadata.`custom.key` ILIKE '%abc%'"]);
     });
 
     test('a tag clause with a blank key is dropped (incomplete)', () => {
