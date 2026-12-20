@@ -545,6 +545,14 @@ module.exports = {
   "workspace_selector": "",
   "workspace_selector.tooltip": "",
 
+  // -- mlflow.ai-filter --
+  "mlflow.ai-filter.dialog": "",
+  "mlflow.ai-filter.error": "",
+  "mlflow.ai-filter.generate": "",
+  "mlflow.ai-filter.open": "",
+  "mlflow.ai-filter.open-tooltip": "",
+  "mlflow.ai-filter.request": "",
+
   // -- mlflow.artifact_view --
   "mlflow.artifact_view.download_artifact": "",
   "mlflow.artifact_view.markdown_render_mode": "",
