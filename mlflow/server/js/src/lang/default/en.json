@@ -239,6 +239,10 @@
     "defaultMessage": "None",
     "description": "A short label for experiments with no experiment kind"
   },
+  "+knlxS": {
+    "defaultMessage": "Enter an HTTPS repository URL from GitHub or GitLab.",
+    "description": "Error for a repository URL that cannot open the code host pull request form"
+  },
   "+l0GmX": {
     "defaultMessage": "Last seen",
     "description": "Experiment issues tab > Sort by the most recent trace the issue affected option"
@@ -1074,6 +1078,10 @@
   "1VD7Gl": {
     "defaultMessage": "Create judge",
     "description": "Create judge button text"
+  },
+  "1XroiU": {
+    "defaultMessage": "Repository URL",
+    "description": "Label for the code host repository URL"
   },
   "1YGQOY": {
     "defaultMessage": "Duplicate run",
@@ -2830,6 +2838,10 @@
   "6tR8R9": {
     "defaultMessage": "View Sessions in Traces tab →",
     "description": "Link from the legacy Sessions page to the equivalent view in the Traces tab"
+  },
+  "6uIscz": {
+    "defaultMessage": "Open pull request",
+    "description": "Button and modal title for opening a pull request from a pushed issue fix"
   },
   "6uTK7/": {
     "defaultMessage": "{removed} removed lines and {added} added lines",
@@ -4615,6 +4627,10 @@
     "defaultMessage": "No matching queues",
     "description": "Add to review queue: no custom queues match the search"
   },
+  "BzvEk4": {
+    "defaultMessage": "Base branch",
+    "description": "Label for the target branch of the pull request"
+  },
   "C+nay+": {
     "defaultMessage": "Evaluation",
     "description": "Label for the evaluation section in the MLflow experiment navbar"
@@ -5946,6 +5962,10 @@
   "GRaplV": {
     "defaultMessage": "Context sufficiency",
     "description": "Evaluation results > known type of evaluation result assessment > context sufficiency assessment. Used to indicate if the retrieved context is sufficient to generate the expected response. Label displayed if user provided custom value, e.g. \"Context Sufficiency: mostly sufficient\""
+  },
+  "GRhIlj": {
+    "defaultMessage": "JSON",
+    "description": "JSON editor for an evaluation dataset record field"
   },
   "GRodhL": {
     "defaultMessage": "Expand evidence for {traceName}",
@@ -9503,6 +9523,10 @@
     "defaultMessage": "Unable to load issues",
     "description": "Experiment Issues load error"
   },
+  "RB06/2": {
+    "defaultMessage": "YAML",
+    "description": "YAML editor for an evaluation dataset record field"
+  },
   "RBHuOR": {
     "defaultMessage": "(no messages)",
     "description": "Placeholder shown in the playground prompt-registry preview when a prompt version contains no messages"
@@ -11946,6 +11970,10 @@
   "YWi2UH": {
     "defaultMessage": "{count, plural, one {# regressed comparison group} other {# regressed comparison groups}} compared with baseline",
     "description": "Count of matched session summaries or standalone traces that regressed against baseline"
+  },
+  "YWm9oy": {
+    "defaultMessage": "Fix invalid fields to save",
+    "description": "Status text shown in the dataset record drawer footer when at least one field has an invalid draft"
   },
   "YXS+Tk": {
     "defaultMessage": "You're viewing a shared view. Your changes won't be saved unless you override your own view.",
@@ -14915,6 +14943,10 @@
     "defaultMessage": "Group traces by session",
     "description": "Accessible label for the group by session button in the V4 traces table toolbar"
   },
+  "hFeh2k": {
+    "defaultMessage": "Pretty",
+    "description": "Pretty view for an evaluation dataset record field"
+  },
   "hG5L13": {
     "defaultMessage": "Cost",
     "description": "Trace cost column"
@@ -15423,6 +15455,10 @@
     "defaultMessage": "Value",
     "description": "Table header for the JSON property value column in the collapsible JSON viewer"
   },
+  "ibslAL": {
+    "defaultMessage": "{field} format",
+    "description": "Accessible label for the dataset field format menu"
+  },
   "ic8x74": {
     "defaultMessage": "Quality Insights",
     "description": "Title for the quality insights section in quality tab"
@@ -15606,10 +15642,6 @@
   "j77+aP": {
     "defaultMessage": "Fail",
     "description": "Evaluation results > overall assessment > fail value label. Displayed if evaluation result is overall considered as disapproved by LLM judge or human."
-  },
-  "j78ek+": {
-    "defaultMessage": "Fix invalid JSON to save",
-    "description": "Status text shown in the dataset record drawer footer when at least one editor has malformed JSON"
   },
   "j7EuZ0": {
     "defaultMessage": "Ask Assistant",
@@ -17407,6 +17439,10 @@
     "defaultMessage": "Copied from",
     "description": "Label name for source model version metadata in model version page"
   },
+  "oajAKs": {
+    "defaultMessage": "Continue to code host",
+    "description": "Action opening the code host pull request form in a new tab"
+  },
   "obI80o": {
     "defaultMessage": "Data details for",
     "description": "Text for data details for the experiment run in the dataset drawer"
@@ -18283,6 +18319,10 @@
     "defaultMessage": "This passphrase protects encryption keys and should never be shared. {securityNote}",
     "description": "AI Gateway setup guide > Passphrase warning"
   },
+  "rDrRBg": {
+    "defaultMessage": "Invalid YAML",
+    "description": "Inline error shown when a dataset record field is not a valid YAML mapping"
+  },
   "rDxqAu": {
     "defaultMessage": "Response",
     "description": "Review queue table: response column"
@@ -18338,6 +18378,10 @@
   "rOj9V6": {
     "defaultMessage": "Define your own guardrail with a custom name and instructions.",
     "description": "Custom guardrail type description"
+  },
+  "rOm+8+": {
+    "defaultMessage": "Push your fix branch to GitHub or GitLab, then review and submit the change there.",
+    "description": "Instructions for opening the code host pull request form from an MLflow issue"
   },
   "rP2kUc": {
     "defaultMessage": "Filter value",
@@ -18918,6 +18962,10 @@
   "tE/dvG": {
     "defaultMessage": "Failed to save record",
     "description": "Generic fallback save-error text for the dataset record side panel (edit mode)"
+  },
+  "tEKd/Z": {
+    "defaultMessage": "Fix branch",
+    "description": "Label for the branch with the pushed issue fix"
   },
   "tEW/jO": {
     "defaultMessage": "Save the current playground messages as a new prompt version in the registry.",
