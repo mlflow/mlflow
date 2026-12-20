@@ -5008,6 +5008,7 @@ __metadata:
     d3-scale: "npm:^2.1.0"
     dateformat: "npm:3.0.3"
     diff: "npm:5.1.0"
+    dnd-core: "npm:15.1.1"
     dompurify: "npm:^2.5.9"
     enzyme: "npm:^3.11.0"
     eslint: "npm:^8.56.0"

@@ -9,6 +9,8 @@ import { SCORER_FORM_MODE, ScorerEvaluationScope } from './constants';
 interface ScorerFormCreateContainerProps {
   experimentId: string;
   onClose: () => void;
+  onCreated?: (scorerName: string) => void;
+  cancelLabel?: React.ReactNode;
   initialScorerType?: ScorerFormData['scorerType'];
   initialScope?: ScorerEvaluationScope;
   initialItemId?: string;
@@ -17,6 +19,8 @@ interface ScorerFormCreateContainerProps {
 const ScorerFormCreateContainer: React.FC<ScorerFormCreateContainerProps> = ({
   experimentId,
   onClose,
+  onCreated,
+  cancelLabel,
   initialScorerType = 'llm',
   initialScope,
   initialItemId,
@@ -77,6 +81,7 @@ const ScorerFormCreateContainer: React.FC<ScorerFormCreateContainerProps> = ({
         {
           onSuccess: () => {
             setComponentError(null);
+            onCreated?.(scheduledScorer.name);
             onClose();
             reset();
           },
@@ -119,6 +124,7 @@ const ScorerFormCreateContainer: React.FC<ScorerFormCreateContainerProps> = ({
           mutation={createScorerMutation}
           componentError={componentError}
           handleCancel={handleCancel}
+          cancelLabel={cancelLabel}
           isSubmitDisabled={isSubmitDisabled}
           experimentId={experimentId}
           initialSelectedItemIds={initialItemId ? [initialItemId] : undefined}
