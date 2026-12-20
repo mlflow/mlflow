@@ -18,6 +18,15 @@ import type { RunEntityOrGroupData } from './ExperimentEvaluationRunsPage.utils'
 import { ExperimentEvaluationRunsPageMode } from './hooks/useExperimentEvaluationRunsPageMode';
 import { EvalRunsVisibilityHeaderCell } from './EvalRunsVisibilityHeaderCell';
 import { SelectAllHeaderCell } from './EvalRunsSelectAllHeaderCell';
+import { EvalRunQualityCell } from './EvalRunQualityCell';
+import {
+  evaluateEvalRunQualityResult,
+  EvalRunQualityOutcome,
+  type EvalRunQualityCriteria,
+  type EvalRunQualityResult,
+} from './EvalRunQualityCriteria';
+import { isEvalRunsTableMeta } from './ExperimentEvaluationRunsTable.types';
+import type { RunEntity } from '../../types';
 
 export enum ExperimentEvaluationRunsTableColumns {
   runName = 'run_name',
@@ -38,6 +47,7 @@ export enum EvalRunsTableColumnId {
   checkbox = 'checkbox',
   visibility = 'visibility',
   runName = 'run_name',
+  quality = 'quality',
   status = 'status',
   type = 'type',
   dataset = 'dataset',
@@ -79,6 +89,7 @@ export const EVAL_RUNS_KEYED_COLUMN_SIZE: EvalRunsColumnSizeSpec = { size: 140, 
 // callsite's `?? EVAL_RUNS_KEYED_COLUMN_SIZE` supplies the default for ids not listed here.
 export const EVAL_RUNS_COLUMN_SIZES: Partial<Record<string, EvalRunsColumnSizeSpec>> = {
   [EvalRunsTableColumnId.runName]: { size: 260, minSize: 160, maxSize: 600 },
+  [EvalRunsTableColumnId.quality]: { size: 130, minSize: 100, maxSize: 160 },
   // Icon only; the header truncates when narrow.
   [EvalRunsTableColumnId.status]: { size: 72, minSize: 48, maxSize: 200 },
   [EvalRunsTableColumnId.type]: { size: 100, minSize: 80, maxSize: 160 },
@@ -106,6 +117,7 @@ export const getEvalRunsBaseSelectionState = (enableNewEvalRunsUi?: boolean): { 
   }
   return {
     ...EVAL_RUNS_TABLE_BASE_SELECTION_STATE,
+    [EvalRunsTableColumnId.quality]: true,
     [EvalRunsTableColumnId.status]: false,
     [EvalRunsTableColumnId.datasetVersion]: false,
   };
@@ -123,6 +135,10 @@ export const EVAL_RUNS_COLUMN_LABELS: Record<EvalRunsTableColumnId, MessageDescr
   [EvalRunsTableColumnId.runName]: defineMessage({
     defaultMessage: 'Run Name',
     description: 'Column header for run name in the evaluation runs table',
+  }),
+  [EvalRunsTableColumnId.quality]: defineMessage({
+    defaultMessage: 'Quality',
+    description: 'Column header for whether an evaluation run meets its quality criteria',
   }),
   [EvalRunsTableColumnId.status]: defineMessage({
     defaultMessage: 'Status',
@@ -169,9 +185,17 @@ export const EVAL_RUNS_COLUMN_TYPE_LABELS: Record<EvalRunsTableKeyedColumnPrefix
   }),
 };
 
+const EVAL_RUN_QUALITY_SORT_ORDER: Record<EvalRunQualityOutcome, number> = {
+  [EvalRunQualityOutcome.FAILS]: 0,
+  [EvalRunQualityOutcome.INCOMPLETE]: 1,
+  [EvalRunQualityOutcome.PASSES]: 2,
+  [EvalRunQualityOutcome.NOT_CONFIGURED]: 3,
+};
+
 export const getExperimentEvalRunsDefaultColumns = (
   viewMode: ExperimentEvaluationRunsPageMode,
   enableNewEvalRunsUi?: boolean,
+  getQualityCriteria?: (run: RunEntity) => EvalRunQualityCriteria | undefined,
 ): EvalRunsTableColumnDef[] => {
   const unselectableColumns: EvalRunsTableColumnDef[] = [
     {
@@ -217,6 +241,41 @@ export const getExperimentEvalRunsDefaultColumns = (
         },
       },
     },
+    ...(enableNewEvalRunsUi && getQualityCriteria
+      ? [
+          {
+            id: EvalRunsTableColumnId.quality,
+            header: (context) => (
+              <SortableHeaderCell
+                {...context}
+                title={<FormattedMessage {...EVAL_RUNS_COLUMN_LABELS[EvalRunsTableColumnId.quality]} />}
+              />
+            ),
+            accessorFn: (run) =>
+              'subRuns' in run ? undefined : evaluateEvalRunQualityResult(run, getQualityCriteria(run)),
+            cell: ({ getValue, row, table }) => {
+              const result = getValue<EvalRunQualityResult | undefined>();
+              const run = row.original;
+              if (!result || 'subRuns' in run) return null;
+              const { meta } = table.options;
+              const onEdit = isEvalRunsTableMeta(meta) ? meta.onEditQualityCriteria : undefined;
+              const canEdit =
+                result.outcome !== EvalRunQualityOutcome.NOT_CONFIGURED || Boolean(run.data.metrics?.length);
+              return <EvalRunQualityCell result={result} onEdit={onEdit && canEdit ? () => onEdit(run) : undefined} />;
+            },
+            enableSorting: true,
+            enableResizing: true,
+            sortingFn: (a, b, id) => {
+              const aResult = a.getValue<EvalRunQualityResult | undefined>(id);
+              const bResult = b.getValue<EvalRunQualityResult | undefined>(id);
+              return (
+                (aResult ? EVAL_RUN_QUALITY_SORT_ORDER[aResult.outcome] : -1) -
+                (bResult ? EVAL_RUN_QUALITY_SORT_ORDER[bResult.outcome] : -1)
+              );
+            },
+          } satisfies EvalRunsTableColumnDef,
+        ]
+      : []),
     {
       id: EvalRunsTableColumnId.status,
       header: () => <FormattedMessage {...EVAL_RUNS_COLUMN_LABELS[EvalRunsTableColumnId.status]} />,

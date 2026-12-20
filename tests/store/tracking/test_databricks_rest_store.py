@@ -6,6 +6,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from google.protobuf.json_format import MessageToDict
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
+from opentelemetry.proto.common.v1.common_pb2 import AnyValue
 from opentelemetry.proto.trace.v1.trace_pb2 import Span as OTelProtoSpan
 
 import mlflow
@@ -1295,6 +1297,112 @@ def test_log_spans_to_uc_table_success(diff_trace_id, tracking_uri):
     assert "X-Databricks-UC-Table-Name" in call_kwargs[1]["extra_headers"]
     assert call_kwargs[1]["extra_headers"]["X-Databricks-UC-Table-Name"] == "catalog.schema.spans"
     assert "Authorization" not in call_kwargs[1]["extra_headers"]
+
+
+def _mock_span_with_payload(name, num_bytes):
+    otel_span = OTelProtoSpan(name=name, trace_id=b"trace123")
+    otel_span.attributes.add(key="payload", value=AnyValue(string_value="x" * num_bytes))
+    span = mock.MagicMock(spec=Span)
+    span.to_otel_proto.return_value = otel_span
+    span._span = mock.MagicMock()
+    span._span.resource = None
+    return span
+
+
+def _span_names_per_request(mock_http_request):
+    names = []
+    for call in mock_http_request.call_args_list:
+        request = ExportTraceServiceRequest.FromString(call.kwargs["data"])
+        names.append([span.name for span in request.resource_spans[0].scope_spans[0].spans])
+    return names
+
+
+@pytest.fixture
+def small_span_request_limit(monkeypatch):
+    monkeypatch.setattr(
+        "mlflow.store.tracking.databricks_rest_store._MAX_UC_SPAN_REQUEST_BYTES", 1000
+    )
+
+
+@pytest.mark.usefixtures("small_span_request_limit")
+def test_log_spans_to_uc_table_splits_requests_by_size():
+    spans = [
+        _mock_span_with_payload("a", 600),
+        _mock_span_with_payload("b", 600),
+        _mock_span_with_payload("c", 100),
+        _mock_span_with_payload("d", 100),
+    ]
+    store = DatabricksTracingRestStore(lambda: MlflowHostCreds("http://localhost"))
+
+    with (
+        mock.patch("mlflow.store.tracking.databricks_rest_store.verify_rest_response"),
+        mock.patch("mlflow.store.tracking.databricks_rest_store.http_request") as mock_http_request,
+    ):
+        assert store.log_spans("catalog.schema.spans", spans) == spans
+
+    assert _span_names_per_request(mock_http_request) == [["a"], ["b", "c", "d"]]
+    for call in mock_http_request.call_args_list:
+        assert len(call.kwargs["data"]) <= 1000
+        assert call.kwargs["extra_headers"]["X-Databricks-UC-Table-Name"] == "catalog.schema.spans"
+
+
+@pytest.mark.usefixtures("small_span_request_limit")
+def test_log_spans_to_uc_table_sends_oversized_span_alone():
+    spans = [
+        _mock_span_with_payload("small_1", 100),
+        _mock_span_with_payload("huge", 2000),
+        _mock_span_with_payload("small_2", 100),
+    ]
+    store = DatabricksTracingRestStore(lambda: MlflowHostCreds("http://localhost"))
+
+    with (
+        mock.patch("mlflow.store.tracking.databricks_rest_store.verify_rest_response"),
+        mock.patch("mlflow.store.tracking.databricks_rest_store.http_request") as mock_http_request,
+    ):
+        store.log_spans("catalog.schema.spans", spans)
+
+    assert _span_names_per_request(mock_http_request) == [["small_1"], ["huge"], ["small_2"]]
+
+
+@pytest.mark.usefixtures("small_span_request_limit")
+def test_log_spans_to_uc_table_keeps_sending_after_a_rejected_request():
+    spans = [
+        _mock_span_with_payload("a", 600),
+        _mock_span_with_payload("b", 600),
+        _mock_span_with_payload("c", 100),
+    ]
+    store = DatabricksTracingRestStore(lambda: MlflowHostCreds("http://localhost"))
+    rejected = RestException({"error_code": "BAD_REQUEST", "message": "Batch exceeds maximum size"})
+
+    with (
+        mock.patch(
+            "mlflow.store.tracking.databricks_rest_store.verify_rest_response",
+            side_effect=[rejected, None],
+        ),
+        mock.patch("mlflow.store.tracking.databricks_rest_store.http_request") as mock_http_request,
+        pytest.raises(MlflowException, match="Failed to log 1 of 3 spans: .*Batch exceeds") as e,
+    ):
+        store.log_spans("catalog.schema.spans", spans)
+
+    assert e.value.__cause__ is rejected
+    assert _span_names_per_request(mock_http_request) == [["a"], ["b", "c"]]
+
+
+def test_log_spans_to_uc_table_single_request_error_is_raised_unchanged():
+    store = DatabricksTracingRestStore(lambda: MlflowHostCreds("http://localhost"))
+    rejected = RestException({"error_code": "BAD_REQUEST", "message": "Batch exceeds maximum size"})
+
+    with (
+        mock.patch(
+            "mlflow.store.tracking.databricks_rest_store.verify_rest_response",
+            side_effect=rejected,
+        ),
+        mock.patch("mlflow.store.tracking.databricks_rest_store.http_request"),
+        pytest.raises(RestException, match="Batch exceeds maximum size") as e,
+    ):
+        store.log_spans("catalog.schema.spans", create_mock_spans())
+
+    assert e.value is rejected
 
 
 def test_create_assessment(sql_warehouse_id):

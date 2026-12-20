@@ -39,14 +39,15 @@ export interface UseToolUsageChartDataResult {
  * @returns Processed chart data, tool names, loading state, and error state
  */
 export function useToolUsageChartData({ enabled = true }: { enabled?: boolean } = {}): UseToolUsageChartDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets } = useOverviewChartContext();
+  const { experimentIds, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets } =
+    useOverviewChartContext();
   // Filter for TOOL type spans
   const toolFilter = useMemo(() => [createSpanFilter(SpanFilterKey.TYPE, SpanType.TOOL)], []);
 
   // Query span counts grouped by span_name and time bucket
   const { data, isLoading, error } = useTraceMetricsQuery({
     experimentIds,
-    startTimeMs,
+    startTimeMs: timeSeriesStartTimeMs,
     endTimeMs,
     viewType: MetricViewType.SPANS,
     metricName: SpanMetricKey.SPAN_COUNT,
