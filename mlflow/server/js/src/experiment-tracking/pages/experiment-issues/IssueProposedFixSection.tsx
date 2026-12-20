@@ -15,6 +15,7 @@ import { useLocation } from '../../../common/utils/RoutingUtils';
 import { useActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import type { Issue } from '../../components/run-page/hooks/useSearchIssuesQuery';
 import { IssueDetailSectionTitle } from './IssueDetailSectionTitle';
+import { IssuePullRequestLink } from './IssuePullRequestLink';
 import { OpenIssuePullRequestButton } from './OpenIssuePullRequestButton';
 import { buildIssueFixPrompt } from './issueFixPrompt';
 import { useIssueEvidenceTraces } from './useIssueEvidenceTraces';
@@ -173,7 +174,10 @@ export const IssueProposedFixSection = ({ experimentId, issue }: IssueProposedFi
           </Button>
         </div>
       </div>
-      <OpenIssuePullRequestButton issueId={issue.issue_id} />
+      <div css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: theme.spacing.sm }}>
+        <OpenIssuePullRequestButton issueId={issue.issue_id} />
+        <IssuePullRequestLink issue={issue} />
+      </div>
     </section>
   );
 };

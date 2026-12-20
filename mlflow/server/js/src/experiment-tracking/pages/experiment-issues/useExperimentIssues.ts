@@ -6,6 +6,7 @@ import { useActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import { GET_ISSUE_QUERY_KEY, getIssue } from '../../components/run-page/hooks/useGetIssueQuery';
 import { SEARCH_ISSUES_QUERY_KEY } from '../../components/run-page/hooks/useSearchIssuesQuery';
 import type { Issue, IssueSeverity, IssueStatus } from '../../components/run-page/hooks/useSearchIssuesQuery';
+import { ISSUE_PULL_REQUEST_URL_KEY } from './issuePullRequestLinkUtils';
 
 export interface IssueFilters {
   name: string;
@@ -95,16 +96,36 @@ const replaceIssue = (data: InfiniteData<IssuesPage> | undefined, issueId: strin
     })),
   };
 
+const patchIssue = (
+  issueId: string,
+  patch: { status?: IssueStatus; metadata?: Record<string, string>; delete_metadata_keys?: string[] },
+) =>
+  fetchAPI(getAjaxUrl(`ajax-api/3.0/mlflow/issues/${encodeURIComponent(issueId)}`), {
+    method: 'PATCH',
+    body: { issue_id: issueId, ...patch },
+  }) as Promise<{ issue: Issue }>;
+
+export const useSetIssuePullRequestLink = (experimentId: string, issueId: string) => {
+  const queryClient = useQueryClient();
+  const workspace = useActiveWorkspace();
+  return useMutation({
+    mutationFn: (url: string | undefined) =>
+      patchIssue(
+        issueId,
+        url
+          ? { metadata: { [ISSUE_PULL_REQUEST_URL_KEY]: url } }
+          : { delete_metadata_keys: [ISSUE_PULL_REQUEST_URL_KEY] },
+      ),
+    onSuccess: () => queryClient.invalidateQueries(issueDetailKey(workspace, experimentId, issueId)),
+  });
+};
+
 export const useTriageExperimentIssue = (experimentId: string) => {
   const queryClient = useQueryClient();
   const workspace = useActiveWorkspace();
   const listKey = issueListKey(workspace, experimentId);
   return useMutation({
-    mutationFn: ({ issueId, status }: { issueId: string; status: IssueStatus }) =>
-      fetchAPI(getAjaxUrl(`ajax-api/3.0/mlflow/issues/${encodeURIComponent(issueId)}`), {
-        method: 'PATCH',
-        body: { issue_id: issueId, status },
-      }) as Promise<{ issue: Issue }>,
+    mutationFn: ({ issueId, status }: { issueId: string; status: IssueStatus }) => patchIssue(issueId, { status }),
     onMutate: async ({ issueId, status }) => {
       const detailKey = issueDetailKey(workspace, experimentId, issueId);
       await Promise.all([queryClient.cancelQueries(listKey), queryClient.cancelQueries(detailKey)]);

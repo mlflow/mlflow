@@ -7771,6 +7771,10 @@
     "defaultMessage": "Edit API Key",
     "description": "Title for edit API key modal"
   },
+  "Lqbs54": {
+    "defaultMessage": "Save link",
+    "description": "Save the linked code change on the issue"
+  },
   "Ls2ris": {
     "defaultMessage": "Mark as reviewed",
     "description": "Evaluation review > assessments > mark as reviewed button"
@@ -8575,6 +8579,10 @@
     "defaultMessage": "No traces in this evaluation run",
     "description": "Title for an evaluation run whose trace results are empty"
   },
+  "O5IQcH": {
+    "defaultMessage": "Remove link",
+    "description": "Remove the linked code change from the issue"
+  },
   "O75jRh": {
     "defaultMessage": "This view's definition couldn't be read and can't be displayed. Edit it with the assistant to rebuild it.",
     "description": "Placeholder shown when a custom view has an invalid or unreadable definition and cannot be rendered"
@@ -8942,6 +8950,10 @@
   "PBeZnP": {
     "defaultMessage": "You can start logging traces to this logged model by calling {code} first:",
     "description": "Introductory text for the code example for logging traces to an existing logged model. The code contains reference to \"mlflow.set_active_model\" function call"
+  },
+  "PC+uCS": {
+    "defaultMessage": "Unable to update the link",
+    "description": "Error saving the issue fix link"
   },
   "PCCIC5": {
     "defaultMessage": "Select session {sessionId}",
@@ -12191,6 +12203,10 @@
     "defaultMessage": "Generate filter",
     "description": "Generate a filter with the selected model"
   },
+  "YnBTv6": {
+    "defaultMessage": "Link pull request",
+    "description": "Action to associate a submitted pull request with an issue"
+  },
   "YnHiZ6": {
     "defaultMessage": "Relative Time (hours)",
     "description": "Label for the relative axis on the runs compare chart in hours"
@@ -14330,6 +14346,10 @@
   "fHI22G": {
     "defaultMessage": "JSON",
     "description": "Label for the JSON render mode in the model trace explorer inputs/outputs tab"
+  },
+  "fI5n6r": {
+    "defaultMessage": "Enter a GitHub pull request or GitLab merge request URL that ends at its number.",
+    "description": "Error shown when an issue link is not a valid pull request or merge request URL"
   },
   "fIoh61": {
     "defaultMessage": "No matching reviewers",
@@ -16866,6 +16886,10 @@
   "mRshzt": {
     "defaultMessage": "Models",
     "description": "Run page > Overview > Metrics table > Models column header"
+  },
+  "mUyMmH": {
+    "defaultMessage": "Pull request or merge request URL",
+    "description": "Label for the submitted GitHub pull request or GitLab merge request link"
   },
   "mWl3Qv": {
     "defaultMessage": "{toolName} was called in {toolCallId}",
@@ -19555,6 +19579,10 @@
     "defaultMessage": "Receive HTTP notifications when events occur in MLflow.",
     "description": "Settings content section subtitle for webhooks"
   },
+  "upD6GU": {
+    "defaultMessage": "View linked change",
+    "description": "Link to the saved issue fix on its code host"
+  },
   "uq6CTI": {
     "defaultMessage": "No profile available",
     "description": "Text for no profile available in the experiment run dataset drawer"
@@ -20006,6 +20034,10 @@
   "wCaDws": {
     "defaultMessage": "Default",
     "description": "Manage review questions: tag marking the protected default question"
+  },
+  "wCn6vc": {
+    "defaultMessage": "Edit pull request link",
+    "description": "Action to edit a saved issue fix link"
   },
   "wDFPtr": {
     "defaultMessage": "AVG",

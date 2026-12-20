@@ -17,7 +17,7 @@ from mlflow.entities.trace_info import TraceInfo
 from mlflow.entities.trace_location import TraceLocation
 from mlflow.exceptions import MlflowException
 from mlflow.store.tracking.dbmodels.models import SqlIssue
-from mlflow.utils.issue_utils import issue_page_token
+from mlflow.utils.issue_utils import ISSUE_PULL_REQUEST_URL_KEY, issue_page_token
 from mlflow.utils.time import get_current_time_millis
 
 DEFAULT_EXPERIMENT_ID = "0"
@@ -1184,6 +1184,29 @@ def test_issue_patch_validation_is_atomic(store):
         )
     assert store.get_issue(issue.issue_id).metadata == {"owner": "team"}
     assert store.get_issue(issue.issue_id).name == "Original"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/team/repository/pull/5",
+        "https://gitlab.com/team/subgroup/repository/-/merge_requests/7",
+    ],
+)
+def test_issue_pull_request_link_round_trip(store, url):
+    key = ISSUE_PULL_REQUEST_URL_KEY
+    issue = store.create_issue("0", "Issue", "", metadata={"owner": "team"})
+    store.update_issue(issue.issue_id, metadata={key: url})
+    for invalid_url in [
+        "https://github.com/team/../pull/5",
+        "https://gitlab.com/team/repository/-/tree/main/-/merge_requests/7",
+    ]:
+        with pytest.raises(MlflowException, match="Issue pull request URL"):
+            store.update_issue(issue.issue_id, metadata={key: invalid_url})
+    assert store.get_issue(issue.issue_id).metadata == {"owner": "team", key: url}
+
+    store.update_issue(issue.issue_id, delete_metadata_keys=[key])
+    assert store.get_issue(issue.issue_id).metadata == {"owner": "team"}
 
 
 @pytest.mark.parametrize("value", ["x" * 1000, "\x00" * 1000], ids=["ascii", "json-escaped"])
