@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react';
 import { FormattedMessage } from 'react-intl';
 import type { LoggedModelProto } from '../../../types';
 import { fetchAPI, getAjaxUrl } from '@mlflow/mlflow/src/common/utils/FetchUtils';
+import { encodeLoggedModelIdPathSegment } from '@databricks/web-shared/utils/encodeLoggedModelIdPathSegment';
 
 export const useExperimentLoggedModelDeleteModal = ({
   loggedModel,
@@ -22,7 +23,7 @@ export const useExperimentLoggedModelDeleteModal = ({
     }
   >({
     mutationFn: async ({ loggedModelId }) => {
-      await fetchAPI(getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeURIComponent(loggedModelId)}`), {
+      await fetchAPI(getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}`), {
         method: 'DELETE',
       });
     },

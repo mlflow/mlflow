@@ -1,6 +1,7 @@
 import { type QueryFunctionContext, useQuery, useQueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import type { LoggedModelProto } from '../../types';
 import { fetchAPI, getAjaxUrl } from '@mlflow/mlflow/src/common/utils/FetchUtils';
+import { encodeLoggedModelIdPathSegment } from '@databricks/web-shared/utils/encodeLoggedModelIdPathSegment';
 import { useCallback } from 'react';
 
 type UseGetLoggedModelQueryResponseType = {
@@ -14,7 +15,7 @@ const getQueryKey = (loggedModelId: string): UseGetLoggedModelQueryKey => ['GET_
 const queryFn = async ({
   queryKey: [, loggedModelId],
 }: QueryFunctionContext<UseGetLoggedModelQueryKey>): Promise<UseGetLoggedModelQueryResponseType> =>
-  fetchAPI(getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeURIComponent(loggedModelId)}`));
+  fetchAPI(getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}`));
 
 /**
  * Retrieve logged model from API based on its ID
@@ -69,7 +70,9 @@ export const asyncGetLoggedModel = async (
   failSilently = false,
 ): Promise<UseGetLoggedModelQueryResponseType | undefined> => {
   try {
-    const data = await fetchAPI(getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeURIComponent(loggedModelId)}`));
+    const data = await fetchAPI(
+      getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}`),
+    );
     return data;
   } catch (error) {
     if (failSilently) {

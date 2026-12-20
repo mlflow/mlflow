@@ -297,7 +297,7 @@ export const fetchArtifactPreferPresigned = async <T>(
   if (presignedDownload) {
     const route = getProxiedArtifactRoute(params.artifactRootUri, params.path);
     resolution = {
-      presigned: presignedDownload,
+      presigned: toPresignedDownload(presignedDownload.url, presignedDownload.headers),
       proxyUrl:
         presignedDownload.proxyUrl ??
         (route && MlflowService.getMlflowArtifactsProxyUrl(route.path, route.artifactServiceBaseUrl)),

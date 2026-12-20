@@ -135,26 +135,39 @@ describe('logged model API paths', () => {
     jest.restoreAllMocks();
   });
 
-  const loggedModelId = '../../other/path?x=1#y';
-  const encodedId = '..%2F..%2Fother%2Fpath%3Fx%3D1%23y';
-
-  it.each([
-    ['get', () => MlflowService.getLoggedModel(loggedModelId), ''],
-    ['list', () => MlflowService.listArtifactsLoggedModel({ loggedModelId, path: '' }), '/artifacts/directories'],
+  const requests = [
+    ['get', (loggedModelId: string) => MlflowService.getLoggedModel(loggedModelId), ''],
+    [
+      'list',
+      (loggedModelId: string) => MlflowService.listArtifactsLoggedModel({ loggedModelId, path: '' }),
+      '/artifacts/directories',
+    ],
     [
       'presigned download',
-      () => MlflowService.getLoggedModelPresignedDownloadUrl({ loggedModelId, path: 'MLmodel' }),
+      (loggedModelId: string) => MlflowService.getLoggedModelPresignedDownloadUrl({ loggedModelId, path: 'MLmodel' }),
       '/artifacts/files',
     ],
     [
       'download credentials',
-      () => MlflowService.getCredentialsForLoggedModelArtifactRead({ loggedModelId, path: 'MLmodel' }),
+      (loggedModelId: string) =>
+        MlflowService.getCredentialsForLoggedModelArtifactRead({ loggedModelId, path: 'MLmodel' }),
       '/artifacts/credentials-for-download',
     ],
-  ])('encodes the logged model ID as one path segment (%s)', async (_name, request, suffix) => {
-    await request();
+  ] as const;
+
+  it.each(requests)('encodes the logged model ID as one path segment (%s)', async (_name, request, suffix) => {
+    await request('m-1?x=1#y %');
     const url = new URL(String(jest.mocked(global.fetch).mock.calls[0][0]), 'http://localhost/');
-    expect(url.pathname).toBe(`/ajax-api/2.0/mlflow/logged-models/${encodedId}${suffix}`);
+    expect(url.pathname).toBe(`/ajax-api/2.0/mlflow/logged-models/m-1%3Fx%3D1%23y%20%25${suffix}`);
+  });
+
+  it.each(
+    requests.flatMap(([name, request]) =>
+      ['m-1/artifacts/directories', '.', '..'].map((id) => [name, request, id] as const),
+    ),
+  )('rejects a logged model ID that would change the endpoint (%s, %s)', (_name, request, loggedModelId) => {
+    expect(() => request(loggedModelId)).toThrow('Invalid logged model ID');
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it('leaves generated logged model IDs unchanged', async () => {

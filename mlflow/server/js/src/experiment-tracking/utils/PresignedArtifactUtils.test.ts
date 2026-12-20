@@ -435,6 +435,17 @@ describe('presigned artifact utilities', () => {
     },
   );
 
+  it('refuses a supplied signed download that is not a web URL', async () => {
+    const getArtifact = jest.fn(async (_url: string) => 'contents');
+    await expect(
+      fetchArtifactPreferPresigned({ runUuid: '', path: 'MLmodel' }, '/get-artifact', getArtifact, {
+        url: 'data:text/plain,forged',
+        headers: {},
+      }),
+    ).rejects.toMatchObject({ status: 502, text: expect.stringContaining('unsupported scheme') });
+    expect(getArtifact).not.toHaveBeenCalled();
+  });
+
   it.each(['https://storage.example/model', 'http://minio.example:9000/model', '/ajax-api/2.0/mlflow/model'])(
     'accepts signed web URLs (%s)',
     async (url) => {
