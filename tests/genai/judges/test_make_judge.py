@@ -4248,6 +4248,12 @@ def test_inference_params_preserved_after_round_trip_serialization():
         (int, ["mean"]),
         (float, ["mean"]),
         (str, []),
+        (Literal["yes", "no"], ["mean"]),
+        (Literal["Yes", "No"], ["mean"]),
+        (Literal["no", "yes"], ["mean"]),
+        (Literal["yes", "no", "unknown"], []),
+        (Literal["yes", "YES", "no"], []),
+        (Literal[1, 0], []),
         (Literal["good", "bad"], []),
     ],
 )
@@ -4278,6 +4284,26 @@ def test_make_judge_bool_judge_has_mean_aggregation(mock_invoke_judge_model):
     assert "correctness/mean" in result.metrics
 
 
+def test_yes_no_judge_mean_aggregation():
+    judge = make_judge(
+        name="greeting",
+        instructions="Is {{ outputs }} a greeting?",
+        feedback_value_type=Literal["Yes", "No"],
+        model="openai:/gpt-4",
+    )
+    data = [
+        {"inputs": {"id": i}, "outputs": output} for i, output in enumerate(["Hi", "Hello", "Bye"])
+    ]
+    with patch(
+        "mlflow.genai.judges.instructions_judge.invoke_judge_model",
+        side_effect=[Feedback(name="greeting", value=value) for value in ("Yes", "Yes", "No")],
+    ):
+        result = mlflow.genai.evaluate(data=data, scorers=[judge])
+
+    assert sorted(result.result_df["greeting/value"]) == ["No", "Yes", "Yes"]
+    assert result.metrics["greeting/mean"] == pytest.approx(2 / 3)
+
+
 def test_instructions_judge_accepts_aggregations_kwarg():
     judge = InstructionsJudge(
         name="custom_agg",
@@ -4297,11 +4323,12 @@ def test_instructions_judge_aggregations_none_by_default():
     assert judge.aggregations is None
 
 
-def test_make_judge_aggregations_round_trip_serialization():
+@pytest.mark.parametrize("feedback_value_type", [bool, Literal["yes", "no"]])
+def test_make_judge_aggregations_round_trip_serialization(feedback_value_type):
     judge = make_judge(
-        name="bool_judge",
+        name="test_judge",
         instructions="Is {{ outputs }} correct?",
-        feedback_value_type=bool,
+        feedback_value_type=feedback_value_type,
         model="openai:/gpt-4",
     )
     assert judge.aggregations == ["mean"]
@@ -4314,6 +4341,18 @@ def test_make_judge_aggregations_round_trip_serialization():
 
     restored_from_json = Scorer.model_validate_json(json.dumps(serialized))
     assert restored_from_json.aggregations == ["mean"]
+
+
+def test_yes_no_judge_preserves_serialized_empty_aggregations():
+    judge = make_judge(
+        name="greeting",
+        instructions="Is {{ outputs }} a greeting?",
+        feedback_value_type=Literal["yes", "no"],
+        model="openai:/gpt-4",
+    )
+    serialized = judge.model_dump()
+    serialized["aggregations"] = []
+    assert Scorer.model_validate(serialized).aggregations == []
 
 
 def test_make_judge_no_aggregations_round_trip_serialization():

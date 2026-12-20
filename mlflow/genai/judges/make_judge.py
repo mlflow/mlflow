@@ -4,6 +4,7 @@ from typing import Any, Literal, Union, get_args, get_origin
 from mlflow.genai.judges.base import Judge
 from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.model_api import ModelAPI
+from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.telemetry.events import MakeJudgeEvent
 from mlflow.telemetry.track import record_usage_event
 
@@ -21,6 +22,20 @@ def _is_optional_pb_value_type(t: Any, pb_value_types: tuple[type, ...]) -> bool
     args = get_args(t)
     non_none_args = [a for a in args if a is not type(None)]
     return len(args) == 2 and len(non_none_args) == 1 and non_none_args[0] in pb_value_types
+
+
+def _is_yes_no_literal(feedback_value_type: Any) -> bool:
+    if get_origin(feedback_value_type) is not Literal:
+        return False
+
+    labels = get_args(feedback_value_type)
+    if len(labels) != 2 or not all(isinstance(label, str) for label in labels):
+        return False
+
+    return {CategoricalRating(label) for label in labels} == {
+        CategoricalRating.YES,
+        CategoricalRating.NO,
+    }
 
 
 def _validate_feedback_value_type(feedback_value_type: Any) -> None:
@@ -155,6 +170,9 @@ def make_judge(
                         - dict[str, int | float | str | bool]: Dictionary with string keys and
                           int, float, str, or bool values.
                         - list[int | float | str | bool]: List of int, float, str, or bool values
+
+                        For a Literal containing exactly "yes" and "no" (case-insensitive),
+                        evaluation reports the fraction of "yes" verdicts as ``<name>/mean``.
 
                         Note: Pydantic BaseModel types are not supported.
         inference_params: Optional dictionary of inference parameters to pass to the model
@@ -302,8 +320,11 @@ def make_judge(
 
     _validate_feedback_value_type(feedback_value_type)
 
-    # numeric/bool types support meaningful mean aggregation, categorical/string types do not.
-    default_aggregations = ["mean"] if feedback_value_type in (bool, int, float) else []
+    default_aggregations = (
+        ["mean"]
+        if feedback_value_type in (bool, int, float) or _is_yes_no_literal(feedback_value_type)
+        else []
+    )
 
     judge = InstructionsJudge(
         name=name,
