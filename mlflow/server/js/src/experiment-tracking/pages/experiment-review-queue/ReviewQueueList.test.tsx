@@ -38,6 +38,50 @@ const item = (
 const NOW = 1_780_000_010_000;
 
 describe('ReviewQueueList', () => {
+  it('selects and clears an inclusive range from the last clicked row checkbox', () => {
+    const onOpen = jest.fn();
+    renderWithProviders(
+      <ReviewQueueList
+        items={['a', 'b', 'c', 'd'].map((id) => item(id, 'PENDING'))}
+        onOpen={onOpen}
+        onRemoveItems={jest.fn<() => Promise<void>>()}
+        nowMs={NOW}
+      />,
+    );
+    const [, first, second, third, fourth] = screen.getAllByRole('checkbox');
+    fireEvent.click(first);
+    fireEvent.click(fourth.closest('label') as HTMLLabelElement, { shiftKey: true });
+    for (const checkbox of [first, second, third, fourth]) {
+      expect(checkbox).toBeChecked();
+    }
+
+    fireEvent.click(second);
+    fireEvent.click(fourth, { shiftKey: true });
+    expect(first).toBeChecked();
+    for (const checkbox of [second, third, fourth]) {
+      expect(checkbox).not.toBeChecked();
+    }
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('drops the range anchor when the status filter changes', () => {
+    renderWithProviders(
+      <ReviewQueueList
+        items={[item('a', 'PENDING'), item('b', 'COMPLETE'), item('c', 'PENDING')]}
+        onOpen={jest.fn()}
+        onRemoveItems={jest.fn<() => Promise<void>>()}
+        nowMs={NOW}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole('checkbox')[1]);
+    fireEvent.click(screen.getByText('Needs review (2)'));
+
+    const [, first, last] = screen.getAllByRole('checkbox');
+    fireEvent.click(last, { shiftKey: true });
+    expect(first).not.toBeChecked();
+    expect(last).toBeChecked();
+  });
+
   it('shows minute/second-fidelity relative time for the date added', () => {
     // Regression: a freshly-added trace used to render "1h ago" because the
     // formatter clamped its smallest unit to 1 hour.

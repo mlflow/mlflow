@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import {
   Button,
@@ -222,6 +222,7 @@ export const ReviewQueueList = ({
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selectionAnchor = useRef<string>();
   const selectable = Boolean(onRemoveItems);
 
   const [sortKey, setSortKey] = useState<ColumnKey | null>(null);
@@ -283,18 +284,34 @@ export const ReviewQueueList = ({
   const toDo = useMemo(() => items.filter((i) => i.status === 'PENDING'), [items]);
 
   const allSelected = filteredItems.length > 0 && filteredItems.every((i) => selected.has(i.item_id));
-  const toggleSelect = (itemId: string, checked: boolean) =>
+  const toggleSelect = (itemId: string, checked: boolean, selectRange: boolean) => {
+    const anchor = selectionAnchor.current;
+    selectionAnchor.current = itemId;
+    const startIndex = selectRange ? filteredItems.findIndex((item) => item.item_id === anchor) : -1;
+    let itemIds = [itemId];
+    if (startIndex >= 0) {
+      const endIndex = filteredItems.findIndex((item) => item.item_id === itemId);
+      itemIds = filteredItems
+        .slice(Math.min(startIndex, endIndex), Math.max(startIndex, endIndex) + 1)
+        .map((item) => item.item_id);
+    }
+
     setSelected((prev) => {
       const next = new Set(prev);
-      if (checked) {
-        next.add(itemId);
-      } else {
-        next.delete(itemId);
-      }
+      itemIds.forEach((id) => {
+        if (checked) {
+          next.add(id);
+        } else {
+          next.delete(id);
+        }
+      });
       return next;
     });
-  const toggleAll = (checked: boolean) =>
+  };
+  const toggleAll = (checked: boolean) => {
+    selectionAnchor.current = undefined;
     setSelected(checked ? new Set(filteredItems.map((i) => i.item_id)) : new Set());
+  };
   const handleDelete = async () => {
     if (!onRemoveItems || selected.size === 0) {
       return;
@@ -302,6 +319,9 @@ export const ReviewQueueList = ({
     const removing = [...selected];
     try {
       await onRemoveItems(removing);
+      if (selectionAnchor.current !== undefined && removing.includes(selectionAnchor.current)) {
+        selectionAnchor.current = undefined;
+      }
       // Drop only the ids we actually removed, once the removal lands. Rebuilding
       // from the live `selected` preserves any rows the reviewer checked while the
       // request was in flight; on failure the selection is left intact for retry
@@ -320,7 +340,7 @@ export const ReviewQueueList = ({
   // the delete action targeting rows the user can no longer see.
   const handleStatusFilterChange = (value: StatusFilter) => {
     setStatusFilter(value);
-    setSelected(new Set());
+    toggleAll(false);
   };
 
   const colFlex = useMemo(() => {
@@ -346,11 +366,30 @@ export const ReviewQueueList = ({
         css={{ cursor: 'pointer', '&:hover': { backgroundColor: 'var(--db-accent-surface-subtle)' } }}
       >
         {selectable && (
-          <TableCell css={{ flex: '0 0 36px' }} onClick={(e) => e.stopPropagation()}>
+          <TableCell
+            css={{ flex: '0 0 36px' }}
+            onMouseDown={(event) => {
+              if (event.shiftKey) {
+                event.preventDefault();
+              }
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.shiftKey && event.target instanceof Element) {
+                const control = event.target.closest('label')?.control;
+                // The checkbox label forwards a click without its modifier keys.
+                if (control && control !== event.target) {
+                  event.preventDefault();
+                  control.focus();
+                  toggleSelect(item.item_id, !selected.has(item.item_id), true);
+                }
+              }
+            }}
+          >
             <Checkbox
               componentId={`${CID}.select-row`}
               isChecked={selected.has(item.item_id)}
-              onChange={(checked) => toggleSelect(item.item_id, checked)}
+              onChange={(checked, event) => toggleSelect(item.item_id, checked, event.nativeEvent.shiftKey)}
             />
           </TableCell>
         )}
@@ -441,7 +480,15 @@ export const ReviewQueueList = ({
               </Typography.Text>
             )}
           </div>
-          {sourceFilter && <ReviewSourceFilter {...sourceFilter} />}
+          {sourceFilter && (
+            <ReviewSourceFilter
+              {...sourceFilter}
+              onChange={(value) => {
+                toggleAll(false);
+                sourceFilter.onChange(value);
+              }}
+            />
+          )}
           <div css={{ flex: 1 }} />
           {toDo.length > 0 && (
             <Button componentId={`${CID}.start-review`} type="primary" onClick={() => onOpen(toDo[0])}>
