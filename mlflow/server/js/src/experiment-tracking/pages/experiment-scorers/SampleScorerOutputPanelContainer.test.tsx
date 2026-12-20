@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import { render, waitFor } from '@testing-library/react';
 import { IntlProvider } from '@databricks/i18n';
 import { FormProvider, useForm } from 'react-hook-form';
@@ -10,7 +11,6 @@ import { type ModelTrace } from '@databricks/web-shared/model-trace-explorer';
 import SampleScorerOutputPanelRenderer from './SampleScorerOutputPanelRenderer';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
 import { LLM_TEMPLATE, type EvaluateTracesParams } from './types';
-import { jest } from '@jest/globals';
 import { describe } from '@jest/globals';
 import { beforeEach } from '@jest/globals';
 import { it } from '@jest/globals';

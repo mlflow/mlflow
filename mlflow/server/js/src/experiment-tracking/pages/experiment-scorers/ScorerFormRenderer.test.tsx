@@ -1,3 +1,4 @@
+import { jest, describe, beforeEach, it, expect } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from '@databricks/i18n';
@@ -8,7 +9,6 @@ import { useFeatureEnabled } from '../../hooks/useServerInfo';
 import ScorerFormRenderer from './ScorerFormRenderer';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
 import { SCORER_FORM_MODE, ScorerEvaluationScope } from './constants';
-import { jest, describe, beforeEach, it, expect } from '@jest/globals';
 
 // Mock the feature flag
 jest.mock('../../../common/utils/FeatureUtils', () => ({
