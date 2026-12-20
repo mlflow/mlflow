@@ -20,10 +20,13 @@ import {
   MLFLOW_ISSUE_DETECTION_RESULT_ISSUES_TAG,
   MLFLOW_ISSUE_DETECTION_RESULT_TOTAL_TRACES_TAG,
 } from '../../constants';
-import { DETECTION_RUN_FILTER, EMPTY_HISTORY_POLL_INTERVAL_MS } from './detectionRunHistory';
+import { DETECTION_RUN_FILTER } from './detectionRunHistory';
 import { useIssueDetectionRunStatus } from './useIssueDetectionRunStatus';
 
 export const LATEST_ISSUE_DETECTION_QUERY_KEY = 'LATEST_ISSUE_DETECTION';
+
+// Discover detections started by another user or a schedule while this page is idle.
+const EXTERNAL_RUN_POLL_INTERVAL_MS = 60_000;
 
 /**
  * How long a RUNNING detection run may carry no job ID before it stops counting as in flight.
@@ -89,7 +92,7 @@ export const useLatestIssueDetection = (experimentId: string) => {
       (data?.runs?.[0]?.info.status === 'RUNNING' && !completedRuns.current.has(data.runs[0].info.run_id))
         ? 3000
         : shouldEnableIssueDetection()
-          ? EMPTY_HISTORY_POLL_INTERVAL_MS
+          ? EXTERNAL_RUN_POLL_INTERVAL_MS
           : false,
   });
   const latestRun = latest.data?.runs?.[0];
@@ -119,7 +122,8 @@ export const useLatestIssueDetection = (experimentId: string) => {
   )[run?.info.status ?? ''];
   // The generic job endpoint is creator-only. Anyone who can read the detection run can read
   // its status, even when an external caller or a schedule started the job.
-  const runStatusRead = useIssueDetectionRunStatus(job.error && !runStatus ? run?.info.run_id : undefined);
+  const recoveryRunId = job.error && !runStatus ? run?.info.run_id : undefined;
+  const runStatusRead = useIssueDetectionRunStatus(recoveryRunId);
   const recoveredStatus = runStatusRead.data
     ? {
         running: JobStatus.RUNNING,
@@ -173,7 +177,9 @@ export const useLatestIssueDetection = (experimentId: string) => {
   return {
     run: submissionStalled ? undefined : run,
     jobId,
-    job,
+    job: recoveryRunId
+      ? { ...job, error: runStatusRead.error, isFetching: runStatusRead.isFetching, refetch: runStatusRead.refetch }
+      : job,
     status,
     result,
     // Reported separately from `run` so a surface that wants to say "the last attempt never

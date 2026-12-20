@@ -34,6 +34,7 @@ const Probe = () => {
       <span data-testid="in-flight">{String(Boolean(detection.run))}</span>
       <span data-testid="stalled">{String(detection.submissionStalled)}</span>
       <span data-testid="job-status">{detection.status}</span>
+      <span data-testid="job-error">{detection.job.error?.message}</span>
     </div>
   );
 };
@@ -90,18 +91,22 @@ describe('useLatestIssueDetection, when a running run has no job ID', () => {
   });
 });
 
-test('reads the detection run when the generic job status is unavailable', async () => {
+test.each([
+  ['running', 'RUNNING'],
+  ['failed', 'FAILED'],
+])('uses the accessible %s run status without a generic job error', async (status, jobStatus) => {
   runTags = [{ key: MLFLOW_ISSUE_DETECTION_JOB_ID_TAG, value: 'job-1' }];
   server.use(
     rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) =>
       res(ctx.status(403), ctx.json({ message: 'Permission denied' })),
     ),
     rest.get('*/ajax-api/3.0/mlflow/issues/detection-runs/run-1', (_req, res, ctx) =>
-      res(ctx.json({ issue_detection_run: { status: 'failed' } })),
+      res(ctx.json({ issue_detection_run: { status } })),
     ),
   );
 
   render();
 
-  await waitFor(() => expect(screen.getByTestId('job-status')).toHaveTextContent('FAILED'));
+  await waitFor(() => expect(screen.getByTestId('job-status')).toHaveTextContent(jobStatus));
+  expect(screen.getByTestId('job-error')).toBeEmptyDOMElement();
 });
