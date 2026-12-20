@@ -77,6 +77,37 @@ test('uses the visible table order and keeps raw metrics, model names, and blank
   );
 });
 
+test('exports the stored dataset name and version when an inline input comes first', () => {
+  const mixedInputRun: RunEntity = {
+    ...run,
+    inputs: {
+      datasetInputs: [
+        ...(run.inputs?.datasetInputs ?? []),
+        {
+          dataset: {
+            digest: 'stored-v1',
+            name: 'golden-set',
+            profile: '',
+            schema: '',
+            source: '{"dataset_id":"stored-id"}',
+            sourceType: 'mlflow_evaluation_dataset',
+          },
+          tags: [],
+        },
+      ],
+    },
+  };
+  expect(
+    evalRunsToCsv({
+      runs: [mixedInputRun],
+      selectedColumns: { dataset: true, dataset_version: true },
+      uniqueColumns: [],
+      viewMode: ExperimentEvaluationRunsPageMode.CHARTS,
+      intl,
+    }),
+  ).toBe('"Dataset","Dataset version"\n"golden-set","stored-v1"\n');
+});
+
 test('qualifies ambiguous headers and falls back to the logged model ID', () => {
   expect(
     evalRunsToCsv({

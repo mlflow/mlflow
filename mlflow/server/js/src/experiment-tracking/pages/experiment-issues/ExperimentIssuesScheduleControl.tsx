@@ -14,7 +14,7 @@ import {
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { getTimeAgoStrings } from '@databricks/web-shared/browse';
 import { Link, matchPath, useLocation } from '../../../common/utils/RoutingUtils';
@@ -261,6 +261,7 @@ export interface LastDetectionRun {
 export interface ExperimentIssuesScheduleControlProps {
   experimentId: string;
   lastRun?: LastDetectionRun;
+  renderNextSteps?: (onOpenSchedule?: () => void) => ReactNode;
 }
 
 const emptyFilterRow = (): ScheduleTraceFilter => ({
@@ -338,7 +339,11 @@ const toSelection = (model: IssueDetectionScheduleModel | undefined): IssueDetec
  * and/or tags. The trigger opens a modal so the cadence and the trace filters are chosen and saved
  * together; "Off" pauses the schedule. Manual detection is unaffected.
  */
-export const ExperimentIssuesScheduleControl = ({ experimentId, lastRun }: ExperimentIssuesScheduleControlProps) => {
+export const ExperimentIssuesScheduleControl = ({
+  experimentId,
+  lastRun,
+  renderNextSteps,
+}: ExperimentIssuesScheduleControlProps) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   // Whether the footer's "View run history" link would lead where the user already is. Read off
@@ -792,15 +797,18 @@ export const ExperimentIssuesScheduleControl = ({ experimentId, lastRun }: Exper
         'Experiment issues tab > Tooltip explaining the scheduled-detection control is disabled because its schedule could not be read',
     });
     return (
-      <Tooltip componentId={`${COMPONENT_ID}.trigger.load-failed-tooltip`} content={readFailed}>
-        <Button componentId={`${COMPONENT_ID}.trigger.retry-load`} icon={<ClockIcon />} onClick={reload}>
-          {intl.formatMessage({
-            defaultMessage: 'Retry schedule',
-            description:
-              'Experiment issues tab > Button that retries reading the detection schedule after a failed read',
-          })}
-        </Button>
-      </Tooltip>
+      <>
+        <Tooltip componentId={`${COMPONENT_ID}.trigger.load-failed-tooltip`} content={readFailed}>
+          <Button componentId={`${COMPONENT_ID}.trigger.retry-load`} icon={<ClockIcon />} onClick={reload}>
+            {intl.formatMessage({
+              defaultMessage: 'Retry schedule',
+              description:
+                'Experiment issues tab > Button that retries reading the detection schedule after a failed read',
+            })}
+          </Button>
+        </Tooltip>
+        {renderNextSteps?.()}
+      </>
     );
   }
 
@@ -816,16 +824,19 @@ export const ExperimentIssuesScheduleControl = ({ experimentId, lastRun }: Exper
         'Experiment issues tab > Tooltip explaining the scheduled-detection control is disabled because the server cannot run a schedule',
     });
     return (
-      <Tooltip componentId={`${COMPONENT_ID}.trigger.disabled-tooltip`} content={disabledReason}>
-        <Button
-          componentId={`${COMPONENT_ID}.trigger`}
-          icon={lastRun ? undefined : triggerIcon}
-          aria-label={lastRun ? headerTriggerLabel : undefined}
-          disabled
-        >
-          {lastRun ? headerTriggerContent : triggerContent}
-        </Button>
-      </Tooltip>
+      <>
+        <Tooltip componentId={`${COMPONENT_ID}.trigger.disabled-tooltip`} content={disabledReason}>
+          <Button
+            componentId={`${COMPONENT_ID}.trigger`}
+            icon={lastRun ? undefined : triggerIcon}
+            aria-label={lastRun ? headerTriggerLabel : undefined}
+            disabled
+          >
+            {lastRun ? headerTriggerContent : triggerContent}
+          </Button>
+        </Tooltip>
+        {renderNextSteps?.()}
+      </>
     );
   }
 
@@ -925,6 +936,7 @@ export const ExperimentIssuesScheduleControl = ({ experimentId, lastRun }: Exper
       ) : (
         trigger
       )}
+      {renderNextSteps?.(isLoading || isUpdating || setting !== 'off' ? undefined : openModal)}
       <Modal
         componentId={`${COMPONENT_ID}.modal`}
         visible={open}

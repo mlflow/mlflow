@@ -7,6 +7,7 @@ import { FormattedMessage } from '@databricks/i18n';
 
 import type { SearchMatch } from './ModelTrace.types';
 import { CodeSnippetRenderMode } from './ModelTrace.types';
+import { LARGE_TRACE_TEXT_LIMIT, ModelTraceExplorerLargeText } from './ModelTraceExplorerLargeText';
 import { getTextPreview } from '../ModelTraceExplorerCodeSnippet.utils';
 import { CollapsibleJsonViewer, getJsonColors } from './CollapsibleJsonViewer';
 import { ModelTraceExplorerHighlightedCodeSnippet } from '../ModelTraceExplorerHighlightedCodeSnippet';
@@ -241,7 +242,12 @@ export function ModelTraceExplorerCodeSnippetBody({
           : {}),
       }}
     >
-      {renderMode === 'markdown' ? (
+      {expanded && displayedData.length > LARGE_TRACE_TEXT_LIMIT ? (
+        <ModelTraceExplorerLargeText
+          text={displayedData}
+          copyText={isYamlRenderMode || renderMode === CodeSnippetRenderMode.MARKDOWN ? dataToTruncate : data}
+        />
+      ) : renderMode === 'markdown' ? (
         <div
           css={{
             padding: theme.spacing.md,

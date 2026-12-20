@@ -94,10 +94,11 @@ describe('RunEvaluationButton', () => {
     jest.clearAllMocks();
   });
 
-  const renderButton = (experimentId = 'exp-1', isPageAction = false) => {
+  const renderButton = (experimentId = 'exp-1', isPageAction = false, gatewayEnabled = true) => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
+    queryClient.setQueryData(['serverInfo'], { features_enabled: { gateway: gatewayEnabled } });
     return renderWithIntl(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
@@ -519,6 +520,14 @@ describe('RunEvaluationButton', () => {
               model: 'gateway:/custom-endpoint',
               is_instructions_judge: true,
             },
+            {
+              name: 'Direct Model Judge',
+              type: 'llm',
+              llmTemplate: 'Custom',
+              instructions: 'Be strict.',
+              model: 'openai:/gpt-4o-mini',
+              is_instructions_judge: true,
+            },
           ],
         },
         isLoading: false,
@@ -594,6 +603,27 @@ describe('RunEvaluationButton', () => {
       expect(templateSerialized.name).toBe('Safety');
       expect(templateSerialized.instructions_judge_pydantic_data.model).toBe('gateway:/my-chat-endpoint');
       expect(templateSerialized.instructions_judge_pydantic_data.instructions).toContain('safety classifier');
+    });
+
+    it('allows direct models but disables Gateway choices when the server disables Gateway', async () => {
+      setupReadyToSubmit();
+
+      renderButton('exp-1', false, false);
+      await user.click(screen.getByRole('button', { name: 'Evaluate traces' }));
+
+      expect(screen.getByText(/AI Gateway is disabled on this server/)).toBeVisible();
+      expect(getJudgeCheckboxByName('My Custom Judge')).toBeDisabled();
+      await user.click(getJudgeCheckboxByName('Direct Model Judge'));
+      await user.click(screen.getByRole('radio', { name: /Pre-built LLM-as-a-judge/ }));
+      expect(getJudgeCheckboxByName('Safety')).toBeDisabled();
+      expect(mockUseEndpointsQuery).not.toHaveBeenCalled();
+
+      await user.click(screen.getByRole('button', { name: 'Run judge' }));
+      expect(mockInvokeMutate).toHaveBeenCalledTimes(1);
+      expect(mockInvokeMutate).toHaveBeenCalledWith(
+        expect.objectContaining({ serializedScorers: [expect.stringContaining('openai:/gpt-4o-mini')] }),
+        expect.anything(),
+      );
     });
 
     it('opens the new run in the split-view side panel and resets state on success', async () => {
