@@ -33,14 +33,11 @@ from mlflow.utils.file_utils import TempDir
 from mlflow.utils.model_utils import _get_flavor_configuration
 
 from tests.helper_functions import (
-    PROTOBUF_REQUIREMENT,
     _assert_pip_requirements,
     _compare_conda_env_requirements,
     _compare_logged_code_paths,
     _is_available_on_pypi,
-    _is_importable,
     _mlflow_major_version_string,
-    assert_array_almost_equal,
     assert_register_model_called_with_local_model_path,
     pyfunc_serve_and_score_model,
 )
@@ -48,9 +45,6 @@ from tests.pyfunc.test_spark import score_model_as_udf
 
 EXTRA_PYFUNC_SERVING_TEST_ARGS = (
     [] if _is_available_on_pypi("tensorflow") else ["--env-manager", "local"]
-)
-extra_pip_requirements = (
-    [PROTOBUF_REQUIREMENT] if Version(tf.__version__) < Version("2.6.0") else []
 )
 
 
@@ -61,10 +55,7 @@ def fix_random_seed():
     random.seed(SEED)
     np.random.seed(SEED)
 
-    if Version(tf.__version__).major >= 2:
-        tf.random.set_seed(SEED)
-    else:
-        tf.set_random_seed(SEED)
+    tf.random.set_seed(SEED)
 
 
 @pytest.fixture(scope="module")
@@ -79,13 +70,7 @@ def get_model(data):
     model.add(Dense(1))
     # Use a small learning rate to prevent exploding gradients which may produce
     # infinite prediction values
-    lr = 0.001
-    kwargs = (
-        # `lr` was renamed to `learning_rate` in keras 2.3.0:
-        # https://github.com/keras-team/keras/releases/tag/2.3.0
-        {"lr": lr} if Version(tf.__version__) < Version("2.3.0") else {"learning_rate": lr}
-    )
-    model.compile(loss="mean_squared_error", optimizer=SGD(**kwargs))
+    model.compile(loss="mean_squared_error", optimizer=SGD(learning_rate=0.001))
     model.fit(x, y)
     return model
 
@@ -103,19 +88,9 @@ def model_signature():
     )
 
 
-def get_tf_keras_model(data):
-    x, y = data
-    model = Sequential()
-    model.add(Dense(3, input_dim=4))
-    model.add(Dense(1))
-    model.compile(loss="mean_squared_error", optimizer=SGD(learning_rate=0.001))
-    model.fit(x, y)
-    return model
-
-
 @pytest.fixture(scope="module")
 def tf_keras_model(data):
-    return get_tf_keras_model(data)
+    return get_model(data)
 
 
 @pytest.fixture(scope="module")
@@ -181,32 +156,16 @@ def keras_custom_env(tmp_path):
     return conda_env
 
 
-@pytest.mark.parametrize(
-    ("build_model", "save_format"),
-    [
-        (get_model, None),
-        (get_tf_keras_model, None),
-        (get_tf_keras_model, "h5"),
-        (get_tf_keras_model, "tf"),
-    ],
-)
-def test_model_save_load(build_model, save_format, model_path, data):
+@pytest.mark.parametrize("save_format", [None, "h5", "tf"])
+def test_model_save_load(save_format, model_path, data):
     x, _ = data
-    keras_model = build_model(data)
-    if build_model == get_tf_keras_model:
-        model_path = os.path.join(model_path, "tf")
-    else:
-        model_path = os.path.join(model_path, "plain")
+    keras_model = get_model(data)
     expected = keras_model.predict(x)
     kwargs = {"save_format": save_format} if save_format else {}
     mlflow.tensorflow.save_model(keras_model, path=model_path, keras_model_kwargs=kwargs)
     # Loading Keras model
     model_loaded = mlflow.tensorflow.load_model(model_path)
-    # When saving as SavedModel, we actually convert the model
-    # to a slightly different format, so we cannot assume it is
-    # exactly the same.
-    if save_format != "tf":
-        assert type(keras_model) == type(model_loaded)
+    assert type(keras_model) == type(model_loaded)
     np.testing.assert_allclose(model_loaded.predict(x), expected, rtol=1e-5)
     # Loading pyfunc model
     pyfunc_loaded = mlflow.pyfunc.load_model(model_path)
@@ -284,10 +243,6 @@ def test_custom_model_save_load(custom_model, custom_layer, data, custom_predict
 
 
 @pytest.mark.allow_infer_pip_requirements_fallback
-@pytest.mark.skipif(
-    Version(tf.__version__) == Version("2.11.1"),
-    reason="TensorFlow 2.11.1 has a bug with layers specifying output dimensions",
-)
 def test_custom_model_save_respects_user_custom_objects(custom_model, custom_layer, model_path):
     class DifferentCustomLayer:
         def __init__(self):
@@ -305,19 +260,8 @@ def test_custom_model_save_respects_user_custom_objects(custom_model, custom_lay
         model_path, keras_model_kwargs={"custom_objects": correct_custom_objects}
     )
     assert model_loaded is not None
-    if Version(tf.__version__) <= Version("2.11.0") or Version(tf.__version__).release >= (2, 16):
-        with pytest.raises(TypeError, match=r".+"):
-            mlflow.tensorflow.load_model(model_path)
-    else:
-        # TF dev build following the release of 2.11.0 introduced changes to the recursive
-        # loading strategy wherein the validation stage of custom objects loaded won't be
-        # validated eagerly. This prevents a TypeError from being thrown as in the above
-        # expectation catching validation block. The change in logic now permits loading and
-        # will not raise an Exception, as validated below.
-        # TF 2.16.0 updates the logic such that if the custom object is not saved with the
-        # model or supplied in the load_model call, the model will not be loaded.
-        incorrect_loaded = mlflow.tensorflow.load_model(model_path)
-        assert incorrect_loaded is not None
+    with pytest.raises(TypeError, match=r".+"):
+        mlflow.tensorflow.load_model(model_path)
 
 
 def test_load_model_with_custom_objects_disallows_pickle_deserialization(
@@ -572,11 +516,6 @@ def test_model_load_succeeds_with_missing_data_key_when_data_exists_at_default_p
 
 @pytest.mark.allow_infer_pip_requirements_fallback
 def test_save_model_with_tf_save_format(model_path):
-    """Ensures that Keras models can be saved with SavedModel format.
-
-    Using SavedModel format (save_format="tf") requires that the file extension
-    is _not_ "h5".
-    """
     keras_model = mock.Mock(spec=tf.keras.Model)
     mlflow.tensorflow.save_model(
         keras_model, path=model_path, keras_model_kwargs={"save_format": "tf"}
@@ -584,8 +523,7 @@ def test_save_model_with_tf_save_format(model_path):
     _, args, kwargs = keras_model.save.mock_calls[0]
     # Ensure that save_format propagated through
     assert kwargs["save_format"] == "tf"
-    # Ensure that the saved model does not have h5 extension
-    assert not args[0].endswith(".h5")
+    assert args[0].endswith(".keras")
 
 
 def test_save_and_load_model_with_tf_save_format(tf_keras_model, model_path, data):
@@ -598,16 +536,11 @@ def test_save_and_load_model_with_tf_save_format(tf_keras_model, model_path, dat
     assert flavor_conf is not None
     assert flavor_conf.get("save_format") == "tf"
     assert not os.path.exists(os.path.join(model_path, "data", "model.h5")), (
-        "TF model was saved with HDF5 format; expected SavedModel"
+        "Expected a .keras file instead of an HDF5 file"
     )
-    if Version(tf.__version__).release < (2, 16):
-        assert os.path.isdir(os.path.join(model_path, "data", "model")), (
-            "Expected directory containing saved_model.pb"
-        )
-    else:
-        assert os.path.exists(os.path.join(model_path, "data", "model.keras")), (
-            "Expected model saved as model.keras"
-        )
+    assert os.path.exists(os.path.join(model_path, "data", "model.keras")), (
+        "Expected model saved as model.keras"
+    )
 
     model_loaded = mlflow.tensorflow.load_model(model_path)
     np.testing.assert_allclose(model_loaded.predict(data[0]), tf_keras_model.predict(data[0]))
@@ -626,58 +559,6 @@ def test_load_without_save_format(tf_keras_model, model_path, data):
 
     model_loaded = mlflow.tensorflow.load_model(model_path)
     np.testing.assert_allclose(model_loaded.predict(data[0]), tf_keras_model.predict(data[0]))
-
-
-# TODO: Remove skipif condition `not Version(tf.__version__).is_devrelease` once
-#  https://github.com/huggingface/transformers/issues/22421 is resolved.
-@pytest.mark.skipif(
-    not (
-        _is_importable("transformers")
-        and Version("2.6.0") <= Version(tf.__version__) < Version("2.16")
-    ),
-    reason="This test requires transformers, which is no longer compatible with Keras < 2.6.0, "
-    "and transformers is not compatible with Tensorflow >= 2.16, see "
-    "https://github.com/huggingface/transformers/issues/22421",
-)
-def test_pyfunc_serve_and_score_transformers():
-    from transformers import BertConfig, TFBertModel
-
-    bert_model = TFBertModel(
-        BertConfig(
-            vocab_size=16,
-            hidden_size=2,
-            num_hidden_layers=2,
-            num_attention_heads=2,
-            intermediate_size=2,
-        )
-    )
-    dummy_inputs = bert_model.dummy_inputs["input_ids"].numpy()
-    input_ids = tf.keras.layers.Input(shape=(dummy_inputs.shape[1],), dtype=tf.int32)
-    model = tf.keras.Model(
-        inputs=[input_ids], outputs=[bert_model.bert(input_ids).last_hidden_state]
-    )
-    model.compile()
-
-    with mlflow.start_run():
-        model_info = mlflow.tensorflow.log_model(
-            model,
-            name="model",
-            extra_pip_requirements=extra_pip_requirements,
-            input_example=dummy_inputs,
-        )
-
-    inference_payload = load_serving_example(model_info.model_uri)
-    resp = pyfunc_serve_and_score_model(
-        model_info.model_uri,
-        inference_payload,
-        pyfunc_scoring_server.CONTENT_TYPE_JSON,
-        extra_args=EXTRA_PYFUNC_SERVING_TEST_ARGS,
-    )
-
-    scores = PredictionsResponse.from_json(resp.content.decode("utf-8")).get_predictions(
-        predictions_format="ndarray"
-    )
-    assert_array_almost_equal(scores, model.predict(dummy_inputs))
 
 
 def test_log_model_with_code_paths(model):

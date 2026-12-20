@@ -19,7 +19,6 @@ const mockUseGenAIOverviewAnalyzeState = jest.fn();
 const mockUseGenAIOverviewEvalState = jest.fn();
 const mockUseGenAIOverviewMonitorState = jest.fn();
 const mockUseGenAIOverviewStaleIssueDetectionState = jest.fn();
-const mockUseExperimentContainsTraces = jest.fn();
 const mockUseGenAIOverviewIssueDetectionProgress = jest.fn();
 
 const CurrentTestLocation = () => {
@@ -68,10 +67,6 @@ jest.mock('./hooks/useGenAIOverviewStaleIssueDetectionState', () => ({
 
 jest.mock('./hooks/useGenAIOverviewIssueDetectionProgress', () => ({
   useGenAIOverviewIssueDetectionProgress: (...args: unknown[]) => mockUseGenAIOverviewIssueDetectionProgress(...args),
-}));
-
-jest.mock('../../components/traces/hooks/useExperimentContainsTraces', () => ({
-  useExperimentContainsTraces: (...args: unknown[]) => mockUseExperimentContainsTraces(...args),
 }));
 
 jest.mock('./components/GenAIOverviewTraceActivityChart', () => ({
@@ -146,7 +141,6 @@ describe('ExperimentGenAIJourneyOverviewPage', () => {
     mockUseGenAIOverviewEvalState.mockReturnValue({ status: 'empty' });
     mockUseGenAIOverviewMonitorState.mockReturnValue({ status: 'empty' });
     mockUseGenAIOverviewStaleIssueDetectionState.mockReturnValue({ status: 'hidden' });
-    mockUseExperimentContainsTraces.mockReturnValue({ containsTraces: true, isLoading: false });
     mockUseGenAIOverviewIssueDetectionProgress.mockReturnValue({
       phase: 'idle',
       canStartDetection: true,
@@ -183,6 +177,40 @@ describe('ExperimentGenAIJourneyOverviewPage', () => {
       '/experiments/123/traces?startTimeLabel=LAST_30_DAYS',
     );
   });
+
+  test.each([
+    {
+      state: {
+        status: 'ready',
+        activity: [{ timestampMs: Date.UTC(2026, 4, 5), count: 4 }],
+        totalCount: 4,
+        yearRange: { startTimeMs: Date.UTC(2025, 7, 8), endTimeMs: Date.UTC(2026, 7, 8) },
+      },
+      caption: 'traces in last year',
+      button: 'View traces',
+      range: 'LAST_YEAR',
+    },
+    {
+      state: { status: 'empty', activity: [], hasOlderTraces: true },
+      caption: 'No traces in the last year.',
+      button: 'View all traces',
+      range: 'ALL',
+    },
+  ])(
+    'links from the trace activity to $range and keeps Analyze available',
+    async ({ state, caption, button, range }) => {
+      mockShouldEnableIssueDetection.mockReturnValue(true);
+      mockUseGenAIOverviewTraceState.mockReturnValue({ state, retry: jest.fn() });
+      renderPage();
+
+      expect(await screen.findByText(caption)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Detect issues' })).toBeVisible();
+      await userEvent.click(screen.getByRole('button', { name: button }));
+      expect(await screen.findByRole('status', { name: 'Current test location' })).toHaveTextContent(
+        `/experiments/123/traces?startTimeLabel=${range}`,
+      );
+    },
+  );
 
   test('hides Assistant actions when the Assistant is unavailable', async () => {
     mockUseAssistant.mockReturnValue({
@@ -306,7 +334,6 @@ describe('ExperimentGenAIJourneyOverviewPage', () => {
       state: { status: 'empty', activity: [] },
       retry: jest.fn(),
     });
-    mockUseExperimentContainsTraces.mockReturnValue({ containsTraces: false, isLoading: false });
 
     renderPage();
 

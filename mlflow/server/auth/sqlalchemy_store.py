@@ -60,6 +60,7 @@ from mlflow.server.auth.permissions import (
     matches,
     max_permission,
 )
+from mlflow.store.db import db_types
 from mlflow.store.db.utils import (
     _get_managed_session_maker,
     _get_routing_session_maker,
@@ -306,12 +307,18 @@ class SqlAlchemyStore:
     #
     # The synthetic namespace (``__user_<int>__``) is RESERVED: ``create_role`` and
     # ``update_role`` reject names matching the pattern so an API consumer can't hijack a
-    # synthetic role to receive another user's grants. Bulk cleanup / rename helpers
-    # also restrict their scope to synthetic roles so they never touch admin-created
-    # roles that happen to hold overlapping grants.
+    # synthetic role to receive another user's grants, and the id-based role API writes
+    # (``add_role_permission``, ``update_role_permission``, ``assign_role_to_user``, and
+    # renames via ``update_role``) refuse synthetic roles for the same reason. Bulk cleanup /
+    # rename helpers also restrict their scope to synthetic roles so they never touch
+    # admin-created roles that happen to hold overlapping grants.
     _SYNTHETIC_ROLE_PREFIX = "__user_"
     _SYNTHETIC_ROLE_SUFFIX = "__"
     _SYNTHETIC_ROLE_NAME_RE = re.compile(r"^__user_\d+__$")
+    # Databases with case-insensitive collations (e.g. MySQL's default) resolve a lookup for
+    # ``__user_5__`` to a role named ``__USER_5__``, so the reservation and the role API guards
+    # match case-insensitively to agree with database equality.
+    _RESERVED_SYNTHETIC_ROLE_NAME_RE = re.compile(r"^__user_\d+__$", re.IGNORECASE)
 
     @classmethod
     def _synthetic_user_role_name(cls, user_id: int) -> str:
@@ -330,12 +337,43 @@ class SqlAlchemyStore:
         so a future change to the synthetic naming scheme can't be hijacked by
         an admin-created role that lined up with the older format.
         """
-        if name.startswith(cls._SYNTHETIC_ROLE_PREFIX):
+        if name.lower().startswith(cls._SYNTHETIC_ROLE_PREFIX):
             raise MlflowException.invalid_parameter_value(
                 f"Role name {name!r} uses the reserved '__user_' prefix, which "
                 "is held for the per-user permission representation. Choose a "
                 "different name."
             )
+
+    @classmethod
+    def _is_reserved_synthetic_role_name(cls, name: str | None) -> bool:
+        return name is not None and cls._RESERVED_SYNTHETIC_ROLE_NAME_RE.match(name) is not None
+
+    @classmethod
+    def _reject_synthetic_role(cls, role: SqlRole) -> None:
+        # The role API addresses roles by id, so the name reservation above does not cover it.
+        # Grants on a synthetic role must go through the per-user APIs, which validate them
+        # and keep them visible and revocable per user.
+        if cls._is_reserved_synthetic_role_name(role.name):
+            raise MlflowException.invalid_parameter_value(
+                f"Role {role.name!r} is the per-user role that holds a user's direct grants. "
+                "Use the per-user permission APIs for resource grants. For workspace grants, "
+                "use a named role and remove existing rows through the role API."
+            )
+
+    @staticmethod
+    def _lock_role(session, role_id: int) -> SqlRole:
+        query = session.query(SqlRole).filter(SqlRole.id == role_id)
+        dialect = session.get_bind().dialect.name
+        if dialect == db_types.SQLITE:
+            # SQLite ignores SELECT FOR UPDATE, and its driver does not begin a transaction for
+            # SELECT. A no-op UPDATE starts a write transaction that holds the database writer
+            # lock until commit.
+            query.update({SqlRole.name: SqlRole.name}, synchronize_session=False)
+            return query.one()
+        if dialect == db_types.MSSQL:
+            # SQL Server ignores SELECT FOR UPDATE.
+            return query.with_hint(SqlRole, "WITH (UPDLOCK, HOLDLOCK)", dialect_name=dialect).one()
+        return query.with_for_update().one()
 
     def _get_or_create_synthetic_user_role(self, session, user_id: int, workspace: str) -> SqlRole:
         # Race-proof: two concurrent permission mutations for the same (user, workspace)
@@ -343,6 +381,12 @@ class SqlAlchemyStore:
         # in a SAVEPOINT so the UniqueConstraint violation rolls back only that nested
         # scope and we can recover by re-querying the winner's row. Same pattern for
         # the user->role assignment.
+        #
+        # The role row is locked so per-user grant writes for the same (user, workspace)
+        # serialize; ``grant_user_resource_permissions_if_ungranted`` relies on this to check
+        # for a wildcard grant and insert without a concurrent grant landing in between. The
+        # lookup by name does not lock: on MySQL a locking read of a missing row takes a gap
+        # lock that concurrent first-time grants share, and their inserts then deadlock.
         name = self._synthetic_user_role_name(user_id)
         role = (
             session
@@ -367,7 +411,11 @@ class SqlAlchemyStore:
                     .filter(SqlRole.workspace == workspace, SqlRole.name == name)
                     .one()
                 )
+            # Lock after the savepoint too: on SQLite, releasing the outermost savepoint commits
+            # the role insert and drops the writer lock.
+            role = self._lock_role(session, role.id)
         else:
+            role = self._lock_role(session, role.id)
             # Defense-in-depth: if a role with this reserved synthetic name already
             # exists but has assignments for other users, we would leak grants
             # across accounts by attaching this user's grants to it. This shouldn't
@@ -387,8 +435,9 @@ class SqlAlchemyStore:
                 raise MlflowException.invalid_parameter_value(
                     f"Role {name!r} in workspace {workspace!r} collides with the "
                     "reserved '__user_<id>__' synthetic namespace but is already "
-                    f"assigned to user_id={other_assignee[0]}. Rename or delete "
-                    "the conflicting role before granting per-user permissions."
+                    f"assigned to user_id={other_assignee[0]}. Unassign the other "
+                    "users from the role through the role API before granting per-user "
+                    "permissions."
                 )
         assignment = (
             session
@@ -577,6 +626,61 @@ class SqlAlchemyStore:
                 # Concurrent create lost the unique-constraint race. Surface as
                 # a clean RESOURCE_ALREADY_EXISTS instead of a 500.
                 raise MlflowException(duplicate_message, RESOURCE_ALREADY_EXISTS) from e
+
+    def grant_user_resource_permissions_if_ungranted(
+        self,
+        username: str,
+        resource_type: str,
+        resource_patterns: Iterable[str],
+        permission: str,
+    ) -> list[str]:
+        """Insert ``permission`` on each of ``resource_patterns`` that has no grant on
+        ``username``'s synthetic role in the active workspace, and on none of them when the role
+        has a wildcard (``*``) grant for ``resource_type``. Existing grants are never changed.
+
+        Runs on the primary. The synthetic role row is locked first, as every per-user grant
+        write does, so a concurrent grant (including a wildcard) cannot land between the check
+        and the insert. Returns the patterns that were granted.
+        """
+        self._reject_workspace_resource_type(resource_type)
+        _validate_permission_for_resource_type(permission, resource_type)
+        patterns = []
+        for pattern in resource_patterns:
+            _validate_resource_pattern(pattern, resource_type)
+            patterns.append(self._validate_resource_pattern(resource_type, pattern))
+        with self.ManagedSessionMaker(read_only=False) as session:
+            if self.db_type != db_types.SQLITE:
+                # The role lock serializes per-user grant writers, so a READ COMMITTED scan
+                # after it sees every committed grant. Under REPEATABLE READ the scan could read
+                # a snapshot taken before the lock, and on MySQL a locking scan would take gap
+                # locks that deadlock concurrent first grants for different users.
+                session.connection(execution_options={"isolation_level": "READ COMMITTED"})
+            user = self._get_user(session, username=username)
+            workspace_name = self._get_active_workspace_name()
+            role = self._get_or_create_synthetic_user_role(session, user.id, workspace_name)
+            existing = {
+                p
+                for (p,) in session
+                .query(SqlRolePermission.resource_pattern)
+                .filter(
+                    SqlRolePermission.role_id == role.id,
+                    SqlRolePermission.resource_type == resource_type,
+                )
+                .all()
+            }
+            if "*" in existing:
+                return []
+            granted = [p for p in dict.fromkeys(patterns) if p not in existing]
+            session.add_all(
+                SqlRolePermission(
+                    role_id=role.id,
+                    resource_type=resource_type,
+                    resource_pattern=p,
+                    permission=permission,
+                )
+                for p in granted
+            )
+            return granted
 
     def revoke_user_resource_permission(
         self,
@@ -2024,6 +2128,8 @@ class SqlAlchemyStore:
         with self.ManagedSessionMaker(read_only=False) as session:
             role = self._get_role(session, role_id)
             if name is not None:
+                # A renamed synthetic role would escape the role API guards on its grants.
+                self._reject_synthetic_role(role)
                 # Check for name conflicts before updating
                 existing = (
                     session
@@ -2084,7 +2190,7 @@ class SqlAlchemyStore:
         resource_pattern = self._validate_resource_pattern(resource_type, resource_pattern)
         _validate_resource_pattern(resource_pattern, resource_type)
         with self.ManagedSessionMaker(read_only=False) as session:
-            self._get_role(session, role_id)
+            self._reject_synthetic_role(self._get_role(session, role_id))
             try:
                 rp = SqlRolePermission(
                     role_id=role_id,
@@ -2142,6 +2248,7 @@ class SqlAlchemyStore:
     def update_role_permission(self, role_permission_id: int, permission: str) -> RolePermission:
         with self.ManagedSessionMaker(read_only=False) as session:
             rp = self._get_role_permission(session, role_permission_id)
+            self._reject_synthetic_role(self._get_role(session, rp.role_id))
             _validate_permission_for_resource_type(permission, rp.resource_type)
             rp.permission = permission
             return rp.to_mlflow_entity()
@@ -2157,7 +2264,17 @@ class SqlAlchemyStore:
                     f"User with id={user_id} not found",
                     RESOURCE_DOES_NOT_EXIST,
                 )
-            self._get_role(session, role_id)
+            role = self._get_role(session, role_id)
+            # A synthetic role holds its owner's direct grants; assigning it to anyone else
+            # would hand them those grants and block further grants to the owner.
+            if (
+                self._is_reserved_synthetic_role_name(role.name)
+                and self._user_id_from_synthetic_role_name(role.name) != user_id
+            ):
+                raise MlflowException.invalid_parameter_value(
+                    f"Role {role.name!r} is the per-user role of another user and cannot be "
+                    "assigned."
+                )
             # Check for duplicate assignment before insert
             existing = (
                 session

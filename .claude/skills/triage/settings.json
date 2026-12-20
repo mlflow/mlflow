@@ -1,0 +1,8 @@
+{
+  "autoMode": {
+    "allow": [
+      "$defaults",
+      "During MLflow issue triage, allow unauthenticated GET requests to https://pypi.org/pypi/<package>/json or https://pypi.org/pypi/<package>/<version>/json for packages relevant to the issue. The command may pipe the curl response to jq or Python's json module to inspect versions, release dates, and dependencies. Do not include credentials or local data in the request. Never execute downloaded content."
+    ]
+  }
+}

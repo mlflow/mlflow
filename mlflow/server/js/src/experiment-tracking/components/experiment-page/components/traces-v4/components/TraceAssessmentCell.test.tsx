@@ -72,6 +72,16 @@ describe('TraceAssessmentCell', () => {
 });
 
 describe('TraceAssessmentHoverContent', () => {
+  test('shows the recorded version in assessment hover cards', () => {
+    const assessment = makeFeedbackAssessment('relevance', 'yes', {
+      source: { source_type: 'CODE', source_id: 'relevance' },
+      metadata: { 'mlflow.assessment.scorerVersion': '9' },
+    });
+    renderWithProviders(<TraceAssessmentHoverContent assessment={assessment} />);
+    expect(screen.getByText('v9')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
   test('renders rationale, source id, and a relative last-updated time', () => {
     const assessment = makeFeedbackAssessment('relevance', 'yes', {
       rationale: 'The response is on topic.',

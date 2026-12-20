@@ -199,6 +199,38 @@ def test_traces(clients: Clients) -> None:
         assert legacy_analytics_metadata == 0
 
 
+def test_migrate_reads_files_as_utf8_regardless_of_locale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MLFLOW_ALLOW_FILE_STORE", "true")
+    source = tmp_path / "mlruns"
+    src = MlflowClient(tracking_uri=source.as_uri())
+    exp_id = src.create_experiment("実験_café")
+    run = src.create_run(exp_id, run_name="ラン")
+    src.log_param(run.info.run_id, "lr", "パラメータ値")
+    src.set_tag(run.info.run_id, "note", "résumé 🚀")
+
+    # Emulate a Windows cp1252 locale, where read_text() without an encoding is not UTF-8
+    original_read_text = Path.read_text
+
+    def read_text(self, encoding=None, errors=None):
+        return original_read_text(self, encoding=encoding or "cp1252", errors=errors)
+
+    target_uri = f"sqlite:///{tmp_path / 'target.db'}"
+    with mock.patch.object(
+        Path, "read_text", autospec=True, side_effect=read_text
+    ) as mock_read_text:
+        migrate(source, target_uri, progress=False)
+    mock_read_text.assert_called()
+
+    dst = MlflowClient(tracking_uri=target_uri)
+    assert dst.get_experiment(exp_id).name == "実験_café"
+    dst_run = dst.get_run(run.info.run_id)
+    assert dst_run.info.run_name == "ラン"
+    assert dst_run.data.params == {"lr": "パラメータ値"}
+    assert dst_run.data.tags["note"] == "résumé 🚀"
+
+
 def test_migrate_traces_truncates_legacy_promoted_dimensions(tmp_path: Path) -> None:
     exp_dir = tmp_path / "1"
     trace_dir = exp_dir / FileStore.TRACES_FOLDER_NAME / "tr-long-dimensions"
@@ -278,6 +310,37 @@ def test_migrate_assessments_preserves_expectation_values_and_timestamps(
     assert migrated["a-feedback"].value == 0.75
     assert migrated["a-feedback"].create_time_ms == 1_700_000_000_789
     assert migrated["a-feedback"].last_update_time_ms == 1_700_000_000_789
+
+
+@pytest.mark.parametrize("value", [4, 2**53 + 1, {"ids": [1, 2]}, 4.0, 0.75, True, "text"])
+def test_migrate_assessments_keeps_feedback_value_and_type(
+    tmp_path: Path, db_uri: str, value: object
+) -> None:
+    exp_dir = tmp_path / "1"
+    trace_dir = exp_dir / FileStore.TRACES_FOLDER_NAME / "tr-1"
+    trace_dir.mkdir(parents=True)
+    (trace_dir / FileStore.TRACE_INFO_FILE_NAME).write_text(
+        "trace_id: tr-1\ntimestamp_ms: 1\nstatus: OK\n"
+    )
+    assessments_dir = trace_dir / FileStore.ASSESSMENTS_FOLDER_NAME
+    assessments_dir.mkdir()
+    feedback = Feedback(name="quality", value=value, trace_id="tr-1")
+    feedback.assessment_id = "a-feedback"
+    write_yaml(assessments_dir, "a-feedback.yaml", feedback.to_dictionary())
+
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    store = SqlAlchemyStore(db_uri, artifact_root.as_uri())
+    experiment_id = int(store.create_experiment("fs2db-feedback"))
+    with store.ManagedSessionMaker(read_only=False) as session:
+        _migrate_traces_for_experiment(session, exp_dir, experiment_id, MigrationStats())
+        _migrate_assessments_for_experiment(session, exp_dir, experiment_id, MigrationStats())
+
+    with store.ManagedSessionMaker() as session:
+        migrated = session.get(SqlAssessments, "a-feedback").to_mlflow_entity()
+
+    # `json.dumps` tells `4` from `4.0`
+    assert json.dumps(migrated.value) == json.dumps(value)
 
 
 def test_migrate_assessments_skips_malformed_expectation_and_timestamps(

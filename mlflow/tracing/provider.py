@@ -9,6 +9,7 @@ use OpenTelemetry e.g. PromptFlow, Snowpark.
 
 import contextvars
 import functools
+import importlib.util
 import json
 import logging
 import os
@@ -704,6 +705,25 @@ def _get_trace_exporter():
     return None
 
 
+def _preload_httpx() -> None:
+    """
+    Import ``httpx`` on the thread that sets up tracing, before any span is exported.
+
+    Cost calculation imports ``litellm``, and with it ``httpx``, the first time a span is logged,
+    which usually happens on a trace logging thread. The OpenAI SDK reads ``sys.modules["httpx"]``
+    on every request without checking that the import has finished
+    (https://github.com/openai/openai-python/issues/4395), so a request made on another thread
+    during that import fails with ``AttributeError: partially initialized module 'httpx'``.
+    Nothing needs to be loaded when ``litellm`` is not installed, because MLflow never starts
+    that import.
+    """
+    try:
+        if importlib.util.find_spec("litellm") is not None:
+            importlib.import_module("httpx")
+    except Exception:
+        _logger.debug("Failed to preload httpx.", exc_info=True)
+
+
 def _initialize_tracer_provider(disabled=False):
     """
     Instantiate a tracer provider and set it as the global tracer provider.
@@ -716,6 +736,8 @@ def _initialize_tracer_provider(disabled=False):
     if not processors:
         provider.set(trace.NoOpTracerProvider())
         return
+
+    _preload_httpx()
 
     # Demote the "Failed to detach context" log raised by the OpenTelemetry logger to DEBUG
     # level so that it does not show up in the user's console. This warning may indicate

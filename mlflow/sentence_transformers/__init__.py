@@ -7,7 +7,6 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import yaml
-from packaging.version import Version
 
 import mlflow
 from mlflow import pyfunc
@@ -431,15 +430,7 @@ def log_model(
 
 
 def _get_load_kwargs():
-    import sentence_transformers
-
-    load_kwargs = {}
-    # The trust_remote_code is supported since Sentence Transformers 2.3.0
-    if Version(sentence_transformers.__version__) >= Version("2.3.0"):
-        # The entire repository is saved in the model artifacts, so its code is trusted unless
-        # model code execution is disallowed, in which case the library refuses to run it.
-        load_kwargs["trust_remote_code"] = _is_model_code_loading_allowed()
-    return load_kwargs
+    return {"trust_remote_code": _is_model_code_loading_allowed()}
 
 
 def _load_pyfunc(path, model_config: dict[str, Any] | None = None):
