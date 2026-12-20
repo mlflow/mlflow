@@ -3191,6 +3191,10 @@
     "defaultMessage": "Tags",
     "description": "Experiment tracking > runs charts > cards > RunsChartsDifferenceChartCard > tags heading"
   },
+  "7moqCO": {
+    "defaultMessage": "Input",
+    "description": "Fixed input column in the comparison Display menu"
+  },
   "7nAMnb": {
     "defaultMessage": "Please input a name for the new model.",
     "description": "Error message for having no input for creating models in the model registry"
@@ -11151,6 +11155,10 @@
     "defaultMessage": "Couldn't check whether this name is already registered: {reason} Try again.",
     "description": "Error when the skill name availability check fails before registration"
   },
+  "VuGz6B": {
+    "defaultMessage": "Session",
+    "description": "Fixed session column in the comparison Display menu"
+  },
   "VuqpXo": {
     "defaultMessage": "AI Registry",
     "description": "Sidebar label for the AI Registry section"
@@ -14506,6 +14514,10 @@
   "g3CQwd": {
     "defaultMessage": "In order to register model in Unity Catalog, copy and run the following code in the notebook:",
     "description": "Instruction to register model in Unity Catalog on the logged model details page"
+  },
+  "g3h5P3": {
+    "defaultMessage": "Run",
+    "description": "Fixed run column in the comparison Display menu"
   },
   "g4Gj7e": {
     "defaultMessage": "Enter a name for this custom view",
