@@ -1,7 +1,6 @@
 import React from 'react';
 import type { Control, UseFormSetValue, UseFormGetValues } from 'react-hook-form';
 import {
-  useDesignSystemTheme,
   Typography,
   Tag,
   Button,
@@ -21,6 +20,7 @@ import { getTypeDisplayName, getTypeIcon, getTypeColor, getStatusTag } from './s
 import LLMScorerFormRenderer, { type LLMScorerFormData } from './LLMScorerFormRenderer';
 import CustomCodeScorerFormRenderer, { type CustomCodeScorerFormData } from './CustomCodeScorerFormRenderer';
 import { SCORER_FORM_MODE } from './constants';
+import { ScorerFeedbackCount } from './ScorerFeedbackCount';
 
 interface ScorerCardOverflowMenuProps {
   onDelete: () => void;
@@ -61,6 +61,7 @@ const ScorerCardOverflowMenu: React.FC<ScorerCardOverflowMenuProps> = ({ onDelet
 
 interface ScorerCardRendererProps {
   scorer: ScheduledScorer;
+  feedbackCount?: number;
   isExpanded: boolean;
   onCardClick: () => void;
   onExpandToggle: (e: React.MouseEvent) => void;
@@ -73,6 +74,7 @@ interface ScorerCardRendererProps {
 
 const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
   scorer,
+  feedbackCount,
   isExpanded,
   onCardClick,
   onExpandToggle,
@@ -82,14 +84,13 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
   setValue,
   getValues,
 }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
 
   return (
     <Card
       componentId="codegen_no_dynamic_mlflow_web_js_src_experiment_tracking_pages_experiment_scorers_scorercardrenderer_85"
       css={{
-        padding: theme.spacing.md,
+        padding: 'var(--db-space-4)',
         position: 'relative',
         width: '100%',
         boxSizing: 'border-box',
@@ -102,7 +103,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
         css={{
           display: 'grid',
           gridTemplateColumns: 'auto 1fr auto',
-          gap: theme.spacing.xs,
+          gap: 'var(--db-space-1)',
           alignItems: 'flex-start',
         }}
       >
@@ -113,12 +114,12 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
           type="tertiary"
           onClick={onExpandToggle}
           css={{
-            padding: theme.spacing.xs,
+            padding: 'var(--db-space-1)',
           }}
           disabled={false}
         />
-        <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
-          <div css={{ display: 'flex', alignItems: 'flex-start', gap: theme.spacing.sm }}>
+        <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
+          <div css={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--db-space-2)' }}>
             <Typography.Title level={4} css={{ margin: 0, marginBottom: '0 !important' }}>
               {scorer.name}
             </Typography.Title>
@@ -130,17 +131,18 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
               {getTypeDisplayName(scorer, intl)}
             </Tag>
           </div>
+          {feedbackCount !== undefined && <ScorerFeedbackCount count={feedbackCount} />}
           {/* Metadata such as sample rate, filter string and version - only show when collapsed */}
           {!isExpanded && (!isNil(scorer.sampleRate) || scorer.filterString || !isNil(scorer.version)) ? (
             <div
               css={{
                 display: 'flex',
-                gap: theme.spacing.sm,
+                gap: 'var(--db-space-2)',
                 alignItems: 'center',
               }}
             >
               {!isNil(scorer.sampleRate) && (
-                <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}>
+                <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)' }}>
                   <Typography.Hint>
                     <FormattedMessage defaultMessage="Sample rate:" description="Sample rate label for scorer" />
                   </Typography.Hint>
@@ -154,7 +156,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
                 </div>
               )}
               {!isNil(scorer.sampleRate) && scorer.filterString && (
-                <CircleIcon css={{ color: theme.colors.textSecondary, fontSize: '6px' }} />
+                <CircleIcon css={{ color: 'var(--db-text-subtle)', fontSize: '6px' }} />
               )}
               {scorer.filterString && (
                 <Typography.Hint>
@@ -177,7 +179,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
             </div>
           ) : null}
         </div>
-        <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs }}>
+        <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)' }}>
           <Tag
             componentId="mlflow.experiment-scorers.scorer-status-tag"
             color={getStatusTag(scorer, intl).color}
@@ -201,7 +203,7 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
         <div
           css={{
             gridColumn: '2 / -1',
-            marginTop: theme.spacing.md,
+            marginTop: 'var(--db-space-4)',
             cursor: 'auto',
           }}
           onClick={(e) => e.stopPropagation()}

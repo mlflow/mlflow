@@ -7,7 +7,7 @@ import {
   useWatch,
   useFormContext,
 } from 'react-hook-form';
-import { useDesignSystemTheme, Button, Alert } from '@databricks/design-system';
+import { Button, Alert } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 import { isRunningScorersEnabled } from '../../../common/utils/FeatureUtils';
 import {
@@ -35,6 +35,7 @@ interface ScorerFormRendererProps {
   };
   componentError: string | null;
   handleCancel: () => void;
+  cancelLabel?: React.ReactNode;
   isSubmitDisabled: boolean;
   experimentId: string;
   initialSelectedItemIds?: string[];
@@ -90,11 +91,11 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
   mutation,
   componentError,
   handleCancel,
+  cancelLabel,
   isSubmitDisabled,
   experimentId,
   initialSelectedItemIds,
 }) => {
-  const { theme } = useDesignSystemTheme();
   const [leftPaneWidth, setLeftPaneWidth] = useState(800);
   const resizablePaneRef = useRef<ModelTraceExplorerResizablePaneRef>(null);
   const isRunningScorersFeatureEnabled = isRunningScorersEnabled();
@@ -159,9 +160,9 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
                     overflowY: 'auto',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: theme.spacing.sm,
-                    paddingBottom: theme.spacing.md,
-                    paddingRight: theme.spacing.md,
+                    gap: 'var(--db-space-2)',
+                    paddingBottom: 'var(--db-space-4)',
+                    paddingRight: 'var(--db-space-4)',
                   }}
                 >
                   <ScorerFormContent
@@ -185,8 +186,8 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
                   overflow: 'hidden',
                   minHeight: 0,
                   height: '100%',
-                  paddingLeft: theme.spacing.md,
-                  borderLeft: `1px solid ${theme.colors.border}`,
+                  paddingLeft: 'var(--db-space-4)',
+                  borderLeft: '1px solid var(--db-border-base)',
                 }}
               >
                 <SampleScorerOutputPanelContainer
@@ -209,8 +210,8 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
             overflowY: 'auto',
             display: 'flex',
             flexDirection: 'column',
-            gap: theme.spacing.sm,
-            paddingBottom: theme.spacing.md,
+            gap: 'var(--db-space-2)',
+            paddingBottom: 'var(--db-space-4)',
           }}
         >
           <ScorerFormContent
@@ -229,11 +230,11 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
           display: 'flex',
           justifyContent: 'flex-end',
           alignItems: 'center',
-          gap: theme.spacing.sm,
-          paddingTop: theme.spacing.md,
+          gap: 'var(--db-space-2)',
+          paddingTop: 'var(--db-space-4)',
           position: 'sticky',
           bottom: 0,
-          backgroundColor: theme.colors.backgroundPrimary,
+          backgroundColor: 'var(--db-surface-base)',
         }}
       >
         {/* Error message - display with priority: local error first, then mutation error */}
@@ -255,7 +256,7 @@ const ScorerFormRenderer: React.FC<ScorerFormRendererProps> = ({
           componentId="codegen_no_dynamic_mlflow_web_js_src_experiment_tracking_pages_experiment_scorers_scorerformrenderer_293"
           onClick={handleCancel}
         >
-          <FormattedMessage defaultMessage="Cancel" description="Cancel button text" />
+          {cancelLabel ?? <FormattedMessage defaultMessage="Cancel" description="Cancel button text" />}
         </Button>
         {/* Hide submit button for custom-code in create mode since it's always disabled */}
         {!(scorerType === 'custom-code' && mode === SCORER_FORM_MODE.CREATE) && (

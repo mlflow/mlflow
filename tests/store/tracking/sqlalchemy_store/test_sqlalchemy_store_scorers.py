@@ -704,7 +704,8 @@ def test_get_sql_scorer_requires_the_exact_name(store: SqlAlchemyStore):
         assert store._get_sql_scorer_exact(session, 1, "judgé") is None
         assert store._get_sql_scorer_exact(session, 1, "judge") is case_variant
     assert find.call_args_list == [
-        mock.call(session, 1, name) for name in ["JUDGE", "judge ", "judgé", "judge"]
+        mock.call(session, 1, name, for_update=False)
+        for name in ["JUDGE", "judge ", "judgé", "judge"]
     ]
 
 
