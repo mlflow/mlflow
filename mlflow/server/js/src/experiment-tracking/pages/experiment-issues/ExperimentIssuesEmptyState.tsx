@@ -118,7 +118,7 @@ const IssueDetectionExampleBubbles = () => {
               justifySelf: 'start',
               opacity: 0.5,
               [`@container (min-width: ${theme.responsive.breakpoints.sm}px)`]: {
-                marginLeft: 'var(--db-space-8)',
+                marginLeft: `var(--db-space-8, ${theme.spacing.xl}px)`,
               },
             }}
           >

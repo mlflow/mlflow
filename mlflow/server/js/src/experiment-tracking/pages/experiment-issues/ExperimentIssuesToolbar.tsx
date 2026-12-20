@@ -185,7 +185,7 @@ export const ExperimentIssuesFilterControl = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              minHeight: 'var(--db-size-8)',
+              minHeight: `var(--db-size-8, ${theme.general.heightSm}px)`,
             }}
           >
             <Typography.Title level={4} withoutMargins>

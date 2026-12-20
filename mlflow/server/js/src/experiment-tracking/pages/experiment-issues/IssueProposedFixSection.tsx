@@ -134,7 +134,7 @@ export const IssueProposedFixSection = ({ experimentId, issue }: IssueProposedFi
             fontFamily: 'monospace',
             fontSize: 'var(--db-font-size-sm)',
             lineHeight: PROMPT_LINE_HEIGHT,
-            color: 'var(--db-text-base)',
+            color: `var(--db-text-base, ${theme.colors.textPrimary})`,
             whiteSpace: 'pre-wrap',
             overflowWrap: 'anywhere',
             ...(isExpanded
