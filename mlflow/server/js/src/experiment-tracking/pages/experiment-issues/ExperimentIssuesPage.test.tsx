@@ -152,6 +152,7 @@ describe('Experiment Issues', () => {
     renderPage(`?issueDetectionRun=${detectionRunId}&issueSearch=Run&issueSeverity=high&issueStatus=pending`);
 
     expect(await screen.findByText('2 results')).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Next steps' });
     expect(screen.getByText(`Run: ${detectionRunId}`)).toHaveAttribute('title', detectionRunId);
     expect(screen.queryByText('Run result B')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
@@ -174,6 +175,7 @@ describe('Experiment Issues', () => {
     issues[0].source_run_id = 'run-first';
     renderPage('?issueStatus=all&issueDetectionRun=run-first&issueSearch=response');
     expect(await screen.findByText('1 result')).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Next steps' });
     await userEvent.click(screen.getByRole('button', { name: 'Filter issues' }));
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     await waitFor(() => expect(screen.queryByText('Run: run-first')).not.toBeInTheDocument());
@@ -187,6 +189,7 @@ describe('Experiment Issues', () => {
     async (runId) => {
       renderPage(`?issueDetectionRun=${encodeURIComponent(runId)}`);
       expect(await screen.findByText('2 results')).toBeInTheDocument();
+      await screen.findByRole('button', { name: 'Next steps' });
       expect(searches.every((body) => !body['filter_string'])).toBe(true);
       expect(screen.queryByText(/^Run: /)).not.toBeInTheDocument();
     },
