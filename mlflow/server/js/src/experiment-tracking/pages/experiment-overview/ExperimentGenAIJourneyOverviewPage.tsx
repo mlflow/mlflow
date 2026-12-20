@@ -33,7 +33,6 @@ import { GenAIOverviewTraceActivityChart } from './components/GenAIOverviewTrace
 import { GenAIOverviewStaleIssueDetectionAlert } from './components/GenAIOverviewStaleIssueDetectionAlert';
 import { ManualTracingSetupLink, TracingSetup } from './components/GenAIOverviewTracingSetup';
 import type { GenAIOverviewChartContext, GenAIOverviewStageStatus } from './genAIOverview.types';
-import { useExperimentContainsTraces } from '../../components/traces/hooks/useExperimentContainsTraces';
 import { IssueDetectionModal } from '../../components/experiment-page/components/traces-v3/IssueDetectionModal';
 import { useGenAIOverviewIssueDetectionProgress } from './hooks/useGenAIOverviewIssueDetectionProgress';
 import { OverviewTab } from './hooks/useOverviewTab';
@@ -127,7 +126,6 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
   const isIssueDetectionEnabled = shouldEnableIssueDetection();
   const isExperimentIssuesTabEnabled = shouldEnableExperimentIssuesTab();
   const useRollingSevenDayRange = false;
-  const overviewTimeLabel = 'LAST_30_DAYS';
   const { canUseAssistant, openPanel, prefillPrompt, sendMessageWhenReady } = useAssistant();
   const { state: traceState, retry: retryTraceQuery } = useGenAIOverviewTraceState(
     experimentId,
@@ -167,22 +165,19 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
     }
   }, [issueDetectionPhase, refetchAnalyzeState]);
   const isIssueDetectionInProgress = issueDetectionPhase === 'starting' || issueDetectionPhase === 'running';
-  const isTracingOnboardingCandidate = traceState.status === 'empty' || traceState.status === 'unavailable';
-  const { containsTraces, isLoading: isCheckingTraceHistory } = useExperimentContainsTraces({
-    experimentId,
-    enabled: isTracingOnboardingCandidate,
-  });
+  const hasOlderTraces = traceState.status === 'empty' && traceState.hasOlderTraces;
+  const yearRange = traceState.status === 'ready' ? traceState.yearRange : undefined;
+  const activeTraceTimeLabel = yearRange ? 'LAST_YEAR' : hasOlderTraces ? 'ALL' : 'LAST_30_DAYS';
   const tracesRoute = useMemo(() => {
     const searchParams = new URLSearchParams(search);
-    searchParams.set('startTimeLabel', overviewTimeLabel);
+    searchParams.set('startTimeLabel', activeTraceTimeLabel);
     searchParams.delete('startTime');
     searchParams.delete('endTime');
     searchParams.delete('page');
     return `${Routes.getExperimentPageTabRoute(experimentId, ExperimentPageTabName.Traces)}?${searchParams.toString()}`;
-  }, [experimentId, overviewTimeLabel, search]);
-  const isResolvingOverviewState =
-    traceState.status === 'loading' || (isTracingOnboardingCandidate && isCheckingTraceHistory);
-  const showTracingOnboarding = isTracingOnboardingCandidate && !isCheckingTraceHistory && !containsTraces;
+  }, [activeTraceTimeLabel, experimentId, search]);
+  const showTracingOnboarding = traceState.status === 'empty' && !hasOlderTraces;
+  const hasTraces = traceState.status === 'ready' || hasOlderTraces;
   const issueDetectionTraces = useDetectionTraceIds(experimentId, isIssueDetectionModalOpen);
   const scorersRoute = Routes.getExperimentPageTabRoute(experimentId, ExperimentPageTabName.Judges);
   const qualityDashboardRoute = generatePath(RoutePaths.experimentPageTabDashboard, {
@@ -190,7 +185,11 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
     overviewTab: OverviewTab.Quality,
   });
 
-  const traceCaption = <FormattedMessage defaultMessage="traces" description="Trace step caption" />;
+  const traceCaption = yearRange ? (
+    <FormattedMessage defaultMessage="traces in last year" description="Trace stage caption for the previous year" />
+  ) : (
+    <FormattedMessage defaultMessage="traces" description="Trace step caption" />
+  );
   const issueCaption = <FormattedMessage defaultMessage="issues" description="Analyze step caption" />;
 
   const defaultTraceDescription = (
@@ -239,9 +238,31 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
             </Button>
           ),
         };
+      case 'empty':
+        return hasOlderTraces
+          ? {
+              description: (
+                <FormattedMessage
+                  defaultMessage="No traces in the last year."
+                  description="The experiment has older traces"
+                />
+              ),
+              action: (
+                <Button
+                  componentId="mlflow.genai-overview.view-all-traces"
+                  size="small"
+                  onClick={() => navigate(tracesRoute)}
+                >
+                  <FormattedMessage
+                    defaultMessage="View all traces"
+                    description="Open the Traces tab without a start time"
+                  />
+                </Button>
+              ),
+            }
+          : { description: defaultTraceDescription };
       case 'loading':
       case 'ready':
-      case 'empty':
       case 'unavailable':
         return { description: defaultTraceDescription };
     }
@@ -262,18 +283,17 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
     openPanel();
     prefillPrompt(prompt);
   };
-  const primaryStage =
-    traceState.status === 'empty'
-      ? 'trace'
-      : traceState.status === 'ready'
-        ? analyzeState.status !== 'completed'
-          ? 'analyze'
-          : evalState.status !== 'ready'
-            ? 'eval'
-            : monitorState.status !== 'ready'
-              ? 'monitor'
-              : undefined
-        : undefined;
+  const primaryStage = showTracingOnboarding
+    ? 'trace'
+    : hasTraces
+      ? analyzeState.status !== 'completed'
+        ? 'analyze'
+        : evalState.status !== 'ready'
+          ? 'eval'
+          : monitorState.status !== 'ready'
+            ? 'monitor'
+            : undefined
+      : undefined;
   const analyzeCardState = useMemo<GenAIOverviewStageStatus>(() => {
     switch (analyzeState.status) {
       case 'loading':
@@ -421,7 +441,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
           description="Analyze overview documentation button shown when issue detection is unavailable"
         />
       </Button>
-    ) : traceState.status === 'ready' ? (
+    ) : hasTraces ? (
       <Button
         componentId="mlflow.genai-overview.detect-issues"
         type={primaryStage === 'analyze' ? 'primary' : undefined}
@@ -433,7 +453,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
       </Button>
     ) : undefined;
 
-  if (isResolvingOverviewState) {
+  if (traceState.status === 'loading') {
     return (
       <main
         css={{
@@ -647,6 +667,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                   traceState.status === 'ready' ? (
                     <GenAIOverviewTraceActivityChart
                       activity={traceState.activity}
+                      yearRange={yearRange}
                       experimentId={experimentId}
                       onAskAssistant={canUseAssistant ? setPromptChartContext : undefined}
                     />

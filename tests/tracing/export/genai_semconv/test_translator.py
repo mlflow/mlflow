@@ -100,6 +100,27 @@ def test_translate_token_usage():
     assert result[GenAiSemconvKey.USAGE_OUTPUT_TOKENS] == 50
 
 
+def test_translate_cache_token_usage():
+    usage = {
+        "input_tokens": 5802,
+        "output_tokens": 377,
+        "total_tokens": 6179,
+        "cache_read_input_tokens": 4096,
+        "cache_creation_input_tokens": 519,
+    }
+    span = _make_span(
+        attributes={
+            SpanAttributeKey.SPAN_TYPE: json.dumps("CHAT_MODEL"),
+            SpanAttributeKey.CHAT_USAGE: json.dumps(usage),
+        }
+    )
+    result = _translate_universal_attributes(span)
+    assert result[GenAiSemconvKey.USAGE_INPUT_TOKENS] == 5802
+    assert result[GenAiSemconvKey.USAGE_OUTPUT_TOKENS] == 377
+    assert result["gen_ai.usage.cache_read.input_tokens"] == 4096
+    assert result["gen_ai.usage.cache_write.input_tokens"] == 519
+
+
 def test_translate_tool_span_with_inputs_outputs():
     tool_input = {"query": "what is MLflow?"}
     tool_output = {"result": "MLflow is a platform..."}

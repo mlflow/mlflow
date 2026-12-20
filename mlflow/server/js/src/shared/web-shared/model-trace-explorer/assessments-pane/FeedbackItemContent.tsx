@@ -5,6 +5,7 @@ import { FileDocumentIcon, Typography, useDesignSystemTheme, NewWindowIcon } fro
 import { FormattedMessage } from '@databricks/i18n';
 import { GenAIMarkdownRenderer } from '../../genai-markdown-renderer/GenAIMarkdownRenderer';
 
+import { AssessmentScorerDetails } from './AssessmentScorerDetails';
 import { AssessmentDisplayValue } from './AssessmentDisplayValue';
 import { FeedbackErrorItem } from './FeedbackErrorItem';
 import { FeedbackHistoryModal } from './FeedbackHistoryModal';
@@ -180,6 +181,7 @@ export const FeedbackItemContent = ({ feedback }: { feedback: FeedbackAssessment
           </div>
         </div>
       )}
+      <AssessmentScorerDetails assessment={feedback} />
       {shouldShowCostSection && (
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
           <Typography.Text size="sm" color="secondary">

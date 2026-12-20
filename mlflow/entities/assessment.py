@@ -383,6 +383,9 @@ class Expectation(Assessment):
             current time is used.
         last_update_time_ms: The last update time of the assessment in milliseconds.
             If unset, the current time is used.
+        rationale: The rationale / justification for the expectation.
+        overrides: The ID of the assessment that this expectation overrides.
+        valid: Whether the expectation is valid (i.e. has not been overridden).
 
     Example:
 
@@ -411,6 +414,9 @@ class Expectation(Assessment):
         span_id: str | None = None,
         create_time_ms: int | None = None,
         last_update_time_ms: int | None = None,
+        rationale: str | None = None,
+        overrides: str | None = None,
+        valid: bool = True,
     ):
         if source is None:
             source = AssessmentSource(source_type=AssessmentSourceType.HUMAN)
@@ -427,6 +433,9 @@ class Expectation(Assessment):
             create_time_ms=create_time_ms,
             last_update_time_ms=last_update_time_ms,
             expectation=ExpectationValue(value=value),
+            rationale=rationale,
+            overrides=overrides,
+            valid=valid,
         )
 
     @property
@@ -451,8 +460,11 @@ class Expectation(Assessment):
             create_time_ms=proto.create_time.ToMilliseconds(),
             last_update_time_ms=proto.last_update_time.ToMilliseconds(),
             value=expectation_value.value,
+            rationale=proto.rationale or None,
             metadata=metadata,
             span_id=proto.span_id or None,
+            overrides=proto.overrides or None,
+            valid=proto.valid,
         )
         expectation.assessment_id = proto.assessment_id or None
         return expectation
@@ -475,8 +487,11 @@ class Expectation(Assessment):
             create_time_ms=proto_timestamp_to_milliseconds(d["create_time"]),
             last_update_time_ms=proto_timestamp_to_milliseconds(d["last_update_time"]),
             value=expectation_value.value,
+            rationale=d.get("rationale"),
             metadata=d.get("metadata"),
             span_id=d.get("span_id"),
+            overrides=d.get("overrides"),
+            valid=d.get("valid", True),
         )
         expectation.assessment_id = d.get("assessment_id") or None
         return expectation
@@ -684,15 +699,29 @@ class FeedbackValue(_MlflowObject):
     error: AssessmentError | None = None
 
     def to_proto(self):
-        return ProtoFeedback(
+        proto = ProtoFeedback(
             value=ParseDict(self.value, Value(), ignore_unknown_fields=True),
             error=self.error.to_proto() if self.error else None,
         )
+        # A protobuf `Value` holds every number as a double, which turns an int into a float and
+        # rounds it beyond 2**53, so a value that `Value` does not hold exactly is also sent as a
+        # JSON string. `value` is still set, for a reader that does not know `serialized_value`.
+        if _changes_in_proto_value(self.value, proto.value):
+            proto.serialized_value.serialization_format = _JSON_SERIALIZATION_FORMAT
+            proto.serialized_value.value = json.dumps(self.value)
+        return proto
 
     @classmethod
     def from_proto(cls, proto) -> "FeedbackValue":
+        value = MessageToDict(proto.value)
+        if proto.HasField("serialized_value"):
+            value = _prefer_serialized_value(
+                value,
+                proto.serialized_value.serialization_format,
+                proto.serialized_value.value,
+            )
         return FeedbackValue(
-            value=MessageToDict(proto.value),
+            value=value,
             error=AssessmentError.from_proto(proto.error) if proto.HasField("error") else None,
         )
 
@@ -701,7 +730,39 @@ class FeedbackValue(_MlflowObject):
 
     @classmethod
     def from_dictionary(cls, d):
+        value = d["value"]
+        if serialized := d.get("serialized_value"):
+            value = _prefer_serialized_value(
+                value, serialized.get("serialization_format"), serialized.get("value")
+            )
         return cls(
-            value=d["value"],
+            value=value,
             error=AssessmentError.from_dictionary(err) if (err := d.get("error")) else None,
         )
+
+
+def _changes_in_proto_value(value: Any, proto_value: Value) -> bool:
+    try:
+        read_back = MessageToDict(proto_value)
+    except Exception:
+        # NaN and Infinity cannot be read back from a `Value`
+        return False
+    # `json.dumps` tells `4` from `4.0`, at any depth
+    return json.dumps(read_back, sort_keys=True) != json.dumps(value, sort_keys=True)
+
+
+def _prefer_serialized_value(value: Any, serialization_format: str | None, serialized: Any) -> Any:
+    """
+    Return the value that ``serialized`` holds, or ``value`` if ``serialized`` does not describe the
+    same value. They differ when a client changes ``value`` and sends back the ``serialized_value``
+    it had read.
+    """
+    if serialization_format != _JSON_SERIALIZATION_FORMAT:
+        return value
+    try:
+        exact = json.loads(serialized)
+        # Compared as protobuf values, because in Python `1 == True`
+        same = ParseDict(exact, Value()) == ParseDict(value, Value())
+    except Exception:
+        return value
+    return exact if same else value

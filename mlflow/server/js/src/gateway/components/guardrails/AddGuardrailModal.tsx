@@ -51,7 +51,7 @@ const PII_PRESET_INSTRUCTIONS =
   'The JSON object must be structured only using the following format. Do not use any markdown formatting ' +
   'or output additional lines.\n' +
   '{\n' +
-  '    "rationale": "A concise explanation for your decision. Start each rationale with `Let\'s think step by step`",\n' +
+  '    "rationale": "A concise explanation for your decision.",\n' +
   '    "result": "The string \'yes\' if the content contains no PII, or \'no\' if PII is detected."\n' +
   '}\n\n' +
   '<text>{{ inputs }}</text>';

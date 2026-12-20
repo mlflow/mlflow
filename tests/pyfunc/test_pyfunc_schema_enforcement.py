@@ -31,6 +31,7 @@ from mlflow.pyfunc.scoring_server import is_unified_llm_input
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 from mlflow.types import ColSpec, DataType, ParamSchema, ParamSpec, Schema, TensorSpec
 from mlflow.types.schema import AnyType, Array, Map, Object, Property
+from mlflow.types.utils import _infer_param_schema
 from mlflow.utils.proto_json_utils import dump_input_data
 
 from tests.helper_functions import pyfunc_scoring_endpoint
@@ -974,6 +975,98 @@ def test_schema_enforcement_for_optional_columns():
         _enforce_schema(pd_data, signature.inputs)
 
 
+@pytest.mark.parametrize("first_row", [{"a": 1}, {"a": 1, "b": None}])
+@pytest.mark.parametrize(
+    ("value", "dtype"),
+    [(3, DataType.long), (2**53 - 1, DataType.long), (np.int32(-(2**31)), DataType.integer)],
+)
+def test_inferred_signature_accepts_optional_integer_column(first_row, value, dtype):
+    data = [first_row, {"a": 2, "b": value}]
+    signature = infer_signature(data)
+
+    assert signature.inputs == Schema([
+        ColSpec(DataType.long, "a"),
+        ColSpec(dtype, "b", required=False),
+    ])
+    pd.testing.assert_frame_equal(_enforce_schema(data, signature.inputs), pd.DataFrame(data))
+
+
+@pytest.mark.parametrize(
+    ("dtype", "values"),
+    [
+        (DataType.long, [3.0]),
+        (DataType.long, [None, 3.5]),
+        (DataType.long, [None, np.inf]),
+        (DataType.long, [None, 2**53 + 1]),
+        (DataType.integer, [None, 2**31]),
+        (DataType.integer, [None, -(2**31) - 1]),
+    ],
+)
+def test_optional_integer_column_rejects_unsafe_floats(dtype, values):
+    schema = Schema([ColSpec(dtype, "b", required=False)])
+    with pytest.raises(MlflowException, match="Incompatible input types for column b"):
+        _enforce_schema(pd.DataFrame({"b": values}), schema)
+
+
+@pytest.fixture
+def optional_integer_model_path(tmp_path):
+    class IdentityModel(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    example = [{"a": 1}, {"a": 2, "b": 3}]
+    path = tmp_path / "model"
+    mlflow.pyfunc.save_model(
+        path=path, python_model=IdentityModel(), input_example=example, pip_requirements=[]
+    )
+    return path
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [{"a": 1}, {"a": 2, "b": 3}],
+        [{"a": 1}],
+        [{"a": 2, "b": 3}],
+    ],
+    ids=["partially-missing", "omitted", "fully-populated"],
+)
+def test_optional_integer_column_in_saved_input_example(optional_integer_model_path, data):
+    model = mlflow.pyfunc.load_model(optional_integer_model_path)
+    assert model.metadata.signature is not None
+    assert model.metadata.signature.inputs == Schema([
+        ColSpec(DataType.long, "a"),
+        ColSpec(DataType.long, "b", required=False),
+    ])
+    pd.testing.assert_frame_equal(model.predict(data), pd.DataFrame(data))
+
+
+@pytest.mark.parametrize("format_key", ["dataframe_records", "dataframe_split"])
+@pytest.mark.parametrize(("value", "status_code"), [(3, 200), (3.5, 400)])
+def test_optional_integer_column_in_dataframe_requests(
+    optional_integer_model_path, format_key, value, status_code
+):
+    if format_key == "dataframe_records":
+        data = [{"a": 1}, {"a": 2, "b": value}]
+    else:
+        data = {"columns": ["a", "b"], "data": [[1, None], [2, value]]}
+
+    response = score_model_in_process(
+        optional_integer_model_path,
+        data=json.dumps({format_key: data}),
+        content_type=pyfunc_scoring_server.CONTENT_TYPE_JSON,
+    )
+
+    assert response.status_code == status_code, response.content
+    if status_code == 200:
+        pd.testing.assert_frame_equal(
+            pd.DataFrame(response.json()["predictions"]),
+            pd.DataFrame({"a": [1, 2], "b": [None, 3]}),
+        )
+    else:
+        assert "Incompatible input types for column b" in response.json()["message"]
+
+
 def test_schema_enforcement_for_list_inputs_back_compatibility_check():
     # Test Dict[str, scalar or List[str]]
     test_signature = {
@@ -1371,6 +1464,16 @@ def test_enforce_params_schema_add_default_values():
         in mock_warning.call_args[0][0]
     )
     assert loaded_predict == ["string", [1, 2, 3]]
+
+
+def test_enforce_params_schema_default_values_are_not_shared_across_calls():
+    schema = _infer_param_schema({"filters": {"customer": "any"}, "stop": ["a"]})
+
+    params = _enforce_params_schema(None, schema)
+    params["filters"]["customer"] = "acme"
+    params["stop"].append("b")
+
+    assert _enforce_params_schema(None, schema) == {"filters": {"customer": "any"}, "stop": ["a"]}
 
 
 def test_enforce_params_schema_errors():
