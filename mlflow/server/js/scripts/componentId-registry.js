@@ -1128,7 +1128,12 @@ module.exports = {
   // -- mlflow.experiment-issues --
   "mlflow.experiment-issues.cancel-detection": "",
   "mlflow.experiment-issues.detail.category": "",
+  "mlflow.experiment-issues.detail.proposed-fix.base-branch": "",
   "mlflow.experiment-issues.detail.proposed-fix.copy": "",
+  "mlflow.experiment-issues.detail.proposed-fix.fix-branch": "",
+  "mlflow.experiment-issues.detail.proposed-fix.open-pull-request": "",
+  "mlflow.experiment-issues.detail.proposed-fix.pull-request-dialog": "",
+  "mlflow.experiment-issues.detail.proposed-fix.repository-url": "",
   "mlflow.experiment-issues.detail.proposed-fix.toggle": "",
   "mlflow.experiment-issues.detail.status": "",
   "mlflow.experiment-issues.detail.status.reject": "",
