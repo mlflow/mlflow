@@ -45,6 +45,10 @@ import {
   type ModelTrace,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
+import {
+  ModelTraceExplorerContentExpansionProvider,
+  useModelTraceExplorerContentExpansion,
+} from '@databricks/web-shared/model-trace-explorer/ModelTraceExplorerContentExpansionContext';
 // Not re-exported from the model-trace-explorer barrel in OSS — import from their modules.
 import { AssessmentPaneToggle } from '@databricks/web-shared/model-trace-explorer/v2/assessments-pane/AssessmentPaneToggle';
 import {
@@ -588,6 +592,30 @@ const SessionDrawerLoadingSkeleton = () => {
   );
 };
 
+const SessionConversationToggleAllButton = () => {
+  const expansion = useModelTraceExplorerContentExpansion();
+  return (
+    <Button
+      componentId="mlflow.traces-v4.session-toggle-all-messages"
+      size="small"
+      disabled={!expansion?.hasExpandableItems}
+      onClick={expansion?.toggleAll}
+    >
+      {expansion?.allExpanded ? (
+        <FormattedMessage
+          defaultMessage="Collapse all"
+          description="Collapse all truncated messages in the session drawer"
+        />
+      ) : (
+        <FormattedMessage
+          defaultMessage="Expand all"
+          description="Expand all truncated messages in the session drawer"
+        />
+      )}
+    </Button>
+  );
+};
+
 const SessionConversationPane = ({
   sessionId,
   sessionLabel,
@@ -625,7 +653,7 @@ const SessionConversationPane = ({
     [firstTraceInfo?.assessments],
   );
 
-  const conversation = (
+  const conversationContent = (
     <div css={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden' }}>
       <div
         css={{
@@ -664,12 +692,11 @@ const SessionConversationPane = ({
           </Typography.Text>
         </Tooltip>
         {sessionLabel === undefined && (
-          <>
-            <CopyActionButton copyText={sessionId} componentId="mlflow.traces-v4.session-copy-id" />
-            <div css={{ flex: 1 }} />
-            <AssessmentPaneToggle assessmentCount={sessionAssessments.length} />
-          </>
+          <CopyActionButton copyText={sessionId} componentId="mlflow.traces-v4.session-copy-id" />
         )}
+        <div css={{ flex: 1 }} />
+        <SessionConversationToggleAllButton />
+        {sessionLabel === undefined && <AssessmentPaneToggle assessmentCount={sessionAssessments.length} />}
       </div>
       {sessionMetrics && shouldEnableAssessmentsInSessions() && (
         <div css={{ padding: `${theme.spacing.sm}px ${theme.spacing.md}px 0` }}>
@@ -696,6 +723,11 @@ const SessionConversationPane = ({
     </div>
   );
 
+  const conversation = (
+    <ModelTraceExplorerContentExpansionProvider key={sessionId}>
+      {conversationContent}
+    </ModelTraceExplorerContentExpansionProvider>
+  );
   if (sessionLabel !== undefined || !assessmentsPaneExpanded || !firstTraceInfo) {
     return conversation;
   }
