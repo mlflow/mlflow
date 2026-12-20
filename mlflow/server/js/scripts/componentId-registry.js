@@ -545,6 +545,14 @@ module.exports = {
   "workspace_selector": "",
   "workspace_selector.tooltip": "",
 
+  // -- mlflow.ai-filter --
+  "mlflow.ai-filter.dialog": "",
+  "mlflow.ai-filter.error": "",
+  "mlflow.ai-filter.generate": "",
+  "mlflow.ai-filter.open": "",
+  "mlflow.ai-filter.open-tooltip": "",
+  "mlflow.ai-filter.request": "",
+
   // -- mlflow.artifact_view --
   "mlflow.artifact_view.download_artifact": "",
   "mlflow.artifact_view.markdown_render_mode": "",
@@ -1010,6 +1018,9 @@ module.exports = {
   "mlflow.eval_run_details.comparisons.run_selector_trigger": "",
   "mlflow.eval_run_details.exit_compare": "",
   "mlflow.eval_run_details.overview.agent_digest_tooltip": "",
+  "mlflow.eval_run_details.overview.artifact_link": "",
+  "mlflow.eval_run_details.overview.artifact_tooltip": "",
+  "mlflow.eval_run_details.overview.artifacts_view_all": "",
   "mlflow.eval_run_details.overview.dataset_link": "",
   "mlflow.eval_run_details.overview.dataset_tooltip": "",
   "mlflow.eval_run_details.overview.logged_model_link": "",
@@ -1225,6 +1236,7 @@ module.exports = {
   "mlflow.experiment-scorers.linked-version-unavailable": "",
   "mlflow.experiment-scorers.list-element-type-select": "",
   "mlflow.experiment-scorers.model-input": "",
+  "mlflow.experiment-scorers.name-filter": "",
   "mlflow.experiment-scorers.name-input": "",
   "mlflow.experiment-scorers.new-custom-code-scorer-menu-item": "",
   "mlflow.experiment-scorers.new-scorer-button": "",
@@ -1233,6 +1245,7 @@ module.exports = {
   "mlflow.experiment-scorers.selected-scorer-not-found": "",
   "mlflow.experiment-scorers.switch-to-endpoint-link": "",
   "mlflow.experiment-scorers.switch-to-manual-link": "",
+  "mlflow.experiment-scorers.tag": "",
   "mlflow.experiment-scorers.traces-view-create-judge": "",
   "mlflow.experiment-scorers.traces-view-judge-error": "",
   "mlflow.experiment-scorers.traces-view-judge-gateway-disabled": "",

@@ -8,6 +8,10 @@ import {
   SplitButton,
   DropdownMenu,
   Checkbox,
+  Input,
+  LegacySelect,
+  SearchIcon,
+  Typography,
 } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
 import ScorerCardContainer from './ScorerCardContainer';
@@ -19,6 +23,7 @@ import { useGetScheduledScorers } from './hooks/useGetScheduledScorers';
 import { useSelectedScorer } from './hooks/useSelectedScorer';
 import { LinkedScorerVersion } from './LinkedScorerVersion';
 import { SCORER_FORM_MODE } from './constants';
+import { matchesScorerFilters, scorerTagOptions } from './utils/scorerFilters';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
 import {
   AggregationType,
@@ -41,6 +46,8 @@ interface ExperimentScorersContentContainerProps {
 const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContainerProps> = ({ experimentId }) => {
   const intl = useIntl();
   const [isModalVisible, setIsModalVisible] = useState(false);
+  const [nameFilter, setNameFilter] = useState('');
+  const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [initialScorerType, setInitialScorerType] = useState<ScorerFormData['scorerType']>('llm');
   const [selectedNames, setSelectedNames] = useState<string[]>([]);
   const [failedNames, setFailedNames] = useState<string[]>([]);
@@ -78,7 +85,8 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
   const isLoading = scheduledScorersResult.isLoading;
   const isError = scheduledScorersResult.isError;
   const error = scheduledScorersResult.error;
-  const selectedScorers = scorers.filter((scorer) => selectedNames.includes(scorer.name));
+  const visibleScorers = scorers.filter((scorer) => matchesScorerFilters(scorer, nameFilter, tagFilter));
+  const selectedScorers = visibleScorers.filter((scorer) => selectedNames.includes(scorer.name));
 
   useEffect(() => {
     const availableScorers = scheduledScorersResult.data?.scheduledScorers;
@@ -215,6 +223,18 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
     );
   }
 
+  const tagOptions = [
+    ...new Map(scorers.flatMap(({ tags }) => scorerTagOptions(tags)).map((option) => [option.value, option])).values(),
+  ].sort((a, b) => a.label.localeCompare(b.label));
+  const searchLabel = intl.formatMessage({
+    defaultMessage: 'Search by judge name',
+    description: 'Accessible label and placeholder for the judge name filter',
+  });
+  const tagsLabel = intl.formatMessage({
+    defaultMessage: 'Filter by tags',
+    description: 'Accessible label and placeholder for the judge tag filter',
+  });
+
   return (
     <div
       css={{
@@ -228,23 +248,51 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
       <div
         css={{
           display: 'flex',
-          justifyContent: scorers.length ? 'space-between' : 'flex-end',
+          justifyContent: 'space-between',
           alignItems: 'center',
+          flexWrap: 'wrap',
           gap: 'var(--db-space-2)',
           padding: 'var(--db-space-2)',
         }}
       >
         {scorers.length > 0 && (
+          <div css={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--db-space-2)' }}>
+            <Input
+              componentId="mlflow.experiment-scorers.name-filter"
+              prefix={<SearchIcon />}
+              aria-label={searchLabel}
+              placeholder={searchLabel}
+              value={nameFilter}
+              onChange={(event) => setNameFilter(event.target.value)}
+            />
+            {(tagOptions.length > 0 || tagFilter.length > 0) && (
+              <LegacySelect<string[]>
+                mode="multiple"
+                allowClear
+                aria-label={tagsLabel}
+                placeholder={tagsLabel}
+                value={tagFilter}
+                onChange={setTagFilter}
+                css={{ minWidth: 190, maxWidth: 480 }}
+                dangerouslySetAntdProps={{ showSearch: true }}
+                optionFilterProp="label"
+                options={tagOptions}
+              />
+            )}
+          </div>
+        )}
+        {visibleScorers.length > 0 && (
           <ScorerBulkActions
-            allSelected={selectedScorers.length === scorers.length}
+            allSelected={selectedScorers.length === visibleScorers.length}
             selected={selectedScorers}
-            onSelectAll={(checked) => changeSelection(checked ? scorers.map(({ name }) => name) : [])}
+            onSelectAll={(checked) => changeSelection(checked ? visibleScorers.map(({ name }) => name) : [])}
             isPending={isBulkPending}
             monitoringUnavailable={scheduledScorersResult.data?.onlineConfigsUnavailable}
             onAction={runBulkAction}
           />
         )}
         <SplitButton
+          css={{ marginLeft: 'auto' }}
           type="primary"
           icon={<PlusIcon />}
           componentId="mlflow.experiment-scorers.new-scorer-button"
@@ -299,7 +347,15 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
             width: '100%',
           }}
         >
-          {scorers.map((scorer) => (
+          {visibleScorers.length === 0 && scorers.length > 0 && (
+            <Typography.Text color="secondary" css={{ padding: 'var(--db-space-2)' }}>
+              <FormattedMessage
+                defaultMessage="No judges match your filters."
+                description="Shown when the judge search and tag filters match no judges"
+              />
+            </Typography.Text>
+          )}
+          {visibleScorers.map((scorer) => (
             <div key={scorer.name} css={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--db-space-2)' }}>
               <div css={{ paddingTop: 'var(--db-space-4)', paddingLeft: 'var(--db-space-2)' }}>
                 <Checkbox

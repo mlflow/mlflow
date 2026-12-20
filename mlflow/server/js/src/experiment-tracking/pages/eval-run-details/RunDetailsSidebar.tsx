@@ -2,6 +2,8 @@ import { ClassNames } from '@emotion/react';
 import type { ReactNode } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import {
+  FileIcon,
+  FolderIcon,
   InfoTooltip,
   NewWindowIcon,
   TableClockIcon,
@@ -15,7 +17,8 @@ import {
 } from '@databricks/design-system';
 import { Link } from '../../../common/utils/RoutingUtils';
 import Routes from '../../routes';
-import { DEFAULT_INLINE_DATASET_NAME } from '../../types';
+import { RunPageTabName } from '../../constants';
+import { DEFAULT_INLINE_DATASET_NAME, type ArtifactFileInfo } from '../../types';
 import { PROMPT_VERSION_QUERY_PARAM } from '../prompts/utils';
 import { getRegisteredScorerRoute } from '@databricks/web-shared/model-trace-explorer/routes';
 import { getEvaluationDatasetId } from './datasetLineage';
@@ -34,6 +37,8 @@ export interface RunDetailsStats {
 
 export interface RunDetailsSidebarProps {
   experimentId: string;
+  runUuid?: string;
+  artifacts?: ArtifactFileInfo[];
   createdBy?: string;
   createdAt?: number;
   dataset?: {
@@ -77,6 +82,8 @@ export interface DetailRowProps {
 
 /** Shown in a stat slot when the underlying metric is not present on the run. */
 const EM_DASH = '—';
+
+const MAX_SIDEBAR_ARTIFACTS = 10;
 
 const RUN_DETAILS_SIDEBAR_PREFERRED_WIDTH_PX = 320;
 const RUN_DETAILS_SIDEBAR_MIN_WIDTH_PX = 260;
@@ -280,6 +287,68 @@ const linkValueCss = {
   maxWidth: '100%',
 } as const;
 
+const ArtifactsSidebarSection = ({
+  experimentId,
+  runUuid,
+  artifacts,
+}: {
+  experimentId: string;
+  runUuid: string;
+  artifacts: ArtifactFileInfo[];
+}) => {
+  const { theme } = useDesignSystemTheme();
+  const artifactsTabRoute = Routes.getRunPageTabRoute(experimentId, runUuid, RunPageTabName.ARTIFACTS);
+  const artifactLinkCss = {
+    ...linkValueCss,
+    gap: theme.spacing.xs,
+    color: theme.colors.actionTertiaryTextDefault,
+  };
+
+  return (
+    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+      <div css={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing.sm }}>
+        <Typography.Text bold size="lg">
+          <FormattedMessage
+            defaultMessage="Artifacts"
+            description="Heading for the run's top-level artifacts in the evaluation run sidebar"
+          />
+        </Typography.Text>
+        <Link
+          componentId="mlflow.eval_run_details.overview.artifacts_view_all"
+          to={artifactsTabRoute}
+          target="_blank"
+          css={artifactLinkCss}
+        >
+          <FormattedMessage
+            defaultMessage="View all"
+            description="Link in the evaluation run sidebar that opens the run's artifacts tab in a new tab"
+          />
+          <NewWindowIcon aria-hidden="true" css={{ flexShrink: 0 }} />
+        </Link>
+      </div>
+      {artifacts.slice(0, MAX_SIDEBAR_ARTIFACTS).map((artifact) => (
+        <Link
+          key={artifact.path}
+          componentId="mlflow.eval_run_details.overview.artifact_link"
+          to={Routes.getRunPageRoute(experimentId, runUuid, artifact.path)}
+          target="_blank"
+          css={artifactLinkCss}
+        >
+          {artifact.is_dir ? (
+            <FolderIcon aria-hidden="true" css={{ flexShrink: 0 }} />
+          ) : (
+            <FileIcon aria-hidden="true" css={{ flexShrink: 0 }} />
+          )}
+          <TruncationTooltip componentId="mlflow.eval_run_details.overview.artifact_tooltip">
+            <span style={TRUNCATED_TEXT_LAYOUT_STYLE}>{artifact.path}</span>
+          </TruncationTooltip>
+          <NewWindowIcon aria-hidden="true" css={{ flexShrink: 0 }} />
+        </Link>
+      ))}
+    </div>
+  );
+};
+
 const DatasetSidebarValue = ({ name, isLink, isUnnamed }: { name: string; isLink: boolean; isUnnamed: boolean }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
@@ -432,6 +501,8 @@ const PromptSidebarLink = ({ experimentId, prompt }: { experimentId: string; pro
 
 export const RunDetailsSidebar = ({
   experimentId,
+  runUuid,
+  artifacts,
   createdBy,
   createdAt,
   dataset,
@@ -679,6 +750,10 @@ export const RunDetailsSidebar = ({
             </div>
           ))}
         </div>
+      )}
+
+      {runUuid && artifacts && artifacts.length > 0 && (
+        <ArtifactsSidebarSection experimentId={experimentId} runUuid={runUuid} artifacts={artifacts} />
       )}
 
       {tags.length > 0 && (

@@ -13,6 +13,7 @@ interface UseTracesV4UnifiedSearchParams {
   tagFilters: { key: string; value: string }[];
   setTagFilters: (filters: { key: string; value: string }[]) => void;
   searchInput: UseTracesV4SearchDraftResult | UseDebouncedSearchInputResult;
+  enableAiFilter?: boolean;
 }
 
 interface RenderSearchControlParams {
@@ -29,7 +30,9 @@ const isSameClause = (left: FilterClause, right: FilterClause) =>
   left.field === right.field &&
   left.key === right.key &&
   left.operator === right.operator &&
-  left.value === right.value;
+  left.value === right.value &&
+  left.values?.length === right.values?.length &&
+  (left.values?.every((value, index) => value === right.values?.[index]) ?? true);
 
 /**
  * State for the unified traces search, which shows the applied filters as pills inside the search box
@@ -41,6 +44,7 @@ export const useTracesV4UnifiedSearch = ({
   tagFilters,
   setTagFilters,
   searchInput,
+  enableAiFilter,
 }: UseTracesV4UnifiedSearchParams) => {
   const [searchMinimumWidth, setSearchMinimumWidth] = useState(340);
 
@@ -82,6 +86,14 @@ export const useTracesV4UnifiedSearch = ({
     [filterModel, searchFilterModel, setFilterModel, searchInput],
   );
 
+  const addAiFilters = (clauses: FilterClause[]) => {
+    const next = [...searchFilterModel];
+    for (const clause of clauses) {
+      if (!next.some((existing) => isSameClause(existing, clause))) next.push(clause);
+    }
+    setSearchFilters(next);
+  };
+
   const runTextSearch = useCallback(
     (text: string) => {
       searchInput.setInput(text);
@@ -108,6 +120,7 @@ export const useTracesV4UnifiedSearch = ({
       onRemoveFilter: (index: number) => setSearchFilters(searchFilterModel.filter((_, i) => i !== index)),
       onRunTextSearch: runTextSearch,
       onApplyFilter: addSearchFilter,
+      onApplyAiFilters: enableAiFilter ? addAiFilters : undefined,
       onMinimumWidthChange: setSearchMinimumWidth,
       inputRef,
       isSearchPending,

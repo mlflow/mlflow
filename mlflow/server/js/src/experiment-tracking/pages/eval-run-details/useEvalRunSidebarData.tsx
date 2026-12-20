@@ -12,6 +12,8 @@ import {
 // Not re-exported from the genai-traces-table barrel in OSS — import from its module.
 import { filterTracesByAssessmentSourceRunId } from '@databricks/web-shared/genai-traces-table/utils/TraceUtils';
 import { useGetRunQuery } from '../../components/run-page/hooks/useGetRunQuery';
+import { listArtifactsApi } from '../../actions';
+import type { ArtifactFileInfo, ArtifactListFilesResponse } from '../../types';
 import { aggregateEvalRunSidebarTraceStats } from './evalRunConfigurationData';
 import { buildEvalRunTraceFilter } from './useEvalRunTracesV4Controller';
 import { getConsistentScorerDigest, getConsistentScorerReference } from './scorerLineage';
@@ -48,6 +50,14 @@ const findValue = <V,>(
 export const useEvalRunSidebarData = ({ experimentId, runUuid }: UseEvalRunSidebarDataArgs): EvalRunSidebarData => {
   const intl = useIntl();
   const { data: run, loading: runLoading, apolloError, apiError } = useGetRunQuery({ runUuid });
+  const { data: artifacts } = useQuery({
+    queryKey: ['eval-run-sidebar-root-artifacts', runUuid],
+    queryFn: async (): Promise<ArtifactFileInfo[]> => {
+      const response = (await listArtifactsApi(runUuid).payload) as ArtifactListFilesResponse;
+      return response.files ?? [];
+    },
+    refetchOnWindowFocus: false,
+  });
   const traceLimit = getEvalTabTotalTracesLimit();
   const tracesQuery = useQuery({
     queryKey: [SEARCH_MLFLOW_TRACES_QUERY_KEY, 'eval-run-sidebar', experimentId, runUuid, traceLimit],
@@ -129,10 +139,12 @@ export const useEvalRunSidebarData = ({ experimentId, runUuid }: UseEvalRunSideb
   const sidebarProps = useMemo<RunDetailsSidebarProps>(
     () => ({
       ...runDetails,
+      runUuid,
+      artifacts,
       stats: sidebarStats,
       scorers,
     }),
-    [runDetails, sidebarStats, scorers],
+    [runDetails, runUuid, artifacts, sidebarStats, scorers],
   );
 
   return {

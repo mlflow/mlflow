@@ -16,7 +16,6 @@ import {
   Tooltip,
   Typography,
   useDesignSystemEventComponentCallbacks,
-  useDesignSystemTheme,
 } from '@databricks/design-system';
 import {
   ModelTraceExplorer,
@@ -65,7 +64,6 @@ const tryParseJson = (raw: string): { text: string; isJson: boolean } => {
  * 3. Everything else → markdown via GenAIMarkdownRenderer
  */
 const TraceContentBubble = ({ content, variant }: { content: string; variant: 'input' | 'output' }) => {
-  const { theme } = useDesignSystemTheme();
   const { text, isJson } = tryParseJson(content);
 
   const isInput = variant === 'input';
@@ -73,7 +71,7 @@ const TraceContentBubble = ({ content, variant }: { content: string; variant: 'i
     ? {
         maxWidth: '50%',
         padding: 'var(--db-space-2)',
-        backgroundColor: theme.isDarkMode ? theme.colors.blue800 : theme.colors.blue200,
+        backgroundColor: 'var(--db-accent-surface-subtle)',
         borderRadius: 'var(--db-shape-container-small)',
         fontSize: 'var(--db-font-size-sm)',
         wordBreak: 'break-word' as const,
@@ -81,7 +79,7 @@ const TraceContentBubble = ({ content, variant }: { content: string; variant: 'i
       }
     : {
         padding: 'var(--db-space-4)',
-        backgroundColor: theme.isDarkMode ? theme.colors.backgroundSecondary : theme.colors.white,
+        backgroundColor: 'var(--db-surface-base)',
         borderRadius: 'var(--db-shape-container-small)',
         fontSize: 'var(--db-font-size-sm)',
         lineHeight: 1.6,
@@ -114,7 +112,7 @@ const TraceContentBubble = ({ content, variant }: { content: string; variant: 'i
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
             fontSize: 'var(--db-font-size-sm)',
-            fontFamily: 'monospace',
+            fontFamily: 'var(--db-mono-font-family)',
           }}
         >
           {text}
@@ -196,7 +194,6 @@ export const FocusedReview = ({
   /** Re-check pending rows before advancing after a shared-queue status write. */
   resolveNextPendingItem?: (candidates: ReviewQueueItem[]) => Promise<{ nextItemKey?: string }>;
 }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { createReviewAssessmentAsync, isCreatingAssessment } = useCreateReviewAssessmentMutation();
 
@@ -302,8 +299,8 @@ export const FocusedReview = ({
   const totalCount = items.length;
   const percentage = totalCount > 0 ? Math.round((reviewedCount / totalCount) * 100) : 0;
   // Preserve one segment per trace while it stays readable, then switch to a continuous bar.
-  const filledColor = theme.colors.blue600;
-  const remainingColor = theme.isDarkMode ? theme.colors.blue800 : theme.colors.blue200;
+  const filledColor = 'var(--db-accent-surface)';
+  const remainingColor = 'var(--db-accent-surface-subtle)';
   const maxSegments = 20;
   const progressBarItems =
     totalCount > maxSegments
@@ -459,7 +456,7 @@ export const FocusedReview = ({
             <SegmentedProgressBar
               items={progressBarItems}
               percentage={totalCount > maxSegments ? percentage : undefined}
-              css={{ width: 240, height: theme.typography.fontSizeSm }}
+              css={{ width: 240, height: 'var(--db-size-3)' }}
             />
           </div>
           <div css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
@@ -626,7 +623,7 @@ export const FocusedReview = ({
             backgroundColor: 'var(--db-surface-base)',
             border: '1px solid var(--db-border-base)',
             borderRadius: 'var(--db-shape-container-small)',
-            boxShadow: theme.shadows.lg,
+            boxShadow: 'var(--db-elevation-low)',
             overflow: 'hidden',
           }}
         >
@@ -655,7 +652,7 @@ export const FocusedReview = ({
               schemas.map((schema) => {
                 const v = valueFor(schema.name);
                 const answered = isAnswered(v);
-                const unansweredColor = priorAnswersFetching ? theme.colors.border : theme.colors.yellow600;
+                const unansweredColor = priorAnswersFetching ? 'var(--db-border-base)' : 'var(--db-caution-text)';
                 return (
                   <div key={schema.schema_id} css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
                     <span
@@ -666,7 +663,7 @@ export const FocusedReview = ({
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        color: theme.colors.green600,
+                        color: 'var(--db-positive-text)',
                         flexShrink: 0,
                         marginTop: 2,
                       }}
@@ -674,7 +671,14 @@ export const FocusedReview = ({
                       {answered ? (
                         <CheckIcon css={{ fontSize: 16 }} />
                       ) : (
-                        <span css={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: unansweredColor }} />
+                        <span
+                          css={{
+                            width: 'var(--db-size-2)',
+                            height: 'var(--db-size-2)',
+                            borderRadius: '50%',
+                            backgroundColor: unansweredColor,
+                          }}
+                        />
                       )}
                     </span>
                     <div

@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObj
 import { flushSync } from 'react-dom';
 import { useIntl } from 'react-intl';
 import { type InputRef, useDesignSystemTheme } from '@databricks/design-system';
+import { AiFilterButton } from '../../../../AiFilterButton';
 import { UnifiedSearch, type UnifiedSearchOption } from '../../../../UnifiedSearch';
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import {
@@ -13,7 +14,7 @@ import {
   type TracesTableSearchDraft,
   type TraceFilterModel,
 } from '@databricks/web-shared/traces-table';
-import { useMlflowTraceFilterFields } from '../utils/filterModel';
+import { compileFilterModel, useMlflowTraceFilterFields } from '../utils/filterModel';
 import {
   buildTraceSearchFields,
   formatTraceSearchFieldName,
@@ -23,6 +24,9 @@ import {
 } from '../utils/traceSearchSuggestions';
 import { getTraceSearchQuerySuggestions, parseTraceSearchQuery } from '../utils/traceSearchQuery';
 
+const TRACE_FILTER_INSTRUCTIONS =
+  `Include all constraints in the request. For "failed traces slower than 5 seconds", return ["state = 'ERROR'", "latency > 5000"]. ` +
+  "Use trace filter syntax: state = 'ERROR' (states OK, ERROR or IN_PROGRESS), latency > 5000 (milliseconds), trace_name = 'checkout', input CONTAINS 'refund', output CONTAINS 'approved', span_name = 'lookup', tag.example = 'value', or metadata.example = 'value'. Each predicate has one field and one operator. Do not use SQL statements or OR.";
 const MAX_SUGGESTIONS = 5;
 const SEARCH_ICON_WIDTH = 24;
 const PILL_MAX_WIDTH = 200;
@@ -40,6 +44,7 @@ export interface TracesV4SearchProps {
   onClear: () => void;
   onSubmit: () => void;
   onApplyFilter: (clause: FilterClause) => void;
+  onApplyAiFilters?: (clauses: FilterClause[]) => void;
   filterModel?: TraceFilterModel;
   onRemoveFilter?: (index: number) => void;
   onOpenFilter?: (index?: number) => void;
@@ -125,6 +130,7 @@ export const TracesV4Search = ({
   onClear,
   onSubmit,
   onApplyFilter,
+  onApplyAiFilters,
   inputRef,
   suffix,
   isSearchPending,
@@ -435,6 +441,17 @@ export const TracesV4Search = ({
     ? textSearchPlaceholder
     : intl.formatMessage({ defaultMessage: 'Add a filter', description: 'Idle trace search placeholder' });
 
+  const parseAiFilter = (predicates: string[]) => {
+    const clauses = predicates.flatMap((predicate) => {
+      const parsed = parseTraceSearchQuery(predicate, fields, searchFields);
+      return parsed.clause ? [parsed.clause] : [];
+    });
+    if (compileFilterModel(clauses).length === predicates.length) {
+      return { filter: clauses, expression: clauses.map(clauseText).join(' AND ') };
+    }
+    return undefined;
+  };
+
   const chips = filterModel.flatMap((clause, index) =>
     isClauseComplete(clause)
       ? [
@@ -470,7 +487,20 @@ export const TracesV4Search = ({
       recentOptions={recentOptions}
       suggestions={suggestions}
       chips={chips}
-      suffix={suffix}
+      suffix={
+        onApplyAiFilters ? (
+          <>
+            {suffix}
+            <AiFilterButton
+              instructions={TRACE_FILTER_INSTRUCTIONS}
+              parseFilter={parseAiFilter}
+              onApply={onApplyAiFilters}
+            />
+          </>
+        ) : (
+          suffix
+        )
+      }
       inputRef={inputRef}
       pillRailRef={pillRailRef}
       alignDropdownToContainer

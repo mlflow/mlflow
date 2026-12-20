@@ -2219,6 +2219,10 @@
     "defaultMessage": "Tools",
     "description": "Section header for tool definitions inside the playground settings drawer"
   },
+  "4rdr3o": {
+    "defaultMessage": "Search by judge name",
+    "description": "Accessible label and placeholder for the judge name filter"
+  },
   "4teUQ8": {
     "defaultMessage": "Add traces to dataset",
     "description": "Title of the trace picker for adding records to an unnamed evaluation dataset"
@@ -5443,6 +5447,10 @@
     "defaultMessage": "Test",
     "description": "Column label for the regression test name column"
   },
+  "EcMvUJ": {
+    "defaultMessage": "Generated filter",
+    "description": "AI-generated search filter preview label"
+  },
   "EcjcgN": {
     "defaultMessage": "Metrics",
     "description": "Label for the ungrouped metrics column group in the logged model column selector"
@@ -5938,6 +5946,10 @@
   "GFAm1C": {
     "defaultMessage": "A view named \"{name}\" already exists. Choose a different name.",
     "description": "Error shown when saving an experiment view whose name is already taken"
+  },
+  "GFLimc": {
+    "defaultMessage": "Apply filter",
+    "description": "Apply the AI-generated search filter"
   },
   "GFtcTz": {
     "defaultMessage": "server.json editor",
@@ -7018,6 +7030,10 @@
   "JXPCpU": {
     "defaultMessage": "This is an estimate",
     "description": "Tooltip explaining that trace cost totals are estimates"
+  },
+  "JXk+4C": {
+    "defaultMessage": "Filter with AI",
+    "description": "AI search filter dialog title"
   },
   "JYVQuV": {
     "defaultMessage": "Run ID",
@@ -9627,6 +9643,10 @@
     "defaultMessage": "Scan your traces to surface failure modes, quality regressions, and cost anomalies, then triage and fix them in one place.",
     "description": "Experiment issues tab > Empty state description before detection has been run"
   },
+  "RMl4d2": {
+    "defaultMessage": "View all",
+    "description": "Link in the evaluation run sidebar that opens the run's artifacts tab in a new tab"
+  },
   "RNxPRF": {
     "defaultMessage": "{column} {outcome} in {run}",
     "description": "Evaluation comparison outcome filter summary"
@@ -10515,6 +10535,10 @@
     "defaultMessage": "Examples:",
     "description": "Text header for examples of mlflow search syntax"
   },
+  "U3gtsH": {
+    "defaultMessage": "No judges match your filters.",
+    "description": "Shown when the judge search and tag filters match no judges"
+  },
   "U4ox5k": {
     "defaultMessage": "Experiments",
     "description": "Sidebar link for experiments tab"
@@ -10626,6 +10650,10 @@
   "URGtLz": {
     "defaultMessage": "Tool Performance Summary",
     "description": "Title for the tool performance summary section"
+  },
+  "URVry/": {
+    "defaultMessage": "Artifacts",
+    "description": "Heading for the run's top-level artifacts in the evaluation run sidebar"
   },
   "USJvtX": {
     "defaultMessage": "Automatic evaluation is only available for judges that use gateway endpoints.",
@@ -11399,6 +11427,10 @@
     "defaultMessage": "Remove filter {filter}",
     "description": "Remove an applied search filter"
   },
+  "Wdsatq": {
+    "defaultMessage": "The model did not return a supported filter. Try a simpler request.",
+    "description": "Invalid AI-generated search filter"
+  },
   "WeAgwI": {
     "defaultMessage": "Digest: {digest}",
     "description": "Experiment dataset drawer > digest > label and value"
@@ -12122,6 +12154,10 @@
   "YlavFP": {
     "defaultMessage": "Add section",
     "description": "Experiment page > compare runs > chart section > add section bar"
+  },
+  "Yn7YUn": {
+    "defaultMessage": "Generate filter",
+    "description": "Generate a filter with the selected model"
   },
   "YnHiZ6": {
     "defaultMessage": "Relative Time (hours)",
@@ -12910,6 +12946,10 @@
   "bKSd3c": {
     "defaultMessage": "An unknown error occurred.",
     "description": "Generic message for an unknown error"
+  },
+  "bLNFC5": {
+    "defaultMessage": "Could not reach the selected model. Check the endpoint or try another.",
+    "description": "Gateway filter generation request failed"
   },
   "bMUODD": {
     "defaultMessage": "Cancel detection",
@@ -17503,6 +17543,10 @@
     "defaultMessage": "Clear zoom",
     "description": "Clear the eval runs chart zoom selection"
   },
+  "oYDSXm": {
+    "defaultMessage": "Filter by tags",
+    "description": "Accessible label and placeholder for the judge tag filter"
+  },
   "oZ4C/F": {
     "defaultMessage": "Once you have endpoints with usage tracking enabled, logs will appear here.",
     "description": "Empty state description for logs tab"
@@ -19895,6 +19939,10 @@
     "defaultMessage": "{action} package {identifier}",
     "description": "Aria label for expanding/collapsing a package row"
   },
+  "w6CFqV": {
+    "defaultMessage": "Describe your filter",
+    "description": "Natural-language filter input label"
+  },
   "w80phd": {
     "defaultMessage": "Error",
     "description": "Title for error fallback component in experiment evaluation runs UI"
@@ -20210,6 +20258,10 @@
   "wxkZxq": {
     "defaultMessage": "No workspaces available",
     "description": "Home page workspaces empty state title for users who can't create workspaces"
+  },
+  "wxl6ri": {
+    "defaultMessage": "Filter with AI",
+    "description": "Open AI filter dialog"
   },
   "wxlu/9": {
     "defaultMessage": "Jump to linked span",

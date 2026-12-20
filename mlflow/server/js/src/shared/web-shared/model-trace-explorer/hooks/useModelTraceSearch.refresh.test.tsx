@@ -1,7 +1,8 @@
-import { expect, jest, test } from '@jest/globals';
+import { afterEach, expect, jest, test } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react';
 
 import { ModelSpanType, type ModelTraceSpanNode } from '../ModelTrace.types';
+import { collectModelTraceSearchMatches } from './collectModelTraceSearchMatches';
 import { useModelTraceSearch } from './useModelTraceSearch';
 
 const root: ModelTraceSpanNode = {
@@ -15,21 +16,23 @@ const root: ModelTraceSpanNode = {
   assessments: [],
 };
 
-const renderSearch = () => {
+const renderSearch = (initialRoot = root) => {
   const setSelectedNode = jest.fn();
   const setSelectedNodeAndTab = jest.fn();
-  return renderHook(
+  const setExpandedKeys = jest.fn();
+  const hook = renderHook(
     ({ treeNodes }: { treeNodes: ModelTraceSpanNode[] }) =>
       useModelTraceSearch({
         treeNodes,
         selectedNode: root,
         setSelectedNode,
         setSelectedNodeAndTab,
-        setExpandedKeys: jest.fn(),
+        setExpandedKeys,
         modelTraceInfo: null,
       }),
-    { initialProps: { treeNodes: [root] } },
+    { initialProps: { treeNodes: [initialRoot] } },
   );
+  return { ...hook, setSelectedNodeAndTab };
 };
 
 test('retains the active occurrence when refreshed content adds an earlier match', () => {
@@ -64,4 +67,110 @@ test('starts at the first occurrence when a different trace reuses the same span
     currentMatchIndex: 0,
     match: { span: { traceId: 'tr-other' }, matchIndex: 0 },
   });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
+
+const yieldAfterEachSpan = () => {
+  jest.useFakeTimers();
+  let clock = 0;
+  jest.spyOn(performance, 'now').mockImplementation(() => (clock += 10));
+};
+
+test('keeps the displayed query paired with its results while matching the latest query', () => {
+  yieldAfterEachSpan();
+  const tree = { ...root, children: [{ ...root, key: 'child', attributes: { answer: 'replacement' } }] };
+  const { result, rerender } = renderSearch(tree);
+  act(() => result.current.setSearchFilter('needle'));
+  act(() => jest.runAllTimers());
+  expect(result.current.searchFilter).toBe('needle');
+  expect(result.current.matchData.totalMatches).toBe(2);
+
+  const needleTree = result.current.filteredTreeNodes;
+  act(() => result.current.setSearchFilter('missing'));
+  act(() => result.current.setSearchFilter('replacement'));
+  rerender({ treeNodes: [{ ...tree, children: [...tree.children, { ...root, key: 'new-span', attributes: {} }] }] });
+  expect(result.current.filteredTreeNodes).toBe(needleTree);
+  expect(result.current.searchQuery).toBe('replacement');
+  expect(result.current.searchFilter).toBe('needle');
+  expect(result.current.matchData.totalMatches).toBe(2);
+  act(() => jest.runAllTimers());
+  expect(result.current.searchFilter).toBe('replacement');
+  expect(result.current.matchData).toMatchObject({ totalMatches: 1, match: { span: { key: 'child' } } });
+
+  const completedTree = result.current.filteredTreeNodes;
+  const updatedChild = { ...tree.children[0], attributes: { answer: 'replacement replacement' } };
+  rerender({ treeNodes: [{ ...tree, children: [updatedChild] }] });
+  expect(result.current.searchFilter).toBe('replacement');
+  expect(result.current.filteredTreeNodes).toBe(completedTree);
+  expect(result.current.matchData).toMatchObject({ totalMatches: 1, match: { span: { key: 'child' } } });
+  act(() => jest.runAllTimers());
+  expect(result.current.matchData.totalMatches).toBe(2);
+
+  rerender({
+    treeNodes: [
+      {
+        ...tree,
+        traceId: 'tr-other',
+        children: [{ ...updatedChild, traceId: 'tr-other' }],
+      },
+    ],
+  });
+  expect(result.current.searchFilter).toBe('');
+  expect(result.current.filteredTreeNodes[0]?.traceId).toBe('tr-other');
+  expect(result.current.matchData).toMatchObject({ totalMatches: 0, match: null });
+  act(() => jest.runAllTimers());
+  expect(result.current.matchData).toMatchObject({ totalMatches: 2, match: { span: { traceId: 'tr-other' } } });
+});
+
+test('cancels a queued span batch before it can commit results', () => {
+  yieldAfterEachSpan();
+  const complete = jest.fn();
+  const cancel = collectModelTraceSearchMatches([root, { ...root, key: 'another' }], 'needle', complete);
+  expect(complete).not.toHaveBeenCalled();
+  cancel();
+  jest.runAllTimers();
+  expect(complete).not.toHaveBeenCalled();
+});
+
+test('publishes a search while the trace is still growing and catches up to the latest snapshot', () => {
+  yieldAfterEachSpan();
+  const tree = {
+    ...root,
+    attributes: {},
+    children: [
+      { ...root, key: 'a', attributes: { answer: 'needle' } },
+      ...['b', 'c'].map((key) => ({ ...root, key, attributes: {} })),
+    ],
+  };
+  const { result, rerender, setSelectedNodeAndTab } = renderSearch(tree);
+  act(() => result.current.setSearchFilter('needle'));
+
+  for (const count of [1, 2, 3, 4]) {
+    act(() => jest.advanceTimersToNextTimer());
+    rerender({
+      treeNodes: [
+        {
+          ...tree,
+          children: [
+            ...tree.children,
+            ...Array.from({ length: count }, (_, index) => ({
+              ...root,
+              key: `new-${index}`,
+              attributes: { answer: 'needle' },
+            })),
+          ],
+        },
+      ],
+    });
+  }
+
+  expect(result.current.searchFilter).toBe('needle');
+  expect(result.current.matchData.totalMatches).toBe(1);
+  expect(setSelectedNodeAndTab).toHaveBeenCalledWith(expect.objectContaining({ key: 'a' }), 'attributes');
+  act(() => jest.runAllTimers());
+  expect(result.current.matchData.totalMatches).toBe(5);
 });

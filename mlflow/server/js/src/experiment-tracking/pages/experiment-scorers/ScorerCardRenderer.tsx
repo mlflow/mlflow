@@ -21,6 +21,7 @@ import LLMScorerFormRenderer, { type LLMScorerFormData } from './LLMScorerFormRe
 import CustomCodeScorerFormRenderer, { type CustomCodeScorerFormData } from './CustomCodeScorerFormRenderer';
 import { SCORER_FORM_MODE } from './constants';
 import { ScorerFeedbackCount } from './ScorerFeedbackCount';
+import { scorerTagLabel } from './utils/scorerFilters';
 
 interface ScorerCardOverflowMenuProps {
   onDelete: () => void;
@@ -134,6 +135,20 @@ const ScorerCardRenderer: React.FC<ScorerCardRendererProps> = ({
             </Tag>
           </div>
           {feedbackCount !== undefined && <ScorerFeedbackCount count={feedbackCount} />}
+          {scorer.tags && Object.keys(scorer.tags).length > 0 && (
+            <div css={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--db-space-1)', minWidth: 0 }}>
+              {Object.entries(scorer.tags).map(([key, value]) => {
+                const label = scorerTagLabel(key, value);
+                return (
+                  <Tag key={key} componentId="mlflow.experiment-scorers.tag" css={{ maxWidth: '100%' }}>
+                    <Typography.Text title={label} ellipsis css={{ maxWidth: 240 }}>
+                      {label}
+                    </Typography.Text>
+                  </Tag>
+                );
+              })}
+            </div>
+          )}
           {(!isExpanded || readOnly) && (!isNil(scorer.sampleRate) || scorer.filterString || !isNil(scorer.version)) ? (
             <div
               css={{
