@@ -4,6 +4,7 @@ import { FormattedMessage } from '@databricks/i18n';
 import { CodeSnippet } from '@databricks/web-shared/snippet';
 import { CopyButton } from '@mlflow/mlflow/src/shared/building_blocks/CopyButton';
 import { useWatch, type Control } from 'react-hook-form';
+import { useTrackingSnippetConnection } from '../../../common/utils/trackingSnippetConnection';
 import type { SCORER_TYPE } from './constants';
 import { type ScorerFormMode, SCORER_FORM_MODE } from './constants';
 import EvaluateTracesSection from './EvaluateTracesSection';
@@ -55,14 +56,17 @@ interface CustomCodeScorerFormRendererProps {
   control: Control<CustomCodeScorerFormData>;
   mode: ScorerFormMode;
   hideMonitoring?: boolean;
+  experimentId?: string;
 }
 
 const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> = ({
   control,
   mode,
   hideMonitoring,
+  experimentId,
 }) => {
   const { theme } = useDesignSystemTheme();
+  const { trackingUri, trackingAuth, workspace } = useTrackingSnippetConnection();
 
   const code = useWatch({ control, name: 'code' });
 
@@ -77,8 +81,18 @@ const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> 
   };
 
   if (mode === SCORER_FORM_MODE.CREATE) {
-    const step1Code = `from mlflow.genai.scorers import scorer
+    const connection = [
+      ...(trackingAuth ? [`os.environ["MLFLOW_TRACKING_AUTH"] = ${JSON.stringify(trackingAuth)}`] : []),
+      ...(trackingUri ? [`mlflow.set_tracking_uri(${JSON.stringify(trackingUri)})`] : []),
+      ...(workspace ? [`mlflow.set_workspace(${JSON.stringify(workspace)})`] : []),
+      ...(experimentId ? [`mlflow.set_experiment(experiment_id=${JSON.stringify(experimentId)})`] : []),
+    ].join('\n');
+    const step1Code = `${trackingAuth ? 'import os\n\n' : ''}import mlflow
+
+from mlflow.genai.scorers import scorer
 from mlflow.entities import Feedback
+
+${connection}
 
 @scorer
 def my_custom_judge(
@@ -92,9 +106,7 @@ def my_custom_judge(
         rationale="Output is non-empty" if is_non_empty else "Output is empty",
     )`;
 
-    const step2Code = `import mlflow
-
-eval_dataset = [
+    const step2Code = `eval_dataset = [
     {
         "inputs": {"question": "What is the capital of France?"},
         "outputs": "The capital of France is Paris.",
@@ -105,6 +117,7 @@ mlflow.genai.evaluate(
     data=eval_dataset,
     scorers=[my_custom_judge],
 )`;
+    const step3Code = 'my_custom_judge.register()';
 
     return (
       <div css={{ display: 'flex', flexDirection: 'column' }}>
@@ -185,6 +198,33 @@ mlflow.genai.evaluate(
             language="python"
             theme={theme}
           />
+        </div>
+        <div>
+          <Typography.Title level={4} css={{ marginTop: theme.spacing.sm }}>
+            <FormattedMessage
+              defaultMessage="Step 3: Register the judge"
+              description="Step 3 title for custom code judge creation"
+            />
+          </Typography.Title>
+          <Typography.Paragraph>
+            <FormattedMessage
+              defaultMessage="On a self-hosted server, your administrator must set {setting} before you can register a custom code judge."
+              description="Registration instructions for a custom code judge"
+              values={{
+                setting: <Typography.Text code>MLFLOW_SERVER_ENABLE_CUSTOM_SCORERS=true</Typography.Text>,
+              }}
+            />
+          </Typography.Paragraph>
+          <CodeBlockWithCopy code={step3Code} language="python" theme={theme} />
+        </div>
+        <div css={{ marginTop: theme.spacing.md }}>
+          <CopyButton
+            componentId="mlflow.experiment-scorers.copy-custom-code-example"
+            icon={<CopyIcon />}
+            copyText={[step1Code, step2Code, step3Code].join('\n\n')}
+          >
+            <FormattedMessage defaultMessage="Copy full example" description="Copy the full custom judge example" />
+          </CopyButton>
         </div>
       </div>
     );

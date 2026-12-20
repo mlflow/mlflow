@@ -11851,6 +11851,10 @@
     "defaultMessage": "Prompt alias deleted",
     "description": "Webhook event label"
   },
+  "Xe97ne": {
+    "defaultMessage": "Copy full example",
+    "description": "Copy the full custom judge example"
+  },
   "XfsPd4": {
     "defaultMessage": "Save prompt",
     "description": "Label for the playground top-bar button that opens the save-prompt-version modal"
@@ -15739,6 +15743,10 @@
     "defaultMessage": "Running the judge from the UI is only supported with {supportedProvider} endpoints, but the current model uses the {currentProvider} provider",
     "description": "Tooltip message when model provider is not supported. supportedProvider is the required provider type, currentProvider is what the model currently uses."
   },
+  "isPk4O": {
+    "defaultMessage": "On a self-hosted server, your administrator must set {setting} before you can register a custom code judge.",
+    "description": "Registration instructions for a custom code judge"
+  },
   "itlAT2": {
     "defaultMessage": "This experiment has reached the maximum of {max} saved views. Delete a view before saving a new one.",
     "description": "Error toast shown when saving a traces view once the experiment is at the saved-view cap"
@@ -16518,6 +16526,10 @@
   "lFnpMi": {
     "defaultMessage": "AutoML",
     "description": "A short label for generic AutoML experiments"
+  },
+  "lGjXGf": {
+    "defaultMessage": "Step 3: Register the judge",
+    "description": "Step 3 title for custom code judge creation"
   },
   "lHJWJh": {
     "defaultMessage": "We encountered an issue loading the judges interface. Please refresh the page or contact support if the problem persists.",

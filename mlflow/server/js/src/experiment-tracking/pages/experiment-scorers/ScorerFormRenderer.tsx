@@ -74,7 +74,11 @@ const ScorerFormContent: React.FC<ScorerFormContentProps> = ({
           onScopeChange={onScopeChange}
         />
       ) : (
-        <CustomCodeScorerFormRenderer mode={mode} control={control as Control<CustomCodeScorerFormData>} />
+        <CustomCodeScorerFormRenderer
+          mode={mode}
+          control={control as Control<CustomCodeScorerFormData>}
+          experimentId={experimentId}
+        />
       )}
     </>
   );
