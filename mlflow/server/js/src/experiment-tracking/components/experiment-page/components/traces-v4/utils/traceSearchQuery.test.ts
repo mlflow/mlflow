@@ -144,6 +144,26 @@ describe('parseTraceSearchQuery', () => {
     });
   });
 
+  test.each([
+    ['metadata."my key" = "chosen"', 'my key'],
+    ["metadata.'my key' = 'chosen'", 'my key'],
+    ["metadata.my-key = 'chosen'", 'my-key'],
+    ["metadata.v1.0 = 'chosen'", 'v1.0'],
+  ])('parses metadata filter %s', (query, key) => {
+    const metadataField: FilterFieldDef = {
+      id: 'metadata',
+      label: 'Metadata',
+      operators: [FilterOp.EQUALS],
+      valueInput: 'text',
+      requiresKey: true,
+    };
+
+    expect(parseTraceSearchQuery(query, [metadataField], [])).toMatchObject({
+      status: 'complete',
+      clause: { field: 'metadata', key, operator: FilterOp.EQUALS, value: 'chosen' },
+    });
+  });
+
   test('rejects a quoted span attribute key containing a backslash', () => {
     expect(
       parseTraceSearchQuery(

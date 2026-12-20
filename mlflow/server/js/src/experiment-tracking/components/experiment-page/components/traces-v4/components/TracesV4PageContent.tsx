@@ -63,6 +63,7 @@ import { useSlashFocusSearch } from '@mlflow/mlflow/src/experiment-tracking/page
 import { isAssessmentColumnId } from '../utils/assessmentColumns';
 import { parseSessionHierarchyLevels, parseSessionPath } from '../utils/sessionHierarchy';
 import { isCustomTraceColumnId } from '../utils/customColumns';
+import { validateMetadataFilters } from '../utils/filterModel';
 import { useTracesV4Controller } from '../hooks/useTracesV4Controller';
 import { useTracesV4Density } from '../hooks/useTracesV4Density';
 import { useTracesV4Notifications } from '../hooks/useTracesV4Notifications';
@@ -768,6 +769,7 @@ const TracesV4PageContentBody = ({
   });
 
   const toolbarSlots = useTracesV4ToolbarSlots({
+    validateFilters: (model) => validateMetadataFilters(model, intl),
     filterModel: unifiedSearchEnabled ? unifiedSearch.searchFilterModel : filterModel,
     onFilterChange: unifiedSearchEnabled ? unifiedSearch.setSearchFilters : controller.setFilterModel,
     hideFilterButton: unifiedSearchEnabled,

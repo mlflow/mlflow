@@ -40,6 +40,7 @@ import {
 } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4CustomColumns';
 import { useMlflowTraceFilterFields } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import { useTracesV4UnifiedSearch } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4UnifiedSearch';
+import { validateMetadataFilters } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import {
   getSessionAssessmentNames,
   isAssessmentColumnId,
@@ -366,6 +367,7 @@ export const EvalRunTracesV4Table = ({
   const filterFields = useMlflowTraceFilterFields(assessments.candidateNames, page.traces, true);
   const toolbarSlots = useTracesV4ToolbarSlots({
     filterFields,
+    validateFilters: (model) => validateMetadataFilters(model, intl),
     filterModel: unifiedSearch.searchFilterModel,
     onFilterChange: unifiedSearch.setSearchFilters,
     hideFilterButton: true,
