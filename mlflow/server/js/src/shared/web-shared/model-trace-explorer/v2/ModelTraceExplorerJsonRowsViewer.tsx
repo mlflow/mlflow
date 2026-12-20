@@ -261,6 +261,14 @@ export function ModelTraceExplorerJsonRowsViewer({
           description: 'Accessible label for the scrollable expanded trace JSON viewer',
         })}
         tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget || (event.key !== 'Home' && event.key !== 'End')) {
+            return;
+          }
+          event.preventDefault();
+          const atStart = event.key === 'Home';
+          virtualizer.scrollToIndex(atStart ? 0 : rows.length - 1, { align: atStart ? 'start' : 'end' });
+        }}
         css={{ maxHeight: VIRTUAL_VIEWPORT_MAX_HEIGHT, overflow: 'auto' }}
       >
         <div
