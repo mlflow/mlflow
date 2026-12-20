@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import type { Control, UseFormSetValue, UseFormGetValues } from 'react-hook-form';
 import { Controller, useFormContext, useWatch } from 'react-hook-form';
 import {
-  useDesignSystemTheme,
   Typography,
   Input,
   FormUI,
@@ -53,6 +52,7 @@ export interface LLMScorerFormData {
 }
 
 interface LLMScorerFormRendererProps {
+  experimentId?: string;
   mode: ScorerFormMode;
   control: Control<LLMScorerFormData>;
   setValue: UseFormSetValue<LLMScorerFormData>;
@@ -68,7 +68,6 @@ interface LLMTemplateSectionProps {
 }
 
 const LLMTemplateSection: React.FC<LLMTemplateSectionProps> = ({ mode, control, setValue, currentTemplate }) => {
-  const { theme } = useDesignSystemTheme();
   const { watch } = useFormContext<LLMScorerFormData>();
   const scope = watch('evaluationScope');
   const intl = useIntl();
@@ -124,7 +123,7 @@ const LLMTemplateSection: React.FC<LLMTemplateSectionProps> = ({ mode, control, 
                   description: 'Placeholder for LLM judge selection',
                 })}
                 renderDisplayedValue={(value) => (
-                  <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
+                  <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
                     {value === LLM_TEMPLATE.CUSTOM ? <PlusIcon /> : <SparkleDoubleIcon />}
                     <span>{displayMap[value] || value}</span>
                   </div>
@@ -541,13 +540,13 @@ const GuidelinesSection: React.FC<GuidelinesSectionProps> = ({ mode, control }) 
 };
 
 const LLMScorerFormRenderer: React.FC<LLMScorerFormRendererProps> = ({
+  experimentId,
   mode,
   control,
   setValue,
   getValues,
   onScopeChange,
 }) => {
-  const { theme } = useDesignSystemTheme();
   const selectedTemplate = useWatch({ control, name: 'llmTemplate' });
   const accordionRef = useRef<ScorerFormAccordionHandle>(null);
 
@@ -592,7 +591,9 @@ const LLMScorerFormRenderer: React.FC<LLMScorerFormRendererProps> = ({
     </>
   );
 
-  const automaticEvaluationSection = <EvaluateTracesSection control={control} mode={mode} setValue={setValue} />;
+  const automaticEvaluationSection = (
+    <EvaluateTracesSection experimentId={experimentId} control={control} mode={mode} setValue={setValue} />
+  );
 
   // In DISPLAY mode, render original flat layout without accordion
   if (mode === SCORER_FORM_MODE.DISPLAY) {
@@ -601,8 +602,8 @@ const LLMScorerFormRenderer: React.FC<LLMScorerFormRendererProps> = ({
         css={{
           display: 'flex',
           flexDirection: 'column',
-          gap: theme.spacing.md,
-          paddingLeft: theme.spacing.lg,
+          gap: 'var(--db-space-4)',
+          paddingLeft: 'var(--db-space-6)',
         }}
       >
         <LLMTemplateSection mode={mode} control={control} setValue={setValue} currentTemplate={selectedTemplate} />

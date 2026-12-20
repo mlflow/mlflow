@@ -3785,6 +3785,36 @@ def test_delete_dataset_tag(mock_tracking_store):
     )
 
 
+@pytest.mark.parametrize("prefix", ["/api", "/ajax-api"])
+@pytest.mark.parametrize("key", ["a/b?#%", "/leading", "//leading", "%2F", "資料/品質", ""])
+def test_delete_dataset_tag_from_body(mock_tracking_store, prefix, key):
+    dataset_id = "d-1234567890abcdef1234567890abcdef"
+    with app.test_client() as client:
+        response = client.delete(
+            f"{prefix}/3.0/mlflow/datasets/{dataset_id}/tags", json={"key": key}
+        )
+    assert response.status_code == 200
+    mock_tracking_store.delete_dataset_tag.assert_called_once_with(dataset_id=dataset_id, key=key)
+
+
+@pytest.mark.parametrize("body", [{}, {"key": None}, {"key": 42}, {"key": []}])
+def test_delete_dataset_tag_from_body_invalid_key(mock_tracking_store, body):
+    with app.test_client() as client:
+        response = client.delete("/api/3.0/mlflow/datasets/d-test/tags", json=body)
+    assert response.status_code == 400
+    assert response.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
+    mock_tracking_store.delete_dataset_tag.assert_not_called()
+
+
+def test_delete_dataset_tag_legacy_route(mock_tracking_store):
+    with app.test_client() as client:
+        response = client.delete("/api/3.0/mlflow/datasets/d-test/tags/legacy")
+    assert response.status_code == 200
+    mock_tracking_store.delete_dataset_tag.assert_called_once_with(
+        dataset_id="d-test", key="legacy"
+    )
+
+
 def test_upsert_dataset_records(mock_tracking_store):
     mock_tracking_store.upsert_dataset_records.return_value = {
         "inserted": 2,

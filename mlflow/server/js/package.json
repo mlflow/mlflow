@@ -53,6 +53,7 @@
     "d3-scale": "^2.1.0",
     "dateformat": "3.0.3",
     "diff": "5.1.0",
+    "dnd-core": "15.1.1",
     "dompurify": "^2.5.9",
     "file-saver": "^2.0.5",
     "font-awesome": "4.7.0",
