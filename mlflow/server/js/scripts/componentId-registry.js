@@ -557,6 +557,9 @@ module.exports = {
   // -- mlflow.artifact-browser --
   "mlflow.artifact-browser.source": "",
 
+  // -- mlflow.artifact-logged-model --
+  "mlflow.artifact-logged-model.show-raw": "",
+
   // -- mlflow.artifact_view --
   "mlflow.artifact_view.download_artifact": "",
   "mlflow.artifact_view.markdown_render_mode": "",

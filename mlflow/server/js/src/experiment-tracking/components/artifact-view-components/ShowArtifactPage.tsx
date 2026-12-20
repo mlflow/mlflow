@@ -8,6 +8,7 @@
 import React, { Component } from 'react';
 import {
   getExtension,
+  getBasename,
   IMAGE_EXTENSIONS,
   TEXT_EXTENSIONS,
   MAP_EXTENSIONS,
@@ -19,9 +20,9 @@ import {
   MARKDOWN_EXTENSIONS,
 } from '../../../common/utils/FileUtils';
 import { getLoggedModelPathsFromTags, getLoggedTablesFromTags } from '../../../common/utils/TagUtils';
-import { ONE_MB } from '../../constants';
+import { MLMODEL_FILE_NAME, ONE_MB } from '../../constants';
 import ShowArtifactImageView from './ShowArtifactImageView';
-import ShowArtifactTextView from './ShowArtifactTextView';
+import ShowArtifactTextView, { VERY_LARGE_ARTIFACT_SIZE } from './ShowArtifactTextView';
 import { LazyShowArtifactMapView } from './LazyShowArtifactMapView';
 import ShowArtifactHtmlView from './ShowArtifactHtmlView';
 import { LazyShowArtifactPdfView } from './LazyShowArtifactPdfView';
@@ -82,8 +83,6 @@ class ShowArtifactPage extends Component<ShowArtifactPageProps> {
       } else if (this.props.isDirectory) {
         if (this.props.runTags && getLoggedModelPathsFromTags(this.props.runTags).includes(this.props.path)) {
           return (
-            // getArtifact has a default in the component
-            // @ts-expect-error TS(2741): Property 'getArtifact' is missing
             <ShowArtifactLoggedModelView
               runUuid={this.props.runUuid}
               path={this.props.path}
@@ -92,6 +91,14 @@ class ShowArtifactPage extends Component<ShowArtifactPageProps> {
             />
           );
         }
+      } else if (getBasename(path) === MLMODEL_FILE_NAME && (this.props.size ?? 0) <= VERY_LARGE_ARTIFACT_SIZE) {
+        return (
+          <ShowArtifactLoggedModelView
+            {...commonArtifactProps}
+            isMLmodelFile
+            registeredModelLink={registeredModelLink}
+          />
+        );
       } else if (this.props.showArtifactLoggedTableView) {
         return <ShowArtifactLoggedTableView {...commonArtifactProps} />;
       } else if (normalizedExtension) {

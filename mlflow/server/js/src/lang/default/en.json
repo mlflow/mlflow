@@ -5399,6 +5399,10 @@
     "defaultMessage": "Title",
     "description": "MCP compare title heading"
   },
+  "E/NrF2": {
+    "defaultMessage": "Show raw YAML",
+    "description": "Switch from the model preview to the raw MLmodel file"
+  },
   "E1nBWS": {
     "defaultMessage": "Overwrite \"{name}\"",
     "description": "Menu item that overwrites the active saved view with the current, edited state"
@@ -7646,6 +7650,10 @@
   "KsYAUn": {
     "defaultMessage": "{count, plural, one {Session} other {{count} sessions}} deleted successfully",
     "description": "Success message after deleting sessions - session count"
+  },
+  "KvI7aE": {
+    "defaultMessage": "Show model details",
+    "description": "Switch from raw MLmodel YAML to the model preview"
   },
   "KwAeyt": {
     "defaultMessage": "classification",

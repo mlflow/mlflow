@@ -324,7 +324,7 @@ describe('Artifact page, artifact files rendering integration test', () => {
     expect(await findTreeNode('model-notes.txt')).toBeVisible();
   });
 
-  it('renders model artifact', async () => {
+  it('renders the model signature from the legacy folder and the MLmodel file', async () => {
     const fileContents = loadLocalArtifactFixtureFile('models/MLmodel');
 
     const runTags = {
@@ -397,6 +397,14 @@ describe('Artifact page, artifact files rendering integration test', () => {
       expect(screen.getByText('test_model_input')).toBeInTheDocument();
       expect(screen.getByText('test_model_output')).toBeInTheDocument();
     });
+
+    await userEvent.click(screen.getByLabelText('MLmodel'));
+    expect(await screen.findByText('test_model_output')).toBeVisible();
+    expect(screen.getByText('Model schema')).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'Show raw YAML' }));
+    expect(screen.queryByText('Model schema')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show model details' }));
+    expect(screen.getByText('Model schema')).toBeVisible();
   });
 });
 
