@@ -1,4 +1,11 @@
-import { BeakerIcon, CloudModelIcon, ForkHorizontalIcon, ModelsIcon, NotebookIcon } from '@databricks/design-system';
+import {
+  BeakerIcon,
+  CloudModelIcon,
+  ForkHorizontalIcon,
+  LinkIcon,
+  ModelsIcon,
+  NotebookIcon,
+} from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 import type { ComponentType, ReactNode } from 'react';
 
@@ -8,7 +15,6 @@ export interface FeatureDefinition {
   title: ReactNode;
   summary: ReactNode;
   docsLink: string;
-  hasDrawer?: boolean;
   componentId: string;
 }
 
@@ -24,7 +30,6 @@ export const featureDefinitions: FeatureDefinition[] = [
       />
     ),
     docsLink: 'https://mlflow.org/docs/latest/llms/tracing/index.html',
-    hasDrawer: true,
     componentId: 'mlflow.home.feature_card.tracing',
   },
   {
@@ -39,6 +44,24 @@ export const featureDefinitions: FeatureDefinition[] = [
     ),
     docsLink: 'https://mlflow.org/docs/latest/llms/llm-evaluate/index.html',
     componentId: 'mlflow.home.feature_card.evaluation',
+  },
+  {
+    id: 'tracking-mcp',
+    icon: LinkIcon,
+    title: (
+      <FormattedMessage
+        defaultMessage="Connect via MCP"
+        description="Home card for connecting to the tracking server using MCP"
+      />
+    ),
+    summary: (
+      <FormattedMessage
+        defaultMessage="Use this tracking server from VS Code or another MCP client."
+        description="Summary of the tracking server MCP connection card"
+      />
+    ),
+    docsLink: 'https://mlflow.org/docs/latest/genai/mcp/#connect-to-a-tracking-server-over-http',
+    componentId: 'mlflow.home.feature_card.tracking_mcp',
   },
   {
     id: 'prompts',

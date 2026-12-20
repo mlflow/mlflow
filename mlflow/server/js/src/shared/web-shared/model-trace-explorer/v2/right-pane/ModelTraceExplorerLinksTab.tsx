@@ -206,19 +206,26 @@ const SpanLinkEntry = ({
         {attributeEntries.length > 0 ? (
           <>
             {visibleAttributeEntries.map(([key, value]) => (
-              <ModelTraceExplorerFieldRenderer
+              <div
                 key={key}
-                title={key}
-                data={JSON.stringify(value, null, 2)}
-                renderMode="default"
-                searchFilter={searchFilter}
-                activeMatch={activeMatch}
-                containsActiveMatch={
-                  isActiveMatchSpan &&
-                  activeMatch?.section === 'links' &&
-                  activeMatch.key === getLinkFieldKey(index, key)
-                }
-              />
+                css={{ display: 'contents' }}
+                data-trace-search-section="links"
+                data-trace-search-key={getLinkFieldKey(index, key)}
+                data-trace-search-field-title={key}
+              >
+                <ModelTraceExplorerFieldRenderer
+                  title={key}
+                  data={JSON.stringify(value, null, 2)}
+                  renderMode="default"
+                  searchFilter={searchFilter}
+                  activeMatch={activeMatch}
+                  containsActiveMatch={
+                    isActiveMatchSpan &&
+                    activeMatch?.section === 'links' &&
+                    activeMatch.key === getLinkFieldKey(index, key)
+                  }
+                />
+              </div>
             ))}
             {hasHiddenAttributes && (
               <Button
