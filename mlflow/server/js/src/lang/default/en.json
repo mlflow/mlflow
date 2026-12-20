@@ -3031,6 +3031,10 @@
     "defaultMessage": "light theme",
     "description": "Registry icon editor label for the light preview"
   },
+  "7JxG2z": {
+    "defaultMessage": "Define a judge in Python",
+    "description": "Description of the custom code option in the judge creation picker"
+  },
   "7KKvmS": {
     "defaultMessage": "Created by",
     "description": "Run page > Overview > Run author section label"
@@ -3566,6 +3570,10 @@
   "8mP5Mz": {
     "defaultMessage": "Enable Usage Tracking in the Overview tab to view logs",
     "description": "Tooltip shown on disabled Logs tab explaining that usage tracking must be enabled first"
+  },
+  "8mbtdp": {
+    "defaultMessage": "Search judge templates",
+    "description": "Search label for the judge creation picker"
   },
   "8nOa5g": {
     "defaultMessage": "All",
@@ -4546,10 +4554,6 @@
   "BduLHx": {
     "defaultMessage": "Failed to refresh traces",
     "description": "Title of the traces refresh-error alert"
-  },
-  "BefOVw": {
-    "defaultMessage": "New LLM judge",
-    "description": "Button text to add an LLM judge from empty state"
   },
   "BfMFME": {
     "defaultMessage": "Attributes",
@@ -6579,6 +6583,10 @@
     "defaultMessage": "Select the events that will trigger this webhook.",
     "description": "Webhook events field description"
   },
+  "I2FjTo": {
+    "defaultMessage": "New judge",
+    "description": "Button that opens the judge creation picker"
+  },
   "I2UqCo": {
     "defaultMessage": "Search registered models",
     "description": "Placeholder text inside model search bar"
@@ -7538,10 +7546,6 @@
   "Kya8N3": {
     "defaultMessage": "Pass",
     "description": "Passing evaluation status in the evaluations table."
-  },
-  "Kyw/aU": {
-    "defaultMessage": "New custom code judge",
-    "description": "Button text to add a custom code judge from empty state"
   },
   "KzC+38": {
     "defaultMessage": "Prompt template examples",
@@ -16107,6 +16111,10 @@
     "defaultMessage": "Updated the existing record in {name}",
     "description": "Success toast on the playground when the dataset already had a record with the same inputs, so adding the prompt updated that record"
   },
+  "jx6xQu": {
+    "defaultMessage": "Custom judges",
+    "description": "Custom options in the judge creation picker"
+  },
   "jyD5wg": {
     "defaultMessage": "Is the answer correct?",
     "description": "Review question name input placeholder"
@@ -16614,6 +16622,10 @@
   "lVtl/C": {
     "defaultMessage": "Copy SKILL.md",
     "description": "Aria label for copying the SKILL.md preview on a skill page"
+  },
+  "lWp9m/": {
+    "defaultMessage": "Session templates",
+    "description": "Session options in the judge creation picker"
   },
   "lY4pBq": {
     "defaultMessage": "Delete \"{name}\"? This can't be undone.",
@@ -18559,10 +18571,6 @@
     "defaultMessage": "View \"{name}\" saved.",
     "description": "Success toast shown after a traces view is saved"
   },
-  "rMIdMr": {
-    "defaultMessage": "New LLM judge",
-    "description": "Button text to create a new LLM judge"
-  },
   "rMR4gC": {
     "defaultMessage": "Create new version",
     "description": "Title for the create MCP server version modal when adding a version to an existing server"
@@ -19242,6 +19250,10 @@
   "tQrhZ8": {
     "defaultMessage": "An error occurred while rendering this component.",
     "description": "Description for default error message in experiment evaluation runs UI"
+  },
+  "tR+/wX": {
+    "defaultMessage": "Trace templates",
+    "description": "Trace options in the judge creation picker"
   },
   "tTA/7i": {
     "defaultMessage": "Add tags",
