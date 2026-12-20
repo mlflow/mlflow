@@ -10,8 +10,13 @@ interface UseEndpointsListDataParams {
 }
 
 export const useEndpointsListData = ({ searchFilter, filter }: UseEndpointsListDataParams) => {
-  const { data: endpoints, isLoading: isLoadingEndpoints, refetch } = useEndpointsQuery();
-  const { data: bindings, isLoading: isLoadingBindings } = useBindingsQuery();
+  const { data: endpoints, error: endpointsError, isLoading: isLoadingEndpoints, refetch } = useEndpointsQuery();
+  const {
+    data: bindings,
+    error: bindingsError,
+    isLoading: isLoadingBindings,
+    refetch: refetchBindings,
+  } = useBindingsQuery();
 
   const bindingsByEndpoint = useMemo(() => {
     const map = new Map<string, EndpointBinding[]>();
@@ -70,6 +75,9 @@ export const useEndpointsListData = ({ searchFilter, filter }: UseEndpointsListD
   return {
     endpoints: endpoints ?? [],
     filteredEndpoints,
+    endpointsError,
+    bindingsError,
+    refetchBindings,
     isLoading,
     availableProviders,
     getBindingsForEndpoint,

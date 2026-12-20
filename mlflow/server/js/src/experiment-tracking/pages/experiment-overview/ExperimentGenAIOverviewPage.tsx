@@ -35,7 +35,7 @@ import { TabContentContainer, ChartGrid } from './components/OverviewLayoutCompo
 import { TimeUnitSelector } from './components/TimeUnitSelector';
 import type { TimeUnit } from './utils/timeUtils';
 import { TIME_UNIT_SECONDS, calculateDefaultTimeUnit, isTimeUnitValid } from './utils/timeUtils';
-import { generateTimeBuckets } from './utils/chartUtils';
+import { generateTimeBuckets, getChartQueryStartTimeMs } from './utils/chartUtils';
 import { OverviewChartProvider } from './OverviewChartContext';
 import { useOverviewTab, OverviewTab } from './hooks/useOverviewTab';
 import { MetricsFilter } from '../../../common/components/MetricsFilter';
@@ -142,10 +142,17 @@ const ExperimentGenAIOverviewPageImpl = () => {
   // Use the effective time unit for time interval
   const timeIntervalSeconds = TIME_UNIT_SECONDS[effectiveTimeUnit];
 
+  // Start of the oldest bucket for time-series queries. Custom ranges have an explicit start, so only
+  // relative ranges are aligned. Whole-range totals keep `startTimeMs`.
+  const chartStartTimeMs =
+    monitoringFilters.startTimeLabel === 'CUSTOM'
+      ? startTimeMs
+      : getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds);
+
   // Generate all time buckets once for all charts
   const timeBuckets = useMemo(
-    () => generateTimeBuckets(startTimeMs, endTimeMs, timeIntervalSeconds),
-    [startTimeMs, endTimeMs, timeIntervalSeconds],
+    () => generateTimeBuckets(chartStartTimeMs, endTimeMs, timeIntervalSeconds),
+    [chartStartTimeMs, endTimeMs, timeIntervalSeconds],
   );
 
   // User-driven filter rows captured by MetricsFilter. The MetricsFilter UI is only rendered on
@@ -307,6 +314,7 @@ const ExperimentGenAIOverviewPageImpl = () => {
         <OverviewChartProvider
           experimentIds={[experimentId]}
           startTimeMs={startTimeMs}
+          timeSeriesStartTimeMs={chartStartTimeMs}
           endTimeMs={endTimeMs}
           timeIntervalSeconds={timeIntervalSeconds}
           timeBuckets={timeBuckets}

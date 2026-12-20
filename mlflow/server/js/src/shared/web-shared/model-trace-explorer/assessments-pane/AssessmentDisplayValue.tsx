@@ -117,12 +117,14 @@ export const AssessmentDisplayValue = ({
 
   let color: TagColors = 'default';
   let children: React.ReactNode = JSON.stringify(parsedValue, null, 2);
+  // Match known labels case-insensitively so judges returning e.g. "PASS" / "FAIL" get the same styling.
+  const normalizedValue = typeof parsedValue === 'string' ? parsedValue.toLowerCase() : parsedValue;
 
   const builtInDisplay = getBuiltInScorerAssessmentDisplay(assessmentName, parsedValue, theme, skipIcons);
   if (builtInDisplay) {
     color = builtInDisplay.color;
     children = builtInDisplay.children;
-  } else if (parsedValue === 'yes') {
+  } else if (normalizedValue === 'yes') {
     color = 'lime';
     children = (
       <>
@@ -130,7 +132,7 @@ export const AssessmentDisplayValue = ({
         <FormattedMessage defaultMessage="Yes" description="Label for an assessment with a 'yes' value" />
       </>
     );
-  } else if (parsedValue === 'no') {
+  } else if (normalizedValue === 'no') {
     color = 'coral';
     children = (
       <>
@@ -138,7 +140,7 @@ export const AssessmentDisplayValue = ({
         <FormattedMessage defaultMessage="No" description="Label for an assessment with a 'no' value" />
       </>
     );
-  } else if (parsedValue === 'pass') {
+  } else if (normalizedValue === 'pass') {
     color = 'lime';
     children = (
       <>
@@ -146,7 +148,7 @@ export const AssessmentDisplayValue = ({
         <FormattedMessage defaultMessage="Pass" description="Label for an assessment with a 'pass' value" />
       </>
     );
-  } else if (parsedValue === 'fail') {
+  } else if (normalizedValue === 'fail') {
     color = 'coral';
     children = (
       <>
@@ -154,7 +156,7 @@ export const AssessmentDisplayValue = ({
         <FormattedMessage defaultMessage="Fail" description="Label for an assessment with a 'fail' value" />
       </>
     );
-  } else if (parsedValue === 'good') {
+  } else if (normalizedValue === 'good') {
     color = 'lime';
     children = (
       <>
@@ -162,7 +164,7 @@ export const AssessmentDisplayValue = ({
         <FormattedMessage defaultMessage="Good" description="Label for an assessment with a 'good' value" />
       </>
     );
-  } else if (parsedValue === 'bad') {
+  } else if (normalizedValue === 'bad') {
     color = 'coral';
     children = (
       <>
@@ -170,7 +172,7 @@ export const AssessmentDisplayValue = ({
         <FormattedMessage defaultMessage="Bad" description="Label for an assessment with a 'bad' value" />
       </>
     );
-  } else if (parsedValue === true || parsedValue === 'true') {
+  } else if (parsedValue === true || normalizedValue === 'true') {
     // Match both the JSON boolean and its string form so a stringified `true` gets the same treatment.
     color = 'lime';
     children = (
@@ -179,7 +181,7 @@ export const AssessmentDisplayValue = ({
         <FormattedMessage defaultMessage="True" description="Label for an assessment with a 'true' boolean value" />
       </>
     );
-  } else if (parsedValue === false || parsedValue === 'false') {
+  } else if (parsedValue === false || normalizedValue === 'false') {
     color = 'coral';
     children = (
       <>

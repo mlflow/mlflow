@@ -19,7 +19,10 @@ import {
   TIME_UNIT_SECONDS,
   calculateDefaultTimeUnit,
 } from '../../experiment-tracking/pages/experiment-overview/utils/timeUtils';
-import { generateTimeBuckets } from '../../experiment-tracking/pages/experiment-overview/utils/chartUtils';
+import {
+  generateTimeBuckets,
+  getChartQueryStartTimeMs,
+} from '../../experiment-tracking/pages/experiment-overview/utils/chartUtils';
 import { GatewayFeatureUsageSummary } from './GatewayFeatureUsageSummary';
 
 interface GatewayChartsPanelProps {
@@ -56,9 +59,16 @@ const GatewayChartsPanelImpl = ({
 
   const timeIntervalSeconds = TIME_UNIT_SECONDS[effectiveTimeUnit];
 
+  // Start of the oldest bucket for time-series queries. Custom ranges have an explicit start, so only
+  // relative ranges are aligned. Whole-range totals keep `startTimeMs`.
+  const chartStartTimeMs =
+    monitoringFilters.startTimeLabel === 'CUSTOM'
+      ? startTimeMs
+      : getChartQueryStartTimeMs(startTimeMs, timeIntervalSeconds);
+
   const timeBuckets = useMemo(
-    () => generateTimeBuckets(startTimeMs, endTimeMs, timeIntervalSeconds),
-    [startTimeMs, endTimeMs, timeIntervalSeconds],
+    () => generateTimeBuckets(chartStartTimeMs, endTimeMs, timeIntervalSeconds),
+    [chartStartTimeMs, endTimeMs, timeIntervalSeconds],
   );
 
   return (
@@ -87,6 +97,7 @@ const GatewayChartsPanelImpl = ({
       <OverviewChartProvider
         experimentIds={experimentIds}
         startTimeMs={startTimeMs}
+        timeSeriesStartTimeMs={chartStartTimeMs}
         endTimeMs={endTimeMs}
         timeIntervalSeconds={timeIntervalSeconds}
         timeBuckets={timeBuckets}

@@ -2879,7 +2879,7 @@ def test_dedup_recovery_sparse_steps_bounded_result(store: SqlAlchemyStore):
         event.remove(engine, "before_cursor_execute", _capture)
 
     # Filter for recovery SELECT queries: they target the metrics table and include
-    # identity-column predicates (is_nan distinguishes them from other metric SELECTs).
+    # identity-column predicates (is_nan distinguishes them from other metric SELECT queries).
     recovery_queries = [
         stmt
         for stmt, _ in captured
@@ -2946,7 +2946,7 @@ def test_dedup_recovery_max_batch_chunking(store: SqlAlchemyStore):
         event.remove(engine, "before_cursor_execute", _capture)
 
     # Filter for recovery SELECT queries: they target the metrics table and include
-    # identity-column predicates (is_nan distinguishes them from other metric SELECTs).
+    # identity-column predicates (is_nan distinguishes them from other metric SELECT queries).
     recovery_queries = [
         stmt
         for stmt, _ in captured
@@ -4391,6 +4391,35 @@ def test_search_logged_models_order_by_model_id_does_not_duplicate_tiebreaker(
         ]
 
 
+@pytest.mark.parametrize(
+    "search_kwargs",
+    [
+        {"filter_string": ""},
+        {"order_by": []},
+        {"filter_string": "", "order_by": []},
+    ],
+)
+def test_search_logged_models_paginates_with_empty_filter_string_or_order_by(
+    store: SqlAlchemyStore, search_kwargs
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    expected_ids = {
+        store.create_logged_model(experiment_id=exp_id, name=f"model-{i}").model_id
+        for i in range(3)
+    }
+
+    first = store.search_logged_models(experiment_ids=[exp_id], max_results=2, **search_kwargs)
+    assert len(first) == 2
+    assert first.token is not None
+
+    second = store.search_logged_models(
+        experiment_ids=[exp_id], max_results=2, page_token=first.token, **search_kwargs
+    )
+    assert len(second) == 1
+    assert second.token is None
+    assert {m.model_id for m in [*first, *second]} == expected_ids
+
+
 def test_search_logged_models_metric_filter_does_not_shrink_pages(store: SqlAlchemyStore):
     """A metric filter must not let one model occupy several rows before LIMIT.
 
@@ -4687,7 +4716,7 @@ def test_search_logged_models_eager_loads_tags_params_and_metrics(store: SqlAlch
             if s.lstrip().startswith("select") and re.search(rf"\bfrom\s+{table}\b", s)
         ]
         # One batched `WHERE model_id IN (...)` load per relationship, not one per model.
-        assert len(child_selects) == 1, f"{table}: {len(child_selects)} SELECTs"
+        assert len(child_selects) == 1, f"{table}: {len(child_selects)} SELECT queries"
 
 
 def _log_logged_model_metric_history(

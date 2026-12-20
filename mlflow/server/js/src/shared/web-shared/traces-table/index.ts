@@ -108,6 +108,7 @@ export {
 } from './filterModel';
 
 // Helpers
+export { buildSessionTree, type SessionTreeNode } from './sessionTree';
 export { formatTraceDuration, formatTraceDurationMs, parseTraceDurationToMs } from './formatTraceDuration';
 export { getTextColumnMaxSize } from './getColumnMaxSizes';
 
@@ -129,6 +130,7 @@ export {
 export {
   useTracesPageQuery,
   buildSearchTracesPagePayload,
+  fetchTracesPage,
   type UseTracesPageQueryParams,
   type TracesPageQueryResult,
   type TracesQueryIdentity,
