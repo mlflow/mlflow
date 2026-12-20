@@ -1989,6 +1989,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     span_id=existing.span_id,
                     create_time_ms=existing.create_time_ms,
                     last_update_time_ms=updated_timestamp,
+                    rationale=rationale if rationale is not None else existing.rationale,
                 )
             else:
                 if feedback is not None:

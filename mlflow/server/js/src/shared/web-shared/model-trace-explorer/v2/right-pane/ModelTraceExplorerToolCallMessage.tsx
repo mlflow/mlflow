@@ -2,39 +2,39 @@ import { Button, LinkIcon, Tooltip, Typography, useDesignSystemTheme } from '@da
 import { useIntl } from '@databricks/i18n';
 
 import { useCopyController } from '../../../copy/useCopyController';
-import { ModelIconType, type ModelTraceToolCall } from '../ModelTrace.types';
+import { CodeSnippetRenderMode, ModelIconType, type ModelTraceToolCall } from '../ModelTrace.types';
+import { getJsonColors } from '../CollapsibleJsonViewer';
+import { ModelTraceExplorerCodeSnippetBody } from '../ModelTraceExplorerCodeSnippetBody';
 import { ModelTraceExplorerIcon } from '../ModelTraceExplorerIcon';
+import { getToolCallCode } from './toolCallCode';
 
-const formatArgumentValue = (value: unknown): string => {
-  if (typeof value === 'string') {
-    return value;
-  }
-  if (value === null || typeof value === 'number' || typeof value === 'boolean') {
-    return String(value);
-  }
-
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-};
-
-const getToolCallArguments = (rawArguments: string): Array<[string, string]> => {
+const getToolCallArguments = (rawArguments: string): Array<[string, unknown]> => {
   if (!rawArguments) {
     return [];
   }
 
   try {
     const parsedArguments = JSON.parse(rawArguments);
-    if (parsedArguments && typeof parsedArguments === 'object' && !Array.isArray(parsedArguments)) {
-      return Object.entries(parsedArguments).map(([key, value]) => [key, formatArgumentValue(value)]);
-    }
-
-    return [['arguments', formatArgumentValue(parsedArguments)]];
+    return parsedArguments && typeof parsedArguments === 'object' && !Array.isArray(parsedArguments)
+      ? Object.entries(parsedArguments)
+      : [['arguments', parsedArguments]];
   } catch {
     return [['arguments', rawArguments]];
   }
+};
+
+const getStructuredArgument = (value: unknown): string | undefined => {
+  if (value && typeof value === 'object') {
+    return JSON.stringify(value, null, 2);
+  }
+  if (typeof value === 'string' && /^\s*[[{]/.test(value)) {
+    try {
+      return JSON.stringify(JSON.parse(value), null, 2);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 };
 
 export function ModelTraceExplorerToolIcon(): React.ReactElement | null {
@@ -100,6 +100,7 @@ export function ModelTraceExplorerToolCallMessage({
 }): React.ReactElement | null {
   const { theme } = useDesignSystemTheme();
   const argumentRows = getToolCallArguments(toolCall.function.arguments);
+  const colors = getJsonColors(theme.isDarkMode, theme.colors.textPrimary, theme.colors.textSecondary);
 
   return (
     <div key={toolCall.id} css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
@@ -128,25 +129,57 @@ export function ModelTraceExplorerToolCallMessage({
             paddingRight: theme.spacing.sm + theme.spacing.xs,
           }}
         >
-          {argumentRows.map(([key, value]) => (
-            <div key={key} css={{ display: 'flex', alignItems: 'baseline', gap: theme.spacing.md, minWidth: 0 }}>
-              <span
+          {argumentRows.map(([key, value]) => {
+            const json = getStructuredArgument(value);
+            const code = !json && typeof value === 'string' ? getToolCallCode(value) : undefined;
+            const isBlock = Boolean(json || code);
+            const valueColor =
+              value === null
+                ? colors.null
+                : typeof value === 'number'
+                  ? colors.number
+                  : typeof value === 'boolean'
+                    ? colors.boolean
+                    : colors.string;
+            return (
+              <div
+                key={key}
                 css={{
-                  width: theme.spacing.xs,
-                  height: theme.spacing.xs,
-                  borderRadius: theme.borders.borderRadiusFull,
-                  backgroundColor: theme.colors.backgroundSecondary,
-                  flexShrink: 0,
+                  display: 'flex',
+                  flexDirection: isBlock ? 'column' : 'row',
+                  alignItems: isBlock ? 'stretch' : 'baseline',
+                  gap: isBlock ? theme.spacing.xs : theme.spacing.md,
+                  minWidth: 0,
                 }}
-              />
-              <Typography.Text color="secondary" bold css={{ minWidth: theme.spacing.xl * 3, whiteSpace: 'nowrap' }}>
-                {key}
-              </Typography.Text>
-              <Typography.Text css={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', minWidth: 0 }}>
-                {value}
-              </Typography.Text>
-            </div>
-          ))}
+              >
+                <Typography.Text
+                  color="secondary"
+                  bold
+                  css={{ minWidth: theme.spacing.xl * 3, overflowWrap: 'anywhere' }}
+                >
+                  {key}
+                </Typography.Text>
+                {isBlock ? (
+                  <ModelTraceExplorerCodeSnippetBody
+                    data={code?.code ?? json ?? ''}
+                    language={code?.language}
+                    renderMode={code ? CodeSnippetRenderMode.TEXT : CodeSnippetRenderMode.JSON}
+                  />
+                ) : (
+                  <Typography.Text
+                    css={{
+                      whiteSpace: 'pre-wrap',
+                      overflowWrap: 'anywhere',
+                      minWidth: 0,
+                      fontFamily: 'monospace',
+                    }}
+                  >
+                    <span css={{ color: valueColor }}>{String(value)}</span>
+                  </Typography.Text>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

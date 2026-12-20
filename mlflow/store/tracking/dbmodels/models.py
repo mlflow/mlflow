@@ -1339,13 +1339,14 @@ class SqlAssessments(Base):
                 value=parsed_value,
                 source=source,
                 trace_id=self.trace_id,
+                rationale=self.rationale,
                 metadata=parsed_metadata,
                 span_id=self.span_id,
                 create_time_ms=self.created_timestamp,
                 last_update_time_ms=self.last_updated_timestamp,
+                overrides=self.overrides,
+                valid=self.valid,
             )
-            assessment.overrides = self.overrides
-            assessment.valid = self.valid
         elif assessment_type_value == "issue":
             assessment = IssueReference(
                 issue_id=self.name,

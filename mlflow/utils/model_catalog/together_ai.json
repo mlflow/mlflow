@@ -1177,6 +1177,66 @@
       },
       "last_updated_at": "2026-12-12"
     },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.24,
+        "output_per_million_tokens": 0.96,
+        "cache_read_per_million_tokens": 0.0048
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-17"
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214-fast": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.48,
+        "output_per_million_tokens": 1.92,
+        "cache_read_per_million_tokens": 0.0096
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-19"
+    },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214-spot": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1048576,
+        "max_output": 1048576
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.06,
+        "output_per_million_tokens": 0.24,
+        "cache_read_per_million_tokens": 0.0012
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-17"
+    },
     "deepseek-ai/deepseek-coder-33b-instruct": {
       "mode": "chat",
       "context_window": {
