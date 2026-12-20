@@ -26,6 +26,12 @@ class TraceMetadataKey:
     # Total size of the trace in bytes. Deprecated, use SIZE_STATS instead.
     SIZE_BYTES = "mlflow.trace.sizeBytes"
 
+    # Unity Catalog traces keep media inline as base64. These count the media items kept
+    # inline and the items replaced with a placeholder because they didn't fit in their
+    # span's inline media budget.
+    INLINE_MEDIA_COUNT = "mlflow.trace.inlineMediaCount"
+    INLINE_MEDIA_DROPPED_COUNT = "mlflow.trace.inlineMediaDroppedCount"
+
     # Gateway-specific metadata keys
     GATEWAY_ENDPOINT_ID = "mlflow.gateway.endpointId"
     GATEWAY_REQUEST_TYPE = "mlflow.gateway.requestType"
@@ -410,6 +416,8 @@ class GenAiSemconvKey:
     PROVIDER_NAME = "gen_ai.provider.name"
     USAGE_INPUT_TOKENS = "gen_ai.usage.input_tokens"
     USAGE_OUTPUT_TOKENS = "gen_ai.usage.output_tokens"
+    USAGE_CACHE_READ_INPUT_TOKENS = "gen_ai.usage.cache_read.input_tokens"
+    USAGE_CACHE_WRITE_INPUT_TOKENS = "gen_ai.usage.cache_write.input_tokens"
     INPUT_MESSAGES = "gen_ai.input.messages"
     OUTPUT_MESSAGES = "gen_ai.output.messages"
     SYSTEM_INSTRUCTIONS = "gen_ai.system_instructions"

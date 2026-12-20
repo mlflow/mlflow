@@ -4,6 +4,7 @@ import decimal
 import importlib
 import json
 import logging
+import ntpath
 import os
 import re
 import shutil
@@ -1966,6 +1967,15 @@ def _mock_dbutils(globals_dict):
             globals_dict[module_name] = original_global
         else:
             del globals_dict[module_name]
+
+
+def _get_saved_file_basename(path: str) -> str:
+    """
+    Return the file name of a path recorded in an MLmodel file. The path may have been recorded
+    on a different OS (e.g., a Windows path loaded on Linux), so both ``/`` and ``\\`` are treated
+    as separators regardless of the current OS.
+    """
+    return ntpath.basename(path)
 
 
 # Python's module caching mechanism prevents the re-importation of previously loaded modules by

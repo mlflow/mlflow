@@ -1,8 +1,6 @@
 import json
 
 import dspy
-import pytest
-from packaging.version import Version
 
 import mlflow
 from mlflow.dspy.util import (
@@ -14,13 +12,9 @@ from mlflow.dspy.util import (
 )
 from mlflow.tracking import MlflowClient
 
-from tests.dspy.helper import DSPY_3_5_0_OR_NEWER, DSPY_VERSION
+from tests.dspy.helper import DSPY_3_5_0_OR_NEWER
 
 
-@pytest.mark.skipif(
-    DSPY_VERSION < Version("2.5.43"),
-    reason="dump_state works differently in older versions",
-)
 def test_save_dspy_module_state(tmp_path):
     program = dspy.ChainOfThought("question -> answer")
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@jest/globals';
 
-import { parseAssessmentSchemas } from './AssessmentSchemaContext.utils';
+import { getRecentFeedbackNames, parseAssessmentSchemas } from './AssessmentSchemaContext.utils';
 import type { Assessment } from '../ModelTrace.types';
 import { MOCK_ASSESSMENT, MOCK_EXPECTATION } from '../ModelTraceExplorer.test-utils';
 
@@ -108,6 +108,22 @@ describe('parseAssessmentSchemas', () => {
         assessmentType: 'feedback',
         dataType: 'number',
       },
+    ]);
+  });
+});
+
+describe('getRecentFeedbackNames', () => {
+  it('keeps the five most recent unique human names and omits notes and expectations', () => {
+    const human = { ...MOCK_ASSESSMENT, source: { source_type: 'HUMAN', source_id: 'Avery Chen' } } as const;
+    const dated = ['old', 'short', 'clear', 'usable', 'timely', 'accurate', 'short', 'mlflow.notes'].map(
+      (name, index) => ({ ...human, assessment_name: name, last_update_time: new Date(index * 1000).toISOString() }),
+    );
+    expect(getRecentFeedbackNames([...dated, MOCK_EXPECTATION, MOCK_ASSESSMENT])).toEqual([
+      'short',
+      'accurate',
+      'timely',
+      'usable',
+      'clear',
     ]);
   });
 });

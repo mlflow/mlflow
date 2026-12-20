@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState, type RefObject } from 'react';
 import type { InputRef } from '@databricks/design-system';
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { FilterOp, type FilterClause, type TraceFilterModel } from '@databricks/web-shared/traces-table';
-import { TracesV4Search } from '../components/TracesV4Search';
+import { TracesV4Search, type TracesV4SearchProps } from '../components/TracesV4Search';
 import type { TracesV4ToolbarSlots } from '../components/TracesV4Toolbar';
 import type { UseDebouncedSearchInputResult } from './useDebouncedSearchInput';
 
@@ -17,6 +17,7 @@ interface UseTracesV4UnifiedSearchParams {
 interface RenderSearchControlParams {
   renderFilterEditor: TracesV4ToolbarSlots['renderFilterEditor'];
   traces: ModelTraceInfoV3[];
+  filterFields?: TracesV4SearchProps['filterFields'];
   inputRef: RefObject<InputRef>;
   /** Resets the in-memory recent searches when it changes (e.g. another experiment or run). */
   resetKey: string;
@@ -91,6 +92,7 @@ export const useTracesV4UnifiedSearch = ({
   const renderSearchControl = ({
     renderFilterEditor,
     traces,
+    filterFields,
     inputRef,
     resetKey,
     isSearchPending,
@@ -99,6 +101,7 @@ export const useTracesV4UnifiedSearch = ({
       <TracesV4Search
         key={resetKey}
         traces={traces}
+        filterFields={filterFields}
         value={searchInput.input}
         onChange={searchInput.setInput}
         onClear={searchInput.clear}

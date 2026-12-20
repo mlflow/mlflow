@@ -608,6 +608,17 @@ def test_builtin_judge_forwards_typesafe_extra_headers():
     assert mock_invoke.call_args.kwargs["extra_headers"] is extra_headers
 
 
+def test_builtin_judge_rejects_typesafe_inference_params():
+    with pytest.raises(
+        MlflowException, match="System One judge models do not support inference_params"
+    ):
+        judges.is_safe(
+            content="safe",
+            model="typesafe:/jev-latest",
+            inference_params={"temperature": 0.0},
+        )
+
+
 def test_tool_call_efficiency_invokes_typesafe():
     tools_called = [
         FunctionCall(

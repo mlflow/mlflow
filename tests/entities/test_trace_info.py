@@ -99,6 +99,7 @@ def test_trace_info():
                 "last_update_time": "1970-01-02T10:17:36.789Z",
                 "expectation": {"value": 0.8},
                 "metadata": {"key1": "value1"},
+                "valid": True,
             },
         ],
         "tags": {"baz": "qux"},

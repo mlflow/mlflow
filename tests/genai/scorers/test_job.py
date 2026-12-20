@@ -166,8 +166,10 @@ def test_docker_plan_scores_in_container_step_and_logs_on_host(sqlite_tracking, 
         assert final[trace_id]["failures"] == []
         assessments = mlflow.get_trace(trace_id).info.assessments
         assert [a.name for a in assessments] == ["output_length"]
-        # The scorer gets the trace's outputs, as with mlflow.genai.evaluate.
-        assert assessments[0].value == len(str({"answer": "x" * (i + 1)}))
+        # The scorer gets the trace's outputs, as with mlflow.genai.evaluate. `json.dumps` tells
+        # the int that the scorer returned from a float.
+        expected = len(str({"answer": "x" * (i + 1)}))
+        assert json.dumps(assessments[0].value) == json.dumps(expected)
 
 
 def test_fetch_traces_batch_treats_traces_in_other_experiments_as_missing():
@@ -404,6 +406,11 @@ def test_docker_plan_logs_nothing_when_any_entry_is_malformed(
         {"failures": [{"error_code": 1, "error_message": "x"}]},
         {"assessments": [{"assessment_name": "a", "feedback": {"value": 1}, "rationale": 5}]},
         {"assessments": [{"assessment_name": "a", "feedback": {"error": {"error_code": 1}}}]},
+        {
+            "assessments": [
+                {"assessment_name": "a", "feedback": {"value": 1, "serialized_value": "1"}}
+            ]
+        },
     ],
 )
 def test_docker_plan_rejects_malformed_trace_results(sqlite_tracking, tmp_path, trace_result):
