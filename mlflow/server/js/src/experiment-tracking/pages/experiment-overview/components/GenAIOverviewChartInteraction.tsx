@@ -381,19 +381,19 @@ const GenAIOverviewChartPopover = ({
         maxWidth: `min(${theme.spacing.xl * 7}px, calc(100vw - ${POPOVER_VIEWPORT_PADDING * 2}px))`,
         overflow: 'hidden',
         pointerEvents: interactive ? 'auto' : 'none',
-        color: theme.colors.textPrimary,
-        backgroundColor: theme.colors.backgroundPrimary,
-        border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.borders.borderRadiusMd,
-        boxShadow: theme.shadows.xl,
-        fontSize: theme.typography.fontSizeBase,
+        color: 'var(--db-text-base)',
+        backgroundColor: 'var(--db-surface-base)',
+        border: '1px solid var(--db-border-base)',
+        borderRadius: 'var(--db-shape-container-small)',
+        boxShadow: 'var(--db-elevation-med)',
+        fontSize: 'var(--db-font-size-base)',
       }}
     >
-      <div css={{ padding: `${theme.spacing.sm}px ${theme.spacing.mid}px` }}>
+      <div css={{ padding: 'var(--db-space-2) var(--db-space-3)' }}>
         <div
           css={{
             overflow: 'hidden',
-            fontWeight: theme.typography.typographyBoldFontWeight,
+            fontWeight: 'var(--db-font-weight-semibold)',
             textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',
           }}
@@ -401,28 +401,28 @@ const GenAIOverviewChartPopover = ({
           {content.heading}
         </div>
         {content.subheading && (
-          <div css={{ marginTop: 2, color: theme.colors.textSecondary }}>{content.subheading}</div>
+          <div css={{ marginTop: 'var(--db-space-0-5)', color: 'var(--db-text-subtle)' }}>{content.subheading}</div>
         )}
         <ul
           css={{
             display: 'flex',
             flexDirection: 'column',
-            gap: theme.spacing.sm,
+            gap: 'var(--db-space-2)',
             maxHeight: 112,
             overflowY: 'auto',
             listStyle: 'none',
-            margin: `${theme.spacing.sm}px 0 0`,
+            margin: 'var(--db-space-2) 0 0',
             padding: 0,
           }}
         >
           {content.items.map((item) => (
-            <li key={item.key} css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm, minWidth: 0 }}>
+            <li key={item.key} css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)', minWidth: 0 }}>
               {item.color && (
                 <span
                   aria-hidden="true"
                   css={{
-                    width: theme.spacing.sm,
-                    height: theme.spacing.sm,
+                    width: 'var(--db-size-2)',
+                    height: 'var(--db-size-2)',
                     flexShrink: 0,
                     borderRadius: '50%',
                     backgroundColor: item.color,
@@ -433,7 +433,7 @@ const GenAIOverviewChartPopover = ({
                 css={{
                   minWidth: 0,
                   overflow: 'hidden',
-                  color: item.labelColor ?? theme.colors.textPrimary,
+                  color: item.labelColor ?? 'var(--db-text-base)',
                   textOverflow: 'ellipsis',
                 }}
               >
@@ -451,9 +451,9 @@ const GenAIOverviewChartPopover = ({
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'stretch',
-              gap: theme.spacing.xs,
-              padding: `${theme.spacing.sm}px 0`,
-              borderTop: `1px solid ${theme.colors.border}`,
+              gap: 'var(--db-space-1)',
+              padding: 'var(--db-space-2) 0',
+              borderTop: '1px solid var(--db-border-base)',
             }}
           >
             {actions.map((action) => (
@@ -467,17 +467,17 @@ const GenAIOverviewChartPopover = ({
                   '&&': {
                     justifyContent: 'flex-start !important',
                     borderRadius: '0 !important',
-                    paddingInline: `${theme.spacing.lg / 2}px !important`,
+                    paddingInline: 'var(--db-space-3) !important',
                   },
                 }}
               >
-                <Typography.Text css={{ display: 'inline-flex', alignItems: 'center', gap: theme.spacing.sm }}>
+                <Typography.Text css={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
                   <span
                     css={{
                       display: 'inline-flex',
                       flexShrink: 0,
-                      color: theme.colors.textSecondary,
-                      fontSize: theme.typography.fontSizeSm,
+                      color: 'var(--db-text-subtle)',
+                      fontSize: 'var(--db-font-size-sm)',
                     }}
                   >
                     {action.icon}
@@ -491,9 +491,9 @@ const GenAIOverviewChartPopover = ({
       ) : (
         <div
           css={{
-            padding: `${theme.spacing.xs}px ${theme.spacing.sm}px`,
-            color: theme.colors.textSecondary,
-            borderTop: `1px solid ${theme.colors.border}`,
+            padding: 'var(--db-space-1) var(--db-space-2)',
+            color: 'var(--db-text-subtle)',
+            borderTop: '1px solid var(--db-border-base)',
           }}
         >
           <FormattedMessage

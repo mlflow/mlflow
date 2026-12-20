@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ModelTrace, ModelTraceComparisonRole, ModelTraceSpanV2 } from './ModelTrace.types';
 import {
   ModelTraceExplorerViewStateProvider,
+  type SelectedSpanRequest,
   useModelTraceExplorerViewState,
 } from './ModelTraceExplorerViewStateContext';
 import { MOCK_TRACE } from '../ModelTraceExplorer.test-utils';
@@ -22,11 +23,12 @@ const leaf = span('leaf', 'parent');
 const trace = (spans: ModelTraceSpanV2[]): ModelTrace => ({ ...MOCK_TRACE, data: { spans } });
 
 function Selection() {
-  const { selectedNode, setSelectedNode, nodeMap } = useModelTraceExplorerViewState();
+  const { selectedNode, setSelectedNode, nodeMap, spanEvidenceMatch } = useModelTraceExplorerViewState();
   return (
     <>
       <output aria-label="selected span">{selectedNode?.key ?? 'none'}</output>
       <output aria-label="selected title">{selectedNode?.title}</output>
+      <output aria-label="selected evidence">{spanEvidenceMatch?.searchFilter}</output>
       {Object.entries(nodeMap).map(([id, node]) => (
         <button key={id} onClick={() => setSelectedNode(node)}>
           select {id}
@@ -36,10 +38,11 @@ function Selection() {
   );
 }
 
-const explorer = (spans: ModelTraceSpanV2[], linkedSpan = 'leaf') => (
+const explorer = (spans: ModelTraceSpanV2[], linkedSpan = 'leaf', request?: SelectedSpanRequest) => (
   <ModelTraceExplorerViewStateProvider
     modelTrace={trace(spans)}
     selectedSpanIdOnRender={linkedSpan}
+    selectedSpanRequestOnRender={request}
     assessmentsPaneEnabled={false}
   >
     <Selection />
@@ -80,6 +83,27 @@ describe('trace span selection across content updates', () => {
     expect(screen.getByLabelText('selected span')).toHaveTextContent('root');
     rerender(explorer([root, parent, leaf]));
     expect(screen.getByLabelText('selected span')).toHaveTextContent('root');
+  });
+
+  it('matches escaped evidence and reopens the same span on a new request', () => {
+    const quotedExcerpt = 'replied "refund denied"';
+    const pathExcerpt = 'C:\\policy.\nReview scheduled';
+    const evidenceSpan = {
+      ...leaf,
+      attributes: {
+        ...leaf.attributes,
+        'mlflow.spanOutputs': JSON.stringify(`The policy service ${quotedExcerpt}. See ${pathExcerpt}.`),
+      },
+    };
+    const spans = [root, parent, evidenceSpan];
+    const { rerender } = render(explorer(spans, 'leaf', { highlights: [quotedExcerpt] }));
+    expect(screen.getByLabelText('selected evidence').textContent).toBe(quotedExcerpt);
+
+    fireEvent.click(screen.getByRole('button', { name: 'select root' }));
+    expect(screen.getByLabelText('selected evidence')).toBeEmptyDOMElement();
+    rerender(explorer(spans, 'leaf', { highlights: [pathExcerpt] }));
+    expect(screen.getByLabelText('selected span')).toHaveTextContent('leaf');
+    expect(screen.getByLabelText('selected evidence').textContent).toBe(pathExcerpt.toLowerCase());
   });
 
   it('resolves a deep link among multiple top-level spans', () => {

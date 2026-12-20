@@ -3,6 +3,7 @@ import moment from 'moment';
 import type { IntlShape } from 'react-intl';
 import type { RunEntity } from '../../types';
 import { tableToCsv } from '../../utils/CsvUtils';
+import { getDisplayedEvalRunDatasetInput } from '../eval-run-details/datasetLineage';
 import { EVAL_RUNS_COLUMN_LABELS, EvalRunsTableColumnId } from './ExperimentEvaluationRunsTable.constants';
 import {
   EVAL_RUN_TYPE_LABELS,
@@ -21,7 +22,6 @@ const getCsvValue = (
   intl: IntlShape,
   modelNames: ReadonlyMap<string, string>,
 ): string | number | undefined => {
-  const dataset = run.inputs?.datasetInputs?.[0]?.dataset;
   switch (columnId) {
     case EvalRunsTableColumnId.runName:
       return run.info.runName;
@@ -33,15 +33,17 @@ const getCsvValue = (
       const startTime = Number(run.info.startTime);
       return startTime && Number.isFinite(startTime) ? moment(startTime).format('YYYY-MM-DD HH:mm:ss') : undefined;
     }
-    case EvalRunsTableColumnId.dataset:
+    case EvalRunsTableColumnId.dataset: {
+      const dataset = getDisplayedEvalRunDatasetInput(run.inputs?.datasetInputs)?.dataset;
       if (!dataset) {
         return undefined;
       }
       return isUnnamedEvalRunDataset(dataset.name)
         ? intl.formatMessage(UNNAMED_EVAL_RUN_DATASET_MESSAGE)
         : dataset.name;
+    }
     case EvalRunsTableColumnId.datasetVersion:
-      return dataset?.digest;
+      return getDisplayedEvalRunDatasetInput(run.inputs?.datasetInputs)?.dataset?.digest;
     case EvalRunsTableColumnId.modelVersion: {
       const modelId = run.inputs?.modelInputs?.[0]?.modelId;
       return modelId && (modelNames.get(modelId) ?? modelId);

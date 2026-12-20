@@ -421,6 +421,7 @@ const SessionConversation = ({
   onViewTrace,
   chatRefs,
   getAssessmentTitle,
+  pendingTraceIds,
 }: {
   traces: ModelTrace[];
   selectedTurnIndex: number | null;
@@ -428,6 +429,7 @@ const SessionConversation = ({
   onViewTrace: (trace: ModelTrace) => void;
   chatRefs: MutableRefObject<Record<string, HTMLDivElement>>;
   getAssessmentTitle: (assessmentName: string) => string;
+  pendingTraceIds?: ReadonlySet<string>;
 }) => {
   const { theme } = useDesignSystemTheme();
   const assessmentsEnabled = shouldEnableAssessmentsInSessions();
@@ -501,7 +503,19 @@ const SessionConversation = ({
                   />
                 </Button>
               </div>
-              <SingleChatTurnMessages trace={trace} />
+              {pendingTraceIds?.has(traceId) ? (
+                <ParagraphSkeleton
+                  seed={`session-turn-${traceId}`}
+                  label={
+                    <FormattedMessage
+                      defaultMessage="Loading turn messages"
+                      description="Accessible label for the placeholder shown while a session turn's messages load"
+                    />
+                  }
+                />
+              ) : (
+                <SingleChatTurnMessages trace={trace} />
+              )}
             </div>
           </div>
         );
@@ -614,6 +628,7 @@ const SessionConversationPane = ({
   sessionMetrics,
   hasUnloadedTurns,
   onRefreshSession,
+  pendingTraceIds,
 }: {
   sessionId: string;
   sessionLabel?: string;
@@ -626,6 +641,7 @@ const SessionConversationPane = ({
   onViewTrace: (trace: ModelTrace) => void;
   chatRefs: MutableRefObject<Record<string, HTMLDivElement>>;
   getAssessmentTitle: (assessmentName: string) => string;
+  pendingTraceIds?: ReadonlySet<string>;
 }) => {
   const { theme } = useDesignSystemTheme();
   const [paneWidth, setPaneWidth] = useState(500);
@@ -702,6 +718,7 @@ const SessionConversationPane = ({
         onViewTrace={onViewTrace}
         chatRefs={chatRefs}
         getAssessmentTitle={getAssessmentTitle}
+        pendingTraceIds={pendingTraceIds}
       />
     </div>
   );
@@ -754,6 +771,7 @@ export interface TracesV4SessionDrawerContentProps {
   selectedTraceId?: string;
   onRefreshSession: () => void;
   traces: ModelTrace[];
+  pendingTraceIds?: ReadonlySet<string>;
   isLoading: boolean;
   error?: unknown;
   getAssessmentTitle: (assessmentName: string) => string;
@@ -770,6 +788,7 @@ export const TracesV4SessionDrawerContent = ({
   selectedTraceId,
   onRefreshSession,
   traces,
+  pendingTraceIds,
   isLoading,
   error,
   getAssessmentTitle,
@@ -920,6 +939,7 @@ export const TracesV4SessionDrawerContent = ({
                   sessionMetrics={sessionMetrics}
                   hasUnloadedTurns={hasUnloadedTurns}
                   onRefreshSession={onRefreshSession}
+                  pendingTraceIds={pendingTraceIds}
                 />
               </ModelTraceExplorerViewStateProvider>
             </ModelTraceExplorerUpdateTraceContextProvider>
@@ -964,8 +984,22 @@ export const TracesV4SessionDrawerBody = ({
   const {
     data: traces,
     isLoading: isLoadingTraces,
+    error: traceError,
+    pendingTraceIds,
     invalidateSingleTraceQuery,
-  } = useGetTraces(getTraceV3, sortedTraceInfos);
+  } = useGetTraces(getTraceV3, sortedTraceInfos, { maxConcurrentFetches: 5 });
+  const pendingTraceIdSet = useMemo(() => new Set(pendingTraceIds), [pendingTraceIds]);
+  const displayTraces = useMemo(() => {
+    const loadedTraces = new Map(traces.map((trace) => [getModelTraceId(trace), trace]));
+    return sortedTraceInfos.flatMap((traceInfo) => {
+      const loadedTrace = loadedTraces.get(traceInfo.trace_id);
+      return loadedTrace
+        ? [loadedTrace]
+        : pendingTraceIdSet.has(traceInfo.trace_id)
+          ? [{ info: traceInfo, data: { spans: [] } }]
+          : [];
+    });
+  }, [pendingTraceIdSet, sortedTraceInfos, traces]);
   const refreshSession = useCallback(() => {
     refetchOlder();
     if (anchorTime) {
@@ -988,9 +1022,10 @@ export const TracesV4SessionDrawerBody = ({
         sessionLabel={hierarchyGroup?.path.join(' › ')}
         selectedTraceId={selectedTraceId}
         onRefreshSession={refreshSession}
-        traces={traces}
-        isLoading={traces.length === 0 && (isWaitingForAnchor || isLoadingTraceInfos || isLoadingTraces)}
-        error={traces.length === 0 ? (older.error ?? newer.error) : undefined}
+        traces={displayTraces}
+        pendingTraceIds={pendingTraceIdSet}
+        isLoading={displayTraces.length === 0 && (isWaitingForAnchor || isLoadingTraceInfos || isLoadingTraces)}
+        error={displayTraces.length === 0 ? (older.error ?? newer.error ?? traceError) : undefined}
         hasUnloadedTurns={Boolean(
           older.hasNextPage ||
           newer.hasNextPage ||

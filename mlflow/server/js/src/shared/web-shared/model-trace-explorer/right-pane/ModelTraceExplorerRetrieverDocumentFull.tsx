@@ -17,6 +17,8 @@ import { AssessmentDisplayValue } from '../assessments-pane/AssessmentDisplayVal
 import { getAssessmentDisplayName } from '../assessments-pane/AssessmentsPane.utils';
 import { KeyValueTag } from '../key-value-tag/KeyValueTag';
 
+import { LARGE_TRACE_TEXT_LIMIT, ModelTraceExplorerLargeText } from '../v2/ModelTraceExplorerLargeText';
+
 export function ModelTraceExplorerRetrieverDocumentFull({
   text,
   metadataTags,
@@ -104,7 +106,11 @@ export function ModelTraceExplorerRetrieverDocumentFull({
         )}
       </div>
       <div css={{ padding: theme.spacing.md, paddingBottom: 0 }}>
-        <GenAIMarkdownRenderer>{text}</GenAIMarkdownRenderer>
+        {typeof text === 'string' && text.length > LARGE_TRACE_TEXT_LIMIT ? (
+          <ModelTraceExplorerLargeText text={text} copyText={text} />
+        ) : (
+          <GenAIMarkdownRenderer>{text}</GenAIMarkdownRenderer>
+        )}
       </div>
       <div css={{ padding: theme.spacing.md, paddingTop: 0 }}>
         {metadataTags.map(({ key, value }) => (

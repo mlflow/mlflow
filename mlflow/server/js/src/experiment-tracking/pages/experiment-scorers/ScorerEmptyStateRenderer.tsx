@@ -1,14 +1,5 @@
 import React from 'react';
-import {
-  useDesignSystemTheme,
-  Empty,
-  Button,
-  PlusIcon,
-  CodeIcon,
-  Spacer,
-  GavelIcon,
-  Typography,
-} from '@databricks/design-system';
+import { Empty, Button, PlusIcon, CodeIcon, Spacer, GavelIcon, Typography } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 
 const getScorersDocUrl = () => {
@@ -24,8 +15,6 @@ const ScorerEmptyStateRenderer: React.FC<ScorerEmptyStateRendererProps> = ({
   onAddLLMScorerClick,
   onAddCustomCodeScorerClick,
 }) => {
-  const { theme } = useDesignSystemTheme();
-
   return (
     <div
       css={{
@@ -34,11 +23,11 @@ const ScorerEmptyStateRenderer: React.FC<ScorerEmptyStateRendererProps> = ({
         height: '100%',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: theme.spacing.lg,
+        padding: 'var(--db-space-6)',
       }}
     >
       <Empty
-        image={<GavelIcon css={{ fontSize: 48, color: theme.colors.textSecondary }} />}
+        image={<GavelIcon css={{ fontSize: 48, color: 'var(--db-text-subtle)' }} />}
         title={
           <FormattedMessage
             defaultMessage="Add a judge to your experiment to measure your GenAI app quality"
@@ -69,7 +58,7 @@ const ScorerEmptyStateRenderer: React.FC<ScorerEmptyStateRendererProps> = ({
           </div>
         }
         button={
-          <div css={{ display: 'flex', gap: theme.spacing.sm }}>
+          <div css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
             <Button
               type="primary"
               icon={<PlusIcon />}

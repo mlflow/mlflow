@@ -15,6 +15,7 @@ export const AssessmentScorerDetails = ({ assessment }: { assessment: Assessment
 
   const reference = parseRegisteredScorerReference(assessment.metadata);
   const version = reference ? reference.scorerVersion : parseScorerVersion(assessment.metadata);
+  const scorerExperimentId = reference?.experimentId ?? experimentId;
   if (!reference && version === undefined) {
     return null;
   }
@@ -31,10 +32,10 @@ export const AssessmentScorerDetails = ({ assessment }: { assessment: Assessment
         <FormattedMessage defaultMessage="Scorer" description="Label for the scorer that produced an assessment" />
       </Typography.Text>
       <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs, minWidth: 0 }}>
-        {reference && experimentId ? (
+        {reference && scorerExperimentId ? (
           <Link
             componentId="mlflow.model_trace_explorer.assessment_scorer_link"
-            to={getRegisteredScorerRoute(experimentId, reference.scorerName)}
+            to={getRegisteredScorerRoute(scorerExperimentId, reference.scorerName, reference.scorerVersion)}
             target="_blank"
             rel="noreferrer"
             onClick={(event) => event.stopPropagation()}

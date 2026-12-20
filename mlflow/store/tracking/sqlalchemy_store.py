@@ -20,7 +20,7 @@ import sqlalchemy
 import sqlalchemy.orm
 from sqlalchemy import and_, case, exists, func, or_, select, sql
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, defer, selectinload
+from sqlalchemy.orm import Session, contains_eager, defer, selectinload
 
 import mlflow.store.db.utils
 from mlflow.entities import (
@@ -147,6 +147,7 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlReviewQueueUser,
     SqlRun,
     SqlScorer,
+    SqlScorerTag,
     SqlScorerVersion,
     SqlTag,
     SqlTraceInfo,
@@ -3194,6 +3195,7 @@ class SqlAlchemyStore(
             scorer_name=entity.scorer_name,
             serialized_scorer=json.dumps(serialized_data),
             creation_time=entity.creation_time,
+            tags=entity.tags,
         )
 
     @property
@@ -3358,7 +3360,8 @@ class SqlAlchemyStore(
                 )
                 sql_scorer_versions.extend(
                     session
-                    .query(SqlScorerVersion, SqlScorer.experiment_id, SqlScorer.scorer_name)
+                    .query(SqlScorerVersion)
+                    .options(contains_eager(SqlScorerVersion.scorer).joinedload(SqlScorer.tags))
                     .join(
                         latest_versions,
                         (SqlScorerVersion.scorer_id == latest_versions.c.scorer_id)
@@ -3375,18 +3378,10 @@ class SqlAlchemyStore(
                 )
             # Per-chunk order_by isn't globally stable across chunks, so
             # restore deterministic (experiment_id, scorer_name) ordering.
-            sql_scorer_versions.sort(key=lambda row: (row.experiment_id, row.scorer_name))
-            scorer_versions = [
-                ScorerVersion(
-                    experiment_id=str(e),
-                    scorer_id=sv.scorer_id,
-                    scorer_version=sv.scorer_version,
-                    scorer_name=name,
-                    serialized_scorer=sv.serialized_scorer,
-                    creation_time=sv.creation_time,
-                )
-                for sv, e, name in sql_scorer_versions
-            ]
+            sql_scorer_versions.sort(
+                key=lambda version: (version.scorer.experiment_id, version.scorer.scorer_name)
+            )
+            scorer_versions = [version.to_mlflow_entity() for version in sql_scorer_versions]
 
         # Resolve after the session closes; the lookup checks out its own connection.
         return self._batch_resolve_endpoints_in_scorer_versions(scorer_versions)
@@ -3462,6 +3457,46 @@ class SqlAlchemyStore(
         # Resolve gateway endpoint ID to name before returning
         return self.resolve_endpoint_in_scorer(entity)
 
+    def update_scorer_tags(
+        self, experiment_id: str, name: str, tags: dict[str, str], delete_keys: list[str]
+    ) -> None:
+        validated_tags = [_validate_tag(key, value) for key, value in tags.items()]
+        delete_keys = list(dict.fromkeys(_validate_tag(key, "").key for key in delete_keys))
+        if tags.keys() & set(delete_keys):
+            raise MlflowException.invalid_parameter_value(
+                "A scorer tag cannot be set and deleted in the same update."
+            )
+
+        experiment = self.get_experiment(experiment_id)
+        self._check_experiment_is_active(experiment)
+        with self.ManagedSessionMaker(read_only=False) as session:
+            scorer = self._get_sql_scorer_exact(
+                session, int(experiment.experiment_id), name, for_update=True
+            )
+            if scorer is None or (
+                session
+                .query(SqlScorerVersion.scorer_id)
+                .filter_by(scorer_id=scorer.scorer_id)
+                .first()
+                is None
+            ):
+                raise MlflowException(
+                    f"Scorer with name '{name}' not found for experiment {experiment_id}.",
+                    RESOURCE_DOES_NOT_EXIST,
+                )
+            _bulk_upsert(
+                session,
+                SqlScorerTag,
+                [
+                    {"scorer_id": scorer.scorer_id, "key": tag.key, "value": tag.value}
+                    for tag in validated_tags
+                ],
+            )
+            for keys in chunk_list(delete_keys, self._ID_CHUNK_SIZE):
+                session.query(SqlScorerTag).filter(
+                    SqlScorerTag.scorer_id == scorer.scorer_id, SqlScorerTag.key.in_(keys)
+                ).delete(synchronize_session=False)
+
     def _get_scorer_version(
         self,
         session: Session,
@@ -3512,7 +3547,9 @@ class SqlAlchemyStore(
         self._check_experiment_is_active(experiment)
 
         with self.ManagedSessionMaker(read_only=False) as session:
-            scorer = self._get_sql_scorer_exact(session, int(experiment.experiment_id), name)
+            scorer = self._get_sql_scorer_exact(
+                session, int(experiment.experiment_id), name, for_update=True
+            )
 
             if scorer is None:
                 raise MlflowException(
@@ -3558,6 +3595,12 @@ class SqlAlchemyStore(
                 ).delete()
 
                 session.delete(scorer)
+            else:
+                session.flush()
+                session.query(SqlScorerTag).filter(
+                    SqlScorerTag.scorer_id == scorer.scorer_id,
+                    ~exists().where(SqlScorerVersion.scorer_id == scorer.scorer_id),
+                ).delete(synchronize_session=False)
 
     def list_scorer_versions(self, experiment_id, name) -> list[ScorerVersion]:
         """
@@ -3635,31 +3678,33 @@ class SqlAlchemyStore(
             return [config.to_mlflow_entity() for config in results]
 
     @staticmethod
-    def _find_sql_scorer_by_collation(session, experiment_id: int, name: str) -> SqlScorer | None:
+    def _find_sql_scorer_by_collation(
+        session, experiment_id: int, name: str, *, for_update=False
+    ) -> SqlScorer | None:
         """Return the experiment's scorer whose name equals ``name`` in SQL.
 
         MySQL and SQL Server compare strings without case by default (MySQL also without accents,
         and SQL Server without trailing spaces), so the scorer's name can differ from ``name``.
         Use ``_get_sql_scorer_exact`` to act on the scorer that ``name`` names.
         """
-        return (
-            session
-            .query(SqlScorer)
-            .filter(
-                # ``Experiment.experiment_id`` (the entity field) is a
-                # string while the column is INTEGER; psycopg v3 binds
-                # strings as typed VARCHAR, which PostgreSQL rejects
-                # ("operator does not exist: integer = character
-                # varying"), so callers pass int(). Safe: the id of a
-                # validated experiment is always a stringified integer.
-                SqlScorer.experiment_id == experiment_id,
-                SqlScorer.scorer_name == name,
-            )
-            .first()
+        query = session.query(SqlScorer).filter(
+            # ``Experiment.experiment_id`` (the entity field) is a
+            # string while the column is INTEGER; psycopg v3 binds
+            # strings as typed VARCHAR, which PostgreSQL rejects
+            # ("operator does not exist: integer = character
+            # varying"), so callers pass int(). Safe: the id of a
+            # validated experiment is always a stringified integer.
+            SqlScorer.experiment_id == experiment_id,
+            SqlScorer.scorer_name == name,
         )
+        if for_update:
+            query = query.with_for_update().with_hint(SqlScorer, "WITH (UPDLOCK)", "mssql")
+        return query.first()
 
     @classmethod
-    def _get_sql_scorer_exact(cls, session, experiment_id: int, name: str) -> SqlScorer | None:
+    def _get_sql_scorer_exact(
+        cls, session, experiment_id: int, name: str, *, for_update=False
+    ) -> SqlScorer | None:
         """Return the experiment's scorer named exactly ``name``, or None.
 
         Permission grants on a scorer are keyed by the name in the request, so a scorer that
@@ -3667,7 +3712,9 @@ class SqlAlchemyStore(
         request for ``JUDGE`` would act on ``judge`` without the grants on ``judge``. Do not
         replace this check with a case-insensitive comparison: collations also ignore accents.
         """
-        scorer = cls._find_sql_scorer_by_collation(session, experiment_id, name)
+        scorer = cls._find_sql_scorer_by_collation(
+            session, experiment_id, name, for_update=for_update
+        )
         return scorer if scorer is not None and scorer.scorer_name == name else None
 
     @staticmethod
@@ -4870,6 +4917,8 @@ class SqlAlchemyStore(
 
             if (outputs := record.get("outputs")) is not None:
                 if isinstance(outputs, dict):
+                    if not isinstance(schema["outputs"], dict):
+                        schema["outputs"] = {}
                     for key, value in outputs.items():
                         if key not in schema["outputs"]:
                             schema["outputs"][key] = self._infer_field_type(value)
@@ -5997,6 +6046,7 @@ class SqlAlchemyStore(
             scorer_name=scorer_version.scorer_name,
             serialized_scorer=json.dumps(serialized_data),
             creation_time=scorer_version.creation_time,
+            tags=scorer_version.tags,
         )
 
     def _batch_resolve_endpoint_in_serialized_scorers(
@@ -6050,6 +6100,7 @@ class SqlAlchemyStore(
                 scorer_name=sv.scorer_name,
                 serialized_scorer=serialized,
                 creation_time=sv.creation_time,
+                tags=sv.tags,
             )
             for sv, serialized in zip(scorer_versions, resolved, strict=True)
         ]

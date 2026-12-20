@@ -57,7 +57,7 @@ export const FeedbackItemContent = ({ feedback }: { feedback: FeedbackAssessment
 
   return (
     <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm, marginLeft: theme.spacing.lg }}>
-      {!isNil(feedback.feedback.error) && <FeedbackErrorItem error={feedback.feedback.error} />}
+      {!isNil(feedback.feedback.error) && <FeedbackErrorItem assessment={feedback} error={feedback.feedback.error} />}
       {documentPreview && (
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
           <Typography.Text size="sm" color="secondary">

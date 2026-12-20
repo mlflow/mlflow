@@ -54,7 +54,14 @@ export const ToolCallChartsSection: React.FC = () => {
 
   return (
     <OverviewChartContainer componentId="mlflow.charts.tool_error_rate_section">
-      <div css={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
+      <div
+        css={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+          marginBottom: 'var(--db-space-4)',
+        }}
+      >
         <OverviewChartHeader
           icon={<WrenchIcon />}
           title={

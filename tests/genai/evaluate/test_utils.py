@@ -23,7 +23,7 @@ from mlflow.genai.evaluation.utils import (
     standardize_scorer_value,
     validate_tags,
 )
-from mlflow.genai.scorers.base import SCORER_BACKEND_DATABRICKS
+from mlflow.genai.scorers.base import SCORER_BACKEND_DATABRICKS, SCORER_BACKEND_TRACKING
 from mlflow.genai.scorers.builtin_scorers import RelevanceToQuery
 from mlflow.genai.scorers.scorer_utils import get_scorer_definition_digest
 from mlflow.tracing.constant import AssessmentMetadataKey
@@ -83,6 +83,21 @@ def test_add_scorer_metadata_for_registered_scorer():
         ),
         AssessmentMetadataKey.SCORER_RESOURCE_NAME_TYPE: "databricks_scorer_version",
     }
+
+
+def test_add_scorer_metadata_for_tracking_scorer_records_registration_experiment():
+    scorer = RelevanceToQuery(name="registered_scorer")
+    scorer._set_registration_metadata(
+        backend=SCORER_BACKEND_TRACKING,
+        experiment_id="123",
+        sampling_config=None,
+        scorer_version=3,
+    )
+    feedback = Feedback(value=True)
+
+    add_scorer_metadata(scorer, [feedback])
+
+    assert feedback.metadata[AssessmentMetadataKey.SCORER_EXPERIMENT_ID] == "123"
 
 
 def test_add_scorer_metadata_adds_only_the_digest_for_unregistered_scorer():

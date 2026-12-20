@@ -26,7 +26,7 @@ const CodeBlockWithCopy: React.FC<{
   return (
     <div css={{ position: 'relative' }}>
       <CopyButton
-        css={{ zIndex: 1, position: 'absolute', top: theme.spacing.xs, right: theme.spacing.xs }}
+        css={{ zIndex: 1, position: 'absolute', top: 'var(--db-space-1)', right: 'var(--db-space-1)' }}
         showLabel={false}
         copyText={code}
         icon={<CopyIcon />}
@@ -34,7 +34,7 @@ const CodeBlockWithCopy: React.FC<{
       <CodeSnippet
         language={snippetLanguage}
         theme={theme.isDarkMode ? 'duotoneDark' : 'light'}
-        style={{ padding: theme.spacing.sm }}
+        style={{ padding: 'var(--db-space-2)' }}
       >
         {code}
       </CodeSnippet>
@@ -54,9 +54,14 @@ export interface CustomCodeScorerFormData {
 interface CustomCodeScorerFormRendererProps {
   control: Control<CustomCodeScorerFormData>;
   mode: ScorerFormMode;
+  hideMonitoring?: boolean;
 }
 
-const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> = ({ control, mode }) => {
+const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> = ({
+  control,
+  mode,
+  hideMonitoring,
+}) => {
   const { theme } = useDesignSystemTheme();
 
   const code = useWatch({ control, name: 'code' });
@@ -64,8 +69,8 @@ const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> 
   const sectionStyles = {
     display: 'flex' as const,
     flexDirection: 'column' as const,
-    gap: theme.spacing.sm,
-    paddingLeft: mode === SCORER_FORM_MODE.DISPLAY ? theme.spacing.lg : 0,
+    gap: 'var(--db-space-2)',
+    paddingLeft: mode === SCORER_FORM_MODE.DISPLAY ? 'var(--db-space-6)' : 0,
   };
   const stopPropagationClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -122,13 +127,13 @@ mlflow.genai.evaluate(
         </Typography.Text>
         {/* Step 1: Define your judge */}
         <div>
-          <Typography.Title level={4} css={{ marginTop: theme.spacing.sm }}>
+          <Typography.Title level={4} css={{ marginTop: 'var(--db-space-2)' }}>
             <FormattedMessage
               defaultMessage="Step 1: Define your judge function"
               description="Step 1 title for custom code judge creation"
             />
           </Typography.Title>
-          <Typography.Text css={{ display: 'block', marginBottom: theme.spacing.md, maxWidth: 800 }}>
+          <Typography.Text css={{ display: 'block', marginBottom: 'var(--db-space-4)', maxWidth: 800 }}>
             <FormattedMessage
               defaultMessage="Create a custom judge function using the {decorator} decorator. All parameters ({inputs}, {outputs}, {expectations}, {trace}) are optional — include only the ones your logic needs. {link}"
               description="Step 1 description for defining judge function"
@@ -159,13 +164,13 @@ mlflow.genai.evaluate(
         </div>
         {/* Step 2: Run the judge */}
         <div>
-          <Typography.Title level={4} css={{ marginTop: theme.spacing.sm }}>
+          <Typography.Title level={4} css={{ marginTop: 'var(--db-space-2)' }}>
             <FormattedMessage
               defaultMessage="Step 2: Run the judge"
               description="Step 2 title for custom code judge creation"
             />
           </Typography.Title>
-          <Typography.Text css={{ display: 'block', marginBottom: theme.spacing.md, maxWidth: 800 }}>
+          <Typography.Text css={{ display: 'block', marginBottom: 'var(--db-space-4)', maxWidth: 800 }}>
             <FormattedMessage
               defaultMessage="Pass the function directly to {evaluate}, just like other predefined or LLM-based judges."
               description="Step 2 description for running the judge"
@@ -189,7 +194,7 @@ mlflow.genai.evaluate(
     <div css={sectionStyles}>
       <div
         onClick={stopPropagationClick}
-        css={{ cursor: 'auto', marginBottom: mode === SCORER_FORM_MODE.DISPLAY ? theme.spacing.sm : 0 }}
+        css={{ cursor: 'auto', marginBottom: mode === SCORER_FORM_MODE.DISPLAY ? 'var(--db-space-2)' : 0 }}
       >
         <CodeBlockWithCopy
           // Dummy comment to ensure copybara won't fail with formatting issues
@@ -199,7 +204,7 @@ mlflow.genai.evaluate(
         />
       </div>
 
-      <EvaluateTracesSection control={control} mode={mode} />
+      {!hideMonitoring && <EvaluateTracesSection control={control} mode={mode} />}
     </div>
   );
 };
