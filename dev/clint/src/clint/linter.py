@@ -400,6 +400,7 @@ class Linter(ast.NodeVisitor):
         self.is_mlflow_init_py = path == Path("mlflow", "__init__.py")
         self.is_test_file = path.name.startswith("test_")
         self.imported_modules: set[str] = set()
+        self.top_level_imports: rules.redundant_lazy_import.TopLevelImports = {}
         self.lazy_modules: dict[str, Range] = {}
         self.offset = offset or Position(0, 0)
         self.resolver = Resolver()
@@ -519,8 +520,11 @@ class Linter(ast.NodeVisitor):
             self.prev_stmt = node
 
     def visit_Module(self, node: ast.Module) -> None:
+        self.top_level_imports = rules.RedundantLazyImport.collect_top_level_imports(node)
         if docstring_node := rules.RedundantTestDocstring.check_module(node, self.path.name):
             self._check(Range.from_node(docstring_node), rules.RedundantTestDocstring())
+        for func, rule in rules.DuplicateTestName.check(node, self.path.name):
+            self._check(Range.from_node(func), rule)
         self.generic_visit(node)
 
     def _is_in_test(self) -> bool:
@@ -699,6 +703,10 @@ class Linter(ast.NodeVisitor):
             root_module = alias.name.split(".", 1)[0]
             if self._is_in_function() and rules.LazyImport.check(alias.name):
                 self._check(Range.from_node(node), rules.LazyImport())
+            elif self._is_in_function() and rules.RedundantLazyImport.check_import(
+                node, alias, self.top_level_imports, self.stack
+            ):
+                self._check(Range.from_node(node), rules.RedundantLazyImport())
 
             if (
                 alias.name.split(".", 1)[0] == "typing_extensions"
@@ -714,6 +722,8 @@ class Linter(ast.NodeVisitor):
 
             if self._is_at_top_level() and not self.in_TYPE_CHECKING:
                 self._check_forbidden_top_level_import(node, root_module)
+                if alias.name == "mlflow":
+                    self._check_forbidden_root_import(node)
 
         self.generic_visit(node)
 
@@ -723,6 +733,10 @@ class Linter(ast.NodeVisitor):
         root_module = node.module and node.module.split(".", 1)[0]
         if self._is_in_function() and rules.LazyImport.check(node.module):
             self._check(Range.from_node(node), rules.LazyImport())
+        elif self._is_in_function() and rules.RedundantLazyImport.check_import_from(
+            node, self.top_level_imports, self.stack
+        ):
+            self._check(Range.from_node(node), rules.RedundantLazyImport())
 
         if self.in_TYPE_CHECKING and self.is_mlflow_init_py:
             for alias in node.names:
@@ -742,6 +756,8 @@ class Linter(ast.NodeVisitor):
 
         if node.module and self._is_at_top_level() and not self.in_TYPE_CHECKING:
             self._check_forbidden_top_level_import(node, node.module)
+            if node.module == "mlflow":
+                self._check_forbidden_root_import(node)
 
         if not self.is_mlflow_init_py:
             for alias in node.names:
@@ -773,6 +789,15 @@ class Linter(ast.NodeVisitor):
                     Range.from_node(node),
                     rules.ForbiddenTopLevelImport(module=module),
                 )
+
+    def _in_mlflow_package(self) -> bool:
+        # The facade in `mlflow/__init__.py` re-exports submodules, so its own
+        # `from mlflow import ...` is not a back-import.
+        return self.path.parts[0] == "mlflow" and not self.is_mlflow_init_py
+
+    def _check_forbidden_root_import(self, node: ast.Import | ast.ImportFrom) -> None:
+        if self._in_mlflow_package():
+            self._check(Range.from_node(node), rules.ForbiddenRootImport())
 
     def _check_forbidden_set_active_model_usage(
         self,

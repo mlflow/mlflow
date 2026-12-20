@@ -211,15 +211,28 @@
         "input_per_million_tokens": 0.3,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.075,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.15,
             "output_per_million_tokens": 1.25
           },
+          "flex": {
+            "input_per_million_tokens": 0.15,
+            "output_per_million_tokens": 1.25,
+            "cache_read_per_million_tokens": 0.0375
+          },
           "priority": {
             "input_per_million_tokens": 0.525,
             "output_per_million_tokens": 4.375,
             "cache_read_per_million_tokens": 0.13125
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -230,7 +243,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
     },
     "amazon.nova-2-multimodal-embeddings-v1:0": {
       "mode": "embedding",
@@ -268,8 +281,13 @@
         "input_per_million_tokens": 1.25,
         "output_per_million_tokens": 10.0,
         "cache_read_per_million_tokens": 0.3125,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
+            "input_per_million_tokens": 0.625,
+            "output_per_million_tokens": 5.0
+          },
+          "flex": {
             "input_per_million_tokens": 0.625,
             "output_per_million_tokens": 5.0
           },
@@ -294,7 +312,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "amazon.nova-canvas-v1:0": {
       "mode": "image_generation",
@@ -321,6 +339,7 @@
         "input_per_million_tokens": 0.06,
         "output_per_million_tokens": 0.24,
         "cache_read_per_million_tokens": 0.015,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.03,
@@ -335,7 +354,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -347,6 +366,7 @@
         "input_per_million_tokens": 0.035,
         "output_per_million_tokens": 0.14,
         "cache_read_per_million_tokens": 0.00875,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.0175,
@@ -361,7 +381,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "amazon.nova-premier-v1:0": {
       "mode": "chat",
@@ -373,10 +393,16 @@
         "input_per_million_tokens": 2.5,
         "output_per_million_tokens": 12.5,
         "cache_read_per_million_tokens": 0.625,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 1.25,
             "output_per_million_tokens": 6.25
+          },
+          "flex": {
+            "input_per_million_tokens": 1.25,
+            "output_per_million_tokens": 6.25,
+            "cache_read_per_million_tokens": 0.3125
           },
           "priority": {
             "input_per_million_tokens": 4.375,
@@ -392,7 +418,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -404,6 +430,7 @@
         "input_per_million_tokens": 0.8,
         "output_per_million_tokens": 3.2,
         "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.4,
@@ -428,7 +455,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "amazon.titan-embed-g1-text-02": {
       "mode": "embedding",
@@ -1482,10 +1509,22 @@
       "pricing": {
         "input_per_million_tokens": 0.36,
         "output_per_million_tokens": 3.01,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.18,
+            "output_per_million_tokens": 1.505
+          },
           "priority": {
             "input_per_million_tokens": 0.63,
             "output_per_million_tokens": 5.2675
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -1496,7 +1535,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-northeast-1/1-month-commitment/anthropic.claude-instant-v1": {
       "mode": "chat",
@@ -1600,10 +1639,22 @@
         "cache_read_per_million_tokens": 0.099,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.198,
+            "output_per_million_tokens": 1.6555,
+            "cache_read_per_million_tokens": 0.0495
+          },
           "priority": {
             "input_per_million_tokens": 0.693,
             "output_per_million_tokens": 5.79425,
             "cache_read_per_million_tokens": 0.17325
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -1614,7 +1665,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-northeast-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -1625,7 +1676,8 @@
       "pricing": {
         "input_per_million_tokens": 0.072,
         "output_per_million_tokens": 0.288,
-        "cache_read_per_million_tokens": 0.018
+        "cache_read_per_million_tokens": 0.018,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -1634,7 +1686,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-northeast-1/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -1645,7 +1697,8 @@
       "pricing": {
         "input_per_million_tokens": 0.042,
         "output_per_million_tokens": 0.168,
-        "cache_read_per_million_tokens": 0.0105
+        "cache_read_per_million_tokens": 0.0105,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -1654,7 +1707,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-northeast-1/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -1666,6 +1719,7 @@
         "input_per_million_tokens": 0.96,
         "output_per_million_tokens": 3.84,
         "cache_read_per_million_tokens": 0.24,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.48,
@@ -1686,7 +1740,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-northeast-1/anthropic.claude-instant-v1": {
       "mode": "chat",
@@ -1754,7 +1808,8 @@
       "pricing": {
         "input_per_million_tokens": 0.072,
         "output_per_million_tokens": 0.288,
-        "cache_read_per_million_tokens": 0.018
+        "cache_read_per_million_tokens": 0.018,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -1763,7 +1818,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-northeast-1/apac.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -1775,11 +1830,17 @@
         "input_per_million_tokens": 0.96,
         "output_per_million_tokens": 3.84,
         "cache_read_per_million_tokens": 0.24,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.48,
             "output_per_million_tokens": 1.92,
             "cache_read_per_million_tokens": 0.12
+          },
+          "priority": {
+            "input_per_million_tokens": 1.68,
+            "output_per_million_tokens": 6.72,
+            "cache_read_per_million_tokens": 0.42
           }
         }
       },
@@ -1790,7 +1851,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-northeast-1/deepseek.v3-v1:0": {
       "mode": "chat",
@@ -1800,7 +1861,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.701666,
-        "output_per_million_tokens": 2.032411
+        "output_per_million_tokens": 2.032411,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.350833,
+            "output_per_million_tokens": 1.016206
+          },
+          "priority": {
+            "input_per_million_tokens": 1.227916,
+            "output_per_million_tokens": 3.556719
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -1810,7 +1881,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-northeast-1/deepseek.v3.2": {
       "mode": "chat",
@@ -1854,10 +1925,22 @@
       "pricing": {
         "input_per_million_tokens": 0.36,
         "output_per_million_tokens": 3.01,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.18,
+            "output_per_million_tokens": 1.505
+          },
           "priority": {
             "input_per_million_tokens": 0.63,
             "output_per_million_tokens": 5.2675
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -1868,7 +1951,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-northeast-1/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -2143,7 +2226,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -2172,7 +2256,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -2201,7 +2286,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/mistral.mistral-large-3-675b-instruct": {
       "mode": "chat",
@@ -2310,6 +2396,10 @@
         "input_per_million_tokens": 0.73,
         "output_per_million_tokens": 3.03,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.36,
+            "output_per_million_tokens": 1.52
+          },
           "priority": {
             "input_per_million_tokens": 1.28,
             "output_per_million_tokens": 5.3
@@ -2324,7 +2414,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-northeast-1/moonshotai.kimi-k2-thinking": {
       "mode": "chat",
@@ -2339,6 +2429,10 @@
           "flex": {
             "input_per_million_tokens": 0.36,
             "output_per_million_tokens": 1.52
+          },
+          "priority": {
+            "input_per_million_tokens": 1.28,
+            "output_per_million_tokens": 5.3
           }
         }
       },
@@ -2350,7 +2444,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "ap-northeast-1/moonshotai.kimi-k2.5": {
       "mode": "chat",
@@ -2383,7 +2477,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -2632,6 +2727,10 @@
           "flex": {
             "input_per_million_tokens": 0.135,
             "output_per_million_tokens": 0.53
+          },
+          "priority": {
+            "input_per_million_tokens": 0.4725,
+            "output_per_million_tokens": 1.855
           }
         }
       },
@@ -2642,7 +2741,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-northeast-1/qwen.qwen3-32b-v1:0": {
       "mode": "chat",
@@ -2681,7 +2780,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.54,
-        "output_per_million_tokens": 2.18
+        "output_per_million_tokens": 2.18,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.27,
+            "output_per_million_tokens": 1.09
+          },
+          "priority": {
+            "input_per_million_tokens": 0.945,
+            "output_per_million_tokens": 3.815
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -2691,7 +2800,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-northeast-1/qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -2706,6 +2815,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -2716,7 +2829,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "ap-northeast-1/qwen.qwen3-next-80b-a3b": {
       "mode": "chat",
@@ -2757,6 +2870,10 @@
         "input_per_million_tokens": 0.64,
         "output_per_million_tokens": 3.22,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.32,
+            "output_per_million_tokens": 1.61
+          },
           "priority": {
             "input_per_million_tokens": 1.12,
             "output_per_million_tokens": 5.64
@@ -2770,7 +2887,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-northeast-1/writer.palmyra-vision-7b": {
       "mode": "chat",
@@ -2888,7 +3005,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-northeast-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -2899,7 +3017,8 @@
       "pricing": {
         "input_per_million_tokens": 0.071,
         "output_per_million_tokens": 0.284,
-        "cache_read_per_million_tokens": 0.01775
+        "cache_read_per_million_tokens": 0.01775,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -2908,7 +3027,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-northeast-2/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -2919,7 +3038,8 @@
       "pricing": {
         "input_per_million_tokens": 0.041,
         "output_per_million_tokens": 0.164,
-        "cache_read_per_million_tokens": 0.01025
+        "cache_read_per_million_tokens": 0.01025,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -2928,7 +3048,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-northeast-2/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -2940,6 +3060,7 @@
         "input_per_million_tokens": 0.95,
         "output_per_million_tokens": 3.8,
         "cache_read_per_million_tokens": 0.2375,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.475,
@@ -2960,7 +3081,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-northeast-2/apac.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -2971,7 +3092,8 @@
       "pricing": {
         "input_per_million_tokens": 0.071,
         "output_per_million_tokens": 0.284,
-        "cache_read_per_million_tokens": 0.01775
+        "cache_read_per_million_tokens": 0.01775,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -2980,7 +3102,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-northeast-2/apac.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -2992,11 +3114,17 @@
         "input_per_million_tokens": 0.95,
         "output_per_million_tokens": 3.8,
         "cache_read_per_million_tokens": 0.2375,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.475,
             "output_per_million_tokens": 1.9,
             "cache_read_per_million_tokens": 0.11875
+          },
+          "priority": {
+            "input_per_million_tokens": 1.6625,
+            "output_per_million_tokens": 6.65,
+            "cache_read_per_million_tokens": 0.415625
           }
         }
       },
@@ -3007,7 +3135,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-northeast-2/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -3018,10 +3146,22 @@
       "pricing": {
         "input_per_million_tokens": 0.36,
         "output_per_million_tokens": 2.96,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.18,
+            "output_per_million_tokens": 1.48
+          },
           "priority": {
             "input_per_million_tokens": 0.63,
             "output_per_million_tokens": 5.18
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -3032,7 +3172,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-south-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -3043,7 +3183,8 @@
       "pricing": {
         "input_per_million_tokens": 0.071,
         "output_per_million_tokens": 0.284,
-        "cache_read_per_million_tokens": 0.01775
+        "cache_read_per_million_tokens": 0.01775,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -3052,7 +3193,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-south-1/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -3063,7 +3204,8 @@
       "pricing": {
         "input_per_million_tokens": 0.041,
         "output_per_million_tokens": 0.164,
-        "cache_read_per_million_tokens": 0.01025
+        "cache_read_per_million_tokens": 0.01025,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -3072,7 +3214,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-south-1/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -3084,6 +3226,7 @@
         "input_per_million_tokens": 0.94,
         "output_per_million_tokens": 3.76,
         "cache_read_per_million_tokens": 0.235,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.47,
@@ -3104,7 +3247,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-south-1/apac.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -3115,7 +3258,8 @@
       "pricing": {
         "input_per_million_tokens": 0.071,
         "output_per_million_tokens": 0.284,
-        "cache_read_per_million_tokens": 0.01775
+        "cache_read_per_million_tokens": 0.01775,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -3124,7 +3268,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-south-1/apac.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -3136,11 +3280,17 @@
         "input_per_million_tokens": 0.94,
         "output_per_million_tokens": 3.76,
         "cache_read_per_million_tokens": 0.235,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.47,
             "output_per_million_tokens": 1.88,
             "cache_read_per_million_tokens": 0.1175
+          },
+          "priority": {
+            "input_per_million_tokens": 1.645,
+            "output_per_million_tokens": 6.58,
+            "cache_read_per_million_tokens": 0.41125
           }
         }
       },
@@ -3151,7 +3301,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-south-1/deepseek.v3-v1:0": {
       "mode": "chat",
@@ -3161,7 +3311,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.682424,
-        "output_per_million_tokens": 1.976678
+        "output_per_million_tokens": 1.976678,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.341212,
+            "output_per_million_tokens": 0.988339
+          },
+          "priority": {
+            "input_per_million_tokens": 1.194242,
+            "output_per_million_tokens": 3.459187
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -3171,7 +3331,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-south-1/deepseek.v3.2": {
       "mode": "chat",
@@ -3215,10 +3375,22 @@
       "pricing": {
         "input_per_million_tokens": 0.35,
         "output_per_million_tokens": 2.95,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.175,
+            "output_per_million_tokens": 1.475
+          },
           "priority": {
             "input_per_million_tokens": 0.6125,
             "output_per_million_tokens": 5.1625
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -3229,7 +3401,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-south-1/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -3544,7 +3716,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -3573,7 +3746,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -3602,7 +3776,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -3762,6 +3937,10 @@
         "input_per_million_tokens": 0.71,
         "output_per_million_tokens": 2.94,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.36,
+            "output_per_million_tokens": 1.47
+          },
           "priority": {
             "input_per_million_tokens": 1.24,
             "output_per_million_tokens": 5.15
@@ -3776,7 +3955,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-south-1/moonshotai.kimi-k2-thinking": {
       "mode": "chat",
@@ -3791,6 +3970,10 @@
           "flex": {
             "input_per_million_tokens": 0.36,
             "output_per_million_tokens": 1.47
+          },
+          "priority": {
+            "input_per_million_tokens": 1.24,
+            "output_per_million_tokens": 5.15
           }
         }
       },
@@ -3802,7 +3985,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "ap-south-1/moonshotai.kimi-k2.5": {
       "mode": "chat",
@@ -3835,7 +4018,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-south-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -4084,6 +4268,10 @@
           "flex": {
             "input_per_million_tokens": 0.13,
             "output_per_million_tokens": 0.52
+          },
+          "priority": {
+            "input_per_million_tokens": 0.455,
+            "output_per_million_tokens": 1.82
           }
         }
       },
@@ -4094,7 +4282,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-south-1/qwen.qwen3-32b-v1:0": {
       "mode": "chat",
@@ -4133,7 +4321,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.53,
-        "output_per_million_tokens": 2.12
+        "output_per_million_tokens": 2.12,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.265,
+            "output_per_million_tokens": 1.06
+          },
+          "priority": {
+            "input_per_million_tokens": 0.9275,
+            "output_per_million_tokens": 3.71
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -4143,7 +4341,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-south-1/qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -4158,6 +4356,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -4168,7 +4370,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "ap-south-1/qwen.qwen3-next-80b-a3b": {
       "mode": "chat",
@@ -4213,6 +4415,10 @@
         "input_per_million_tokens": 0.62,
         "output_per_million_tokens": 3.13,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.31,
+            "output_per_million_tokens": 1.56
+          },
           "priority": {
             "input_per_million_tokens": 1.09,
             "output_per_million_tokens": 5.48
@@ -4226,7 +4432,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-south-1/writer.palmyra-vision-7b": {
       "mode": "chat",
@@ -4344,7 +4550,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -4355,7 +4562,8 @@
       "pricing": {
         "input_per_million_tokens": 0.081,
         "output_per_million_tokens": 0.324,
-        "cache_read_per_million_tokens": 0.02025
+        "cache_read_per_million_tokens": 0.02025,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -4364,7 +4572,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-southeast-1/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -4375,7 +4583,8 @@
       "pricing": {
         "input_per_million_tokens": 0.047,
         "output_per_million_tokens": 0.188,
-        "cache_read_per_million_tokens": 0.01175
+        "cache_read_per_million_tokens": 0.01175,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -4384,7 +4593,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-southeast-1/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -4396,6 +4605,7 @@
         "input_per_million_tokens": 1.08,
         "output_per_million_tokens": 4.32,
         "cache_read_per_million_tokens": 0.27,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.54,
@@ -4416,7 +4626,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-southeast-1/apac.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -4427,7 +4637,8 @@
       "pricing": {
         "input_per_million_tokens": 0.081,
         "output_per_million_tokens": 0.324,
-        "cache_read_per_million_tokens": 0.02025
+        "cache_read_per_million_tokens": 0.02025,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -4436,7 +4647,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-southeast-1/apac.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -4448,11 +4659,17 @@
         "input_per_million_tokens": 1.08,
         "output_per_million_tokens": 4.32,
         "cache_read_per_million_tokens": 0.27,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.54,
             "output_per_million_tokens": 2.16,
             "cache_read_per_million_tokens": 0.135
+          },
+          "priority": {
+            "input_per_million_tokens": 1.89,
+            "output_per_million_tokens": 7.56,
+            "cache_read_per_million_tokens": 0.4725
           }
         }
       },
@@ -4463,7 +4680,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-southeast-1/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -4474,10 +4691,22 @@
       "pricing": {
         "input_per_million_tokens": 0.41,
         "output_per_million_tokens": 3.39,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.205,
+            "output_per_million_tokens": 1.695
+          },
           "priority": {
             "input_per_million_tokens": 0.7175,
             "output_per_million_tokens": 5.9325
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -4488,7 +4717,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -4499,7 +4728,8 @@
       "pricing": {
         "input_per_million_tokens": 0.063,
         "output_per_million_tokens": 0.252,
-        "cache_read_per_million_tokens": 0.01575
+        "cache_read_per_million_tokens": 0.01575,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -4508,7 +4738,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-southeast-2/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -4519,7 +4749,8 @@
       "pricing": {
         "input_per_million_tokens": 0.037,
         "output_per_million_tokens": 0.148,
-        "cache_read_per_million_tokens": 0.00925
+        "cache_read_per_million_tokens": 0.00925,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -4528,7 +4759,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-southeast-2/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -4540,6 +4771,7 @@
         "input_per_million_tokens": 0.84,
         "output_per_million_tokens": 3.36,
         "cache_read_per_million_tokens": 0.21,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.42,
@@ -4560,7 +4792,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-southeast-2/deepseek.v3.2": {
       "mode": "chat",
@@ -4600,10 +4832,22 @@
       "pricing": {
         "input_per_million_tokens": 0.32,
         "output_per_million_tokens": 2.63,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.16,
+            "output_per_million_tokens": 1.315
+          },
           "priority": {
             "input_per_million_tokens": 0.56,
             "output_per_million_tokens": 4.6025
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -4614,7 +4858,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-2/minimax.minimax-m2.1": {
       "mode": "chat",
@@ -4863,7 +5107,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-2/nvidia.nemotron-super-3-120b": {
       "mode": "chat",
@@ -5058,7 +5303,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-3/deepseek.v3-v1:0": {
       "mode": "chat",
@@ -5068,7 +5314,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.6,
-        "output_per_million_tokens": 1.74
+        "output_per_million_tokens": 1.74,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.3,
+            "output_per_million_tokens": 0.87
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 3.045
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -5078,7 +5334,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-southeast-3/deepseek.v3.2": {
       "mode": "chat",
@@ -5093,6 +5349,10 @@
           "flex": {
             "input_per_million_tokens": 0.37,
             "output_per_million_tokens": 1.11
+          },
+          "priority": {
+            "input_per_million_tokens": 1.295,
+            "output_per_million_tokens": 3.885
           }
         }
       },
@@ -5103,7 +5363,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-03"
+      "last_updated_at": "2026-12-06"
     },
     "ap-southeast-3/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -5114,10 +5374,22 @@
       "pricing": {
         "input_per_million_tokens": 0.32,
         "output_per_million_tokens": 2.64,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.16,
+            "output_per_million_tokens": 1.32
+          },
           "priority": {
             "input_per_million_tokens": 0.56,
             "output_per_million_tokens": 4.62
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -5128,7 +5400,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-3/minimax.minimax-m2.1": {
       "mode": "chat",
@@ -5143,6 +5415,10 @@
           "flex": {
             "input_per_million_tokens": 0.18,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 0.63,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -5154,7 +5430,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "ap-southeast-3/minimax.minimax-m2.5": {
       "mode": "chat",
@@ -5169,6 +5445,10 @@
           "flex": {
             "input_per_million_tokens": 0.18,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 0.63,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -5179,7 +5459,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "ap-southeast-3/mistral.devstral-2-123b": {
       "mode": "chat",
@@ -5224,6 +5504,10 @@
           "flex": {
             "input_per_million_tokens": 0.36,
             "output_per_million_tokens": 1.8
+          },
+          "priority": {
+            "input_per_million_tokens": 1.26,
+            "output_per_million_tokens": 6.3
           }
         }
       },
@@ -5234,7 +5518,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-3/nvidia.nemotron-super-3-120b": {
       "mode": "chat",
@@ -5336,6 +5621,10 @@
           "flex": {
             "input_per_million_tokens": 0.115,
             "output_per_million_tokens": 0.455
+          },
+          "priority": {
+            "input_per_million_tokens": 0.4025,
+            "output_per_million_tokens": 1.5925
           }
         }
       },
@@ -5346,7 +5635,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-southeast-3/qwen.qwen3-32b-v1:0": {
       "mode": "chat",
@@ -5385,7 +5674,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.47,
-        "output_per_million_tokens": 1.87
+        "output_per_million_tokens": 1.87,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.235,
+            "output_per_million_tokens": 0.935
+          },
+          "priority": {
+            "input_per_million_tokens": 0.8225,
+            "output_per_million_tokens": 3.2725
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -5395,7 +5694,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-southeast-3/qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -5410,6 +5709,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -5420,7 +5723,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "ap-southeast-3/writer.palmyra-vision-7b": {
       "mode": "chat",
@@ -5538,7 +5841,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "ap-southeast-4/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -5610,6 +5914,11 @@
             "input_per_million_tokens": 0.435,
             "output_per_million_tokens": 1.74,
             "cache_read_per_million_tokens": 0.10875
+          },
+          "priority": {
+            "input_per_million_tokens": 1.5225,
+            "output_per_million_tokens": 6.09,
+            "cache_read_per_million_tokens": 0.380625
           }
         }
       },
@@ -5620,7 +5929,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "ap-southeast-4/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -5631,10 +5940,22 @@
       "pricing": {
         "input_per_million_tokens": 0.33,
         "output_per_million_tokens": 2.71,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.165,
+            "output_per_million_tokens": 1.355
+          },
           "priority": {
             "input_per_million_tokens": 0.5775,
             "output_per_million_tokens": 4.7425
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -5645,7 +5966,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-5/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -5656,7 +5977,8 @@
       "pricing": {
         "input_per_million_tokens": 0.072,
         "output_per_million_tokens": 0.288,
-        "cache_read_per_million_tokens": 0.018
+        "cache_read_per_million_tokens": 0.018,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -5665,7 +5987,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "ap-southeast-5/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -5676,10 +5998,22 @@
       "pricing": {
         "input_per_million_tokens": 0.41,
         "output_per_million_tokens": 3.39,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.205,
+            "output_per_million_tokens": 1.695
+          },
           "priority": {
             "input_per_million_tokens": 0.7175,
             "output_per_million_tokens": 5.9325
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -5690,7 +6024,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-6/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -5701,10 +6035,22 @@
       "pricing": {
         "input_per_million_tokens": 0.32,
         "output_per_million_tokens": 2.63,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.16,
+            "output_per_million_tokens": 1.315
+          },
           "priority": {
             "input_per_million_tokens": 0.56,
             "output_per_million_tokens": 4.6025
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -5715,7 +6061,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ap-southeast-7/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -5747,10 +6093,22 @@
       "pricing": {
         "input_per_million_tokens": 0.41,
         "output_per_million_tokens": 3.39,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.205,
+            "output_per_million_tokens": 1.695
+          },
           "priority": {
             "input_per_million_tokens": 0.7175,
             "output_per_million_tokens": 5.9325
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -5761,7 +6119,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "apac.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -5772,7 +6130,27 @@
       "pricing": {
         "input_per_million_tokens": 0.396,
         "output_per_million_tokens": 3.311,
-        "cache_read_per_million_tokens": 0.099
+        "cache_read_per_million_tokens": 0.099,
+        "cache_write_per_million_tokens": 0.0,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.198,
+            "output_per_million_tokens": 1.6555,
+            "cache_read_per_million_tokens": 0.0495
+          },
+          "priority": {
+            "input_per_million_tokens": 0.693,
+            "output_per_million_tokens": 5.79425,
+            "cache_read_per_million_tokens": 0.17325
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -5781,7 +6159,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
     },
     "apac.amazon.nova-2-pro-preview-20251202-v1:0": {
       "mode": "chat",
@@ -5793,6 +6171,7 @@
         "input_per_million_tokens": 1.375,
         "output_per_million_tokens": 11.0,
         "cache_read_per_million_tokens": 0.34375,
+        "cache_write_per_million_tokens": 0.0,
         "modality": {
           "image": {
             "input_per_million_tokens": 1.375
@@ -5809,7 +6188,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "apac.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -5820,7 +6199,8 @@
       "pricing": {
         "input_per_million_tokens": 0.063,
         "output_per_million_tokens": 0.252,
-        "cache_read_per_million_tokens": 0.01575
+        "cache_read_per_million_tokens": 0.01575,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -5829,7 +6209,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "apac.amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -5840,7 +6220,8 @@
       "pricing": {
         "input_per_million_tokens": 0.037,
         "output_per_million_tokens": 0.148,
-        "cache_read_per_million_tokens": 0.00925
+        "cache_read_per_million_tokens": 0.00925,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -5849,7 +6230,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "apac.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -5861,11 +6242,17 @@
         "input_per_million_tokens": 0.84,
         "output_per_million_tokens": 3.36,
         "cache_read_per_million_tokens": 0.21,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.42,
             "output_per_million_tokens": 1.68,
             "cache_read_per_million_tokens": 0.105
+          },
+          "priority": {
+            "input_per_million_tokens": 1.47,
+            "output_per_million_tokens": 5.88,
+            "cache_read_per_million_tokens": 0.3675
           }
         }
       },
@@ -5876,7 +6263,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "apac.anthropic.claude-3-5-sonnet-20240620-v1:0": {
       "mode": "chat",
@@ -6673,10 +7060,22 @@
         "cache_read_per_million_tokens": 0.088,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.176,
+            "output_per_million_tokens": 1.485,
+            "cache_read_per_million_tokens": 0.044
+          },
           "priority": {
             "input_per_million_tokens": 0.616,
             "output_per_million_tokens": 5.1975,
             "cache_read_per_million_tokens": 0.154
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -6687,7 +7086,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ca-central-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -6719,10 +7118,22 @@
       "pricing": {
         "input_per_million_tokens": 0.32,
         "output_per_million_tokens": 2.67,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.16,
+            "output_per_million_tokens": 1.335
+          },
           "priority": {
             "input_per_million_tokens": 0.56,
             "output_per_million_tokens": 4.6725
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -6733,7 +7144,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ca-central-1/meta.llama3-70b-instruct-v1:0": {
       "mode": "chat",
@@ -6846,10 +7257,22 @@
         "cache_read_per_million_tokens": 0.0935,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.187,
+            "output_per_million_tokens": 1.5455,
+            "cache_read_per_million_tokens": 0.04675
+          },
           "priority": {
             "input_per_million_tokens": 0.6545,
             "output_per_million_tokens": 5.40925,
             "cache_read_per_million_tokens": 0.163625
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -6860,7 +7283,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ca-west-1/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -6871,10 +7294,22 @@
       "pricing": {
         "input_per_million_tokens": 0.34,
         "output_per_million_tokens": 2.81,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.17,
+            "output_per_million_tokens": 1.405
+          },
           "priority": {
             "input_per_million_tokens": 0.595,
             "output_per_million_tokens": 4.9175
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -6885,7 +7320,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "ca.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -7015,6 +7450,7 @@
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.5
           }
         },
@@ -7033,7 +7469,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-fable-5-1": {
       "mode": "chat",
@@ -7051,6 +7487,7 @@
           "batch": {
             "input_per_million_tokens": 5.0,
             "output_per_million_tokens": 25.0,
+            "cache_write_per_million_tokens": 6.25,
             "cache_read_per_million_tokens": 0.125
           }
         },
@@ -7069,7 +7506,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-fable-5-2": {
       "mode": "chat",
@@ -7087,6 +7524,7 @@
           "batch": {
             "input_per_million_tokens": 4.0,
             "output_per_million_tokens": 20.0,
+            "cache_write_per_million_tokens": 5.0,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -7105,7 +7543,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-10"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-haiku-4-5": {
       "mode": "chat",
@@ -7123,6 +7561,7 @@
           "batch": {
             "input_per_million_tokens": 0.5,
             "output_per_million_tokens": 2.5,
+            "cache_write_per_million_tokens": 0.625,
             "cache_read_per_million_tokens": 0.05
           }
         }
@@ -7134,7 +7573,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-haiku-5-5": {
       "mode": "chat",
@@ -7152,6 +7591,7 @@
           "batch": {
             "input_per_million_tokens": 0.05,
             "output_per_million_tokens": 0.25,
+            "cache_write_per_million_tokens": 0.0625,
             "cache_read_per_million_tokens": 0.005
           }
         },
@@ -7179,7 +7619,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-4-5": {
       "mode": "chat",
@@ -7197,6 +7637,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -7216,7 +7657,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-01-22",
-      "last_updated_at": "2026-11-24"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-4-6": {
       "mode": "chat",
@@ -7234,6 +7675,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -7252,7 +7694,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-4-7": {
       "mode": "chat",
@@ -7270,6 +7712,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -7288,7 +7731,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-4-8": {
       "mode": "chat",
@@ -7306,6 +7749,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -7324,7 +7768,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-5": {
       "mode": "chat",
@@ -7342,6 +7786,7 @@
           "batch": {
             "input_per_million_tokens": 2.5,
             "output_per_million_tokens": 12.5,
+            "cache_write_per_million_tokens": 3.125,
             "cache_read_per_million_tokens": 0.25
           }
         },
@@ -7360,7 +7805,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-opus-5-5": {
       "mode": "chat",
@@ -7378,6 +7823,7 @@
           "batch": {
             "input_per_million_tokens": 2.0,
             "output_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 2.5,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -7396,7 +7842,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-sonnet-4-5": {
       "mode": "chat",
@@ -7451,6 +7897,7 @@
           "batch": {
             "input_per_million_tokens": 1.5,
             "output_per_million_tokens": 7.5,
+            "cache_write_per_million_tokens": 1.875,
             "cache_read_per_million_tokens": 0.15
           }
         },
@@ -7469,7 +7916,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-sonnet-5": {
       "mode": "chat",
@@ -7487,6 +7934,7 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.1
           }
         },
@@ -7505,7 +7953,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "claude_platform/claude-sonnet-5-5": {
       "mode": "chat",
@@ -7523,6 +7971,7 @@
           "batch": {
             "input_per_million_tokens": 1.0,
             "output_per_million_tokens": 5.0,
+            "cache_write_per_million_tokens": 1.25,
             "cache_read_per_million_tokens": 0.05
           }
         },
@@ -7541,7 +7990,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-10"
     },
     "cohere.command-light-text-v14": {
       "mode": "chat",
@@ -7705,7 +8154,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.58,
-        "output_per_million_tokens": 1.68
+        "output_per_million_tokens": 1.68,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.29,
+            "output_per_million_tokens": 0.84
+          },
+          "priority": {
+            "input_per_million_tokens": 1.015,
+            "output_per_million_tokens": 2.94
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -7715,7 +8174,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-05"
     },
     "deepseek.v3.2": {
       "mode": "chat",
@@ -7852,10 +8311,22 @@
         "cache_read_per_million_tokens": 0.10725,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.2145,
+            "output_per_million_tokens": 1.7985,
+            "cache_read_per_million_tokens": 0.053625
+          },
           "priority": {
             "input_per_million_tokens": 0.75075,
             "output_per_million_tokens": 6.29475,
             "cache_read_per_million_tokens": 0.187688
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -7866,7 +8337,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-central-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -7877,7 +8348,8 @@
       "pricing": {
         "input_per_million_tokens": 0.078,
         "output_per_million_tokens": 0.312,
-        "cache_read_per_million_tokens": 0.0195
+        "cache_read_per_million_tokens": 0.0195,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -7886,7 +8358,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-central-1/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -7897,7 +8369,8 @@
       "pricing": {
         "input_per_million_tokens": 0.046,
         "output_per_million_tokens": 0.184,
-        "cache_read_per_million_tokens": 0.0115
+        "cache_read_per_million_tokens": 0.0115,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -7906,7 +8379,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-central-1/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -7918,6 +8391,7 @@
         "input_per_million_tokens": 1.05,
         "output_per_million_tokens": 4.2,
         "cache_read_per_million_tokens": 0.2625,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.525,
@@ -7938,7 +8412,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-central-1/anthropic.claude-instant-v1": {
       "mode": "chat",
@@ -8035,10 +8509,22 @@
       "pricing": {
         "input_per_million_tokens": 0.39,
         "output_per_million_tokens": 3.27,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.195,
+            "output_per_million_tokens": 1.635
+          },
           "priority": {
             "input_per_million_tokens": 0.6825,
             "output_per_million_tokens": 5.7225
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -8049,7 +8535,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-central-1/minimax.minimax-m2.1": {
       "mode": "chat",
@@ -8175,7 +8661,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-central-1/nvidia.nemotron-super-3-120b": {
       "mode": "chat",
@@ -8277,6 +8764,10 @@
           "flex": {
             "input_per_million_tokens": 0.145,
             "output_per_million_tokens": 0.58
+          },
+          "priority": {
+            "input_per_million_tokens": 0.5075,
+            "output_per_million_tokens": 2.03
           }
         }
       },
@@ -8287,7 +8778,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-central-1/qwen.qwen3-32b-v1:0": {
       "mode": "chat",
@@ -8331,6 +8822,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -8341,7 +8836,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "eu-central-1/writer.palmyra-vision-7b": {
       "mode": "chat",
@@ -8459,7 +8954,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-north-1/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -8473,10 +8969,22 @@
         "cache_read_per_million_tokens": 0.09075,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.1815,
+            "output_per_million_tokens": 1.496,
+            "cache_read_per_million_tokens": 0.045375
+          },
           "priority": {
             "input_per_million_tokens": 0.63525,
             "output_per_million_tokens": 5.236,
             "cache_read_per_million_tokens": 0.158813
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -8487,7 +8995,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-north-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -8498,7 +9006,8 @@
       "pricing": {
         "input_per_million_tokens": 0.065,
         "output_per_million_tokens": 0.26,
-        "cache_read_per_million_tokens": 0.01625
+        "cache_read_per_million_tokens": 0.01625,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -8507,7 +9016,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-north-1/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -8518,7 +9027,8 @@
       "pricing": {
         "input_per_million_tokens": 0.038,
         "output_per_million_tokens": 0.152,
-        "cache_read_per_million_tokens": 0.0095
+        "cache_read_per_million_tokens": 0.0095,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -8527,7 +9037,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-north-1/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -8539,6 +9049,7 @@
         "input_per_million_tokens": 0.87,
         "output_per_million_tokens": 3.48,
         "cache_read_per_million_tokens": 0.2175,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.435,
@@ -8559,7 +9070,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-north-1/deepseek.v3.2": {
       "mode": "chat",
@@ -8604,7 +9115,26 @@
         "input_per_million_tokens": 0.363,
         "output_per_million_tokens": 2.992,
         "cache_read_per_million_tokens": 0.09075,
-        "cache_write_per_million_tokens": 0.0
+        "cache_write_per_million_tokens": 0.0,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.1815,
+            "output_per_million_tokens": 1.496,
+            "cache_read_per_million_tokens": 0.045375
+          },
+          "priority": {
+            "input_per_million_tokens": 0.63525,
+            "output_per_million_tokens": 5.236,
+            "cache_read_per_million_tokens": 0.158813
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -8613,7 +9143,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-north-1/eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -8624,7 +9154,8 @@
       "pricing": {
         "input_per_million_tokens": 0.065,
         "output_per_million_tokens": 0.26,
-        "cache_read_per_million_tokens": 0.01625
+        "cache_read_per_million_tokens": 0.01625,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -8633,7 +9164,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-north-1/eu.amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -8644,7 +9175,8 @@
       "pricing": {
         "input_per_million_tokens": 0.038,
         "output_per_million_tokens": 0.152,
-        "cache_read_per_million_tokens": 0.0095
+        "cache_read_per_million_tokens": 0.0095,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -8653,7 +9185,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-north-1/eu.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -8665,11 +9197,17 @@
         "input_per_million_tokens": 0.87,
         "output_per_million_tokens": 3.48,
         "cache_read_per_million_tokens": 0.2175,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.435,
             "output_per_million_tokens": 1.74,
             "cache_read_per_million_tokens": 0.10875
+          },
+          "priority": {
+            "input_per_million_tokens": 1.5225,
+            "output_per_million_tokens": 6.09,
+            "cache_read_per_million_tokens": 0.380625
           }
         }
       },
@@ -8680,7 +9218,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-north-1/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -8691,10 +9229,22 @@
       "pricing": {
         "input_per_million_tokens": 0.33,
         "output_per_million_tokens": 2.72,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.165,
+            "output_per_million_tokens": 1.36
+          },
           "priority": {
             "input_per_million_tokens": 0.5775,
             "output_per_million_tokens": 4.76
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -8705,7 +9255,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-north-1/minimax.minimax-m2.1": {
       "mode": "chat",
@@ -8835,7 +9385,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-north-1/nvidia.nemotron-super-3-120b": {
       "mode": "chat",
@@ -9011,7 +9562,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -9025,10 +9577,22 @@
         "cache_read_per_million_tokens": 0.132,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.264,
+            "output_per_million_tokens": 2.2055,
+            "cache_read_per_million_tokens": 0.066
+          },
           "priority": {
             "input_per_million_tokens": 0.924,
             "output_per_million_tokens": 7.71925,
             "cache_read_per_million_tokens": 0.231
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -9039,7 +9603,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-south-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -9050,7 +9614,8 @@
       "pricing": {
         "input_per_million_tokens": 0.096,
         "output_per_million_tokens": 0.384,
-        "cache_read_per_million_tokens": 0.024
+        "cache_read_per_million_tokens": 0.024,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -9059,7 +9624,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-south-1/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -9070,7 +9635,8 @@
       "pricing": {
         "input_per_million_tokens": 0.056,
         "output_per_million_tokens": 0.224,
-        "cache_read_per_million_tokens": 0.014
+        "cache_read_per_million_tokens": 0.014,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -9079,7 +9645,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-south-1/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -9091,6 +9657,7 @@
         "input_per_million_tokens": 1.28,
         "output_per_million_tokens": 5.21,
         "cache_read_per_million_tokens": 0.32,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.64,
@@ -9111,7 +9678,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-south-1/deepseek.v3.2": {
       "mode": "chat",
@@ -9152,7 +9719,26 @@
         "input_per_million_tokens": 0.528,
         "output_per_million_tokens": 4.411,
         "cache_read_per_million_tokens": 0.132,
-        "cache_write_per_million_tokens": 0.0
+        "cache_write_per_million_tokens": 0.0,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.264,
+            "output_per_million_tokens": 2.2055,
+            "cache_read_per_million_tokens": 0.066
+          },
+          "priority": {
+            "input_per_million_tokens": 0.924,
+            "output_per_million_tokens": 7.71925,
+            "cache_read_per_million_tokens": 0.231
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -9161,7 +9747,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-south-1/eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -9172,7 +9758,8 @@
       "pricing": {
         "input_per_million_tokens": 0.096,
         "output_per_million_tokens": 0.384,
-        "cache_read_per_million_tokens": 0.024
+        "cache_read_per_million_tokens": 0.024,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -9181,7 +9768,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-south-1/eu.amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -9192,7 +9779,8 @@
       "pricing": {
         "input_per_million_tokens": 0.056,
         "output_per_million_tokens": 0.224,
-        "cache_read_per_million_tokens": 0.014
+        "cache_read_per_million_tokens": 0.014,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -9201,7 +9789,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-south-1/eu.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -9213,11 +9801,17 @@
         "input_per_million_tokens": 1.28,
         "output_per_million_tokens": 5.21,
         "cache_read_per_million_tokens": 0.32,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.64,
             "output_per_million_tokens": 2.605,
             "cache_read_per_million_tokens": 0.16
+          },
+          "priority": {
+            "input_per_million_tokens": 2.24,
+            "output_per_million_tokens": 9.1175,
+            "cache_read_per_million_tokens": 0.56
           }
         }
       },
@@ -9228,7 +9822,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-south-1/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -9239,10 +9833,22 @@
       "pricing": {
         "input_per_million_tokens": 0.481,
         "output_per_million_tokens": 4.1,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.2405,
+            "output_per_million_tokens": 2.05
+          },
           "priority": {
             "input_per_million_tokens": 0.84175,
             "output_per_million_tokens": 7.175
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -9253,7 +9859,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-south-1/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -9388,6 +9994,10 @@
           "flex": {
             "input_per_million_tokens": 0.18,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 0.63,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -9399,7 +10009,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "eu-south-1/minimax.minimax-m2.5": {
       "mode": "chat",
@@ -9414,6 +10024,10 @@
           "flex": {
             "input_per_million_tokens": 0.18,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 0.63,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -9424,7 +10038,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "eu-south-1/mistral.devstral-2-123b": {
       "mode": "chat",
@@ -9512,7 +10126,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -9541,7 +10156,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -9570,7 +10186,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/mistral.voxtral-mini-3b-2507": {
       "mode": "chat",
@@ -9659,7 +10276,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -9908,6 +10526,10 @@
           "flex": {
             "input_per_million_tokens": 0.145,
             "output_per_million_tokens": 0.58
+          },
+          "priority": {
+            "input_per_million_tokens": 0.5075,
+            "output_per_million_tokens": 2.03
           }
         }
       },
@@ -9918,7 +10540,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-south-1/qwen.qwen3-32b-v1:0": {
       "mode": "chat",
@@ -9962,6 +10584,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -9972,7 +10598,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "eu-south-1/qwen.qwen3-vl-235b-a22b": {
       "mode": "chat",
@@ -9984,6 +10610,10 @@
         "input_per_million_tokens": 0.62,
         "output_per_million_tokens": 3.12,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.31,
+            "output_per_million_tokens": 1.56
+          },
           "priority": {
             "input_per_million_tokens": 1.09,
             "output_per_million_tokens": 5.46
@@ -9997,7 +10627,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-south-1/writer.palmyra-vision-7b": {
       "mode": "chat",
@@ -10115,7 +10745,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-south-2/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -10129,10 +10760,22 @@
         "cache_read_per_million_tokens": 0.09075,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.1815,
+            "output_per_million_tokens": 1.6025,
+            "cache_read_per_million_tokens": 0.045375
+          },
           "priority": {
             "input_per_million_tokens": 0.63525,
             "output_per_million_tokens": 5.60875,
             "cache_read_per_million_tokens": 0.158813
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -10143,7 +10786,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-south-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -10154,7 +10797,8 @@
       "pricing": {
         "input_per_million_tokens": 0.066,
         "output_per_million_tokens": 0.264,
-        "cache_read_per_million_tokens": 0.0165
+        "cache_read_per_million_tokens": 0.0165,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -10163,7 +10807,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-south-2/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -10174,7 +10818,8 @@
       "pricing": {
         "input_per_million_tokens": 0.039,
         "output_per_million_tokens": 0.156,
-        "cache_read_per_million_tokens": 0.00975
+        "cache_read_per_million_tokens": 0.00975,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -10183,7 +10828,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-south-2/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -10195,6 +10840,7 @@
         "input_per_million_tokens": 0.88,
         "output_per_million_tokens": 3.52,
         "cache_read_per_million_tokens": 0.22,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.44,
@@ -10215,7 +10861,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-south-2/eu.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -10227,7 +10873,26 @@
         "input_per_million_tokens": 0.363,
         "output_per_million_tokens": 3.205,
         "cache_read_per_million_tokens": 0.09075,
-        "cache_write_per_million_tokens": 0.0
+        "cache_write_per_million_tokens": 0.0,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.1815,
+            "output_per_million_tokens": 1.6025,
+            "cache_read_per_million_tokens": 0.045375
+          },
+          "priority": {
+            "input_per_million_tokens": 0.63525,
+            "output_per_million_tokens": 5.60875,
+            "cache_read_per_million_tokens": 0.158813
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -10236,7 +10901,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-south-2/eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -10247,7 +10912,8 @@
       "pricing": {
         "input_per_million_tokens": 0.066,
         "output_per_million_tokens": 0.264,
-        "cache_read_per_million_tokens": 0.0165
+        "cache_read_per_million_tokens": 0.0165,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -10256,7 +10922,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-south-2/eu.amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -10267,7 +10933,8 @@
       "pricing": {
         "input_per_million_tokens": 0.039,
         "output_per_million_tokens": 0.156,
-        "cache_read_per_million_tokens": 0.00975
+        "cache_read_per_million_tokens": 0.00975,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -10276,7 +10943,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-south-2/eu.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -10288,11 +10955,17 @@
         "input_per_million_tokens": 0.88,
         "output_per_million_tokens": 3.52,
         "cache_read_per_million_tokens": 0.22,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.44,
             "output_per_million_tokens": 1.76,
             "cache_read_per_million_tokens": 0.11
+          },
+          "priority": {
+            "input_per_million_tokens": 1.54,
+            "output_per_million_tokens": 6.16,
+            "cache_read_per_million_tokens": 0.385
           }
         }
       },
@@ -10303,7 +10976,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-south-2/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -10314,10 +10987,22 @@
       "pricing": {
         "input_per_million_tokens": 0.33,
         "output_per_million_tokens": 2.75,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.165,
+            "output_per_million_tokens": 1.375
+          },
           "priority": {
             "input_per_million_tokens": 0.5775,
             "output_per_million_tokens": 4.8125
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -10328,7 +11013,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-1/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -10342,10 +11027,22 @@
         "cache_read_per_million_tokens": 0.0935,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.187,
+            "output_per_million_tokens": 1.5785,
+            "cache_read_per_million_tokens": 0.04675
+          },
           "priority": {
             "input_per_million_tokens": 0.6545,
             "output_per_million_tokens": 5.52475,
             "cache_read_per_million_tokens": 0.163625
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -10356,7 +11053,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -10367,7 +11064,8 @@
       "pricing": {
         "input_per_million_tokens": 0.069,
         "output_per_million_tokens": 0.276,
-        "cache_read_per_million_tokens": 0.01725
+        "cache_read_per_million_tokens": 0.01725,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -10376,7 +11074,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-1/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -10387,7 +11085,8 @@
       "pricing": {
         "input_per_million_tokens": 0.04,
         "output_per_million_tokens": 0.16,
-        "cache_read_per_million_tokens": 0.01
+        "cache_read_per_million_tokens": 0.01,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -10396,7 +11095,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-1/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -10408,6 +11107,7 @@
         "input_per_million_tokens": 0.92,
         "output_per_million_tokens": 3.68,
         "cache_read_per_million_tokens": 0.23,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.46,
@@ -10428,7 +11128,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-1/deepseek.v3.2": {
       "mode": "chat",
@@ -10469,7 +11169,26 @@
         "input_per_million_tokens": 0.374,
         "output_per_million_tokens": 3.157,
         "cache_read_per_million_tokens": 0.0935,
-        "cache_write_per_million_tokens": 0.0
+        "cache_write_per_million_tokens": 0.0,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.187,
+            "output_per_million_tokens": 1.5785,
+            "cache_read_per_million_tokens": 0.04675
+          },
+          "priority": {
+            "input_per_million_tokens": 0.6545,
+            "output_per_million_tokens": 5.52475,
+            "cache_read_per_million_tokens": 0.163625
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -10478,7 +11197,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-1/eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -10489,7 +11208,8 @@
       "pricing": {
         "input_per_million_tokens": 0.069,
         "output_per_million_tokens": 0.276,
-        "cache_read_per_million_tokens": 0.01725
+        "cache_read_per_million_tokens": 0.01725,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -10498,7 +11218,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-1/eu.amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -10509,7 +11229,8 @@
       "pricing": {
         "input_per_million_tokens": 0.04,
         "output_per_million_tokens": 0.16,
-        "cache_read_per_million_tokens": 0.01
+        "cache_read_per_million_tokens": 0.01,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -10518,7 +11239,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-1/eu.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -10530,11 +11251,17 @@
         "input_per_million_tokens": 0.92,
         "output_per_million_tokens": 3.68,
         "cache_read_per_million_tokens": 0.23,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.46,
             "output_per_million_tokens": 1.84,
             "cache_read_per_million_tokens": 0.115
+          },
+          "priority": {
+            "input_per_million_tokens": 1.61,
+            "output_per_million_tokens": 6.44,
+            "cache_read_per_million_tokens": 0.4025
           }
         }
       },
@@ -10545,7 +11272,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-west-1/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -10556,10 +11283,22 @@
       "pricing": {
         "input_per_million_tokens": 0.34,
         "output_per_million_tokens": 2.87,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.17,
+            "output_per_million_tokens": 1.435
+          },
           "priority": {
             "input_per_million_tokens": 0.595,
             "output_per_million_tokens": 5.0225
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -10570,7 +11309,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-1/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -10885,7 +11624,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -10914,7 +11654,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -10943,7 +11684,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -11091,7 +11833,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -11369,6 +12112,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -11379,7 +12126,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "eu-west-1/qwen.qwen3-next-80b-a3b": {
       "mode": "chat",
@@ -11420,6 +12167,10 @@
         "input_per_million_tokens": 0.62,
         "output_per_million_tokens": 3.12,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.31,
+            "output_per_million_tokens": 1.56
+          },
           "priority": {
             "input_per_million_tokens": 1.09,
             "output_per_million_tokens": 5.46
@@ -11433,7 +12184,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-west-1/writer.palmyra-vision-7b": {
       "mode": "chat",
@@ -11551,7 +12302,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -11561,7 +12313,8 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.084,
-        "output_per_million_tokens": 0.336
+        "output_per_million_tokens": 0.336,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -11570,7 +12323,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-2/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -11580,7 +12333,8 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.049,
-        "output_per_million_tokens": 0.196
+        "output_per_million_tokens": 0.196,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -11589,7 +12343,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-2/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -11600,6 +12354,7 @@
       "pricing": {
         "input_per_million_tokens": 1.13,
         "output_per_million_tokens": 4.52,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.565,
@@ -11618,7 +12373,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-2/deepseek.v3-v1:0": {
       "mode": "chat",
@@ -11628,7 +12383,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.899985,
-        "output_per_million_tokens": 2.606853
+        "output_per_million_tokens": 2.606853,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.449993,
+            "output_per_million_tokens": 1.303427
+          },
+          "priority": {
+            "input_per_million_tokens": 1.574974,
+            "output_per_million_tokens": 4.561993
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -11638,7 +12403,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-west-2/deepseek.v3.2": {
       "mode": "chat",
@@ -11678,10 +12443,22 @@
       "pricing": {
         "input_per_million_tokens": 0.42,
         "output_per_million_tokens": 3.52,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.21,
+            "output_per_million_tokens": 1.76
+          },
           "priority": {
             "input_per_million_tokens": 0.735,
             "output_per_million_tokens": 6.16
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -11692,7 +12469,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-2/google.gemma-3-12b-it": {
       "mode": "chat",
@@ -12007,7 +12784,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -12036,7 +12814,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -12065,7 +12844,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -12221,7 +13001,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-2/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -12474,6 +13255,10 @@
           "flex": {
             "input_per_million_tokens": 0.17,
             "output_per_million_tokens": 0.685
+          },
+          "priority": {
+            "input_per_million_tokens": 0.595,
+            "output_per_million_tokens": 2.3975
           }
         }
       },
@@ -12484,7 +13269,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-west-2/qwen.qwen3-32b-v1:0": {
       "mode": "chat",
@@ -12523,7 +13308,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.7,
-        "output_per_million_tokens": 2.79
+        "output_per_million_tokens": 2.79,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.35,
+            "output_per_million_tokens": 1.395
+          },
+          "priority": {
+            "input_per_million_tokens": 1.225,
+            "output_per_million_tokens": 4.8825
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -12533,7 +13328,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-west-2/qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -12607,6 +13402,10 @@
         "input_per_million_tokens": 0.82,
         "output_per_million_tokens": 4.12,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.41,
+            "output_per_million_tokens": 2.06
+          },
           "priority": {
             "input_per_million_tokens": 1.44,
             "output_per_million_tokens": 7.21
@@ -12620,7 +13419,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-west-2/writer.palmyra-vision-7b": {
       "mode": "chat",
@@ -12738,7 +13537,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "eu-west-3/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -12752,10 +13552,22 @@
         "cache_read_per_million_tokens": 0.121,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.242,
+            "output_per_million_tokens": 2.0295,
+            "cache_read_per_million_tokens": 0.0605
+          },
           "priority": {
             "input_per_million_tokens": 0.847,
             "output_per_million_tokens": 7.10325,
             "cache_read_per_million_tokens": 0.21175
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -12766,7 +13578,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-3/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -12777,7 +13589,8 @@
       "pricing": {
         "input_per_million_tokens": 0.088,
         "output_per_million_tokens": 0.352,
-        "cache_read_per_million_tokens": 0.022
+        "cache_read_per_million_tokens": 0.022,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -12786,7 +13599,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-3/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -12797,7 +13610,8 @@
       "pricing": {
         "input_per_million_tokens": 0.052,
         "output_per_million_tokens": 0.208,
-        "cache_read_per_million_tokens": 0.013
+        "cache_read_per_million_tokens": 0.013,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -12806,7 +13620,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-3/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -12818,6 +13632,7 @@
         "input_per_million_tokens": 1.18,
         "output_per_million_tokens": 4.72,
         "cache_read_per_million_tokens": 0.295,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.59,
@@ -12838,7 +13653,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-3/eu.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -12850,7 +13665,26 @@
         "input_per_million_tokens": 0.484,
         "output_per_million_tokens": 4.059,
         "cache_read_per_million_tokens": 0.121,
-        "cache_write_per_million_tokens": 0.0
+        "cache_write_per_million_tokens": 0.0,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.242,
+            "output_per_million_tokens": 2.0295,
+            "cache_read_per_million_tokens": 0.0605
+          },
+          "priority": {
+            "input_per_million_tokens": 0.847,
+            "output_per_million_tokens": 7.10325,
+            "cache_read_per_million_tokens": 0.21175
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -12859,7 +13693,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-3/eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -12870,7 +13704,8 @@
       "pricing": {
         "input_per_million_tokens": 0.088,
         "output_per_million_tokens": 0.352,
-        "cache_read_per_million_tokens": 0.022
+        "cache_read_per_million_tokens": 0.022,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -12879,7 +13714,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-3/eu.amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -12890,7 +13725,8 @@
       "pricing": {
         "input_per_million_tokens": 0.052,
         "output_per_million_tokens": 0.208,
-        "cache_read_per_million_tokens": 0.013
+        "cache_read_per_million_tokens": 0.013,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -12899,7 +13735,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "eu-west-3/eu.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -12911,11 +13747,17 @@
         "input_per_million_tokens": 1.18,
         "output_per_million_tokens": 4.72,
         "cache_read_per_million_tokens": 0.295,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.59,
             "output_per_million_tokens": 2.36,
             "cache_read_per_million_tokens": 0.1475
+          },
+          "priority": {
+            "input_per_million_tokens": 2.065,
+            "output_per_million_tokens": 8.26,
+            "cache_read_per_million_tokens": 0.51625
           }
         }
       },
@@ -12926,7 +13768,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "eu-west-3/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -12937,10 +13779,22 @@
       "pricing": {
         "input_per_million_tokens": 0.44,
         "output_per_million_tokens": 3.69,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.22,
+            "output_per_million_tokens": 1.845
+          },
           "priority": {
             "input_per_million_tokens": 0.77,
             "output_per_million_tokens": 6.4575
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -12951,7 +13805,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "eu-west-3/mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -13021,7 +13875,27 @@
       "pricing": {
         "input_per_million_tokens": 0.429,
         "output_per_million_tokens": 3.597,
-        "cache_read_per_million_tokens": 0.10725
+        "cache_read_per_million_tokens": 0.10725,
+        "cache_write_per_million_tokens": 0.0,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.2145,
+            "output_per_million_tokens": 1.7985,
+            "cache_read_per_million_tokens": 0.053625
+          },
+          "priority": {
+            "input_per_million_tokens": 0.75075,
+            "output_per_million_tokens": 6.29475,
+            "cache_read_per_million_tokens": 0.187688
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -13030,7 +13904,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
     },
     "eu.amazon.nova-2-pro-preview-20251202-v1:0": {
       "mode": "chat",
@@ -13042,6 +13916,7 @@
         "input_per_million_tokens": 1.375,
         "output_per_million_tokens": 11.0,
         "cache_read_per_million_tokens": 0.34375,
+        "cache_write_per_million_tokens": 0.0,
         "modality": {
           "image": {
             "input_per_million_tokens": 1.375
@@ -13058,7 +13933,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "eu.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -13069,7 +13944,8 @@
       "pricing": {
         "input_per_million_tokens": 0.078,
         "output_per_million_tokens": 0.312,
-        "cache_read_per_million_tokens": 0.0195
+        "cache_read_per_million_tokens": 0.0195,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -13078,7 +13954,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "eu.amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -13089,7 +13965,8 @@
       "pricing": {
         "input_per_million_tokens": 0.046,
         "output_per_million_tokens": 0.184,
-        "cache_read_per_million_tokens": 0.0115
+        "cache_read_per_million_tokens": 0.0115,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -13098,7 +13975,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "eu.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -13110,11 +13987,17 @@
         "input_per_million_tokens": 1.05,
         "output_per_million_tokens": 4.2,
         "cache_read_per_million_tokens": 0.2625,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.525,
             "output_per_million_tokens": 2.1,
             "cache_read_per_million_tokens": 0.13125
+          },
+          "priority": {
+            "input_per_million_tokens": 1.8375,
+            "output_per_million_tokens": 7.35,
+            "cache_read_per_million_tokens": 0.459375
           }
         }
       },
@@ -13125,7 +14008,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "eu.anthropic.claude-3-5-haiku-20241022-v1:0": {
       "mode": "chat",
@@ -13371,8 +14254,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 200000,
-        "max_output": 64000,
-        "max_tokens": 64000
+        "max_output": 64000
       },
       "pricing": {
         "input_per_million_tokens": 1.1,
@@ -13394,8 +14276,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "deprecation_date": "2026-10-15",
-      "last_updated_at": "2026-09-18"
+      "last_updated_at": "2026-12-01"
     },
     "eu.anthropic.claude-haiku-5-5": {
       "mode": "chat",
@@ -13904,6 +14785,10 @@
           "flex": {
             "input_per_million_tokens": 0.37,
             "output_per_million_tokens": 1.11
+          },
+          "priority": {
+            "input_per_million_tokens": 1.295,
+            "output_per_million_tokens": 3.885
           }
         }
       },
@@ -13914,7 +14799,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-13"
+      "last_updated_at": "2026-12-06"
     },
     "eu.meta.llama3-2-1b-instruct-v1:0": {
       "mode": "chat",
@@ -14046,6 +14931,27 @@
       "deprecation_date": "2027-03-22",
       "last_updated_at": "2026-10-20"
     },
+    "global.amazon.ergo-1.0": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 868928,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.0,
+        "output_per_million_tokens": 3.0,
+        "cache_read_per_million_tokens": 0.03,
+        "cache_write_per_million_tokens": 1.25
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-02"
+    },
     "global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
       "context_window": {
@@ -14056,15 +14962,28 @@
         "input_per_million_tokens": 0.3,
         "output_per_million_tokens": 2.5,
         "cache_read_per_million_tokens": 0.075,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.15,
             "output_per_million_tokens": 1.25
           },
+          "flex": {
+            "input_per_million_tokens": 0.15,
+            "output_per_million_tokens": 1.25,
+            "cache_read_per_million_tokens": 0.0375
+          },
           "priority": {
             "input_per_million_tokens": 0.525,
             "output_per_million_tokens": 4.375,
             "cache_read_per_million_tokens": 0.13125
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -14075,7 +14994,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
     },
     "global.anthropic.claude-fable-5": {
       "mode": "chat",
@@ -14648,7 +15567,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 131072
+        "max_output": 128000
       },
       "pricing": {
         "input_per_million_tokens": 3.0,
@@ -14659,11 +15578,13 @@
           "flex": {
             "input_per_million_tokens": 1.5,
             "output_per_million_tokens": 7.5,
+            "cache_write_per_million_tokens": 1.875,
             "cache_read_per_million_tokens": 0.15
           },
           "priority": {
             "input_per_million_tokens": 5.25,
             "output_per_million_tokens": 26.25,
+            "cache_write_per_million_tokens": 6.5625,
             "cache_read_per_million_tokens": 0.525
           }
         }
@@ -14675,7 +15596,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-18"
     },
     "global.moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -14692,11 +15613,13 @@
           "flex": {
             "input_per_million_tokens": 2.0,
             "output_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 2.5,
             "cache_read_per_million_tokens": 0.1
           },
           "priority": {
             "input_per_million_tokens": 7.0,
             "output_per_million_tokens": 35.0,
+            "cache_write_per_million_tokens": 8.75,
             "cache_read_per_million_tokens": 0.35
           }
         }
@@ -14708,7 +15631,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2026-12-10"
     },
     "global.openai.gpt-5.4": {
       "mode": "chat",
@@ -14824,17 +15747,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.0,
-        "output_per_million_tokens": 20.0,
-        "cache_read_per_million_tokens": 0.4,
-        "cache_write_per_million_tokens": 5.0,
+        "input_per_million_tokens": 5.0,
+        "output_per_million_tokens": 30.0,
+        "cache_read_per_million_tokens": 0.5,
+        "cache_write_per_million_tokens": 6.25,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 8.0,
-            "cache_write_per_million_tokens": 10.0,
-            "cache_read_per_million_tokens": 0.8,
-            "output_per_million_tokens": 30.0
+            "input_per_million_tokens": 10.0,
+            "cache_write_per_million_tokens": 12.5,
+            "cache_read_per_million_tokens": 1.0,
+            "output_per_million_tokens": 45.0
           }
         ]
       },
@@ -14845,7 +15768,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-28"
+      "last_updated_at": "2026-12-04"
     },
     "global.openai.gpt-5.6-terra": {
       "mode": "chat",
@@ -14906,6 +15829,36 @@
         "response_schema": false
       },
       "last_updated_at": "2026-10-28"
+    },
+    "global.openai.gpt-6-cyber": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 20.0,
+        "output_per_million_tokens": 100.0,
+        "cache_read_per_million_tokens": 2.0,
+        "cache_write_per_million_tokens": 25.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 50.0,
+            "cache_read_per_million_tokens": 4.0,
+            "input_per_million_tokens": 40.0,
+            "output_per_million_tokens": 150.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
     },
     "global.openai.gpt-6-luna": {
       "mode": "chat",
@@ -15087,6 +16040,36 @@
       },
       "last_updated_at": "2026-11-17"
     },
+    "global.openai.gpt-6.3-astra": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 920000,
+        "max_output": 130000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.0,
+        "output_per_million_tokens": 40.0,
+        "cache_read_per_million_tokens": 0.4,
+        "cache_write_per_million_tokens": 10.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 20.0,
+            "cache_read_per_million_tokens": 0.8,
+            "input_per_million_tokens": 16.0,
+            "output_per_million_tokens": 60.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
+    },
     "global.openai.gpt-daybreak-blue-5.6-sol": {
       "mode": "chat",
       "context_window": {
@@ -15116,6 +16099,66 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-16"
+    },
+    "global.openai.gpt-daybreak-blue-6-luna": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.1,
+        "output_per_million_tokens": 0.5,
+        "cache_read_per_million_tokens": 0.01,
+        "cache_write_per_million_tokens": 0.125,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "input_per_million_tokens": 0.2,
+            "cache_write_per_million_tokens": 0.25,
+            "cache_read_per_million_tokens": 0.02,
+            "output_per_million_tokens": 0.75
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
+    },
+    "global.openai.gpt-daybreak-blue-6-sol": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.0,
+        "output_per_million_tokens": 10.0,
+        "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 2.5,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "input_per_million_tokens": 4.0,
+            "cache_write_per_million_tokens": 5.0,
+            "cache_read_per_million_tokens": 0.4,
+            "output_per_million_tokens": 15.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
     },
     "global.twelvelabs.pegasus-1-2-v1:0": {
       "mode": "chat",
@@ -15227,7 +16270,7 @@
     "global.zai.glm-5.3": {
       "mode": "chat",
       "context_window": {
-        "max_input": 1000000,
+        "max_input": 872000,
         "max_output": 128000
       },
       "pricing": {
@@ -15239,16 +16282,19 @@
           "batch": {
             "input_per_million_tokens": 0.84,
             "output_per_million_tokens": 2.64,
+            "cache_write_per_million_tokens": 1.05,
             "cache_read_per_million_tokens": 0.156
           },
           "flex": {
             "input_per_million_tokens": 0.84,
             "output_per_million_tokens": 2.64,
+            "cache_write_per_million_tokens": 1.05,
             "cache_read_per_million_tokens": 0.156
           },
           "priority": {
             "input_per_million_tokens": 2.94,
             "output_per_million_tokens": 9.24,
+            "cache_write_per_million_tokens": 3.675,
             "cache_read_per_million_tokens": 0.546
           }
         }
@@ -15260,7 +16306,48 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
+    },
+    "global.zai.glm-5.4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 872000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.4,
+        "output_per_million_tokens": 4.4,
+        "cache_read_per_million_tokens": 0.26,
+        "cache_write_per_million_tokens": 1.75,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 0.7,
+            "output_per_million_tokens": 2.2,
+            "cache_write_per_million_tokens": 0.875,
+            "cache_read_per_million_tokens": 0.13
+          },
+          "flex": {
+            "input_per_million_tokens": 0.7,
+            "output_per_million_tokens": 2.2,
+            "cache_write_per_million_tokens": 0.875,
+            "cache_read_per_million_tokens": 0.13
+          },
+          "priority": {
+            "input_per_million_tokens": 2.45,
+            "output_per_million_tokens": 7.7,
+            "cache_write_per_million_tokens": 3.0625,
+            "cache_read_per_million_tokens": 0.455
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
     },
     "google.gemma-3-12b-it": {
       "mode": "chat",
@@ -15476,6 +16563,11 @@
             "input_per_million_tokens": 0.5,
             "output_per_million_tokens": 2.0,
             "cache_read_per_million_tokens": 0.125
+          },
+          "priority": {
+            "input_per_million_tokens": 1.75,
+            "output_per_million_tokens": 7.0,
+            "cache_read_per_million_tokens": 0.4375
           }
         }
       },
@@ -15486,7 +16578,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "il-central-1/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -15497,10 +16589,22 @@
       "pricing": {
         "input_per_million_tokens": 0.38,
         "output_per_million_tokens": 3.13,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.19,
+            "output_per_million_tokens": 1.565
+          },
           "priority": {
             "input_per_million_tokens": 0.665,
             "output_per_million_tokens": 5.4775
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -15511,7 +16615,45 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
+    },
+    "in.anthropic.claude-haiku-5-5": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 1000000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.11,
+        "output_per_million_tokens": 0.55,
+        "cache_read_per_million_tokens": 0.011,
+        "cache_write_per_million_tokens": 0.1375,
+        "cache_write_1hr_per_million_tokens": 0.22,
+        "long_context": [
+          {
+            "threshold_tokens": 100000,
+            "cache_write_per_million_tokens": 0.6875,
+            "cache_read_per_million_tokens": 0.055,
+            "input_per_million_tokens": 0.55,
+            "output_per_million_tokens": 2.75
+          }
+        ],
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.01,
+            "search_context_size_low": 0.01,
+            "search_context_size_medium": 0.01
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-16"
     },
     "in.anthropic.claude-opus-5": {
       "mode": "chat",
@@ -15561,7 +16703,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 131072
+        "max_output": 128000
       },
       "pricing": {
         "input_per_million_tokens": 3.3,
@@ -15572,11 +16714,13 @@
           "flex": {
             "input_per_million_tokens": 1.65,
             "output_per_million_tokens": 8.25,
+            "cache_write_per_million_tokens": 2.0625,
             "cache_read_per_million_tokens": 0.165
           },
           "priority": {
             "input_per_million_tokens": 5.775,
             "output_per_million_tokens": 28.875,
+            "cache_write_per_million_tokens": 7.21875,
             "cache_read_per_million_tokens": 0.5775
           }
         }
@@ -15588,7 +16732,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-18"
     },
     "in.moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -15605,11 +16749,13 @@
           "flex": {
             "input_per_million_tokens": 2.2,
             "output_per_million_tokens": 11.0,
+            "cache_write_per_million_tokens": 2.75,
             "cache_read_per_million_tokens": 0.11
           },
           "priority": {
             "input_per_million_tokens": 7.7,
             "output_per_million_tokens": 38.5,
+            "cache_write_per_million_tokens": 9.625,
             "cache_read_per_million_tokens": 0.385
           }
         }
@@ -15621,7 +16767,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2026-12-10"
     },
     "in.openai.gpt-5.6-luna": {
       "mode": "responses",
@@ -15715,6 +16861,7 @@
         "input_per_million_tokens": 0.396,
         "output_per_million_tokens": 3.311,
         "cache_read_per_million_tokens": 0.099,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.198,
@@ -15730,6 +16877,13 @@
             "output_per_million_tokens": 5.79425,
             "cache_read_per_million_tokens": 0.17325
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -15739,7 +16893,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
     },
     "jp.anthropic.claude-haiku-4-5-20251001-v1:0": {
       "mode": "chat",
@@ -16471,6 +17625,11 @@
             "input_per_million_tokens": 0.4,
             "output_per_million_tokens": 1.6,
             "cache_read_per_million_tokens": 0.1
+          },
+          "priority": {
+            "input_per_million_tokens": 1.4,
+            "output_per_million_tokens": 5.6,
+            "cache_read_per_million_tokens": 0.35
           }
         }
       },
@@ -16481,7 +17640,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "meta.llama2-13b-chat-v1": {
       "mode": "chat",
@@ -16990,7 +18149,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -17023,7 +18183,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -17056,7 +18217,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -17295,6 +18457,10 @@
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 1.25
           },
+          "flex": {
+            "input_per_million_tokens": 0.3,
+            "output_per_million_tokens": 1.25
+          },
           "priority": {
             "input_per_million_tokens": 1.05,
             "output_per_million_tokens": 4.38
@@ -17309,7 +18475,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "moonshotai.kimi-k2-thinking": {
       "mode": "chat",
@@ -17324,6 +18490,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 1.25
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 4.38
           }
         }
       },
@@ -17335,7 +18505,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "moonshotai.kimi-k2.5": {
       "mode": "chat",
@@ -17364,13 +18534,14 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "moonshotai.kimi-k3": {
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 131072
+        "max_output": 128000
       },
       "pricing": {
         "input_per_million_tokens": 3.3,
@@ -17381,11 +18552,13 @@
           "flex": {
             "input_per_million_tokens": 1.65,
             "output_per_million_tokens": 8.25,
+            "cache_write_per_million_tokens": 2.0625,
             "cache_read_per_million_tokens": 0.165
           },
           "priority": {
             "input_per_million_tokens": 5.775,
             "output_per_million_tokens": 28.875,
+            "cache_write_per_million_tokens": 7.21875,
             "cache_read_per_million_tokens": 0.5775
           }
         }
@@ -17397,7 +18570,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-18"
     },
     "moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -17414,11 +18587,13 @@
           "flex": {
             "input_per_million_tokens": 2.2,
             "output_per_million_tokens": 11.0,
+            "cache_write_per_million_tokens": 2.75,
             "cache_read_per_million_tokens": 0.11
           },
           "priority": {
             "input_per_million_tokens": 7.7,
             "output_per_million_tokens": 38.5,
+            "cache_write_per_million_tokens": 9.625,
             "cache_read_per_million_tokens": 0.385
           }
         }
@@ -17430,7 +18605,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2026-12-10"
     },
     "nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -17866,6 +19041,10 @@
           "flex": {
             "input_per_million_tokens": 0.11,
             "output_per_million_tokens": 0.44
+          },
+          "priority": {
+            "input_per_million_tokens": 0.385,
+            "output_per_million_tokens": 1.54
           }
         }
       },
@@ -17876,7 +19055,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-05"
     },
     "qwen.qwen3-32b-v1:0": {
       "mode": "chat",
@@ -17925,6 +19104,10 @@
             "input_per_million_tokens": 0.075,
             "output_per_million_tokens": 0.3
           },
+          "flex": {
+            "input_per_million_tokens": 0.075,
+            "output_per_million_tokens": 0.3
+          },
           "priority": {
             "input_per_million_tokens": 0.2625,
             "output_per_million_tokens": 1.05
@@ -17939,7 +19122,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "qwen.qwen3-coder-480b-a35b-v1:0": {
       "mode": "chat",
@@ -17949,7 +19132,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.45,
-        "output_per_million_tokens": 1.8
+        "output_per_million_tokens": 1.8,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.225,
+            "output_per_million_tokens": 0.9
+          },
+          "priority": {
+            "input_per_million_tokens": 0.7875,
+            "output_per_million_tokens": 3.15
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -17959,7 +19152,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-05"
     },
     "qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -18001,7 +19194,7 @@
         "max_output": 8000
       },
       "pricing": {
-        "input_per_million_tokens": 0.15,
+        "input_per_million_tokens": 0.14,
         "output_per_million_tokens": 1.2,
         "service_tiers": {
           "flex": {
@@ -18021,7 +19214,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "last_updated_at": "2026-12-03"
     },
     "qwen.qwen3-vl-235b-a22b": {
       "mode": "chat",
@@ -18034,6 +19227,10 @@
         "output_per_million_tokens": 2.66,
         "service_tiers": {
           "batch": {
+            "input_per_million_tokens": 0.26,
+            "output_per_million_tokens": 1.33
+          },
+          "flex": {
             "input_per_million_tokens": 0.26,
             "output_per_million_tokens": 1.33
           },
@@ -18050,7 +19247,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "sa-east-1/deepseek.v3.2": {
       "mode": "chat",
@@ -18398,7 +19595,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/mistral.ministral-3-3b-instruct": {
       "mode": "chat",
@@ -18427,7 +19625,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/mistral.ministral-3-8b-instruct": {
       "mode": "chat",
@@ -18456,7 +19655,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/mistral.mistral-7b-instruct-v0:2": {
       "mode": "chat",
@@ -18616,6 +19816,10 @@
         "input_per_million_tokens": 0.73,
         "output_per_million_tokens": 3.03,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.36,
+            "output_per_million_tokens": 1.52
+          },
           "priority": {
             "input_per_million_tokens": 1.28,
             "output_per_million_tokens": 5.3
@@ -18630,7 +19834,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "sa-east-1/moonshotai.kimi-k2-thinking": {
       "mode": "chat",
@@ -18645,6 +19849,10 @@
           "flex": {
             "input_per_million_tokens": 0.36,
             "output_per_million_tokens": 1.52
+          },
+          "priority": {
+            "input_per_million_tokens": 1.28,
+            "output_per_million_tokens": 5.3
           }
         }
       },
@@ -18656,7 +19864,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "sa-east-1/moonshotai.kimi-k2.5": {
       "mode": "chat",
@@ -18689,7 +19897,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "sa-east-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -18967,6 +20176,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 0.72
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 2.52
           }
         }
       },
@@ -18977,7 +20190,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "sa-east-1/qwen.qwen3-next-80b-a3b": {
       "mode": "chat",
@@ -19018,6 +20231,10 @@
         "input_per_million_tokens": 0.64,
         "output_per_million_tokens": 3.22,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.32,
+            "output_per_million_tokens": 1.61
+          },
           "priority": {
             "input_per_million_tokens": 1.12,
             "output_per_million_tokens": 5.64
@@ -19031,7 +20248,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-06"
     },
     "sa-east-1/writer.palmyra-vision-7b": {
       "mode": "chat",
@@ -19149,7 +20366,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "stability.sd3-5-large-v1:0": {
       "mode": "image_generation",
@@ -19163,7 +20381,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-05-09",
+      "last_updated_at": "2026-12-12"
     },
     "stability.sd3-large-v1:0": {
       "mode": "image_generation",
@@ -19205,7 +20424,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-05-09",
+      "last_updated_at": "2026-12-12"
     },
     "stability.stable-image-ultra-v1:0": {
       "mode": "image_generation",
@@ -19233,7 +20453,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "deprecation_date": "2027-05-09",
+      "last_updated_at": "2026-12-12"
     },
     "twelvelabs.marengo-embed-2-7-v1:0": {
       "mode": "embedding",
@@ -19431,10 +20652,22 @@
         "cache_read_per_million_tokens": 0.0825,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.165,
+            "output_per_million_tokens": 1.375,
+            "cache_read_per_million_tokens": 0.04125
+          },
           "priority": {
             "input_per_million_tokens": 0.5775,
             "output_per_million_tokens": 4.8125,
             "cache_read_per_million_tokens": 0.144375
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -19445,7 +20678,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "us-east-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -19791,6 +21024,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 1.25
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 4.38
           }
         }
       },
@@ -19802,7 +21039,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-east-1/moonshotai.kimi-k2.5": {
       "mode": "chat",
@@ -19835,7 +21072,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "us-east-1/qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -19901,7 +21139,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "us-east-2/amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -19915,10 +21154,22 @@
         "cache_read_per_million_tokens": 0.0825,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.165,
+            "output_per_million_tokens": 1.375,
+            "cache_read_per_million_tokens": 0.04125
+          },
           "priority": {
             "input_per_million_tokens": 0.5775,
             "output_per_million_tokens": 4.8125,
             "cache_read_per_million_tokens": 0.144375
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -19929,7 +21180,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "us-east-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -20119,6 +21370,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 1.25
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 4.38
           }
         }
       },
@@ -20130,7 +21385,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-east-2/moonshotai.kimi-k2.5": {
       "mode": "chat",
@@ -20163,7 +21418,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "us-east-2/qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -20178,6 +21434,10 @@
           "flex": {
             "input_per_million_tokens": 0.25,
             "output_per_million_tokens": 0.6
+          },
+          "priority": {
+            "input_per_million_tokens": 0.875,
+            "output_per_million_tokens": 2.1
           }
         }
       },
@@ -20188,7 +21448,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-gov-east-1/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -20199,7 +21459,8 @@
       "pricing": {
         "input_per_million_tokens": 0.96,
         "output_per_million_tokens": 3.84,
-        "cache_read_per_million_tokens": 0.24
+        "cache_read_per_million_tokens": 0.24,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -20208,7 +21469,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "us-gov-east-1/amazon.titan-embed-text-v1": {
       "mode": "embedding",
@@ -20574,7 +21835,13 @@
         "output_per_million_tokens": 18.0,
         "cache_read_per_million_tokens": 0.36,
         "cache_write_per_million_tokens": 4.5,
-        "cache_write_1hr_per_million_tokens": 7.2
+        "cache_write_1hr_per_million_tokens": 7.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.8,
+            "output_per_million_tokens": 9.0
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -20584,7 +21851,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-04-27",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-13"
     },
     "us-gov-east-1/anthropic.claude-sonnet-5": {
       "mode": "chat",
@@ -20710,11 +21977,13 @@
           "flex": {
             "input_per_million_tokens": 1.98,
             "output_per_million_tokens": 9.9,
+            "cache_write_per_million_tokens": 2.475,
             "cache_read_per_million_tokens": 0.198
           },
           "priority": {
             "input_per_million_tokens": 6.93,
             "output_per_million_tokens": 34.65,
+            "cache_write_per_million_tokens": 8.6625,
             "cache_read_per_million_tokens": 0.693
           }
         }
@@ -20726,7 +21995,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-10"
     },
     "us-gov-east-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -20969,6 +22238,7 @@
         "input_per_million_tokens": 0.072,
         "output_per_million_tokens": 0.288,
         "cache_read_per_million_tokens": 0.018,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.036,
@@ -20983,7 +22253,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-03"
     },
     "us-gov-west-1/amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -20995,6 +22265,7 @@
         "input_per_million_tokens": 0.042,
         "output_per_million_tokens": 0.168,
         "cache_read_per_million_tokens": 0.0105,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.021,
@@ -21009,7 +22280,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-03"
     },
     "us-gov-west-1/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -21021,6 +22292,7 @@
         "input_per_million_tokens": 0.96,
         "output_per_million_tokens": 3.84,
         "cache_read_per_million_tokens": 0.24,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.48,
@@ -21045,7 +22317,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-03"
     },
     "us-gov-west-1/amazon.titan-embed-text-v1": {
       "mode": "embedding",
@@ -21411,7 +22683,13 @@
         "output_per_million_tokens": 18.0,
         "cache_read_per_million_tokens": 0.36,
         "cache_write_per_million_tokens": 4.5,
-        "cache_write_1hr_per_million_tokens": 7.2
+        "cache_write_1hr_per_million_tokens": 7.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.8,
+            "output_per_million_tokens": 9.0
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -21421,7 +22699,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-04-27",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-13"
     },
     "us-gov-west-1/anthropic.claude-sonnet-5": {
       "mode": "chat",
@@ -21493,7 +22771,7 @@
     "us-gov-west-1/meta.llama3-70b-instruct-v1:0": {
       "mode": "chat",
       "context_window": {
-        "max_input": 8000,
+        "max_input": 8192,
         "max_output": 8192
       },
       "pricing": {
@@ -21508,12 +22786,12 @@
         "response_schema": false
       },
       "deprecation_date": "2027-05-09",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-02"
     },
     "us-gov-west-1/meta.llama3-8b-instruct-v1:0": {
       "mode": "chat",
       "context_window": {
-        "max_input": 8000,
+        "max_input": 8192,
         "max_output": 8192
       },
       "pricing": {
@@ -21528,7 +22806,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-05-09",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-02"
     },
     "us-gov-west-1/moonshotai.kimi-k3": {
       "mode": "chat",
@@ -21549,11 +22827,13 @@
           "flex": {
             "input_per_million_tokens": 1.98,
             "output_per_million_tokens": 9.9,
+            "cache_write_per_million_tokens": 2.475,
             "cache_read_per_million_tokens": 0.198
           },
           "priority": {
             "input_per_million_tokens": 6.93,
             "output_per_million_tokens": 34.65,
+            "cache_write_per_million_tokens": 8.6625,
             "cache_read_per_million_tokens": 0.693
           }
         }
@@ -21565,7 +22845,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-05"
+      "last_updated_at": "2026-12-10"
     },
     "us-gov-west-1/nvidia.nemotron-nano-12b-v2": {
       "mode": "chat",
@@ -21971,6 +23251,12 @@
         "cache_read_per_million_tokens": 0.36,
         "cache_write_per_million_tokens": 4.5,
         "cache_write_1hr_per_million_tokens": 7.2,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 1.8,
+            "output_per_million_tokens": 9.0
+          }
+        },
         "long_context": [
           {
             "threshold_tokens": 200000,
@@ -21989,7 +23275,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-04-27",
-      "last_updated_at": "2026-11-12"
+      "last_updated_at": "2026-12-13"
     },
     "us-gov.anthropic.claude-sonnet-5": {
       "mode": "chat",
@@ -22043,7 +23329,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.24,
-        "output_per_million_tokens": 0.72
+        "output_per_million_tokens": 0.72,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.12,
+            "output_per_million_tokens": 0.36
+          },
+          "priority": {
+            "input_per_million_tokens": 0.42,
+            "output_per_million_tokens": 1.26
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -22053,7 +23349,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-gov.nvidia.nemotron-nano-3-30b": {
       "mode": "chat",
@@ -22063,7 +23359,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.072,
-        "output_per_million_tokens": 0.288
+        "output_per_million_tokens": 0.288,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.036,
+            "output_per_million_tokens": 0.144
+          },
+          "priority": {
+            "input_per_million_tokens": 0.132,
+            "output_per_million_tokens": 0.504
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -22072,7 +23378,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-gov.nvidia.nemotron-nano-9b-v2": {
       "mode": "chat",
@@ -22082,7 +23388,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.072,
-        "output_per_million_tokens": 0.276
+        "output_per_million_tokens": 0.276,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.036,
+            "output_per_million_tokens": 0.144
+          },
+          "priority": {
+            "input_per_million_tokens": 0.132,
+            "output_per_million_tokens": 0.48
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -22092,7 +23408,7 @@
         "response_schema": true
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-gov.nvidia.nemotron-super-3-120b": {
       "mode": "chat",
@@ -22102,7 +23418,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.18,
-        "output_per_million_tokens": 0.78
+        "output_per_million_tokens": 0.78,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.09,
+            "output_per_million_tokens": 0.39
+          },
+          "priority": {
+            "input_per_million_tokens": 0.315,
+            "output_per_million_tokens": 1.365
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -22111,7 +23437,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-gov.openai.gpt-5.4": {
       "mode": "chat",
@@ -22120,9 +23446,9 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 3.3,
-        "output_per_million_tokens": 19.8,
-        "cache_read_per_million_tokens": 0.33
+        "input_per_million_tokens": 3.375,
+        "output_per_million_tokens": 20.25,
+        "cache_read_per_million_tokens": 0.3375
       },
       "capabilities": {
         "function_calling": true,
@@ -22131,7 +23457,28 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
+    },
+    "us-gov.openai.gpt-5.6-cyber": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 16.875,
+        "output_per_million_tokens": 101.25,
+        "cache_read_per_million_tokens": 1.6875,
+        "cache_write_per_million_tokens": 21.09375
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-11-25"
     },
     "us-gov.openai.gpt-5.6-luna": {
       "mode": "chat",
@@ -22140,17 +23487,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 0.264,
-        "output_per_million_tokens": 1.584,
-        "cache_read_per_million_tokens": 0.0264,
-        "cache_write_per_million_tokens": 0.33,
+        "input_per_million_tokens": 0.27,
+        "output_per_million_tokens": 1.62,
+        "cache_read_per_million_tokens": 0.027,
+        "cache_write_per_million_tokens": 0.3375,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 0.528,
-            "cache_write_per_million_tokens": 0.66,
-            "cache_read_per_million_tokens": 0.0528,
-            "output_per_million_tokens": 2.376
+            "input_per_million_tokens": 0.54,
+            "cache_write_per_million_tokens": 0.675,
+            "cache_read_per_million_tokens": 0.054,
+            "output_per_million_tokens": 2.43
           }
         ]
       },
@@ -22161,7 +23508,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
     },
     "us-gov.openai.gpt-5.6-terra": {
       "mode": "chat",
@@ -22170,17 +23517,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 2.64,
-        "output_per_million_tokens": 15.84,
-        "cache_read_per_million_tokens": 0.264,
-        "cache_write_per_million_tokens": 3.3,
+        "input_per_million_tokens": 2.7,
+        "output_per_million_tokens": 16.2,
+        "cache_read_per_million_tokens": 0.27,
+        "cache_write_per_million_tokens": 3.375,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 5.28,
-            "cache_write_per_million_tokens": 6.6,
-            "cache_read_per_million_tokens": 0.528,
-            "output_per_million_tokens": 23.76
+            "input_per_million_tokens": 5.4,
+            "cache_write_per_million_tokens": 6.75,
+            "cache_read_per_million_tokens": 0.54,
+            "output_per_million_tokens": 24.3
           }
         ]
       },
@@ -22191,7 +23538,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-01"
     },
     "us-gov.openai.gpt-oss-120b-1:0": {
       "mode": "chat",
@@ -22201,7 +23548,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.18,
-        "output_per_million_tokens": 0.72
+        "output_per_million_tokens": 0.72,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.09,
+            "output_per_million_tokens": 0.36
+          },
+          "priority": {
+            "input_per_million_tokens": 0.315,
+            "output_per_million_tokens": 1.26
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -22210,7 +23567,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-gov.openai.gpt-oss-20b-1:0": {
       "mode": "chat",
@@ -22220,7 +23577,17 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.084,
-        "output_per_million_tokens": 0.36
+        "output_per_million_tokens": 0.36,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.042,
+            "output_per_million_tokens": 0.18
+          },
+          "priority": {
+            "input_per_million_tokens": 0.147,
+            "output_per_million_tokens": 0.63
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -22229,7 +23596,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-gov.xai.grok-4.6": {
       "mode": "chat",
@@ -22240,7 +23607,19 @@
       "pricing": {
         "input_per_million_tokens": 2.64,
         "output_per_million_tokens": 7.92,
-        "cache_read_per_million_tokens": 0.66
+        "cache_read_per_million_tokens": 0.66,
+        "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 1.32,
+            "output_per_million_tokens": 3.96,
+            "cache_read_per_million_tokens": 0.33
+          },
+          "priority": {
+            "input_per_million_tokens": 4.62,
+            "output_per_million_tokens": 13.86,
+            "cache_read_per_million_tokens": 1.155
+          }
+        }
       },
       "capabilities": {
         "function_calling": true,
@@ -22249,7 +23628,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-gov.xai.grok-4.7": {
       "mode": "chat",
@@ -22299,10 +23678,22 @@
         "cache_read_per_million_tokens": 0.10725,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.2145,
+            "output_per_million_tokens": 1.6755,
+            "cache_read_per_million_tokens": 0.053625
+          },
           "priority": {
             "input_per_million_tokens": 0.75075,
             "output_per_million_tokens": 5.86425,
             "cache_read_per_million_tokens": 0.187688
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -22313,7 +23704,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "us-west-1/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -22323,7 +23714,8 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.077,
-        "output_per_million_tokens": 0.308
+        "output_per_million_tokens": 0.308,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -22332,7 +23724,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "us-west-1/amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -22343,6 +23735,7 @@
       "pricing": {
         "input_per_million_tokens": 1.03,
         "output_per_million_tokens": 4.12,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.515,
@@ -22361,7 +23754,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "us-west-1/global.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -22372,10 +23765,22 @@
       "pricing": {
         "input_per_million_tokens": 0.39,
         "output_per_million_tokens": 3.21,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.195,
+            "output_per_million_tokens": 1.605
+          },
           "priority": {
             "input_per_million_tokens": 0.6825,
             "output_per_million_tokens": 5.6175
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -22386,7 +23791,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "us-west-1/meta.llama3-70b-instruct-v1:0": {
       "mode": "chat",
@@ -22450,6 +23855,13 @@
             "output_per_million_tokens": 5.86425,
             "cache_read_per_million_tokens": 0.187688
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -22459,7 +23871,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "us-west-1/us.amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -22469,7 +23881,8 @@
       },
       "pricing": {
         "input_per_million_tokens": 0.077,
-        "output_per_million_tokens": 0.308
+        "output_per_million_tokens": 0.308,
+        "cache_write_per_million_tokens": 0.0
       },
       "capabilities": {
         "function_calling": true,
@@ -22478,7 +23891,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "us-west-1/us.amazon.nova-pro-v1:0": {
       "mode": "chat",
@@ -22489,6 +23902,7 @@
       "pricing": {
         "input_per_million_tokens": 1.03,
         "output_per_million_tokens": 4.12,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "flex": {
             "input_per_million_tokens": 0.515,
@@ -22507,7 +23921,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-03"
     },
     "us-west-2/1-month-commitment/anthropic.claude-instant-v1": {
       "mode": "chat",
@@ -22611,10 +24025,22 @@
         "cache_read_per_million_tokens": 0.0825,
         "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
+          "flex": {
+            "input_per_million_tokens": 0.165,
+            "output_per_million_tokens": 1.375,
+            "cache_read_per_million_tokens": 0.04125
+          },
           "priority": {
             "input_per_million_tokens": 0.5775,
             "output_per_million_tokens": 4.8125,
             "cache_read_per_million_tokens": 0.144375
+          }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
           }
         }
       },
@@ -22625,7 +24051,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "last_updated_at": "2026-12-17"
     },
     "us-west-2/amazon.nova-lite-v1:0": {
       "mode": "chat",
@@ -22931,6 +24357,10 @@
           "flex": {
             "input_per_million_tokens": 0.3,
             "output_per_million_tokens": 1.25
+          },
+          "priority": {
+            "input_per_million_tokens": 1.05,
+            "output_per_million_tokens": 4.38
           }
         }
       },
@@ -22942,7 +24372,7 @@
         "response_schema": false
       },
       "deprecation_date": "2027-03-30",
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-west-2/moonshotai.kimi-k2.5": {
       "mode": "chat",
@@ -22975,7 +24405,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     },
     "us-west-2/qwen.qwen3-coder-next": {
       "mode": "chat",
@@ -22990,6 +24421,10 @@
           "flex": {
             "input_per_million_tokens": 0.25,
             "output_per_million_tokens": 0.6
+          },
+          "priority": {
+            "input_per_million_tokens": 0.875,
+            "output_per_million_tokens": 2.1
           }
         }
       },
@@ -23000,7 +24435,7 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us-west-2/zai.glm-5": {
       "mode": "chat",
@@ -23033,7 +24468,29 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-30"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
+    },
+    "us.amazon.ergo-1.0": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 868928,
+        "max_output": 131072
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.1,
+        "output_per_million_tokens": 3.3,
+        "cache_read_per_million_tokens": 0.033,
+        "cache_write_per_million_tokens": 1.375
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": false,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-02"
     },
     "us.amazon.nova-2-lite-v1:0": {
       "mode": "chat",
@@ -23045,6 +24502,7 @@
         "input_per_million_tokens": 0.33,
         "output_per_million_tokens": 2.75,
         "cache_read_per_million_tokens": 0.0825,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.165,
@@ -23060,6 +24518,13 @@
             "output_per_million_tokens": 4.8125,
             "cache_read_per_million_tokens": 0.144375
           }
+        },
+        "tooling": {
+          "search_context_per_query": {
+            "search_context_size_high": 0.03,
+            "search_context_size_low": 0.03,
+            "search_context_size_medium": 0.03
+          }
         }
       },
       "capabilities": {
@@ -23069,7 +24534,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
     },
     "us.amazon.nova-2-pro-preview-20251202-v1:0": {
       "mode": "chat",
@@ -23081,8 +24546,13 @@
         "input_per_million_tokens": 1.375,
         "output_per_million_tokens": 11.0,
         "cache_read_per_million_tokens": 0.34375,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
+            "input_per_million_tokens": 0.6875,
+            "output_per_million_tokens": 5.5
+          },
+          "flex": {
             "input_per_million_tokens": 0.6875,
             "output_per_million_tokens": 5.5
           },
@@ -23107,7 +24577,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-06"
     },
     "us.amazon.nova-canvas-v1:0": {
       "mode": "image_generation",
@@ -23134,6 +24604,7 @@
         "input_per_million_tokens": 0.06,
         "output_per_million_tokens": 0.24,
         "cache_read_per_million_tokens": 0.015,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.03,
@@ -23148,7 +24619,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "us.amazon.nova-micro-v1:0": {
       "mode": "chat",
@@ -23160,6 +24631,7 @@
         "input_per_million_tokens": 0.035,
         "output_per_million_tokens": 0.14,
         "cache_read_per_million_tokens": 0.00875,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.0175,
@@ -23174,7 +24646,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "us.amazon.nova-premier-v1:0": {
       "mode": "chat",
@@ -23207,6 +24679,7 @@
         "input_per_million_tokens": 0.8,
         "output_per_million_tokens": 3.2,
         "cache_read_per_million_tokens": 0.2,
+        "cache_write_per_million_tokens": 0.0,
         "service_tiers": {
           "batch": {
             "input_per_million_tokens": 0.4,
@@ -23231,7 +24704,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-03"
     },
     "us.anthropic.claude-3-5-haiku-20241022-v1:0": {
       "mode": "chat",
@@ -24360,7 +25833,7 @@
       "mode": "chat",
       "context_window": {
         "max_input": 1000000,
-        "max_output": 131072
+        "max_output": 128000
       },
       "pricing": {
         "input_per_million_tokens": 3.3,
@@ -24371,11 +25844,13 @@
           "flex": {
             "input_per_million_tokens": 1.65,
             "output_per_million_tokens": 8.25,
+            "cache_write_per_million_tokens": 2.0625,
             "cache_read_per_million_tokens": 0.165
           },
           "priority": {
             "input_per_million_tokens": 5.775,
             "output_per_million_tokens": 28.875,
+            "cache_write_per_million_tokens": 7.21875,
             "cache_read_per_million_tokens": 0.5775
           }
         }
@@ -24387,7 +25862,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-18"
     },
     "us.moonshotai.kimi-k3.1": {
       "mode": "chat",
@@ -24404,11 +25879,13 @@
           "flex": {
             "input_per_million_tokens": 2.2,
             "output_per_million_tokens": 11.0,
+            "cache_write_per_million_tokens": 2.75,
             "cache_read_per_million_tokens": 0.11
           },
           "priority": {
             "input_per_million_tokens": 7.7,
             "output_per_million_tokens": 38.5,
+            "cache_write_per_million_tokens": 9.625,
             "cache_read_per_million_tokens": 0.385
           }
         }
@@ -24420,7 +25897,7 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-09"
+      "last_updated_at": "2026-12-10"
     },
     "us.openai.gpt-5.4": {
       "mode": "chat",
@@ -24536,17 +26013,17 @@
         "max_output": 128000
       },
       "pricing": {
-        "input_per_million_tokens": 4.4,
-        "output_per_million_tokens": 22.0,
-        "cache_read_per_million_tokens": 0.44,
-        "cache_write_per_million_tokens": 5.5,
+        "input_per_million_tokens": 5.5,
+        "output_per_million_tokens": 33.0,
+        "cache_read_per_million_tokens": 0.55,
+        "cache_write_per_million_tokens": 6.875,
         "long_context": [
           {
             "threshold_tokens": 272000,
-            "input_per_million_tokens": 8.8,
-            "cache_write_per_million_tokens": 11.0,
-            "cache_read_per_million_tokens": 0.88,
-            "output_per_million_tokens": 33.0
+            "input_per_million_tokens": 11.0,
+            "cache_write_per_million_tokens": 13.75,
+            "cache_read_per_million_tokens": 1.1,
+            "output_per_million_tokens": 49.5
           }
         ]
       },
@@ -24557,7 +26034,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-10-28"
+      "last_updated_at": "2026-12-04"
     },
     "us.openai.gpt-5.6-terra": {
       "mode": "chat",
@@ -24618,6 +26095,36 @@
         "response_schema": false
       },
       "last_updated_at": "2026-10-28"
+    },
+    "us.openai.gpt-6-cyber": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 22.0,
+        "output_per_million_tokens": 110.0,
+        "cache_read_per_million_tokens": 2.2,
+        "cache_write_per_million_tokens": 27.5,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 55.0,
+            "cache_read_per_million_tokens": 4.4,
+            "input_per_million_tokens": 44.0,
+            "output_per_million_tokens": 165.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
     },
     "us.openai.gpt-6-luna": {
       "mode": "chat",
@@ -24799,6 +26306,36 @@
       },
       "last_updated_at": "2026-11-17"
     },
+    "us.openai.gpt-6.3-astra": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 920000,
+        "max_output": 130000
+      },
+      "pricing": {
+        "input_per_million_tokens": 8.8,
+        "output_per_million_tokens": 44.0,
+        "cache_read_per_million_tokens": 0.44,
+        "cache_write_per_million_tokens": 11.0,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "cache_write_per_million_tokens": 22.0,
+            "cache_read_per_million_tokens": 0.88,
+            "input_per_million_tokens": 17.6,
+            "output_per_million_tokens": 66.0
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
+    },
     "us.openai.gpt-daybreak-blue-5.6-sol": {
       "mode": "chat",
       "context_window": {
@@ -24828,6 +26365,66 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-16"
+    },
+    "us.openai.gpt-daybreak-blue-6-luna": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 0.11,
+        "output_per_million_tokens": 0.55,
+        "cache_read_per_million_tokens": 0.011,
+        "cache_write_per_million_tokens": 0.1375,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "input_per_million_tokens": 0.22,
+            "cache_write_per_million_tokens": 0.275,
+            "cache_read_per_million_tokens": 0.022,
+            "output_per_million_tokens": 0.825
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
+    },
+    "us.openai.gpt-daybreak-blue-6-sol": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 2.2,
+        "output_per_million_tokens": 11.0,
+        "cache_read_per_million_tokens": 0.22,
+        "cache_write_per_million_tokens": 2.75,
+        "long_context": [
+          {
+            "threshold_tokens": 272000,
+            "input_per_million_tokens": 4.4,
+            "cache_write_per_million_tokens": 5.5,
+            "cache_read_per_million_tokens": 0.44,
+            "output_per_million_tokens": 16.5
+          }
+        ]
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-02"
     },
     "us.twelvelabs.marengo-embed-2-7-v1:0": {
       "mode": "embedding",
@@ -25030,7 +26627,7 @@
     "us.zai.glm-5.3": {
       "mode": "chat",
       "context_window": {
-        "max_input": 1000000,
+        "max_input": 872000,
         "max_output": 128000
       },
       "pricing": {
@@ -25042,16 +26639,19 @@
           "batch": {
             "input_per_million_tokens": 0.924,
             "output_per_million_tokens": 2.904,
+            "cache_write_per_million_tokens": 1.155,
             "cache_read_per_million_tokens": 0.1716
           },
           "flex": {
             "input_per_million_tokens": 0.924,
             "output_per_million_tokens": 2.904,
+            "cache_write_per_million_tokens": 1.155,
             "cache_read_per_million_tokens": 0.1716
           },
           "priority": {
             "input_per_million_tokens": 3.234,
             "output_per_million_tokens": 10.164,
+            "cache_write_per_million_tokens": 4.0425,
             "cache_read_per_million_tokens": 0.6006
           }
         }
@@ -25063,7 +26663,48 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "last_updated_at": "2026-10-27"
+      "last_updated_at": "2026-12-17"
+    },
+    "us.zai.glm-5.4": {
+      "mode": "chat",
+      "context_window": {
+        "max_input": 872000,
+        "max_output": 128000
+      },
+      "pricing": {
+        "input_per_million_tokens": 1.54,
+        "output_per_million_tokens": 4.84,
+        "cache_read_per_million_tokens": 0.286,
+        "cache_write_per_million_tokens": 1.925,
+        "service_tiers": {
+          "batch": {
+            "input_per_million_tokens": 0.77,
+            "output_per_million_tokens": 2.42,
+            "cache_write_per_million_tokens": 0.9625,
+            "cache_read_per_million_tokens": 0.143
+          },
+          "flex": {
+            "input_per_million_tokens": 0.77,
+            "output_per_million_tokens": 2.42,
+            "cache_write_per_million_tokens": 0.9625,
+            "cache_read_per_million_tokens": 0.143
+          },
+          "priority": {
+            "input_per_million_tokens": 2.695,
+            "output_per_million_tokens": 8.47,
+            "cache_write_per_million_tokens": 3.36875,
+            "cache_read_per_million_tokens": 0.5005
+          }
+        }
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": true,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-10"
     },
     "writer.palmyra-vision-7b": {
       "mode": "chat",
@@ -25270,7 +26911,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-12"
+      "deprecation_date": "2027-04-25",
+      "last_updated_at": "2026-12-10"
     }
   }
 }

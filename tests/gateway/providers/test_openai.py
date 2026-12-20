@@ -126,7 +126,6 @@ async def _run_test_chat(provider):
             "https://api.openai.com/v1/chat/completions",
             json={
                 "model": "gpt-4o-mini",
-                "n": 1,
                 **payload,
             },
             timeout=ClientTimeout(total=MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS.get()),
@@ -189,6 +188,26 @@ async def test_chat():
     await _run_test_chat(provider)
 
 
+@pytest.mark.parametrize(
+    ("request_n", "forwarded_n"),
+    [({}, {}), ({"n": 1}, {}), ({"n": 2}, {"n": 2})],
+)
+@pytest.mark.asyncio
+async def test_chat_forwards_only_non_default_n(request_n, forwarded_n):
+    provider = OpenAIProvider(EndpointConfig(**chat_config()))
+    mock_client = mock_http_client(MockAsyncResponse(chat_response()))
+    payload = {"messages": [{"role": "user", "content": "Tell me a joke"}]}
+
+    with mock.patch("aiohttp.ClientSession", return_value=mock_client):
+        await provider.chat(chat.RequestPayload(**payload, **request_n))
+
+    assert mock_client.post.call_args.kwargs["json"] == {
+        "model": "gpt-4o-mini",
+        **payload,
+        **forwarded_n,
+    }
+
+
 def chat_stream_response():
     return [
         b'data: {"id":"test-id","object":"chat.completion.chunk","created":1,"model":"test",'
@@ -219,6 +238,12 @@ def chat_stream_response_incomplete():
         b"\n",
         b"data: [DONE]\n",
     ]
+
+
+def chat_stream_response_without_space():
+    # The SSE spec makes the space after "data:" optional, and some OpenAI-compatible
+    # servers omit it.
+    return [chunk.replace(b"data: ", b"data:", 1) for chunk in chat_stream_response()]
 
 
 async def _run_test_chat_stream(resp, provider):
@@ -296,7 +321,6 @@ async def _run_test_chat_stream(resp, provider):
             "https://api.openai.com/v1/chat/completions",
             json={
                 "model": "gpt-4o-mini",
-                "n": 1,
                 "stream_options": {"include_usage": True},
                 **payload,
             },
@@ -305,7 +329,14 @@ async def _run_test_chat_stream(resp, provider):
         )
 
 
-@pytest.mark.parametrize("resp", [chat_stream_response(), chat_stream_response_incomplete()])
+@pytest.mark.parametrize(
+    "resp",
+    [
+        chat_stream_response(),
+        chat_stream_response_incomplete(),
+        chat_stream_response_without_space(),
+    ],
+)
 @pytest.mark.asyncio
 async def test_chat_stream(resp):
     config = chat_config()

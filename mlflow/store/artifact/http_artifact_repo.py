@@ -309,6 +309,7 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
             chunks = list(_yield_chunks(remote_file_path, file_size, chunk_size))
             initial_pass = True
             failed_downloads = []
+            chunk_errors = {}
             max_retries = MLFLOW_HTTP_REQUEST_MAX_RETRIES.get()
             backoff_factor = MLFLOW_HTTP_REQUEST_BACKOFF_FACTOR.get()
             num_retries = max_retries
@@ -316,10 +317,19 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
             while initial_pass or failed_downloads:
                 if not initial_pass:
                     if num_retries <= 0:
-                        raise MlflowException(
-                            f"Failed to download {len(failed_downloads)} chunk(s) for "
-                            f"{remote_file_path} after all retries exhausted."
+                        failed = sorted(failed_downloads, key=lambda chunk: chunk.index)
+                        details = "\n".join(
+                            f"- chunk {chunk.index}: {type(chunk_errors[chunk.index]).__name__}: "
+                            f"{chunk_errors[chunk.index]}"
+                            for chunk in failed[:5]
                         )
+                        if len(failed) > 5:
+                            details += f"\n- ... and {len(failed) - 5} more chunk(s)"
+                        raise MlflowException(
+                            f"Failed to download {len(failed)} chunk(s) for "
+                            f"{remote_file_path} after all retries exhausted. "
+                            f"Last error per chunk:\n{details}"
+                        ) from chunk_errors[failed[0].index]
                     _logger.info(
                         f"Retrying {len(failed_downloads)} failed chunk(s) for {remote_file_path}. "
                         f"Retries remaining: {num_retries}"
@@ -380,6 +390,7 @@ class HttpArtifactRepository(ArtifactRepository, MultipartUploadMixin):
                                     f"Retry failed for chunk {chunk.index} of {chunk.path}: {e}"
                                 )
                             _logger.debug(log_msg)
+                            chunk_errors[chunk.index] = e
                             failed_downloads.append(chunk)
 
                 initial_pass = False

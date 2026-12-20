@@ -6,9 +6,8 @@ from unittest import mock
 
 import boto3
 import pytest
-from botocore.exceptions import NoCredentialsError
+from botocore.exceptions import ClientError, NoCredentialsError
 from botocore.response import StreamingBody
-from packaging.version import Version
 
 import mlflow
 from mlflow.bedrock.utils import capture_exception
@@ -17,8 +16,6 @@ from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.version import IS_TRACING_SDK_ONLY
 
 from tests.tracing.helper import get_traces
-
-_IS_CONVERSE_API_AVAILABLE = Version(boto3.__version__) >= Version("1.35")
 
 
 def _assert_token_usage_matches(span, expected_usage):
@@ -365,6 +362,44 @@ def test_bedrock_autolog_invoke_model_capture_exception():
     assert len(span.events) == 1
     assert span.events[0].name == "exception"
     assert span.events[0].attributes["exception.message"].startswith("Unable to locate credentials")
+
+
+def _throttling_error(operation_name):
+    return ClientError(
+        {"Error": {"Code": "ThrottlingException", "Message": "Too many requests"}}, operation_name
+    )
+
+
+def test_bedrock_autolog_invoke_model_stream_capture_exception():
+    mlflow.bedrock.autolog()
+
+    client = boto3.client("bedrock-runtime", region_name="us-west-2")
+    request_body = json.dumps(_ANTHROPIC_REQUEST)
+
+    with (
+        mock.patch(
+            "botocore.client.BaseClient._make_api_call",
+            side_effect=_throttling_error("InvokeModelWithResponseStream"),
+        ),
+        pytest.raises(ClientError, match="ThrottlingException"),
+    ):
+        client.invoke_model_with_response_stream(
+            body=request_body,
+            modelId=_ANTHROPIC_MODEL_ID,
+        )
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+
+    span = traces[0].data.spans[0]
+    assert span.name == "BedrockRuntime.invoke_model_with_response_stream"
+    assert span.status.status_code == "ERROR"
+    assert span.outputs is None
+    assert span.model_name == _ANTHROPIC_MODEL_ID
+    assert len(span.events) == 1
+    assert span.events[0].name == "exception"
+    assert span.events[0].attributes["exception.type"] == "ClientError"
 
 
 def test_bedrock_autolog_invoke_model_stream():
@@ -873,7 +908,6 @@ _CONVERSE_MULTI_MODAL_EXPECTED_CHAT_ATTRIBUTE = [
 ]
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 @pytest.mark.parametrize(
     ("_request", "response", "expected_chat_attr", "expected_tool_attr", "expected_usage"),
     [
@@ -952,7 +986,6 @@ def test_bedrock_autolog_converse(
     _assert_token_usage_matches(span, expected_usage)
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 def test_bedrock_autolog_converse_error():
     mlflow.bedrock.autolog()
 
@@ -974,7 +1007,34 @@ def test_bedrock_autolog_converse_error():
     assert len(span.events) == 1
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
+def test_bedrock_autolog_converse_stream_error():
+    mlflow.bedrock.autolog()
+
+    client = boto3.client("bedrock-runtime", region_name="us-west-2")
+
+    with (
+        mock.patch(
+            "botocore.client.BaseClient._make_api_call",
+            side_effect=_throttling_error("ConverseStream"),
+        ),
+        pytest.raises(ClientError, match="ThrottlingException"),
+    ):
+        client.converse_stream(**_CONVERSE_REQUEST)
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "ERROR"
+
+    span = traces[0].data.spans[0]
+    assert span.name == "BedrockRuntime.converse_stream"
+    assert span.status.status_code == "ERROR"
+    assert span.inputs == _CONVERSE_REQUEST
+    assert span.outputs is None
+    assert span.model_name == _CONVERSE_REQUEST["modelId"]
+    assert len(span.events) == 1
+    assert span.events[0].name == "exception"
+
+
 def test_bedrock_autolog_converse_skip_unsupported_content():
     mlflow.bedrock.autolog()
 
@@ -1002,7 +1062,6 @@ def test_bedrock_autolog_converse_skip_unsupported_content():
     assert span.name == "BedrockRuntime.converse"
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 @pytest.mark.parametrize(
     ("_request", "expected_response", "expected_chat_attr", "expected_tool_attr", "expected_usage"),
     [
@@ -1083,7 +1142,6 @@ def test_bedrock_autolog_converse_stream(
         assert span.llm_cost == expected_cost
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 def test_bedrock_autolog_converse_stream_with_redacted_reasoning():
     mlflow.bedrock.autolog()
 
@@ -1629,6 +1687,38 @@ STREAM_TOKEN_USAGE_EDGE_CASES = [
             "total_tokens": 1479,
         },
     },
+    # 9. Amazon Nova reports usage in the final chunk's metadata
+    {
+        "name": "nova_usage_in_metadata",
+        "chunks": [
+            {"contentBlockDelta": {"delta": {"text": "Hi there!"}, "contentBlockIndex": 0}},
+            {
+                "metadata": {
+                    "usage": {
+                        "inputTokens": 6,
+                        "outputTokens": 6,
+                        "cacheReadInputTokenCount": 0,
+                        "cacheWriteInputTokenCount": 0,
+                    },
+                    "metrics": {},
+                    "trace": {},
+                },
+                "amazon-bedrock-invocationMetrics": {
+                    "inputTokenCount": 0,
+                    "outputTokenCount": 0,
+                    "invocationLatency": 463,
+                    "firstByteLatency": 413,
+                },
+            },
+        ],
+        "expected_usage": {
+            "input_tokens": 6,
+            "output_tokens": 6,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "total_tokens": 12,
+        },
+    },
 ]
 
 
@@ -1667,7 +1757,6 @@ def test_bedrock_autolog_stream_token_usage_edge_cases(test_case):
     _assert_token_usage_matches(span, test_case["expected_usage"])
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 @pytest.mark.parametrize(
     "test_case",
     CONVERSE_TOKEN_USAGE_EDGE_CASES,
@@ -1732,7 +1821,6 @@ CONVERSE_STREAM_TOKEN_USAGE_EDGE_CASES = [
 ]
 
 
-@pytest.mark.skipif(not _IS_CONVERSE_API_AVAILABLE, reason="Converse API is not available")
 @pytest.mark.parametrize(
     "test_case",
     CONVERSE_STREAM_TOKEN_USAGE_EDGE_CASES,

@@ -14,6 +14,7 @@ import {
   decodeOtelAnyValue,
   getSpanAttribute,
   isOtelAnyValue,
+  convertFeedbackAssessmentToRunEvalAssessment,
 } from './TraceUtils';
 import { KnownEvaluationResultAssessmentName } from '../components/GenAiEvaluationTracesReview.utils';
 import type { RunEvaluationResultAssessment, RunEvaluationTracesDataEntry } from '../types';
@@ -69,6 +70,26 @@ describe('getTracesTagKeys', () => {
     ];
     const result = getTracesTagKeys(traces);
     expect(result).toEqual(['tag3']);
+  });
+});
+
+describe('convertFeedbackAssessmentToRunEvalAssessment', () => {
+  it.each([
+    { lastUpdateTime: '2026-01-01T00:00:02Z', expectedTimestamp: Date.parse('2026-01-01T00:00:02Z') },
+    { lastUpdateTime: '', expectedTimestamp: Date.parse('2026-01-01T00:00:01Z') },
+    { lastUpdateTime: 'invalid', expectedTimestamp: 0 },
+  ])('preserves the feedback timestamp: $lastUpdateTime', ({ lastUpdateTime, expectedTimestamp }) => {
+    const assessment = convertFeedbackAssessmentToRunEvalAssessment({
+      assessment_id: 'assessment-1',
+      assessment_name: 'quality',
+      trace_id: 'trace-1',
+      source: { source_type: 'LLM_JUDGE', source_id: 'judge-1' },
+      create_time: '2026-01-01T00:00:01Z',
+      last_update_time: lastUpdateTime,
+      feedback: { value: 'pass' },
+    });
+
+    expect(assessment.timestamp).toBe(expectedTimestamp);
   });
 });
 
@@ -194,6 +215,7 @@ describe('applyTraceInfoV3ToEvalEntry', () => {
       overallAssessments: [
         {
           name: KnownEvaluationResultAssessmentName.OVERALL_ASSESSMENT,
+          timestamp: Date.parse('2023-10-01T00:00:00Z'),
           // The metadata is parsed into rootCauseAssessment and suggestedActions.
           rootCauseAssessment: {
             assessmentName: 'rootCause123',
@@ -222,6 +244,7 @@ describe('applyTraceInfoV3ToEvalEntry', () => {
         feedTest: [
           {
             name: 'feedTest',
+            timestamp: Date.parse('2023-10-01T00:00:00Z'),
             // Since the feedback value is a string, it is assigned as stringValue.
             stringValue: undefined,
             booleanValue: undefined,
@@ -241,6 +264,7 @@ describe('applyTraceInfoV3ToEvalEntry', () => {
         overall_assessment: [
           {
             name: KnownEvaluationResultAssessmentName.OVERALL_ASSESSMENT,
+            timestamp: Date.parse('2023-10-01T00:00:00Z'),
             // The metadata is parsed into rootCauseAssessment and suggestedActions.
             rootCauseAssessment: {
               assessmentName: 'rootCause123',

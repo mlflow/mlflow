@@ -1,3 +1,6 @@
+import dataclasses
+from datetime import datetime, timedelta, timezone
+from unittest import mock
 from unittest.mock import MagicMock, patch
 
 import fastapi
@@ -15,7 +18,9 @@ from mlflow.entities.gateway_budget_policy import (
     GatewayBudgetPolicy,
 )
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES
+from mlflow.exceptions import MlflowNotImplementedException
 from mlflow.gateway.budget import (
+    _compute_cost_from_child_spans,
     calculate_existing_cost_for_windows,
     check_budget_limit,
     fire_budget_exceeded_webhooks,
@@ -23,8 +28,11 @@ from mlflow.gateway.budget import (
     maybe_refresh_budget_policies,
 )
 from mlflow.gateway.budget_tracker import get_budget_tracker
-from mlflow.gateway.tracing_utils import maybe_traced_gateway_call
+from mlflow.gateway.tracing_utils import _ModelSpanInfo, maybe_traced_gateway_call
+from mlflow.store.tracing.abstract_store import AbstractTraceStore
+from mlflow.store.tracking.dbmodels.models import SqlTraceInfo
 from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import CostKey, SpanAttributeKey, TraceMetadataKey
 from mlflow.tracking._tracking_service import utils as tracking_utils
 from mlflow.tracking.fluent import _get_experiment_id
@@ -32,6 +40,163 @@ from mlflow.utils.workspace_context import WorkspaceContext
 
 _DELIVER_FUNC = "mlflow.gateway.budget.deliver_webhook"
 _REGISTRY_STORE_FUNC = "mlflow.server.handlers._get_model_registry_store"
+
+
+def _with_trace_store(store, backend):
+    host = SqlAlchemyStore(store.db_uri, store.artifact_root_uri)
+    host.attach_trace_store(backend)
+    return host
+
+
+@dataclasses.dataclass
+class _GatewayCost:
+    timestamp_ms: int
+    workspace: str
+    endpoint_id: str
+    username: str
+    cost: float
+
+
+class _CostTraceStore(AbstractTraceStore):
+    def __init__(self, history):
+        self.history = history
+
+    def sum_gateway_trace_cost(
+        self, start_time_ms, end_time_ms, workspace=None, endpoint_id=None, username=None
+    ):
+        return sum(
+            trace.cost
+            for trace in self.history
+            if start_time_ms <= trace.timestamp_ms < end_time_ms
+            and (workspace is None or trace.workspace == workspace)
+            and (endpoint_id is None or trace.endpoint_id == endpoint_id)
+            and (username is None or trace.username == username)
+        )
+
+
+@pytest.fixture
+def backend_tracking_store(db_uri, tmp_path):
+    store = SqlAlchemyStore(db_uri, tmp_path.as_uri())
+    try:
+        yield store
+    finally:
+        store._dispose_engine()
+
+
+@pytest.mark.parametrize(
+    ("scope", "target_value", "expected_spend"),
+    [
+        (BudgetTargetScope.GLOBAL, None, 100.0),
+        (BudgetTargetScope.WORKSPACE, None, 60.0),
+        (BudgetTargetScope.ENDPOINT, "ep-test", 70.0),
+        (BudgetTargetScope.USER, "alice", 40.0),
+    ],
+)
+def test_backend_only_cost_history_backfills_budget_after_restart(
+    backend_tracking_store, scope, target_value, expected_spend
+):
+    timestamp = int(datetime.now(timezone.utc).timestamp() * 1000)
+    history = [
+        _GatewayCost(timestamp, "default", "ep-test", "alice", 10.0),
+        _GatewayCost(timestamp, "default", "other-endpoint", "alice", 30.0),
+        _GatewayCost(timestamp, "default", "ep-test", "bob", 20.0),
+        _GatewayCost(timestamp, "other-team", "ep-test", "bob", 40.0),
+        _GatewayCost(0, "default", "ep-test", "alice", 1000.0),
+    ]
+    backend = _CostTraceStore(history)
+    backend_tracking_store = _with_trace_store(backend_tracking_store, backend)
+    policy = _make_policy(
+        budget_amount=5.0,
+        budget_action=BudgetAction.REJECT,
+        target_scope=scope,
+        target_value=target_value,
+    )
+    with patch.object(
+        backend_tracking_store, "list_budget_policies_across_workspaces", return_value=[policy]
+    ) as policies:
+        for _ in range(2):
+            _bt_module._budget_tracker = None
+            maybe_refresh_budget_policies(backend_tracking_store)
+            tracker = get_budget_tracker()
+            assert tracker._get_window_info(policy.budget_policy_id).cumulative_spend == (
+                expected_spend
+            )
+            exceeded, _ = tracker.should_reject_request(
+                workspace="default", endpoint_id="ep-test", username="alice"
+            )
+            assert exceeded is True
+            with pytest.raises(fastapi.HTTPException, match="Budget limit exceeded") as exc:
+                check_budget_limit(
+                    backend_tracking_store, _NO_TRACE_CONFIG, workspace="default", username="alice"
+                )
+            assert exc.value.status_code == 429
+        assert policies.call_count == 2
+    with backend_tracking_store.ManagedSessionMaker() as session:
+        assert session.query(SqlTraceInfo).count() == 0
+
+
+@pytest.mark.parametrize("unsupported", [False, True])
+def test_backend_history_errors_preserve_best_effort_budget_behavior(
+    backend_tracking_store, unsupported, caplog
+):
+    caplog.set_level("DEBUG", logger="mlflow.gateway.budget")
+    policy = _make_policy(budget_action=BudgetAction.REJECT)
+    backend = mock.create_autospec(AbstractTraceStore, instance=True)
+    backend_tracking_store = _with_trace_store(backend_tracking_store, backend)
+    error = MlflowNotImplementedException() if unsupported else RuntimeError("Backend unavailable")
+    endpoint = _make_endpoint_config()
+    with (
+        patch.object(
+            backend_tracking_store, "list_budget_policies_across_workspaces", return_value=[policy]
+        ) as policies,
+        patch.object(backend, "sum_gateway_trace_cost", side_effect=error) as cost,
+    ):
+        for _ in range(2):
+            check_budget_limit(backend_tracking_store, endpoint)
+        policies.assert_called_once()
+        cost.assert_called_once()
+    assert get_budget_tracker()._get_window_info("bp-test").cumulative_spend == 0.0
+    assert not get_budget_tracker().needs_refresh()
+    assert "Failed to calculate existing cost for policy bp-test" in caplog.text
+    get_budget_tracker().invalidate()
+    with (
+        patch.object(
+            backend_tracking_store, "list_budget_policies_across_workspaces", return_value=[policy]
+        ) as policies,
+        patch.object(backend, "sum_gateway_trace_cost", return_value=25.0) as cost,
+    ):
+        check_budget_limit(backend_tracking_store, endpoint)
+        policies.assert_called_once()
+        cost.assert_called_once()
+    assert get_budget_tracker()._get_window_info("bp-test").cumulative_spend == 25.0
+    assert not get_budget_tracker().needs_refresh()
+
+
+def test_backend_without_cost_aggregation_can_serve_without_budget_policies(backend_tracking_store):
+    backend_tracking_store = _with_trace_store(backend_tracking_store, AbstractTraceStore())
+    with patch.object(
+        backend_tracking_store, "list_budget_policies_across_workspaces", return_value=[]
+    ) as policies:
+        check_budget_limit(backend_tracking_store, _make_endpoint_config())
+    policies.assert_called_once()
+
+
+def test_backend_policy_refresh_failure_preserves_best_effort_behavior(
+    backend_tracking_store, caplog
+):
+    caplog.set_level("DEBUG", logger="mlflow.gateway.budget")
+    backend = mock.create_autospec(AbstractTraceStore, instance=True)
+    backend_tracking_store = _with_trace_store(backend_tracking_store, backend)
+    with patch.object(
+        backend_tracking_store,
+        "list_budget_policies_across_workspaces",
+        side_effect=RuntimeError("Store unavailable"),
+    ) as policies:
+        check_budget_limit(backend_tracking_store, _make_endpoint_config())
+    policies.assert_called_once()
+    backend.sum_gateway_trace_cost.assert_not_called()
+    assert get_budget_tracker().needs_refresh()
+    assert "Failed to refresh budget policies" in caplog.text
 
 
 @pytest.fixture(autouse=True)
@@ -644,6 +809,27 @@ def test_check_budget_limit_creates_error_trace_when_exceeded():
     assert root_span.events[0].name == "exception"
 
 
+def test_check_budget_limit_error_trace_is_flagged_for_exclude_content():
+    policy = _make_policy(budget_amount=10.0, budget_action=BudgetAction.REJECT)
+    store = _make_store(policies=[policy])
+    endpoint_config = dataclasses.replace(_make_endpoint_config(), exclude_content=True)
+
+    tracker = get_budget_tracker()
+    tracker.refresh_policies([policy])
+    tracker.record_cost(20.0)
+
+    with pytest.raises(fastapi.HTTPException, match="Request rejected"):
+        check_budget_limit(store, endpoint_config)
+
+    # Every trace of a content-excluded endpoint carries the flag, rejections included
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    assert trace.info.trace_metadata[TraceMetadataKey.GATEWAY_EXCLUDE_CONTENT] == "true"
+    [root_span] = trace.data.spans
+    assert root_span.status.status_code == SpanStatusCode.ERROR
+    [event] = root_span.events
+    assert event.attributes["exception.type"] == "HTTPException"
+
+
 def test_check_budget_limit_no_trace_without_experiment_id():
     policy = _make_policy(budget_amount=10.0, budget_action=BudgetAction.REJECT)
     store = _make_store(policies=[policy])
@@ -1070,3 +1256,73 @@ def test_check_budget_limit_rejected_request_trace_records_the_request():
     assert metadata[TraceMetadataKey.GATEWAY_CALLER] == "judge"
     assert metadata[TraceMetadataKey.GATEWAY_ENDPOINT_ID] == "ep-test"
     assert metadata[TraceMetadataKey.AUTH_USERNAME] == "alice"
+
+
+def test_refresh_does_not_seed_a_window_that_rolled_over_during_the_history_query():
+    policy = dataclasses.replace(
+        _make_policy(budget_amount=100.0),
+        duration=BudgetDuration(unit=BudgetDurationUnit.MINUTES, value=1),
+    )
+    store = _make_store(policies=[policy])
+    tracker = get_budget_tracker()
+
+    def read_history(**kwargs):
+        # A request lands in the next window while trace history for this one is read.
+        next_window = datetime.fromtimestamp(kwargs["end_time_ms"] / 1000, tz=timezone.utc)
+
+        class _Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return next_window + timedelta(seconds=1)
+
+        with patch("mlflow.gateway.budget_tracker.in_memory.datetime", _Later):
+            tracker.record_cost(1.0)
+        return 50.0
+
+    store.sum_gateway_trace_cost.side_effect = read_history
+
+    maybe_refresh_budget_policies(store)
+
+    # The $50 belongs to the window that just ended, not the one the request rolled to.
+    assert tracker._get_window_info("bp-test").cumulative_spend == 1.0
+
+
+def test_budget_fallback_forwards_model_region():
+    usage = {"input_tokens": 1000}
+    info = _ModelSpanInfo(
+        name="provider/vertex_ai/gemini-test",
+        attributes={
+            SpanAttributeKey.MODEL: "gemini-test",
+            SpanAttributeKey.MODEL_PROVIDER: "vertex_ai",
+            SpanAttributeKey.MODEL_REGION: "eu",
+            SpanAttributeKey.CHAT_USAGE: usage,
+        },
+    )
+    with (
+        patch(
+            "mlflow.gateway.budget._get_model_span_info", return_value=[info]
+        ) as get_model_span_info,
+        patch(
+            "mlflow.gateway.budget.calculate_cost_by_model_and_token_usage",
+            return_value={CostKey.TOTAL_COST: 1.1},
+        ) as calculate_cost,
+    ):
+        assert _compute_cost_from_child_spans("trace-id") == 1.1
+    get_model_span_info.assert_called_once_with("trace-id")
+    calculate_cost.assert_called_once_with("gemini-test", usage, "vertex_ai", model_region="eu")
+
+
+@pytest.mark.parametrize(("model", "expected"), [("gpt-4o", 0.0075), ("no-such-model-xyz", 0.0)])
+def test_budget_fallback_handles_malformed_provider_and_region(model, expected, monkeypatch):
+    monkeypatch.setenv("MLFLOW_MODEL_CATALOG_URI", "")
+    info = _ModelSpanInfo(
+        name="provider/model",
+        attributes={
+            SpanAttributeKey.MODEL: model,
+            SpanAttributeKey.MODEL_PROVIDER: 123,
+            SpanAttributeKey.MODEL_REGION: 123,
+            SpanAttributeKey.CHAT_USAGE: {"input_tokens": 1000, "output_tokens": 500},
+        },
+    )
+    with patch("mlflow.gateway.budget._get_model_span_info", return_value=[info]):
+        assert _compute_cost_from_child_spans("trace-id") == pytest.approx(expected)

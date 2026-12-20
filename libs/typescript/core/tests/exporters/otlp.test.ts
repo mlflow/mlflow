@@ -12,7 +12,8 @@ import {
   serializeSpansToOtlpBytes,
   supportsOtlpSpanIngestion,
 } from '../../src/exporters/otlp';
-import { MAX_OTLP_REQUEST_BYTES } from '../../src/core/constants';
+import { MAX_OTLP_REQUEST_BYTES, SpanType } from '../../src/core/constants';
+import { createMlflowSpan, LiveSpan } from '../../src/core/entities/span';
 
 function makeSerializableSpan(): OTelReadableSpan {
   return {
@@ -65,7 +66,7 @@ describe('exporters/otlp', () => {
       jest.restoreAllMocks();
     });
 
-    it('decodes JSON-encoded attributes and turns a remote parent into a link', () => {
+    it('decodes JSON-encoded primitive attributes and turns a remote parent into a link', () => {
       const serializeSpy = jest.spyOn(ProtobufTraceSerializer, 'serializeRequest');
       const remoteParent = {
         traceId: '0af7651916cd43dd8448eb211c80319c',
@@ -76,10 +77,22 @@ describe('exporters/otlp', () => {
       const span = new BasicTracerProvider()
         .getTracer('otlp-test')
         .startSpan('otlp-test-span', {}, otelTrace.setSpanContext(ROOT_CONTEXT, remoteParent));
-      span.setAttribute('mlflow.spanType', JSON.stringify('LLM'));
+      const mlflowSpan = createMlflowSpan(span, 'tr-otlp', SpanType.LLM) as LiveSpan;
+      mlflowSpan.setOutputs(2);
+      mlflowSpan.setInputs({ query: 'hi' });
+      mlflowSpan.setAttribute('flag', true);
+      mlflowSpan.setAttribute('empty', null);
+      mlflowSpan.setAttribute('big.int', 2 ** 64);
+      mlflowSpan.setAttribute('huge.float', 1e21);
+      mlflowSpan.setAttribute('fraction', 1.5);
+      // Raw attributes from plain OTel instrumentation keep their type.
       span.setAttribute('not.json', '"unterminated');
       span.setAttribute('plain', 'text');
       span.setAttribute('count', 3);
+      span.setAttribute('raw.int', '12345');
+      span.setAttribute('raw.bool', 'true');
+      span.setAttribute('raw.float', '1.0');
+      span.setAttribute('raw.big.int', '12345678901234567890');
       span.end();
       const readable = span as unknown as OTelReadableSpan;
 
@@ -87,10 +100,22 @@ describe('exporters/otlp', () => {
 
       const [serialized] = serializeSpy.mock.calls[0][0];
       expect(serialized.attributes).toEqual({
+        'mlflow.traceRequestId': 'tr-otlp',
         'mlflow.spanType': 'LLM',
+        'mlflow.spanOutputs': 2,
+        'mlflow.spanInputs': '{"query":"hi"}',
+        flag: true,
+        empty: null,
+        'big.int': '18446744073709552000',
+        'huge.float': '1e+21',
+        fraction: 1.5,
         'not.json': '"unterminated',
         plain: 'text',
         count: 3,
+        'raw.int': '12345',
+        'raw.bool': 'true',
+        'raw.float': '1.0',
+        'raw.big.int': '12345678901234567890',
       });
       expect(serialized.parentSpanContext).toBeUndefined();
       expect(serialized.links).toEqual([{ context: remoteParent }]);
@@ -98,6 +123,25 @@ describe('exporters/otlp', () => {
       expect(readable.attributes['mlflow.spanType']).toBe('"LLM"');
       expect(readable.parentSpanContext?.spanId).toBe(remoteParent.spanId);
       expect(Buffer.from(bytes as Uint8Array).includes(Buffer.from('otlp-test-span'))).toBe(true);
+    });
+
+    it.each([
+      ['a JSON object', '{"answer":42}'],
+      ['a JSON array', '[1,2]'],
+      ['a JSON string', '"quoted"'],
+    ])('keeps a string output holding %s JSON-encoded', (_name, output) => {
+      const serializeSpy = jest.spyOn(ProtobufTraceSerializer, 'serializeRequest');
+      const span = new BasicTracerProvider().getTracer('otlp-test').startSpan('otlp-test-span');
+      const mlflowSpan = createMlflowSpan(span, 'tr-otlp', SpanType.LLM) as LiveSpan;
+      mlflowSpan.setOutputs(output);
+      mlflowSpan.setInputs('42');
+      span.end();
+
+      serializeSpansToOtlpBytes([span as unknown as OTelReadableSpan], 'http://localhost:5000');
+
+      const [serialized] = serializeSpy.mock.calls[0][0];
+      expect(serialized.attributes['mlflow.spanOutputs']).toBe(JSON.stringify(output));
+      expect(serialized.attributes['mlflow.spanInputs']).toBe('42');
     });
 
     it('does not serialize spans for Databricks tracking URIs', () => {

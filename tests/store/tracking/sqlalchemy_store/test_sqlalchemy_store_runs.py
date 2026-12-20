@@ -2482,6 +2482,65 @@ def test_log_batch_releases_validation_connection(store: SqlAlchemyStore, fail_m
         assert run.data.tags["tag"] == "value"
 
 
+@pytest.mark.parametrize(
+    ("operation", "expected_run_name"),
+    [
+        (lambda store, run_id: store.set_tag(run_id, RunTag(MLFLOW_RUN_NAME, "new")), "new"),
+        (
+            lambda store, run_id: store.log_batch(
+                run_id, metrics=[], params=[], tags=[RunTag(MLFLOW_RUN_NAME, "new")]
+            ),
+            "new",
+        ),
+        (
+            lambda store, run_id: store.log_inputs(
+                run_id,
+                datasets=[
+                    entities.DatasetInput(
+                        entities.Dataset(
+                            name="name", digest="digest", source_type="type", source="source"
+                        )
+                    )
+                ],
+            ),
+            None,
+        ),
+    ],
+    ids=["set_tag", "log_batch", "log_inputs"],
+)
+def test_run_writes_hold_single_connection(store: SqlAlchemyStore, operation, expected_run_name):
+    run = _run_factory(store)
+    run_id = run.info.run_id
+    active_connections = 0
+    peak_connections = 0
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        active_connections += 1
+        peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        active_connections -= 1
+
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        operation(store, run_id)
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert active_connections == 0
+    assert peak_connections == 1
+    updated_run = store.get_run(run_id)
+    if expected_run_name:
+        assert updated_run.info.run_name == expected_run_name
+        assert updated_run.data.tags[MLFLOW_RUN_NAME] == expected_run_name
+    else:
+        assert len(updated_run.inputs.dataset_inputs) == 1
+
+
 def test_log_batch_limits(store: SqlAlchemyStore):
     # Test that log batch at the maximum allowed request size succeeds (i.e doesn't hit
     # SQL limitations, etc)
@@ -2820,7 +2879,7 @@ def test_dedup_recovery_sparse_steps_bounded_result(store: SqlAlchemyStore):
         event.remove(engine, "before_cursor_execute", _capture)
 
     # Filter for recovery SELECT queries: they target the metrics table and include
-    # identity-column predicates (is_nan distinguishes them from other metric SELECTs).
+    # identity-column predicates (is_nan distinguishes them from other metric SELECT queries).
     recovery_queries = [
         stmt
         for stmt, _ in captured
@@ -2887,7 +2946,7 @@ def test_dedup_recovery_max_batch_chunking(store: SqlAlchemyStore):
         event.remove(engine, "before_cursor_execute", _capture)
 
     # Filter for recovery SELECT queries: they target the metrics table and include
-    # identity-column predicates (is_nan distinguishes them from other metric SELECTs).
+    # identity-column predicates (is_nan distinguishes them from other metric SELECT queries).
     recovery_queries = [
         stmt
         for stmt, _ in captured
@@ -4332,6 +4391,35 @@ def test_search_logged_models_order_by_model_id_does_not_duplicate_tiebreaker(
         ]
 
 
+@pytest.mark.parametrize(
+    "search_kwargs",
+    [
+        {"filter_string": ""},
+        {"order_by": []},
+        {"filter_string": "", "order_by": []},
+    ],
+)
+def test_search_logged_models_paginates_with_empty_filter_string_or_order_by(
+    store: SqlAlchemyStore, search_kwargs
+):
+    exp_id = store.create_experiment(f"exp-{uuid.uuid4()}")
+    expected_ids = {
+        store.create_logged_model(experiment_id=exp_id, name=f"model-{i}").model_id
+        for i in range(3)
+    }
+
+    first = store.search_logged_models(experiment_ids=[exp_id], max_results=2, **search_kwargs)
+    assert len(first) == 2
+    assert first.token is not None
+
+    second = store.search_logged_models(
+        experiment_ids=[exp_id], max_results=2, page_token=first.token, **search_kwargs
+    )
+    assert len(second) == 1
+    assert second.token is None
+    assert {m.model_id for m in [*first, *second]} == expected_ids
+
+
 def test_search_logged_models_metric_filter_does_not_shrink_pages(store: SqlAlchemyStore):
     """A metric filter must not let one model occupy several rows before LIMIT.
 
@@ -4628,7 +4716,7 @@ def test_search_logged_models_eager_loads_tags_params_and_metrics(store: SqlAlch
             if s.lstrip().startswith("select") and re.search(rf"\bfrom\s+{table}\b", s)
         ]
         # One batched `WHERE model_id IN (...)` load per relationship, not one per model.
-        assert len(child_selects) == 1, f"{table}: {len(child_selects)} SELECTs"
+        assert len(child_selects) == 1, f"{table}: {len(child_selects)} SELECT queries"
 
 
 def _log_logged_model_metric_history(

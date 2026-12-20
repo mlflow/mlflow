@@ -4,16 +4,6 @@ description: Address a submitted pull request review and prepare a patch, PR edi
 argument-hint: "<pr_checkout> <review_context> <out_dir>"
 arguments: [pr_checkout, review_context, out_dir]
 disable-model-invocation: true
-hooks:
-  PreToolUse:
-    - matcher: Bash
-      hooks:
-        - type: command
-          command: '"$CLAUDE_PROJECT_DIR/.claude/hooks/cap-timeout.sh"'
-  Stop:
-    - hooks:
-        - type: command
-          command: '"$CLAUDE_PROJECT_DIR/.claude/hooks/stop.sh"'
 ---
 
 # Resolve PR feedback
@@ -107,7 +97,7 @@ Read the relevant code and diff before acting on each item. Check whether sugges
 apply to the current head. Make the smallest change that addresses valid feedback and run
 targeted tests and checks for the resulting patch. Describe checks you actually ran.
 
-Only change files under the paths listed in `.claude/skills/patch-paths.txt` in the trusted
+Only change files under the paths listed in [.claude/skills/patch-paths.txt](../patch-paths.txt) in the trusted
 checkout; the workflow rejects a patch that touches anything else. When an item needs a change
 elsewhere, such as dependencies, build configuration, or CI, mark it `blocked` and name the
 file so a maintainer can make the change.

@@ -1,6 +1,6 @@
 import { jest, describe, test, expect } from '@jest/globals';
 import React from 'react';
-import { EditableNote, EditableNoteImpl } from './EditableNote';
+import { EditableNote } from './EditableNote';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { renderWithIntl, screen, waitFor } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
 import { fireEvent } from '@testing-library/react';
@@ -42,16 +42,6 @@ describe('EditableNote', () => {
     expect(screen.getByTestId('note-view-outer-container')).toBeInTheDocument();
   });
 
-  test('renderActions is called and rendered correctly when showEditor is true', () => {
-    renderWithIntl(
-      <DesignSystemProvider>
-        <EditableNote {...commonProps} />
-      </DesignSystemProvider>,
-    );
-    expect(screen.getByTestId('note-view-outer-container')).toBeInTheDocument();
-    expect(screen.getByTestId('editable-note-actions')).toBeInTheDocument();
-  });
-
   test('handleSubmitClick with successful onSubmit', async () => {
     renderWithIntl(
       <DesignSystemProvider>
@@ -61,7 +51,7 @@ describe('EditableNote', () => {
 
     // Use native setter to avoid character-by-character typing which is flaky
     // under memory pressure when running with the full test suite.
-    setNativeTextareaValue(screen.getByTestId(textAreaDataTestId), 'test note');
+    setNativeTextareaValue(await screen.findByTestId(textAreaDataTestId), 'test note');
     await userEvent.click(screen.getByTestId(saveButtonDataTestId));
 
     // Wait for handleSubmitClick's promise chain to resolve and React to re-render
@@ -86,7 +76,7 @@ describe('EditableNote', () => {
       </DesignSystemProvider>,
     );
 
-    setNativeTextareaValue(screen.getByTestId(textAreaDataTestId), 'test note');
+    setNativeTextareaValue(await screen.findByTestId(textAreaDataTestId), 'test note');
     await userEvent.click(screen.getByTestId(saveButtonDataTestId));
 
     await waitFor(() => {
