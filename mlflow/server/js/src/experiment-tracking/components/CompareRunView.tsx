@@ -13,6 +13,7 @@ import { Spacer, Switch, Tabs, Tooltip, Typography, useDesignSystemTheme } from 
 import { getExperiment, getParams, getRunInfo, getRunTags } from '../reducers/Reducers';
 import './CompareRunView.css';
 import { CompareRunScatter } from './CompareRunScatter';
+import { CompareRunBar } from './CompareRunBar';
 import { CompareRunBox } from './CompareRunBox';
 import CompareRunContour from './CompareRunContour';
 import Routes from '../routes';
@@ -41,6 +42,7 @@ type CompareRunViewProps = {
   tagLists: any[][];
   runNames: string[];
   runDisplayNames: string[];
+  colorByRunUuid: Record<string, string>;
   intl: IntlShape;
 };
 
@@ -474,6 +476,12 @@ class CompareRunView extends Component<CompareRunViewProps, CompareRunViewState>
                   description="Tab pane title for box plot on the compare runs page"
                 />
               </Tabs.Trigger>
+              <Tabs.Trigger value="bar-chart">
+                <FormattedMessage
+                  defaultMessage="Bar Chart"
+                  description="Tab pane title for the bar chart on the compare runs page"
+                />
+              </Tabs.Trigger>
               <Tabs.Trigger value="contour-plot">
                 <FormattedMessage
                   defaultMessage="Contour Plot"
@@ -493,6 +501,15 @@ class CompareRunView extends Component<CompareRunViewProps, CompareRunViewState>
                 runInfos={runInfos}
                 paramLists={paramLists}
                 metricLists={metricLists}
+              />
+            </Tabs.Content>
+            <Tabs.Content value="bar-chart">
+              <CompareRunBar
+                runInfos={runInfos}
+                runDisplayNames={this.props.runDisplayNames}
+                paramLists={paramLists}
+                metricLists={metricLists}
+                colorByRunUuid={this.props.colorByRunUuid}
               />
             </Tabs.Content>
             <Tabs.Content value="contour-plot">
@@ -736,6 +753,7 @@ const mapStateToProps = (state: any, ownProps: any) => {
     tagLists,
     runNames,
     runDisplayNames,
+    colorByRunUuid: state.entities.colorByRunUuid || {},
     comparedExperimentIds,
     hasComparedExperimentsBefore,
   };
