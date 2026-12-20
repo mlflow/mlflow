@@ -67,6 +67,7 @@ const pinBaselineData = (data: RunEntityOrGroupData[], baselineRun: RunEntity): 
 const EVAL_RUNS_COLUMN_SIZING_STORAGE_VERSION = 2;
 
 export interface ExperimentEvaluationRunsTableProps {
+  onEditQualityCriteria?: (run: RunEntity) => void;
   data: RunEntityOrGroupData[];
   /** New UI: the experiment's baseline run, pinned to the top of the table. */
   baselineRun?: RunEntity;
@@ -120,6 +121,7 @@ export const ExperimentEvaluationRunsTable = forwardRef<HTMLDivElement, Experime
       isGrouped,
       enableImprovedComparison,
       enableNewEvalRunsUi,
+      onEditQualityCriteria,
     },
     ref,
   ) => {
@@ -258,7 +260,14 @@ export const ExperimentEvaluationRunsTable = forwardRef<HTMLDivElement, Experime
           setIsDrawerOpen,
           flatRunIndexMap,
           ...(enableNewEvalRunsUi
-            ? { enableNewEvalRunsUi, hasExpandableRows, selectionAnchorRowIdRef, baselineRunUuid, getQualityCriteria }
+            ? {
+                enableNewEvalRunsUi,
+                hasExpandableRows,
+                selectionAnchorRowIdRef,
+                baselineRunUuid,
+                getQualityCriteria,
+                onEditQualityCriteria,
+              }
             : {}),
         },
         onRowSelectionChange: setRowSelection,

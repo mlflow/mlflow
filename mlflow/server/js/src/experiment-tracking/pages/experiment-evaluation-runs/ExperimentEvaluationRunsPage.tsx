@@ -73,6 +73,7 @@ import { useEvalRunsUnfilteredCount } from './hooks/useEvalRunsUnfilteredCount';
 import type { EvalRunsBaselineState } from './hooks/useEvalRunsBaseline';
 import { isMatchingEvalRunsBaseline, useEvalRunsBaselineState } from './hooks/useEvalRunsBaseline';
 import type { RunEntity } from '../../types';
+import { EvalRunQualityCriteriaModal } from './EvalRunQualityCriteriaModal';
 import { getLocalStorageItem, setLocalStorageItem } from '@databricks/web-shared/hooks';
 import { useGetExperimentRunColor } from '../../components/experiment-page/hooks/useExperimentRunColor';
 import { useRegisterSelectedIds } from '@mlflow/mlflow/src/assistant';
@@ -154,6 +155,7 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
   const [runListHidden, setRunListHidden] = useState(false);
   const [selectedDatasetWithRun, setSelectedDatasetWithRun] = useState<DatasetWithRunType>();
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [editingQualityRun, setEditingQualityRun] = useState<RunEntity>();
   const enableNewEvalRunsUi = shouldEnableNewEvalRunsUi();
   const [selectedColumns, setSelectedColumns] = useState<{ [key: string]: boolean }>(() =>
     getEvalRunsBaseSelectionState(enableNewEvalRunsUi),
@@ -737,6 +739,7 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
       isGrouped={Boolean(groupBy?.groupByKeys?.length)}
       enableImprovedComparison={enableImprovedComparison}
       enableNewEvalRunsUi={enableNewEvalRunsUi}
+      onEditQualityCriteria={enableNewEvalRunsUi ? setEditingQualityRun : undefined}
     />
   );
 
@@ -901,6 +904,14 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
     </div>
   );
 
+  const qualityModal = editingQualityRun && (
+    <EvalRunQualityCriteriaModal
+      key={editingQualityRun.info.runUuid}
+      run={editingQualityRun}
+      onClose={() => setEditingQualityRun(undefined)}
+    />
+  );
+
   if (shouldShowFullPageView) {
     return (
       <ExperimentEvaluationRunsRowVisibilityProvider>
@@ -940,6 +951,7 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
               </>
             )}
           </div>
+          {qualityModal}
           {selectedDatasetWithRun && (
             <ExperimentViewDatasetDrawer
               isOpen={isDrawerOpen}
@@ -1058,6 +1070,7 @@ const ExperimentEvaluationRunsPageImpl = ({ baseline }: { baseline?: EvalRunsBas
             }}
           />
         )}
+        {qualityModal}
         {selectedDatasetWithRun && (
           <ExperimentViewDatasetDrawer
             isOpen={isDrawerOpen}

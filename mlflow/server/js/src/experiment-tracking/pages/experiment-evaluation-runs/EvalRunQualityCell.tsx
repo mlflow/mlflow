@@ -1,4 +1,12 @@
-import { CheckCircleIcon, Tooltip, Typography, WarningIcon, XCircleIcon } from '@databricks/design-system';
+import {
+  Button,
+  CheckCircleIcon,
+  PencilIcon,
+  Tooltip,
+  Typography,
+  WarningIcon,
+  XCircleIcon,
+} from '@databricks/design-system';
 import { defineMessage, useIntl, type MessageDescriptor } from 'react-intl';
 import {
   doesMetricValueMeetQualityRule,
@@ -49,14 +57,10 @@ const qualityIcons = {
   [EvalRunQualityOutcome.INCOMPLETE]: <WarningIcon css={{ color: 'var(--db-text-subtle)' }} />,
 };
 
-export const EvalRunQualityCell = ({ result }: { result: EvalRunQualityResult }) => {
+export const EvalRunQualityCell = ({ result, onEdit }: { result: EvalRunQualityResult; onEdit?: () => void }) => {
   const intl = useIntl();
   const { outcome, failedMetricKeys, missingMetricKeys } = result;
   const label = intl.formatMessage(EVAL_RUN_QUALITY_OUTCOME_LABELS[outcome]);
-
-  if (outcome === EvalRunQualityOutcome.NOT_CONFIGURED) {
-    return <Typography.Text color="secondary">{label}</Typography.Text>;
-  }
 
   const metricKeys = outcome === EvalRunQualityOutcome.FAILS ? failedMetricKeys : missingMetricKeys;
   const metricList = intl.formatList(metricKeys.slice(0, 3), { type: 'conjunction' });
@@ -69,7 +73,35 @@ export const EvalRunQualityCell = ({ result }: { result: EvalRunQualityResult })
         { status: label, metrics: metricList, remaining: Math.max(0, metricKeys.length - 3) },
       )
     : label;
+  const isConfigured = outcome !== EvalRunQualityOutcome.NOT_CONFIGURED;
+  const status = isConfigured ? qualityIcons[outcome] : <Typography.Text color="secondary">{label}</Typography.Text>;
 
+  if (onEdit) {
+    return (
+      <Tooltip componentId="mlflow.eval-runs.quality-status.edit-tooltip" content={description}>
+        <Button
+          type="tertiary"
+          size="small"
+          componentId="mlflow.eval-runs.quality-status.edit"
+          endIcon={<PencilIcon />}
+          aria-label={intl.formatMessage(
+            {
+              defaultMessage: 'Edit quality criteria: {status}',
+              description: 'Accessible label for editing an evaluation run’s quality criteria',
+            },
+            { status: description },
+          )}
+          onClick={(event) => {
+            event.stopPropagation();
+            onEdit();
+          }}
+        >
+          {status}
+        </Button>
+      </Tooltip>
+    );
+  }
+  if (!isConfigured) return status;
   return (
     <Tooltip componentId="mlflow.eval-runs.quality-status.tooltip" content={description}>
       <span role="img" aria-label={description} css={{ display: 'inline-flex' }}>

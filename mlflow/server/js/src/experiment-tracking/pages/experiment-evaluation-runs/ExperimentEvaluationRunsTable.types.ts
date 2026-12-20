@@ -17,6 +17,7 @@ export interface ExperimentEvaluationRunsTableMeta {
   selectionAnchorRowIdRef?: MutableRefObject<string | undefined>;
   baselineRunUuid?: string;
   getQualityCriteria?: (run: RunEntity) => EvalRunQualityCriteria | undefined;
+  onEditQualityCriteria?: (run: RunEntity) => void;
 }
 
 // TanStack types `meta` as the empty `TableMeta`, so cells narrow it here instead of casting.
