@@ -956,6 +956,7 @@ module.exports = {
   "mlflow.eval-runs.start-run-button": "",
   "mlflow.eval-runs.start-run-modal": "",
   "mlflow.eval-runs.start-run-modal.error": "",
+  "mlflow.eval-runs.start-run-modal.gateway-disabled": "",
   "mlflow.eval-runs.start-run-modal.judge-llm": "",
   "mlflow.eval-runs.start-run-modal.judge-search": "",
   "mlflow.eval-runs.start-run-modal.judge-template": "",
@@ -1234,6 +1235,7 @@ module.exports = {
   "mlflow.experiment-scorers.switch-to-manual-link": "",
   "mlflow.experiment-scorers.traces-view-create-judge": "",
   "mlflow.experiment-scorers.traces-view-judge-error": "",
+  "mlflow.experiment-scorers.traces-view-judge-gateway-disabled": "",
   "mlflow.experiment-scorers.traces-view-judge-llm": "",
   "mlflow.experiment-scorers.traces-view-judge-search": "",
   "mlflow.experiment-scorers.traces-view-judge-select-modal": "",
@@ -1313,6 +1315,7 @@ module.exports = {
   "mlflow.experiment_page.breadcrumb.experiment_name_tooltip": "",
   "mlflow.experiment_page.breadcrumb.experiments": "",
   "mlflow.experiment_page.breadcrumb.leaf_name_tooltip": "",
+  "mlflow.experiment_page.breadcrumb.manage_tags": "",
   "mlflow.experiment_page.breadcrumb.tab": "",
   "mlflow.experiment_page.grouped_runs.open_runs_in_new_tab": "",
   "mlflow.experiment_page.mode.artifact": "",
@@ -1410,6 +1413,7 @@ module.exports = {
   "mlflow.experiment_view.header.experiment_kind_inference_popover.dismiss": "",
   "mlflow.experiment_view.header.experiment_kind_selector": "",
   "mlflow.experiment_view.header.experiment_kind_selector.tooltip": "",
+  "mlflow.experiment_view.header.manage_tags_button": "",
   "mlflow.experiment_view.header.trace_archival_badge": "",
   "mlflow.experiment_view.header.trace_archival_badge_tooltip": "",
 
@@ -2211,6 +2215,9 @@ module.exports = {
   // -- mlflow.quality_tab --
   "mlflow.quality_tab.empty_state.learn_more_link": "",
 
+  // -- mlflow.register_model --
+  "mlflow.register_model.lazy_placeholder_button": "",
+
   // -- mlflow.regression-test-detail --
   "mlflow.regression-test-detail.assertion-expand": "",
   "mlflow.regression-test-detail.col-assertion": "",
@@ -2553,6 +2560,7 @@ module.exports = {
   "mlflow.traces-v4.date-selector.start-date-picker": "",
   "mlflow.traces-v4.date-selector.trigger": "",
   "mlflow.traces-v4.detect-issues-button": "",
+  "mlflow.traces-v4.detect-selected-issues-button": "",
   "mlflow.traces-v4.empty.view-all": "",
   "mlflow.traces-v4.group-by-session": "",
   "mlflow.traces-v4.group-by-session.tooltip": "",
@@ -2602,6 +2610,9 @@ module.exports = {
   "mlflow.unified-search.edit-filter-tooltip": "",
   "mlflow.unified-search.remove-filter": "",
   "mlflow.unified-search.submit": "",
+
+  // -- mlflow.unified-tagging-form --
+  "mlflow.unified-tagging-form.add-tag-button": "",
 
   // -- mlflow.usage --
   "mlflow.usage.metrics_filter": "",

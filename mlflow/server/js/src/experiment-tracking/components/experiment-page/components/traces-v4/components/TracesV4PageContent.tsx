@@ -367,8 +367,7 @@ const TracesV4PageContentBody = ({
     };
   }, [levels, sessionLevel]);
 
-  // A detection in flight, so this toolbar can report and end it rather than quietly starting a
-  // second run on the same experiment.
+  // Track the latest detection so the toolbar can report and cancel the most recently submitted run.
   const detection = useLatestIssueDetection(experimentId);
   const { cancelJobAsync } = useCancelJob();
   const isDetecting = Boolean(detection.run) && !isJobComplete(detection.status);
@@ -570,7 +569,7 @@ const TracesV4PageContentBody = ({
         const searchParams = new URLSearchParams(sessionLinkSearch);
         SESSION_LINK_DROPPED_PARAMS.forEach((param) => searchParams.delete(param));
         if (trace.trace_id) {
-          searchParams.set(SELECTED_TRACE_ID_QUERY_PARAM, trace.trace_id);
+          searchParams.set(SELECTED_TRACE_ID_QUERY_PARAM, createTraceV4LongIdentifier(trace));
         }
         const query = searchParams.toString();
         return query ? `${baseUrl}?${query}` : baseUrl;
@@ -857,8 +856,10 @@ const TracesV4PageContentBody = ({
     initialColumnSizing: columnSizing.columnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,
     isLoading: controller.isResultsPending,
+    deferLoadingStart: true,
     isFetching: controller.isResultsPending,
     skeletonRowCount: url.pageSize,
+    skeletonAnimation: 'pulse',
     onTraceSelected: handleTraceSelected,
     selectedTraceId: url.traceId,
     selectedForBulk: bulk.selected,
@@ -886,7 +887,7 @@ const TracesV4PageContentBody = ({
     sessionsMayBeIncomplete: controller.isGroupedBySession && (page.hasNext || page.hasPrev),
     onReorderColumn: columnOrder.reorderColumn,
     // Toolbar slots (built by useTracesV4ToolbarSlots) + banner slot
-    searchValue: searchInput.input,
+    searchDraft: searchInput.draft,
     onSearchChange: searchInput.setInput,
     onSearchClear: searchInput.clear,
     onSearchSubmit: searchInput.submit,

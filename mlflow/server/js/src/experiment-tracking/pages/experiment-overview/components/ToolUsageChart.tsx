@@ -85,7 +85,7 @@ export const ToolUsageChart: React.FC = () => {
       </div>
 
       {/* Chart */}
-      <div css={{ height: 300, marginTop: theme.spacing.sm }}>
+      <div css={{ height: 300, marginTop: 'var(--db-space-2)' }}>
         {hasData && displayedItems.length > 0 ? (
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={chartData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>

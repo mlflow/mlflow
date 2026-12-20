@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from 'react';
 import invariant from 'invariant';
 import { useNavigate, useParams } from '../../../common/utils/RoutingUtils';
 import Routes from '../../routes';
-import { Alert, Tabs, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { Alert, Tabs, Typography } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { shouldEnableIssueDetection } from '../../../common/utils/FeatureUtils';
 import { DetectIssuesButton } from '../../../shared/web-shared/genai-traces-table/components/DetectIssuesButton';
@@ -54,7 +54,6 @@ const ExperimentGenAIOverviewPageImpl = () => {
   const intl = useIntl();
   const { experimentId } = useParams();
   const navigate = useNavigate();
-  const { theme } = useDesignSystemTheme();
   const [activeTab, setActiveTab] = useOverviewTab();
   const [selectedTimeUnit, setSelectedTimeUnit] = useState<TimeUnit | null>(null);
   const isFileStore = useIsFileStore();
@@ -227,7 +226,7 @@ const ExperimentGenAIOverviewPageImpl = () => {
         <Alert
           componentId="mlflow.experiment.overview.filestore-warning"
           type="warning"
-          css={{ marginBottom: theme.spacing.sm }}
+          css={{ marginBottom: 'var(--db-space-2)' }}
           message={
             <FormattedMessage
               defaultMessage="The Overview tab requires a SQL-based tracking store for full functionality, file-based backend is not supported."
@@ -269,10 +268,10 @@ const ExperimentGenAIOverviewPageImpl = () => {
           css={{
             display: 'flex',
             alignItems: 'center',
-            gap: theme.spacing.sm,
+            gap: 'var(--db-space-2)',
             // Reserve the tab content's scroll bar width plus its padding so the controls line up
             // with the charts below instead of sitting against the scroll bar.
-            paddingRight: theme.spacing.md,
+            paddingRight: 'var(--db-space-4)',
             overflow: 'hidden',
             scrollbarGutter: 'stable',
           }}
@@ -300,9 +299,8 @@ const ExperimentGenAIOverviewPageImpl = () => {
            * TODO: remove this once this is supported in backend
            */}
           <TracesV3DateSelector excludeOptions={['ALL']} componentId="mlflow.experiment.overview" />
-
           {shouldEnableIssueDetection() && (
-            <div css={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
+            <div css={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
               <DetectIssuesButton
                 componentId="mlflow.experiment.overview.detect-issues-button"
                 onClick={() => navigate(`${Routes.getExperimentPageTracesTabRoute(experimentId)}?detectIssues=true`)}
