@@ -21,6 +21,10 @@ import type { RowSelectionState } from '@tanstack/react-table';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { ScrollablePageWrapper } from '../../common/components/ScrollablePageWrapper';
 import { ExperimentListTable } from './ExperimentListTable';
+import { ExperimentListEditDialog, ExperimentListRowActions } from './ExperimentListRowActions';
+import type { ExperimentRowAction } from './ExperimentListRowActions';
+import type { ExperimentEntity } from '../types';
+import { DeleteExperimentModal } from './modals/DeleteExperimentModal';
 import { useNavigate } from '../../common/utils/RoutingUtils';
 import { BulkDeleteExperimentModal } from './modals/BulkDeleteExperimentModal';
 import { ErrorWrapper } from '../../common/utils/ErrorWrapper';
@@ -59,6 +63,7 @@ export const ExperimentListView = () => {
   });
 
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+  const [rowAction, setRowAction] = useState<{ experiment: ExperimentEntity; action: ExperimentRowAction }>();
   const [searchInput, setSearchInput] = useState('');
   const [showCreateExperimentModal, setShowCreateExperimentModal] = useState(false);
   const [showBulkDeleteExperimentModal, setShowBulkDeleteExperimentModal] = useState(false);
@@ -235,6 +240,12 @@ export const ExperimentListView = () => {
           sortingProps={{ sorting, setSorting }}
           onEditTags={showEditExperimentTagsModal}
           onCreateExperiment={handleCreateExperiment}
+          renderActions={(experiment) => (
+            <ExperimentListRowActions
+              experiment={experiment}
+              onAction={(action) => setRowAction({ experiment, action })}
+            />
+          )}
         />
       </div>
       <CreateExperimentModal
@@ -251,6 +262,34 @@ export const ExperimentListView = () => {
           setRowSelection({});
         }}
       />
+      {rowAction?.action === 'delete' ? (
+        <DeleteExperimentModal
+          experimentId={rowAction.experiment.experimentId}
+          experimentName={rowAction.experiment.name}
+          isOpen
+          onClose={() => setRowAction(undefined)}
+          onExperimentDeleted={() => {
+            setRowSelection((selection) => {
+              const updatedSelection = { ...selection };
+              delete updatedSelection[rowAction.experiment.experimentId];
+              return updatedSelection;
+            });
+            invalidateExperimentList();
+          }}
+        />
+      ) : (
+        rowAction && (
+          <ExperimentListEditDialog
+            experiment={rowAction.experiment}
+            action={rowAction.action}
+            onClose={() => setRowAction(undefined)}
+            onSaved={() => {
+              invalidateExperimentList();
+              setRowAction(undefined);
+            }}
+          />
+        )
+      )}
       {EditTagsModal}
     </ScrollablePageWrapper>
   );
