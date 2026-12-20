@@ -7,6 +7,8 @@ import { RUNNING_POLL_INTERVAL_MS } from './detectionRunHistory';
 
 interface IssueDetectionRun {
   status: 'running' | 'succeeded' | 'failed' | 'canceled';
+  start_time?: string | number;
+  error_message?: string;
 }
 
 export const useIssueDetectionRunStatus = (runId: string | undefined) => {
