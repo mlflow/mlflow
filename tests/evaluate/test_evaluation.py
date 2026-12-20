@@ -598,6 +598,35 @@ def test_evaluation_result_load_refuses_results_module_imported_by_parent_packag
     assert "plugin" not in sys.modules
 
 
+def test_evaluation_result_load_refuses_results_module_imported_while_loading_artifact(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
+    monkeypatch.delattr(sys, "table_module_imported", raising=False)
+    real_results = tmp_path / "real_results"
+    _write_evaluation_result(real_results, "plugin.Table")
+    plugin_dir = tmp_path / "python_path" / "plugin"
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "__init__.py").write_text(
+        "from mlflow.models.evaluation.base import EvaluationArtifact\n"
+        "class Table(EvaluationArtifact):\n"
+        "    def _load_content_from_file(self, local_artifact_path):\n"
+        "        from . import helper\n"
+        "    def _save(self, output_artifact_path):\n"
+        "        pass\n"
+    )
+    (plugin_dir / "helper.py").symlink_to(real_results / "artifacts" / "table_module.py")
+    monkeypatch.syspath_prepend(str(tmp_path / "python_path"))
+
+    try:
+        with pytest.raises(MlflowException, match="would be imported from files in the results"):
+            EvaluationResult.load(real_results)
+    finally:
+        for name in ["plugin", "plugin.helper"]:
+            sys.modules.pop(name, None)
+    assert not hasattr(sys, "table_module_imported")
+
+
 def test_evaluation_result_load_refuses_python_path_entry_inside_results(tmp_path, monkeypatch):
     monkeypatch.setenv("MLFLOW_ALLOW_MODEL_CODE_EXECUTION", "false")
     monkeypatch.delattr(sys, "table_module_imported", raising=False)

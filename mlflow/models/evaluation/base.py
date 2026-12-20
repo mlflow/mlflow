@@ -630,8 +630,9 @@ class _ResultsImportBlocker(importlib.abc.MetaPathFinder):
             if any(loc.is_relative_to(blocker._results_dir) for loc in resolved):
                 raise MlflowException(
                     f"Loading the evaluation results at '{blocker._path}' is disallowed because "
-                    f"artifact class '{blocker._class_name}' would be imported from files in the "
-                    "results. If you trust these results, set environment variable "
+                    "a module would be imported from files in the results while loading artifact "
+                    f"class '{blocker._class_name}'. If you trust these results, set environment "
+                    "variable "
                     f"'{MLFLOW_ALLOW_MODEL_CODE_EXECUTION.name}' to 'true'."
                 )
         return spec
@@ -703,14 +704,18 @@ class EvaluationResult:
                 else _block_imports_from_results(path, class_name)
             ):
                 ArtifactCls = _get_class_from_string(class_name)
-            if not (isinstance(ArtifactCls, type) and issubclass(ArtifactCls, EvaluationArtifact)):
-                raise MlflowException(
-                    f"Artifact '{artifact_name}' has class '{class_name}', which is not a "
-                    "subclass of EvaluationArtifact."
-                )
-            artifact = ArtifactCls(uri=uri)
-            filename = pathlib.Path(urllib.parse.urlparse(uri).path).name
-            artifact._load(os.path.join(artifacts_dir, filename))
+                if not (
+                    isinstance(ArtifactCls, type) and issubclass(ArtifactCls, EvaluationArtifact)
+                ):
+                    raise MlflowException(
+                        f"Artifact '{artifact_name}' has class '{class_name}', which is not a "
+                        "subclass of EvaluationArtifact."
+                    )
+                # The artifact class can import more modules while constructing or loading
+                # the artifact, so keep refusing imports from the results until it finishes.
+                artifact = ArtifactCls(uri=uri)
+                filename = pathlib.Path(urllib.parse.urlparse(uri).path).name
+                artifact._load(os.path.join(artifacts_dir, filename))
             artifacts[artifact_name] = artifact
 
         return EvaluationResult(metrics=metrics, artifacts=artifacts)
