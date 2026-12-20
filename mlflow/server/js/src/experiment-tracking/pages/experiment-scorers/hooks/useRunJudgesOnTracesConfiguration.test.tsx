@@ -25,7 +25,12 @@ jest.mock('../SampleScorerOutputPanelContainer', () => ({
 
 jest.mock('./useGetScheduledScorers', () => ({
   useGetScheduledScorers: jest.fn(() => ({
-    data: { scheduledScorers: [{ name: 'tone_judge', type: 'llm' }] },
+    data: {
+      scheduledScorers: [
+        { name: 'tone_judge', type: 'llm' },
+        { name: 'gateway_judge', type: 'llm', model: 'gateway:/review.endpoint' },
+      ],
+    },
     isLoading: false,
   })),
 }));
@@ -52,6 +57,7 @@ describe('useRunJudgesOnTracesConfiguration', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    queryClient.setQueryData(['serverInfo'], { features_enabled: { gateway: true } });
     mockEvaluateTraces = jest.fn();
   });
 
@@ -152,6 +158,34 @@ describe('useRunJudgesOnTracesConfiguration', () => {
       ['trace-1'],
       'gateway:/judge-model',
     );
+  });
+
+  it('blocks a selected Gateway judge if disabled server info arrives after the dialog opens', async () => {
+    const { result } = renderHook(() => useRunJudgesOnTracesConfiguration(mockEvaluateTraces, undefined, undefined), {
+      wrapper,
+    });
+    act(() => result.current.showRunJudgesModal(['trace-1']));
+    render(result.current.RunJudgesModal, { wrapper });
+    const user = userEvent.setup();
+    const gatewayJudge = screen.getByRole('checkbox', { name: 'gateway_judge' });
+    await user.click(gatewayJudge);
+    expect(screen.getByRole('button', { name: 'Run judge' })).toBeEnabled();
+
+    act(() => {
+      queryClient.setQueryData(['serverInfo'], { features_enabled: { gateway: false } });
+    });
+
+    expect(await screen.findByText(/AI Gateway is disabled on this server/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Run judge' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: /^Correctness/i })).toBeDisabled();
+
+    await user.click(gatewayJudge);
+    expect(gatewayJudge).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: 'tone_judge' }));
+    await user.click(screen.getByRole('button', { name: 'Run judge' }));
+
+    expect(mockEvaluateTraces).toHaveBeenCalledTimes(1);
+    expect(mockEvaluateTraces).toHaveBeenCalledWith({ name: 'tone_judge', type: 'llm' }, ['trace-1'], undefined);
   });
 
   it('should return null JudgesStatusBanner when there are no evaluations', () => {

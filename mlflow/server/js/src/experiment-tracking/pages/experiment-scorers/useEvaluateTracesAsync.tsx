@@ -13,14 +13,9 @@ import { useGetSessionsForEvaluation } from './useGetSessionsForEvaluation';
 import { ScorerEvaluationScope } from './constants';
 import { parseJSONSafe } from '../../../common/utils/TagUtils';
 
-const JOB_POLLING_INTERVAL = 1500;
+import { getScorerInvokeJob, invokeScorer, SCORER_JOB_POLLING_INTERVAL, type ScorerJobResult } from './api';
 
 type JobStatusMap = Record<string, { status: TrackingJobStatus; result?: unknown }>;
-
-type EvaluateTracesAsyncJobResult = Record<
-  string,
-  { assessments: FeedbackAssessment[]; failures?: { error_code: string; error_message: string }[] }
->;
 
 /** Check if any job is still running or pending */
 const isJobsLoading = (jobStatuses: JobStatusMap, jobIds: string[]): boolean => {
@@ -84,7 +79,7 @@ const buildResults = (evaluationRequest: ScorerEvaluation): JudgeEvaluationResul
   if (!tracesData) return null;
 
   // Aggregate from all completed jobs - process successful jobs first, then failed (to prioritize successful results)
-  const aggregated: EvaluateTracesAsyncJobResult = {};
+  const aggregated: ScorerJobResult = {};
   let failedJobError: string | null = null;
 
   for (const jobId of jobIds) {
@@ -92,7 +87,7 @@ const buildResults = (evaluationRequest: ScorerEvaluation): JudgeEvaluationResul
     if (job?.status !== TrackingJobStatus.SUCCEEDED || typeof job.result !== 'object' || !job.result) {
       continue;
     }
-    Object.assign(aggregated, job.result as EvaluateTracesAsyncJobResult);
+    Object.assign(aggregated, job.result as ScorerJobResult);
   }
 
   for (const jobId of jobIds) {
@@ -104,7 +99,7 @@ const buildResults = (evaluationRequest: ScorerEvaluation): JudgeEvaluationResul
       failedJobError = job.result;
     }
     if (typeof job.result === 'object' && job.result) {
-      for (const [traceId, data] of Object.entries(job.result as EvaluateTracesAsyncJobResult)) {
+      for (const [traceId, data] of Object.entries(job.result as ScorerJobResult)) {
         if (!aggregated[traceId]) aggregated[traceId] = data;
       }
     }
@@ -216,8 +211,8 @@ export const useEvaluateTracesAsync = ({
       const results = await Promise.all(
         jobsToPoll.map(async (jobId) => {
           try {
-            const res = await fetchAPI(getAjaxUrl(`ajax-api/3.0/jobs/${jobId}`));
-            return { jobId, status: res.status as TrackingJobStatus, result: res.result };
+            const job = await getScorerInvokeJob(jobId);
+            return { jobId, status: job.status, result: 'result' in job ? job.result : undefined };
           } catch {
             return { jobId, status: TrackingJobStatus.FAILED, result: 'Failed to fetch job status' };
           }
@@ -266,7 +261,7 @@ export const useEvaluateTracesAsync = ({
       });
     };
 
-    const intervalId = setInterval(poll, JOB_POLLING_INTERVAL);
+    const intervalId = setInterval(poll, SCORER_JOB_POLLING_INTERVAL);
     return () => clearInterval(intervalId);
   }, []);
 
@@ -279,16 +274,7 @@ export const useEvaluateTracesAsync = ({
     Error,
     { evaluateParams: EvaluateTracesParams; traceIds: string[]; requestKey: string }
   >({
-    mutationFn: async ({ evaluateParams, traceIds }) =>
-      fetchAPI(getAjaxUrl('ajax-api/3.0/mlflow/scorer/invoke'), {
-        method: 'POST',
-        body: {
-          experiment_id: evaluateParams.experimentId,
-          serialized_scorer: evaluateParams.serializedScorer,
-          trace_ids: traceIds,
-          log_assessments: evaluateParams.saveAssessment,
-        },
-      }),
+    mutationFn: ({ evaluateParams, traceIds }) => invokeScorer({ ...evaluateParams, traceIds }),
     onSuccess: (data, { requestKey }) => {
       const jobIds = data.jobs.map((j) => j.job_id);
       setEvaluations((prev) => ({

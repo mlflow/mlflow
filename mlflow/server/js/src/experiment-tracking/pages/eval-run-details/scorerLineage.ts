@@ -29,7 +29,9 @@ export const getConsistentScorerReference = (
   }
   return references.every(
     (reference) =>
-      reference?.scorerName === firstReference.scorerName && reference.scorerVersion === firstReference.scorerVersion,
+      reference?.scorerName === firstReference.scorerName &&
+      reference.scorerVersion === firstReference.scorerVersion &&
+      reference.experimentId === firstReference.experimentId,
   )
     ? firstReference
     : undefined;

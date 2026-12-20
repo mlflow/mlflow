@@ -366,8 +366,7 @@ const TracesV4PageContentBody = ({
     };
   }, [levels, sessionLevel]);
 
-  // A detection in flight, so this toolbar can report and end it rather than quietly starting a
-  // second run on the same experiment.
+  // Track the latest detection so the toolbar can report and cancel the most recently submitted run.
   const detection = useLatestIssueDetection(experimentId);
   const { cancelJobAsync } = useCancelJob();
   const isDetecting = Boolean(detection.run) && !isJobComplete(detection.status);
@@ -856,8 +855,10 @@ const TracesV4PageContentBody = ({
     initialColumnSizing: columnSizing.columnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,
     isLoading: controller.isResultsPending,
+    deferLoadingStart: true,
     isFetching: controller.isResultsPending,
     skeletonRowCount: url.pageSize,
+    skeletonAnimation: 'pulse',
     onTraceSelected: handleTraceSelected,
     selectedTraceId: url.traceId,
     selectedForBulk: bulk.selected,
@@ -885,7 +886,7 @@ const TracesV4PageContentBody = ({
     sessionsMayBeIncomplete: controller.isGroupedBySession && (page.hasNext || page.hasPrev),
     onReorderColumn: columnOrder.reorderColumn,
     // Toolbar slots (built by useTracesV4ToolbarSlots) + banner slot
-    searchValue: searchInput.input,
+    searchDraft: searchInput.draft,
     onSearchChange: searchInput.setInput,
     onSearchClear: searchInput.clear,
     onSearchSubmit: searchInput.submit,

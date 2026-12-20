@@ -5,7 +5,12 @@ import { shouldEnableRedesignedTraceExplorer } from './shouldEnableRedesignedTra
 export type ModelTraceExplorerProps = React.ComponentProps<typeof LegacyModelTraceExplorer> &
   Pick<
     React.ComponentProps<typeof RedesignedModelTraceExplorer>,
-    'comparisonModelTrace' | 'comparisonRole' | 'showSpanTree' | 'onShowSpanTreeChange' | 'hideAssessments'
+    | 'comparisonModelTrace'
+    | 'comparisonRole'
+    | 'showSpanTree'
+    | 'onShowSpanTreeChange'
+    | 'hideAssessments'
+    | 'selectedSpanRequest'
   >;
 
 export const ModelTraceExplorer = (props: ModelTraceExplorerProps): JSX.Element => {

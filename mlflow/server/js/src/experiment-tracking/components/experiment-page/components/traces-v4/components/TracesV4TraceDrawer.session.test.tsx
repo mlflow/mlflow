@@ -165,7 +165,7 @@ describe('TracesV4TraceDrawer sessions', () => {
     expect(searchFilters).toContain(
       `request_metadata."mlflow.trace.session" = '${SESSION_ID}' AND attributes.timestamp_ms >= ${Date.parse('2024-12-02')} AND attributes.timestamp_ms < ${Date.parse('2025-01-01') + 1}`,
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Load older' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Load older' }));
     expect(await screen.findByText('3 turns')).toBeInTheDocument();
     expect(screen.queryByText('Metrics for loaded turns')).not.toBeInTheDocument();
     const viewTraceButtons = await screen.findAllByRole('button', { name: 'View full trace' });
