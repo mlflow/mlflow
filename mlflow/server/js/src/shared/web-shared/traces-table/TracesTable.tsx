@@ -365,6 +365,10 @@ export interface TracesTableProps {
   previewLineClamp?: number;
   /** Control rendered over the bottom edge of the header row, such as a toggle for rich headers. */
   headerBottomOverlay?: React.ReactNode;
+  /** The consumer's control pinned over the bottom of this table region. */
+  bottomOverlay?: React.ReactNode;
+  /** Scrollable space below the rows so bottomOverlay never traps the last row. */
+  bottomInset?: number;
   /** Reorders columns when a user drags one header onto another; absent → headers aren't draggable. */
   onReorderColumn?: (activeColumn: string, targetColumn: string) => void;
   /** When true, session-level column aggregates (e.g. token totals) are suppressed because the
@@ -451,6 +455,8 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
     getSessionTreePath,
     previewLineClamp = 1,
     headerBottomOverlay,
+    bottomOverlay,
+    bottomInset,
     onReorderColumn,
     sessionsMayBeIncomplete = false,
   }: TracesTableProps) {
@@ -1758,6 +1764,8 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
       return renderComparisonTable(comparisonRows);
     }
 
+    const bottomClearance = bottomInset ? <div aria-hidden css={{ height: bottomInset, flexShrink: 0 }} /> : null;
+
     return (
       <div
         role="region"
@@ -1772,6 +1780,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
           flexDirection: 'column',
           flex: 1,
           minHeight: 0,
+          position: bottomOverlay ? 'relative' : undefined,
           // Keep every cell at the base font size so density affects row height alone: the DS
           // typography class carries a theme-specific prefix (`du-bois-light-`/`du-bois-dark-`), so
           // pin the whole cell subtree rather than fighting individual styles.
@@ -1992,6 +2001,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                       );
                     })
                   : table.getRowModel().rows.map((row) => renderTraceRow(row))}
+              {bottomClearance}
             </Table>
             {createPortal(
               <DragOverlay
@@ -2199,8 +2209,10 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                     );
                   })
                 : table.getRowModel().rows.map((row) => renderTraceRow(row))}
+            {bottomClearance}
           </Table>
         )}
+        {bottomOverlay}
       </div>
     );
   },

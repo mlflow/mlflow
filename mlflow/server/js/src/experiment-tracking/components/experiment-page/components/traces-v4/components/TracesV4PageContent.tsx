@@ -76,6 +76,7 @@ import {
 import { TracesV4TableSurface } from './TracesV4TableSurface';
 import type { TracesV4TraceDrawerSession } from './TracesV4TraceDrawer';
 import { useTracesV4ToolbarSlots } from './TracesV4Toolbar';
+import { TracesV4ActionsButton } from './TracesV4ActionsButton';
 import { TracesV4DeleteModal } from './TracesV4DeleteModal';
 import { makeTracesV4ErrorDescription } from './TracesV4States';
 import { TracesV4EmptyState } from './TracesV4EmptyState';
@@ -483,6 +484,7 @@ const TracesV4PageContentBody = ({
 
   const deleteTracesMutation = useDeleteTracesMutation();
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [floatingBarHeight, setFloatingBarHeight] = useState(0);
   // Snapshot ids when the modal opens so a refetch/clear mid-prompt can't zero the count or
   // turn confirm into a no-op (mirrors the datasets-v2 delete flow).
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[]>([]);
@@ -785,6 +787,7 @@ const TracesV4PageContentBody = ({
     density,
     onDensityChange: setDensity,
     selectionCount: bulk.selected.size,
+    showSelectionDropdown: false,
     onBulkDelete: openDelete,
     isRefreshing: controller.isResultsPending && !page.isLoading,
     experimentId,
@@ -930,6 +933,21 @@ const TracesV4PageContentBody = ({
     // Reserve the pinned pagination bar's height with the floating-obstruction store so the
     // Assistant FAB rises above it instead of overlapping the prev/next/page-size controls.
     PaginationBarWrapper: AssistantAwareActionBar,
+    bottomOverlay: bulk.selected.size > 0 && (
+      <TracesV4ActionsButton
+        selectionCount={bulk.selected.size}
+        onClearSelection={bulk.clear}
+        onFloatingBarHeightChange={setFloatingBarHeight}
+        onDelete={openDelete}
+        experimentId={experimentId}
+        actions={actions}
+        selectedTraceInfos={selectedTraceInfos}
+      />
+    ),
+    bottomInset:
+      bulk.selected.size > 0
+        ? (floatingBarHeight || theme.general.heightBase + theme.spacing.md) + theme.spacing.md * 2
+        : undefined,
     // States
     onClearFilters: clearFilters,
     onRetry: page.refetch,
