@@ -1749,6 +1749,39 @@ def _optimizer_gateway_endpoint(optimizer_config_json: str) -> str | None:
 
 _OPTIMIZER_ENDPOINT_UNRESOLVED = object()
 
+# Keys that, merged into the reflection model's call kwargs, would send the call somewhere other
+# than the endpoint `reflection_model` names: `model` selects another endpoint on the same
+# gateway, and the rest redirect the request or replace the credentials sent with it.
+_GATEWAY_ROUTING_PARAMS = frozenset({
+    "model",
+    "api_base",
+    "base_url",
+    "api_key",
+    "extra_headers",
+    "custom_llm_provider",
+})
+
+
+def _optimizer_overrides_gateway_routing(optimizer_config_json: str) -> bool:
+    """Whether the config's reflection call kwargs could override the endpoint it calls.
+
+    MetaPrompt merges ``lm_kwargs`` and GEPA merges ``gepa_kwargs.reflection_lm_kwargs`` into the
+    reflection call, after the endpoint has been resolved from ``reflection_model``.
+    """
+    config = json.loads(optimizer_config_json)
+    gepa_kwargs = config.get("gepa_kwargs")
+    candidates = [
+        config.get("lm_kwargs"),
+        gepa_kwargs.get("reflection_lm_kwargs") if isinstance(gepa_kwargs, dict) else None,
+    ]
+    for kwargs in candidates:
+        if kwargs is None:
+            continue
+        # A non-dict could still be merged (e.g. a list of key-value pairs), so refuse it.
+        if not isinstance(kwargs, dict) or _GATEWAY_ROUTING_PARAMS.intersection(kwargs):
+            return True
+    return False
+
 
 def _optimizer_gateway_endpoint_requirement(optimizer_config_json: str):
     """The gateway-endpoint requirement for the reflection model, keyed by its stored id.
@@ -1757,11 +1790,14 @@ def _optimizer_gateway_endpoint_requirement(optimizer_config_json: str):
     config carries matched no grant and a denied endpoint was not blocked. Resolve the name the
     way every other gateway route addresses an endpoint. Returns ``None`` when the config names
     no gateway endpoint, or ``_OPTIMIZER_ENDPOINT_UNRESOLVED`` when it names one that cannot be
-    resolved, which must refuse rather than drop the requirement.
+    resolved or that the reflection call kwargs could route away from, which must refuse rather
+    than drop the requirement.
     """
     endpoint_name = _optimizer_gateway_endpoint(optimizer_config_json)
     if endpoint_name is None:
         return None
+    if _optimizer_overrides_gateway_routing(optimizer_config_json):
+        return _OPTIMIZER_ENDPOINT_UNRESOLVED
     try:
         endpoint = _get_tracking_store().get_gateway_endpoint(name=endpoint_name)
     except MlflowException:

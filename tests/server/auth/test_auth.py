@@ -5839,7 +5839,7 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
         client.tracking_uri, (user1, password1), random_str(), experiment_id
     )
 
-    def create_job():
+    def create_job(auth=(user2, password2)):
         return requests.post(
             url=client.tracking_uri + "/api/3.0/mlflow/prompt-optimization/jobs",
             json={
@@ -5851,12 +5851,14 @@ def test_prompt_optimization_job_create_permissions(client, monkeypatch):
                     "scorers": ["Correctness"],
                 },
             },
-            auth=(user2, password2),
+            auth=auth,
         )
 
-    # READ on the experiment doesn't grant update
-    grant_role_permission(client.tracking_uri, user2, "experiment", experiment_id, "READ")
-    assert create_job().status_code == 403
+    # READ on the experiment doesn't grant update, even with EDIT on the prompt
+    read_user, read_password = create_user(client.tracking_uri)
+    grant_role_permission(client.tracking_uri, read_user, "prompt", prompt_name, "EDIT")
+    grant_role_permission(client.tracking_uri, read_user, "experiment", experiment_id, "READ")
+    assert create_job(auth=(read_user, read_password)).status_code == 403
 
     # EDIT on the experiment is not enough: the job registers a new version of the prompt
     grant_role_permission(client.tracking_uri, user2, "experiment", experiment_id, "EDIT")

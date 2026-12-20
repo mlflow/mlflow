@@ -9719,6 +9719,57 @@ def test_optimization_job_requires_use_on_the_reflection_gateway_endpoint(
         assert auth_module.validate_can_create_prompt_optimization_job() is allowed
 
 
+@pytest.mark.parametrize(
+    ("optimizer_config", "allowed"),
+    [
+        ({"lm_kwargs": {"temperature": 1.0}}, True),
+        ({"gepa_kwargs": {"reflection_lm_kwargs": {"temperature": 1.0}}}, True),
+        ({"lm_kwargs": {"model": "openai/endpoint-2"}}, False),
+        ({"gepa_kwargs": {"reflection_lm_kwargs": {"model": "openai/endpoint-2"}}}, False),
+        ({"lm_kwargs": {"api_base": "https://example.com"}}, False),
+        ({"gepa_kwargs": {"reflection_lm_kwargs": [["model", "openai/endpoint-2"]]}}, False),
+    ],
+    ids=[
+        "lm-kwargs",
+        "reflection-lm-kwargs",
+        "lm-kwargs-model",
+        "reflection-lm-kwargs-model",
+        "lm-kwargs-api-base",
+        "reflection-lm-kwargs-pairs",
+    ],
+)
+def test_optimization_job_refuses_kwargs_that_reroute_the_reflection_gateway_endpoint(
+    workspace_permission_setup, optimizer_config, allowed
+):
+    # The kwargs are merged into the reflection call after the endpoint is resolved, so a
+    # `model` override would call an endpoint the submitter has no `use` on.
+    store = workspace_permission_setup["store"]
+    username = workspace_permission_setup["username"]
+    _set_workspace_permission(store, username, USE.name)
+    _grant(
+        store,
+        username,
+        "team-a",
+        [("experiment", "*", EDIT.name), ("gateway_endpoint", "endpoint-1", USE.name)],
+    )
+
+    with auth_module.app.test_request_context(
+        "/api/3.0/mlflow/prompt-optimization-jobs/create",
+        json={
+            "experiment_id": "exp-1",
+            "source_prompt_uri": "",
+            "config": {
+                "scorers": [],
+                "optimizer_config_json": json.dumps({
+                    "reflection_model": "gateway:/endpoint-1",
+                    **optimizer_config,
+                }),
+            },
+        },
+    ):
+        assert auth_module.validate_can_create_prompt_optimization_job() is allowed
+
+
 def _run_get_assessment(monkeypatch, experiment_id):
     with auth_module.app.test_request_context(
         "/api/3.0/mlflow/traces/t1/assessments/a1",
