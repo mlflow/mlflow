@@ -16,6 +16,7 @@ import functools
 import hmac
 import importlib
 import inspect
+import itertools
 import json
 import logging
 import os
@@ -52,7 +53,10 @@ from starlette.routing import BaseRoute, Match, Mount
 from werkzeug.datastructures import Authorization
 
 from mlflow import MlflowException
-from mlflow.entities.model_registry import RegisteredModel
+from mlflow.entities.evaluation_dataset import EvaluationDataset
+from mlflow.entities.experiment import Experiment
+from mlflow.entities.lifecycle_stage import LifecycleStage
+from mlflow.entities.mcp_server import MCPStatus
 from mlflow.entities.skill import Skill
 from mlflow.environment_variables import (
     _MLFLOW_AUTH_ADMIN_BOOTSTRAPPED,
@@ -61,18 +65,28 @@ from mlflow.environment_variables import (
     MLFLOW_AUTH_ADMIN_PASSWORD,
     MLFLOW_AUTH_ADMIN_USERNAME,
     MLFLOW_AUTH_CONFIG_PATH,
+    MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY,
     MLFLOW_BASIC_AUTH_FAIL_CLOSED,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_FLASK_SERVER_SECRET_KEY,
     MLFLOW_RBAC_SEED_DEFAULT_ROLES,
     MLFLOW_SERVER_ENABLE_GRAPHQL_AUTH,
+    MLFLOW_SERVER_ENABLE_MCP,
 )
-from mlflow.genai.discovery.schedule import scheduled_detection_secret_id
+from mlflow.genai.discovery.schedule import (
+    DetectionScheduleOwner,
+    only_pauses_detection_schedule,
+    read_detection_schedule_owner,
+    scheduled_detection_endpoint_name,
+    scheduled_detection_secret_id,
+    write_detection_schedule_owner,
+)
 from mlflow.prompt.constants import IS_PROMPT_TAG_KEY
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
+    PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
@@ -93,6 +107,9 @@ from mlflow.protos.label_schemas_pb2 import (
     GetLabelSchemaByName,
     ListLabelSchemas,
     UpdateLabelSchema,
+)
+from mlflow.protos.mlflow_artifacts_pb2 import (
+    ListArtifacts as ListArtifactsMlflowArtifacts,
 )
 from mlflow.protos.model_registry_pb2 import (
     CreateModelVersion,
@@ -282,6 +299,7 @@ from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, app
 from mlflow.server import skill_registry_api as _skill_registry_api
 from mlflow.server._request_keys import (
     MCP_SERVER_ALLOWED_ACTIONS,
+    MCP_SERVER_DESCRIPTION_SOURCES,
     SCOPED_EXPERIMENT_FILTER,
     SCOPED_EXPERIMENT_IDS,
     SCOPED_MCP_ACCESS_ENDPOINT_FILTER,
@@ -292,7 +310,7 @@ from mlflow.server._request_keys import (
 )
 from mlflow.server.asgi_utils import get_routed_asgi_path
 from mlflow.server.auth.config import DEFAULT_AUTHORIZATION_FUNCTION, read_auth_config
-from mlflow.server.auth.entities import GetUserPermissionResult, User
+from mlflow.server.auth.entities import GetUserPermissionResult, Role, User
 from mlflow.server.auth.logo import MLFLOW_LOGO
 from mlflow.server.auth.permissions import (
     DENY as DENY,
@@ -441,6 +459,7 @@ from mlflow.server.handlers import (
     STATIC_PREFIX_ENV_VAR,
     _add_static_prefix,
     _assert_array,
+    _assert_intlike,
     _assert_item_type_string,
     _assert_required,
     _assert_string,
@@ -502,6 +521,11 @@ from mlflow.server.workspace_helpers import (
 )
 from mlflow.store.artifact.utils.models import _parse_model_uri
 from mlflow.store.entities import PagedList
+from mlflow.store.model_registry import SEARCH_REGISTERED_MODEL_MAX_RESULTS_THRESHOLD
+from mlflow.store.model_registry.file_store import FileStore as FileModelRegistryStore
+from mlflow.store.model_registry.sqlalchemy_store import (
+    SqlAlchemyStore as SqlAlchemyModelRegistryStore,
+)
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
 from mlflow.store.tracking.scorer_list_scope import (
     ScorerListScope,
@@ -514,9 +538,21 @@ from mlflow.store.tracking.skill_registry.artifact_paths import (
     is_skill_upload_namespace,
     parse_skill_upload_path,
 )
+from mlflow.store.tracking.sqlalchemy_store import (
+    SqlAlchemyStore as SqlAlchemyTrackingStore,
+)
 from mlflow.store.workspace.utils import get_default_workspace_optional
 from mlflow.utils import workspace_context
-from mlflow.utils.mlflow_tags import MLFLOW_ISSUE_DETECTION_SCHEDULE
+from mlflow.utils.crypto import (
+    AES_256_KEY_LENGTH,
+    _encrypt_with_aes_gcm,
+    decrypt_with_aes_gcm,
+)
+from mlflow.utils.mlflow_tags import (
+    MLFLOW_ISSUE_DETECTION_SCHEDULE,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+)
 from mlflow.utils.proto_json_utils import message_to_json, parse_dict
 from mlflow.utils.rest_utils import _REST_API_PATH_PREFIX
 from mlflow.utils.search_utils import (
@@ -1286,7 +1322,7 @@ def _artifact_proxy_child_types(artifact_path: str, *, recursive: bool) -> "tupl
 
 def _canonical_artifact_proxy_path(artifact_path: str) -> "str | None":
     try:
-        return validate_path_is_safe(
+        canonical = validate_path_is_safe(
             artifact_path,
             validate_windows_aliases=get_uri_scheme(
                 os.environ.get(ARTIFACTS_DESTINATION_ENV_VAR, "")
@@ -1295,6 +1331,7 @@ def _canonical_artifact_proxy_path(artifact_path: str) -> "str | None":
         )
     except MlflowException:
         return None
+    return canonical
 
 
 def _without_dot_segments(path: str) -> str:
@@ -1320,6 +1357,36 @@ def _parse_artifact_auth_target(artifact_path: str | None) -> _ArtifactAuthTarge
     canonical = _canonical_artifact_proxy_path(artifact_path)
     if canonical is None:
         return _ArtifactAuthTarget(invalid=True)
+    target = _parse_canonical_artifact_auth_target(canonical)
+    if "\\" not in canonical or target.invalid:
+        return target
+    # Auth splits the path on `/` only, but some artifact stores (and Windows filesystems) treat
+    # `\` as a separator too. Judge the path both ways and refuse it unless both readings name the
+    # same workspace, experiment, Skill and child tiers, so the store's reading of `\` cannot
+    # change the decision. A `\` inside a run's or logged model's `artifacts/` subtree, such as
+    # the `inputs\mydir` that `log_artifacts` builds with `os.path.join` on Windows, still passes.
+    separator_canonical = _canonical_artifact_proxy_path(canonical.replace("\\", "/"))
+    if separator_canonical is None:
+        return _ArtifactAuthTarget(invalid=True)
+    separator_target = _parse_canonical_artifact_auth_target(separator_canonical)
+    if separator_target.invalid or _artifact_auth_decision_key(
+        target
+    ) != _artifact_auth_decision_key(separator_target):
+        return _ArtifactAuthTarget(invalid=True)
+    return target
+
+
+def _artifact_auth_decision_key(target: _ArtifactAuthTarget):
+    return (
+        target.workspace,
+        target.experiment_id,
+        target.skill,
+        target.skill_namespace,
+        *(_artifact_proxy_child_for_target(target, action) for action in _ARTIFACT_PROXY_CAN),
+    )
+
+
+def _parse_canonical_artifact_auth_target(canonical: str) -> _ArtifactAuthTarget:
     resolved = _without_dot_segments(canonical)
     segments = resolved.strip("/").split("/")
     workspace = None
@@ -1365,6 +1432,10 @@ def _artifact_proxy_child(artifact_path: "str | None", action: str):
     target = _parse_artifact_auth_target(artifact_path)
     if target.invalid:
         return _ARTIFACT_PROXY_UNPARSABLE
+    return _artifact_proxy_child_for_target(target, action)
+
+
+def _artifact_proxy_child_for_target(target: _ArtifactAuthTarget, action: str):
     if target.experiment_id is None or target.relative_path is None:
         return None
     child_types = _artifact_proxy_child_types(
@@ -1417,7 +1488,12 @@ def _authorize_flask_artifact_proxy(action: str) -> bool:
 
 def _artifact_proxy_path() -> "str | None":
     # ``view_args`` is None when no route matched, so guard it rather than assuming a match.
-    return (request.view_args or {}).get("artifact_path") or request.args.get("path")
+    if artifact_path := (request.view_args or {}).get("artifact_path"):
+        return artifact_path
+    # The listing handler reads ``path`` from the query string, or from the JSON body when the
+    # query string is empty. Parse it the same way so auth judges the directory that is listed.
+    message = _get_request_message(ListArtifactsMlflowArtifacts())
+    return message.path if message.HasField("path") else None
 
 
 def _parse_skill_upload_path_for_auth(artifact_path: str) -> SkillArtifactIdentity | None:
@@ -2060,24 +2136,74 @@ def validate_can_update_experiment():
     return _get_permission_from_experiment_id().can_update
 
 
-def _can_use_secret_named_by_experiment_tag(key: str, value: str) -> bool:
-    """USE on the gateway secret an issue-detection schedule tag names, if it names one.
+def _user_can_use_gateway_endpoint(username: str, endpoint_name: str) -> bool:
+    """Whether the gateway would let ``username`` call ``endpoint_name`` as things stand.
 
-    The dispatcher decrypts that secret later with no request to authorize, so the tag write is
-    the only place the caller can be checked.
+    The gateway skips its USE check for an admin, so this does too. A user who no longer exists
+    is refused, where the permission lookup alone would hand them the server's default.
     """
+    if not store.has_user(username):
+        return False
+    if store.get_user(username).is_admin:
+        return True
+    return _validate_gateway_use_permission(endpoint_name, username)
+
+
+# What the server records about a schedule for itself, which no client may write or delete. The
+# owner names the user whose access a scheduled run calls its endpoint with, and the state says
+# when the next run fires. Whoever could write either could start runs on a model they have no
+# access to: as somebody who does, or sooner and more often than the schedule they could not have
+# saved themselves allows.
+_SERVER_WRITTEN_SCHEDULE_TAGS = frozenset({
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER,
+    MLFLOW_ISSUE_DETECTION_SCHEDULE_STATE,
+})
+
+
+def _can_write_issue_detection_tag(key: str, value: str, experiment_id: str | None = None) -> bool:
+    """What writing an experiment tag takes beyond EDIT, when issue detection acts on the tag.
+
+    A schedule needs USE on the gateway secret and the gateway endpoint it names. The dispatcher
+    decrypts that secret and calls that endpoint later with no request to authorize, so the tag
+    write is where the caller is checked. Pausing a schedule is the exception: a paused schedule
+    starts no runs, so stopping one takes no access to the model it names.
+
+    What the server records about a schedule is refused outright: see
+    ``_SERVER_WRITTEN_SCHEDULE_TAGS``.
+
+    ``experiment_id`` is the experiment whose stored schedule the write replaces, or ``None``
+    when the tag arrives with a new experiment.
+    """
+    if key in _SERVER_WRITTEN_SCHEDULE_TAGS:
+        return False
     if key != MLFLOW_ISSUE_DETECTION_SCHEDULE:
         return True
-    if not (secret_id := scheduled_detection_secret_id(value)):
-        return True
-    return _get_gateway_secret_permission(secret_id).can_use
+    if experiment_id:
+        stored = _get_tracking_store().get_experiment(experiment_id).tags
+        if only_pauses_detection_schedule(stored.get(MLFLOW_ISSUE_DETECTION_SCHEDULE), value):
+            return True
+    if (secret_id := scheduled_detection_secret_id(value)) and not (
+        _get_gateway_secret_permission(secret_id).can_use
+    ):
+        return False
+    if endpoint_name := scheduled_detection_endpoint_name(value):
+        return _validate_gateway_use_permission(endpoint_name, authenticate_request().username)
+    return True
 
 
 def validate_can_set_experiment_tag():
     if not _get_permission_from_experiment_id().can_update:
         return False
     msg = _get_request_message(SetExperimentTag())
-    return _can_use_secret_named_by_experiment_tag(msg.key, msg.value)
+    return _can_write_issue_detection_tag(msg.key, msg.value, msg.experiment_id)
+
+
+def validate_can_delete_experiment_tag():
+    if not _get_permission_from_experiment_id().can_update:
+        return False
+    # Deleting either would only delay or stop a schedule's runs, but they are the server's
+    # records, and a client has no more reason to remove one than to write it.
+    return _get_request_param("key") not in _SERVER_WRITTEN_SCHEDULE_TAGS
 
 
 # Every experiment-scoped tier. A soft delete marks only the experiment and its runs, but the rest
@@ -2884,7 +3010,146 @@ def validate_can_create_experiment() -> bool:
         return True
     # An experiment can be created already carrying a schedule tag.
     msg = _get_request_message(CreateExperiment())
-    return all(_can_use_secret_named_by_experiment_tag(tag.key, tag.value) for tag in msg.tags)
+    return all(_can_write_issue_detection_tag(tag.key, tag.value) for tag in msg.tags)
+
+
+# Resource types the demo generators create in the request workspace besides the experiment
+# and the named prompts.
+_DEMO_GENERATED_SUB_RESOURCE_TYPES = (
+    RESOURCE_TYPE_PROMPT_VERSION,
+    RESOURCE_TYPE_RUN,
+    RESOURCE_TYPE_TRACE,
+    RESOURCE_TYPE_ASSESSMENT,
+    RESOURCE_TYPE_SCORER,
+    RESOURCE_TYPE_SCORER_VERSION,
+    RESOURCE_TYPE_REVIEW_QUEUE,
+)
+
+
+def _can_modify_existing_demo(username: str) -> bool:
+    # Lazy: importing `mlflow.demo` loads every demo generator.
+    from mlflow.demo.base import DEMO_EXPERIMENT_NAME
+    from mlflow.demo.data import DEMO_PROMPTS
+
+    # A refresh deletes and rewrites the data in an existing demo experiment, and deletes and
+    # re-registers any existing demo prompt (even when the experiment is gone), so it needs
+    # the same rights as doing that directly. Restoring a deleted experiment takes `can_delete`.
+    if experiment := _get_tracking_store().get_experiment_by_name(DEMO_EXPERIMENT_NAME):
+        permission = _get_experiment_permission(experiment.experiment_id, username)
+        if experiment.lifecycle_stage == LifecycleStage.DELETED:
+            if not permission.can_delete:
+                return False
+        elif not permission.can_update:
+            return False
+    registry_store = _get_model_registry_store()
+    for prompt_def in DEMO_PROMPTS:
+        prompt = _fetch_or_none(registry_store.get_registered_model, prompt_def.name)
+        if prompt is None:
+            continue
+        permission = _get_role_permission_or_default(
+            _role_permission_for_known_workspace(
+                username, "prompt", prompt.name, getattr(prompt, "workspace", None)
+            )
+        )
+        if not permission.can_delete:
+            return False
+    return True
+
+
+def _can_generate_demo_skills(username: str) -> bool:
+    from mlflow.demo.generators.skills import DEMO_SKILLS
+
+    for demo in DEMO_SKILLS:
+        if not validate_can_create_skill(username, demo.organization, demo.name):
+            return False
+        key = _format_skill_registry_resource_key(demo.organization, demo.name)
+        skill = _fetch_or_none(_get_skill_for_auth, key)
+        if skill is not None and skill.description == demo.description:
+            permission = _get_role_permission_or_default(
+                _role_permission_for_known_workspace(
+                    username, RESOURCE_TYPE_SKILL, key, skill.workspace
+                )
+            )
+            if not permission.can_manage:
+                return False
+    return True
+
+
+def _can_generate_demo_mcp_servers(username: str) -> bool:
+    from mlflow.demo.generators.mcp_servers import DEMO_MCP_SERVERS
+
+    tracking_store = _get_tracking_store()
+    for demo in DEMO_MCP_SERVERS:
+        if not _mcp_auto_create_not_denied(username, demo.name):
+            return False
+        # Publishing a deprecated sample includes an update after creating its version.
+        if any(
+            version.status == MCPStatus.DEPRECATED for version in demo.versions
+        ) and not authorize(
+            username,
+            (RESOURCE_TYPE_WORKSPACE, "*"),
+            [
+                Requirement(
+                    RESOURCE_TYPE_MCP_SERVER_VERSION,
+                    "*",
+                    "update",
+                    fallback_if_no_grant=(
+                        Requirement(RESOURCE_TYPE_WORKSPACE, "*", ACTION_NOT_DENIED),
+                    ),
+                )
+            ],
+        ):
+            return False
+
+        server = _fetch_or_none(tracking_store.get_mcp_server, demo.name)
+        if server is not None and server.description == demo.description:
+            permission = _get_role_permission_or_default(
+                _role_permission_for_known_workspace(
+                    username, RESOURCE_TYPE_MCP_SERVER, server.name, server.workspace
+                )
+            )
+            # Refresh may demote active versions before deleting the server. Delete also
+            # implies update on both tiers.
+            if not permission.can_delete or not _mcp_server_version_action_allowed(
+                username, server.name, "delete"
+            ):
+                return False
+    return True
+
+
+def validate_can_generate_demo() -> bool:
+    # Lazy: importing `mlflow.demo` loads every demo generator.
+    from mlflow.demo.base import DemoFeature
+    from mlflow.demo.data import DEMO_PROMPTS
+
+    features = (
+        (request.get_json(silent=True) or {}).get("features") if has_request_context() else None
+    )
+    username = authenticate_request().username
+
+    # Demo generation creates an experiment, prompts and their data in the request workspace
+    # with server privileges, so it takes the same create checks as creating each one directly.
+    return (
+        _user_can_create_in_workspace()
+        and _workspace_create_not_denied(RESOURCE_TYPE_EXPERIMENT)
+        and all(
+            _workspace_create_not_denied(RESOURCE_TYPE_PROMPT, prompt_def.name)
+            for prompt_def in DEMO_PROMPTS
+        )
+        and all(
+            _workspace_create_not_denied(resource_type)
+            for resource_type in _DEMO_GENERATED_SUB_RESOURCE_TYPES
+        )
+        and _can_modify_existing_demo(username)
+        and (
+            (features is not None and DemoFeature.SKILLS not in features)
+            or _can_generate_demo_skills(username)
+        )
+        and (
+            (features is not None and DemoFeature.MCP_SERVERS not in features)
+            or _can_generate_demo_mcp_servers(username)
+        )
+    )
 
 
 def validate_can_create_registered_model() -> bool:
@@ -3119,14 +3384,14 @@ def sender_is_admin():
 
 
 def _allow_authenticated():
-    # For routes open to any logged-in user (no tenant-scoped data): discovery, demo.
+    # For routes open to any logged-in user (no tenant-scoped data), such as discovery.
     return True
 
 
 def validate_is_job_owner():
     # Jobs have no experiment scope, so ownership is the boundary: the recorded
     # creator must match the caller. Missing creator or missing job -> denied.
-    from mlflow.server.jobs import get_job
+    from mlflow.server.jobs import get_job  # clint: disable=redundant-lazy-import
 
     job_id = _get_request_param("job_id")
     try:
@@ -3154,8 +3419,14 @@ def _request_params() -> dict[str, object]:
 
 
 def _get_role_workspace_from_request() -> str | None:
+    return _resolve_role_request()[0]
+
+
+def _resolve_role_request() -> tuple[str | None, Role | None]:
     """
-    Resolve the workspace the request is targeting for role-authorization purposes.
+    Resolve the workspace the request is targeting for role-authorization purposes,
+    along with the role identified by ``role_id`` or ``role_permission_id`` (``None``
+    for a ``workspace``-only request or when the workspace resolves to ``None``).
 
     Requests identify a role either directly (``role_id``), indirectly via a role
     permission (``role_permission_id``), or by supplying ``workspace`` on create.
@@ -3199,21 +3470,21 @@ def _get_role_workspace_from_request() -> str | None:
         if role_permission_id is not None:
             role_ids.add(store.get_role_permission(role_permission_id).role_id)
         if len(role_ids) > 1:
-            return None
-        workspaces = {store.get_role(role_id).workspace for role_id in role_ids}
+            return None, None
+        role = store.get_role(role_ids.pop()) if role_ids else None
     except MlflowException as e:
         if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
             # Fail closed as soon as any supplied identifier cannot be resolved, even
             # if another identifier (e.g. ``workspace``) could have resolved on its
             # own: the handler may act on the unresolved one, and falling back would
             # let the caller choose which identifier gets authorized.
-            return None
+            return None, None
         raise
-    if workspace is not None:
-        workspaces.add(workspace)
-    if len(workspaces) > 1:
-        return None
-    return workspaces.pop()
+    if role is None:
+        return workspace, None
+    if workspace is not None and workspace != role.workspace:
+        return None, None
+    return role.workspace, role
 
 
 def validate_can_manage_roles():
@@ -3227,15 +3498,29 @@ def validate_can_manage_roles():
     return _is_workspace_admin(user.id, workspace)
 
 
+def _is_other_users_synthetic_role(role_name: str, user_id: int) -> bool:
+    # A synthetic ``__user_<id>__`` role holds one user's direct grants, which only super
+    # admins, workspace admins and that user may read, as in ``list_user_permissions``.
+    return SqlAlchemyStore._is_synthetic_role_name(
+        role_name
+    ) and role_name != SqlAlchemyStore._synthetic_user_role_name(user_id)
+
+
 def validate_can_view_roles():
     username = authenticate_request().username
     user = store.get_user(username)
     if user.is_admin:
         return True
-    workspace = _get_role_workspace_from_request()
+    workspace, role = _resolve_role_request()
     if workspace is None:
         return False
-    return store.user_has_any_role_in_workspace(user.id, workspace)
+    if not store.user_has_any_role_in_workspace(user.id, workspace):
+        return False
+    if role is None:
+        return True
+    return not _is_other_users_synthetic_role(role.name, user.id) or _is_workspace_admin(
+        user.id, workspace
+    )
 
 
 def validate_can_list_roles():
@@ -3795,12 +4080,213 @@ def _scope_experiment_search_query() -> None:
     _set_request_field(message, "filter", scoped_filter)
 
 
+@dataclass(frozen=True)
+class _SearchLandmark:
+    """
+    A readable registry search row, ``index`` rows into the page of up to ``size`` rows that
+    ``store_token`` leads to.
+    """
+
+    store_token: str
+    index: int
+    size: int
+    name: str
+    version: str
+
+
+@dataclass(frozen=True)
+class _SearchContinuation:
+    """
+    Where a registry search resumes for a caller the store's own pagination cannot serve.
+
+    ``offset`` is the number of readable rows the caller already has. ``landmark`` is the first
+    row of the page they are asking for and where the store last returned it, when a page token
+    key is configured and their token carried one it opens.
+    """
+
+    offset: int
+    landmark: _SearchLandmark | None = None
+
+
+@functools.lru_cache(maxsize=8)
+def _decode_page_token_encryption_key(encoded: str) -> bytes:
+    try:
+        key = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        key = b""
+    if len(key) != AES_256_KEY_LENGTH:
+        raise MlflowException(
+            f"`{MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.name}` must be {AES_256_KEY_LENGTH} random "
+            "bytes, base64-encoded. Generate one with `openssl rand -base64 32` and set the same "
+            "value on every server."
+        )
+    return key
+
+
+def get_page_token_encryption_key() -> bytes | None:
+    """
+    Return the key that seals store positions into registry search page tokens, if one is set.
+
+    The key is its own setting rather than one derived from the Flask secret, which only has to
+    be non-empty and so cannot be relied on to keep a store position from the caller. Like
+    ``get_flask_server_secret_key``, this runs before any worker exists and in every worker, so a
+    malformed key fails the server at startup.
+    """
+    encoded = (MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY.get() or "").strip()
+    return _decode_page_token_encryption_key(encoded) if encoded else None
+
+
+def _encode_search_continuation(offset: int, landmark: _SearchLandmark, username: str) -> str:
+    """
+    A page token for the registry search page that starts at ``landmark``.
+
+    The offset counts readable rows, which the caller knows. The landmark's store position depends
+    on rows they cannot read, so it is added only when there is a key to encrypt it with, and
+    padded so that the token's length does not vary with it either.
+    """
+    payload = {"offset": offset}
+    if key := get_page_token_encryption_key():
+        position = json.dumps([landmark.store_token, landmark.index, landmark.size])
+        sealed = _encrypt_with_aes_gcm(
+            json.dumps([
+                position.ljust(-(-len(position) // 64) * 64),
+                landmark.name,
+                landmark.version,
+            ]).encode(),
+            key,
+            aad=username.encode(),
+        )
+        payload["resume"] = base64.b64encode(sealed.nonce + sealed.ciphertext).decode()
+    return base64.b64encode(json.dumps(payload).encode()).decode()
+
+
+def _decode_search_continuation(page_token: str, username: str) -> _SearchContinuation:
+    if not page_token:
+        return _SearchContinuation(0)
+    try:
+        payload = json.loads(base64.b64decode(page_token))
+    except ValueError:
+        raise MlflowException.invalid_parameter_value("Invalid page token")
+    match payload:
+        case {"offset": int() as offset} if offset >= 0 and not isinstance(offset, bool):
+            pass
+        case _:
+            raise MlflowException.invalid_parameter_value("Invalid page token")
+    key = get_page_token_encryption_key()
+    if key is None:
+        return _SearchContinuation(offset)
+    try:
+        opened = decrypt_with_aes_gcm(base64.b64decode(payload["resume"]), key, username.encode())
+        position, name, version = json.loads(opened)
+        store_token, index, size = json.loads(position)
+    except (KeyError, TypeError, ValueError, MlflowException):
+        # No resume point sealed with this key for this caller: the offset alone still resumes.
+        return _SearchContinuation(offset)
+    return _SearchContinuation(offset, _SearchLandmark(store_token, index, size, name, version))
+
+
+def _registry_search_hides_rows(
+    username: str, versions: bool, store_scope: _ResourceReadScope | None = None
+) -> bool:
+    """
+    Whether a registry search can return a row that ``username`` may not read.
+
+    ``store_scope`` is the name scope the request filter carries, if any. Stores do not all
+    keep to one of models or prompts for a given filter (FileStore drops its prompt exclusion
+    whenever the filter text mentions the prompt tag), so a name the scope admits counts as
+    readable only if it is readable as both.
+    """
+    for resource_type, version_type in (
+        (RESOURCE_TYPE_REGISTERED_MODEL, RESOURCE_TYPE_REGISTERED_MODEL_VERSION),
+        (RESOURCE_TYPE_PROMPT, RESOURCE_TYPE_PROMPT_VERSION),
+    ):
+        can_read = _role_based_read_predicate(
+            username,
+            resource_type,
+            also_require=([Requirement(version_type, "*", ACTION_NOT_DENIED)] if versions else ()),
+        )
+        if store_scope is not None and store_scope.comparator == "IN":
+            if not all(can_read(name) for name in store_scope.resource_ids):
+                return True
+            continue
+        if not can_read("*"):
+            return True
+        excluded = store_scope.resource_ids if store_scope is not None else set()
+        if not _get_resource_read_scope(username, resource_type).resource_ids <= excluded:
+            return True
+    return False
+
+
+def _registry_store_pages_by_offset() -> bool:
+    """
+    Whether the registry store's page tokens are row offsets, which a search of any page size
+    can follow. Another store's tokens are opaque, and may only be valid for the page size of
+    the search that issued them.
+    """
+    return isinstance(
+        _get_model_registry_store(), (SqlAlchemyModelRegistryStore, FileModelRegistryStore)
+    )
+
+
+def _registry_search_continuation(
+    message, versions: bool, store_scope: _ResourceReadScope | None = None
+) -> _SearchContinuation | None:
+    """
+    The caller's place in a registry search, or ``None`` when the store returns only rows they
+    may read and its own pagination applies.
+
+    A store token counts every matching row, so it would tell a caller about rows they cannot
+    see. Such a caller pages by ``_SearchContinuation`` instead, and never holds a store token.
+    """
+    if "_registry_search_continuation" not in g:
+        username = authenticate_request().username
+        continuation = (
+            _decode_search_continuation(message.page_token, username)
+            if _registry_search_hides_rows(username, versions, store_scope)
+            else None
+        )
+        if (
+            continuation
+            and continuation.landmark
+            and continuation.landmark.size != message.max_results
+            and not _registry_store_pages_by_offset()
+        ):
+            # The landmark's store token was issued for pages of the landmark's size, and this
+            # request asks for another. The offset resumes it in pages of one size throughout.
+            continuation = _SearchContinuation(continuation.offset)
+        g._registry_search_continuation = continuation
+        # The page size the caller asked for, which the request may stop carrying below.
+        g._registry_search_max_results = message.max_results
+    return g._registry_search_continuation
+
+
+def _hold_registry_search_continuation(
+    message, versions: bool, store_scope: _ResourceReadScope | None = None
+) -> None:
+    """Swap the caller's continuation for the store page it resumes in, if it has one."""
+    continuation = _registry_search_continuation(message, versions, store_scope)
+    if continuation is None:
+        return
+    landmark = continuation.landmark
+    store_token = landmark.store_token if landmark else ""
+    if message.page_token != store_token:
+        _set_request_field(message, "page_token", store_token)
+    # The landmark's index counts rows of the page it was found in, which a skip may have read
+    # in larger pages than the caller asks for. The response filter returns the caller's size.
+    if landmark and 0 < message.max_results < landmark.size:
+        _set_request_field(message, "max_results", str(landmark.size))
+
+
+def _scope_model_version_search_query() -> None:
+    _hold_registry_search_continuation(_get_request_message(SearchModelVersions()), versions=True)
+
+
 # Larger scopes can exceed old SQLite's 999 variables; the per-row filter handles them.
 _MAX_SCOPED_SEARCH_NAMES = 900
 
 
-def _scope_registered_model_search_query() -> None:
-    message = _get_request_message(SearchRegisteredModels(), schema={"filter": [_assert_string]})
+def _scope_registered_model_search_filter(message) -> _ResourceReadScope | None:
+    """Narrow the request filter to names the caller may read, and return the scope applied."""
     # Validate before composing so caller comments cannot swallow the authorization clause.
     parsed_filters = SearchModelUtils.parse_search_filter(message.filter)
     # FileStore returns prompts for a LIKE on the prompt tag, so leave those to the per-row filter.
@@ -3810,7 +4296,7 @@ def _scope_registered_model_search_query() -> None:
         and f["comparator"] in ("LIKE", "ILIKE")
         for f in parsed_filters
     ):
-        return
+        return None
     # Match the store, which returns either prompts or models for a given filter, never both.
     resource_type = (
         RESOURCE_TYPE_PROMPT
@@ -3819,13 +4305,13 @@ def _scope_registered_model_search_query() -> None:
     )
     scope = _get_resource_read_scope_for_user(authenticate_request().username, resource_type)
     if scope.comparator is None:
-        return
+        return None
     names = sorted(value for value in scope.resource_ids if value)
     if len(names) > _MAX_SCOPED_SEARCH_NAMES:
-        return
+        return None
     if not names:
         if scope.comparator == "NOT IN":
-            return
+            return None
         scope_filter = "name = '' AND name != ''"
     else:
         values = ", ".join(repr(value) for value in names)
@@ -3833,6 +4319,14 @@ def _scope_registered_model_search_query() -> None:
     scoped_filter = f"{message.filter} AND {scope_filter}" if message.filter else scope_filter
     setattr(g, SCOPED_REGISTERED_MODEL_FILTER, scoped_filter)
     _set_request_field(message, "filter", scoped_filter)
+    return _ResourceReadScope(set(names), scope.comparator)
+
+
+def _scope_registered_model_search_query() -> None:
+    message = _get_request_message(SearchRegisteredModels(), schema={"filter": [_assert_string]})
+    _hold_registry_search_continuation(
+        message, versions=False, store_scope=_scope_registered_model_search_filter(message)
+    )
 
 
 def _scope_experiment_ids(message, allow_missing: bool) -> list[str] | None:
@@ -3931,6 +4425,7 @@ REQUEST_SCOPE_FUNCTIONS = {
     ListScorers: _scope_list_scorers_query,
     SearchExperiments: _scope_experiment_search_query,
     SearchRegisteredModels: _scope_registered_model_search_query,
+    SearchModelVersions: _scope_model_version_search_query,
     BatchGetTraces: _scope_batch_trace_query,
     BatchGetTraceInfos: _scope_batch_trace_query,
     SearchLoggedModels: _scope_logged_model_query,
@@ -4183,8 +4678,12 @@ def validate_can_invoke_genai_evaluate():
     # request, as for invoking a registered scorer. Unlike invoke, inline scorers get no
     # scorer-version check here: the UI sends only inline scorers, and adding that veto would
     # newly deny those requests. The job reads the requested traces straight from the store, so a
-    # trace DENY vetoes the request too.
-    extra = [Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED)]
+    # trace DENY vetoes the request too. It also logs every scorer result to those traces as an
+    # assessment, so an assessment DENY vetoes it, as it does `CreateAssessment`.
+    extra = [
+        Requirement(RESOURCE_TYPE_TRACE, "*", ACTION_NOT_DENIED),
+        Requirement(RESOURCE_TYPE_ASSESSMENT, "*", ACTION_NOT_DENIED),
+    ]
     for name in dict.fromkeys(names):
         scorer = (RESOURCE_TYPE_SCORER, store._scorer_pattern(experiment_id, name))
         extra.append(Requirement(*scorer, ACTION_NOT_DENIED))
@@ -4714,7 +5213,9 @@ def validate_can_create_logged_model():
     msg = _get_request_message(CreateLoggedModel())
     if not _authorize_create_in_experiment(msg.experiment_id, RESOURCE_TYPE_LOGGED_MODEL):
         return False
-    return not msg.source_run_id or _authorize_run_id(msg.source_run_id, "read")
+    # Naming a run as the model's source records the model as that run's output, which
+    # `LogOutputs` only allows a user who can update the run.
+    return not msg.source_run_id or _authorize_run_id(msg.source_run_id, "update")
 
 
 def _assessment_trace_context(trace_id: str) -> "tuple[tuple[str, str], str] | None":
@@ -5364,7 +5865,7 @@ BEFORE_REQUEST_HANDLERS = {
     RestoreExperiment: validate_can_delete_experiment,
     UpdateExperiment: validate_can_update_experiment,
     SetExperimentTag: validate_can_set_experiment_tag,
-    DeleteExperimentTag: validate_can_update_experiment,
+    DeleteExperimentTag: validate_can_delete_experiment_tag,
     # Routes for runs
     CreateRun: validate_can_create_run,
     GetRun: validate_can_read_run,
@@ -5674,8 +6175,8 @@ BEFORE_REQUEST_VALIDATORS.update({
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
     (INVOKE_GENAI_EVALUATE, "POST"): validate_can_invoke_genai_evaluate,
-    # Demo: generate is open to any authenticated user; delete is admin-only.
-    (DEMO_GENERATE, "POST"): _allow_authenticated,
+    # Demo: generate needs create rights in the request workspace; delete is admin-only.
+    (DEMO_GENERATE, "POST"): validate_can_generate_demo,
     (DEMO_DELETE, "POST"): sender_is_admin,
     # Discovery + config back the gateway UI for any signed-in user: static capability
     # lists and provider/secret setup shapes, with no tenant-scoped secret material.
@@ -5845,6 +6346,112 @@ def validate_can_search_evaluation_datasets():
     return bool(experiment_ids) and all(
         _get_experiment_permission(eid, username).can_read for eid in experiment_ids
     )
+
+
+def _search_readable_evaluation_datasets(
+    tracking_store: SqlAlchemyTrackingStore, request_message, username: str
+) -> PagedList[EvaluationDataset]:
+    experiment_ids = list(request_message.experiment_ids)
+    if not experiment_ids:
+        # validate_can_search_evaluation_datasets requires a scope. An unscoped search would
+        # also match datasets with no experiment, which only admins may read.
+        raise MlflowException("Permission denied", PERMISSION_DENIED)
+    filter_string = request_message.filter_string or None
+    # One grants query decides READ for every experiment the matching datasets are linked to.
+    can_read_experiment = _role_based_read_predicate(username, RESOURCE_TYPE_EXPERIMENT)
+    linked_experiment_ids = tracking_store.search_dataset_experiment_ids(
+        experiment_ids=experiment_ids, filter_string=filter_string
+    )
+    # The search itself requires every link of a dataset to be in the allowed list, so a
+    # link added after the lookup above hides the dataset instead of going unchecked.
+    return tracking_store.search_datasets(
+        experiment_ids=experiment_ids,
+        filter_string=filter_string,
+        max_results=request_message.max_results,
+        order_by=list(request_message.order_by) or None,
+        page_token=request_message.page_token or None,
+        allowed_experiment_ids=[
+            experiment_id
+            for experiment_id in linked_experiment_ids
+            if can_read_experiment(experiment_id)
+        ],
+    )
+
+
+def filter_search_evaluation_datasets(resp: Response) -> None:
+    # The store returns a dataset when any of its experiments is in the search scope, but
+    # reading one requires READ on all of them.
+    if sender_is_admin():
+        return
+
+    request_message = _get_request_message(
+        SearchEvaluationDatasets(),
+        schema={
+            "experiment_ids": [_assert_array],
+            "filter_string": [_assert_string],
+            "max_results": [_assert_intlike],
+            "order_by": [_assert_array],
+            "page_token": [_assert_string],
+        },
+    )
+    username = authenticate_request().username
+    tracking_store = _get_tracking_store()
+    response_message = SearchEvaluationDatasets.Response()
+
+    if isinstance(tracking_store, SqlAlchemyTrackingStore):
+        # Search again with the unreadable datasets left out of the query, so the page size
+        # and the page token are the same as if those datasets did not exist.
+        datasets = _search_readable_evaluation_datasets(tracking_store, request_message, username)
+        response_message.datasets.extend(d.to_proto() for d in datasets)
+        if datasets.token:
+            response_message.next_page_token = datasets.token
+        resp.data = message_to_json(response_message)
+        return
+
+    # Other stores cannot filter in the query: drop the unreadable datasets from the page.
+    parse_dict(resp.json, response_message)
+
+    # Datasets in one search usually share experiments, so look up each grant once.
+    @functools.cache
+    def can_read_experiment(experiment_id):
+        return _get_experiment_permission(experiment_id, username).can_read
+
+    def can_read_dataset(dataset_id):
+        # Same rule as _can_read_dataset: a missing or unlinked dataset is denied.
+        experiment_ids, _ = _experiment_permissions_for_dataset(dataset_id, username)
+        return bool(experiment_ids) and all(can_read_experiment(eid) for eid in experiment_ids)
+
+    def readable(datasets):
+        return [d for d in datasets if can_read_dataset(d.dataset_id)]
+
+    kept = readable(response_message.datasets)
+    if len(kept) == len(response_message.datasets):
+        return
+
+    # Refetch to fill the page, like the other search filters.
+    page_token = response_message.next_page_token
+    visited_tokens = set()
+    while len(kept) < request_message.max_results and page_token:
+        if page_token in visited_tokens:
+            raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
+        visited_tokens.add(page_token)
+        refetched = tracking_store.search_datasets(
+            experiment_ids=list(request_message.experiment_ids),
+            filter_string=request_message.filter_string or None,
+            max_results=request_message.max_results - len(kept),
+            order_by=list(request_message.order_by) or None,
+            page_token=page_token,
+        )
+        kept.extend(readable(d.to_proto() for d in refetched))
+        page_token = refetched.token or ""
+
+    del response_message.datasets[:]
+    response_message.datasets.extend(kept)
+    if page_token:
+        response_message.next_page_token = page_token
+    else:
+        response_message.ClearField("next_page_token")
+    resp.data = message_to_json(response_message)
 
 
 def validate_can_add_dataset_to_experiments():
@@ -6444,6 +7051,68 @@ def set_can_manage_experiment_permission(resp: Response):
     store.grant_user_permission(username, "experiment", experiment_id, MANAGE.name)
 
 
+def _record_schedule_owner(experiment_id: str, schedule_value: str) -> None:
+    """Bring an experiment's schedule owner in line with the schedule that was just saved.
+
+    A scheduled run calls its AI Gateway endpoint as the owner, since no request is being made
+    when it fires. The owner is whoever chose the endpoint, and stays the owner through later
+    edits for as long as the gateway would still let them call it. Once it would not -- or there
+    is no owner yet, or the schedule now names a different endpoint -- whoever is saving takes
+    over, provided they can call it themselves. Every save but a pause has already required that.
+    """
+    tracking_store = _get_tracking_store()
+    experiment = tracking_store.get_experiment(experiment_id)
+    endpoint_name = scheduled_detection_endpoint_name(schedule_value)
+    if not endpoint_name:
+        _forget_schedule_owner(experiment)
+        return
+    owner = read_detection_schedule_owner(experiment)
+    if (
+        owner is not None
+        and owner.endpoint_name == endpoint_name
+        and _user_can_use_gateway_endpoint(owner.username, endpoint_name)
+    ):
+        return
+    username = authenticate_request().username
+    if _user_can_use_gateway_endpoint(username, endpoint_name):
+        write_detection_schedule_owner(
+            tracking_store,
+            experiment_id,
+            DetectionScheduleOwner(username=username, endpoint_name=endpoint_name),
+        )
+
+
+def _forget_schedule_owner(experiment: Experiment) -> None:
+    if MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER in experiment.tags:
+        _get_tracking_store().delete_experiment_tag(
+            experiment.experiment_id, MLFLOW_ISSUE_DETECTION_SCHEDULE_OWNER
+        )
+
+
+def record_schedule_owner(resp: Response):
+    msg = _get_request_message(SetExperimentTag())
+    if msg.key == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+        _record_schedule_owner(msg.experiment_id, msg.value)
+
+
+def forget_schedule_owner(resp: Response):
+    # The owner was recorded for the schedule that has just been deleted. Left behind, it would
+    # speak for the next schedule saved on the same endpoint, whoever saved it.
+    if _get_request_param("key") == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+        experiment = _get_tracking_store().get_experiment(_get_request_param("experiment_id"))
+        _forget_schedule_owner(experiment)
+
+
+def set_up_created_experiment(resp: Response):
+    set_can_manage_experiment_permission(resp)
+    # An experiment can be created already carrying a schedule tag.
+    response_message = CreateExperiment.Response()
+    parse_dict(resp.json, response_message)
+    for tag in _get_request_message(CreateExperiment()).tags:
+        if tag.key == MLFLOW_ISSUE_DETECTION_SCHEDULE:
+            _record_schedule_owner(response_message.experiment_id, tag.value)
+
+
 def set_can_manage_registered_model_permission(resp: Response):
     # ``CreateRegisteredModel`` is shared with prompt creation; the response
     # carries the persisted ``mlflow.prompt.is_prompt`` tag, so we can classify
@@ -6551,6 +7220,16 @@ def list_roles():
                 "Parameter 'workspace' must be a non-empty string when provided."
             )
     roles = store.list_roles(workspaces) if workspaces else store.list_roles()
+    username = getattr(g, "mlflow_authenticated_user", None) or authenticate_request().username
+    user = store.get_user(username)
+    if not user.is_admin:
+        admin_workspaces = store.list_workspace_admin_workspaces(user.id)
+        roles = [
+            r
+            for r in roles
+            if r.workspace in admin_workspaces
+            or not _is_other_users_synthetic_role(r.name, user.id)
+        ]
     return jsonify({"roles": [r.to_json() for r in roles]})
 
 
@@ -6805,9 +7484,14 @@ def _withhold_denied_latest_versions(registered_models, username: str) -> bool:
     can_read = _rm_or_prompt_version_read_predicate(username)
     withheld = False
     for registered_model in registered_models:
-        if registered_model.latest_versions and not can_read(registered_model):
+        # Each alias names the version it resolves to, which `registered-models/alias` gates on the
+        # version tier, so the alias map is withheld together with the embedded versions.
+        if (registered_model.latest_versions or registered_model.aliases) and not can_read(
+            registered_model
+        ):
             withheld = True
             del registered_model.latest_versions[:]
+            del registered_model.aliases[:]
     return withheld
 
 
@@ -6838,43 +7522,217 @@ def redact_update_registered_model_versions(resp: Response) -> None:
     _redact_registered_model_response(resp, UpdateRegisteredModel.Response())
 
 
+def _search_row_key(row) -> tuple[str, str]:
+    return row.name, str(getattr(row, "version", ""))
+
+
+def _store_token_text(token: str | bytes | None) -> str:
+    # Stores return their offset tokens as bytes; requests and responses carry text.
+    return token.decode() if isinstance(token, bytes) else token or ""
+
+
+# The most rows a skip reads from the store in one search. Both registry searches allow it.
+_SEARCH_SKIP_PAGE_ROWS = SEARCH_REGISTERED_MODEL_MAX_RESULTS_THRESHOLD
+
+
+def _located_readable_rows(
+    first_page, first_token: str, first_size: int, next_token: str, fetch, can_read, next_size
+):
+    """
+    Yield each readable row of a registry search, in store order, with its ``_SearchLandmark``.
+
+    ``first_page`` is the store page of up to ``first_size`` rows that ``first_token`` leads to,
+    and ``next_token`` the one after it. ``fetch`` returns the page of a given size that a token
+    leads to, and ``next_size`` gives the size to ask for after a number of rows were yielded.
+    """
+    page = first_page
+    token = first_token
+    size = first_size
+    yielded = 0
+    visited_tokens = set()
+    while True:
+        for index, row in enumerate(page):
+            if can_read(row):
+                yielded += 1
+                yield row, _SearchLandmark(token, index, size, *_search_row_key(row))
+        if not next_token:
+            return
+        if next_token in visited_tokens:
+            raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
+        visited_tokens.add(next_token)
+        size = next_size(yielded)
+        page = fetch(next_token, size)
+        token = next_token
+        next_token = _store_token_text(page.token)
+
+
+def _rows_from_continuation(
+    located, continuation: _SearchContinuation, limit: int
+) -> list[tuple[Any, _SearchLandmark]]:
+    """
+    Up to ``limit`` of ``located``, the readable rows from the store's first page on, starting at
+    the continuation's landmark row, or at its offset when no row is the landmark.
+    """
+    landmark = continuation.landmark
+    landmark_key = landmark and (landmark.name, landmark.version)
+    from_offset = []
+    for position, item in enumerate(located):
+        if _search_row_key(item[0]) == landmark_key:
+            return [item, *itertools.islice(located, limit - 1)]
+        if position >= continuation.offset and len(from_offset) < limit:
+            from_offset.append(item)
+            # With no landmark to look for, the rows at the offset are the answer.
+            if landmark is None and len(from_offset) == limit:
+                break
+    return from_offset
+
+
+def _landmark_is_readable(landmark: _SearchLandmark, get_row, can_read) -> bool:
+    """Whether the landmark's row still exists and the caller may still read it."""
+    try:
+        row = get_row(landmark)
+    except MlflowException as e:
+        if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+            return False
+        raise
+    return can_read(row)
+
+
+def _keep_readable_page(
+    response_message,
+    rows,
+    fetch,
+    get_row,
+    can_read,
+    max_results: int,
+    store_max_results: int,
+    continuation: _SearchContinuation | None,
+    store_token: str,
+    username: str,
+) -> None:
+    """
+    Reduce a registry search response to the caller's page of readable rows.
+
+    ``continuation`` is ``_registry_search_continuation``, and ``store_token`` and
+    ``store_max_results`` the token and page size the handler searched with; ``max_results`` is
+    the page size the caller asked for. With a continuation, the page starts at its landmark, or
+    at its offset among the readable rows if the landmark is gone, and a token is returned only
+    when another readable row follows. The page, and whether a token follows it, depend only on
+    the rows the caller may read.
+
+    The landmark's store position saves reading the pages before it, and is used only while the
+    landmark row is still there. Rows moving in the store therefore cost a rescan, never a
+    different answer. ``get_row`` returns a landmark's row from the store, or raises
+    ``RESOURCE_DOES_NOT_EXIST``.
+
+    Rows before the offset are only counted. Where the store's tokens are row offsets, they are
+    read in pages of up to ``_SEARCH_SKIP_PAGE_ROWS``, whatever the caller's page size, so that
+    an offset costs a store search per that many rows and not one per row. Any other store is
+    searched in the caller's page size throughout, since its tokens may not outlive a change of
+    page size.
+    """
+    if continuation is None:
+        # The store returned only rows the caller may read, so its page and token are theirs.
+        readable = [row for row in rows if can_read(row)]
+        del rows[:]
+        rows.extend(readable)
+        return
+
+    page = list(rows)
+    landmark = continuation.landmark
+    if (
+        landmark is not None
+        and store_token == landmark.store_token
+        and landmark.index < len(page)
+        and _search_row_key(page[landmark.index]) == (landmark.name, landmark.version)
+        and can_read(page[landmark.index])
+    ):
+        located = _located_readable_rows(
+            page,
+            store_token,
+            store_max_results,
+            response_message.next_page_token,
+            fetch,
+            can_read,
+            lambda _yielded: max_results,
+        )
+        # One row past the page shows whether a readable row follows it.
+        window = list(
+            itertools.islice(
+                itertools.dropwhile(lambda item: item[1].index < landmark.index, located),
+                max_results + 1,
+            )
+        )
+    else:
+        skip_in_large_pages = continuation.offset > 0 and _registry_store_pages_by_offset()
+
+        def next_size(yielded: int) -> int:
+            if not skip_in_large_pages:
+                return max_results
+            # Past the offset's page, what is left to read is the way to a landmark that moved.
+            wanted = continuation.offset + max_results + 1 - yielded
+            return max(
+                max_results,
+                min(_SEARCH_SKIP_PAGE_ROWS, wanted) if wanted > 0 else _SEARCH_SKIP_PAGE_ROWS,
+            )
+
+        next_token = response_message.next_page_token
+        if store_token:
+            # The handler resumed at a position that no longer holds the landmark.
+            store_max_results = next_size(0)
+            first = fetch(None, store_max_results)
+            page = list(first)
+            next_token = _store_token_text(first.token)
+        if landmark is not None and not _landmark_is_readable(landmark, get_row, can_read):
+            # No search returns a row that is gone or unreadable. The offset answers, and looking
+            # for the row anyway would read the listing to its end.
+            continuation = _SearchContinuation(continuation.offset)
+        window = _rows_from_continuation(
+            _located_readable_rows(
+                page, "", store_max_results, next_token, fetch, can_read, next_size
+            ),
+            continuation,
+            max_results + 1,
+        )
+
+    del rows[:]
+    rows.extend(
+        row.to_proto() if hasattr(row, "to_proto") else row for row, _ in window[:max_results]
+    )
+    if len(window) > max_results:
+        response_message.next_page_token = _encode_search_continuation(
+            continuation.offset + max_results, window[max_results][1], username
+        )
+    else:
+        response_message.ClearField("next_page_token")
+
+
 def filter_search_registered_models(resp: Response):
     if sender_is_admin():
         return
 
     response_message = SearchRegisteredModels.Response()
     parse_dict(resp.json, response_message)
-
-    username = authenticate_request().username
-    can_read = _rm_or_prompt_read_predicate(username)
-
-    # filter out unreadable
-    for rm in list(response_message.registered_models):
-        if not can_read(rm):
-            response_message.registered_models.remove(rm)
-
-    # re-fetch to fill max results
     request_message = _get_request_message(SearchRegisteredModels())
-    filter_string = request_message.filter
-    visited_tokens = set()
-    while (
-        len(response_message.registered_models) < request_message.max_results
-        and response_message.next_page_token != ""
-    ):
-        if response_message.next_page_token in visited_tokens:
-            raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
-        visited_tokens.add(response_message.next_page_token)
-        refetched: PagedList[RegisteredModel] = (
-            _get_model_registry_store().search_registered_models(
-                filter_string=filter_string,
-                max_results=request_message.max_results - len(response_message.registered_models),
-                order_by=request_message.order_by,
-                page_token=response_message.next_page_token,
-            )
-        )
-        refetched_readable_proto = [rm.to_proto() for rm in refetched if can_read(rm)]
-        response_message.registered_models.extend(refetched_readable_proto)
-        response_message.next_page_token = refetched.token or ""
+    username = authenticate_request().username
+    continuation = _registry_search_continuation(request_message, versions=False)
+    _keep_readable_page(
+        response_message,
+        response_message.registered_models,
+        lambda token, max_results: _get_model_registry_store().search_registered_models(
+            filter_string=request_message.filter,
+            max_results=max_results,
+            order_by=request_message.order_by,
+            page_token=token,
+        ),
+        lambda landmark: _get_model_registry_store().get_registered_model(landmark.name),
+        _rm_or_prompt_read_predicate(username),
+        g._registry_search_max_results,
+        request_message.max_results,
+        continuation,
+        request_message.page_token,
+        username,
+    )
 
     # A row the caller may read can still embed versions the version tier withholds.
     _withhold_denied_latest_versions(response_message.registered_models, username)
@@ -6897,40 +7755,31 @@ def filter_search_model_versions(resp: Response):
 
     response_message = SearchModelVersions.Response()
     parse_dict(resp.json, response_message)
-
-    username = authenticate_request().username
-    can_read = _rm_or_prompt_version_read_predicate(username)
-
-    # filter out model versions whose parent model is unreadable
-    for mv in list(response_message.model_versions):
-        if not can_read(mv):
-            response_message.model_versions.remove(mv)
-
     request_message = _get_request_message(SearchModelVersions())
-    visited_tokens = set()
-    while (
-        len(response_message.model_versions) < request_message.max_results
-        and response_message.next_page_token != ""
-    ):
-        if response_message.next_page_token in visited_tokens:
-            raise MlflowException("Search backend repeated a pagination token.", INTERNAL_ERROR)
-        visited_tokens.add(response_message.next_page_token)
-        remaining = request_message.max_results - len(response_message.model_versions)
-        refetched = _get_model_registry_store().search_model_versions(
+    username = authenticate_request().username
+    continuation = _registry_search_continuation(request_message, versions=True)
+    _keep_readable_page(
+        response_message,
+        response_message.model_versions,
+        lambda token, max_results: _get_model_registry_store().search_model_versions(
             filter_string=request_message.filter,
-            max_results=remaining,
+            max_results=max_results,
             order_by=request_message.order_by,
-            page_token=response_message.next_page_token,
-        )
-        response_message.model_versions.extend(
-            version.to_proto() for version in refetched if can_read(version)
-        )
-        response_message.next_page_token = refetched.token or ""
+            page_token=token,
+        ),
+        lambda landmark: _get_model_registry_store().get_model_version(
+            landmark.name, landmark.version
+        ),
+        _rm_or_prompt_version_read_predicate(username),
+        g._registry_search_max_results,
+        request_message.max_results,
+        continuation,
+        request_message.page_token,
+        username,
+    )
 
     # A version the caller may read can still carry a denied run's or model's content.
-    _withhold_denied_version_siblings(
-        response_message.model_versions, authenticate_request().username
-    )
+    _withhold_denied_version_siblings(response_message.model_versions, username)
     resp.data = message_to_json(response_message)
 
 
@@ -7823,7 +8672,9 @@ def filter_list_artifacts_proxy(resp: Response) -> None:
 
 
 AFTER_REQUEST_PATH_HANDLERS = {
-    CreateExperiment: set_can_manage_experiment_permission,
+    CreateExperiment: set_up_created_experiment,
+    SetExperimentTag: record_schedule_owner,
+    DeleteExperimentTag: forget_schedule_owner,
     CreateRegisteredModel: set_can_manage_registered_model_permission,
     SearchLoggedModels: redact_search_logged_model_run_ids,
     DeleteRegisteredModel: delete_can_manage_registered_model_permission,
@@ -7856,6 +8707,7 @@ AFTER_REQUEST_PATH_HANDLERS = {
     BatchGetTraceInfos: redact_batch_trace_info_assessments,
     SearchTracesV3: redact_search_traces_v3_assessments,
     SearchModelVersions: filter_search_model_versions,
+    SearchEvaluationDatasets: filter_search_evaluation_datasets,
     GetRegisteredModel: redact_get_registered_model_versions,
     SearchRegisteredModels: filter_search_registered_models,
     UpdateRegisteredModel: redact_update_registered_model_versions,
@@ -8790,16 +9642,10 @@ def _basic_auth_credentials(request: StarletteRequest, request_path: str) -> tup
         auth = request.headers.get(MLFLOW_GATEWAY_AUTH_HEADER)
     if not auth:
         auth = request.headers.get("Authorization")
-    if not auth:
-        return None
-    try:
-        scheme, encoded = auth.split()
-        if scheme.lower() != "basic":
-            return None
-        username, _, password = base64.b64decode(encoded).decode("ascii").partition(":")
-    except Exception:
-        return None
-    return username, password
+    credentials = Authorization.from_header(auth)
+    if credentials and credentials.type == "basic":
+        return credentials.username, credentials.password
+    return None
 
 
 def _authenticate_internal_gateway_token(request: StarletteRequest) -> User | None:
@@ -8908,11 +9754,23 @@ def _authenticate_custom_for_fastapi(
             matching Flask ``_before_request`` failure semantics.
     """
     headers = dict(request.headers)
-    with app.test_request_context(
-        path=request.url.path,
-        method=request.method,
-        headers=headers,
-        query_string=request.url.query or "",
+    # Flask resolves the workspace before calling the auth function, but this bridge runs
+    # before the FastAPI middleware does, so bind it here for plugins that read it.
+    workspace = resolve_workspace_for_request_if_enabled(
+        get_routed_asgi_path(request), request.headers.get(WORKSPACE_HEADER_NAME)
+    )
+    with (
+        workspace_context.ServerWorkspaceContext(workspace.name if workspace else None),
+        app.test_request_context(
+            path=request.url.path,
+            method=request.method,
+            headers=headers,
+            query_string=request.url.query or "",
+            environ_overrides={
+                "wsgi.url_scheme": request.url.scheme,
+                **({"REMOTE_ADDR": request.client.host} if request.client else {}),
+            },
+        ),
     ):
         authorization = authenticate_request()
         if isinstance(authorization, Response):
@@ -9286,12 +10144,21 @@ def _mcp_path_targets_an_access_endpoint(parts: list[str]) -> bool:
 def _mcp_endpoint_filter_selects_version_status(filter_string: str) -> bool:
     if not filter_string:
         return False
-    from mlflow.utils.search_utils import SearchMCPAccessEndpointUtils
 
     try:
         parsed = SearchMCPAccessEndpointUtils.parse_search_filter(filter_string)
     except Exception:
         return True
+    return any(c.get("type") == "attribute" and c.get("key") == "status" for c in parsed)
+
+
+def _mcp_server_filter_selects_version_status(filter_string: str) -> bool:
+    try:
+        parsed = SearchMCPServerUtils.parse_search_filter(filter_string) if filter_string else []
+    except MlflowException:
+        # Unparsable: the scope step and the store parse it with the same parser and return 400
+        # before any row is read, so there is no status oracle to close here.
+        return False
     return any(c.get("type") == "attribute" and c.get("key") == "status" for c in parsed)
 
 
@@ -9363,6 +10230,12 @@ def _get_mcp_server_validator(
             # The cross-server endpoint search accepts the same version selectors as the per-server
             # one, so it vetoes on the same tier; it just has no server to anchor on.
             if parts[:1] == ["endpoints"] and await _mcp_request_selects_a_version(request):
+                return _mcp_version_tier_not_denied_in_workspace(username)
+            # The server search resolves `status` against the latest version, so filtering on it
+            # discloses version status that the response redaction withholds.
+            if not parts and _mcp_server_filter_selects_version_status(
+                request.query_params.get("filter_string") or ""
+            ):
                 return _mcp_version_tier_not_denied_in_workspace(username)
             return True
 
@@ -9535,6 +10408,14 @@ def _skill_after_delete(username: str, request: StarletteRequest) -> None:
 _MCP_VERSION_PASSENGER_FIELDS = ("resolved_version", "tools", "server_version", "server_alias")
 
 
+def _clear_mcp_version_passengers(endpoint: "dict[str, Any]") -> None:
+    for field in _MCP_VERSION_PASSENGER_FIELDS:
+        # Only clear what the payload already carries: the nested summary has no `tools`, and
+        # adding the key would change the response shape rather than redact it.
+        if field in endpoint:
+            endpoint[field] = None
+
+
 def _withhold_denied_mcp_version_passengers(
     endpoints: "list[dict[str, Any]]", username: str
 ) -> None:
@@ -9543,20 +10424,57 @@ def _withhold_denied_mcp_version_passengers(
         server_name = endpoint.get("server_name")
         if server_name not in denied:
             denied[server_name] = not _mcp_server_version_not_denied(username, server_name)
-        if not denied[server_name]:
-            continue
-        for field in _MCP_VERSION_PASSENGER_FIELDS:
-            # Only clear what the payload already carries: the nested summary has no `tools`, and
-            # adding the key would change the response shape rather than redact it.
-            if field in endpoint:
-                endpoint[field] = None
+        if denied[server_name]:
+            _clear_mcp_version_passengers(endpoint)
 
 
-def _withhold_denied_mcp_version_passengers_on_servers(
-    servers: "list[dict[str, Any]]", username: str
+def _withhold_mcp_server_version_fields(
+    server: "dict[str, Any]", description_sources: "dict[str, str | None]"
 ) -> None:
+    # The server resolves `description`, `icons`, `status` and `latest_version` from its latest
+    # version and embeds the alias map, so all of them are version data for a denied caller.
+    # Keep the description only when the handler reports it as the server's own: comparing it with
+    # the version's would answer a caller's guesses about the withheld value.
+    if description_sources.get(server.get("name")) != "server":
+        server["description"] = None
+    if icons := server.get("icons"):
+        server["icons"] = [icon for icon in icons if icon.get("source") != "version"] or None
+    server["latest_version"] = None
+    server["status"] = None
+    server["aliases"] = []
+    for endpoint in server.get("access_endpoints", []):
+        _clear_mcp_version_passengers(endpoint)
+
+
+def _mcp_server_carries_version_fields(
+    server: "dict[str, Any]", description_sources: "dict[str, str | None]"
+) -> bool:
+    if server.get("description") and description_sources.get(server.get("name")) != "server":
+        return True
+    if any(icon.get("source") == "version" for icon in server.get("icons") or []):
+        return True
+    if server.get("latest_version") or server.get("status") or server.get("aliases"):
+        return True
+    return any(
+        endpoint.get(field) is not None
+        for endpoint in server.get("access_endpoints") or []
+        for field in _MCP_VERSION_PASSENGER_FIELDS
+    )
+
+
+def _withhold_denied_mcp_version_fields_on_servers(
+    servers: "list[dict[str, Any]]", username: str, request: StarletteRequest
+) -> None:
+    description_sources = getattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, None) or {}
+    # Only resolve the tier when a response carries something to withhold. Every server here
+    # already passed its own gate and the version tier is wildcard grain only, so one workspace
+    # veto decides all of them and their nested endpoints.
+    if not any(
+        _mcp_server_carries_version_fields(server, description_sources) for server in servers
+    ) or _mcp_version_tier_not_denied_in_workspace(username):
+        return
     for server in servers:
-        _withhold_denied_mcp_version_passengers(server.get("access_endpoints", []), username)
+        _withhold_mcp_server_version_fields(server, description_sources)
 
 
 def _enrich_search_mcp_servers(username: str, body: bytes, request: StarletteRequest) -> bytes:
@@ -9566,7 +10484,7 @@ def _enrich_search_mcp_servers(username: str, body: bytes, request: StarletteReq
         server["allowed_actions"] = _permission_to_allowed_actions(
             _get_mcp_server_permission(server["name"], username)
         )
-    _withhold_denied_mcp_version_passengers_on_servers(servers, username)
+    _withhold_denied_mcp_version_fields_on_servers(servers, username, request)
     return json.dumps(data).encode()
 
 
@@ -9643,7 +10561,7 @@ def _get_job_route_validator(
     async def validator(username: str, request: StarletteRequest) -> bool:
         if job_id is None:
             return is_search
-        from mlflow.server.jobs import get_job
+        from mlflow.server.jobs import get_job  # clint: disable=redundant-lazy-import
 
         try:
             creator = get_job(job_id).creator
@@ -9778,10 +10696,17 @@ def _find_fastapi_validator(
     if unprefixed.startswith("/ajax-api/3.0/mlflow/assistant"):
         return _get_assistant_validator(unprefixed, method)
 
-    # `artifact_router` is not registered under `--static-prefix`, so this matches the
-    # raw path; prefixed artifact requests fall through to Flask, which owns their auth.
+    if unprefixed == "/mcp" and method != "OPTIONS" and MLFLOW_SERVER_ENABLE_MCP.get():
+        # Each tool's tracking operations then run their normal Flask auth hooks.
+        return _get_require_authentication_validator()
+
+    # `artifact_router` serves both the prefixed and the unprefixed paths under
+    # `--static-prefix`. Match the raw path first so an unprefixed request still
+    # resolves when the prefix overlaps the API path (e.g. `--static-prefix /api`).
     if _is_native_fastapi_proxy_artifact_path(path, method):
         return _get_fastapi_proxy_artifact_validator(path, method)
+    if _is_native_fastapi_proxy_artifact_path(unprefixed, method):
+        return _get_fastapi_proxy_artifact_validator(unprefixed, method)
 
     if is_mcp_server_api_path(path):
         return _get_mcp_server_validator(path)
@@ -9845,7 +10770,7 @@ def _filter_get_mcp_server(username: str, body: bytes, request: StarletteRequest
     if name := data.get("name"):
         perm = _get_mcp_server_permission(name, username)
         data["allowed_actions"] = _permission_to_allowed_actions(perm)
-    _withhold_denied_mcp_version_passengers(data.get("access_endpoints", []), username)
+    _withhold_denied_mcp_version_fields_on_servers([data], username, request)
     return json.dumps(data).encode()
 
 
@@ -10105,6 +11030,9 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
                     _get_mcp_server_permission(name, user.username)
                 ),
             )
+        if not user.is_admin:
+            # The MCP server handlers record each response description's provenance here.
+            setattr(request.state, MCP_SERVER_DESCRIPTION_SOURCES, {})
 
         # Pre-read request body for after-request handlers that need it (the
         # body is cached by Starlette so the route handler can still read it).
@@ -10262,6 +11190,7 @@ def create_app(app: Flask = app):
     # CSRF protection. it's important that this is a static key,
     # otherwise CSRF validation won't work across workers.
     app.secret_key = get_flask_server_secret_key()
+    get_page_token_encryption_key()
 
     # we only need to protect the CREATE_USER_UI route, since that's
     # the only browser-accessible route. the rest are client / REST

@@ -1,6 +1,7 @@
 from unittest import mock
 
 import pytest
+import sqlalchemy
 
 from mlflow.entities.mcp_server import MCPRemoteTransportType, MCPStatus, MCPTool
 from mlflow.entities.mcp_server_version import ConnectOptionSettings
@@ -1072,6 +1073,36 @@ def test_get_mcp_server_version_by_alias(store):
     assert sv.version == "1.0.0"
 
 
+def test_get_mcp_server_version_by_alias_holds_single_connection(store):
+    store.create_mcp_server_version(
+        _server_json("io.github.test/server", "1.0.0"), status=MCPStatus.ACTIVE
+    )
+    store.set_mcp_server_alias("io.github.test/server", "stable", "1.0.0")
+    active_connections = 0
+    peak_connections = 0
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        active_connections += 1
+        peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        active_connections -= 1
+
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        sv = store.get_mcp_server_version_by_alias("io.github.test/server", "stable")
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert sv.version == "1.0.0"
+    assert active_connections == 0
+    assert peak_connections == 1
+
+
 def test_get_mcp_server_version_by_latest_alias(store):
     store.create_mcp_server_version(
         _server_json("io.github.test/server", "1.0.0"), status=MCPStatus.ACTIVE
@@ -1153,7 +1184,7 @@ def test_update_mcp_server_version_invalid_transition(store):
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
 
 
-def test_update_mcp_server_version_status(store):
+def test_update_mcp_server_version_status_without_last_updated_by(store):
     store.create_mcp_server_version(_server_json())
     updated = store.update_mcp_server_version(
         "io.github.test/servererver", "1.0.0", status=MCPStatus.ACTIVE

@@ -18,9 +18,9 @@ from mlflow.server.security_utils import (
     is_allowed_host_header,
     is_api_endpoint,
     is_health_endpoint,
+    is_notebook_trace_renderer_asset,
     should_block_cors_request,
 )
-from mlflow.tracing.constant import TRACE_RENDERER_ASSET_PATH
 
 _logger = logging.getLogger(__name__)
 
@@ -110,7 +110,7 @@ def init_security_middleware(app: Flask) -> None:
         response.headers["X-Content-Type-Options"] = "nosniff"
 
         # Skip X-Frame-Options for notebook-trace-renderer to allow iframe embedding in Jupyter
-        is_notebook_renderer = request.path.startswith(TRACE_RENDERER_ASSET_PATH)
+        is_notebook_renderer = is_notebook_trace_renderer_asset(request.path)
 
         if x_frame_options and x_frame_options.upper() != "NONE" and not is_notebook_renderer:
             response.headers["X-Frame-Options"] = x_frame_options.upper()

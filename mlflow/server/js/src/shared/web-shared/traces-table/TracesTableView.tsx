@@ -16,7 +16,7 @@ import type {
   TraceSortColumnId,
   TraceTableColumn,
 } from './types';
-import { TracesTable } from './TracesTable';
+import { TracesTable, type TracesTableProps } from './TracesTable';
 import { TracesTableToolbar } from './TracesTableToolbar';
 import { TracesPaginationBar } from './TracesPaginationBar';
 import {
@@ -87,6 +87,7 @@ export interface TracesTableViewProps {
   columnHeaderActions?: Readonly<Partial<Record<string, TraceColumnHeaderAction>>>;
   /** Groups traces with a session id into collapsible session rows — forwarded to the table. */
   isGroupedBySession?: boolean;
+  getSessionTreePath?: TracesTableProps['getSessionTreePath'];
   /** Blanks session-level column aggregates when the page may not hold every trace of a session — forwarded to the table. */
   sessionsMayBeIncomplete?: boolean;
   /** Start a replacement search before rendering the table's loading rows. Default false. */
@@ -260,6 +261,7 @@ export const TracesTableView: React.FC<TracesTableViewProps> = (props: TracesTab
       onHideColumn={props.onHideColumn}
       columnHeaderActions={props.columnHeaderActions}
       isGroupedBySession={props.isGroupedBySession}
+      getSessionTreePath={props.getSessionTreePath}
       sessionsMayBeIncomplete={props.sessionsMayBeIncomplete}
       previewLineClamp={props.previewLineClamp}
       headerBottomOverlay={props.headerBottomOverlay}

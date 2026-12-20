@@ -489,4 +489,21 @@ describe('SampleScorerOutputPanelContainer', () => {
       expect(getDisabledTooltip()).toMatch(/not yet supported/i);
     });
   });
+
+  it('cancels the running evaluation when Cancel is clicked', () => {
+    const reset = jest.fn();
+    mockedUseEvaluateTraces.mockReturnValue([
+      mockEvaluateTraces,
+      { latestEvaluation: null, isLoading: true, error: null, reset },
+    ]);
+    renderComponent();
+
+    const { handleCancel } = mockedRenderer.mock.calls[mockedRenderer.mock.calls.length - 1][0];
+    reset.mockClear();
+    // The button calls it with its click event.
+    (handleCancel as (event: unknown) => void)({ type: 'click' });
+
+    // With no request key, `reset` cancels every running evaluation.
+    expect(reset.mock.calls).toEqual([[]]);
+  });
 });
