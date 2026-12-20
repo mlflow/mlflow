@@ -62,12 +62,6 @@ EXTRA_PYFUNC_SERVING_TEST_ARGS = (
     [] if _is_available_on_pypi("torch") else ["--env-manager", "local"]
 )
 
-# in pytorch >= 2.6.0, the `weights_only` kwarg default has been changed from
-# `False` to `True`. this can cause pickle deserialization errors when loading
-# models, unless the model classes have been explicitly marked as safe using
-# `torch.serialization.add_safe_globals()`
-ENABLE_LEGACY_DESERIALIZATION = Version(torch.__version__) >= Version("2.6.0")
-
 
 @pytest.fixture(scope="module")
 def data():
@@ -768,9 +762,7 @@ def test_load_pyfunc_loads_torch_model_using_pickle_module_specified_at_save_tim
         import_mock.side_effect = track_module_imports
         pyfunc.load_model(model_path)
 
-    expected_kwargs = {"pickle_module": custom_pickle_module}
-    if ENABLE_LEGACY_DESERIALIZATION:
-        expected_kwargs["weights_only"] = False
+    expected_kwargs = {"pickle_module": custom_pickle_module, "weights_only": False}
 
     torch_load_mock.assert_called_with(mock.ANY, **expected_kwargs)
     assert custom_pickle_module.__name__ in imported_modules
@@ -809,9 +801,7 @@ def test_load_model_loads_torch_model_using_pickle_module_specified_at_save_time
         import_mock.side_effect = track_module_imports
         pyfunc.load_model(model_uri=model_uri)
 
-    expected_kwargs = {"pickle_module": custom_pickle_module}
-    if ENABLE_LEGACY_DESERIALIZATION:
-        expected_kwargs["weights_only"] = False
+    expected_kwargs = {"pickle_module": custom_pickle_module, "weights_only": False}
 
     torch_load_mock.assert_called_with(mock.ANY, **expected_kwargs)
     assert custom_pickle_module.__name__ in imported_modules
@@ -1326,9 +1316,6 @@ def test_load_pt2_model_validation_does_not_disturb_concurrent_weights_only_load
     assert errors == []
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 def test_load_pt2_model_rejected_on_unverifiable_torch_when_pickle_deserialization_disallowed(
     model_path, data, monkeypatch
 ):
@@ -1499,9 +1486,7 @@ def test_load_model_to_device(sequential_model):
             model_info = mlflow.pytorch.log_model(
                 sequential_model, name="pytorch", serialization_format="pickle"
             )
-            model_config = {"device": "cuda"}
-            if ENABLE_LEGACY_DESERIALIZATION:
-                model_config["weights_only"] = False
+            model_config = {"device": "cuda", "weights_only": False}
 
             mlflow.pyfunc.load_model(model_uri=model_info.model_uri, model_config=model_config)
 
@@ -1564,9 +1549,6 @@ def test_log_model_with_datetime_input():
         np.testing.assert_array_almost_equal(pyfunc_model.predict(df), expected_result, decimal=4)
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 @pytest.mark.parametrize("scripted_model", [False])
 def test_save_and_load_exported_model(sequential_model, model_path, data, sequential_predicted):
     input_example = data[0].to_numpy(dtype=np.float32)
@@ -1589,9 +1571,6 @@ def test_save_and_load_exported_model(sequential_model, model_path, data, sequen
     )
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 def test_exported_model_infer_dynamic_dim(tmp_path):
     class MyModule(torch.nn.Module):
         def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -1646,9 +1625,6 @@ def test_exported_model_infer_dynamic_dim(tmp_path):
     )
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 @pytest.mark.parametrize("scripted_model", [False])
 def test_load_exported_model_check_device_mismatch(sequential_model, model_path):
     mlflow.pytorch.save_model(
@@ -1668,9 +1644,6 @@ def test_load_exported_model_check_device_mismatch(sequential_model, model_path)
         mlflow.pytorch.load_model(model_path, device="cuda")
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 def test_save_and_load_exported_model_with_multi_inputs(model_path):
 
     class CustomModel(torch.nn.Module):
@@ -1707,9 +1680,6 @@ def test_save_and_load_exported_model_with_multi_inputs(model_path):
     )
 
 
-@pytest.mark.skipif(
-    Version(torch.__version__) < Version("2.4"), reason="This test requires torch>=2.4"
-)
 @pytest.mark.parametrize("batch_size", [1, 2])
 def test_exported_model_with_small_batch_size_input_example(tmp_path, batch_size):
     # Regression test for https://github.com/mlflow/mlflow/pull/24494: a batch-size-1

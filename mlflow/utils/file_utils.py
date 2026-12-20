@@ -583,13 +583,26 @@ def parallelized_download_file_using_http_uri(
         # GCP files could be transcoded, in which case the range header is ignored.
         # Test if this is the case by downloading one chunk and seeing if it's larger than the
         # requested size. If yes, let that be the file; if not, continue downloading more chunks.
-        download_chunk(
-            range_start=chunk.start,
-            range_end=chunk.end,
-            headers=headers,
-            download_path=download_path,
-            http_uri=http_uri,
-        )
+        # Callers only retry chunks returned in `failed_downloads`, so retry the probe here.
+        num_retries = _MLFLOW_MPD_NUM_RETRIES.get()
+        for attempt in range(num_retries + 1):
+            try:
+                download_chunk(
+                    range_start=chunk.start,
+                    range_end=chunk.end,
+                    headers=headers,
+                    download_path=download_path,
+                    http_uri=http_uri,
+                    allow_ignored_range=True,
+                )
+                break
+            except Exception as e:
+                if attempt == num_retries:
+                    raise
+                _logger.debug(
+                    f"Failed to download chunk {chunk.index} for {chunk.path}: {e}. Retrying."
+                )
+                time.sleep(_MLFLOW_MPD_RETRY_INTERVAL_SECONDS.get())
         downloaded_size = os.path.getsize(download_path)
         # If downloaded size was equal to the chunk size it would have been downloaded serially,
         # so we don't need to consider this here

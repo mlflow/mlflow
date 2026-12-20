@@ -1,5 +1,6 @@
 import type { Assessment, ModelTrace, ModelTraceSpanNode } from '../ModelTrace.types';
 import { getTotalTokens, isV3ModelTraceInfo } from '../ModelTraceExplorer.utils';
+import { getSerializedExpectationValue } from '../assessments-pane/utils';
 import { formatExecutionDuration, spanTimeFormatter } from '../v2/timeline-tree/TimelineTree.utils';
 import { shouldEnableNewEvalRunsUi } from '../../../../common/utils/FeatureUtils';
 
@@ -102,7 +103,7 @@ const getAssessmentValueAndError = (assessment: Assessment): { value: unknown; e
       return { value: expectation.value };
     }
     if ('serialized_value' in expectation) {
-      return { value: expectation.serialized_value.value };
+      return { value: getSerializedExpectationValue(expectation.serialized_value.value) };
     }
   }
   return { value: undefined, error: assessment.error?.error_message ?? assessment.error?.error_code };

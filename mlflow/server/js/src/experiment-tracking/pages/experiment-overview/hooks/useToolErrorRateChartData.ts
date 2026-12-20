@@ -49,7 +49,8 @@ export function useToolErrorRateChartData({
   toolName,
   enabled = true,
 }: UseToolErrorRateChartDataProps & { enabled?: boolean }): UseToolErrorRateChartDataResult {
-  const { experimentIds, startTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets } = useOverviewChartContext();
+  const { experimentIds, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets } =
+    useOverviewChartContext();
 
   // Filter for TOOL type spans (no per-tool filter — all tools share one cached query)
   const toolFilters = useMemo(() => [createSpanFilter(SpanFilterKey.TYPE, SpanType.TOOL)], []);
@@ -57,7 +58,7 @@ export function useToolErrorRateChartData({
   // Query span counts grouped by status and time bucket
   const { data, isLoading, error } = useTraceMetricsQuery({
     experimentIds,
-    startTimeMs,
+    startTimeMs: timeSeriesStartTimeMs,
     endTimeMs,
     viewType: MetricViewType.SPANS,
     metricName: SpanMetricKey.SPAN_COUNT,
