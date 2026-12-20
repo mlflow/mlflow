@@ -5,6 +5,7 @@ import { rest } from 'msw';
 
 import { shouldEnableNewEvalRunsUi } from '../../../../common/utils/FeatureUtils';
 import { useNavigate } from '../../../../common/utils/RoutingUtils';
+import { fetchDatasetTraces } from '../../experiment-evaluation-datasets/hooks/useFetchTraces';
 import { RoutePaths } from '../../../routes';
 import { setupServer } from '../../../../common/utils/setup-msw';
 import type { Dataset } from '../hooks/useDatasetsQueries';
@@ -20,6 +21,13 @@ jest.mock('../../../../common/utils/FeatureUtils', () => ({
 
 // The record editor loads monaco, which jest can't resolve; these tests only need the panel around it.
 jest.mock('./LazyJsonRecordEditor', () => ({ LazyJsonRecordEditor: () => null }));
+
+jest.mock('../../experiment-evaluation-datasets/hooks/useFetchTraces', () => ({ fetchDatasetTraces: jest.fn() }));
+jest.mock('../../../components/SelectTracesModal', () => ({
+  SelectTracesModal: ({ onSuccess }: { onSuccess: (traceIds: string[]) => void }) => (
+    <button onClick={() => onSuccess(['tr-demo'])}>Import selected trace</button>
+  ),
+}));
 
 const dataset = { dataset_id: 'ds-1', name: 'Support eval', create_time: '2026-01-01T00:00:00Z' } as Dataset;
 
@@ -123,6 +131,7 @@ describe('DatasetDetailPageContent evaluation runs panel', () => {
     expect(await screen.findByRole('complementary', { name: 'Evaluation Runs' })).toBeInTheDocument();
 
     await user.click(await screen.findByRole('button', { name: /Add record/i }));
+    await user.click(screen.getByRole('menuitem', { name: 'Manually' }));
     expect(await screen.findByRole('complementary', { name: 'New dataset record' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Browser back' }));
@@ -170,4 +179,43 @@ test('shows record selection actions below the table, clears rows, and confirms 
   await user.click(within(confirmation).getByRole('button', { name: 'Delete' }));
   await waitFor(() => expect(deletedIds).toEqual(['r-1']));
   await waitFor(() => expect(selectedRecords).not.toBeInTheDocument());
+});
+
+test('adds a trace to an empty dataset and refreshes the records table', async () => {
+  let records: unknown[] = [];
+  let savedRecords: unknown[] = [];
+  jest.mocked(fetchDatasetTraces).mockResolvedValueOnce([
+    {
+      info: { request_id: 'tr-demo' },
+      data: { spans: [{ inputs: { question: 'From a trace' } }] },
+    } as Awaited<ReturnType<typeof fetchDatasetTraces>>[number],
+  ]);
+  server.use(
+    rest.get(/\/ajax-api\/3\.0\/mlflow\/datasets\/ds-1\/records/, (_req, res, ctx) =>
+      res(ctx.json({ records: JSON.stringify(records) })),
+    ),
+    rest.post(/\/ajax-api\/3\.0\/mlflow\/datasets\/ds-1\/records$/, async (req, res, ctx) => {
+      const body = await req.json<{ records: string }>();
+      savedRecords = JSON.parse(body.records);
+      records = [{ dataset_record_id: 'r-imported', inputs: { question: 'From a trace' } }];
+      return res(ctx.json({ inserted_count: 1, updated_count: 0 }));
+    }),
+  );
+  const user = userEvent.setup();
+  renderContent();
+
+  expect(await screen.findByText('Add dataset records')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Add record' }));
+  await user.click(screen.getByRole('menuitem', { name: 'From traces' }));
+  await user.click(await screen.findByRole('button', { name: 'Import selected trace' }));
+
+  expect(await screen.findByRole('checkbox', { name: 'Select record r-imported' })).toBeInTheDocument();
+  expect(fetchDatasetTraces).toHaveBeenCalledWith(['tr-demo']);
+  expect(savedRecords).toEqual([
+    {
+      inputs: { question: 'From a trace' },
+      expectations: {},
+      source: { source_type: 'TRACE', source_data: { trace_id: 'tr-demo' } },
+    },
+  ]);
 });

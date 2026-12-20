@@ -1,5 +1,5 @@
 import { Button, Modal, Tooltip } from '@databricks/design-system';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { FormattedMessage } from 'react-intl';
 import { useParams } from '../../common/utils/RoutingUtils';
 import Routes from '../routes';
@@ -42,6 +42,9 @@ interface SelectTracesModalProps {
   customDefaultSelectedColumns?: (column: TracesTableColumn) => boolean;
   initialTraceIdsSelected?: string[];
   defaultGroupBySession?: boolean;
+  title?: ReactNode;
+  renderConfirmLabel?: (count: number) => ReactNode;
+  isSubmitting?: boolean;
 }
 
 const SelectTracesModalImpl = ({
@@ -51,6 +54,9 @@ const SelectTracesModalImpl = ({
   customDefaultSelectedColumns,
   initialTraceIdsSelected = [],
   defaultGroupBySession = false,
+  title,
+  renderConfirmLabel,
+  isSubmitting = false,
 }: SelectTracesModalProps) => {
   const { experimentId } = useParams();
   const timeRange = useMonitoringFiltersTimeRange();
@@ -131,15 +137,21 @@ const SelectTracesModalImpl = ({
   return (
     <Modal
       visible
-      title={<FormattedMessage defaultMessage="Select traces" description="Title for the select traces modal" />}
+      title={
+        title ?? <FormattedMessage defaultMessage="Select traces" description="Title for the select traces modal" />
+      }
       componentId="mlflow.experiment-scorers.form.select-traces-modal"
-      onCancel={onClose}
+      onCancel={isSubmitting ? undefined : onClose}
       css={{ width: '90% !important' }}
       size="wide"
       verticalSizing="maxed_out"
       footer={
         <>
-          <Button componentId="mlflow.experiment-scorers.form.select-traces-modal.cancel" onClick={onClose}>
+          <Button
+            componentId="mlflow.experiment-scorers.form.select-traces-modal.cancel"
+            onClick={onClose}
+            disabled={isSubmitting}
+          >
             <FormattedMessage defaultMessage="Cancel" description="Cancel button in the select traces modal" />
           </Button>
           <Tooltip
@@ -158,13 +170,16 @@ const SelectTracesModalImpl = ({
               componentId="mlflow.experiment-scorers.form.select-traces-modal.ok"
               type="primary"
               onClick={handleOk}
-              disabled={selectedCount === 0 || isMaxTraceCountReached}
+              disabled={selectedCount === 0 || isMaxTraceCountReached || isSubmitting}
+              loading={isSubmitting}
             >
-              <FormattedMessage
-                defaultMessage="Select ({count})"
-                description="Confirm button in the select traces modal showing number of selected traces"
-                values={{ count: selectedCount }}
-              />
+              {renderConfirmLabel?.(selectedCount) ?? (
+                <FormattedMessage
+                  defaultMessage="Select ({count})"
+                  description="Confirm button in the select traces modal showing number of selected traces"
+                  values={{ count: selectedCount }}
+                />
+              )}
             </Button>
           </Tooltip>
         </>

@@ -2127,12 +2127,12 @@ def test_set_evaluation_dataset_tags():
         )
 
 
-def test_delete_dataset_tag():
+@pytest.mark.parametrize("key", ["a/b?#%", "/leading", "", ".", ".."])
+def test_delete_dataset_tag(key):
     creds = MlflowHostCreds("https://test-server")
     store = RestStore(lambda: creds)
 
     dataset_id = "d-1234567890abcdef1234567890abcdef"
-    key = "deprecated_tag"
 
     with mock.patch.object(store, "_call_endpoint") as mock_call:
         mock_call.return_value = mock.Mock()
@@ -2143,9 +2143,30 @@ def test_delete_dataset_tag():
 
         mock_call.assert_called_once_with(
             DeleteDatasetTag,
-            None,
-            endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/tags/{key}",
+            message_to_json(DeleteDatasetTag(key=key)),
+            endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/tags",
         )
+
+
+@pytest.mark.parametrize(
+    ("key", "encoded_key"),
+    [
+        ("deprecated_tag", "deprecated_tag"),
+        ("a#b?c", "a%23b%3Fc"),
+        ("%2F", "%252F"),
+        ("space key", "space%20key"),
+        ("資料", "%E8%B3%87%E6%96%99"),
+    ],
+)
+def test_delete_dataset_tag_legacy_endpoint(key, encoded_key):
+    store = RestStore(lambda: MlflowHostCreds("https://test-server"))
+    with mock.patch.object(store, "_call_endpoint") as mock_call:
+        store.delete_dataset_tag("d-test", key)
+    mock_call.assert_called_once_with(
+        DeleteDatasetTag,
+        None,
+        endpoint=f"/api/3.0/mlflow/datasets/d-test/tags/{encoded_key}",
+    )
 
 
 def test_dataset_apis_blocked_in_databricks():

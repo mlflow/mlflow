@@ -163,9 +163,17 @@
     "defaultMessage": "Are you sure you want to delete {count, plural, one {# trace} other {# traces}}? This action cannot be undone.",
     "description": "Body for the V4 traces bulk-delete confirmation modal"
   },
+  "+YhKtR": {
+    "defaultMessage": "Existing records with the same inputs were updated.",
+    "description": "Trace import success toast detail when matching evaluation dataset records were updated"
+  },
   "+a87Om": {
     "defaultMessage": "{count, plural, one {# question} other {# questions}} selected",
     "description": "Queue settings: questions dropdown selected-count summary"
+  },
+  "+abfDD": {
+    "defaultMessage": "No timeouts in the latest scan",
+    "description": "Experiment issues tab > Example of a repeated failure no longer detected"
   },
   "+cu+Ai": {
     "defaultMessage": "traces",
@@ -919,6 +927,10 @@
     "defaultMessage": "User",
     "description": "Label for the user id section"
   },
+  "13ogNi": {
+    "defaultMessage": "Stay fixed",
+    "description": "Experiment issues tab > Intro preview > Monitor for recurrence phase tab"
+  },
   "13uH6N": {
     "defaultMessage": "Complete or remove unsupported filters before applying.",
     "description": "Invalid or incomplete comparison trace filter"
@@ -986,6 +998,10 @@
   "1G2CPT": {
     "defaultMessage": "View prompt {promptName} version {promptVersion}",
     "description": "Accessible label for a link that opens the prompt version an evaluation run is linked to"
+  },
+  "1GOTlj": {
+    "defaultMessage": "Select all judges",
+    "description": "Checkbox for selecting all visible judges"
   },
   "1HAiNw": {
     "defaultMessage": "Comparison run",
@@ -1366,6 +1382,10 @@
   "2Rybee": {
     "defaultMessage": "Reviewers",
     "description": "Create review queue: reviewers field label"
+  },
+  "2S1iAN": {
+    "defaultMessage": "The selected traces are unavailable or have no record inputs.",
+    "description": "Detail when none of the traces selected for import can become evaluation dataset records"
   },
   "2Us2jl": {
     "defaultMessage": "X axis",
@@ -1762,6 +1782,10 @@
   "3kAPak": {
     "defaultMessage": "{totalCount}+ runs loaded",
     "description": "Count of loaded evaluation runs when more pages remain"
+  },
+  "3lG5Ao": {
+    "defaultMessage": "Could not update these judges: {names}.",
+    "description": "Error showing which judges failed in a bulk operation"
   },
   "3n3aRM": {
     "defaultMessage": "Total cost",
@@ -2162,6 +2186,10 @@
   "4qjOWx": {
     "defaultMessage": "Tools",
     "description": "Section header for tool definitions inside the playground settings drawer"
+  },
+  "4teUQ8": {
+    "defaultMessage": "Add traces to dataset",
+    "description": "Title of the trace picker for adding records to an unnamed evaluation dataset"
   },
   "4tpkvx": {
     "defaultMessage": "Show change from baseline",
@@ -3447,6 +3475,10 @@
     "defaultMessage": "Time (Wall)",
     "description": "Radio button option to choose the time wall control option for the X-axis for metric graph on the experiment runs"
   },
+  "8fqD3r": {
+    "defaultMessage": "Add record",
+    "description": "Menu for adding records to an evaluation dataset"
+  },
   "8ggGk8": {
     "defaultMessage": "Build a continuous quality loop in 4 steps",
     "description": "Quality loop title"
@@ -4579,6 +4611,10 @@
     "defaultMessage": "Source digest",
     "description": "Eval run detail: digest of the evaluated agent function source code"
   },
+  "C4Fw+t": {
+    "defaultMessage": "Delete judges",
+    "description": "Title of the bulk judge deletion confirmation"
+  },
   "C4y1fv": {
     "defaultMessage": "-∞",
     "description": "Label displaying negative infinity symbol displayed on a plot UI element"
@@ -4834,6 +4870,10 @@
   "CjBv5h": {
     "defaultMessage": "Approve pending request",
     "description": "Title for a model version stage transition modal when approving a pending request"
+  },
+  "CjdUp4": {
+    "defaultMessage": "Delete {count, plural, one {# selected judge} other {# selected judges}}? This action cannot be undone.",
+    "description": "Confirmation before deleting selected judges"
   },
   "Cjq57+": {
     "defaultMessage": "Tools",
@@ -6362,10 +6402,6 @@
   "HnGOwk": {
     "defaultMessage": "Registered models",
     "description": "Title for the registered models section on the run details page"
-  },
-  "HnSLPT": {
-    "defaultMessage": "Add record",
-    "description": "Primary button text for adding a new dataset record on the V2 dataset records page"
   },
   "HnTIOq": {
     "defaultMessage": "Session",
@@ -8107,6 +8143,10 @@
     "defaultMessage": "Remove chart context",
     "description": "Accessible label for removing selected chart context from the Overview prompt"
   },
+  "NCyt3Y": {
+    "defaultMessage": "Add traces to {name}",
+    "description": "Title of the trace picker for adding records to a named evaluation dataset"
+  },
   "NDEhn/": {
     "defaultMessage": "Configure chart",
     "description": "Experiment tracking > runs charts > cards > RunsChartsDifferenceChartCard > configure chart button"
@@ -8186,6 +8226,10 @@
   "NN0ScV": {
     "defaultMessage": "Comparing {numRuns} Runs from 1 Experiment",
     "description": "Breadcrumb title for compare runs page with single experiment"
+  },
+  "NNFC9G": {
+    "defaultMessage": "Delete",
+    "description": "Confirm deletion of selected judges"
   },
   "NPlcrl": {
     "defaultMessage": "Clear filters",
@@ -8282,6 +8326,10 @@
   "NfKgNa": {
     "defaultMessage": "Win",
     "description": "Label for a winning pairwise preference assessment"
+  },
+  "Ngw29g": {
+    "defaultMessage": "{count, plural, one {# judge selected} other {# judges selected}}",
+    "description": "Selected judge count in the bulk actions toolbar"
   },
   "NhEmyj": {
     "defaultMessage": "Training runs",
@@ -9122,6 +9170,10 @@
   "Q7MSrQ": {
     "defaultMessage": "Hide finished runs",
     "description": "Menu option for hiding all finished runs in the evaluation runs table"
+  },
+  "Q8ewOs": {
+    "defaultMessage": "Add a timeout to availability searches",
+    "description": "Experiment issues tab > Example fix for a repeated tool failure"
   },
   "QAYpoR": {
     "defaultMessage": "Dataset",
@@ -11131,6 +11183,10 @@
     "defaultMessage": "Cancel",
     "description": "Cancel button label on the delete-custom-view modal"
   },
+  "WFy8cz": {
+    "defaultMessage": "Stop monitoring",
+    "description": "Bulk action stopping automatic evaluation"
+  },
   "WGN2f3": {
     "defaultMessage": "Register model",
     "description": "Run page > Header > Register model dropdown > Button label when some models are not registered"
@@ -11923,6 +11979,10 @@
     "defaultMessage": "Time",
     "description": "Header for the traces table start-time column"
   },
+  "YhInSl": {
+    "defaultMessage": "Saved {count, plural, one {# trace} other {# traces}} to the dataset",
+    "description": "Success toast when traces are added to the open evaluation dataset"
+  },
   "Yhydp3": {
     "defaultMessage": "Relevance",
     "description": "Evaluation results > known type of evaluation result assessment > relevance assessment. Used to indicate if the result is relevant to query in context of LLMs evaluation. Label displayed if user provided custom value, e.g. \"Relevance: moderate\""
@@ -12291,6 +12351,10 @@
     "defaultMessage": "Outputs",
     "description": "Model trace explorer > selected span > outputs header"
   },
+  "Ztv9o4": {
+    "defaultMessage": "From traces",
+    "description": "Menu item that opens the trace picker to add records to an evaluation dataset"
+  },
   "ZvJTXB": {
     "defaultMessage": "No tables selected",
     "description": "Experiment page > artifact compare view > empty state for no tables selected > title"
@@ -12406,10 +12470,6 @@
   "aIP7Kb": {
     "defaultMessage": "Cancel",
     "description": "Cancel button text for confirmation pop-up to delete a tag from\n                     table in MLflow"
-  },
-  "aJoAu+": {
-    "defaultMessage": "Add record",
-    "description": "Primary button text for adding a new dataset record from the empty state"
   },
   "aKLV4O": {
     "defaultMessage": "{count} {unit}",
@@ -12995,6 +13055,10 @@
     "defaultMessage": "YAML",
     "description": "Label for the YAML render mode dropdown item in the model trace explorer inputs/outputs section"
   },
+  "c8ZP/l": {
+    "defaultMessage": "Manually",
+    "description": "Menu item that opens the manual dataset record editor"
+  },
   "cAKSkQ": {
     "defaultMessage": "Select a cell to display preview",
     "description": "Experiment page > table view > preview sidebar > nothing selected"
@@ -13034,6 +13098,10 @@
   "cEwSR8": {
     "defaultMessage": "Maximum number of language tokens returned from evaluation.",
     "description": "Experiment page > prompt lab > max tokens parameter help text"
+  },
+  "cG3WWQ": {
+    "defaultMessage": "Availability searches time out",
+    "description": "Experiment issues tab > Example issue found in traces"
   },
   "cHCKza": {
     "defaultMessage": "{minutes}m ago",
@@ -13599,6 +13667,10 @@
     "defaultMessage": "Added or updated records in {count, plural, one {# dataset} other {# datasets}}",
     "description": "Success toast on the playground when adding the prompt created a record in some datasets and updated a record with the same inputs in others"
   },
+  "e/7wF1": {
+    "defaultMessage": "From traces (single-turn datasets only)",
+    "description": "Disabled trace import action for a multi-turn evaluation dataset"
+  },
   "e/mGnD": {
     "defaultMessage": "Variables",
     "description": "Title of the playground variables drawer"
@@ -13863,6 +13935,10 @@
     "defaultMessage": "Hide finished runs",
     "description": "Menu option for hiding all finished runs in the experiment view runs compare mode"
   },
+  "eisBIW": {
+    "defaultMessage": "Delete",
+    "description": "Bulk action to delete selected judges"
+  },
   "ej31kf": {
     "defaultMessage": "URL",
     "description": "Remote URL label"
@@ -13882,6 +13958,10 @@
   "ekqDlR": {
     "defaultMessage": "Model version alias created",
     "description": "Webhook event label"
+  },
+  "elLZ4m": {
+    "defaultMessage": "Example issue detection workflow",
+    "description": "Experiment issues tab > Accessible label for the intro preview phases"
   },
   "els8zw": {
     "defaultMessage": "Exit full screen",
@@ -14038,6 +14118,10 @@
   "fCT8Fj": {
     "defaultMessage": "Saved to this experiment. Anyone with access can open this view from the link or the Views list.",
     "description": "Confirmation shown after saving an experiment view, explaining that the link opens the saved view"
+  },
+  "fDIfoP": {
+    "defaultMessage": "Could not add traces",
+    "description": "Title for an error adding selected traces to an evaluation dataset"
   },
   "fEmW0O": {
     "defaultMessage": "Couldn't load evaluation runs",
@@ -14451,6 +14535,10 @@
     "defaultMessage": "No inputs logged",
     "description": "Evaluation review > input section > no values"
   },
+  "gQ7/xV": {
+    "defaultMessage": "After you ship the fix, mark the issue resolved. Run detection again to watch for recurrence.",
+    "description": "Experiment issues tab > Intro preview > Monitor for recurrence phase"
+  },
   "gQB+Vs": {
     "defaultMessage": "{count, plural, =1 {1 second} other {# seconds}} ago",
     "description": "Time duration in seconds"
@@ -14470,6 +14558,10 @@
   "gST1At": {
     "defaultMessage": "Key",
     "description": "Label for the key field for tags in the GenAI Traces Table Filter form"
+  },
+  "gT0JrU": {
+    "defaultMessage": "Skipped {count, plural, one {# incomplete trace} other {# incomplete traces}}.",
+    "description": "Trace import success toast detail for unavailable or incomplete traces skipped during import"
   },
   "gTBNSD": {
     "defaultMessage": "Operator",
@@ -15739,6 +15831,10 @@
     "defaultMessage": "You can also <link>register it to the model registry</link> to version control",
     "description": "Sub text to tell the users where one can go to register the model artifact"
   },
+  "jtI0WD": {
+    "defaultMessage": "Example",
+    "description": "Experiment issues tab > Identifies a fictional example in the first-run preview"
+  },
   "jtgFGq": {
     "defaultMessage": "Added to {count, plural, one {# dataset} other {# datasets}}",
     "description": "Success toast on the playground after adding the current prompt to several evaluation datasets"
@@ -15974,6 +16070,10 @@
   "kTkJkb": {
     "defaultMessage": "Parallel coordinates chart does not support aggregated string values. Use other parameters or disable run grouping to continue.",
     "description": "Experiment page > compare runs > parallel coordinates chart configuration modal > unsupported string values warning"
+  },
+  "kUHdUm": {
+    "defaultMessage": "Detect",
+    "description": "Experiment issues tab > Intro preview > Detect phase tab"
   },
   "kV2Dw/": {
     "defaultMessage": "Load model as a PyFuncModel.",
@@ -16959,6 +17059,10 @@
     "defaultMessage": "Show all parent spans",
     "description": "Checkbox label for a setting that enables showing all parent spans in the trace explorer regardless of filter conditions."
   },
+  "nZeAS6": {
+    "defaultMessage": "Add ({count})",
+    "description": "Confirm button in the dataset trace picker, showing the number of selected traces"
+  },
   "naMdqM": {
     "defaultMessage": "{run} has no comparable scorer results with baseline {baseline}.",
     "description": "Comparison fallback sentence for a run missing common scorers"
@@ -17379,6 +17483,10 @@
     "defaultMessage": "Display metric types",
     "description": "Session turn settings submenu for visible metrics"
   },
+  "oxyDhb": {
+    "defaultMessage": "Fix",
+    "description": "Experiment issues tab > Intro preview > Fix phase tab"
+  },
   "oy2LTl": {
     "defaultMessage": "Filter",
     "description": "Label for the span filters popover in the trace explorer."
@@ -17554,6 +17662,10 @@
   "pVF+2s": {
     "defaultMessage": "Show less",
     "description": "Label for a link that shows less tags when clicked"
+  },
+  "pWqqnB": {
+    "defaultMessage": "Select judge {name}",
+    "description": "Checkbox to select a judge for bulk actions"
   },
   "pYUr49": {
     "defaultMessage": "What do you want the scorer to evaluate?",
@@ -18234,6 +18346,10 @@
   "rY00Iw": {
     "defaultMessage": "Add filter",
     "description": "Button to add a new filter in the tags filter popover for experiments page search by tags"
+  },
+  "rY70Ho": {
+    "defaultMessage": "Review the evidence and copy the suggested fix prompt into your coding agent.",
+    "description": "Experiment issues tab > Intro preview > Fix phase"
   },
   "rYM3s1": {
     "defaultMessage": "Source:",
@@ -19167,6 +19283,10 @@
     "defaultMessage": "Description",
     "description": "Run page > Overview > Description section > Section title"
   },
+  "uj6yoA": {
+    "defaultMessage": "Start monitoring (100%)",
+    "description": "Bulk action starting automatic evaluation for eligible judges at full sampling"
+  },
   "ujm55z": {
     "defaultMessage": "Finished",
     "description": "Run page > Overview > Run status cell > Value for finished state"
@@ -19366,6 +19486,10 @@
   "vM/qUz": {
     "defaultMessage": "Source",
     "description": "Column label for source"
+  },
+  "vNJ0k9": {
+    "defaultMessage": "Clear selection",
+    "description": "Button clearing the selected judges"
   },
   "vNRmQa": {
     "defaultMessage": "using Notebook",
@@ -19854,6 +19978,10 @@
   "wkUHeA": {
     "defaultMessage": "Columns",
     "description": "Aria label for the eval-runs columns button"
+  },
+  "wn65hK": {
+    "defaultMessage": "Issue detection groups repeated tool failures and shows traces with examples.",
+    "description": "Experiment issues tab > Intro preview > Detect phase"
   },
   "womPSY": {
     "defaultMessage": "Session",

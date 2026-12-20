@@ -9118,7 +9118,16 @@ def _set_dataset_tags_handler(dataset_id):
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-def _delete_dataset_tag_handler(dataset_id, key):
+def _delete_dataset_tag_handler(dataset_id, key=None):
+    if key is None:
+        request_message = _get_request_message(
+            DeleteDatasetTag(),
+            schema={"key": [_assert_string]},
+        )
+        if not request_message.HasField("key"):
+            raise MlflowException.invalid_parameter_value(missing_value("key"))
+        key = request_message.key
+
     _get_tracking_store().delete_dataset_tag(
         dataset_id=dataset_id,
         key=key,

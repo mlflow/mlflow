@@ -425,15 +425,7 @@ export const ModelTraceExplorerFieldRenderer = ({
         );
       }
     }
-    return (
-      <ModelTraceExplorerTextFieldRenderer
-        title={title}
-        value={String(parsedData)}
-        searchFilter={searchFilter}
-        activeMatch={activeMatch}
-        containsActiveMatch={containsActiveMatch}
-      />
-    );
+    return <ModelTraceExplorerTextFieldRenderer title={title} value={String(parsedData)} />;
   }
 
   if (isChatTools) {
