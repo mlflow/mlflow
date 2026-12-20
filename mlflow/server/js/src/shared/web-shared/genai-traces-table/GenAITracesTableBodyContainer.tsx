@@ -259,7 +259,7 @@ const GenAITracesTableBodyContainerImpl: React.FC<React.PropsWithChildren<GenAIT
               position: 'relative',
             }}
           >
-            <AssessmentSchemaContextProvider assessments={assessments}>
+            <AssessmentSchemaContextProvider assessments={assessments} experimentId={experimentId}>
               <GenAiTracesTableBody
                 experimentId={experimentId}
                 selectedColumns={selectedColumns}

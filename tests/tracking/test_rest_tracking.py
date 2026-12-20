@@ -30,6 +30,7 @@ from mlflow.entities import (
     DatasetInput,
     FallbackConfig,
     FallbackStrategy,
+    Feedback,
     GatewayEndpointModelConfig,
     GatewayModelLinkageType,
     GatewayResourceType,
@@ -3723,6 +3724,53 @@ def test_assessments_end_to_end(mlflow_client):
             f"{mlflow_client.tracking_uri}/api/3.0/mlflow/traces/{trace_info.request_id}/assessments/{aid}"
         )
         assert delete_resp.status_code == 200
+
+
+def test_int_feedback_keeps_its_value_through_tracking_server(mlflow_client):
+    mlflow.set_tracking_uri(mlflow_client.tracking_uri)
+    experiment_id = mlflow_client.create_experiment("int_feedback_test")
+    trace_info = mlflow_client.start_trace(name="test_trace", experiment_id=experiment_id)
+    mlflow_client.end_trace(request_id=trace_info.request_id)
+    mlflow.flush_trace_async_logging()
+    trace_id = trace_info.request_id
+
+    def read_values():
+        return {a.name: a.value for a in mlflow.get_trace(trace_id).info.assessments}
+
+    values = {"rating": 4, "big": 2**53 + 1, "detail": {"rating": 4, "ids": [1, 2]}}
+    logged = {
+        name: mlflow.log_feedback(trace_id=trace_id, name=name, value=value)
+        for name, value in values.items()
+    }
+    # `json.dumps` tells `4` from `4.0`, at any depth
+    assert json.dumps({name: a.value for name, a in logged.items()}) == json.dumps(values)
+    assert json.dumps(read_values(), sort_keys=True) == json.dumps(values, sort_keys=True)
+
+    traces = mlflow.search_traces(
+        locations=[experiment_id], filter_string="feedback.rating = '4'", return_type="list"
+    )
+    assert len(traces) == 1
+
+    rating_id = logged["rating"].assessment_id
+    mlflow.update_assessment(
+        trace_id=trace_id, assessment_id=rating_id, assessment=Feedback(name="rating", value=5)
+    )
+    assert json.dumps(read_values()["rating"]) == "5"
+
+    # A client that predates `serialized_value`, such as the UI, sends only `value`
+    response = requests.patch(
+        f"{mlflow_client.tracking_uri}/api/3.0/mlflow/traces/{trace_id}/assessments/{rating_id}",
+        json={
+            "assessment": {
+                "assessment_id": rating_id,
+                "trace_id": trace_id,
+                "feedback": {"value": 3},
+            },
+            "update_mask": "feedback",
+        },
+    )
+    assert response.status_code == 200
+    assert json.dumps(read_values()["rating"]) == "3.0"
 
 
 def test_graphql_nan_metric_handling(mlflow_client):

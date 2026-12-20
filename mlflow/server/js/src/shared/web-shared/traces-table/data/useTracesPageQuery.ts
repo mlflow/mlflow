@@ -76,7 +76,7 @@ export const buildSearchTracesPagePayload = (
   return payload;
 };
 
-const fetchTracesPage = async (
+export const fetchTracesPage = async (
   identity: TracesQueryIdentity,
   pageToken: string | undefined,
   signal: AbortSignal | undefined,

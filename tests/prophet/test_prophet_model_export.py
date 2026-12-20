@@ -10,7 +10,6 @@ import pandas as pd
 import prophet
 import pytest
 import yaml
-from packaging.version import Version
 from prophet import Prophet
 
 import mlflow
@@ -420,13 +419,9 @@ def test_pyfunc_serve_and_score(prophet_model):
         .to_frame(name="ds")
     )
     with mlflow.start_run():
-        extra_pip_requirements = (
-            ["holidays<=0.24"] if Version(prophet.__version__) <= Version("1.1.3") else []
-        ) + (["pandas<2"] if Version(prophet.__version__) < Version("1.1") else [])
         model_info = mlflow.prophet.log_model(
             prophet_model.model,
             name=artifact_path,
-            extra_pip_requirements=extra_pip_requirements,
             input_example=inference_data,
         )
     local_predict = prophet_model.model.predict(

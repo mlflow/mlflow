@@ -2399,3 +2399,58 @@ async def test_chat_forwards_unknown_cache_control_ttl_as_is():
     body = await _chat_request_body(payload)
 
     assert body["messages"] == [{"role": "user", "content": [part]}]
+
+
+@pytest.mark.parametrize(
+    ("reasoning_effort", "expected_effort"),
+    [
+        ("none", "low"),
+        ("minimal", "low"),
+        ("low", "low"),
+        ("medium", "medium"),
+        ("high", "high"),
+        ("xhigh", "xhigh"),
+    ],
+)
+def test_chat_to_model_translates_reasoning_effort(reasoning_effort, expected_effort):
+    payload = chat.RequestPayload(
+        messages=[{"role": "user", "content": "hi"}],
+        reasoning_effort=reasoning_effort,
+    )
+
+    result = AnthropicAdapter.chat_to_model(
+        jsonable_encoder(payload, exclude_none=True), EndpointConfig(**chat_config())
+    )
+
+    assert result["output_config"] == {"effort": expected_effort}
+    assert "reasoning_effort" not in result
+
+
+def test_chat_to_model_merges_reasoning_effort_with_response_format():
+    schema = {"type": "object", "properties": {"label": {"type": "string"}}}
+    payload = chat.RequestPayload(
+        messages=[{"role": "user", "content": "hi"}],
+        reasoning_effort="high",
+        response_format={"type": "json_schema", "json_schema": {"name": "s", "schema": schema}},
+    )
+
+    result = AnthropicAdapter.chat_to_model(
+        jsonable_encoder(payload, exclude_none=True), EndpointConfig(**chat_config())
+    )
+
+    assert result["output_config"] == {
+        "effort": "high",
+        "format": {
+            "type": "json_schema",
+            "schema": {**schema, "additionalProperties": False},
+        },
+    }
+    assert "reasoning_effort" not in result
+
+
+def test_chat_to_model_without_reasoning_effort_omits_output_config():
+    payload = {"messages": [{"role": "user", "content": "hi"}]}
+
+    result = AnthropicAdapter.chat_to_model(payload, EndpointConfig(**chat_config()))
+
+    assert "output_config" not in result

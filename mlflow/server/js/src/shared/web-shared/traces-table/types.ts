@@ -77,7 +77,11 @@ export type TraceTableColumn = ColumnDef<ModelTraceInfoV3> & {
 export type SessionHrefGetter = (params: { trace: ModelTraceInfoV3; sessionId: string }) => To | undefined;
 
 /** Handles activation (click) of a grouped session summary row. */
-export type SessionSelectionHandler = (params: { trace: ModelTraceInfoV3; sessionId: string }) => void;
+export type SessionSelectionHandler = (params: {
+  trace: ModelTraceInfoV3;
+  sessionId: string;
+  hierarchyDepth?: number;
+}) => void;
 
 /** Resolves the destination used by trace identity and preview cells. */
 export type TraceHrefGetter = (trace: ModelTraceInfoV3) => To | undefined;

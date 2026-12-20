@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## 3.18.2 (2026-12-16)
+
+MLflow 3.18.2 is a patch release that fixes gateway judge and Spark UDF environment archive issues.
+
+Bug fixes:
+
+- [Evaluation / Gateway] Fix `gateway:/` judges with an explicit `base_url` failing when the tracking URI is a non-HTTP backend (#28919, @B-Step62)
+- [Scoring] Fix `spark_udf` environment archive extraction when symlink targets contain `..` (#28625, @joshuawong-db)
+
+## 3.13.1 (2026-12-16)
+
+MLflow 3.13.1 is a patch release that includes bug fixes for Databricks runtime version parsing in `spark_udf`.
+
+Bug fixes:
+
+- [Scoring] Fix `mlflow.pyfunc.spark_udf` raising `InvalidVersion` on Databricks Serverless `{major}.x` runtime image strings (#28931, @joshuawong-db)
+- [Scoring] Handle uncut `{major}.x` minor versions in `DatabricksRuntimeVersion.parse` (#28932, @joshuawong-db)
+
+Small bug fixes and documentation updates:
+
+#28945, #28946, @joshuawong-db
+
 ## 3.8.3 (2026-12-14)
 
 MLflow 3.8.3 is a patch release that includes a bug fix for `spark_udf` environment packaging on Databricks Serverless.

@@ -12,6 +12,11 @@ import pytest
 import yaml
 
 SCRIPT = Path(__file__).resolve().parents[1] / "merge-check/scripts/merge.py"
+SUBMITTED_AT = "2026-12-17T00:00:00Z"
+
+
+def review(author: str, commit: str, body: str) -> dict[str, str]:
+    return {"author": author, "commit": commit, "submitted_at": SUBMITTED_AT, "body": body}
 
 
 @pytest.fixture
@@ -40,27 +45,27 @@ def test_rationale_length(cli: ModuleType, length: int) -> None:
             cli.verdict(json.dumps(payload))
 
 
-@pytest.mark.parametrize(("reviewed_head", "revoked"), [("old", False), ("current", True)])
-def test_approval_is_scoped_to_commit(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, reviewed_head: str, revoked: bool
+@pytest.mark.parametrize("revoked", [False, True])
+def test_approvals_count_across_commits(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, revoked: bool
 ) -> None:
-    copilot = {"login": cli.COPILOT}
+    base = {"submitted_at": SUBMITTED_AT, "commit_id": "current"}
+    copilot = base | {"user": {"login": cli.COPILOT}}
+    recommended = "### 🟢 Approval recommended"
     reviews = [
-        {"user": {"login": "mlflow-review[bot]"}, "commit_id": "current", "state": "APPROVED"},
-        {
-            "user": copilot,
-            "commit_id": "current",
-            "state": "COMMENTED",
-            "body": "### 🟢 Approval recommended",
-        },
-        {"user": copilot, "commit_id": reviewed_head, "state": "CHANGES_REQUESTED"},
+        copilot | {"commit_id": "old", "state": "COMMENTED", "body": recommended},
+        base | {"user": {"login": "mlflow-review[bot]"}, "state": "APPROVED"},
     ]
+    if revoked:
+        reviews.append(copilot | {"state": "CHANGES_REQUESTED"})
     gh = Mock(return_value=json.dumps([reviews]))
     monkeypatch.setattr(cli, "gh", gh)
 
-    approvals = cli.approved_reviews(123, "current")
+    approvals = cli.approved_reviews(123)
     assert (cli.COPILOT in approvals) == (not revoked)
-    assert cli.MLFLOW_REVIEW in approvals
+    if not revoked:
+        assert approvals[cli.COPILOT] == review(cli.COPILOT, "old", recommended)
+    assert approvals[cli.MLFLOW_REVIEW] == review(cli.MLFLOW_REVIEW, "current", "")
     gh.assert_called_once_with(
         "api", "--paginate", "--slurp", "repos/mlflow/mlflow/pulls/123/reviews?per_page=100"
     )
@@ -81,22 +86,27 @@ REQUESTED_PR = {
 
 @pytest.mark.parametrize(
     ("state", "expected"),
-    [("APPROVED", "Latest evidence"), ("DISMISSED", None), ("COMMENTED", None)],
+    [
+        ("APPROVED", review("mlflow-review[bot]", "head", "Latest evidence")),
+        ("DISMISSED", None),
+        ("COMMENTED", None),
+    ],
 )
 def test_latest_approval_across_pages(
-    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, state: str, expected: str | None
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch, state: str, expected: dict[str, str] | None
 ) -> None:
-    review = {
+    earlier = {
         "user": {"login": cli.MLFLOW_REVIEW},
-        "commit_id": "head",
+        "commit_id": "old",
+        "submitted_at": SUBMITTED_AT,
         "state": "APPROVED",
         "body": "Earlier approval",
     }
-    latest = review | {"state": state, "body": "Latest evidence"}
-    gh = Mock(return_value=json.dumps([[review], [latest, review | {"commit_id": "old"}]]))
+    latest = earlier | {"commit_id": "head", "state": state, "body": "Latest evidence"}
+    gh = Mock(return_value=json.dumps([[earlier], [latest]]))
     monkeypatch.setattr(cli, "gh", gh)
 
-    assert cli.approved_reviews(123, "head").get(cli.MLFLOW_REVIEW) == expected
+    assert cli.approved_reviews(123).get(cli.MLFLOW_REVIEW) == expected
     gh.assert_called_once()
 
 
@@ -109,10 +119,11 @@ def test_prepare_reuses_review_and_rejects_changed_evidence(
     monkeypatch.setenv("PR_NUMBERS", "123")
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
-    approvals = {cli.COPILOT: "Copilot review"}
+    approvals = {cli.COPILOT: review(cli.COPILOT, "old", "Copilot review")}
     if body is not None:
-        approvals[cli.MLFLOW_REVIEW] = body
-    monkeypatch.setattr(cli, "approved_reviews", lambda number, head: approvals)
+        approvals[cli.MLFLOW_REVIEW] = review(cli.MLFLOW_REVIEW, "head", body)
+    expected = list(approvals.values())
+    monkeypatch.setattr(cli, "approved_reviews", lambda number: approvals)
     pulls = Mock(return_value=[REQUESTED_PR])
     gh = Mock(return_value=b"diff --git a/file b/file\n")
     monkeypatch.setattr(cli, "pulls", pulls)
@@ -123,7 +134,7 @@ def test_prepare_reuses_review_and_rejects_changed_evidence(
     cli.prepare()
 
     data = json.loads((tmp_path / "merge-check/input.json").read_text())
-    assert data["review"] == (body or None)
+    assert data["reviews"] == expected
     assert data["head"] == "head"
     gh.assert_called_once_with(
         "api",
@@ -131,13 +142,13 @@ def test_prepare_reuses_review_and_rejects_changed_evidence(
         "Accept: application/vnd.github.diff",
         "repos/mlflow/mlflow/compare/base...head",
     )
-    approvals[cli.MLFLOW_REVIEW] = "Updated evidence"
+    approvals[cli.MLFLOW_REVIEW] = review(cli.MLFLOW_REVIEW, "head", "Updated evidence")
     assert cli.current_candidate() is None
     assert pulls.call_args_list == [call(["123"]), call(["123"])]
 
 
 def test_candidate_survives_base_advance(cli: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(cli, "approved_reviews", lambda number, head: {})
+    monkeypatch.setattr(cli, "approved_reviews", lambda number: {})
     pr = REQUESTED_PR
     candidate = cli.candidate(pr, requested=True)
     assert candidate is not None
@@ -152,10 +163,25 @@ def test_candidate_survives_base_advance(cli: ModuleType, monkeypatch: pytest.Mo
 def test_candidate_changes_with_run_settings(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, name: str, value: str
 ) -> None:
-    monkeypatch.setattr(cli, "approved_reviews", lambda number, head: {})
+    monkeypatch.setattr(cli, "approved_reviews", lambda number: {})
     candidate = cli.candidate(REQUESTED_PR, requested=True)
     monkeypatch.setenv(name, value)
     assert cli.candidate(REQUESTED_PR, requested=True) != candidate
+
+
+TRIAGE_PR = {
+    "number": 123,
+    "state": "OPEN",
+    "reviewDecision": "APPROVED",
+    "isDraft": False,
+    "author": {"login": "app/mlflow-app"},
+    "isCrossRepository": False,
+    "headRefName": "triage/issue-456",
+    "headRefOid": "head",
+    "baseRefName": "master",
+    "title": "Title",
+    "body": "Closes #456",
+}
 
 
 @pytest.mark.parametrize(
@@ -173,29 +199,101 @@ def test_candidate_excludes_internal_issue_fixes(
     monkeypatch.delenv("PR_NUMBERS", raising=False)
     issue = {"number": 456, "title": "Issue", "body": "Details"}
     gh = Mock(return_value=json.dumps(issue))
-    approvals = Mock(return_value=dict.fromkeys(cli.REVIEWERS, "Approved"))
+    approvals = Mock(return_value={k: review(k, "head", "Approved") for k in cli.REVIEWERS})
     monkeypatch.setattr(cli, "gh", gh)
     monkeypatch.setattr(cli, "approved_reviews", approvals)
-    pr = {
-        "number": 123,
-        "state": "OPEN",
-        "isDraft": False,
-        "author": {"login": "app/mlflow-app"},
-        "isCrossRepository": False,
-        "headRefName": branch,
-        "headRefOid": "head",
-        "baseRefName": "master",
-        "title": "Title",
-        "body": body,
-    }
+    pr = TRIAGE_PR | {"headRefName": branch, "body": body}
 
     assert (cli.candidate(pr) is not None) == eligible
     if eligible:
-        approvals.assert_called_once_with(123, "head")
+        approvals.assert_called_once_with(123)
         gh.assert_called_once()
     else:
         approvals.assert_not_called()
         gh.assert_not_called()
+
+
+def test_candidate_skips_requested_changes(
+    cli: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BASE_BRANCH", "master")
+    gh = Mock()
+    monkeypatch.setattr(cli, "gh", gh)
+
+    assert cli.candidate(TRIAGE_PR | {"reviewDecision": "CHANGES_REQUESTED"}) is None
+    gh.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("copilot", "mlflow_review", "eligible"),
+    [("old", "head", True), ("head", "head", True), ("head", "old", False)],
+)
+def test_candidate_requires_mlflow_review_approval_of_head(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    copilot: str,
+    mlflow_review: str,
+    eligible: bool,
+) -> None:
+    monkeypatch.setenv("BASE_BRANCH", "master")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    approvals = {
+        cli.COPILOT: review(cli.COPILOT, copilot, "Approved"),
+        cli.MLFLOW_REVIEW: review(cli.MLFLOW_REVIEW, mlflow_review, "Approved"),
+    }
+    gh = Mock(side_effect=lambda cmd, *args: b'{"users": []}' if cmd == "api" else b"{}")
+    get_approvals = Mock(return_value=approvals)
+    monkeypatch.setattr(cli, "gh", gh)
+    monkeypatch.setattr(cli, "approved_reviews", get_approvals)
+
+    assert (cli.candidate(TRIAGE_PR) is not None) == eligible
+    issue = call("issue", "view", "456", "--repo", cli.REPO, "--json", "number,title,body")
+    expected = [issue] if eligible else []
+    if eligible and copilot != "head":
+        expected.insert(0, call("api", f"repos/{cli.REPO}/pulls/123/requested_reviewers"))
+    assert gh.call_args_list == expected
+    assert cli.candidate(TRIAGE_PR, requested=True) is not None
+    assert get_approvals.call_args_list == [call(123), call(123)]
+    assert gh.call_args_list == expected + [issue]
+    if not eligible:
+        summary = (tmp_path / "summary").read_text()
+        assert "awaits approval of this commit from mlflow-review[bot]" in summary
+
+
+@pytest.mark.parametrize(
+    ("requested", "eligible"),
+    [
+        ([], True),
+        ([{"login": "octocat", "id": 1}], True),
+        ([{"login": "Copilot", "id": 175728472}], False),
+    ],
+)
+def test_candidate_waits_for_requested_copilot_review(
+    cli: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    requested: list[dict[str, str | int]],
+    eligible: bool,
+) -> None:
+    monkeypatch.setenv("BASE_BRANCH", "master")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    approvals = {
+        cli.COPILOT: review(cli.COPILOT, "old", "Approved"),
+        cli.MLFLOW_REVIEW: review(cli.MLFLOW_REVIEW, "head", "Approved"),
+    }
+    reviewers = json.dumps({"users": requested, "teams": []}).encode()
+    gh = Mock(side_effect=lambda cmd, *args: reviewers if cmd == "api" else b"{}")
+    monkeypatch.setattr(cli, "gh", gh)
+    monkeypatch.setattr(cli, "approved_reviews", lambda number: approvals)
+
+    assert (cli.candidate(TRIAGE_PR) is not None) == eligible
+    lookup = call("api", f"repos/{cli.REPO}/pulls/123/requested_reviewers")
+    issue = call("issue", "view", "456", "--repo", cli.REPO, "--json", "number,title,body")
+    assert gh.call_args_list == ([lookup, issue] if eligible else [lookup])
+    if not eligible:
+        summary = (tmp_path / "summary").read_text()
+        assert f"awaits approval of this commit from {cli.COPILOT}" in summary
 
 
 RUN = {"id": 7, "head_branch": "master", "head_repository_id": 1, "repository_id": 1}
@@ -435,10 +533,11 @@ def test_auto_merge_summarizes_all_verdicts_and_only_submits_positives(
     [
         ({}, [], "Enabled auto-merge"),
         ({"mergeStateStatus": "BLOCKED"}, [], "Enabled auto-merge"),
+        ({"reviewDecision": "CHANGES_REQUESTED"}, [], "ineligible"),
         ({"mergeStateStatus": "BLOCKED"}, ["mlflow-review[bot]"], "ineligible"),
         ({"mergeStateStatus": "DIRTY"}, [], "Waiting"),
         ({"mergeStateStatus": "UNKNOWN"}, [], "Waiting"),
-        ({"headRefOid": "new"}, [], "stale"),
+        ({"headRefOid": "new"}, [], "ineligible"),
         ({"title": "changed"}, [], "stale"),
         ({"isCrossRepository": True}, [], "ineligible"),
         ({"isDraft": True}, [], "ineligible"),
@@ -467,6 +566,7 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
         "number": 123,
         "id": "PR_123",
         "mergeStateStatus": "CLEAN",
+        "reviewDecision": "APPROVED",
         "state": "OPEN",
         "isDraft": False,
         "isCrossRepository": False,
@@ -481,10 +581,19 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     issue = call("issue", "view", "456", "--repo", cli.REPO, "--json", "number,title,body")
     queue = {"data": {"node": {"isInMergeQueue": False, "timelineItems": {"nodes": []}}}}
     replies = {"issue": b"{}", "api": json.dumps(queue).encode(), "pr": b""}
-    gh = Mock(side_effect=lambda cmd, *args, **kwargs: replies[cmd])
+    gh = Mock(
+        side_effect=lambda cmd, *args, **kwargs: (
+            b'{"users": []}'
+            if cmd == "api" and args[0].endswith("/requested_reviewers")
+            else replies[cmd]
+        )
+    )
     monkeypatch.setattr(cli, "gh", gh)
-    approved = dict.fromkeys(cli.REVIEWERS, "Approved")
-    monkeypatch.setattr(cli, "approved_reviews", lambda number, head: approved)
+    approved = {
+        cli.COPILOT: review(cli.COPILOT, "old", "Approved"),
+        cli.MLFLOW_REVIEW: review(cli.MLFLOW_REVIEW, head, "Approved"),
+    }
+    monkeypatch.setattr(cli, "approved_reviews", lambda number: approved)
     entry, _ = cli.candidate(pr, requested=True)
     monkeypatch.setenv("CANDIDATES", json.dumps([entry]))
     monkeypatch.setenv("CACHED_VERDICTS", "[]")
@@ -504,11 +613,15 @@ def test_auto_merge_rechecks_eligibility_even_for_requested_pr(
     cli.auto_merge()
 
     pulls.assert_called_once_with(["123"])
-    if change.keys() & {"isCrossRepository", "isDraft", "state"}:
+    if change.keys() & {"isCrossRepository", "isDraft", "state", "reviewDecision"}:
         approvals.assert_not_called()
     else:
-        approvals.assert_called_once_with(123, change.get("headRefOid", head))
-    expected = [] if status == "ineligible" else [issue]
+        approvals.assert_called_once_with(123)
+    expected = (
+        []
+        if status == "ineligible"
+        else [call("api", f"repos/{cli.REPO}/pulls/123/requested_reviewers"), issue]
+    )
     if status == "Enabled auto-merge":
         expected.append(
             call("api", "graphql", "-f", "id=PR_123", "-f", f"query={cli.QUEUE_STATUS_QUERY}")

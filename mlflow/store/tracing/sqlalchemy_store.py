@@ -1989,6 +1989,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     span_id=existing.span_id,
                     create_time_ms=existing.create_time_ms,
                     last_update_time_ms=updated_timestamp,
+                    rationale=rationale if rationale is not None else existing.rationale,
                 )
             else:
                 if feedback is not None:
@@ -2985,21 +2986,30 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             Dictionary of update attributes
         """
         update_dict = {}
+        # `sql_trace_info` may be stale: a concurrent start_trace() can commit a custom preview
+        # after it was read (SQLite does not lock the row). Re-check for NULL in the UPDATE itself
+        # so a preview derived from the span never overwrites one written in the meantime.
         try:
             if sql_trace_info.request_preview is None and (
                 trace_inputs := span_dict.get("attributes", {}).get(SpanAttributeKey.INPUTS)
             ):
-                update_dict[SqlTraceInfo.request_preview] = _get_truncated_preview(
-                    trace_inputs,
-                    role="user",
+                update_dict[SqlTraceInfo.request_preview] = case(
+                    (
+                        SqlTraceInfo.request_preview.is_(None),
+                        _get_truncated_preview(trace_inputs, role="user"),
+                    ),
+                    else_=SqlTraceInfo.request_preview,
                 )
 
             if sql_trace_info.response_preview is None and (
                 trace_outputs := span_dict.get("attributes", {}).get(SpanAttributeKey.OUTPUTS)
             ):
-                update_dict[SqlTraceInfo.response_preview] = _get_truncated_preview(
-                    trace_outputs,
-                    role="assistant",
+                update_dict[SqlTraceInfo.response_preview] = case(
+                    (
+                        SqlTraceInfo.response_preview.is_(None),
+                        _get_truncated_preview(trace_outputs, role="assistant"),
+                    ),
+                    else_=SqlTraceInfo.response_preview,
                 )
         except Exception:
             _logger.debug(f"Failed to update trace info attributes: {span_dict}", exc_info=True)

@@ -4,9 +4,9 @@ import pytest
 
 import mlflow
 from mlflow import MlflowClient
-from mlflow.entities.assessment import AssessmentError, FeedbackValue
+from mlflow.entities.assessment import AssessmentError, Expectation, FeedbackValue
 from mlflow.exceptions import MlflowException
-from mlflow.mcp.tools._types import AssessmentErrorInfo
+from mlflow.mcp.tools._types import AssessmentErrorInfo, AssessmentInfo
 from mlflow.mcp.tools.traces import (
     _project,
     get_trace,
@@ -173,3 +173,12 @@ def test_update_trace_assessment_keeps_the_error_unless_the_value_changes(ctx, e
     assert scored.value == 0.5
     assert scored.error is None
     assert get_trace_assessment(ctx, trace_id, failed.assessment_id).error is None
+
+
+def test_assessment_info_reports_expectation_overrides_and_valid():
+    expectation = Expectation(
+        name="should_escalate", value="no", trace_id="tr-123", overrides="a-previous", valid=False
+    )
+    info = AssessmentInfo.from_entity(expectation)
+    assert info.valid is False
+    assert info.overrides == "a-previous"
