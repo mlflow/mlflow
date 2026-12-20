@@ -400,7 +400,7 @@ Required Permissions for accessing prompt optimization jobs:
 
 :::note
 Prompt optimization jobs inherit permissions from their parent experiment. When you create a job within an experiment, the job's permissions are determined by your permissions on that experiment.
-Creating a job also requires `EDIT` on the source prompt, because the job registers the optimized result as a new version of it. When `reflection_model` is a `gateway:/` endpoint, creating a job also requires `USE` on that endpoint, and the job is refused if `lm_kwargs` or `gepa_kwargs.reflection_lm_kwargs` sets a routing parameter such as `model` or `api_base`.
+Creating a job also requires `EDIT` on the source prompt, because the job registers the optimized result as a new version of it. When `reflection_model` is a `gateway:/` endpoint, creating a job also requires `USE` on that endpoint, and `lm_kwargs` and `gepa_kwargs.reflection_lm_kwargs` may only set `temperature`, `top_p`, `top_k`, `max_tokens`, `max_completion_tokens`, `stop`, `seed`, `presence_penalty`, `frequency_penalty` and `reasoning_effort`. Any other key could route the call to a different endpoint, so the job is refused.
 :::
 
 <table>
