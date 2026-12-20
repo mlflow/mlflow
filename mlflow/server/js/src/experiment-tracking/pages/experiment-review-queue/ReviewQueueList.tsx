@@ -136,6 +136,35 @@ const COLUMNS: { key: ColumnKey; label: React.ReactNode; flex: number; sortable?
   },
 ];
 
+export interface ReviewSourceFilterProps {
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}
+
+export const ReviewSourceFilter = ({ value, options, onChange }: ReviewSourceFilterProps) => (
+  <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Trigger asChild>
+      <Button componentId={`${CID}.source-filter`}>
+        {options.find((option) => option.value === value)?.label ?? options[0]?.label}
+      </Button>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Content align="start">
+      {options.map((option) => (
+        <DropdownMenu.CheckboxItem
+          key={option.value}
+          componentId={`${CID}.source-filter.option`}
+          checked={option.value === value}
+          onCheckedChange={() => onChange(option.value)}
+        >
+          <DropdownMenu.ItemIndicator />
+          {option.label}
+        </DropdownMenu.CheckboxItem>
+      ))}
+    </DropdownMenu.Content>
+  </DropdownMenu.Root>
+);
+
 export const ReviewQueueList = ({
   items,
   title,
@@ -143,12 +172,17 @@ export const ReviewQueueList = ({
   onOpen,
   nowMs,
   latestQuestionCreatedAtMs,
+  latestQuestionCreatedAtMsByQueueId,
+  unavailableSourceNames,
   onRemoveItems,
   isRemovingItems,
   onCopyLink,
   onManageQueue,
   onDeleteQueue,
   onGoToTraces,
+  getItemKey = (item) => item.item_id,
+  getSourceLabel,
+  sourceFilter,
 }: {
   items: ReviewQueueItem[];
   /** Queue name shown in the header, next to the question count + gear menu. */
@@ -159,6 +193,10 @@ export const ReviewQueueList = ({
   nowMs: number;
   /** Newest question's creation time; flags completed traces reviewed before it. */
   latestQuestionCreatedAtMs?: number;
+  /** Per-source equivalent for a personal view spanning multiple queues. */
+  latestQuestionCreatedAtMsByQueueId?: Map<string, number>;
+  /** Sources omitted because their items could not be loaded. */
+  unavailableSourceNames?: string[];
   /** When provided, rows become checkbox-selectable and a delete action appears
    *  so the queue's manager can remove traces from this view. The returned promise
    *  MUST reject if the removal fails: on rejection the list keeps the selection so
@@ -176,6 +214,10 @@ export const ReviewQueueList = ({
   onManageQueue?: () => void;
   onDeleteQueue?: () => void;
   onGoToTraces?: () => void;
+  /** Stable row key when the same trace appears in more than one source queue. */
+  getItemKey?: (item: ReviewQueueItem) => string;
+  getSourceLabel?: (item: ReviewQueueItem) => string | undefined;
+  sourceFilter?: ReviewSourceFilterProps;
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
@@ -288,15 +330,18 @@ export const ReviewQueueList = ({
   }, []);
 
   const renderRow = (item: ReviewQueueItem) => {
+    const itemKey = getItemKey(item);
+    const itemLatestQuestionCreatedAtMs =
+      latestQuestionCreatedAtMsByQueueId?.get(item.queue_id) ?? latestQuestionCreatedAtMs;
     const hasNewQuestions =
       item.status === 'COMPLETE' &&
       item.completed_time_ms != null &&
-      latestQuestionCreatedAtMs != null &&
-      latestQuestionCreatedAtMs > item.completed_time_ms;
+      itemLatestQuestionCreatedAtMs != null &&
+      itemLatestQuestionCreatedAtMs > item.completed_time_ms;
     const previews = previewsById.get(item.item_id);
     return (
       <TableRow
-        key={item.item_id}
+        key={itemKey}
         onClick={() => onOpen(item)}
         css={{ cursor: 'pointer', '&:hover': { backgroundColor: theme.colors.actionDefaultBackgroundHover } }}
       >
@@ -335,6 +380,11 @@ export const ReviewQueueList = ({
         <TableCell css={{ flex: colFlex.get('creation_time_ms') }}>
           {formatAgo(item.creation_time_ms, nowMs, intl)}
         </TableCell>
+        {getSourceLabel && (
+          <TableCell css={{ flex: 1 }}>
+            <Typography.Text ellipsis>{getSourceLabel(item)}</Typography.Text>
+          </TableCell>
+        )}
       </TableRow>
     );
   };
@@ -391,6 +441,7 @@ export const ReviewQueueList = ({
               </Typography.Text>
             )}
           </div>
+          {sourceFilter && <ReviewSourceFilter {...sourceFilter} />}
           <div css={{ flex: 1 }} />
           {toDo.length > 0 && (
             <Button componentId={`${CID}.start-review`} type="primary" onClick={() => onOpen(toDo[0])}>
@@ -455,6 +506,16 @@ export const ReviewQueueList = ({
             </Tooltip>
           )}
         </div>
+      )}
+
+      {unavailableSourceNames && unavailableSourceNames.length > 0 && (
+        <Typography.Text color="error" aria-live="polite">
+          <FormattedMessage
+            defaultMessage="Could not load reviews from: {sources}"
+            description="Personal review list: source queues whose items could not be loaded"
+            values={{ sources: unavailableSourceNames.join(', ') }}
+          />
+        </Typography.Text>
       )}
 
       {items.length === 0 ? (
@@ -542,6 +603,11 @@ export const ReviewQueueList = ({
                     {col.label}
                   </TableHeader>
                 ))}
+                {getSourceLabel && (
+                  <TableHeader componentId={`${CID}.source-header`} css={{ flex: 1 }}>
+                    <FormattedMessage defaultMessage="Source" description="Personal review queue source column" />
+                  </TableHeader>
+                )}
               </TableRow>
 
               {filteredItems.length === 0 ? (
