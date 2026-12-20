@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@databricks/web-shared/query-client';
 import { fetchAPI, getAjaxUrl } from '../../../common/utils/FetchUtils';
+import { shouldEnableIssueDetection } from '../../../common/utils/FeatureUtils';
 import { useActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import { searchMlflowTracesQueryFn } from '../../../shared/web-shared/genai-traces-table/hooks/useMlflowTraces';
 import {
@@ -18,9 +19,9 @@ import {
   MLFLOW_ISSUE_DETECTION_JOB_ID_TAG,
   MLFLOW_ISSUE_DETECTION_RESULT_ISSUES_TAG,
   MLFLOW_ISSUE_DETECTION_RESULT_TOTAL_TRACES_TAG,
-  MLFLOW_RUN_TYPE_TAG,
-  MLFLOW_RUN_TYPE_VALUE_ISSUE_DETECTION,
 } from '../../constants';
+import { DETECTION_RUN_FILTER, EMPTY_HISTORY_POLL_INTERVAL_MS } from './detectionRunHistory';
+import { useIssueDetectionRunStatus } from './useIssueDetectionRunStatus';
 
 export const LATEST_ISSUE_DETECTION_QUERY_KEY = 'LATEST_ISSUE_DETECTION';
 
@@ -77,7 +78,7 @@ export const useLatestIssueDetection = (experimentId: string) => {
         signal,
         body: {
           experiment_ids: [experimentId],
-          filter: `tags.\`${MLFLOW_RUN_TYPE_TAG}\` = '${MLFLOW_RUN_TYPE_VALUE_ISSUE_DETECTION}'`,
+          filter: DETECTION_RUN_FILTER,
           max_results: 1,
           order_by: ['attributes.start_time DESC'],
         },
@@ -87,7 +88,9 @@ export const useLatestIssueDetection = (experimentId: string) => {
       (submitted && !completedRuns.current.has(submitted.runId)) ||
       (data?.runs?.[0]?.info.status === 'RUNNING' && !completedRuns.current.has(data.runs[0].info.run_id))
         ? 3000
-        : false,
+        : shouldEnableIssueDetection()
+          ? EMPTY_HISTORY_POLL_INTERVAL_MS
+          : false,
   });
   const latestRun = latest.data?.runs?.[0];
   // History can still contain an older terminal run immediately after submission.
@@ -114,7 +117,18 @@ export const useLatestIssueDetection = (experimentId: string) => {
   const runStatus = (
     { FINISHED: JobStatus.SUCCEEDED, FAILED: JobStatus.FAILED, KILLED: JobStatus.CANCELED } as Record<string, JobStatus>
   )[run?.info.status ?? ''];
-  const status = isJobComplete(job.status) ? job.status : (runStatus ?? job.status);
+  // The generic job endpoint is creator-only. Anyone who can read the detection run can read
+  // its status, even when an external caller or a schedule started the job.
+  const runStatusRead = useIssueDetectionRunStatus(job.error && !runStatus ? run?.info.run_id : undefined);
+  const recoveredStatus = runStatusRead.data
+    ? {
+        running: JobStatus.RUNNING,
+        succeeded: JobStatus.SUCCEEDED,
+        failed: JobStatus.FAILED,
+        canceled: JobStatus.CANCELED,
+      }[runStatusRead.data.status]
+    : undefined;
+  const status = isJobComplete(job.status) ? job.status : (runStatus ?? recoveredStatus ?? job.status);
   useEffect(() => {
     if (run && isJobComplete(status)) {
       refreshCompletedRun(run.info.run_id);
