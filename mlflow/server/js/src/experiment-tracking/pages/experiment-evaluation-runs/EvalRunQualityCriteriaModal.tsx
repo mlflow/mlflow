@@ -14,6 +14,7 @@ import {
 import { useState } from 'react';
 import { defineMessage, FormattedMessage, useIntl } from 'react-intl';
 import type { RunEntity } from '../../types';
+import { getUUID } from '../../../common/utils/ActionUtils';
 import { ErrorWrapper } from '../../../common/utils/ErrorWrapper';
 import {
   EvalRunQualityComparator,
@@ -25,6 +26,7 @@ import {
 import { useSetEvalRunQualityCriteria } from './hooks/useSetEvalRunQualityCriteria';
 
 interface DraftRule extends Omit<EvalRunQualityRule, 'threshold'> {
+  id: string;
   threshold: string;
 }
 
@@ -34,6 +36,7 @@ const clearCriteriaMessage = defineMessage({
 });
 
 const createRule = (metricKey: string): DraftRule => ({
+  id: getUUID(),
   metricKey,
   comparator: EvalRunQualityComparator.GREATER_THAN_OR_EQUAL,
   threshold: '0.9',
@@ -46,7 +49,7 @@ export const EvalRunQualityCriteriaModal = ({ run, onClose }: { run: RunEntity; 
   const [showClearConfirmation, setShowClearConfirmation] = useState(false);
   const [rules, setRules] = useState<DraftRule[]>(
     () =>
-      criteria?.rules.map((rule) => ({ ...rule, threshold: String(rule.threshold) })) ??
+      criteria?.rules.map((rule) => ({ ...rule, id: getUUID(), threshold: String(rule.threshold) })) ??
       (metricKeys.length ? [createRule(metricKeys[0])] : []),
   );
   const { mutateAsync, isLoading, error, reset } = useSetEvalRunQualityCriteria(
@@ -135,7 +138,13 @@ export const EvalRunQualityCriteriaModal = ({ run, onClose }: { run: RunEntity; 
         onSubmit={(event) => {
           event.preventDefault();
           if (canSave) {
-            void save({ rules: rules.map((rule) => ({ ...rule, threshold: Number(rule.threshold) })) });
+            void save({
+              rules: rules.map(({ metricKey, comparator, threshold }) => ({
+                metricKey,
+                comparator,
+                threshold: Number(threshold),
+              })),
+            });
           }
         }}
         css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-3)' }}
@@ -149,7 +158,7 @@ export const EvalRunQualityCriteriaModal = ({ run, onClose }: { run: RunEntity; 
         </Typography.Paragraph>
         {rules.map((rule, index) => (
           <div
-            key={rule.metricKey}
+            key={rule.id}
             css={{
               display: 'grid',
               gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto',
@@ -233,7 +242,10 @@ export const EvalRunQualityCriteriaModal = ({ run, onClose }: { run: RunEntity; 
           css={{ alignSelf: 'flex-start' }}
           icon={<PlusIcon />}
           disabled={unselectedKeys.length === 0 || isLoading}
-          onClick={() => setRules((current) => [...current, createRule(unselectedKeys[0])])}
+          onClick={() => {
+            const rule = createRule(unselectedKeys[0]);
+            setRules((current) => [...current, rule]);
+          }}
         >
           <FormattedMessage defaultMessage="Add rule" description="Button to add a metric quality rule" />
         </Button>
