@@ -138,7 +138,9 @@ export const HighlightedTextArea: React.FC<HighlightedTextAreaProps> = ({
           pointerEvents: 'none',
           backgroundColor: readOnly ? theme.colors.actionDisabledBackground : 'var(--db-surface-base)',
           color: theme.colors.textPrimary,
-          border: isFocused ? `1px solid ${theme.colors.actionPrimaryBackgroundDefault}` : '1px solid var(--db-border-base)',
+          border: isFocused
+            ? `1px solid ${theme.colors.actionPrimaryBackgroundDefault}`
+            : '1px solid var(--db-border-base)',
           // Match textarea's default height
           minHeight: `${rows * 1.5}em`,
         }}
