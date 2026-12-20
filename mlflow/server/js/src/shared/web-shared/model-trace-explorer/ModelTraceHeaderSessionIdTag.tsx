@@ -38,7 +38,7 @@ export const ModelTraceHeaderSessionIdTag = ({
 
   // If already on the session page, clicking the Session ID should copy it to clipboard
   // instead of navigating (which would be a no-op)
-  const isOnSessionPage = location.pathname.includes(`/chat-sessions/${sessionId}`);
+  const isOnSessionPage = location.pathname.includes(`/chat-sessions/${encodeURIComponent(sessionId)}`);
 
   if (isOnSessionPage) {
     return (

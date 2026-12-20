@@ -85,10 +85,12 @@ class _BooleanEnvironmentVariable(_EnvironmentVariable):
             )
             return val.lower() in ["true", "1"]
 
-        if not self.defined:
+        if (val := os.environ.get(self.name)) is None:
             return self.default
 
-        val = os.environ.get(self.name)
+        return self.parse(val)
+
+    def parse(self, val: str) -> bool:
         lowercased = val.lower()
         if lowercased not in ["true", "false", "1", "0"]:
             raise ValueError(
@@ -147,6 +149,20 @@ MLFLOW_ENABLE_ASSISTANT_SANDBOX = _BooleanEnvironmentVariable(
 )
 
 #: **Experimental** — subject to change or removal in a future release.
+#: Enables the tracking server's ``/mcp`` endpoint (``mlflow server --enable-mcp``).
+#: (default: ``False``)
+MLFLOW_SERVER_ENABLE_MCP = _BooleanEnvironmentVariable("MLFLOW_SERVER_ENABLE_MCP", False)
+
+#: Register only read-only tools on the tracking server's HTTP MCP endpoint (default: ``False``).
+MLFLOW_SERVER_MCP_READ_ONLY = _BooleanEnvironmentVariable("MLFLOW_SERVER_MCP_READ_ONLY", False)
+
+#: Additional request header names to forward from HTTP MCP calls to the tracking API,
+#: separated by commas. Authorization and X-MLFLOW-WORKSPACE are forwarded by default.
+MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS = _EnvironmentVariable(
+    "MLFLOW_SERVER_MCP_EXTRA_FORWARDED_HEADERS", str, ""
+)
+
+#: **Experimental** — subject to change or removal in a future release.
 #: Docker image used for server-side sandboxed execution (e.g. the assistant ``Bash`` sandbox).
 #: The image must have Python and MLflow installed. If the image is not present locally, a
 #: minimal one is built on first use, with the server's Python version and MLflow version. MLflow
@@ -173,6 +189,8 @@ MLFLOW_ASSISTANT_SANDBOX_CLI_IMAGE = _EnvironmentVariable(
 #: only containers left by a *previous* server generation, never one a sibling worker in the
 #: current generation just launched. Not intended to be set by users.
 _MLFLOW_SERVER_BOOT_ID = _EnvironmentVariable("_MLFLOW_SERVER_BOOT_ID", str, None)
+
+_MLFLOW_SERVER_FILE_STORE = _EnvironmentVariable("_MLFLOW_SERVER_FILE_STORE", str, None)
 
 #: Internal. Set by ``mlflow server --app-name basic-auth`` for its worker processes once the
 #: admin user has been bootstrapped in the CLI process, so each worker skips the redundant
@@ -604,6 +622,16 @@ MLFLOW_AUTH_ADMIN_USERNAME = _EnvironmentVariable("MLFLOW_AUTH_ADMIN_USERNAME", 
 #: (default: ``None``)
 MLFLOW_AUTH_ADMIN_PASSWORD = _EnvironmentVariable("MLFLOW_AUTH_ADMIN_PASSWORD", str, None)
 
+#: Specifies the key that MLflow Authentication encrypts page tokens with when a registered model
+#: or model version search can match rows the caller may not read. It must be 32 random bytes,
+#: base64-encoded (for example, the output of ``openssl rand -base64 32``), and the same on every
+#: server and worker. Without it those searches return the same pages, but every request reads
+#: the listing again from its start.
+#: (default: ``None``)
+MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY = _EnvironmentVariable(
+    "MLFLOW_AUTH_PAGE_TOKEN_ENCRYPTION_KEY", str, None
+)
+
 #: Specifies and takes precedence for setting the UC OSS basic/bearer auth on http requests.
 #: (default: ``None``)
 MLFLOW_UC_OSS_TOKEN = _EnvironmentVariable("MLFLOW_UC_OSS_TOKEN", str, None)
@@ -846,6 +874,22 @@ MLFLOW_GATEWAY_ALLOWED_PROVIDERS = _EnvironmentVariable(
 #: (default: ``104857600`` — 100 MB)
 MLFLOW_GATEWAY_MAX_DECOMPRESSED_REQUEST_SIZE = _EnvironmentVariable(
     "MLFLOW_GATEWAY_MAX_DECOMPRESSED_REQUEST_SIZE", int, 100 * 1024 * 1024
+)
+
+#: Maximum size in bytes of an OTLP trace-ingest request body (``POST /v1/traces``) after
+#: decompression. Requests whose decompressed body exceeds this limit are rejected with
+#: HTTP 413. This bounds the memory a compressed request can consume, since a small
+#: compressed body can expand by several orders of magnitude.
+#: (default: ``104857600`` — 100 MB)
+MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE = _EnvironmentVariable(
+    "MLFLOW_OTLP_MAX_DECOMPRESSED_TRACE_SIZE", int, 100 * 1024 * 1024
+)
+
+#: Maximum number of spans accepted in a single OTLP trace-ingest request (``POST /v1/traces``).
+#: Requests with more spans are rejected with HTTP 413 before any span is converted or stored.
+#: (default: ``10000``)
+MLFLOW_OTLP_MAX_SPANS_PER_REQUEST = _EnvironmentVariable(
+    "MLFLOW_OTLP_MAX_SPANS_PER_REQUEST", int, 10000
 )
 
 #: If True, MLflow fluent logging APIs, e.g., `mlflow.log_metric` will log asynchronously.
@@ -1758,6 +1802,10 @@ MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY = _EnvironmentVariable(
 #: (default: ``None``)
 MLFLOW_TRACE_ARCHIVAL_CONFIG = _EnvironmentVariable("MLFLOW_TRACE_ARCHIVAL_CONFIG", str, None)
 
+#: Selects a server-side trace store by URI scheme through ``mlflow.trace_stores``.
+#: The implementation receives the full URI. When unset, defaults to the resolved tracking URI.
+MLFLOW_TRACE_STORE_URI = _EnvironmentVariable("MLFLOW_TRACE_STORE_URI", str, None)
+
 #: Enables opt-in SQL daily rollups for trace analytics. When ``true``, the query planner serves
 #: eligible daily aggregate requests from precomputed rollup tables, falling back to the raw path
 #: for any day that is not covered. When ``false`` (the default), all trace analytics queries use
@@ -1979,7 +2027,8 @@ MLFLOW_ALLOW_PICKLE_DESERIALIZATION = _BooleanEnvironmentVariable(
 #: Keras models loaded with ``mlflow.tensorflow.load_model`` or ``load_checkpoint`` (Keras 2
 #: models saved in the H5 or SavedModel format, H5 models loaded with Keras earlier than 3.11.3,
 #: and models loaded with Keras 3 earlier than 3.11.0, which can contain ``Lambda`` layer
-#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), and all PyFunc models,
+#: bytecode; ``mlflow.keras.load_model`` with Keras 3 is not checked), H2O binary models, which H2O
+#: reads with Java deserialization, and all PyFunc models,
 #: because a PyFunc model names the Python module that loads it. Set it to ``false`` to refuse
 #: such models. Only set it to ``true`` for models you trust.
 #: (default: ``True``)

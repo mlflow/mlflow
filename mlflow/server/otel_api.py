@@ -30,6 +30,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 from mlflow.entities.span import Span
+from mlflow.environment_variables import MLFLOW_OTLP_MAX_SPANS_PER_REQUEST
 from mlflow.exceptions import MlflowException
 from mlflow.server.handlers import _HANDLER_BLOCKED_TRACE_TAGS, _get_tracking_store
 from mlflow.server.otlp_metrics import (
@@ -42,7 +43,6 @@ from mlflow.server.otlp_metrics import (
 from mlflow.telemetry.events import TraceSource, TracesReceivedByServerEvent
 from mlflow.telemetry.track import _record_event
 from mlflow.tracing.constant import SpanAttributeKey
-from mlflow.tracing.otel.translation import strip_otlp_double_encoding
 from mlflow.tracing.utils import dump_span_attribute_value
 from mlflow.tracing.utils.otlp import (
     MLFLOW_EXPERIMENT_ID_HEADER,
@@ -225,6 +225,31 @@ async def export_traces(
                 detail="Invalid OpenTelemetry format",
             )
 
+        max_spans = MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.get()
+        num_spans = sum(
+            len(scope_span.spans)
+            for resource_span in parsed_request.resource_spans
+            for scope_span in resource_span.scope_spans
+        )
+        if num_spans > max_spans:
+            # OTel exporters don't print response bodies, so log the rejection server-side.
+            _logger.warning(
+                "Rejecting OTLP trace export request to %s: it contains %d spans, which exceeds "
+                "the maximum of %d spans per request set by %s.",
+                OTLP_TRACES_PATH,
+                num_spans,
+                max_spans,
+                MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=(
+                    f"OTLP trace export request contains {num_spans} spans, which exceeds the "
+                    f"maximum of {max_spans} spans per request. Send smaller batches or set "
+                    f"{MLFLOW_OTLP_MAX_SPANS_PER_REQUEST.name} to raise this limit."
+                ),
+            )
+
         all_spans = []
         completed_trace_ids = set()
         service_names = set()
@@ -243,9 +268,8 @@ async def export_traces(
             for scope_span in resource_span.scope_spans:
                 for otel_proto_span in scope_span.spans:
                     try:
-                        mlflow_span = Span.from_otel_proto(otel_proto_span, resource=resource)
-                        mlflow_span._span._attributes = strip_otlp_double_encoding(
-                            mlflow_span._span._attributes
+                        mlflow_span = Span.from_otel_proto(
+                            otel_proto_span, resource=resource, keep_json_string_attributes=True
                         )
 
                         # Propagate service.name onto root spans so it's visible

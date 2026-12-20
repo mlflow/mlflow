@@ -405,6 +405,7 @@ describe('ExperimentLoggedModelListPage', () => {
       expect(await screen.findByText('Experiment evaluation runs page')).toBeInTheDocument();
       expect(await screen.findByTestId('experiment-view-header-back-button')).toBeInTheDocument();
       expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('main')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Copy link to this experiment' })).not.toBeInTheDocument();
     });
 
@@ -421,6 +422,39 @@ describe('ExperimentLoggedModelListPage', () => {
       expect(screen.queryByTestId('experiment-view-header-back-button')).not.toBeInTheDocument();
     });
 
+    test('keeps routed tab state when the experiment resolves to the revamped layout', async () => {
+      jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
+      let finishLoading!: () => void;
+      const experimentReady = new Promise<void>((resolve) => {
+        finishLoading = resolve;
+      });
+      server.use(
+        graphql.query('MlflowGetExperimentQuery', async (req, res, ctx) => {
+          await experimentReady;
+          return res(ctx.data(createTestExperimentResponse(genAIExperiment)));
+        }),
+      );
+      const StatefulTab = () => {
+        const [draft, setDraft] = React.useState('');
+        return <textarea aria-label="Tab draft" value={draft} onChange={(event) => setDraft(event.target.value)} />;
+      };
+      jest.mocked(ExperimentTracesPage).mockImplementation(StatefulTab);
+      try {
+        renderTestComponent('/experiments/12345678/traces');
+        const draft = await screen.findByRole('textbox', { name: 'Tab draft' });
+        await userEvent.type(draft, 'Unsaved judge instructions');
+
+        finishLoading();
+        await screen.findByRole('navigation', { name: 'Breadcrumb' });
+
+        expect(screen.getByRole('textbox', { name: 'Tab draft' })).toBe(draft);
+        expect(draft).toHaveValue('Unsaved judge instructions');
+      } finally {
+        finishLoading();
+        jest.mocked(ExperimentTracesPage).mockImplementation(() => <div>Experiment traces page</div>);
+      }
+    });
+
     test('flag on: shows no page action outside the evaluation runs tab', async () => {
       jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
       renderTestComponent('/experiments/12345678/traces');
@@ -430,7 +464,7 @@ describe('ExperimentLoggedModelListPage', () => {
       expect(screen.queryByRole('button', { name: 'Run evaluation' })).not.toBeInTheDocument();
     });
 
-    test('flag on: keeps the experiment info, Edit / Delete menu and archival badge in the breadcrumb header', async () => {
+    test('flag on: keeps the experiment info, Settings / Edit description / Delete menu and archival badge in the breadcrumb header', async () => {
       jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
       server.use(
         graphql.query('MlflowGetExperimentQuery', (req, res, ctx) =>
@@ -447,12 +481,13 @@ describe('ExperimentLoggedModelListPage', () => {
       );
 
       await userEvent.click(main.getByRole('button', { name: 'Open header dropdown menu' }));
-      expect(await screen.findByRole('menuitem', { name: 'Edit experiment' })).toBeInTheDocument();
+      expect(await screen.findByRole('menuitem', { name: 'Experiment settings' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Edit description' })).toBeInTheDocument();
       expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
       expect(screen.queryByTestId('experiment-view-header-back-button')).not.toBeInTheDocument();
     });
 
-    test('flag on: Edit experiment from the evaluation runs breadcrumb header opens the experiment editor', async () => {
+    test('flag on: Edit description from the evaluation runs breadcrumb header opens the description editor', async () => {
       jest.mocked(shouldEnableNewEvalRunsUi).mockReturnValue(true);
       renderTestComponent('/experiments/12345678/evaluation-runs');
 
@@ -460,8 +495,8 @@ describe('ExperimentLoggedModelListPage', () => {
       expect(await main.findByRole('button', { name: 'Run evaluation' })).toBeInTheDocument();
       expect(main.getByRole('button', { name: 'Info' })).toBeInTheDocument();
       await userEvent.click(main.getByRole('button', { name: 'Open header dropdown menu' }));
-      await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit experiment' }));
-      expect(await screen.findByRole('dialog', { name: 'Edit experiment' })).toBeInTheDocument();
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit description' }));
+      expect(await screen.findByRole('dialog', { name: 'Edit description' })).toBeInTheDocument();
     });
 
     test('flag on: shows the experiment description under the breadcrumb row, not in it', async () => {
@@ -488,7 +523,7 @@ describe('ExperimentLoggedModelListPage', () => {
       expect(screen.getByRole('main')).toContainElement(description);
 
       await userEvent.click(screen.getByTestId('experiment-metadata-editor-edit-button'));
-      expect(await screen.findByRole('dialog', { name: 'Edit experiment' })).toBeInTheDocument();
+      expect(await screen.findByRole('dialog', { name: 'Edit description' })).toBeInTheDocument();
     });
 
     test('flag on: shows no description area when the experiment has no description', async () => {

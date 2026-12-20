@@ -42,6 +42,19 @@ on (the current working directory).
   command that talks to a local MLflow server, and use `curl --noproxy '*'`. Do not export them
   globally, because you reach the model gateway through `localhost:8080`.
 
+### Calling model providers
+
+For live calls, follow the [model gateway instructions](../model-providers.md). Only the
+providers listed there are available. The real credential never enters the sandbox.
+
+Leave `localhost` out of `NO_PROXY` on that command, or the call cannot reach the gateway. If
+the command also talks to a local MLflow server, reach it at `http://localhost:5000` and exempt
+only that port with `NO_PROXY=localhost:5000`. An IP entry such as `127.0.0.1:5000` does not
+work: `requests` matches an IP address only against entries without a port.
+
+Node's built-in `fetch`, which the JavaScript provider SDKs use, bypasses the sandbox proxy
+unless the command sets `NODE_USE_ENV_PROXY=1`.
+
 ### Running the UI
 
 Only start the UI when you need it, for example to reproduce the bug or check a fix in the

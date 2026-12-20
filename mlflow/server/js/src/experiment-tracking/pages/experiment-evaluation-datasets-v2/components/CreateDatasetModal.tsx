@@ -2,6 +2,7 @@ import { Button, DatabaseIcon, Tooltip } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 import { useState } from 'react';
 import { CreateEvaluationDatasetModal } from '../../experiment-evaluation-datasets/components/CreateEvaluationDatasetModal';
+import type { EvaluationDataset } from '../../experiment-evaluation-datasets/types';
 import type { Dataset } from '../hooks/useDatasetsQueries';
 import { useCanCreateDataset } from '../hooks/useCanCreateDataset';
 
@@ -9,18 +10,24 @@ import { useCanCreateDataset } from '../hooks/useCanCreateDataset';
  * Trigger + modal for "Create dataset" on the v2 datasets list page. Wraps OSS's existing
  * `CreateEvaluationDatasetModal` with the button surface the v2 toolbar expects. The wrapped
  * modal owns its own success path (cache invalidation via `useCreateEvaluationDatasetMutation`),
- * so the `onSuccess` / `refetch` props from universe call sites are accepted but unused —
- * threading the created dataset back through to the caller is tracked as a followup.
+ * so the `onSuccess` / `refetch` props from universe call sites are accepted but unused.
+ * `onCreated` forwards the OSS dataset to picker callers so they can select it immediately.
  */
 interface CreateDatasetButtonProps {
   experimentId: string;
+  onCreated?: (dataset: EvaluationDataset) => void;
   onSuccess?: (dataset: Dataset) => void;
   refetch?: () => void;
   buttonText?: React.ReactNode;
   buttonProps?: Record<string, unknown>;
 }
 
-export const CreateDatasetButton = ({ experimentId, buttonText, buttonProps = {} }: CreateDatasetButtonProps) => {
+export const CreateDatasetButton = ({
+  experimentId,
+  onCreated,
+  buttonText,
+  buttonProps = {},
+}: CreateDatasetButtonProps) => {
   const [open, setOpen] = useState(false);
   const canCreate = useCanCreateDataset(experimentId);
   const createButton = (
@@ -57,7 +64,14 @@ export const CreateDatasetButton = ({ experimentId, buttonText, buttonProps = {}
           <span>{createButton}</span>
         </Tooltip>
       )}
-      {open && <CreateEvaluationDatasetModal visible experimentId={experimentId} onCancel={() => setOpen(false)} />}
+      {open && (
+        <CreateEvaluationDatasetModal
+          visible
+          experimentId={experimentId}
+          onCancel={() => setOpen(false)}
+          onCreated={onCreated}
+        />
+      )}
     </>
   );
 };
