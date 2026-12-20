@@ -1248,6 +1248,7 @@ module.exports = {
   "mlflow.experiment-scorers.name-input": "",
   "mlflow.experiment-scorers.new-scorer-button": "",
   "mlflow.experiment-scorers.output-type-select": "",
+  "mlflow.experiment-scorers.read-only-version": "",
   "mlflow.experiment-scorers.remove-tag": "",
   "mlflow.experiment-scorers.scorer-status-tag": "",
   "mlflow.experiment-scorers.selected-scorer-not-found": "",
@@ -1265,6 +1266,7 @@ module.exports = {
   "mlflow.experiment-scorers.traces-view-judge-select-modal": "",
   "mlflow.experiment-scorers.traces-view-judge-template": "",
   "mlflow.experiment-scorers.traces-view-rerun-scorer": "",
+  "mlflow.experiment-scorers.version-history": "",
 
   // -- mlflow.experiment-side-nav --
   "mlflow.experiment-side-nav.classic-ml.models": "",

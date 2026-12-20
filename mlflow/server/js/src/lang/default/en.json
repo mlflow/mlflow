@@ -683,6 +683,10 @@
     "defaultMessage": "Staging",
     "description": "Column title for staging phase version in the registered model page"
   },
+  "0ASZ1E": {
+    "defaultMessage": "Version {version} (current)",
+    "description": "Current version option in the judge version selector"
+  },
   "0AdLp7": {
     "defaultMessage": "Results ({count})",
     "description": "Pill showing how many evaluation results an evaluation run has"
@@ -758,6 +762,10 @@
   "0P5Ooz": {
     "defaultMessage": "+{count} more",
     "description": "Suffix on the dataset record tags column indicating how many additional tags are hidden in the preview"
+  },
+  "0PrwHp": {
+    "defaultMessage": "Judge version",
+    "description": "Accessible name for the judge version selector"
   },
   "0QTEQi": {
     "defaultMessage": "Usage",
@@ -5086,6 +5094,10 @@
   "DEGkua": {
     "defaultMessage": "Filter by active status",
     "description": "Aria label for Skill Registry active status filter toggle"
+  },
+  "DGNiL2": {
+    "defaultMessage": "Read-only",
+    "description": "Label for an older judge version"
   },
   "DHFf28": {
     "defaultMessage": "Or {enterManually}",
@@ -13082,6 +13094,10 @@
   "bXA79t": {
     "defaultMessage": "On",
     "description": "Runs charts > line chart > ignore outliers > on setting label"
+  },
+  "bXqcfN": {
+    "defaultMessage": "Couldn't load version history.",
+    "description": "Shown when the judge version list could not be loaded"
   },
   "bYgcV0": {
     "defaultMessage": "Time range: {timeRange}",
