@@ -50,4 +50,20 @@ describe('unit tests', () => {
     };
     expect(getDiffParams(allParamKeys, runUuids, paramsByRunId)).toEqual(['param2', 'param3']);
   });
+
+  test('should render with minimal props without exploding', () => {
+    wrapper = shallow(<ParallelCoordinatesPlotPanel {...mininumProps} />);
+    expect(wrapper.length).toBe(1);
+  });
+
+  test('should select differing params correctly when only one param', () => {
+    const runUuids = ['runId1', 'runId2', 'runId3'];
+    const allParamKeys = ['param1'];
+    const paramsByRunId = {
+      runId1: { param1: { value: 1 } },
+      runId2: {},
+      runId3: {},
+    };
+    expect(getDiffParams(allParamKeys, runUuids, paramsByRunId)).toEqual(['param1']);
+  });
 });

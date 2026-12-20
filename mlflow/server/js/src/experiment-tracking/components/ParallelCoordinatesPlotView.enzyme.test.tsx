@@ -273,4 +273,25 @@ describe('unit tests', () => {
       color: [0],
     });
   });
+
+  test('should render with minimal props without exploding', () => {
+    const wrapper = shallow(<ParallelCoordinatesPlotView {...mininumProps} />);
+    expect(wrapper.length).toBe(1);
+  });
+
+  test('createDimension should work with undefined values for number series', () => {
+    const key = 'metric_0';
+    const runUuids = ['runUuid_0', 'runUuid_1'];
+    const entryByRunUuid = {
+      runUuid_0: {
+        metric_0: { value: 1 },
+      },
+      runUuid_1: {},
+    };
+    expect(createDimension(key, runUuids, entryByRunUuid)).toEqual({
+      label: 'metric_0',
+      values: [1, 1.01],
+      tickformat: '.5f',
+    });
+  });
 });
