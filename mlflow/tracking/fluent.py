@@ -3877,6 +3877,7 @@ def autolog(
         "litellm": "mlflow.litellm",
         "llama_index.core": "mlflow.llama_index",
         "langchain": "mlflow.langchain",
+        "mem0": "mlflow.mem0",
         "dspy": "mlflow.dspy",
         "crewai": "mlflow.crewai",
         "smolagents": "mlflow.smolagents",

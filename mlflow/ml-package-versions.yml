@@ -1026,6 +1026,18 @@ smolagents:
     run: pytest tests/smolagents
     test_tracing_sdk: true
 
+mem0:
+  package_info:
+    genai: true
+    repo: https://github.com/mem0ai/mem0
+    pip_release: "mem0ai"
+    module_name: "mem0"
+  autologging:
+    minimum: "2.0.0"
+    maximum: "2.2.1"
+    run: pytest tests/mem0
+    test_tracing_sdk: true
+
 strands:
   package_info:
     genai: true

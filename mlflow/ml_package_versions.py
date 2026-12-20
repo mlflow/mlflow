@@ -166,6 +166,16 @@ _ML_PACKAGE_VERSIONS = {
             "maximum": "1.26.0"
         }
     },
+    "mem0": {
+        "package_info": {
+            "pip_release": "mem0ai",
+            "module_name": "mem0"
+        },
+        "autologging": {
+            "minimum": "2.0.0",
+            "maximum": "2.2.1"
+        }
+    },
     "strands": {
         "package_info": {
             "pip_release": "strands-agents",
@@ -473,6 +483,7 @@ GENAI_FLAVOR_TO_MODULE_NAME = {
     "agno": "agno",
     "pydantic_ai": "pydantic_ai",
     "smolagents": "smolagents",
+    "mem0": "mem0",
     "strands": "strands",
     "mistral": "mistralai",
     "groq": "groq",

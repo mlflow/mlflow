@@ -82,6 +82,7 @@ langchain = LazyLoader("mlflow.langchain", globals(), "mlflow.langchain")
 lightgbm = LazyLoader("mlflow.lightgbm", globals(), "mlflow.lightgbm")
 litellm = LazyLoader("mlflow.litellm", globals(), "mlflow.litellm")
 llama_index = LazyLoader("mlflow.llama_index", globals(), "mlflow.llama_index")
+mem0 = LazyLoader("mlflow.mem0", globals(), "mlflow.mem0")
 metrics = LazyLoader("mlflow.metrics", globals(), "mlflow.metrics")
 mistral = LazyLoader("mlflow.mistral", globals(), "mlflow.mistral")
 onnx = LazyLoader("mlflow.onnx", globals(), "mlflow.onnx")
@@ -138,6 +139,7 @@ if TYPE_CHECKING:
         lightgbm,
         litellm,
         llama_index,
+        mem0,
         metrics,
         mistral,
         onnx,
