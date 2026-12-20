@@ -603,6 +603,36 @@ async def test_bedrock_titan_rejects_top_p_zero(aws_config):
     mock_request.assert_not_called()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model_name", "model_family"),
+    [("amazon.titan-tg1-large", "AWS Titan"), ("ai21.j2-ultra", "AI21 Labs")],
+)
+async def test_bedrock_completions_rejects_top_k(model_name, model_family):
+    config = {
+        "name": "completions",
+        "endpoint_type": "llm/v1/completions",
+        "model": {"provider": "bedrock", "name": model_name},
+    }
+    provider = AmazonBedrockProvider(
+        EndpointConfig(**_merge_model_and_aws_config(config, bedrock_aws_configs[0][0]))
+    )
+    payload = completions.RequestPayload(prompt="This is a test", top_k=5)
+
+    with (
+        mock.patch(
+            "mlflow.gateway.providers.bedrock.AmazonBedrockProvider._request"
+        ) as mock_request,
+        pytest.raises(
+            AIGatewayException, match=f"'top_k' is not supported for {model_family} models"
+        ) as exc_info,
+    ):
+        await provider.completions(payload)
+
+    assert exc_info.value.status_code == 422
+    mock_request.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("model_name", "expected"),
     [

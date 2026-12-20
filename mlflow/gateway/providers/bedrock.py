@@ -118,12 +118,23 @@ class AmazonBedrockAnthropicAdapter(AnthropicAdapter):
         return super().model_to_completions(payload, config)
 
 
+def _reject_top_k(payload, model_family):
+    # Bedrock silently ignores keys it does not recognize, so forwarding `top_k` would succeed
+    # without applying top-k sampling.
+    if "top_k" in payload:
+        raise AIGatewayException(
+            status_code=422,
+            detail=f"'top_k' is not supported for {model_family} models.",
+        )
+
+
 class AWSTitanAdapter(ProviderAdapter):
-    # NB: `top_k` and the penalty parameters are deliberately left unmapped. Titan's
-    # textGenerationConfig accepts only maxTokenCount, stopSequences, temperature and
-    # topP, so renaming them would forward a key Bedrock still ignores.
+    # NB: The penalty parameters are deliberately left unmapped. Titan's textGenerationConfig
+    # accepts only maxTokenCount, stopSequences, temperature and topP, so renaming them would
+    # forward a key Bedrock still ignores. `top_k` has no Titan equivalent and is rejected.
     @classmethod
     def completions_to_model(cls, payload, config):
+        _reject_top_k(payload, "AWS Titan")
         n = payload.pop("n", 1)
         if n != 1:
             raise AIGatewayException(
@@ -184,13 +195,14 @@ class AWSTitanAdapter(ProviderAdapter):
 
 
 class AI21Adapter(ProviderAdapter):
-    # NB: `top_k` is deliberately left unmapped. Jurassic models expose `topKReturn`,
+    # NB: `top_k` is rejected rather than mapped. Jurassic models expose `topKReturn`,
     # which controls how many alternative tokens are reported rather than top-k
     # sampling, so mapping `top_k` onto it would change the response instead of the
     # sampling behaviour. The penalty parameters are objects here, not scalars, so
     # they need a structural transform rather than a rename.
     @classmethod
     def completions_to_model(cls, payload, config):
+        _reject_top_k(payload, "AI21 Labs")
         return rename_payload_keys(
             payload,
             {
