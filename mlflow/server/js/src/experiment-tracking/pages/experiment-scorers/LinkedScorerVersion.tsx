@@ -22,6 +22,7 @@ export const LinkedScorerVersion = ({
       const { scorer } = await getRegisteredScorer(experimentId, name, version);
       return transformScorerConfig(convertMLflowScorerToConfig(scorer));
     },
+    retry: false,
   });
 
   return (
