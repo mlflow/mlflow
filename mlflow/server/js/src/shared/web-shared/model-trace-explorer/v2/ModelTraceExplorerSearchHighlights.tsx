@@ -89,7 +89,8 @@ export function useTraceSearchHighlights(query: string, activeMatch: SearchMatch
         const isActiveField =
           activeMatch &&
           field.getAttribute('data-trace-search-section') === activeMatch.section &&
-          field.getAttribute('data-trace-search-key') === activeMatch.key;
+          field.getAttribute('data-trace-search-key') === activeMatch.key &&
+          !field.querySelector('[data-trace-search-virtual-active]');
         if (!remaining && !isActiveField) continue;
         let occurrence = 0;
         for (const range of findTraceSearchRanges(field, query)) {

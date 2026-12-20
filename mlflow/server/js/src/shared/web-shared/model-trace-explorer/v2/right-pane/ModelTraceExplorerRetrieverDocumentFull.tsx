@@ -24,12 +24,16 @@ export function ModelTraceExplorerRetrieverDocumentFull({
   metadataTags,
   setExpanded,
   relevanceAssessment,
+  searchFilter,
+  activeMatchIndex,
   logDocumentClick,
 }: {
   text: string;
   metadataTags: { key: string; value: string }[];
   setExpanded: (expanded: boolean) => void;
   relevanceAssessment?: FeedbackAssessment;
+  searchFilter?: string;
+  activeMatchIndex?: number;
   logDocumentClick?: (action: string) => void;
 }): JSX.Element {
   const { theme } = useDesignSystemTheme();
@@ -107,7 +111,12 @@ export function ModelTraceExplorerRetrieverDocumentFull({
       </div>
       <div css={{ padding: theme.spacing.md, paddingBottom: 0 }}>
         {typeof text === 'string' && text.length > LARGE_TRACE_TEXT_LIMIT ? (
-          <ModelTraceExplorerLargeText text={text} copyText={text} />
+          <ModelTraceExplorerLargeText
+            text={text}
+            copyText={text}
+            searchFilter={searchFilter}
+            activeMatchIndex={activeMatchIndex}
+          />
         ) : (
           <GenAIMarkdownRenderer>{text}</GenAIMarkdownRenderer>
         )}

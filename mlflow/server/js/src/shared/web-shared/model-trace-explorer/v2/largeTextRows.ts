@@ -1,7 +1,12 @@
+import { escapeRegExp } from 'lodash';
+
 const MAX_ROW_LENGTH = 2_000;
 
-export function getLargeTextRows(text: string): { start: number; end: number }[] {
-  const rows: { start: number; end: number }[] = [];
+type TextRow = { start: number; end: number };
+type RowMatches = { firstOffset: number; firstIndex: number; lastIndex: number };
+
+export function getLargeTextRows(text: string): TextRow[] {
+  const rows: TextRow[] = [];
   let start = 0;
   do {
     const newline = text.indexOf('\n', start);
@@ -19,4 +24,28 @@ export function getLargeTextRows(text: string): { start: number; end: number }[]
     start = newline + 1;
   } while (start <= text.length);
   return rows;
+}
+
+export function getLargeTextSearchRows(text: string, rows: TextRow[], query: string) {
+  const matches: (RowMatches | undefined)[] = [];
+  const pattern = escapeRegExp(query.trim());
+  if (!pattern) return { pattern, matches };
+
+  const regex = new RegExp(pattern, 'gi');
+  let rowIndex = 0;
+  let matchIndex = 0;
+  for (const match of text.matchAll(regex)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    while (rowIndex < rows.length && rows[rowIndex].end <= start) rowIndex++;
+    for (let index = rowIndex; index < rows.length && rows[index].start < end; index++) {
+      const row = rows[index];
+      if (row.start === row.end) continue;
+      const entry = matches[index] ?? { firstOffset: start, firstIndex: matchIndex, lastIndex: matchIndex };
+      entry.lastIndex = matchIndex;
+      matches[index] = entry;
+    }
+    matchIndex++;
+  }
+  return { pattern, matches };
 }

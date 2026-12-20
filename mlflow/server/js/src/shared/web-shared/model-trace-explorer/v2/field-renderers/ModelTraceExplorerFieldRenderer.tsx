@@ -8,6 +8,7 @@ import { FormattedMessage } from '@databricks/i18n';
 import { ModelTraceExplorerAttachmentRenderer } from './ModelTraceExplorerAttachmentRenderer';
 import { ModelTraceExplorerChatToolsRenderer } from './ModelTraceExplorerChatToolsRenderer';
 import { ModelTraceExplorerRetrieverFieldRenderer } from './ModelTraceExplorerRetrieverFieldRenderer';
+import { LARGE_TRACE_TEXT_LIMIT } from '../ModelTraceExplorerLargeText';
 import { ModelTraceExplorerTextFieldRenderer } from './ModelTraceExplorerTextFieldRenderer';
 import { containsAttachmentUri, parseAttachmentUri } from '../../attachment-utils';
 import type { Assessment, SearchMatch } from '../ModelTrace.types';
@@ -433,7 +434,16 @@ export const ModelTraceExplorerFieldRenderer = ({
   }
 
   if (isRetrieverDocuments) {
-    return <ModelTraceExplorerRetrieverFieldRenderer title={title} documents={parsedData} assessments={assessments} />;
+    return (
+      <ModelTraceExplorerRetrieverFieldRenderer
+        title={title}
+        documents={parsedData}
+        assessments={assessments}
+        searchFilter={searchFilter}
+        searchData={data}
+        activeMatchIndex={containsActiveMatch && !activeMatch?.isKeyMatch ? activeMatch?.matchIndex : undefined}
+      />
+    );
   }
 
   // Check for attachment URIs embedded in complex JSON structures
@@ -463,6 +473,14 @@ export const ModelTraceExplorerFieldRenderer = ({
   }
 
   return (
-    <ModelTraceExplorerCodeSnippet title={title} data={data ?? ''} initialRenderMode={CodeSnippetRenderMode.YAML} />
+    <ModelTraceExplorerCodeSnippet
+      title={title}
+      data={data ?? ''}
+      initialRenderMode={CodeSnippetRenderMode.YAML}
+      searchFilter={data && data.length > LARGE_TRACE_TEXT_LIMIT ? searchFilter : undefined}
+      highlightTitle={false}
+      activeMatch={activeMatch}
+      containsActiveMatch={containsActiveMatch}
+    />
   );
 };

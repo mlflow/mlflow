@@ -54,18 +54,25 @@ export function ModelTraceExplorerCodeSnippetBody({
   );
   const isPartialYaml = yamlPreview?.isComplete === false;
   const isSearching = Boolean(searchFilter) && !isNil(activeMatch);
+  const isLargePayload = data.length > LARGE_TRACE_TEXT_LIMIT;
   const needsSearchYaml = useMemo(
-    () => isPartialYaml && isSearching && yamlJsonMayContain(data, searchFilter),
-    [isPartialYaml, isSearching, data, searchFilter],
+    () => isPartialYaml && isSearching && !isLargePayload && yamlJsonMayContain(data, searchFilter),
+    [isPartialYaml, isSearching, isLargePayload, data, searchFilter],
   );
   const searchedYaml = useCachedPayloadResult('yaml', needsSearchYaml ? data : undefined, () =>
     needsSearchYaml ? formatJsonStringAsYaml(data) : '',
   );
   const searchableData = isYamlRenderMode ? (isPartialYaml ? searchedYaml : (yamlPreview?.text ?? eagerYaml)) : data;
-  const containsMatches = isSearching && searchableData.toLowerCase().includes(searchFilter);
+  const useLargeSearch = isLargePayload || searchableData.length > LARGE_TRACE_TEXT_LIMIT;
+  // Match indices belong to the serialized value. YAML folding can split a match across lines.
+  const searchData = useLargeSearch ? data : searchableData;
+  const containsMatches = useMemo(
+    () => isSearching && searchData.toLowerCase().includes(searchFilter),
+    [isSearching, searchFilter, searchData],
+  );
   const [isContentLong, setIsContentLong] = useState(false);
   const [expanded, setExpanded] = useState(initialExpanded || containsMatches);
-  const needsExpandedYaml = isPartialYaml && expanded && !needsSearchYaml;
+  const needsExpandedYaml = isPartialYaml && expanded && !needsSearchYaml && !(useLargeSearch && containsMatches);
   const expandedYaml = useCachedPayloadResult('yaml', needsExpandedYaml ? data : undefined, () =>
     needsExpandedYaml ? formatJsonStringAsYaml(data) : '',
   );
@@ -131,7 +138,17 @@ export function ModelTraceExplorerCodeSnippetBody({
   // we use the ref to check whether the <pre>'s content is overflowing
   const PreWithRef = useCallback((preProps: any) => <pre {...preProps} ref={snippetRef} />, []);
 
-  if (containsMatches) {
+  if (containsMatches && activeMatch) {
+    if (useLargeSearch) {
+      return (
+        <ModelTraceExplorerLargeText
+          text={searchData}
+          copyText={searchData}
+          searchFilter={searchFilter}
+          activeMatchIndex={containsActiveMatch && !activeMatch.isKeyMatch ? activeMatch.matchIndex : undefined}
+        />
+      );
+    }
     return (
       // if the snippet contains matches, render the search-highlighted version
       <ModelTraceExplorerHighlightedCodeSnippet

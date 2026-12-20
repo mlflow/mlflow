@@ -1,21 +1,43 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
 
-import { getLargeTextRows } from './largeTextRows';
+import { getLargeTextRows, getLargeTextSearchRows } from './largeTextRows';
+import { ACTIVE_HIGHLIGHT_COLOR, INACTIVE_HIGHLIGHT_COLOR } from '../constants';
 import { SnippetCopyAction } from '../../snippet/actions/SnippetCopyAction';
 
 export const LARGE_TRACE_TEXT_LIMIT = 100_000;
 const VIEWPORT_HEIGHT = 400;
 const ROW_HEIGHT = 20;
+const MAX_ROW_HIGHLIGHTS = 40;
 
-export function ModelTraceExplorerLargeText({ text, copyText }: { text: string; copyText: string }) {
+export function ModelTraceExplorerLargeText({
+  text,
+  copyText,
+  searchFilter = '',
+  activeMatchIndex,
+}: {
+  text: string;
+  copyText: string;
+  searchFilter?: string;
+  activeMatchIndex?: number;
+}) {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const scrollRef = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => getLargeTextRows(text), [text]);
+  const search = useMemo(() => getLargeTextSearchRows(text, rows, searchFilter), [text, rows, searchFilter]);
+  const activeRow = useMemo(
+    () =>
+      activeMatchIndex === undefined
+        ? -1
+        : search.matches.findIndex(
+            (match) => match && match.firstIndex <= activeMatchIndex && activeMatchIndex <= match.lastIndex,
+          ),
+    [activeMatchIndex, search],
+  );
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
@@ -24,8 +46,78 @@ export function ModelTraceExplorerLargeText({ text, copyText }: { text: string; 
     initialRect: { width: 0, height: VIEWPORT_HEIGHT },
   });
 
+  useEffect(() => {
+    const region = scrollRef.current;
+    if (!region || activeRow < 0) return;
+
+    let remainingFrames = 60;
+    let wasVisible = false;
+    const reveal = () => {
+      const mark = region.querySelector<HTMLElement>('[aria-current="true"]');
+      const line = mark?.getClientRects()[0];
+      const bounds = region.getBoundingClientRect();
+      const visible = Boolean(line && line.top >= bounds.top - 1 && line.bottom <= bounds.bottom + 1);
+      if (visible && wasVisible) return;
+      if (mark && line) {
+        const block = mark.getBoundingClientRect().height > bounds.height ? 'start' : 'nearest';
+        mark.scrollIntoView({ block, inline: 'nearest' });
+      } else {
+        virtualizer.scrollToIndex(activeRow, { align: 'start' });
+      }
+      wasVisible = visible;
+      // A wrapped row changes the estimated offset after it mounts and is measured.
+      if (--remainingFrames > 0) frame = requestAnimationFrame(reveal);
+    };
+    let frame = requestAnimationFrame(reveal);
+    return () => cancelAnimationFrame(frame);
+  }, [activeMatchIndex, activeRow, search, virtualizer]);
+
+  const renderRow = (index: number) => {
+    const row = rows[index];
+    const matches = search.matches[index];
+    if (!matches) return text.slice(row.start, row.end);
+
+    // Include hits that cross either end of this row without rescanning the full payload.
+    const data = text.slice(matches.firstOffset, row.end + searchFilter.trim().length - 1);
+    const parts: React.ReactNode[] = [];
+    let cursor = row.start;
+    let matchIndex = matches.firstIndex;
+    let highlights = 0;
+    for (const match of data.matchAll(new RegExp(search.pattern, 'gi'))) {
+      const offset = matches.firstOffset + match.index;
+      if (offset >= row.end) break;
+      const isActive = matchIndex === activeMatchIndex;
+      matchIndex++;
+      if (!isActive && highlights >= MAX_ROW_HIGHLIGHTS) continue;
+
+      const start = Math.max(row.start, offset);
+      const end = Math.min(row.end, offset + match[0].length);
+      const reveal = isActive && index === activeRow;
+      parts.push(
+        text.slice(cursor, start),
+        <mark
+          key={offset}
+          aria-current={reveal ? true : undefined}
+          css={{
+            color: theme.colors.grey800,
+            backgroundColor: theme.colors[isActive ? ACTIVE_HIGHLIGHT_COLOR : INACTIVE_HIGHLIGHT_COLOR],
+          }}
+        >
+          {text.slice(start, end)}
+        </mark>,
+      );
+      cursor = end;
+      if (!isActive) highlights++;
+    }
+    parts.push(text.slice(cursor, row.end));
+    return parts;
+  };
+
   return (
-    <div>
+    <div
+      data-trace-search-skip={searchFilter ? true : undefined}
+      data-trace-search-virtual-active={activeRow >= 0 ? true : undefined}
+    >
       <div css={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: theme.spacing.sm }}>
         <Typography.Text color="secondary">
           <FormattedMessage
@@ -61,7 +153,7 @@ export function ModelTraceExplorerLargeText({ text, copyText }: { text: string; 
                 overflowWrap: 'anywhere',
               }}
             >
-              {text.slice(rows[index].start, rows[index].end)}
+              {renderRow(index)}
             </div>
           ))}
         </div>
