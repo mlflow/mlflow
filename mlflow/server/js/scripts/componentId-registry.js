@@ -1219,6 +1219,7 @@ module.exports = {
   "mlflow.experiment-scorers.bulk.start": "",
   "mlflow.experiment-scorers.bulk.stop": "",
   "mlflow.experiment-scorers.categorical-options-input": "",
+  "mlflow.experiment-scorers.copy-custom-code-example": "",
   "mlflow.experiment-scorers.creation-picker": "",
   "mlflow.experiment-scorers.dict-value-type-select": "",
   "mlflow.experiment-scorers.documentation-link": "",

@@ -7,9 +7,14 @@ import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-c
 import { DesignSystemProvider } from '@databricks/design-system';
 import { useFeatureEnabled } from '../../hooks/useServerInfo';
 import ScorerFormRenderer from './ScorerFormRenderer';
+import { copyToClipboard } from '../../../common/utils/copyToClipboard';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
 import { SCORER_FORM_MODE, ScorerEvaluationScope } from './constants';
 import { LLM_TEMPLATE } from './types';
+
+jest.mock('../../../common/utils/copyToClipboard', () => ({
+  copyToClipboard: jest.fn<typeof copyToClipboard>().mockResolvedValue(true),
+}));
 
 // Mock the feature flag
 jest.mock('../../../common/utils/FeatureUtils', () => ({
@@ -91,7 +96,7 @@ function TestWrapper({ defaultValues, initialSelectedItemIds }: TestWrapperProps
               control={form.control}
               setValue={form.setValue}
               getValues={form.getValues}
-              scorerType="llm"
+              scorerType={defaultValues?.scorerType ?? 'llm'}
               mutation={{ isLoading: false, error: null }}
               componentError={null}
               handleCancel={jest.fn()}
@@ -110,6 +115,17 @@ describe('ScorerFormRenderer', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.mocked(useFeatureEnabled).mockReturnValue(true);
+  });
+
+  it('copies a complete custom judge example with registration for the current experiment', async () => {
+    render(<TestWrapper defaultValues={{ scorerType: 'custom-code' }} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Copy full example' }));
+    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('@scorer'));
+    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('mlflow.genai.evaluate('));
+    expect(copyToClipboard).toHaveBeenCalledWith(
+      expect.stringContaining('my_custom_judge.register(experiment_id="exp-123")'),
+    );
   });
 
   describe('Preset Modal Behavior', () => {

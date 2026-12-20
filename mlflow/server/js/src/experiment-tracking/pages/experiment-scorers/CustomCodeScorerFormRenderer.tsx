@@ -55,12 +55,14 @@ interface CustomCodeScorerFormRendererProps {
   control: Control<CustomCodeScorerFormData>;
   mode: ScorerFormMode;
   hideMonitoring?: boolean;
+  experimentId?: string;
 }
 
 const CustomCodeScorerFormRenderer: React.FC<CustomCodeScorerFormRendererProps> = ({
   control,
   mode,
   hideMonitoring,
+  experimentId,
 }) => {
   const { theme } = useDesignSystemTheme();
 
@@ -105,6 +107,9 @@ mlflow.genai.evaluate(
     data=eval_dataset,
     scorers=[my_custom_judge],
 )`;
+    const step3Code = experimentId
+      ? `my_custom_judge.register(experiment_id=${JSON.stringify(experimentId)})`
+      : 'my_custom_judge.register()';
 
     return (
       <div css={{ display: 'flex', flexDirection: 'column' }}>
@@ -185,6 +190,30 @@ mlflow.genai.evaluate(
             language="python"
             theme={theme}
           />
+        </div>
+        <div>
+          <Typography.Title level={4} css={{ marginTop: theme.spacing.sm }}>
+            <FormattedMessage
+              defaultMessage="Step 3: Register the judge"
+              description="Step 3 title for custom code judge creation"
+            />
+          </Typography.Title>
+          <Typography.Paragraph>
+            <FormattedMessage
+              defaultMessage="Use the tracking URI for this server and register the judge to make it available on the Judges page."
+              description="Registration instructions for a custom code judge"
+            />
+          </Typography.Paragraph>
+          <CodeBlockWithCopy code={step3Code} language="python" theme={theme} />
+        </div>
+        <div css={{ marginTop: theme.spacing.md }}>
+          <CopyButton
+            componentId="mlflow.experiment-scorers.copy-custom-code-example"
+            icon={<CopyIcon />}
+            copyText={[step1Code, step2Code, step3Code].join('\n\n')}
+          >
+            <FormattedMessage defaultMessage="Copy full example" description="Copy the full custom judge example" />
+          </CopyButton>
         </div>
       </div>
     );

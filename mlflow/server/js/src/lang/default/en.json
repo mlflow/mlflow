@@ -11851,6 +11851,10 @@
     "defaultMessage": "Prompt alias deleted",
     "description": "Webhook event label"
   },
+  "Xe97ne": {
+    "defaultMessage": "Copy full example",
+    "description": "Copy the full custom judge example"
+  },
   "XfsPd4": {
     "defaultMessage": "Save prompt",
     "description": "Label for the playground top-bar button that opens the save-prompt-version modal"
@@ -14939,6 +14943,10 @@
     "defaultMessage": "Scorers",
     "description": "Heading for the side-by-side evaluation run scorer table"
   },
+  "glBMwl": {
+    "defaultMessage": "Use the tracking URI for this server and register the judge to make it available on the Judges page.",
+    "description": "Registration instructions for a custom code judge"
+  },
   "glxGz2": {
     "defaultMessage": "Parallel coordinates chart does not support aggregated string values.",
     "description": "Experiment page > compare runs > parallel coordinates chart > unsupported string values warning > title"
@@ -16518,6 +16526,10 @@
   "lFnpMi": {
     "defaultMessage": "AutoML",
     "description": "A short label for generic AutoML experiments"
+  },
+  "lGjXGf": {
+    "defaultMessage": "Step 3: Register the judge",
+    "description": "Step 3 title for custom code judge creation"
   },
   "lHJWJh": {
     "defaultMessage": "We encountered an issue loading the judges interface. Please refresh the page or contact support if the problem persists.",
