@@ -190,9 +190,7 @@ describe('fetchTracesLongRunningPage', () => {
       onFirstPoll = resolve;
     });
     server.use(
-      rest.post(INITIATE_ENDPOINT, (_req, res, ctx) =>
-        res(ctx.json({ name: ENCODED_OPERATION_NAME, done: false })),
-      ),
+      rest.post(INITIATE_ENDPOINT, (_req, res, ctx) => res(ctx.json({ name: ENCODED_OPERATION_NAME, done: false }))),
       rest.get(OPERATION_ENDPOINT, (_req, res, ctx) => {
         onFirstPoll();
         return res(ctx.json({ name: ENCODED_OPERATION_NAME, done: false }));
