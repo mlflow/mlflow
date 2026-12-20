@@ -279,6 +279,10 @@ class TraceMetricDimensionKey:
 
     TRACE_NAME = "trace_name"
     TRACE_STATUS = "trace_status"
+    TAG_KEY = "tag_key"
+    TAG_VALUE = "tag_value"
+    # Specify a tag key after this prefix. The response dimension is TAG_VALUE.
+    TAG_VALUE_PREFIX = "tag_value:"
     # Who made an AI Gateway request, from the trace's ``mlflow.gateway.caller`` metadata.
     # Traces without it (non-gateway traces) are left out of the results.
     GATEWAY_CALLER = "gateway_caller"

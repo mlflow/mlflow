@@ -2111,6 +2111,8 @@ module.exports = {
   "mlflow.overview.usage.trace_cost_over_time": "",
   "mlflow.overview.usage.trace_cost_over_time.dimension": "",
   "mlflow.overview.usage.trace_cost_over_time.item_selector": "",
+  "mlflow.overview.usage.trace_tag_values": "",
+  "mlflow.overview.usage.trace_tag_values.tag_key": "",
   "mlflow.overview.usage.traces.view_traces_link": "",
 
   // -- mlflow.playground --

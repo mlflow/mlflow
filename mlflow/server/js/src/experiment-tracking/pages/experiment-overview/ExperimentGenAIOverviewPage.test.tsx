@@ -12,6 +12,8 @@ import { generatePath, useLocation } from '@mlflow/mlflow/src/common/utils/Routi
 import { RoutePaths } from '../../routes';
 
 import { shouldEnableIssueDetection } from '../../../common/utils/FeatureUtils';
+import { buildTagValueSeries } from './components/TraceTagValuesChart';
+import type { QueryTraceMetricsRequest } from '@databricks/web-shared/model-trace-explorer';
 
 // Mock FetchUtils
 jest.mock('../../../common/utils/FetchUtils', () => ({
@@ -41,6 +43,9 @@ jest.mock('../../hooks/useExperimentQuery', () => ({
 }));
 
 const mockFetchOrFail = jest.mocked(fetchOrFail);
+const getMetricRequests = () =>
+  mockFetchOrFail.mock.calls.map(([, init]) => JSON.parse(String(init?.body ?? '{}')) as QueryTraceMetricsRequest);
+const getTimeSeriesRequest = () => getMetricRequests().find((request) => request.time_interval_seconds !== undefined);
 const mockShouldEnableIssueDetection = jest.mocked(shouldEnableIssueDetection);
 
 const mockHasV4Location = jest.fn<() => boolean | undefined>();
@@ -247,15 +252,15 @@ describe('ExperimentGenAIOverviewPage', () => {
       renderComponent();
 
       await waitFor(() => {
-        expect(mockFetchOrFail).toHaveBeenCalled();
+        expect(getTimeSeriesRequest()).toBeDefined();
       });
 
-      const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
+      const callBody = getTimeSeriesRequest()!;
       const now = Date.now();
 
       // The oldest day bucket is queried from midnight UTC so it is not cut off at the current time of day
       expect(callBody.time_interval_seconds).toBe(86400);
-      expectStartAlignedToBucket(callBody.start_time_ms, now - 7 * DAY_MS, DAY_MS);
+      expectStartAlignedToBucket(callBody.start_time_ms!, now - 7 * DAY_MS, DAY_MS);
       expect(callBody.end_time_ms).toBeGreaterThanOrEqual(now - 60000); // Allow 1 minute tolerance
       expect(callBody.end_time_ms).toBeLessThanOrEqual(now);
     });
@@ -286,10 +291,10 @@ describe('ExperimentGenAIOverviewPage', () => {
       renderComponent(urlWithParams);
 
       await waitFor(() => {
-        expect(mockFetchOrFail).toHaveBeenCalled();
+        expect(getTimeSeriesRequest()).toBeDefined();
       });
 
-      const callBody = JSON.parse((mockFetchOrFail.mock.calls[0]?.[1] as any)?.body || '{}');
+      const callBody = getTimeSeriesRequest()!;
       expect(callBody.time_interval_seconds).toBe(3600);
       expect(callBody.start_time_ms).toBe(new Date(customStartTime).getTime());
     });
@@ -301,7 +306,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       await user.click(await screen.findByTestId('time-unit-select-dropdown'));
       await user.click(await screen.findByRole('option', { name: 'Day' }));
 
-      const getCallBodies = () => mockFetchOrFail.mock.calls.map((call) => JSON.parse((call[1] as any)?.body || '{}'));
+      const getCallBodies = () => getMetricRequests().filter((body) => !body.dimensions?.includes('tag_key'));
       await waitFor(() => {
         const bodies = getCallBodies();
         expect(bodies.some((body) => body.time_interval_seconds === 86400)).toBe(true);
@@ -311,7 +316,7 @@ describe('ExperimentGenAIOverviewPage', () => {
       const now = Date.now();
       const bodies = getCallBodies();
       for (const body of bodies.filter((b) => b.time_interval_seconds === 86400)) {
-        expectStartAlignedToBucket(body.start_time_ms, now - HOUR_MS, DAY_MS);
+        expectStartAlignedToBucket(body.start_time_ms!, now - HOUR_MS, DAY_MS);
       }
       for (const body of bodies.filter((b) => b.time_interval_seconds === undefined)) {
         expect(body.start_time_ms).toBeGreaterThanOrEqual(now - HOUR_MS - 60000);
@@ -365,6 +370,59 @@ describe('ExperimentGenAIOverviewPage', () => {
   });
 
   describe('chart integration', () => {
+    it('groups counts and fills missing tag value buckets', () => {
+      const start = Date.parse('2025-01-01T00:00:00Z');
+      const point = (value: string, count: number) => ({
+        metric_name: 'trace_count',
+        dimensions: { tag_value: value, time_bucket: new Date(start).toISOString() },
+        values: { COUNT: count },
+      });
+      const { buckets, values } = buildTagValueSeries(
+        [point('us.west', 2), point('us.west', 3), point('__proto__', 1)],
+        [start, start + DAY_MS],
+        86400,
+      );
+      expect(values).toEqual(['__proto__', 'us.west']);
+      expect(buckets.map((bucket) => bucket.counts.get('us.west') ?? 0)).toEqual([5, 0]);
+    });
+
+    it('charts the selected trace tag key', async () => {
+      mockFetchOrFail.mockImplementation(async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as QueryTraceMetricsRequest;
+        const [dimension] = body.dimensions ?? [];
+        const pointsByDimension = new Map<string, Record<string, string>[]>([
+          ['tag_key', [{ tag_key: 'region' }, { tag_key: 'tier' }]],
+          ['tag_value:region', [{ tag_value: 'west' }]],
+          ['tag_value:tier', [{ tag_value: 'production' }]],
+        ]);
+        return {
+          json: () =>
+            Promise.resolve({
+              data_points: (pointsByDimension.get(dimension) ?? []).map((dims) => ({
+                metric_name: 'trace_count',
+                dimensions: { ...dims, time_bucket: new Date(body.start_time_ms!).toISOString() },
+                values: { COUNT: 5 },
+              })),
+            }),
+        } as Response;
+      });
+
+      const user = userEvent.setup();
+      renderComponent();
+      expect(await screen.findByTestId('bar-west')).toBeInTheDocument();
+      await user.click(screen.getByRole('combobox', { name: 'Tag key' }));
+      await user.click(await screen.findByRole('option', { name: 'tier' }));
+      expect(await screen.findByTestId('bar-production')).toBeInTheDocument();
+      expect(screen.queryByTestId('bar-west')).not.toBeInTheDocument();
+      expect(getMetricRequests()).toContainEqual(
+        expect.objectContaining({
+          dimensions: ['tag_value:tier'],
+          experiment_ids: [testExperimentId],
+          time_interval_seconds: 86400,
+        }),
+      );
+    });
+
     it('should render all chart components', async () => {
       renderComponent();
 
