@@ -1221,6 +1221,7 @@ module.exports = {
   "mlflow.experiment-scorers.judges-error-banner": "",
   "mlflow.experiment-scorers.judges-running-banner": "",
   "mlflow.experiment-scorers.judges-success-banner": "",
+  "mlflow.experiment-scorers.linked-version-unavailable": "",
   "mlflow.experiment-scorers.list-element-type-select": "",
   "mlflow.experiment-scorers.model-input": "",
   "mlflow.experiment-scorers.name-input": "",

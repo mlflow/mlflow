@@ -7323,6 +7323,10 @@
     "defaultMessage": "Machine learning",
     "description": "A short label for custom experiments automatically identified as being focused on machine learning"
   },
+  "KYNFG/": {
+    "defaultMessage": "Couldn't load version {version} of judge “{name}”.",
+    "description": "Shown when a linked judge version could not be loaded"
+  },
   "KZ5npa": {
     "defaultMessage": "Hide run details",
     "description": "Collapse the evaluation run traces sidebar"
@@ -20246,6 +20250,10 @@
   "xC8q5P": {
     "defaultMessage": "Traces logged here will appear in this table. Try widening the time range.",
     "description": "Description for the traces empty state"
+  },
+  "xCDwJs": {
+    "defaultMessage": "Loading judge version…",
+    "description": "Loading state for the judge version linked from an evaluation run"
   },
   "xDQZlj": {
     "defaultMessage": "{count, plural, one {# reviewer} other {# reviewers}} selected",

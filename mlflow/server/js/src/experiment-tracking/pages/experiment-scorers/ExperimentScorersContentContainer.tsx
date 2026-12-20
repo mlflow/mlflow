@@ -16,7 +16,8 @@ import ScorerEmptyStateRenderer from './ScorerEmptyStateRenderer';
 import { getBulkScorers, ScorerBulkActions, type ScorerBulkAction } from './ScorerBulkActions';
 import { deleteScheduledScorers, updateOnlineScoringConfig } from './api';
 import { useGetScheduledScorers } from './hooks/useGetScheduledScorers';
-import { useSelectedScorerName } from './hooks/useSelectedScorerName';
+import { useSelectedScorer } from './hooks/useSelectedScorer';
+import { LinkedScorerVersion } from './LinkedScorerVersion';
 import { SCORER_FORM_MODE } from './constants';
 import type { ScorerFormData } from './utils/scorerTransformUtils';
 import {
@@ -45,7 +46,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
   const [failedNames, setFailedNames] = useState<string[]>([]);
   const [isBulkPending, setIsBulkPending] = useState(false);
   const scheduledScorersResult = useGetScheduledScorers(experimentId);
-  const selectedScorerName = useSelectedScorerName();
+  const selection = useSelectedScorer();
   const scorers = scheduledScorersResult.data?.scheduledScorers || [];
   const [endTimeMs] = useState(() => Date.now());
   const feedbackMetrics = useTraceMetricsQuery({
@@ -69,6 +70,11 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
   // shortcut: if the results reach the server limit, an absent name has an unknown count.
   const countsComplete =
     feedbackMetrics.isSuccess && !feedbackMetrics.data?.next_page_token && points.length < MAX_ASSESSMENT_NAMES;
+  const selectedScorer = scorers.find((scorer) => scorer.name === selection?.name);
+  const linkedVersion =
+    selection?.version !== undefined && selectedScorer?.version !== selection.version ? (
+      <LinkedScorerVersion experimentId={experimentId} name={selection.name} version={selection.version} />
+    ) : null;
   const isLoading = scheduledScorersResult.isLoading;
   const isError = scheduledScorersResult.isError;
   const error = scheduledScorersResult.error;
@@ -175,7 +181,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
 
   // A link can name a judge registered in another experiment, which this page doesn't list.
   const selectedScorerNotFoundAlert =
-    selectedScorerName && !scorers.some((scorer) => scorer.name === selectedScorerName) ? (
+    selection && !linkedVersion && !selectedScorer ? (
       <Alert
         componentId="mlflow.experiment-scorers.selected-scorer-not-found"
         type="info"
@@ -185,7 +191,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
           <FormattedMessage
             defaultMessage="The judge “{name}” isn't registered in this experiment."
             description="Shown on the judges page when a link names a judge that this experiment doesn't have"
-            values={{ name: selectedScorerName }}
+            values={{ name: selection.name }}
           />
         }
       />
@@ -193,9 +199,9 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
 
   // Show empty state when there are no scorers
   if (shouldShowEmptyState) {
-    return selectedScorerNotFoundAlert ? (
+    return linkedVersion || selectedScorerNotFoundAlert ? (
       <div css={{ display: 'flex', flexDirection: 'column', height: '100%', padding: 'var(--db-space-2)' }}>
-        {selectedScorerNotFoundAlert}
+        {linkedVersion ?? selectedScorerNotFoundAlert}
         <ScorerEmptyStateRenderer
           onAddLLMScorerClick={handleNewLLMScorerClick}
           onAddCustomCodeScorerClick={handleNewCustomCodeScorerClick}
@@ -263,7 +269,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
         </SplitButton>
       </div>
       <Spacer size="sm" />
-      {selectedScorerNotFoundAlert}
+      {linkedVersion ?? selectedScorerNotFoundAlert}
       {failedNames.length > 0 && (
         <Alert
           componentId="mlflow.experiment-scorers.bulk.action-error"
@@ -319,7 +325,7 @@ const ExperimentScorersContentContainer: React.FC<ExperimentScorersContentContai
                   scorer={scorer}
                   feedbackCount={feedbackCounts.get(scorer.name) ?? (countsComplete ? 0 : undefined)}
                   experimentId={experimentId}
-                  {...(scorer.name === selectedScorerName ? { initiallyExpanded: true } : {})}
+                  {...(!linkedVersion && scorer === selectedScorer ? { initiallyExpanded: true } : {})}
                 />
               </div>
             </div>
