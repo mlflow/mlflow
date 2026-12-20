@@ -56,12 +56,12 @@ export function ModelTraceExplorerLargeText({
           ),
     [activeMatchIndex, search],
   );
+  // Mount rows after the scroll region is measured so row resize observers can attach.
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 10,
-    initialRect: { width: 0, height: VIEWPORT_HEIGHT },
   });
 
   useEffect(() => {
