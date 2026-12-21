@@ -1,4 +1,5 @@
 import functools
+import inspect
 import logging
 from typing import Optional
 
@@ -248,7 +249,13 @@ class ShapEvaluator(BuiltInEvaluator):
             )
 
         def plot_summary():
-            shap.summary_plot(shap_values, show=False, color_bar=True)
+            # Pass an explicit rng so shap does not fall back to the NumPy
+            # global RNG (and warn about it); older shap versions do not
+            # accept the argument.
+            summary_plot_kwargs = {}
+            if "rng" in inspect.signature(shap.summary_plot).parameters:
+                summary_plot_kwargs["rng"] = np.random.default_rng(0)
+            shap.summary_plot(shap_values, show=False, color_bar=True, **summary_plot_kwargs)
             _adjust_color_bar()
             _adjust_axis_tick()
 

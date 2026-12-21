@@ -187,6 +187,32 @@ def test_regressor_evaluation(
     }
 
 
+def test_shap_summary_plot_passes_explicit_rng(
+    linear_regressor_model_uri,
+    diabetes_dataset,
+):
+    import inspect
+
+    shap = pytest.importorskip("shap")
+    if "rng" not in inspect.signature(shap.summary_plot).parameters:
+        pytest.skip("shap.summary_plot does not accept an rng argument")
+
+    with (
+        mlflow.start_run(),
+        mock.patch("shap.summary_plot", wraps=shap.summary_plot) as mock_summary_plot,
+    ):
+        evaluate(
+            linear_regressor_model_uri,
+            diabetes_dataset._constructor_args["data"],
+            model_type="regressor",
+            targets=diabetes_dataset._constructor_args["targets"],
+            evaluators=["shap"],
+        )
+
+    mock_summary_plot.assert_called_once()
+    assert isinstance(mock_summary_plot.call_args.kwargs["rng"], np.random.Generator)
+
+
 def test_regressor_evaluation_disable_logging_metrics_and_artifacts(
     linear_regressor_model_uri,
     diabetes_dataset,
