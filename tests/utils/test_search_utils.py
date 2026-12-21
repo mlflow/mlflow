@@ -37,8 +37,8 @@ from mlflow.utils.search_utils import (
     SearchModelVersionUtils,
     SearchTraceUtils,
     SearchUtils,
-    _quote_sql_string_literal,
 )
+from mlflow.utils.string_utils import _quote_sql_string_literal
 
 
 @pytest.mark.parametrize(

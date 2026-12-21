@@ -2794,6 +2794,40 @@ def test_search_sessions_empty():
     assert sessions == []
 
 
+@pytest.mark.parametrize(
+    ("session_id", "literal"),
+    [
+        ("plain-session", "'plain-session'"),
+        ("user's-session", "'user''s-session'"),
+        ("équipe''s-session", "'équipe''''s-session'"),
+    ],
+)
+def test_search_sessions_without_search_parser(session_id, literal):
+    trace = Trace(
+        info=create_test_trace_info(
+            "tr-test", trace_metadata={TraceMetadataKey.TRACE_SESSION: session_id}
+        ),
+        data=TraceData(),
+    )
+
+    # A remote backend parses filters; the lightweight SDK need not have sqlparse installed.
+    with (
+        mock.patch.dict(sys.modules, {"mlflow.utils.search_utils": None, "sqlparse": None}),
+        mock.patch.object(
+            TracingClient, "search_traces", return_value=PagedList([trace], token=None)
+        ),
+        mock.patch("mlflow.tracing.fluent.search_traces", return_value=[trace]) as search,
+    ):
+        sessions = mlflow.search_sessions(locations=["test"])
+
+    assert len(sessions) == 1
+    assert sessions[0].id == session_id
+    assert list(sessions[0]) == [trace]
+    assert (
+        search.call_args.kwargs["filter_string"] == f"metadata.`mlflow.trace.session` = {literal}"
+    )
+
+
 @pytest.mark.skipif(
     IS_TRACING_SDK_ONLY, reason="Skipping test because mlflow or mlflow-skinny is not installed."
 )

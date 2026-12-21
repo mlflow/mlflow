@@ -140,6 +140,11 @@ def _backtick_quote(s: str) -> str:
     return f"`{s}`" if not (s.startswith("`") and s.endswith("`")) else s
 
 
+def _quote_sql_string_literal(value: str) -> str:
+    """Quote a SQL string literal, doubling embedded apostrophes."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 def format_table_cell_value(field: str, cell_value: Any, values: list[Any] | None = None) -> str:
     """
     Format cell values for table display with field-specific formatting.

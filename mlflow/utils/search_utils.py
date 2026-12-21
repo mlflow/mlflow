@@ -1769,11 +1769,6 @@ class SearchModelVersionUtils(SearchUtils):
         return cls._process_statement(parsed[0])
 
 
-def _quote_sql_string_literal(value: str) -> str:
-    """Quote a SQL string literal, doubling embedded apostrophes."""
-    return "'" + value.replace("'", "''") + "'"
-
-
 class SearchTraceUtils(SearchUtils):
     """
     Utility class for searching traces.

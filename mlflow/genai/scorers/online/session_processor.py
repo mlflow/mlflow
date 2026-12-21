@@ -28,7 +28,7 @@ from mlflow.genai.scorers.online.session_checkpointer import (
 from mlflow.genai.scorers.online.trace_loader import OnlineTraceLoader
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.tracing.constant import AssessmentMetadataKey, TraceMetadataKey
-from mlflow.utils.search_utils import _quote_sql_string_literal
+from mlflow.utils.string_utils import _quote_sql_string_literal
 
 if TYPE_CHECKING:
     # Type-only: importing the job container code here would import the server's job package,
