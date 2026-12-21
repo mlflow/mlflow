@@ -29,7 +29,7 @@ const mockSecrets = [
 describe('BulkDeleteApiKeyModal', () => {
   const mockDeleteSecret = jest.fn<(secretId: string) => Promise<void>>();
   const mockOnClose = jest.fn();
-  const mockOnSuccess = jest.fn();
+  const mockOnSettled = jest.fn();
   const mockGetEndpointsForSecret = jest.fn<(secretId: string) => Endpoint[]>().mockReturnValue([]);
 
   beforeEach(() => {
@@ -48,7 +48,7 @@ describe('BulkDeleteApiKeyModal', () => {
         secrets={mockSecrets}
         getEndpointsForSecret={mockGetEndpointsForSecret}
         onClose={mockOnClose}
-        onSuccess={mockOnSuccess}
+        onSettled={mockOnSettled}
       />,
     );
 
@@ -67,7 +67,7 @@ describe('BulkDeleteApiKeyModal', () => {
         secrets={mockSecrets}
         getEndpointsForSecret={mockGetEndpointsForSecret}
         onClose={mockOnClose}
-        onSuccess={mockOnSuccess}
+        onSettled={mockOnSettled}
       />,
     );
 
@@ -81,7 +81,7 @@ describe('BulkDeleteApiKeyModal', () => {
         secrets={mockSecrets}
         getEndpointsForSecret={mockGetEndpointsForSecret}
         onClose={mockOnClose}
-        onSuccess={mockOnSuccess}
+        onSettled={mockOnSettled}
       />,
     );
 
@@ -91,12 +91,16 @@ describe('BulkDeleteApiKeyModal', () => {
       expect(mockDeleteSecret).toHaveBeenCalledTimes(2);
       expect(mockDeleteSecret).toHaveBeenCalledWith('s-1');
       expect(mockDeleteSecret).toHaveBeenCalledWith('s-2');
-      expect(mockOnSuccess).toHaveBeenCalled();
+      expect(mockOnSettled).toHaveBeenCalledWith([]);
     });
   });
 
-  test('shows error when deletion fails', async () => {
-    mockDeleteSecret.mockRejectedValue(new Error('Network error'));
+  test.each([['s-1', 's-2'], ['s-2']])('keeps failed secrets available for retry: %j', async (...failedIds) => {
+    mockDeleteSecret.mockImplementation(async (secretId) => {
+      if (failedIds.includes(secretId)) {
+        throw new Error('Synthetic deletion failure');
+      }
+    });
 
     renderWithDesignSystem(
       <BulkDeleteApiKeyModal
@@ -104,7 +108,7 @@ describe('BulkDeleteApiKeyModal', () => {
         secrets={mockSecrets}
         getEndpointsForSecret={mockGetEndpointsForSecret}
         onClose={mockOnClose}
-        onSuccess={mockOnSuccess}
+        onSettled={mockOnSettled}
       />,
     );
 
@@ -113,8 +117,8 @@ describe('BulkDeleteApiKeyModal', () => {
     await waitFor(() => {
       expect(screen.getByText('Failed to delete some API keys. Please try again.')).toBeInTheDocument();
     });
-    // onSuccess is still called so the list refreshes (some keys may have been deleted)
-    expect(mockOnSuccess).toHaveBeenCalled();
+    // Notify the parent to refresh and retain only failed keys for retry.
+    expect(mockOnSettled).toHaveBeenCalledWith(mockSecrets.filter((secret) => failedIds.includes(secret.secret_id)));
     // Modal stays open to show the error
     expect(mockOnClose).not.toHaveBeenCalled();
   });
@@ -126,7 +130,7 @@ describe('BulkDeleteApiKeyModal', () => {
         secrets={mockSecrets}
         getEndpointsForSecret={mockGetEndpointsForSecret}
         onClose={mockOnClose}
-        onSuccess={mockOnSuccess}
+        onSettled={mockOnSettled}
       />,
     );
 

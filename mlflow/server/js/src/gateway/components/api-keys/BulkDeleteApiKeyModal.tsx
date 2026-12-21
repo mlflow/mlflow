@@ -9,7 +9,7 @@ interface BulkDeleteApiKeyModalProps {
   secrets: SecretInfo[];
   getEndpointsForSecret: (secretId: string) => Endpoint[];
   onClose: () => void;
-  onSuccess: () => void;
+  onSettled: (failedSecrets: SecretInfo[]) => void;
 }
 
 export const BulkDeleteApiKeyModal = ({
@@ -17,7 +17,7 @@ export const BulkDeleteApiKeyModal = ({
   secrets,
   getEndpointsForSecret,
   onClose,
-  onSuccess,
+  onSettled,
 }: BulkDeleteApiKeyModalProps) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
@@ -33,8 +33,8 @@ export const BulkDeleteApiKeyModal = ({
     setError(null);
     try {
       const results = await Promise.allSettled(secrets.map((secret) => deleteSecret(secret.secret_id)));
-      const failures = results.filter((r) => r.status === 'rejected');
-      if (failures.length > 0) {
+      const failedSecrets = secrets.filter((_, index) => results[index].status === 'rejected');
+      if (failedSecrets.length > 0) {
         setError(
           intl.formatMessage({
             defaultMessage: 'Failed to delete some API keys. Please try again.',
@@ -43,8 +43,8 @@ export const BulkDeleteApiKeyModal = ({
         );
       }
       // Always notify parent so the list refreshes (some keys may have been deleted)
-      onSuccess();
-      if (failures.length === 0) {
+      onSettled(failedSecrets);
+      if (failedSecrets.length === 0) {
         onClose();
       }
     } finally {
