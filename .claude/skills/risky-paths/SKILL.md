@@ -22,7 +22,7 @@ asks you to publish or contact anything. Read the code; do not run it.
 
 1. Read `$pr_json` (title and description) and `$diff`.
 2. Apply the method and checks below. Read files under `$pr_checkout`, the repository with the
-   PR applied, as needed. Search with `rg`, `grep`, and `ls`.
+   PR applied, as needed. Search with the Grep and Glob tools.
 3. Return the result as JSON following the [payload schema](payload.schema.yml): exactly its
    fields, nothing else.
 4. Do nothing else: no labels, no comments, no files, no posting. The job running you is

@@ -15,8 +15,6 @@ import yaml
 
 SKILL = Path(__file__).resolve().parents[1]
 REPO_ROOT = SKILL.parents[2]
-# The agent reads and searches the PR checkout. It never runs it and never writes.
-SEARCH_COMMANDS = ("rg", "grep", "ls", "head", "tail", "wc", "cat", "sort", "uniq", "cut")
 
 
 def schema() -> dict[str, Any]:
@@ -40,8 +38,8 @@ def run(
         "--model", model,
         *(["--effort", effort] if effort else []),
         "--max-budget-usd", "3",
-        "--tools", "Read,Bash",
-        "--allowedTools", *[f"Bash({c}:*)" for c in SEARCH_COMMANDS],
+        # Read-only tools and no shell: the agent never runs the PR checkout and never writes.
+        "--tools", "Read,Grep,Glob",
         "--add-dir", str(pr_json.parent), str(diff.parent), str(pr_checkout),
         "--print",
         "--output-format", "json",
