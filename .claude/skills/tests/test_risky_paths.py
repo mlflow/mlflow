@@ -105,7 +105,7 @@ def row(
 def test_summarize_counts_only_matched_positives_as_true_positives() -> None:
     metrics = evaluate.summarize([
         row(True, "high", True, True),
-        # Flagged for a different reason: counts for recall_any_flag only.
+        # Flagged for a different issue: not a true positive and not a false positive.
         row(True, "critical", True, False),
         row(True, "medium", False, False),
         row(False, "none", True, False),
@@ -117,6 +117,7 @@ def test_summarize_counts_only_matched_positives_as_true_positives() -> None:
         "f1": pytest.approx(0.4),
         "high_impact_recall": 0.5,
         "recall_any_flag": pytest.approx(2 / 3),
+        "flagged_wrong_issue": 1.0,
         "false_positives": 1.0,
         "failed_runs": 0.0,
         "cost_usd": 1.25,
@@ -133,6 +134,7 @@ def test_summarize_counts_a_failed_run_as_a_miss() -> None:
     assert metrics["recall"] == 0.5
     assert metrics["high_impact_recall"] == 0.5
     assert metrics["false_positives"] == 0.0
+    assert metrics["flagged_wrong_issue"] == 0.0
     assert metrics["failed_runs"] == 2.0
     assert metrics["pull_requests"] == 3.0
 
@@ -155,6 +157,27 @@ def test_score_records_a_judge_failure_as_a_failed_miss(monkeypatch: pytest.Monk
         "matched": False,
         "failed": True,
         "cost_usd": 0.5,
+    }
+
+
+def test_summarize_keeps_a_failed_judge_out_of_flagged_wrong_issue() -> None:
+    metrics = evaluate.summarize([row(True, "high", True, False, failed=True)])
+    assert metrics["flagged_wrong_issue"] == 0.0
+    assert metrics["failed_runs"] == 1.0
+
+
+def test_score_keeps_the_spend_of_a_judge_with_no_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = '{"subtype": "error_max_structured_output_retries", "total_cost_usd": 0.4}'
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: mock.Mock(stdout=stub))
+    outputs = {"flag": True, "findings": RESULT["findings"], "cost_usd": 0.5}
+    expectations = {"flag": True, "impact": "high", "findings": ["No permission check"]}
+    assert evaluate.score(outputs, expectations, "model-x", "") == {
+        "expected": True,
+        "impact": "high",
+        "flagged": True,
+        "matched": False,
+        "failed": True,
+        "cost_usd": pytest.approx(0.9),
     }
 
 

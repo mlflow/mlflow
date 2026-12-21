@@ -9,8 +9,16 @@ Each record has:
 For each record this rebuilds the pull request from a local clone (the tree at the merge commit
 and its diff), runs the same check as the review workflow, and scores the result. It logs one
 MLflow run with a trace per pull request and these metrics: precision, recall, f1,
-high_impact_recall, recall_any_flag, failed_runs, and cost_usd. A pull request whose check fails
-(budget, timeout, no result) counts as a miss, so it never drops out of the metrics.
+high_impact_recall, recall_any_flag, flagged_wrong_issue, false_positives, failed_runs, and
+cost_usd. See README.md in this skill for the definitions. In short:
+
+- A true positive is an expected pull request with a reported finding that matches an expected
+  one. precision = true positives / (true positives + flagged clean pull requests).
+- An expected pull request flagged for a different issue is not a true positive and not a false
+  positive, because the finding may be a real issue that nobody reported. It is counted on its
+  own as flagged_wrong_issue.
+- A pull request whose check fails (budget, timeout, no result) counts as a miss, so it never
+  drops out of the metrics.
 
     uv run --no-project --with 'mlflow[databricks]' --with pyyaml \
         python .claude/skills/risky-paths/scripts/evaluate.py \
@@ -19,6 +27,7 @@ high_impact_recall, recall_any_flag, failed_runs, and cost_usd. A pull request w
 
 import argparse
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -93,7 +102,9 @@ def judge(
         cmd, capture_output=True, text=True, timeout=300, cwd=tempfile.gettempdir()
     )
     doc = json.loads(out.stdout)
-    return bool(doc["structured_output"]["match"]), doc.get("total_cost_usd")
+    if (verdict := doc.get("structured_output")) is None:
+        raise check.NoResult(doc.get("subtype"), doc.get("total_cost_usd"))
+    return bool(verdict["match"]), doc.get("total_cost_usd")
 
 
 def score(
@@ -107,11 +118,12 @@ def score(
     if flagged and expectations["flag"]:
         try:
             matched, judge_cost = judge(outputs, expectations["findings"], judge_model, claude_args)
-        except Exception:
+        except Exception as e:
             failed = True
-        else:
-            if judge_cost is not None:
-                cost = (cost or 0.0) + judge_cost
+            # A judge call that ends without a verdict still spent money.
+            judge_cost = getattr(e, "cost_usd", None)
+        if judge_cost is not None:
+            cost = (cost or 0.0) + judge_cost
     return {
         "expected": bool(expectations["flag"]),
         "impact": expectations.get("impact", "none"),
@@ -138,6 +150,10 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, float]:
         "recall_any_flag": sum(r["flagged"] for r in positives) / len(positives)
         if positives
         else 0.0,
+        # Not a false positive: the finding may be a real issue that nobody reported.
+        "flagged_wrong_issue": float(
+            sum(r["flagged"] and not r["matched"] and not r["failed"] for r in positives)
+        ),
         "false_positives": float(fp),
         "failed_runs": float(sum(r["failed"] for r in rows)),
         "cost_usd": sum(r["cost_usd"] or 0.0 for r in rows),
@@ -160,14 +176,13 @@ def main() -> None:
     args = ap.parse_args()
 
     import mlflow
-    from mlflow.environment_variables import MLFLOW_GENAI_EVAL_SKIP_TRACE_VALIDATION
     from mlflow.genai.datasets import get_dataset
     from mlflow.genai.scorers import scorer
 
     mlflow.set_tracking_uri("databricks")
     mlflow.set_experiment(experiment_id=args.experiment_id)
     # The trace check calls predict_fn once more on the first record: a full, unbilled review.
-    MLFLOW_GENAI_EVAL_SKIP_TRACE_VALIDATION.set(True)
+    os.environ["MLFLOW_GENAI_EVAL_SKIP_TRACE_VALIDATION"] = "true"
     rows: list[dict[str, Any]] = []
 
     @mlflow.trace
