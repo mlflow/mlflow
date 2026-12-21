@@ -59,16 +59,20 @@ def test_trace_fields_hold_counts_but_no_finding_text() -> None:
     }
 
 
-def test_summarize_counts_only_matched_positives_as_true_positives() -> None:
-    def row(expected: bool, impact: str, flagged: bool, matched: bool) -> dict[str, object]:
-        return {
-            "expected": expected,
-            "impact": impact,
-            "flagged": flagged,
-            "matched": matched,
-            "cost_usd": 0.25,
-        }
+def row(
+    expected: bool, impact: str, flagged: bool, matched: bool, failed: bool = False
+) -> dict[str, object]:
+    return {
+        "expected": expected,
+        "impact": impact,
+        "flagged": flagged,
+        "matched": matched,
+        "failed": failed,
+        "cost_usd": 0.25,
+    }
 
+
+def test_summarize_counts_only_matched_positives_as_true_positives() -> None:
     metrics = evaluate.summarize([
         row(True, "high", True, True),
         # Flagged for a different reason: counts for recall_any_flag only.
@@ -84,9 +88,23 @@ def test_summarize_counts_only_matched_positives_as_true_positives() -> None:
         "high_impact_recall": 0.5,
         "recall_any_flag": pytest.approx(2 / 3),
         "false_positives": 1.0,
+        "failed_runs": 0.0,
         "cost_usd": 1.25,
         "pull_requests": 5.0,
     }
+
+
+def test_summarize_counts_a_failed_run_as_a_miss() -> None:
+    metrics = evaluate.summarize([
+        row(True, "high", True, True),
+        row(True, "high", False, False, failed=True),
+        row(False, "none", False, False, failed=True),
+    ])
+    assert metrics["recall"] == 0.5
+    assert metrics["high_impact_recall"] == 0.5
+    assert metrics["false_positives"] == 0.0
+    assert metrics["failed_runs"] == 2.0
+    assert metrics["pull_requests"] == 3.0
 
 
 def test_summarize_handles_an_empty_set() -> None:

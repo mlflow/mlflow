@@ -9,7 +9,8 @@ Each record has:
 For each record this rebuilds the pull request from a local clone (the tree at the merge commit
 and its diff), runs the same check as the review workflow, and scores the result. It logs one
 MLflow run with a trace per pull request and these metrics: precision, recall, f1,
-high_impact_recall, recall_any_flag, and cost_usd.
+high_impact_recall, recall_any_flag, failed_runs, and cost_usd. A pull request whose check fails
+(budget, timeout, no result) counts as a miss, so it never drops out of the metrics.
 
     uv run --no-project --with 'mlflow[databricks]' --with pyyaml \
         python .claude/skills/risky-paths/scripts/evaluate.py \
@@ -84,7 +85,7 @@ def judge(result: dict[str, Any], expected: list[Any], model: str, claude_args: 
 
 
 def summarize(rows: list[dict[str, Any]]) -> dict[str, float]:
-    """rows: {expected: bool, impact: str, flagged: bool, matched: bool, cost_usd: float}."""
+    """rows: {expected, impact, flagged, matched, failed, cost_usd}; a failed row is unflagged."""
     positives = [r for r in rows if r["expected"]]
     high = [r for r in positives if r["impact"] in ("high", "critical")]
     tp = sum(r["matched"] for r in positives)
@@ -100,6 +101,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, float]:
         if positives
         else 0.0,
         "false_positives": float(fp),
+        "failed_runs": float(sum(r["failed"] for r in rows)),
         "cost_usd": sum(r["cost_usd"] or 0.0 for r in rows),
         "pull_requests": float(len(rows)),
     }
@@ -134,14 +136,19 @@ def main() -> None:
             "title": title,
             "body": body,
         }
-        with tempfile.TemporaryDirectory(prefix="pr-") as tmp:
-            pr_json, diff, checkout = prepare(args.repo, inputs, Path(tmp))
-            out = check.run(pr_json, diff, checkout, args.model, args.effort, args.claude_args)
+        try:
+            with tempfile.TemporaryDirectory(prefix="pr-") as tmp:
+                pr_json, diff, checkout = prepare(args.repo, inputs, Path(tmp))
+                out = check.run(pr_json, diff, checkout, args.model, args.effort, args.claude_args)
+        except Exception as e:
+            # Score the failure as a miss instead of dropping the pull request from the metrics.
+            return {"flag": False, "findings": [], "error": str(e), "cost_usd": None}
         return {**out["result"], "cost_usd": out["cost_usd"]}
 
     @scorer
     def correct(outputs: dict[str, Any], expectations: dict[str, Any]) -> bool:
         """An expected finding is reported, or a clean pull request is not flagged."""
+        failed = "error" in outputs
         flagged = bool(outputs["flag"])
         matched = (
             flagged
@@ -155,8 +162,11 @@ def main() -> None:
             "impact": expectations.get("impact", "none"),
             "flagged": flagged,
             "matched": bool(matched),
+            "failed": failed,
             "cost_usd": outputs.get("cost_usd"),
         })  # fmt: skip
+        if failed:
+            return False
         return bool(matched) if expectations["flag"] else not flagged
 
     @scorer
