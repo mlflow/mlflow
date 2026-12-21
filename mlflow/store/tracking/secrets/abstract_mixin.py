@@ -189,6 +189,16 @@ class SecretsStoreMixin:
             legacy_name = f"{operation}_gateway_secret"
             for name, counterpart in ((generic_name, legacy_name), (legacy_name, generic_name)):
                 if name not in defined_names:
+                    inherited_method = next(
+                        (vars(base)[name] for base in cls.__mro__[1:] if name in vars(base)),
+                        None,
+                    )
+                    descriptor_type = type(inherited_method)
+                    if hasattr(descriptor_type, "__get__") and (
+                        hasattr(descriptor_type, "__set__")
+                        or hasattr(descriptor_type, "__delete__")
+                    ):
+                        continue
                     setattr(
                         cls,
                         name,

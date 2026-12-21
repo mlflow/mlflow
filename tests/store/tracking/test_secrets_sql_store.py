@@ -812,7 +812,10 @@ def test_secret_instance_hooks_keep_explicit_entry_names():
 
 @pytest.mark.parametrize("entry_name", ["delete_secret", "delete_gateway_secret"])
 @pytest.mark.parametrize("data_descriptor", [False, True])
-def test_secret_instance_hooks_preserve_descriptor_precedence(entry_name, data_descriptor):
+@pytest.mark.parametrize("inherited", [False, True])
+def test_secret_instance_hooks_preserve_descriptor_precedence(
+    entry_name, data_descriptor, inherited
+):
     class NonDataDescriptor:
         def __get__(self, instance, owner):
             return lambda secret_id: ("descriptor", secret_id)
@@ -823,6 +826,8 @@ def test_secret_instance_hooks_preserve_descriptor_precedence(entry_name, data_d
 
     descriptor = DataDescriptor() if data_descriptor else NonDataDescriptor()
     Store = type("Store", (SecretsStoreMixin,), {entry_name: descriptor})
+    if inherited:
+        Store = type("DerivedStore", (Store,), {})
     store = Store()
     counterpart = "delete_gateway_secret" if entry_name == "delete_secret" else "delete_secret"
     store.__dict__[counterpart] = lambda secret_id: ("counterpart", secret_id)
@@ -831,6 +836,9 @@ def test_secret_instance_hooks_preserve_descriptor_precedence(entry_name, data_d
     store.__dict__[entry_name] = lambda secret_id: ("own", secret_id)
     expected = "descriptor" if data_descriptor else "own"
     assert getattr(store, entry_name)("synthetic-id") == (expected, "synthetic-id")
+    if data_descriptor:
+        with pytest.raises(AssertionError, match="cannot be replaced"):
+            setattr(store, entry_name, lambda secret_id: ("replacement", secret_id))
 
 
 @pytest.mark.parametrize("entry_name", ["delete_secret", "delete_gateway_secret"])
