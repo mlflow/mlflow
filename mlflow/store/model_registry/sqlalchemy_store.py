@@ -953,6 +953,8 @@ class SqlAlchemyStore(AbstractStore):
                     value=tag.value,
                 )
             )
+            sql_registered_model.last_updated_time = get_current_time_millis()
+            session.add(sql_registered_model)
 
     def delete_registered_model_tag(self, name, key):
         """
@@ -969,10 +971,12 @@ class SqlAlchemyStore(AbstractStore):
         _validate_tag_name(key)
         with self.ManagedSessionMaker(read_only=False) as session:
             # check if registered model exists
-            self._get_registered_model(session, name)
+            sql_registered_model = self._get_registered_model(session, name)
             existing_tag = self._get_registered_model_tag(session, name, key)
             if existing_tag is not None:
                 session.delete(existing_tag)
+                sql_registered_model.last_updated_time = get_current_time_millis()
+                session.add(sql_registered_model)
 
     # CRUD API for ModelVersion objects
 
@@ -1472,6 +1476,8 @@ class SqlAlchemyStore(AbstractStore):
                     value=tag.value,
                 )
             )
+            sql_model_version.last_updated_time = get_current_time_millis()
+            session.add(sql_model_version)
 
     def delete_model_version_tag(self, name, version, key):
         """
@@ -1490,10 +1496,12 @@ class SqlAlchemyStore(AbstractStore):
         _validate_tag_name(key)
         with self.ManagedSessionMaker(read_only=False) as session:
             # check if model version exists
-            self._get_sql_model_version(session, name, version)
+            sql_model_version = self._get_sql_model_version(session, name, version)
             existing_tag = self._get_model_version_tag(session, name, version, key)
             if existing_tag is not None:
                 session.delete(existing_tag)
+                sql_model_version.last_updated_time = get_current_time_millis()
+                session.add(sql_model_version)
 
     def _get_registered_model_alias(self, session, name, alias):
         return (
