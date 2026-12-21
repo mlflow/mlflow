@@ -3,11 +3,11 @@
 @import 'model-registry/index.css';
 
 a {
-  color: #2374bb;
+  color: var(--db-accent-text);
 }
 a:hover,
 a:focus {
-  color: #005580;
+  color: var(--db-accent-text);
 }
 
 body {

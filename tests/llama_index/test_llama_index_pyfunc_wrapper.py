@@ -8,13 +8,11 @@ import threading
 import time
 from unittest import mock
 
-import llama_index.core
 import numpy as np
 import pandas as pd
 import pytest
 from llama_index.core import QueryBundle
 from llama_index.core.llms import ChatMessage
-from packaging.version import Version
 
 import mlflow
 from mlflow.exceptions import MlflowException
@@ -395,10 +393,6 @@ def test_spark_udf_chat(model_path, spark, single_index):
     assert isinstance(pdf["predictions"].tolist()[0], str)
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.asyncio
 async def test_wrap_workflow():
     from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
@@ -428,10 +422,6 @@ async def test_wrap_workflow():
     assert results == ["Hi, Eve!", "Hi, Frank!"]
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.asyncio
 async def test_wrap_workflow_raise_exception():
     from llama_index.core.workflow import (
@@ -450,13 +440,7 @@ async def test_wrap_workflow_raise_exception():
     w = MyWorkflow(timeout=10, verbose=False)
     wrapper = create_pyfunc_wrapper(w)
 
-    with pytest.raises(
-        (
-            ValueError,  # llama_index < 0.12.1
-            WorkflowRuntimeError,  # llama_index >= 0.12.1
-        ),
-        match="Expected error",
-    ):
+    with pytest.raises((ValueError, WorkflowRuntimeError), match="Expected error"):
         wrapper.predict({"name": "Alice"})
 
 
@@ -556,10 +540,6 @@ def _create_workflow_with_loop_bound_state():
     return MyWorkflow(timeout=10, verbose=False)
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_repeated_predict_with_loop_bound_state():
     wrapper = create_pyfunc_wrapper(_create_workflow_with_loop_bound_state())
 
@@ -571,10 +551,6 @@ def test_wrap_workflow_repeated_predict_with_loop_bound_state():
     ]
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.asyncio
 async def test_wrap_workflow_repeated_predict_with_loop_bound_state_in_running_loop():
     wrapper = create_pyfunc_wrapper(_create_workflow_with_loop_bound_state())
@@ -583,10 +559,6 @@ async def test_wrap_workflow_repeated_predict_with_loop_bound_state_in_running_l
     assert wrapper.predict({"name": "Bob"}) == "Hi, Bob!"
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_propagates_context():
     from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
 
@@ -606,10 +578,6 @@ def test_wrap_workflow_propagates_context():
         var.reset(token)
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_stops_event_loop_on_garbage_collection():
     wrapper = create_pyfunc_wrapper(_create_workflow_with_loop_bound_state())
     assert wrapper.predict({"name": "Alice"}) == "Hi, Alice!"
@@ -625,10 +593,6 @@ def test_wrap_workflow_stops_event_loop_on_garbage_collection():
     assert loop.is_closed()
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_cancels_task_when_wait_is_interrupted():
     wrapper = create_pyfunc_wrapper(_create_workflow_with_loop_bound_state())
     started = threading.Event()
@@ -657,10 +621,6 @@ def test_wrap_workflow_cancels_task_when_wait_is_interrupted():
     assert wrapper.predict({"name": "Alice"}) == "Hi, Alice!"
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_cancels_other_items_when_one_fails():
     from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
 
@@ -685,10 +645,6 @@ def test_wrap_workflow_cancels_other_items_when_one_fails():
     assert cancelled.wait(5)
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_cancels_steps_when_wait_is_interrupted():
     from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
 
@@ -724,10 +680,6 @@ def _predict_in_child(wrapper, queue):
     queue.put(wrapper.predict({"name": "Bob"}))
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.skipif(sys.platform == "win32", reason="fork is not available on Windows")
 def test_wrap_workflow_predict_after_fork():
     from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step

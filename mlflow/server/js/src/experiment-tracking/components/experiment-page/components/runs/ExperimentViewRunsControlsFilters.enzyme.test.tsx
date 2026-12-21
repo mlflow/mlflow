@@ -27,6 +27,8 @@ jest.mock('./ExperimentViewRunsColumnSelector', () => ({
   ExperimentViewRunsColumnSelector: () => <div />,
 }));
 
+jest.mock('./RunsAiFilterButton', () => ({ RunsAiFilterButton: () => null }));
+
 const mockStore = configureStore([thunk, promiseMiddleware()]);
 const minimalStore = mockStore({
   entities: {

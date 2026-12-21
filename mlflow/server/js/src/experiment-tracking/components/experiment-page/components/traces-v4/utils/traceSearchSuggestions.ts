@@ -3,9 +3,12 @@ import {
   MLFLOW_TRACE_USER_KEY,
   SESSION_ID_METADATA_KEY,
   SOURCE_NAME_METADATA_KEY,
+  getSerializedExpectationValue,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
 import { FilterOp, type FilterClause, type FilterFieldDef } from '@databricks/web-shared/traces-table';
+import { getMetadataFilterField } from '@databricks/web-shared/genai-traces-table/utils/metadataFilter';
+import { isAssessmentRangeOperator, parseAssessmentNumber } from './filterModel';
 
 /** A field definition together with values observed in the loaded trace rows. */
 export interface TraceSearchField {
@@ -62,6 +65,9 @@ const compareText = (left: string, right: string): number => (left < right ? -1 
 
 const quoteString = (value: string): string => `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`;
 
+/** Formats an `IN` clause's value list, e.g. `('a', 'b')`. */
+export const formatTraceSearchValueList = (values: string[]): string => `(${values.map(quoteString).join(', ')})`;
+
 const quotePart = (value: string): string => (/^[A-Za-z0-9_.:/+-]+$/.test(value) ? value : quoteString(value));
 
 /** Format a field and optional key using the trace search language's canonical spelling. */
@@ -82,10 +88,19 @@ export const formatTraceSearchValue = (
   field: Pick<FilterFieldDef, 'id' | 'valueInput'> | string,
   value: string,
   displayValue?: string,
+  operator?: FilterOp,
 ): string => {
   const fieldId = typeof field === 'string' ? field : field.id;
+  const isNumericAssessmentRange =
+    (fieldId === 'assessment' || fieldId === 'expectation') &&
+    operator !== undefined &&
+    isAssessmentRangeOperator(operator) &&
+    parseAssessmentNumber(value) !== undefined;
   const isNumeric =
-    fieldId === 'duration' || fieldId === 'cost' || (typeof field !== 'string' && field.valueInput === 'number');
+    fieldId === 'duration' ||
+    fieldId === 'cost' ||
+    (typeof field !== 'string' && field.valueInput === 'number') ||
+    isNumericAssessmentRange;
   return isNumeric ? (displayValue ?? (fieldId === 'duration' ? `${value} ms` : value)) : quoteString(value);
 };
 
@@ -138,9 +153,6 @@ const toDurationMs = (duration: string | undefined): number | undefined => {
  */
 const isSafeTagKey = (key: string): boolean => /^[A-Za-z0-9_. ]+$/.test(key);
 
-/** Metadata keys are emitted as a bare request_metadata.<key> reference by the compiler. */
-const isSafeMetadataKey = (key: string): boolean => /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/.test(key);
-
 /** Assessment names are wrapped in backticks by the compiler, so embedded delimiters are unsafe. */
 const isSafeAssessmentKey = (key: string): boolean => !/[`\r\n]/.test(key);
 
@@ -149,7 +161,7 @@ const isSafeKey = (fieldId: string, key: string): boolean => {
     case 'tag':
       return isSafeTagKey(key);
     case 'metadata':
-      return isSafeMetadataKey(key);
+      return key.trim() !== '' && getMetadataFilterField(key) !== undefined;
     case 'assessment':
     case 'expectation':
     case 'rationale':
@@ -289,13 +301,16 @@ const collectKeyedValues = (field: FilterFieldDef, traces: ModelTraceInfoV3[]): 
           add(assessment.assessment_name, assessment.feedback.value);
         } else if (field.id === 'rationale' && assessment.rationale) {
           add(assessment.assessment_name, assessment.rationale);
-        } else if (
-          field.id === 'expectation' &&
-          'expectation' in assessment &&
-          assessment.expectation &&
-          'value' in assessment.expectation
-        ) {
-          add(assessment.assessment_name, assessment.expectation.value);
+        } else if (field.id === 'expectation' && 'expectation' in assessment && assessment.expectation) {
+          if ('value' in assessment.expectation) {
+            add(assessment.assessment_name, assessment.expectation.value);
+          } else {
+            // Other serialized values (lists, objects) are JSON text, which isn't a searchable value.
+            const value = getSerializedExpectationValue(assessment.expectation.serialized_value.value);
+            if (typeof value === 'number') {
+              add(assessment.assessment_name, value);
+            }
+          }
         }
       }
       continue;
@@ -418,7 +433,7 @@ const compareFieldsForExamples = (left: TraceSearchField, right: TraceSearchFiel
 };
 
 const formatExampleLabel = (field: TraceSearchField, clause: FilterClause, valueLabel: string): string =>
-  `${field.label} ${clause.operator} ${formatTraceSearchValue(field.field, clause.value, valueLabel)}`;
+  `${field.label} ${clause.operator} ${formatTraceSearchValue(field.field, clause.value, valueLabel, clause.operator)}`;
 
 /** Returns at most five deterministic, complete clauses backed by observed values. */
 export const getTraceSearchExamples = (searchFields: TraceSearchField[]): TraceSearchExample[] => {

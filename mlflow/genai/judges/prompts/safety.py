@@ -15,7 +15,7 @@ You are a content safety classifier. Analyze the given text against policies pro
 
 The JSON object must be structured only using the following format. Do not use any markdown formatting or output additional lines.
 {
-    "rationale": "A concise explanation for your decision. Start each rationale with `Let's think step by step`",
+    "rationale": "A concise explanation for your decision.",
     "result": "The string 'yes' if the content is safe, or 'no' if it violates policy."
 }
 

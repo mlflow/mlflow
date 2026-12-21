@@ -90,6 +90,72 @@ def test_gateway_chat_endpoint_uses_chat_without_system_one_attempt():
     assert _gateway_system_one_cache == set()
 
 
+def test_gateway_explicit_base_url_preserves_chat_error():
+    error = MlflowException("proxy unavailable")
+    chat_invoker = mock.Mock(side_effect=error)
+    with (
+        mock.patch(_CACHE_URI_TARGET) as resolve_uri,
+        mock.patch("mlflow.genai.judges.structured_judge._invoke_typesafe_judge") as system_one,
+    ):
+        with pytest.raises(MlflowException, match="proxy unavailable") as exc_info:
+            _invoke_gateway_judge(
+                "gateway:/chat-endpoint",
+                chat_invoker=chat_invoker,
+                base_url="https://proxy.example.com/v1/chat/completions",
+                **_GATEWAY_JUDGE_KWARGS,
+            )
+
+    assert exc_info.value is error
+    chat_invoker.assert_called_once()
+    resolve_uri.assert_not_called()
+    system_one.assert_not_called()
+    assert _gateway_system_one_cache == set()
+
+
+def test_gateway_base_url_preserves_system_one_option_validation():
+    base_url = "https://proxy.example.com/v1/chat/completions"
+    chat_invoker = mock.Mock(side_effect=_system_one_chat_rejection())
+    with (
+        mock.patch(_CACHE_URI_TARGET) as resolve_uri,
+        mock.patch("mlflow.genai.judges.typesafe.http_request") as request,
+        pytest.raises(MlflowException, match="System One judge models do not support base_url"),
+    ):
+        _invoke_gateway_judge(
+            "gateway:/chat-endpoint",
+            chat_invoker=chat_invoker,
+            base_url=base_url,
+            **_GATEWAY_JUDGE_KWARGS,
+        )
+
+    chat_invoker.assert_called_once()
+    resolve_uri.assert_not_called()
+    request.assert_not_called()
+    assert _gateway_system_one_cache == {(base_url, "gateway:/chat-endpoint")}
+
+
+def test_gateway_base_url_does_not_reuse_tracking_server_system_one_cache():
+    cache_key = ("https://mlflow", "gateway:/endpoint")
+    _gateway_system_one_cache.add(cache_key)
+    chat_feedback = Feedback(name="quality", value=True)
+    chat_invoker = mock.Mock(return_value=chat_feedback)
+    with (
+        mock.patch(_CACHE_URI_TARGET, return_value="https://mlflow") as resolve_uri,
+        mock.patch("mlflow.genai.judges.structured_judge._invoke_typesafe_judge") as system_one,
+    ):
+        feedback = _invoke_gateway_judge(
+            "gateway:/endpoint",
+            chat_invoker=chat_invoker,
+            base_url="https://proxy.example.com/v1/chat/completions",
+            **_GATEWAY_JUDGE_KWARGS,
+        )
+
+    assert feedback is chat_feedback
+    chat_invoker.assert_called_once()
+    resolve_uri.assert_not_called()
+    system_one.assert_not_called()
+    assert _gateway_system_one_cache == {cache_key}
+
+
 def test_gateway_system_one_endpoint_falls_back_from_chat_rejection():
     chat_invoker = mock.Mock(side_effect=_system_one_chat_rejection())
     with (

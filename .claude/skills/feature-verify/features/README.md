@@ -9,7 +9,7 @@ index before driving MLflow, then use the matching feature file as the recipe.
   [Servers](../../review/references/servers.md), with a disposable data directory per run.
 - Drive the UI as described in
   [Browser checks and evidence](../../review/references/browser.md), through the skill's
-  `scripts/browser.sh` wrapper.
+  [scripts/browser.sh](../scripts/browser.sh) wrapper.
 - Never drive a server or browser session that this run did not start.
 
 ## Driving conventions
@@ -17,7 +17,11 @@ index before driving MLflow, then use the matching feature file as the recipe.
 - Start every recipe from a fresh server unless its preconditions say otherwise.
 - Create data through the public SDK, REST API, or UI, never by writing to the database.
 - Prefer accessible roles and names over CSS selectors or DOM position.
-- Run browser actions through `$browser`, the feature-verify skill's `scripts/browser.sh`. It
+- Design-system select and combobox options can fail `$browser click @<ref>` with "is covered by",
+  because the option's own wrapper sits over the target. When that happens, click the `option`
+  row instead of a checkbox inside it, or open the combobox and pick with `$browser press ArrowDown`
+  and `$browser press Enter`.
+- Run browser actions through `$browser`, the feature-verify skill's [scripts/browser.sh](../scripts/browser.sh). It
   supplies the verify session, human input mode, and the init script, so a recipe names only the
   action.
 - Generalized tool use is abstracted: how the harness is invoked — its sessions, flags, and init
@@ -64,15 +68,14 @@ state, commands, and observable proof.
 
 ## Changing the map
 
-Only two skills change this directory: `create-verification` seeds the map once, and the weekly
-maintenance pass keeps it correct and adds the features it lacks. Don't edit the map by hand or as
-part of another change. When an entry is wrong or missing, say so in your verification report's
-learnings.
+Only two skills change this directory: `create-verification` seeds the map once, and
+[maintain-verification](../../maintain-verification/SKILL.md) runs periodically to keep it correct
+and add the features it lacks. Don't edit the map by hand or as part of another change. When an
+entry is wrong or missing, say so in your verification report's learnings.
 
-The maintenance pass is planned and not built yet. Until it lands, a maintainer changes the map in
-a dedicated PR that follows the rules below. Whoever changes the map also keeps these conventions
-and the skill's harness scripts in step with the app and its tools, so a tool change is a
-one-file fix rather than a rewrite of every recipe.
+Whoever changes the map — whether the maintenance pass or a maintainer in a dedicated PR — also
+keeps these conventions and the skill's harness scripts in step with the app and its tools, so a
+tool change is a one-file fix rather than a rewrite of every recipe.
 
 One exception: a change that moves or deletes a mapped path updates that entry's `paths` in the
 same PR, because `validate` fails until it does.
@@ -89,5 +92,9 @@ maintenance pass and are never removed without a maintainer's approval.
 
 ## Features
 
+- [Evaluation datasets](./evaluation-datasets.md): dataset tags through the SDK and REST, and the record side panel's YAML view.
 - [Experiment rename](./experiment-rename.md): renaming an experiment in the Settings tab or through `experiments/update`.
+- [Experiment tags](./experiment-tags.md): the "Manage experiment tags" button, the Settings page's tag editor, and `set-experiment-tag` / `delete-experiment-tag`.
+- [Registered judge tags](./judge-tags.md): judge tag pills, editing and filtering on the Judges page, and `scorers/update-tags`.
 - [Run tags](./run-tags.md): setting and deleting run tags in the Overview tab's Tags box, and through `runs/set-tag` and `runs/delete-tag`.
+- [Trace search](./trace-search.md): the Traces tab list and its `IN` filter, and `mlflow traces search` JSON Lines output and paging.

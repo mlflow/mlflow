@@ -41,8 +41,10 @@ from mlflow.store.artifact.artifact_repository_registry import get_artifact_repo
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import (
     GET_METRIC_HISTORY_MAX_RESULTS,
+    MAX_TRACE_LINKS_PER_REQUEST,
     SEARCH_MAX_RESULTS_DEFAULT,
 )
+from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.store.tracking.rest_store import RestStore
 from mlflow.telemetry.events import (
     CreateDatasetEvent,
@@ -85,20 +87,26 @@ class TrackingServiceClient:
     Client of an MLflow Tracking Server that creates and manages experiments and runs.
     """
 
-    def __init__(self, tracking_uri):
+    _store_override: AbstractStore | None = None
+
+    def __init__(self, tracking_uri, store: AbstractStore | None = None):
         """
         Args:
             tracking_uri: Address of local or remote tracking server.
+            store: Use this store instead of resolving ``tracking_uri``. Used for
+                request-scoped operations on the tracking server.
         """
         self.tracking_uri = tracking_uri
-        # NB: Fetch the tracking store (`self.store`) upon client initialization to ensure that
-        # the tracking URI is valid and the store can be properly resolved. We define `store` as a
-        # property method to ensure that the client is serializable, even if the store is not
-        # self.store
-        self.store
+        if store is not None:
+            self._store_override = store
+        else:
+            # Validate the URI eagerly, but don't retain a possibly unpickleable store.
+            self.store
 
     @property
     def store(self):
+        if self._store_override is not None:
+            return self._store_override
         return utils._get_store(self.tracking_uri)
 
     def get_run(self, run_id):
@@ -1108,10 +1116,10 @@ class TrackingServiceClient:
         if not run_id:
             raise MlflowException.invalid_parameter_value("run_id cannot be empty")
 
-        if len(trace_ids) > 100:
+        if len(trace_ids) > MAX_TRACE_LINKS_PER_REQUEST:
             raise MlflowException.invalid_parameter_value(
-                f"Cannot link more than 100 traces to a run in a single request. "
-                f"Provided {len(trace_ids)} traces."
+                f"Cannot link more than {MAX_TRACE_LINKS_PER_REQUEST} traces to a run "
+                f"in a single request. Provided {len(trace_ids)} traces."
             )
 
         return self.store.link_traces_to_run(trace_ids, run_id)

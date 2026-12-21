@@ -10,7 +10,7 @@ import { useSecretsQuery } from './useSecretsQuery';
 import type { Endpoint, CodingAgentType } from '../types';
 import type { SecretMode } from '../components/model-configuration/types';
 import { isValidEndpointName } from '../utils/gatewayUtils';
-import { hasNonAsciiApiKey } from '../utils/secretUtils';
+import { isNewSecretComplete } from '../utils/secretUtils';
 import { telemetryClient } from '../../telemetry/TelemetryClient';
 
 export const CODING_AGENT_TAG_KEY = 'mlflow.endpoint.agent';
@@ -295,32 +295,41 @@ export function useCreateEndpointForm({
 // Pass the same codingAgent used by useCreateEndpointForm.
 export function useCreateEndpointFormComplete(control: Control<CreateEndpointFormData>, codingAgent?: CodingAgentType) {
   const name = useWatch({ control, name: 'name', disabled: !codingAgent });
-  const [provider, modelName, secretMode, existingSecretId, newSecretName, newSecretAuthMode, newSecretFields] =
-    useWatch({
-      control,
-      name: [
-        'provider',
-        'modelName',
-        'secretMode',
-        'existingSecretId',
-        'newSecret.name',
-        'newSecret.authMode',
-        'newSecret.secretFields',
-      ],
-    });
+  const [
+    provider,
+    modelName,
+    secretMode,
+    existingSecretId,
+    newSecretName,
+    newSecretAuthMode,
+    newSecretFields,
+    newSecretConfigFields,
+  ] = useWatch({
+    control,
+    name: [
+      'provider',
+      'modelName',
+      'secretMode',
+      'existingSecretId',
+      'newSecret.name',
+      'newSecret.authMode',
+      'newSecret.secretFields',
+      'newSecret.configFields',
+    ],
+  });
   const { data: providerConfig } = useProviderConfigQuery({ provider: provider || '' });
-  const selectedAuthMode = useMemo(
-    () => providerConfig?.auth_modes?.find((m) => m.mode === newSecretAuthMode),
-    [providerConfig, newSecretAuthMode],
-  );
-  const requiresSecretFields = selectedAuthMode?.secret_fields?.some((f) => f.required) ?? true;
-  const hasSecretFieldValues = !requiresSecretFields || Object.values(newSecretFields || {}).some((v) => Boolean(v));
-  const hasValidSecretFieldValues = hasSecretFieldValues && !hasNonAsciiApiKey(newSecretFields);
-
   const isSecretConfigured =
     secretMode === 'existing'
       ? Boolean(existingSecretId)
-      : Boolean(newSecretName) && Boolean(newSecretAuthMode) && hasValidSecretFieldValues;
+      : isNewSecretComplete(
+          {
+            name: newSecretName,
+            authMode: newSecretAuthMode,
+            secretFields: newSecretFields,
+            configFields: newSecretConfigFields,
+          },
+          providerConfig,
+        );
   // Coding agent endpoints pre-fill all required fields; only the name must be non-empty.
   const isFormComplete = codingAgent ? Boolean(name) : Boolean(provider) && Boolean(modelName) && isSecretConfigured;
 

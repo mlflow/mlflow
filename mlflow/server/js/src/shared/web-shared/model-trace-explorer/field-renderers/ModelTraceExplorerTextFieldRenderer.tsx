@@ -1,17 +1,15 @@
-import { useState } from 'react';
-
 import { ChevronDownIcon, ChevronRightIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from '@databricks/i18n';
 import { GenAIMarkdownRenderer } from '../../genai-markdown-renderer/GenAIMarkdownRenderer';
+import { useModelTraceExplorerExpandableContent } from '../ModelTraceExplorerContentExpansionContext';
 import { SnippetCopyAction } from '../../snippet/actions/SnippetCopyAction';
 
 const STRING_TRUNCATION_LIMIT = 400;
 
 export const ModelTraceExplorerTextFieldRenderer = ({ title, value }: { title: string; value: string }) => {
   const { theme } = useDesignSystemTheme();
-  const [expanded, setExpanded] = useState(false);
-
   const isExpandable = value.length > STRING_TRUNCATION_LIMIT;
+  const [expanded, setExpanded] = useModelTraceExplorerExpandableContent(isExpandable);
   const displayValue =
     !expanded && value.length > STRING_TRUNCATION_LIMIT ? value.slice(0, STRING_TRUNCATION_LIMIT) + '...' : value;
 

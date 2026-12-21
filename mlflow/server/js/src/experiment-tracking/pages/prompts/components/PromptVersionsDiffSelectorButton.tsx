@@ -53,7 +53,7 @@ export const PromptVersionsDiffSelectorButton = ({
               borderTopLeftRadius: theme.borders.borderRadiusMd,
               borderBottomLeftRadius: theme.borders.borderRadiusMd,
               backgroundColor: isSelectedFirstToCompare
-                ? theme.colors.actionDefaultBackgroundPress
+                ? theme.colors.actionDefaultBackgroundHover
                 : theme.colors.actionDefaultBackgroundDefault,
               cursor: 'pointer',
               '&:hover': {
@@ -96,7 +96,7 @@ export const PromptVersionsDiffSelectorButton = ({
               borderTopRightRadius: theme.borders.borderRadiusMd,
               borderBottomRightRadius: theme.borders.borderRadiusMd,
               backgroundColor: isSelectedSecondToCompare
-                ? theme.colors.actionDefaultBackgroundPress
+                ? theme.colors.actionDefaultBackgroundHover
                 : theme.colors.actionDefaultBackgroundDefault,
               cursor: 'pointer',
               '&:hover': {

@@ -1,4 +1,5 @@
 import contextlib
+import importlib.util
 import json
 import logging
 import os
@@ -26,13 +27,19 @@ from mlflow.environment_variables import (
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_EXPERIMENT_ID,
     MLFLOW_EXPERIMENT_NAME,
+    MLFLOW_REGISTRY_URI,
+    MLFLOW_SERVER_ENABLE_MCP,
     MLFLOW_TRACE_ARCHIVAL_CONFIG,
+    MLFLOW_TRACE_STORE_URI,
     MLFLOW_WORKSPACE,
     MLFLOW_WORKSPACE_STORE_URI,
 )
 from mlflow.exceptions import InvalidUrlException, MlflowException
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, RESOURCE_DOES_NOT_EXIST, ErrorCode
 from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
+from mlflow.store.artifact.runs_artifact_repo import RunsArtifactRepository
+from mlflow.store.artifact.utils.models import _parse_model_uri, is_models_uri
+from mlflow.store.model_registry import SEARCH_MODEL_VERSION_MAX_RESULTS_DEFAULT
 from mlflow.store.tracking import (
     DEFAULT_ARTIFACTS_URI,
     DEFAULT_LOCAL_FILE_AND_ARTIFACT_PATH,
@@ -42,13 +49,16 @@ from mlflow.telemetry.events import TrackingServerStartEvent
 from mlflow.telemetry.track import _record_event
 from mlflow.tracing.trace_archival_config import load_trace_archival_server_config
 from mlflow.tracking import _get_store
+from mlflow.tracking._model_registry.utils import _get_store as _get_registry_store
 from mlflow.tracking._tracking_service.utils import (
     _get_default_tracking_uri,
+    _resolve_tracking_uri,
     is_tracking_uri_set,
     set_tracking_uri,
 )
 from mlflow.tracking._workspace.registry import get_workspace_store
 from mlflow.utils import cli_args, workspace_context
+from mlflow.utils.file_utils import local_file_uri_to_path
 from mlflow.utils.logging_utils import eprint
 from mlflow.utils.os import is_windows
 from mlflow.utils.plugins import get_entry_points
@@ -59,9 +69,28 @@ from mlflow.utils.server_cli_utils import (
     assert_server_workspace_env_unset,
     resolve_default_artifact_root,
 )
+from mlflow.utils.uri import is_local_uri
 from mlflow.utils.workspace_utils import resolve_workspace_store_uri
 
 _logger = logging.getLogger(__name__)
+
+
+def _validate_trace_store_uri(ctx, param, value):
+    # Click treats an empty environment variable as unset.
+    if value is None:
+        value = MLFLOW_TRACE_STORE_URI.get()
+    if value is not None and not value.strip():
+        raise click.BadParameter("Trace store URI cannot be blank.")
+    return value
+
+
+_trace_store_uri_option = click.option(
+    "--trace-store-uri",
+    envvar=MLFLOW_TRACE_STORE_URI.name,
+    callback=_validate_trace_store_uri,
+    metavar="URI",
+    help="Trace store URI. Defaults to the backend store URI.",
+)
 
 
 class AliasedGroup(click.Group):
@@ -507,6 +536,7 @@ def _validate_static_prefix(ctx, param, value):
     default=None,
     help=("Path to the YAML config file for server-owned trace archival."),
 )
+@_trace_store_uri_option
 @click.option(
     "--secrets-cache-ttl",
     type=click.IntRange(10, 300),
@@ -550,6 +580,12 @@ def _validate_static_prefix(ctx, param, value):
     help="Enable backwards compatible workspaces mode for logical isolation of experiments, "
     + "registered models, and prompts.",
 )
+@click.option(
+    "--enable-mcp",
+    is_flag=True,
+    default=MLFLOW_SERVER_ENABLE_MCP.get,
+    help="Serve tracking tools at /mcp over Streamable HTTP. Requires uvicorn and mlflow[mcp].",
+)
 def server(
     ctx,
     backend_store_uri,
@@ -573,12 +609,14 @@ def server(
     expose_prometheus,
     app_name,
     trace_archival_config,
+    trace_store_uri,
     dev,
     uvicorn_opts,
     secrets_cache_ttl,
     secrets_cache_max_size,
     workspace_store_uri,
     enable_workspaces,
+    enable_mcp,
 ):
     """Run the MLflow tracking server (UI + REST API).
 
@@ -626,6 +664,15 @@ def server(
             )
 
         uvicorn_opts = "--reload --log-level debug"
+
+    if enable_mcp:
+        if gunicorn_opts is not None or waitress_opts is not None or artifacts_only:
+            raise click.UsageError(
+                "--enable-mcp requires the default uvicorn tracking server; it cannot be "
+                "combined with --gunicorn-opts, --waitress-opts, or --artifacts-only."
+            )
+        if importlib.util.find_spec("fastmcp") is None:
+            raise click.UsageError("--enable-mcp requires `pip install 'mlflow[mcp]'`.")
 
     _validate_server_args(
         ctx=ctx,
@@ -698,6 +745,10 @@ def server(
         serve_artifacts=serve_artifacts,
         artifacts_destination=artifacts_destination,
     )
+    if artifacts_only and trace_store_uri is not None:
+        raise click.UsageError("--trace-store-uri cannot be used with --artifacts-only.")
+    if trace_store_uri is not None:
+        os.environ[MLFLOW_TRACE_STORE_URI.name] = trace_store_uri
     if trace_archival_config is not None:
         try:
             load_trace_archival_server_config(trace_archival_config)
@@ -707,6 +758,7 @@ def server(
     # Keep environment flag in sync with the resolved boolean so server-side gating
     # (which reads MLFLOW_ENABLE_WORKSPACES.get()) has a single source of truth.
     os.environ[MLFLOW_ENABLE_WORKSPACES.name] = "true" if enable_workspaces else "false"
+    os.environ[MLFLOW_SERVER_ENABLE_MCP.name] = "true" if enable_mcp else "false"
     if enable_workspaces and workspace_store_uri:
         os.environ[MLFLOW_WORKSPACE_STORE_URI.name] = workspace_store_uri
     elif workspace_store_uri:
@@ -808,6 +860,76 @@ def server(
         sys.exit(1)
 
 
+def _normalize_artifact_location(uri: str) -> str:
+    # Local paths and ``file:`` URIs can refer to the same directory in different forms.
+    if is_local_uri(uri, is_tracking_or_registry_uri=False):
+        return Path(local_file_uri_to_path(uri)).resolve().as_posix()
+    return uri.rstrip("/")
+
+
+def _find_model_versions_using_logged_models(registry_store, logged_models):
+    """
+    Find the registered model versions that still use the artifacts of the given logged models.
+
+    Returns:
+        A tuple of a dict mapping the ID of each used logged model to the versions (as
+        ``"<name>/<version>"``) that use it, and the set of IDs of runs that must be kept so that
+        ``runs:/<run_id>/<model_name>`` version sources still resolve to these logged models.
+    """
+    locations = {
+        m.model_id: _normalize_artifact_location(m.artifact_location) for m in logged_models
+    }
+    references = {}
+    run_ids_to_keep = set()
+    page_token = None
+    while True:
+        page = registry_store.search_model_versions(
+            max_results=SEARCH_MODEL_VERSION_MAX_RESULTS_DEFAULT, page_token=page_token
+        )
+        for mv in page:
+            parsed = None
+            if is_models_uri(mv.source):
+                try:
+                    parsed = _parse_model_uri(mv.source)
+                except MlflowException:
+                    pass
+            if model_id := mv.model_id or (parsed.model_id if parsed else None):
+                matched = [model_id] if model_id in locations else []
+            elif RunsArtifactRepository.is_runs_uri(mv.source):
+                # ``RunsArtifactRepository`` resolves ``runs:/<run_id>/<name>`` to the logged model
+                # with that name and source run.
+                try:
+                    run_id, artifact_path = RunsArtifactRepository.parse_runs_uri(mv.source)
+                except MlflowException:
+                    continue
+                name = artifact_path.split("/", 1)[0] if artifact_path else None
+                matched = [
+                    m.model_id
+                    for m in logged_models
+                    if m.source_run_id == run_id and m.name == name
+                ]
+                if matched:
+                    run_ids_to_keep.add(run_id)
+            else:
+                # The version was registered from an artifact path (directly or via a copied
+                # version), so compare where its artifacts are stored instead.
+                location = _normalize_artifact_location(
+                    registry_store.get_model_version_download_uri(mv.name, mv.version)
+                    if parsed
+                    else mv.source
+                )
+                matched = [
+                    m_id
+                    for m_id, m_location in locations.items()
+                    if location == m_location or location.startswith(m_location + "/")
+                ]
+            for m_id in matched:
+                references.setdefault(m_id, []).append(f"{mv.name}/{mv.version}")
+        page_token = page.token
+        if not page_token:
+            return references, run_ids_to_keep
+
+
 def _gc_tracking_resources(
     backend_store,
     run_ids: list[str] | None,
@@ -818,6 +940,7 @@ def _gc_tracking_resources(
     skip_experiments: bool,
     skip_logged_models: bool,
     ignore_not_found: bool = False,
+    registry_store_uri: str | None = None,
 ):
     """
     Perform garbage collection of tracking resources (runs, experiments, logged models).
@@ -835,6 +958,8 @@ def _gc_tracking_resources(
         skip_logged_models: Whether to skip logged model deletion.
         ignore_not_found: If True, skip RESOURCE_DOES_NOT_EXIST errors for explicit IDs
             that may not exist (e.g., when iterating over multiple workspaces).
+        registry_store_uri: URI of the model registry store that is checked for model versions
+            that still use the artifacts of logged models to be deleted.
     """
     from mlflow.utils.time import get_current_time_millis
 
@@ -922,6 +1047,53 @@ def _gc_tracking_resources(
 
             run_ids_to_delete.extend([run.info.run_id for run in fetch_runs()])
 
+    # Logged models are owned by their experiment, so purging an experiment also purges its
+    # logged models, whatever their lifecycle stage. The FileStore, which is in maintenance mode,
+    # does not support this.
+    experiment_logged_model_ids = (
+        set(backend_store._get_logged_models_in_experiments(experiment_ids_to_delete))
+        if experiment_ids_to_delete
+        and not skip_logged_models
+        and hasattr(backend_store, "_get_logged_models_in_experiments")
+        else set()
+    )
+
+    # Check the registry before purging any run, since a version with a
+    # ``runs:/<run_id>/<model_name>`` source needs the run to resolve to its logged model.
+    experiments_to_keep = set()
+    logged_models = []
+    model_version_references = {}
+    run_ids_to_keep = set()
+    if not skip_logged_models:
+        for model_id in set(logged_model_ids_to_delete) | experiment_logged_model_ids:
+            # First, check if the model exists (handles non-existent models correctly)
+            try:
+                logged_model = backend_store.get_logged_model(model_id, allow_deleted=True)
+            except MlflowException as exc:
+                if ignore_not_found and exc.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                    continue
+                raise
+            if model_id not in experiment_logged_model_ids:
+                # Model exists - now check if it's in the deleted lifecycle stage
+                # (never skip active models, even with ignore_not_found)
+                if model_id not in deleted_logged_model_ids:
+                    raise MlflowException(
+                        f"Logged model {model_id} is not in `deleted` lifecycle stage. "
+                        "Only logged models in `deleted` lifecycle stage can be deleted."
+                    )
+                if older_than and model_id not in deleted_logged_model_ids_older_than:
+                    raise MlflowException(
+                        f"Logged model {model_id} is not older than the required age. "
+                        f"Only logged models older than {older_than} can be deleted.",
+                        error_code=INVALID_PARAMETER_VALUE,
+                    )
+            logged_models.append(logged_model)
+
+        if logged_models:
+            model_version_references, run_ids_to_keep = _find_model_versions_using_logged_models(
+                _get_registry_store(registry_store_uri), logged_models
+            )
+
     for run_id in set(run_ids_to_delete):
         try:
             run = backend_store.get_run(run_id)
@@ -941,6 +1113,16 @@ def _gc_tracking_resources(
                 f"Only runs older than {older_than} can be deleted.",
                 error_code=INVALID_PARAMETER_VALUE,
             )
+        if run_id in run_ids_to_keep:
+            experiments_to_keep.add(run.info.experiment_id)
+            click.echo(
+                click.style(
+                    f"Run {run_id} was not deleted because registered model versions use its "
+                    "logged models through a runs:/ URI.",
+                    fg="yellow",
+                )
+            )
+            continue
         artifact_repo = get_artifact_repository(run.info.artifact_uri)
 
         try:
@@ -966,27 +1148,20 @@ def _gc_tracking_resources(
         click.echo(f"Run with ID {run_id} has been permanently deleted.")
 
     if not skip_logged_models:
-        for model_id in set(logged_model_ids_to_delete):
-            # First, check if the model exists (handles non-existent models correctly)
-            try:
-                logged_model = backend_store.get_logged_model(model_id, allow_deleted=True)
-            except MlflowException as exc:
-                if ignore_not_found and exc.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
-                    continue
-                raise
-            # Model exists - now check if it's in the deleted lifecycle stage
-            # (never skip active models, even with ignore_not_found)
-            if model_id not in deleted_logged_model_ids:
-                raise MlflowException(
-                    f"Logged model {model_id} is not in `deleted` lifecycle stage. "
-                    "Only logged models in `deleted` lifecycle stage can be deleted."
+        for logged_model in logged_models:
+            model_id = logged_model.model_id
+            if model_versions := model_version_references.get(model_id):
+                # Keep the experiment too, since purging it would also delete this model.
+                experiments_to_keep.add(logged_model.experiment_id)
+                click.echo(
+                    click.style(
+                        f"Logged model {model_id} was not deleted because its artifacts are "
+                        f"used by registered model versions {', '.join(model_versions)}. Delete "
+                        "these model versions and rerun the gc command to delete it.",
+                        fg="yellow",
+                    )
                 )
-            if older_than and model_id not in deleted_logged_model_ids_older_than:
-                raise MlflowException(
-                    f"Logged model {model_id} is not older than the required age. "
-                    f"Only logged models older than {older_than} can be deleted.",
-                    error_code=INVALID_PARAMETER_VALUE,
-                )
+                continue
             artifact_repo = get_artifact_repository(logged_model.artifact_location)
             try:
                 artifact_repo.delete_artifacts()
@@ -1011,6 +1186,15 @@ def _gc_tracking_resources(
 
     if not skip_experiments:
         for experiment_id in experiment_ids_to_delete:
+            if experiment_id in experiments_to_keep:
+                click.echo(
+                    click.style(
+                        f"Experiment with ID {experiment_id} was not deleted because it contains "
+                        "logged models used by registered model versions.",
+                        fg="yellow",
+                    )
+                )
+                continue
             backend_store._hard_delete_experiment(experiment_id)
             click.echo(f"Experiment with ID {experiment_id} has been permanently deleted.")
 
@@ -1104,6 +1288,16 @@ def _resolve_gc_workspaces(
     ),
 )
 @click.option(
+    "--registry-store-uri",
+    envvar="MLFLOW_REGISTRY_STORE_URI",
+    metavar="URI",
+    default=None,
+    help="URI of the model registry store that is checked for registered model versions that "
+    "still use the artifacts of logged models to be deleted. Such logged models are kept and "
+    "reported. Defaults to the value of MLFLOW_REGISTRY_STORE_URI, then MLFLOW_REGISTRY_URI, "
+    "then --backend-store-uri.",
+)
+@click.option(
     "--run-ids",
     default=None,
     help="Optional comma separated list of runs to be permanently deleted. If run ids"
@@ -1144,6 +1338,7 @@ def _resolve_gc_workspaces(
     default=os.environ.get("MLFLOW_TRACKING_URI"),
     help="Tracking URI to use for deleting 'deleted' runs e.g. http://127.0.0.1:8080",
 )
+@_trace_store_uri_option
 @click.option(
     "--workspace",
     envvar=MLFLOW_WORKSPACE.name,
@@ -1165,12 +1360,14 @@ def gc(
     older_than,
     backend_store_uri,
     artifacts_destination,
+    registry_store_uri,
     run_ids,
     experiment_ids,
     logged_model_ids,
     jobs,
     job_ids,
     tracking_uri,
+    trace_store_uri,
     workspace,
     all_workspaces,
 ):
@@ -1196,14 +1393,17 @@ def gc(
     - **Artifacts**: All files stored in the run's artifact location (models, plots, data
       files, etc.)
     - **Experiment metadata**: When deleting experiments, removes the experiment record and
-      all associated data
+      all associated data, including its runs and logged models
+    - **Logged models**: Logged models in the `deleted` lifecycle stage or in a deleted
+      experiment, with their artifacts. Logged models whose artifacts are still used by a
+      registered model version are kept and reported.
     - **Job records**: When using the --jobs flag, removes historical job records from the
       jobs table
 
     .. note::
 
         This command only considers lifecycle stage and the specified deletion criteria.
-        It does **not** check for pinned runs, registered models, or tags. Pinning is a
+        It does **not** check for pinned runs or tags. Pinning is a
         UI-only feature that has no effect on garbage collection. Runs must be in the
         `deleted` lifecycle stage before they can be permanently deleted.
 
@@ -1235,7 +1435,11 @@ def gc(
     """
     if (workspace or all_workspaces) and not MLFLOW_ENABLE_WORKSPACES.get():
         os.environ[MLFLOW_ENABLE_WORKSPACES.name] = "true"
-    backend_store = _get_store(backend_store_uri, artifacts_destination)
+    backend_store = _get_store(
+        backend_store_uri, artifacts_destination, trace_store_uri=trace_store_uri
+    )
+    # The URI the tracking store resolved, before --tracking-uri can change it below.
+    tracking_store_uri = _resolve_tracking_uri(backend_store_uri)
     # Only error if --workspace was explicitly provided on CLI (not from env var)
     workspace_from_cli = ctx.get_parameter_source("workspace") == ParameterSource.COMMANDLINE
     if workspace_from_cli and all_workspaces:
@@ -1303,25 +1507,22 @@ def gc(
     job_store = None
     job_ids_list = None
     if jobs or job_ids:
-        from mlflow.utils.uri import extract_db_type_from_uri
+        from mlflow.store.jobs.registry import JobStoreRegistry
 
-        store_uri = backend_store_uri or os.environ.get("MLFLOW_BACKEND_STORE_URI")
+        store_uri = (
+            backend_store_uri or os.environ.get("MLFLOW_BACKEND_STORE_URI") or tracking_store_uri
+        )
         try:
-            extract_db_type_from_uri(store_uri)
+            store_builder = JobStoreRegistry().get_store_builder(store_uri)
         except MlflowException:
-            # Not a database backend - skip job cleanup silently
+            # No job store for this backend - skip job cleanup silently
             pass
         else:
+            job_store = store_builder(store_uri)
             if MLFLOW_ENABLE_WORKSPACES.get():
-                from mlflow.store.jobs.sqlalchemy_workspace_store import (
-                    WorkspaceAwareSqlAlchemyJobStore,
-                )
+                from mlflow.server.handlers import _verify_job_store_workspace_support
 
-                job_store = WorkspaceAwareSqlAlchemyJobStore(store_uri)
-            else:
-                from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
-
-                job_store = SqlAlchemyJobStore(store_uri)
+                _verify_job_store_workspace_support(job_store)
             job_ids_list = job_ids.split(",") if job_ids else None
 
     for workspace_name in _resolve_gc_workspaces(
@@ -1346,6 +1547,9 @@ def gc(
                 skip_experiments=skip_experiments,
                 skip_logged_models=skip_logged_models,
                 ignore_not_found=all_workspaces,
+                registry_store_uri=(
+                    registry_store_uri or MLFLOW_REGISTRY_URI.get() or backend_store_uri
+                ),
             )
 
             # Clean up jobs within the same workspace context

@@ -36,6 +36,8 @@ properties:
 
       **<verdict>**: <the requested behavior and triage in one or two sentences>.
 
+      <the diagram from viz-aid.md, if any: ![<alt text>](<path>)>
+
       ### Implementation effort
 
       <small, medium, or large, with a brief reason and the main changes with code permalinks>

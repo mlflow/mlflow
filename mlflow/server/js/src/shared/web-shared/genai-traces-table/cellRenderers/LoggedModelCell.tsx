@@ -15,6 +15,7 @@ import { NullCell } from './NullCell';
 import { StackedComponents } from './StackedComponents';
 import type { ModelTraceInfoV3 } from '../../model-trace-explorer/ModelTrace.types';
 import { getAjaxUrl, makeRequest } from '../utils/FetchUtils';
+import { encodeLoggedModelIdPathSegment } from '../../utils/encodeLoggedModelIdPathSegment';
 import MlflowUtils from '../utils/MlflowUtils';
 import { Link } from '../utils/RoutingUtils';
 import { getExperimentIdFromTraceLocation } from '../utils/TraceUtils';
@@ -151,7 +152,7 @@ const useLoggedModelName = ({ loggedModelId }: { loggedModelId?: string }) => {
     queryKey: ['loggedModelName', loggedModelId],
     queryFn: async () => {
       const res: LoggedModelNameResponse = await makeRequest(
-        getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${loggedModelId}`),
+        getAjaxUrl(`ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId ?? '')}`),
         'GET',
       );
       return res;
