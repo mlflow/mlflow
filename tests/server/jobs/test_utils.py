@@ -10,6 +10,7 @@ from mlflow.server.jobs.utils import (
     _load_function,
     _validate_function_parameters,
 )
+from mlflow.store.jobs import registry as job_store_registry
 
 pytestmark = pytest.mark.skipif(
     os.name == "nt", reason="MLflow job execution is not supported on Windows"
@@ -216,3 +217,18 @@ def test_check_requirements_accepts_uri_with_job_store_plugin(tmp_path):
 
     with pytest.raises(MlflowException, match="requires a database backend store URI"):
         _check_requirements(tmp_path.as_uri())
+
+
+def test_check_requirements_discovers_job_store_plugins_once(monkeypatch):
+    monkeypatch.setattr(job_store_registry, "_job_store_registry", None)
+    groups = []
+
+    def get_entry_points(group):
+        groups.append(group)
+        return []
+
+    with mock.patch("mlflow.utils.plugins._get_entry_points", side_effect=get_entry_points):
+        for store_uri in ["sqlite:///a.db", "postgresql://user@host/mlflow"] * 5:
+            _check_requirements(store_uri)
+
+    assert groups.count("mlflow.job_store") == 1
