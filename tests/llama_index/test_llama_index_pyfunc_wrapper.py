@@ -444,10 +444,6 @@ async def test_wrap_workflow_raise_exception():
         wrapper.predict({"name": "Alice"})
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.parametrize(
     ("data", "match"),
     [
