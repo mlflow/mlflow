@@ -442,3 +442,76 @@ def test_prediction_stream_preserves_last_active_trace_id():
     assert mlflow.get_last_active_trace_id() == trace_id
     assert get_prediction_context() is None
     stream.close()
+
+
+@pytest.mark.parametrize("copy_during_prediction", [False, True])
+def test_prediction_context_cross_context_close_preserves_caller(copy_during_prediction):
+    def generate():
+        with set_prediction_context(Context(request_id="nested")):
+            yield get_prediction_context().request_id
+
+    with set_prediction_context(Context(request_id="origin")):
+        first = contextvars.copy_context()
+    stream = generate()
+    assert first.run(next, stream) == "nested"
+    caller = Context(request_id="caller")
+    with set_prediction_context(caller):
+        if copy_during_prediction:
+            contexts = []
+
+            def predict_stream(data):
+                contexts.append(contextvars.copy_context())
+                yield "chunk"
+
+            prediction = _make_streaming_model(predict_stream).predict_stream("input")
+            assert next(prediction) == "chunk"
+            prediction.close()
+            second = contexts[0]
+        else:
+            second = contextvars.copy_context()
+        with pytest.raises(ValueError, match="was created in a different Context"):
+            second.run(stream.close)
+        assert second.run(get_prediction_context) is caller
+        assert get_prediction_context() is caller
+
+
+@pytest.mark.parametrize("operation", ["close", "exhaust", "throw", "collect"])
+def test_prediction_stream_releases_wrapped_generator_in_captured_context(operation):
+    observed = []
+
+    def predict_stream(data):
+        def generate():
+            try:
+                with set_prediction_context(Context(request_id="nested")):
+                    try:
+                        yield get_prediction_context().request_id
+                    finally:
+                        observed.append(get_prediction_context().request_id)
+            finally:
+                observed.append(get_prediction_context().request_id)
+
+        return map(str, generate())
+
+    with set_prediction_context(Context(request_id="captured")):
+        streams = [_make_streaming_model(predict_stream).predict_stream("input")]
+    first = contextvars.copy_context()
+    assert first.run(next, streams[0]) == "nested"
+    assert first.run(get_prediction_context) is None
+    caller = Context(request_id="caller")
+    with set_prediction_context(caller):
+        second = contextvars.copy_context()
+        if operation == "close":
+            second.run(streams[0].close)
+        elif operation == "exhaust":
+            with pytest.raises(StopIteration, match="^$"):
+                second.run(next, streams[0])
+        elif operation == "throw":
+            with pytest.raises(ValueError, match="injected"):
+                second.run(streams[0].throw, ValueError("injected"))
+        else:
+            second.run(streams.clear)
+            second.run(gc.collect)
+        assert second.run(get_prediction_context) is caller
+        assert get_prediction_context() is caller
+    assert first.run(get_prediction_context) is None
+    assert observed == ["nested", "captured"]

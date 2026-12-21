@@ -917,9 +917,13 @@ class PyFuncModel:
 
         # Restore the caller's context before yielding, including when streams are interleaved.
         def _gen_with_context(*args, **kwargs):
-            yield from _PredictionContextIterator(
+            iterator = _PredictionContextIterator(
                 lambda: self._predict_stream(*args, **kwargs), context
             )
+            try:
+                yield from iterator
+            finally:
+                iterator._release()
 
         return _gen_with_context(data, params)
 
