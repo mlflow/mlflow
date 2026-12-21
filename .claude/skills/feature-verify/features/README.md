@@ -17,16 +17,16 @@ index before driving MLflow, then use the matching feature file as the recipe.
 - Start every recipe from a fresh server unless its preconditions say otherwise.
 - Create data through the public SDK, REST API, or UI, never by writing to the database.
 - Prefer accessible roles and names over CSS selectors or DOM position.
+- Design-system select and combobox options can fail `$browser click @<ref>` with "is covered by",
+  because the option's own wrapper sits over the target. When that happens, click the `option`
+  row instead of a checkbox inside it, or open the combobox and pick with `$browser press ArrowDown`
+  and `$browser press Enter`.
 - Run browser actions through `$browser`, the feature-verify skill's [scripts/browser.sh](../scripts/browser.sh). It
   supplies the verify session, human input mode, and the init script, so a recipe names only the
   action.
 - Generalized tool use is abstracted: how the harness is invoked — its sessions, flags, and init
   scripts — lives in these conventions or in a script the skill ships, and recipes only call it.
   Feature-specific detail stays in the recipe even when it repeats.
-- On the frontend dev server, a webpack "Uncaught runtime errors" overlay can cover the page and
-  make clicks fail with "a click ... would land in a frame". Remove it with
-  `$browser eval "document.getElementById('webpack-dev-server-client-overlay')?.remove(); 'ok'"`
-  and retry the action. Record the error the overlay showed in your notes.
 - Write each step as a shell command, so any agent can run it.
 - Treat every command as literal. Keep quoted names and flags unchanged.
 
@@ -92,9 +92,9 @@ maintenance pass and are never removed without a maintainer's approval.
 
 ## Features
 
+- [Evaluation datasets](./evaluation-datasets.md): dataset tags through the SDK and REST, and the record side panel's YAML view.
 - [Experiment rename](./experiment-rename.md): renaming an experiment in the Settings tab or through `experiments/update`.
+- [Experiment tags](./experiment-tags.md): the "Manage experiment tags" button, the Settings page's tag editor, and `set-experiment-tag` / `delete-experiment-tag`.
+- [Registered judge tags](./judge-tags.md): judge tag pills, editing and filtering on the Judges page, and `scorers/update-tags`.
 - [Run tags](./run-tags.md): setting and deleting run tags in the Overview tab's Tags box, and through `runs/set-tag` and `runs/delete-tag`.
-- [Trace explorer](./trace-explorer.md): searching an experiment's Traces tab, opening the trace drawer, Find in trace, and `GET /api/3.0/mlflow/traces/<trace_id>`.
-- [Experiment issues](./experiment-issues.md): the Issues tab's list, resolve and reopen actions, pull request links, and `issues/search`.
-- [Judges](./judges.md): the Judges tab's judge cards, judge tags, and bulk delete, with `scorers/list` and `scorers/update-tags`.
-- [Evaluation runs](./evaluation-runs.md): the Evaluation runs tab, an evaluation run's details page, and searching its traces.
+- [Trace search](./trace-search.md): the Traces tab list and its `IN` filter, and `mlflow traces search` JSON Lines output and paging.

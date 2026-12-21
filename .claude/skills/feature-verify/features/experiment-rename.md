@@ -1,5 +1,5 @@
 ---
-last_proven: "636fbc07900c61ed48ffa2398dbd6bde958d4a2a"
+last_proven: "35bebb671faf11722f22f5c505189965223c8f26"
 paths:
   - mlflow/server/js/src/experiment-tracking/pages/experiment-settings
   - mlflow/server/js/src/experiment-tracking/sdk/MlflowService.ts
@@ -43,7 +43,7 @@ curl -sS -X POST http://localhost:5000/api/2.0/mlflow/experiments/create \
 
 - The `#/experiments/<id>/settings` hash form opens the page directly. The path form `/experiments/<id>/settings` loads a blank page on the frontend dev server, with no interactive elements.
 - The Settings name field autosaves about 500 ms after the last keystroke. Wait at least 1.5 seconds before you reload or read the value, or the save can be lost.
-- An empty name is refused, not ignored. `experiments/update` with `"new_name":""` returns HTTP 400 `INVALID_PARAMETER_VALUE` ("Missing value for required parameter 'new_name'"), so a 400 means the rename was not stored.
+- An empty name is refused, not ignored. `experiments/update` with `"new_name":""` returns HTTP 400 `INVALID_PARAMETER_VALUE` ("Missing value for required parameter 'new_name'."), so a 400 means the rename was not stored.
 - A broken rename can fail silently: `experiments/update` still returns `200 {}`, and the Settings field keeps the typed text with no error. Only the breadcrumb or the `experiments/get` read-back shows whether the name was stored.
 - `$browser find label "Experiment name" fill ...` also reaches this field, but the steps above use the snapshot ref.
 - The Settings field trims the name before it saves it, so leading or trailing spaces typed there do not change the stored name. REST `experiments/update` stores the name as sent, spaces included.
