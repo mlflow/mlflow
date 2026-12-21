@@ -340,7 +340,11 @@ describe('useEvaluateTracesAsync', () => {
       );
     });
     await waitFor(() => expect(responseStarted).toBe(true));
+    expect(result.current[1].isLoading).toBe(true);
     act(() => result.current[1].reset(resetAll ? undefined : requestKey));
+    expect(result.current[1].allEvaluations).toEqual({});
+    expect(result.current[1].error).toBeNull();
+    expect(result.current[1].isLoading).toBe(false);
     await act(async () => {
       releaseResponse();
       await evaluation;
