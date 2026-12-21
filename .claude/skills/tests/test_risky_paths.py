@@ -1,14 +1,29 @@
+import importlib.util
 import sys
 from pathlib import Path
+from types import ModuleType
+from unittest import mock
 
 import jsonschema  # type: ignore[import-untyped]
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "risky-paths/scripts"))
+SCRIPTS = Path(__file__).resolve().parents[1] / "risky-paths/scripts"
 
-import check
-import evaluate
-import log_result
+
+def load_script(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"risky_paths_{name}", SCRIPTS / f"{name}.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+check = load_script("check")
+# evaluate.py runs `import check`; bind it to this copy instead of whatever is on sys.path.
+with mock.patch.dict(sys.modules, {"check": check}):
+    evaluate = load_script("evaluate")
+log_result = load_script("log_result")
 
 RESULT = {
     "inventory": [{"surface": "route", "check": "1", "result": "finding", "reason": "no entry"}],
