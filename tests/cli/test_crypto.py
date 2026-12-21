@@ -7,6 +7,7 @@ from click.testing import CliRunner
 
 from mlflow.cli.crypto import commands
 from mlflow.exceptions import MlflowException
+from mlflow.store.tracking.dbmodels.models import SqlSecret
 
 
 @pytest.fixture(autouse=True)
@@ -73,15 +74,8 @@ def db_with_secret(mock_session, mock_secret):
 
 @contextmanager
 def patch_backend(mock_store):
-    mock_sql_secret = mock.Mock()
-    with (
-        mock.patch("mlflow.cli.crypto._get_store", return_value=mock_store),
-        mock.patch.dict(
-            "sys.modules",
-            {"mlflow.store.tracking.dbmodels.models": mock.Mock(SqlGatewaySecret=mock_sql_secret)},
-        ),
-    ):
-        yield mock_sql_secret
+    with mock.patch("mlflow.cli.crypto._get_store", return_value=mock_store):
+        yield
 
 
 @contextmanager
@@ -236,8 +230,14 @@ def test_filters_secrets_by_kek_version(
     mock_session = mock_store.ManagedSessionMaker.return_value
     mock_session.query.return_value.filter.return_value.all.return_value = [mock_secret]
     with patch_backend(mock_store), patch_rotation():
-        runner.invoke(commands, ["rotate-kek", "--new-passphrase", "new-passphrase", "--yes"])
-        assert mock_session.query.return_value.filter.call_args is not None
+        result = runner.invoke(
+            commands, ["rotate-kek", "--new-passphrase", "new-passphrase", "--yes"]
+        )
+        assert result.exit_code == 0
+        mock_session.query.assert_called_once_with(SqlSecret)
+        mock_session.query.return_value.filter.assert_called_once()
+        predicate = mock_session.query.return_value.filter.call_args.args[0]
+        assert predicate.compare(SqlSecret.kek_version == 2)
 
 
 def test_commits_transaction_on_success(runner, old_passphrase_env, mock_store, db_with_secret):
@@ -288,14 +288,7 @@ def test_rotation_failure_rolls_back(runner, old_passphrase_env, mock_store, db_
 
 
 def test_database_connection_error(runner, old_passphrase_env):
-    mock_sql_secret = mock.Mock()
-    with (
-        mock.patch("mlflow.cli.crypto._get_store", side_effect=Exception("Connection failed")),
-        mock.patch.dict(
-            "sys.modules",
-            {"mlflow.store.tracking.dbmodels.models": mock.Mock(SqlGatewaySecret=mock_sql_secret)},
-        ),
-    ):
+    with mock.patch("mlflow.cli.crypto._get_store", side_effect=Exception("Connection failed")):
         result = runner.invoke(
             commands, ["rotate-kek", "--new-passphrase", "new-passphrase", "--yes"]
         )
