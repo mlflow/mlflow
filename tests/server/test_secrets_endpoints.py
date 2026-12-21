@@ -115,6 +115,26 @@ def test_gateway_secrets_routes_share_storage_with_secrets_routes(client):
 
 
 @pytest.mark.parametrize(
+    "prefix",
+    [
+        "/api/3.0/mlflow/secrets",
+        "/ajax-api/3.0/mlflow/secrets",
+        "/api/3.0/mlflow/gateway/secrets",
+        "/ajax-api/3.0/mlflow/gateway/secrets",
+    ],
+)
+def test_secret_info_lookup_by_name(client, store, prefix):
+    secret = store.create_secret("named-secret", {"api_key": _API_KEY})
+
+    response = client.get(f"{prefix}/get", query_string={"secret_name": secret.secret_name})
+
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.get_json()["secret"]["secret_id"] == secret.secret_id
+    assert response.get_json()["secret"]["secret_name"] == secret.secret_name
+    assert _API_KEY not in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize(
     "path",
     ["/ajax-api/3.0/mlflow/secrets/config", "/ajax-api/3.0/mlflow/gateway/secrets/config"],
 )

@@ -290,7 +290,7 @@ from mlflow.protos.webhooks_pb2 import (
     UpdateWebhook,
     WebhookService,
 )
-from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, app
+from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, ARTIFACTS_ONLY_ENV_VAR, app
 from mlflow.server import skill_registry_api as _skill_registry_api
 from mlflow.server._request_keys import (
     MCP_SERVER_ALLOWED_ACTIONS,
@@ -4175,8 +4175,27 @@ def validate_can_delete_user():
 
 
 def validate_can_read_gateway_secret():
+    if os.environ.get(ARTIFACTS_ONLY_ENV_VAR):
+        return True
+
     msg = _get_request_message(GetGatewaySecretInfo())
-    return _get_gateway_secret_permission(msg.secret_id).can_read
+    secret_id = msg.secret_id
+    if msg.secret_name or not secret_id:
+        try:
+            secret = _get_tracking_store().get_secret_info(
+                secret_id=secret_id or None,
+                secret_name=msg.secret_name or None,
+            )
+        except MlflowException as e:
+            if e.error_code == ErrorCode.Name(RESOURCE_DOES_NOT_EXIST):
+                return False
+            raise
+        secret_id = secret.secret_id
+    if _get_gateway_secret_permission(secret_id).can_read:
+        # The handler must fetch the same secret even if its name is reused after authorization.
+        request.mlflow_authorized_gateway_secret_id = secret_id
+        return True
+    return False
 
 
 def validate_can_update_gateway_secret():
