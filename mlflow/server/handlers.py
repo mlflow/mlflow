@@ -1,5 +1,6 @@
 # Define all the service endpoint handlers here.
 import hashlib
+import inspect
 import io
 import json
 import logging
@@ -2105,10 +2106,17 @@ def _update_run():
     status = request_message.status if request_message.HasField("status") else None
     kwargs = {}
     if request_message.HasField("error_message"):
+        if status != RunStatus.FAILED:
+            raise MlflowException.invalid_parameter_value("error_message requires FAILED status")
         kwargs["error_message"] = request_message.error_message
-    updated_info = _get_tracking_store().update_run_info(
-        run_id, status, end_time, run_name, **kwargs
-    )
+    update_run_info = _get_tracking_store().update_run_info
+    if kwargs:
+        try:
+            inspect.signature(update_run_info).bind(run_id, status, end_time, run_name, **kwargs)
+        except TypeError:
+            # Legacy stores can still terminate runs without diagnostics.
+            kwargs = {}
+    updated_info = update_run_info(run_id, status, end_time, run_name, **kwargs)
     response_message = UpdateRun.Response(run_info=updated_info.to_proto())
     response = Response(mimetype="application/json")
     response.set_data(message_to_json(response_message))

@@ -26,6 +26,24 @@ from mlflow.utils.validation import MAX_TAG_VAL_LENGTH
         ),
         ("-----BEGIN RSA PRIVATE KEY-----\nsynthetic-key", "[REDACTED PRIVATE KEY]"),
         ("sk-synthetic_example_123456789", "[REDACTED]"),
+        (
+            "https://user:synthetic'password@example.test/path?token=synthetic-token",
+            "https://***@example.test/path",
+        ),
+        ("Authorization: Token synthetic-secret", "Authorization: [REDACTED]"),
+        ("proxy_authorization=Token synthetic-secret", "proxy_authorization=[REDACTED]"),
+        (
+            r'{"Authorization": "Digest username=\"synthetic\", response=\"synthetic-secret\""}',
+            '{"Authorization": [REDACTED]}',
+        ),
+        ("db_password=synthetic-secret", "db_password=[REDACTED]"),
+        ("MLFLOW_TRACKING_PASSWORD=synthetic-secret", "MLFLOW_TRACKING_PASSWORD=[REDACTED]"),
+        ("OPENAI_API_KEY=synthetic-secret", "OPENAI_API_KEY=[REDACTED]"),
+        ("max_tokens=100", "max_tokens=100"),
+        (r'{"password": "synthetic\"suffix"}', '{"password": [REDACTED]}'),
+        (r"password='synthetic\'suffix'", "password=[REDACTED]"),
+        (r'password="synthetic\"suffix', "password=[REDACTED]"),
+        ('password="synthetic\\', "password=[REDACTED]"),
     ],
 )
 def test_redact_run_error(message, expected):

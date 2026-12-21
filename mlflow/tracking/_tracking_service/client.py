@@ -496,10 +496,9 @@ class TrackingServiceClient:
             return
 
         run = self.get_run(run_id)
-        status = status or run.info.status
         self.store.update_run_info(
             run_id=run_id,
-            run_status=RunStatus.from_string(status),
+            run_status=RunStatus.from_string(status) if status is not None else None,
             end_time=run.info.end_time,
             run_name=name,
         )
@@ -805,13 +804,24 @@ class TrackingServiceClient:
         kwargs = {}
         if error_message is not None:
             kwargs["error_message"] = redact_run_error(error_message)
-        self.store.update_run_info(
-            run_id,
-            run_status=RunStatus.from_string(status),
-            end_time=end_time,
-            run_name=None,
-            **kwargs,
-        )
+        try:
+            self.store.update_run_info(
+                run_id,
+                run_status=RunStatus.from_string(status),
+                end_time=end_time,
+                run_name=None,
+                **kwargs,
+            )
+        except Exception:
+            if error_message is None:
+                raise
+            _logger.warning("Could not save failure diagnostics; terminating without a reason")
+            self.store.update_run_info(
+                run_id,
+                run_status=RunStatus.from_string(status),
+                end_time=end_time,
+                run_name=None,
+            )
 
     def delete_run(self, run_id):
         """

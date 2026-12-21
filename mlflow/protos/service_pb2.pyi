@@ -1342,7 +1342,7 @@ class UpdateRun(_message.Message):
     run_id: _builtins.str
     """ID of the run to update. Must be provided."""
     run_uuid: _builtins.str
-    """[Deprecated, use run_id instead] ID of the run to update.. This field will
+    """[Deprecated, use run_id instead] ID of the run to update. This field will
     be removed in a future MLflow version.
     """
     status: Global___RunStatus.ValueType

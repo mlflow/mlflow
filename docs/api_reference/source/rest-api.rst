@@ -544,6 +544,12 @@ Update Run
 
 Update run metadata.
 
+SQL stores persist the status and failure diagnostic in the same transaction.
+A status update without ``error_message`` clears a previously recorded reason;
+a name-only update preserves it. Diagnostics receive best-effort pattern-based
+redaction and an 8,000-character limit. Arbitrary sensitive free text can remain,
+so callers should only send messages that are appropriate for readers of the run.
+
 
 
 
@@ -558,7 +564,7 @@ Request Structure
 
 
 +---------------+------------------------+------------------------------------------------------------------------------------------------------------------+
-| Field Name    | Type                   | Description                                                                                                      |
+|  Field Name   |          Type          |                                                   Description                                                    |
 +===============+========================+==================================================================================================================+
 | run_id        | ``STRING``             | ID of the run to update. Must be provided.                                                                       |
 +---------------+------------------------+------------------------------------------------------------------------------------------------------------------+
@@ -572,12 +578,6 @@ Request Structure
 +---------------+------------------------+------------------------------------------------------------------------------------------------------------------+
 | error_message | ``STRING``             | Optional failure diagnostic, persisted with status. Only valid for FAILED.                                       |
 +---------------+------------------------+------------------------------------------------------------------------------------------------------------------+
-
-SQL stores persist the status and failure diagnostic in the same transaction.
-A status update without ``error_message`` clears a previously recorded reason;
-a name-only update preserves it. Diagnostics receive best-effort pattern-based
-redaction and an 8,000-character limit. Arbitrary sensitive free text can remain,
-so callers should only send messages that are appropriate for readers of the run.
 
 .. _mlflowUpdateRunResponse:
 

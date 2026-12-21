@@ -4401,3 +4401,34 @@ def test_set_terminated_falls_back_for_legacy_store(mock_store, caplog):
         "run_name": None,
     }
     assert "terminating without a reason" in caplog.text
+
+
+def test_set_terminated_diagnostic_fallback_runs_shared_steps_once(mock_store):
+    mock_store.update_run_info.side_effect = [RuntimeError("diagnostic unavailable"), None]
+    client = MlflowClient()
+    with mock.patch.object(client._tracking_client, "_log_url") as log_url:
+        client.set_terminated("run_id", "FAILED", 123, error_message="ValueError")
+    log_url.assert_called_once_with("run_id")
+    mock_store.shut_down_async_logging.assert_called_once_with()
+    assert mock_store.update_run_info.call_args_list == [
+        mock.call(
+            "run_id",
+            run_status=RunStatus.FAILED,
+            end_time=123,
+            run_name=None,
+            error_message="ValueError",
+        ),
+        mock.call("run_id", run_status=RunStatus.FAILED, end_time=123, run_name=None),
+    ]
+
+
+def test_set_terminated_does_not_retry_url_lookup_failure(mock_store):
+    client = MlflowClient()
+    with mock.patch.object(
+        client._tracking_client, "_log_url", side_effect=RuntimeError("lookup unavailable")
+    ) as log_url:
+        with pytest.raises(RuntimeError, match="lookup unavailable"):
+            client.set_terminated("run_id", "FAILED", 123, error_message="ValueError")
+    log_url.assert_called_once_with("run_id")
+    mock_store.shut_down_async_logging.assert_called_once_with()
+    mock_store.update_run_info.assert_not_called()

@@ -7,15 +7,19 @@ from mlflow.utils.uri import redact_uri_credentials
 from mlflow.utils.validation import MAX_TAG_VAL_LENGTH
 
 # Bound scheme matching so large non-URL messages do not cause quadratic scans.
-_URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]{0,31}://[^\s<>\"']+")
+_URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]{0,31}://(?:[^\s<>\"@]*@)?[^\s<>\"']+")
+_QUOTED_VALUE = (
+    r"\"(?:\\[\s\S]|[^\"\\])*(?:\"|\\?$)|"
+    r"'(?:\\[\s\S]|[^'\\])*(?:'|\\?$)"
+)
 _AUTHORIZATION = re.compile(
-    r"(?i)(\bauthorization[\"']?\s*[:=]\s*)"
-    r"(?:\"[^\"]*(?:\"|$)|'[^']*(?:'|$)|(?:bearer|basic)\s+[^\s,;}\]]+|\[REDACTED\]|[^\s,;}\]]+)"
+    r"(?i)((?<![a-z0-9])authorization[\"']?\s*[:=]\s*)"
+    r"(?:\[REDACTED\]|" + _QUOTED_VALUE + r"|[^\r\n}\]]+)"
 )
 _CREDENTIAL = re.compile(
-    r"(?i)(\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|"
+    r"(?i)((?<![a-z0-9])(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|passwd|"
     r"secret|client[_-]?secret|aws[_-]?secret[_-]?access[_-]?key)[\"']?\s*[:=]\s*)"
-    r"(?:\[REDACTED\]|\"[^\"]*(?:\"|$)|'[^']*(?:'|$)|[^\s,;}\]]+)"
+    r"(?:\[REDACTED\]|" + _QUOTED_VALUE + r"|[^\s,;}\]]+)"
 )
 _PRIVATE_KEY = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)",

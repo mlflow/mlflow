@@ -199,6 +199,12 @@ service MlflowService {
 
   // Update run metadata.
   //
+  // SQL stores persist the status and failure diagnostic in the same transaction.
+  // A status update without ``error_message`` clears a previously recorded reason;
+  // a name-only update preserves it. Diagnostics receive best-effort pattern-based
+  // redaction and an 8,000-character limit. Arbitrary sensitive free text can remain,
+  // so callers should only send messages that are appropriate for readers of the run.
+  //
   rpc updateRun(UpdateRun) returns (UpdateRun.Response) {
     option (rpc) = {
       endpoints: [
@@ -3516,7 +3522,7 @@ message UpdateRun {
   // ID of the run to update. Must be provided.
   optional string run_id = 4;
 
-  // [Deprecated, use run_id instead] ID of the run to update.. This field will
+  // [Deprecated, use run_id instead] ID of the run to update. This field will
   // be removed in a future MLflow version.
   optional string run_uuid = 1;
 

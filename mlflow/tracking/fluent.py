@@ -774,6 +774,8 @@ def end_run(
     """
     active_run_stack = _active_run_stack.get()
     if len(active_run_stack) > 0:
+        if error_message is not None and status != "FAILED":
+            raise MlflowException.invalid_parameter_value("error_message requires FAILED status")
         # Clear out the global existing run environment variable as well.
         MLFLOW_RUN_ID.unset()
         run = active_run_stack.pop()

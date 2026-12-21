@@ -5,6 +5,8 @@ import pytest
 
 import mlflow
 from mlflow import MlflowClient
+from mlflow.environment_variables import MLFLOW_RUN_ID
+from mlflow.exceptions import MlflowException
 from mlflow.tracking._tracking_service.utils import _get_store
 from mlflow.utils.mlflow_tags import MLFLOW_RUN_ERROR
 from mlflow.utils.validation import MAX_TAG_VAL_LENGTH
@@ -140,10 +142,11 @@ def test_termination_failure_does_not_replace_original_error(caplog):
     error = ValueError("synthetic-private-original-error")
     with mock.patch.object(
         MlflowClient, "set_terminated", side_effect=RuntimeError("synthetic-private-store-error")
-    ):
+    ) as set_terminated:
         with pytest.raises(ValueError, match="synthetic-private-original-error") as raised:
-            with mlflow.start_run():
+            with mlflow.start_run() as run:
                 raise error
+    set_terminated.assert_called_once_with(run.info.run_id, "FAILED", error_message="ValueError")
     assert raised.value is error
     assert "synthetic-private" not in caplog.text
     assert mlflow.active_run() is None
@@ -158,3 +161,33 @@ def test_failure_reason_is_saved_with_async_logging_enabled(monkeypatch):
     stored = mlflow.get_run(run.info.run_id)
     assert stored.info.status == "FAILED"
     assert stored.data.tags[MLFLOW_RUN_ERROR] == "ValueError: password=[REDACTED]"
+
+
+@pytest.mark.parametrize("status", ["FINISHED", "RUNNING", "KILLED"])
+def test_invalid_end_run_reason_preserves_active_run(status, monkeypatch):
+    with mlflow.start_run() as run:
+        monkeypatch.setenv(MLFLOW_RUN_ID.name, run.info.run_id)
+        with pytest.raises(MlflowException, match="requires FAILED"):
+            mlflow.end_run(status, error_message="ValueError")
+        assert mlflow.active_run().info.run_id == run.info.run_id
+        assert MLFLOW_RUN_ID.get() == run.info.run_id
+        assert mlflow.get_run(run.info.run_id).info.status == "RUNNING"
+    assert mlflow.get_run(run.info.run_id).info.status == "FINISHED"
+
+
+@pytest.mark.parametrize("rename_api", ["update_run", "set_tag"])
+def test_renaming_failed_run_preserves_reason(rename_api):
+    client = MlflowClient()
+    with pytest.raises(ValueError, match="training failed"):
+        with mlflow.start_run() as run:
+            raise ValueError("training failed")
+    original = client.get_run(run.info.run_id)
+    if rename_api == "update_run":
+        client.update_run(run.info.run_id, name="renamed")
+    else:
+        client.set_tag(run.info.run_id, "mlflow.runName", "renamed")
+    renamed = client.get_run(run.info.run_id)
+    assert renamed.info.run_name == "renamed"
+    assert renamed.info.status == "FAILED"
+    assert renamed.info.end_time == original.info.end_time
+    assert renamed.data.tags[MLFLOW_RUN_ERROR] == "ValueError"

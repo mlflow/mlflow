@@ -3938,13 +3938,9 @@ class MlflowClient:
         if error_message is None:
             self._tracking_client.set_terminated(run_id, status, end_time)
         else:
-            try:
-                self._tracking_client.set_terminated(
-                    run_id, status, end_time, error_message=error_message
-                )
-            except Exception:
-                _logger.warning("Could not save failure diagnostics; terminating without a reason")
-                self._tracking_client.set_terminated(run_id, status, end_time)
+            self._tracking_client.set_terminated(
+                run_id, status, end_time, error_message=error_message
+            )
 
     def delete_run(self, run_id: str) -> None:
         """Deletes a run with the given ID.

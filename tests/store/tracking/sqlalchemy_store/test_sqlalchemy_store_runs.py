@@ -5350,3 +5350,15 @@ def test_failure_reason_requires_failed_status(store):
             run.info.run_id, RunStatus.FINISHED, 2, None, error_message="ValueError"
         )
     assert store.get_run(run.info.run_id).info.status == "RUNNING"
+
+
+def test_run_name_tag_preserves_failure_reason(store):
+    experiment = store.create_experiment("rename-failed-run")
+    run_id = store.create_run(experiment, "user", 1, [], "original").info.run_id
+    store.update_run_info(run_id, RunStatus.FAILED, 2, None, error_message="ValueError")
+    store.set_tag(run_id, RunTag(MLFLOW_RUN_NAME, "renamed"))
+    renamed = store.get_run(run_id)
+    assert renamed.info.run_name == "renamed"
+    assert renamed.info.status == "FAILED"
+    assert renamed.info.end_time == 2
+    assert renamed.data.tags["mlflow.runError"] == "ValueError"
