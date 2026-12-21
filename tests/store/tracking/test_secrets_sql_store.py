@@ -1,3 +1,4 @@
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -13,15 +14,17 @@ from mlflow.entities import GatewaySecretInfo, SecretInfo
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKING_URI
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.service_pb2 import UpdateGatewaySecret
 from mlflow.server import app, handlers
 from mlflow.store.tracking.dbmodels.models import (
-    SqlGatewayModelDefinition,
     SqlGatewaySecret,
     SqlSecret,
 )
 from mlflow.store.tracking.secrets import SecretsStoreMixin
+from mlflow.store.tracking.secrets.rest_mixin import RestSecretsStoreMixin
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
+from mlflow.utils.proto_json_utils import parse_dict
 from mlflow.utils.workspace_context import WorkspaceContext
 
 pytestmark = pytest.mark.notrackingurimock
@@ -48,11 +51,46 @@ def store(tmp_path: Path, db_uri: str, workspaces_enabled):
     artifact_uri = tmp_path / "artifacts"
     artifact_uri.mkdir(exist_ok=True)
     store_cls = WorkspaceAwareSqlAlchemyStore if workspaces_enabled else SqlAlchemyStore
-    s = store_cls(MLFLOW_TRACKING_URI.get() or db_uri, artifact_uri.as_uri())
-    yield s
-    with s.ManagedSessionMaker(read_only=False) as session:
-        session.query(SqlGatewayModelDefinition).delete()
-        session.query(SqlSecret).delete()
+    return store_cls(db_uri, artifact_uri.as_uri())
+
+
+def test_store_fixture_uses_isolated_database(
+    request, db_uri, cached_db, tmp_path, monkeypatch, workspaces_enabled
+):
+    shared_db = tmp_path / "shared.db"
+    shared_db.write_bytes(cached_db.read_bytes())
+    shared_uri = f"sqlite:///{shared_db}"
+    store_cls = WorkspaceAwareSqlAlchemyStore if workspaces_enabled else SqlAlchemyStore
+    shared_store = store_cls(shared_uri, (tmp_path / "shared-artifacts").as_uri())
+    with WorkspaceContext("unrelated-workspace"):
+        shared_secret = shared_store.create_secret("unrelated-secret", {"api_key": "synthetic"})
+        shared_model = shared_store.create_gateway_model_definition(
+            name="unrelated-model",
+            secret_id=shared_secret.secret_id,
+            provider="openai",
+            model_name="synthetic-model",
+        )
+    monkeypatch.setenv(MLFLOW_TRACKING_URI.name, shared_uri)
+
+    def check_shared_resources():
+        with WorkspaceContext("unrelated-workspace"):
+            assert shared_store.get_secret_info(secret_id=shared_secret.secret_id).secret_name == (
+                "unrelated-secret"
+            )
+            assert (
+                shared_store.get_gateway_model_definition(
+                    shared_model.model_definition_id
+                ).secret_id
+                == shared_secret.secret_id
+            )
+
+    request.addfinalizer(check_shared_resources)
+    isolated_store = request.getfixturevalue("store")
+    assert isolated_store.db_uri == db_uri
+    isolated_secret = isolated_store.create_secret("isolated-secret", {"api_key": "synthetic"})
+    assert [secret.secret_id for secret in isolated_store.list_secret_infos()] == [
+        isolated_secret.secret_id
+    ]
 
 
 @pytest.fixture
@@ -186,6 +224,34 @@ def test_update_secret_without_value_keeps_ciphertext(store: SqlAlchemyStore):
     assert updated.masked_values == created.masked_values
     assert updated.auth_config == {"api_base": "https://api.anthropic.com"}
     assert store._get_decrypted_secret(created.secret_id) == {"api_key": "sk-ant-abcdef"}
+
+
+@pytest.mark.parametrize("method_name", ["update_secret", "update_gateway_secret"])
+@pytest.mark.parametrize("auth_config", [None, {}, {"auth_mode": "api_key"}])
+def test_rest_secret_auth_config_updates_persist(store, monkeypatch, method_name, auth_config):
+    monkeypatch.setenv("MLFLOW_ENABLE_AI_GATEWAY", "true")
+    monkeypatch.setattr(handlers, "_get_tracking_store", lambda: store)
+    initial_config = {"auth_mode": "access_keys", "aws_region_name": "us-east-1"}
+    created = store.create_secret(
+        "rest-auth-config", {"api_key": "synthetic"}, auth_config=initial_config
+    )
+
+    class LocalRestStore(RestSecretsStoreMixin):
+        def _call_endpoint(self, api, json_body):
+            assert api is UpdateGatewaySecret
+            with app.test_request_context(method="POST", json=json.loads(json_body)):
+                response = handlers._update_gateway_secret()
+            assert response.status_code == 200
+            response_proto = api.Response()
+            parse_dict(response.get_json(), response_proto)
+            return response_proto
+
+    updated = getattr(LocalRestStore(), method_name)(created.secret_id, auth_config=auth_config)
+
+    expected_config = initial_config if auth_config is None else auth_config or None
+    assert updated.auth_config == expected_config
+    assert store.get_secret_info(secret_id=created.secret_id).auth_config == expected_config
+    assert store._get_decrypted_secret(created.secret_id) == {"api_key": "synthetic"}
 
 
 def test_create_secret_duplicate_name_raises(store: SqlAlchemyStore):
@@ -340,6 +406,47 @@ def test_secret_override_failure_does_not_change_later_dispatch(
     assert calls == ["custom-key", "custom-key"]
     assert store._get_decrypted_secret(created.secret_id) == {"api_key": "synthetic"}
     store.delete_secret(created.secret_id)
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "delete"])
+@pytest.mark.parametrize("entry_name", ["generic", "gateway"])
+@pytest.mark.parametrize("override_name", ["generic", "gateway"])
+@pytest.mark.parametrize("inherited", [False, True])
+def test_secret_aliases_preserve_distinct_parent_implementations(
+    operation, entry_name, override_name, inherited
+):
+    calls = []
+    names = {
+        "generic": f"{operation}_secret",
+        "gateway": f"{operation}_gateway_secret",
+    }
+
+    def parent_method(name):
+        def method(self, secret_id):
+            calls.append(("parent", name))
+            return name, secret_id
+
+        return method
+
+    ParentStore = type(
+        "ParentStore",
+        (SecretsStoreMixin,),
+        {name: parent_method(name) for name in names.values()},
+    )
+    if inherited:
+        ParentStore = type("InheritedStore", (ParentStore,), {})
+
+    def override(self, secret_id):
+        calls.append(("child", names[override_name]))
+        return getattr(super(ChildStore, self), names[override_name])(secret_id)
+
+    ChildStore = type("ChildStore", (ParentStore,), {names[override_name]: override})
+    assert getattr(ChildStore(), names[entry_name])("synthetic-id") == (
+        names[entry_name],
+        "synthetic-id",
+    )
+    expected = [("child", names[entry_name])] if entry_name == override_name else []
+    assert calls == expected + [("parent", names[entry_name])]
 
 
 @pytest.mark.parametrize("operation", ["create", "update", "delete"])
@@ -780,7 +887,10 @@ def test_secret_instance_hooks_keep_explicit_entry_names():
 
 @pytest.mark.parametrize("entry_name", ["delete_secret", "delete_gateway_secret"])
 @pytest.mark.parametrize("data_descriptor", [False, True])
-def test_secret_instance_hooks_preserve_descriptor_precedence(entry_name, data_descriptor):
+@pytest.mark.parametrize("inherited", [False, True])
+def test_secret_instance_hooks_preserve_descriptor_precedence(
+    entry_name, data_descriptor, inherited
+):
     class NonDataDescriptor:
         def __get__(self, instance, owner):
             return lambda secret_id: ("descriptor", secret_id)
@@ -791,6 +901,8 @@ def test_secret_instance_hooks_preserve_descriptor_precedence(entry_name, data_d
 
     descriptor = DataDescriptor() if data_descriptor else NonDataDescriptor()
     Store = type("Store", (SecretsStoreMixin,), {entry_name: descriptor})
+    if inherited:
+        Store = type("DerivedStore", (Store,), {})
     store = Store()
     counterpart = "delete_gateway_secret" if entry_name == "delete_secret" else "delete_secret"
     store.__dict__[counterpart] = lambda secret_id: ("counterpart", secret_id)
@@ -799,6 +911,9 @@ def test_secret_instance_hooks_preserve_descriptor_precedence(entry_name, data_d
     store.__dict__[entry_name] = lambda secret_id: ("own", secret_id)
     expected = "descriptor" if data_descriptor else "own"
     assert getattr(store, entry_name)("synthetic-id") == (expected, "synthetic-id")
+    if data_descriptor:
+        with pytest.raises(AssertionError, match="cannot be replaced"):
+            setattr(store, entry_name, lambda secret_id: ("replacement", secret_id))
 
 
 @pytest.mark.parametrize("entry_name", ["delete_secret", "delete_gateway_secret"])

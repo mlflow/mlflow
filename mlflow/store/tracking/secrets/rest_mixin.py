@@ -107,16 +107,18 @@ class RestSecretsStoreMixin:
                 For compound credentials: {"aws_access_key_id": "...",
                   "aws_secret_access_key": "..."}
             auth_config: Optional dict with authentication configuration.
+                None leaves it unchanged; an empty dict clears it.
             updated_by: Optional identifier of the user updating the secret.
 
         Returns:
             The updated SecretInfo object with masked value.
         """
+        # Protobuf maps lack presence, so use the server's existing clear representation.
         req_body = message_to_json(
             UpdateGatewaySecret(
                 secret_id=secret_id,
                 secret_value=secret_value or {},
-                auth_config=auth_config or {},
+                auth_config={"api_base": ""} if auth_config == {} else auth_config or {},
                 updated_by=updated_by,
             )
         )
