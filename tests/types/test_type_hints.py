@@ -2,6 +2,7 @@ import datetime
 import os
 import subprocess
 import sys
+import threading
 from typing import Any, Dict, List, Optional, Union, get_args
 from unittest import mock
 
@@ -469,6 +470,34 @@ def test_pydantic_model_instance_validation_does_not_mutate_nested_fields():
     for _ in range(2):
         assert _validate_data_against_type_hint(instance, Model) is instance
         assert instance.values == ["hello", "validated"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_pydantic_model_instance_validation_with_private_lock(nested):
+    class Inner(pydantic.BaseModel):
+        value: str = pydantic.Field(alias="input_value")
+        _lock: Any = pydantic.PrivateAttr(default_factory=threading.Lock)
+
+        @pydantic.model_validator(mode="after")
+        def prepend_prefix(self):
+            self.value = f"prefix: {self.value}"
+            return self
+
+    class Outer(pydantic.BaseModel):
+        inner: Inner
+
+        @pydantic.model_validator(mode="after")
+        def prepend_prefix(self):
+            self.inner.value = f"outer: {self.inner.value}"
+            return self
+
+    inner = Inner(input_value="hello")
+    instance = Outer(inner=inner) if nested else inner
+    original_value = inner.value
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, type(instance)) is instance
+        assert inner.value == original_value
+        assert not inner._lock.locked()
 
 
 def test_pydantic_model_instance_validation_does_not_serialize():

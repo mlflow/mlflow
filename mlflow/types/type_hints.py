@@ -1,5 +1,6 @@
 import base64
 import logging
+from copy import deepcopy
 from datetime import datetime
 from functools import lru_cache
 from types import UnionType
@@ -389,6 +390,42 @@ def _infer_schema_from_type_hint(type_hint: type[Any]) -> Schema:
     return Schema([ColSpec(type=col_spec_type.dtype, required=col_spec_type.required)])
 
 
+def _copy_pydantic_model_for_validation(model: pydantic.BaseModel) -> pydantic.BaseModel:
+    memo = {}
+    models = []
+    visited = set()
+
+    def collect(value):
+        if id(value) in visited:
+            return
+        visited.add(id(value))
+        if isinstance(value, pydantic.BaseModel):
+            copied = value.model_copy()
+            memo[id(value)] = copied
+            fields = {
+                name: value.__dict__[name]
+                for name in model_fields(type(value))
+                if name in value.__dict__
+            }
+            models.append((value, copied, fields))
+            collect(fields)
+            collect(value.__pydantic_extra__)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                collect(key)
+                collect(item)
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            for item in value:
+                collect(item)
+
+    collect(model)
+    for original, copied, fields in models:
+        # Private attributes and cached properties can hold non-copyable runtime resources.
+        copied.__dict__.update(deepcopy(fields, memo))
+        copied.__pydantic_extra__ = deepcopy(original.__pydantic_extra__, memo)
+    return memo[id(model)]
+
+
 def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
     """
     Validate the data against provided type hint.
@@ -402,7 +439,7 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
     if _is_pydantic_type_hint(type_hint):
         if isinstance(data, type_hint):
             # Avoid serialization changing aliases or values, and validators mutating the input.
-            data_to_validate = data.model_copy(deep=True)
+            data_to_validate = _copy_pydantic_model_for_validation(data)
         elif isinstance(data, pydantic.BaseModel):
             data_to_validate = data.model_dump()
         elif isinstance(data, dict):
