@@ -17,9 +17,12 @@ class _PromptlabModel:
         self.prompt_template = prompt_template
 
     def predict(self, inputs: pd.DataFrame) -> list[str]:
-        from mlflow.deployments import get_deploy_client
+        from mlflow.deployments import get_deploy_client, get_deployments_target
 
-        client = get_deploy_client()
+        if len(inputs) == 0:
+            return []
+
+        client = get_deploy_client(get_deployments_target())
 
         results = []
         for idx in inputs.index:

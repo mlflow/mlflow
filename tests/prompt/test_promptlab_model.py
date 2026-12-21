@@ -6,6 +6,7 @@ import pytest
 import mlflow.pyfunc
 from mlflow.deployments import set_deployments_target
 from mlflow.entities.param import Param
+from mlflow.exceptions import MlflowException
 from mlflow.prompt.promptlab_model import _PromptlabModel, save_model
 
 set_deployments_target("http://localhost:5000")
@@ -150,3 +151,13 @@ def test_promptlab_uses_configured_deployment_client(route, save_and_load, tmp_p
             "temperature": 0.5,
             "max_tokens": 10,
         }
+
+
+def test_promptlab_requires_configured_deployment_target(monkeypatch):
+    monkeypatch.setattr("mlflow.deployments.utils._deployments_target", None)
+    monkeypatch.delenv("MLFLOW_DEPLOYMENTS_TARGET", raising=False)
+    model = construct_model("chat")
+
+    assert model.predict(pd.DataFrame(columns=["thing"])) == []
+    with pytest.raises(MlflowException, match="No deployments target has been set"):
+        model.predict(pd.DataFrame([{"thing": "books"}]))
