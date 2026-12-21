@@ -109,3 +109,29 @@ def test_summarize_counts_a_failed_run_as_a_miss() -> None:
 
 def test_summarize_handles_an_empty_set() -> None:
     assert evaluate.summarize([])["f1"] == 0.0
+
+
+def test_score_records_a_judge_failure_as_a_failed_miss(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: object) -> bool:
+        raise TimeoutError("judge timed out")
+
+    monkeypatch.setattr(evaluate, "judge", fail)
+    outputs = {"flag": True, "findings": RESULT["findings"], "cost_usd": 0.5}
+    expectations = {"flag": True, "impact": "high", "findings": ["No permission check"]}
+    assert evaluate.score(outputs, expectations, "model-x", "") == {
+        "expected": True,
+        "impact": "high",
+        "flagged": True,
+        "matched": False,
+        "failed": True,
+        "cost_usd": 0.5,
+    }
+
+
+def test_score_skips_the_judge_for_a_clean_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(evaluate, "judge", lambda *args: pytest.fail("judge was called"))
+    outputs = {"flag": True, "findings": RESULT["findings"], "cost_usd": 0.5}
+    row = evaluate.score(outputs, {"flag": False}, "model-x", "")
+    assert row["flagged"] is True
+    assert row["matched"] is False
+    assert row["failed"] is False

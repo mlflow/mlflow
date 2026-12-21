@@ -23,6 +23,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +47,14 @@ Reported findings:
 {reported}"""
 
 
-def prepare(repo: Path, inputs: dict[str, Any], root: Path) -> tuple[Path, Path, Path]:
+@dataclass
+class PreparedPR:
+    pr_json: Path
+    diff: Path
+    checkout: Path
+
+
+def prepare(repo: Path, inputs: dict[str, Any], root: Path) -> PreparedPR:
     """Rebuild the pull request under root: pr.json, pr.diff, and the tree with the PR applied."""
     commit = inputs["merge_commit"]
     checkout = root / "pr"
@@ -67,7 +75,7 @@ def prepare(repo: Path, inputs: dict[str, Any], root: Path) -> tuple[Path, Path,
     (root / "pr.diff").write_bytes(masked)
     pr = {"number": inputs["pr_number"], "title": inputs["title"], "body": inputs["body"]}
     (root / "pr.json").write_text(json.dumps(pr))
-    return root / "pr.json", root / "pr.diff", checkout
+    return PreparedPR(pr_json=root / "pr.json", diff=root / "pr.diff", checkout=checkout)
 
 
 def judge(result: dict[str, Any], expected: list[Any], model: str, claude_args: str) -> bool:
@@ -82,6 +90,28 @@ def judge(result: dict[str, Any], expected: list[Any], model: str, claude_args: 
         cmd, capture_output=True, text=True, timeout=300, cwd=tempfile.gettempdir()
     )
     return bool(json.loads(out.stdout)["structured_output"]["match"])
+
+
+def score(
+    outputs: dict[str, Any], expectations: dict[str, Any], judge_model: str, claude_args: str
+) -> dict[str, Any]:
+    """One summarize row; a failed check or judge is a failed, unmatched row."""
+    failed = "error" in outputs
+    flagged = bool(outputs["flag"])
+    matched = False
+    if flagged and expectations["flag"]:
+        try:
+            matched = judge(outputs, expectations["findings"], judge_model, claude_args)
+        except Exception:
+            failed = True
+    return {
+        "expected": bool(expectations["flag"]),
+        "impact": expectations.get("impact", "none"),
+        "flagged": flagged,
+        "matched": matched,
+        "failed": failed,
+        "cost_usd": outputs.get("cost_usd"),
+    }
 
 
 def summarize(rows: list[dict[str, Any]]) -> dict[str, float]:
@@ -122,13 +152,17 @@ def main() -> None:
     args = ap.parse_args()
 
     import mlflow
+    from mlflow.environment_variables import MLFLOW_GENAI_EVAL_SKIP_TRACE_VALIDATION
     from mlflow.genai.datasets import get_dataset
     from mlflow.genai.scorers import scorer
 
     mlflow.set_tracking_uri("databricks")
     mlflow.set_experiment(experiment_id=args.experiment_id)
+    # The trace check calls predict_fn once more on the first record: a full, unbilled review.
+    MLFLOW_GENAI_EVAL_SKIP_TRACE_VALIDATION.set(True)
     rows: list[dict[str, Any]] = []
 
+    @mlflow.trace
     def predict_fn(pr_number: int, merge_commit: str, title: str, body: str) -> dict[str, Any]:
         inputs = {
             "pr_number": pr_number,
@@ -138,8 +172,10 @@ def main() -> None:
         }
         try:
             with tempfile.TemporaryDirectory(prefix="pr-") as tmp:
-                pr_json, diff, checkout = prepare(args.repo, inputs, Path(tmp))
-                out = check.run(pr_json, diff, checkout, args.model, args.effort, args.claude_args)
+                pr = prepare(args.repo, inputs, Path(tmp))
+                out = check.run(
+                    pr.pr_json, pr.diff, pr.checkout, args.model, args.effort, args.claude_args
+                )
         except Exception as e:
             # Score the failure as a miss instead of dropping the pull request from the metrics.
             return {"flag": False, "findings": [], "error": str(e), "cost_usd": None}
@@ -148,26 +184,11 @@ def main() -> None:
     @scorer
     def correct(outputs: dict[str, Any], expectations: dict[str, Any]) -> bool:
         """An expected finding is reported, or a clean pull request is not flagged."""
-        failed = "error" in outputs
-        flagged = bool(outputs["flag"])
-        matched = (
-            flagged
-            and expectations["flag"]
-            and judge(
-                outputs, expectations["findings"], args.judge_model or args.model, args.claude_args
-            )
-        )
-        rows.append({
-            "expected": bool(expectations["flag"]),
-            "impact": expectations.get("impact", "none"),
-            "flagged": flagged,
-            "matched": bool(matched),
-            "failed": failed,
-            "cost_usd": outputs.get("cost_usd"),
-        })  # fmt: skip
-        if failed:
+        row = score(outputs, expectations, args.judge_model or args.model, args.claude_args)
+        rows.append(row)
+        if row["failed"]:
             return False
-        return bool(matched) if expectations["flag"] else not flagged
+        return row["matched"] if expectations["flag"] else not row["flagged"]
 
     @scorer
     def flagged(outputs: dict[str, Any]) -> bool:
@@ -175,9 +196,10 @@ def main() -> None:
 
     with mlflow.start_run(run_name=args.run_name):
         mlflow.log_params({"dataset": args.dataset, "model": args.model, "effort": args.effort})
-        mlflow.genai.evaluate(
-            data=get_dataset(name=args.dataset), predict_fn=predict_fn, scorers=[correct, flagged]
-        )
+        dataset = get_dataset(name=args.dataset)
+        mlflow.genai.evaluate(data=dataset, predict_fn=predict_fn, scorers=[correct, flagged])
+        if len(rows) != (total := len(dataset.to_df())):
+            raise RuntimeError(f"Scored {len(rows)} of {total} pull requests")
         metrics = summarize(rows)
         mlflow.log_metrics(metrics)
     sys.stdout.write(json.dumps(metrics, indent=1) + "\n")
