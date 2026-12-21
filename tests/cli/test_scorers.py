@@ -817,3 +817,32 @@ def test_create_judge_extra_headers_non_string_values(runner: CliRunner, experim
 
     assert result.exit_code != 0
     assert "must all be strings" in result.output
+
+
+@pytest.mark.parametrize("command", ["align", "evaluate"])
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_alignment_output(runner, monkeypatch, command, output):
+    summary = {
+        "n_traces": 2,
+        "n_repeats": 3,
+        "agreement": 0.75,
+        "agreement_ci": (0.5, 1.0),
+        "self_consistency": 1.0,
+    }
+    data = (
+        {"status": "aligned", "baseline": summary, "aligned": summary, "message": "Registered."}
+        if command == "align"
+        else summary
+    )
+    monkeypatch.setattr(
+        f"mlflow.genai.judges.alignment.{command}.{command}_judge", lambda **kwargs: data
+    )
+    result = runner.invoke(commands, [command, "-x", "1", "--name", "judge", "--output", output])
+    assert result.exit_code == 0
+    if output == "json":
+        value = json.loads(result.output)
+        assert (value["aligned"] if command == "align" else value)["agreement"] == 0.75
+    else:
+        assert "agreement" in result.output.lower()
+        assert "traces" in result.output.lower()
+        assert "0.750" in result.output

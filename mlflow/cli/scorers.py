@@ -286,3 +286,121 @@ def register_llm_judge(
         f"Successfully created and registered judge scorer '{registered_judge.name}' "
         f"in experiment {experiment_id}"
     )
+
+
+@commands.command("align")
+@mlflow_mcp(tool_name="align_scorer")
+@click.option(
+    "--experiment-id",
+    "-x",
+    envvar=MLFLOW_EXPERIMENT_ID.name,
+    required=True,
+    help="Experiment containing the traces.",
+)
+@click.option("--name", required=True, help="Name of the registered judge to align.")
+@click.option("--model", default=None, help="Model URI for the alignment optimizer.")
+@click.option(
+    "--optimizer",
+    type=click.Choice(["memalign", "gepa", "simba"]),
+    default="memalign",
+    help="Alignment optimizer to use.",
+)
+@click.option("--max-traces", type=click.IntRange(min=2), default=50, help="Maximum traces to use.")
+@click.option("--filter-string", default=None, help="Trace search filter.")
+@click.option(
+    "--test-fraction",
+    type=click.FloatRange(min=0, max=1, min_open=True, max_open=True),
+    default=0.3,
+    help="Fraction of labeled traces held out for testing.",
+)
+@click.option("--seed", type=int, default=0, help="Random seed for the train/test split.")
+@click.option("--output", type=click.Choice(["table", "json"]), default="table", help="Format.")
+def align(
+    experiment_id,
+    name,
+    model,
+    optimizer,
+    max_traces,
+    filter_string,
+    test_fraction,
+    seed,
+    output,
+):
+    """Align a registered judge with human feedback from review queues.
+
+    Register the judge first with ``mlflow scorers register-llm-judge``.
+
+    \b
+    Examples:
+
+    .. code-block:: bash
+
+        mlflow scorers align -x 123 --name relevance --optimizer gepa
+    """
+    from mlflow.genai.judges.alignment.align import align_judge
+
+    result = align_judge(
+        experiment_id=experiment_id,
+        name=name,
+        model=model,
+        optimizer=optimizer,
+        max_traces=max_traces,
+        filter_string=filter_string,
+        test_fraction=test_fraction,
+        seed=seed,
+    )
+    if output == "json":
+        click.echo(json.dumps(result, indent=2))
+    elif result["status"] == "awaiting_labels":
+        click.echo(result["message"])
+    else:
+        rows = [
+            [key, f"{result[key]['agreement']:.3f}", str(result[key]["n_traces"])]
+            for key in ("baseline", "aligned")
+        ]
+        click.echo(_create_table(rows, headers=["Scorer", "Test agreement", "Traces"]))
+        click.echo(result["message"])
+
+
+@commands.command("evaluate")
+@mlflow_mcp(tool_name="evaluate_scorer")
+@click.option(
+    "--experiment-id",
+    "-x",
+    envvar=MLFLOW_EXPERIMENT_ID.name,
+    required=True,
+    help="Experiment containing the traces to evaluate.",
+)
+@click.option("--name", required=True, help="Name of the registered scorer to evaluate.")
+@click.option("--repeats", type=click.IntRange(min=1), default=5, help="Scorer runs per trace.")
+@click.option("--output", type=click.Choice(["table", "json"]), default="table", help="Format.")
+def evaluate(experiment_id, name, repeats, output):
+    """Measure a scorer's agreement with human feedback on traces.
+
+    \b
+    Examples:
+
+    .. code-block:: bash
+
+        mlflow scorers evaluate -x 123 --name relevance --output json
+    """
+    from mlflow.genai.judges.alignment.evaluate import evaluate_judge
+
+    summary = evaluate_judge(experiment_id=experiment_id, name=name, repeats=repeats)
+    if output == "json":
+        click.echo(json.dumps(summary, indent=2))
+        return
+    rows = [
+        [
+            key.replace("_", " "),
+            f"{value:.3f}"
+            if isinstance(value, float)
+            else str(value if value is not None else "n/a"),
+        ]
+        for key, value in summary.items()
+        if key != "per_class"
+    ]
+    for label, metrics in summary.get("per_class", {}).items():
+        for metric, value in metrics.items():
+            rows.append([f"class {label!r} {metric}", f"{value:.3f}"])
+    click.echo(_create_table(rows, headers=["metric", "value"]))
