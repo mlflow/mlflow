@@ -144,3 +144,23 @@ def test_output_drainer_bounds_unterminated_chunks(caplog, stream):
     assert len("".join(tail)) <= 8192
     assert "".join(tail).endswith("\ufffd")
     assert max(len(record.args[0]) for record in caplog.records) <= 4096
+
+
+@pytest.mark.parametrize("character", ["\u00e9", "\u20ac", "\U0001f600"])
+@pytest.mark.parametrize("prefix_length", [4093, 4094, 4095])
+def test_output_drainer_preserves_utf8_across_chunk_boundaries(caplog, character, prefix_length):
+    output = "x" * prefix_length + character + "\n"
+    tail = collections.deque(maxlen=64)
+    with caplog.at_level("INFO", logger=mlflow.pyfunc.__name__):
+        mlflow.pyfunc._drain_server_output(BytesIO(output.encode()), tail)
+    assert "".join(tail) == output
+    assert "".join(record.args[0] for record in caplog.records) == output.rstrip()
+
+
+@pytest.mark.parametrize("suffix", [b"\xc3", b"\xe2\x82", b"\xf0\x9f\x98"])
+def test_output_drainer_replaces_incomplete_utf8_at_eof(caplog, suffix):
+    tail = collections.deque(maxlen=64)
+    with caplog.at_level("INFO", logger=mlflow.pyfunc.__name__):
+        mlflow.pyfunc._drain_server_output(BytesIO(b"x" * 4095 + suffix), tail)
+    assert "".join(tail) == "x" * 4095 + "\ufffd"
+    assert "".join(record.args[0] for record in caplog.records) == "x" * 4095 + "\ufffd"

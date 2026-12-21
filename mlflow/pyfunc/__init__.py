@@ -393,6 +393,7 @@ In summary, use the function-based Model when you have a simple function to seri
 If you need more power, use  the class-based model.
 """
 
+import codecs
 import collections
 import functools
 import hashlib
@@ -1283,11 +1284,15 @@ class _ServedPyFuncModel(PyFuncModel):
 def _drain_server_output(server_stdout, output_tail=None):
     if hasattr(server_stdout, "reconfigure"):
         server_stdout.reconfigure(errors="replace")
-    while line := server_stdout.readline(4096):
-        decoded = line.decode(errors="replace") if isinstance(line, bytes) else line
-        if output_tail is not None:
-            output_tail.append(decoded)
-        _logger.info("[model server] %s", decoded.rstrip())
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    while True:
+        line = server_stdout.readline(4096)
+        if decoded := (decoder.decode(line, final=not line) if isinstance(line, bytes) else line):
+            if output_tail is not None:
+                output_tail.append(decoded)
+            _logger.info("[model server] %s", decoded.rstrip())
+        if not line:
+            break
 
 
 def _load_model_or_server(
