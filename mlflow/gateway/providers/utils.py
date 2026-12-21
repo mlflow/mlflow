@@ -24,15 +24,19 @@ def parse_base64_data_url(url: str) -> tuple[str, str] | None:
     return None
 
 
+# Upstreams such as Google APIs execute a POST carrying one of these as the named method
+# (e.g. GET or DELETE). The gateway only ever sends POST requests, so never forward them.
+METHOD_OVERRIDE_HEADERS = frozenset({
+    "x-http-method-override",
+    "x-http-method",
+    "x-method-override",
+})
+
 _STRIPPED_HEADERS = frozenset({
     "accept-encoding",
     "content-encoding",
     MLFLOW_GATEWAY_AUTH_HEADER.lower(),
-    # Upstreams such as Google APIs execute a POST carrying one of these as the named method
-    # (e.g. GET or DELETE). The gateway only ever sends POST requests, so never forward them.
-    "x-http-method-override",
-    "x-http-method",
-    "x-method-override",
+    *METHOD_OVERRIDE_HEADERS,
 })
 
 # Accumulates the total time (ms) spent waiting for provider HTTP responses in the current

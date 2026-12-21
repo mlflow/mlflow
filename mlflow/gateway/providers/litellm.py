@@ -8,6 +8,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.gateway.config import EndpointConfig, LiteLLMConfig
 from mlflow.gateway.providers.anthropic import _normalize_anthropic_input_tokens
 from mlflow.gateway.providers.base import BaseProvider, PassthroughAction, ProviderAdapter
+from mlflow.gateway.providers.utils import METHOD_OVERRIDE_HEADERS
 from mlflow.gateway.schemas import chat, embeddings
 from mlflow.gateway.utils import parse_sse_lines
 from mlflow.tracing.constant import TokenUsageKey
@@ -181,6 +182,12 @@ class LiteLLMProvider(BaseProvider):
                 "provider credentials are fixed by the endpoint configuration.",
             )
         kwargs = self._build_litellm_kwargs(payload)
+        # LiteLLM forwards these to the upstream as request headers, bypassing _aiohttp_post.
+        for key in ("extra_headers", "headers"):
+            if isinstance(headers := kwargs.get(key), dict):
+                kwargs[key] = {
+                    k: v for k, v in headers.items() if k.lower() not in METHOD_OVERRIDE_HEADERS
+                }
         if not upstream_protection_enabled():
             return kwargs
         if base_url := kwargs.pop("base_url", None):
