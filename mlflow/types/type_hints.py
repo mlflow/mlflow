@@ -401,8 +401,8 @@ def _validate_data_against_type_hint(data: Any, type_hint: type[Any]) -> Any:
     """
     if _is_pydantic_type_hint(type_hint):
         if isinstance(data, type_hint):
-            # A serialization round trip can lose validation aliases and change field values.
-            data_to_validate = data
+            # Avoid serialization changing aliases or values, and validators mutating the input.
+            data_to_validate = data.model_copy(deep=True)
         elif isinstance(data, pydantic.BaseModel):
             data_to_validate = data.model_dump()
         elif isinstance(data, dict):

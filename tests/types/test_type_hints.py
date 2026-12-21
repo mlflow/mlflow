@@ -456,6 +456,21 @@ def test_pydantic_model_instance_validation_runs_model_validators():
         _validate_data_against_type_hint(Model.model_construct(value=-1), Model)
 
 
+def test_pydantic_model_instance_validation_does_not_mutate_nested_fields():
+    class Model(pydantic.BaseModel):
+        values: list[str]
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            self.values.append("validated")
+            return self
+
+    instance = Model(values=["hello"])
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, Model) is instance
+        assert instance.values == ["hello", "validated"]
+
+
 def test_pydantic_model_instance_validation_does_not_serialize():
     class Model(pydantic.BaseModel):
         value: int
