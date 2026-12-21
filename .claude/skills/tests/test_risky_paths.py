@@ -1,0 +1,93 @@
+import sys
+from pathlib import Path
+
+import jsonschema  # type: ignore[import-untyped]
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "risky-paths/scripts"))
+
+import check
+import evaluate
+import log_result
+
+RESULT = {
+    "inventory": [{"surface": "route", "check": "1", "result": "finding", "reason": "no entry"}],
+    "flag": True,
+    "impact": "high",
+    "summary": "One route has no permission check.",
+    "findings": [
+        {
+            "path": "mlflow/server/handlers.py",
+            "line": 10,
+            "check": "1",
+            "impact": "high",
+            "title": "No permission check",
+            "evidence": "The handler is not in the table.",
+        }
+    ],
+}
+
+
+def test_schema_accepts_a_result_and_rejects_extra_fields() -> None:
+    schema = check.schema()
+    assert "$schema" not in schema
+    jsonschema.validate(RESULT, schema)
+    with pytest.raises(jsonschema.ValidationError, match="Additional properties"):
+        jsonschema.validate({**RESULT, "verdict": "flag"}, schema)
+
+
+def test_trace_fields_hold_counts_but_no_finding_text() -> None:
+    pr = {"number": 7, "html_url": "https://example.test/pull/7", "head": {"sha": "abc"}}
+    tags, attributes = log_result.trace_fields(
+        pr, {"result": RESULT, "cost_usd": 0.5}, "model-x", dry_run=True
+    )
+    assert tags == {
+        "pr_number": "7",
+        "pr_url": "https://example.test/pull/7",
+        "head_sha": "abc",
+        "model": "model-x",
+        "mode": "shadow",
+        "dry_run": "true",
+        "source": "review-workflow",
+    }
+    assert attributes == {
+        "flag": "true",
+        "impact": "high",
+        "findings": "1",
+        "inventory": "1",
+        "cost_usd": "0.5",
+    }
+
+
+def test_summarize_counts_only_matched_positives_as_true_positives() -> None:
+    def row(expected: bool, impact: str, flagged: bool, matched: bool) -> dict[str, object]:
+        return {
+            "expected": expected,
+            "impact": impact,
+            "flagged": flagged,
+            "matched": matched,
+            "cost_usd": 0.25,
+        }
+
+    metrics = evaluate.summarize([
+        row(True, "high", True, True),
+        # Flagged for a different reason: counts for recall_any_flag only.
+        row(True, "critical", True, False),
+        row(True, "medium", False, False),
+        row(False, "none", True, False),
+        row(False, "none", False, False),
+    ])
+    assert metrics == {
+        "precision": 0.5,
+        "recall": pytest.approx(1 / 3),
+        "f1": pytest.approx(0.4),
+        "high_impact_recall": 0.5,
+        "recall_any_flag": pytest.approx(2 / 3),
+        "false_positives": 1.0,
+        "cost_usd": 1.25,
+        "pull_requests": 5.0,
+    }
+
+
+def test_summarize_handles_an_empty_set() -> None:
+    assert evaluate.summarize([])["f1"] == 0.0

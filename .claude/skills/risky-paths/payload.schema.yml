@@ -1,0 +1,62 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Risky-paths result
+description: >-
+  The result of the risky-paths check. The agent returns one JSON object that
+  matches this schema.
+type: object
+additionalProperties: false
+required: [inventory, flag, impact, summary, findings]
+properties:
+  inventory:
+    description: Every surface the PR adds or changes, one entry each.
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [surface, check, result, reason]
+      properties:
+        surface:
+          type: string
+        check:
+          type: string
+          description: The check that applies, by its heading.
+        result:
+          type: string
+          enum: [finding, cleared]
+        reason:
+          type: string
+          description: For cleared, the code that clears it.
+  flag:
+    type: boolean
+    description: True when at least one finding has an impact of medium or higher.
+  impact:
+    type: string
+    enum: [critical, high, medium, low, none]
+    description: The highest impact among the findings, or none.
+  summary:
+    type: string
+    maxLength: 2000
+  findings:
+    description: Every finding, one entry per instance.
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [path, line, check, impact, title, evidence]
+      properties:
+        path:
+          type: string
+          description: Repository-relative path in the PR version.
+        line:
+          type: integer
+          minimum: 1
+        check:
+          type: string
+        impact:
+          type: string
+          enum: [critical, high, medium, low]
+        title:
+          type: string
+        evidence:
+          type: string
+          description: The lines involved, who controls the input, how it reaches the operation, and the fix.

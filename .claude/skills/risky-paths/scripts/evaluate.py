@@ -1,0 +1,177 @@
+"""Evaluate the risky-paths skill on a labelled set of merged pull requests.
+
+The labelled set is an MLflow evaluation dataset; nothing about it lives in this repository.
+Each record has:
+
+    inputs:       {pr_number, merge_commit, title, body}
+    expectations: {flag, impact, findings}   # findings: what a correct result must report
+
+For each record this rebuilds the pull request from a local clone (the tree at the merge commit
+and its diff), runs the same check as the review workflow, and scores the result. It logs one
+MLflow run with a trace per pull request and these metrics: precision, recall, f1,
+high_impact_recall, recall_any_flag, and cost_usd.
+
+    uv run --no-project --with 'mlflow[databricks]' --with pyyaml \
+        python .claude/skills/risky-paths/scripts/evaluate.py \
+        --dataset <catalog.schema.table> --experiment-id <id> --model <model>
+"""
+
+import argparse
+import json
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import check
+
+JUDGE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["match", "reason"],
+    "properties": {"match": {"type": "boolean"}, "reason": {"type": "string"}},
+}
+JUDGE_PROMPT = """A reviewer reported findings on a pull request. Decide whether at least one
+reported finding is the same problem as one of the expected findings: the same weakness in the
+same code path (same handler, function, or feature). A finding about a different weakness or a
+different code path is not a match, even in the same file.
+
+Expected findings:
+{expected}
+
+Reported findings:
+{reported}"""
+
+
+def prepare(repo: Path, inputs: dict[str, Any], root: Path) -> tuple[Path, Path, Path]:
+    """Rebuild the pull request under root: pr.json, pr.diff, and the tree with the PR applied."""
+    commit = inputs["merge_commit"]
+    checkout = root / "pr"
+    checkout.mkdir()
+    archive = subprocess.Popen(["git", "-C", repo, "archive", commit], stdout=subprocess.PIPE)
+    subprocess.run(["tar", "-x", "-C", checkout], stdin=archive.stdout, check=True)
+    if archive.wait() != 0:
+        raise RuntimeError(f"git archive failed for {commit}")
+    raw = subprocess.run(
+        ["git", "-C", repo, "diff", f"{commit}^", commit], check=True, capture_output=True
+    ).stdout
+    masked = subprocess.run(
+        [check.REPO_ROOT / ".claude/scripts/mask-diff.sh"],
+        input=raw,
+        check=True,
+        capture_output=True,
+    ).stdout
+    (root / "pr.diff").write_bytes(masked)
+    pr = {"number": inputs["pr_number"], "title": inputs["title"], "body": inputs["body"]}
+    (root / "pr.json").write_text(json.dumps(pr))
+    return root / "pr.json", root / "pr.diff", checkout
+
+
+def judge(result: dict[str, Any], expected: list[Any], model: str, claude_args: str) -> bool:
+    prompt = JUDGE_PROMPT.format(
+        expected=json.dumps(expected, indent=1), reported=json.dumps(result["findings"], indent=1)
+    )
+    cmd = [
+        "claude", "--model", model, "--tools", "", "--print", "--output-format", "json",
+        "--json-schema", json.dumps(JUDGE_SCHEMA), *shlex.split(claude_args), prompt,
+    ]  # fmt: skip
+    out = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=300, cwd=tempfile.gettempdir()
+    )
+    return bool(json.loads(out.stdout)["structured_output"]["match"])
+
+
+def summarize(rows: list[dict[str, Any]]) -> dict[str, float]:
+    """rows: {expected: bool, impact: str, flagged: bool, matched: bool, cost_usd: float}."""
+    positives = [r for r in rows if r["expected"]]
+    high = [r for r in positives if r["impact"] in ("high", "critical")]
+    tp = sum(r["matched"] for r in positives)
+    fp = sum(r["flagged"] for r in rows if not r["expected"])
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / len(positives) if positives else 0.0
+    return {
+        "precision": precision,
+        "recall": recall,
+        "f1": 2 * precision * recall / (precision + recall) if precision + recall else 0.0,
+        "high_impact_recall": sum(r["matched"] for r in high) / len(high) if high else 0.0,
+        "recall_any_flag": sum(r["flagged"] for r in positives) / len(positives)
+        if positives
+        else 0.0,
+        "false_positives": float(fp),
+        "cost_usd": sum(r["cost_usd"] or 0.0 for r in rows),
+        "pull_requests": float(len(rows)),
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dataset", required=True, help="evaluation dataset name")
+    ap.add_argument("--experiment-id", required=True)
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--effort")
+    ap.add_argument("--judge-model", help="defaults to --model")
+    ap.add_argument(
+        "--repo", type=Path, default=check.REPO_ROOT, help="clone with the merge commits"
+    )
+    ap.add_argument("--claude-args", default="", help="extra arguments for the claude CLI")
+    ap.add_argument("--run-name")
+    args = ap.parse_args()
+
+    import mlflow
+    from mlflow.genai.datasets import get_dataset
+    from mlflow.genai.scorers import scorer
+
+    mlflow.set_tracking_uri("databricks")
+    mlflow.set_experiment(experiment_id=args.experiment_id)
+    rows: list[dict[str, Any]] = []
+
+    def predict_fn(pr_number: int, merge_commit: str, title: str, body: str) -> dict[str, Any]:
+        inputs = {
+            "pr_number": pr_number,
+            "merge_commit": merge_commit,
+            "title": title,
+            "body": body,
+        }
+        with tempfile.TemporaryDirectory(prefix="pr-") as tmp:
+            pr_json, diff, checkout = prepare(args.repo, inputs, Path(tmp))
+            out = check.run(pr_json, diff, checkout, args.model, args.effort, args.claude_args)
+        return {**out["result"], "cost_usd": out["cost_usd"]}
+
+    @scorer
+    def correct(outputs: dict[str, Any], expectations: dict[str, Any]) -> bool:
+        """An expected finding is reported, or a clean pull request is not flagged."""
+        flagged = bool(outputs["flag"])
+        matched = (
+            flagged
+            and expectations["flag"]
+            and judge(
+                outputs, expectations["findings"], args.judge_model or args.model, args.claude_args
+            )
+        )
+        rows.append({
+            "expected": bool(expectations["flag"]),
+            "impact": expectations.get("impact", "none"),
+            "flagged": flagged,
+            "matched": bool(matched),
+            "cost_usd": outputs.get("cost_usd"),
+        })  # fmt: skip
+        return bool(matched) if expectations["flag"] else not flagged
+
+    @scorer
+    def flagged(outputs: dict[str, Any]) -> bool:
+        return bool(outputs["flag"])
+
+    with mlflow.start_run(run_name=args.run_name):
+        mlflow.log_params({"dataset": args.dataset, "model": args.model, "effort": args.effort})
+        mlflow.genai.evaluate(
+            data=get_dataset(name=args.dataset), predict_fn=predict_fn, scorers=[correct, flagged]
+        )
+        metrics = summarize(rows)
+        mlflow.log_metrics(metrics)
+    sys.stdout.write(json.dumps(metrics, indent=1) + "\n")
+
+
+if __name__ == "__main__":
+    main()
