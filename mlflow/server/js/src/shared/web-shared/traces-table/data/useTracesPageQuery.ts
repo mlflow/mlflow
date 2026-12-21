@@ -8,6 +8,8 @@ import { type TraceTokenCache } from './useTraceTokenCache';
 import { fetchTracesLongRunningPage } from './searchTracesLongRunningPage';
 import { fetchTracesProgressivePage } from './searchTracesProgressivePage';
 
+const INACTIVE_RESULT_SET_CACHE_TIME = 5 * 60_000;
+
 /**
  * Normalized response shape consumed by the table: `trace_infos` + a `next_page_token` cursor.
  *
@@ -211,6 +213,20 @@ export const useTracesPageQuery = ({
     staleTime: Infinity,
     cacheTime: Infinity,
   });
+
+  // Keep all visited pages while any table observes this search, but reclaim abandoned searches.
+  // A page-level cache timeout would also evict earlier pages of a search that is still in use.
+  useEffect(
+    () => () => {
+      setTimeout(() => {
+        const pages = queryClient.getQueryCache().findAll({ queryKey: resultSetQueryKey });
+        if (pages.every((page) => page.getObserversCount() === 0)) {
+          queryClient.removeQueries({ queryKey: resultSetQueryKey });
+        }
+      }, INACTIVE_RESULT_SET_CACHE_TIME);
+    },
+    [queryClient, resultSetQueryKey],
+  );
 
   // Record the resolved page's next-token so the following page becomes reachable. Reading
   // `query.data` in render (rather than an effect) keeps the stack in sync before the pagination
