@@ -1,3 +1,4 @@
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -13,6 +14,7 @@ from mlflow.entities import GatewaySecretInfo, SecretInfo
 from mlflow.environment_variables import MLFLOW_ENABLE_WORKSPACES, MLFLOW_TRACKING_URI
 from mlflow.exceptions import MlflowException
 from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, RESOURCE_DOES_NOT_EXIST, ErrorCode
+from mlflow.protos.service_pb2 import UpdateGatewaySecret
 from mlflow.server import app, handlers
 from mlflow.store.tracking.dbmodels.models import (
     SqlGatewayModelDefinition,
@@ -20,8 +22,10 @@ from mlflow.store.tracking.dbmodels.models import (
     SqlSecret,
 )
 from mlflow.store.tracking.secrets import SecretsStoreMixin
+from mlflow.store.tracking.secrets.rest_mixin import RestSecretsStoreMixin
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
+from mlflow.utils.proto_json_utils import parse_dict
 from mlflow.utils.workspace_context import WorkspaceContext
 
 pytestmark = pytest.mark.notrackingurimock
@@ -186,6 +190,34 @@ def test_update_secret_without_value_keeps_ciphertext(store: SqlAlchemyStore):
     assert updated.masked_values == created.masked_values
     assert updated.auth_config == {"api_base": "https://api.anthropic.com"}
     assert store._get_decrypted_secret(created.secret_id) == {"api_key": "sk-ant-abcdef"}
+
+
+@pytest.mark.parametrize("method_name", ["update_secret", "update_gateway_secret"])
+@pytest.mark.parametrize("auth_config", [None, {}, {"auth_mode": "api_key"}])
+def test_rest_secret_auth_config_updates_persist(store, monkeypatch, method_name, auth_config):
+    monkeypatch.setenv("MLFLOW_ENABLE_AI_GATEWAY", "true")
+    monkeypatch.setattr(handlers, "_get_tracking_store", lambda: store)
+    initial_config = {"auth_mode": "access_keys", "aws_region_name": "us-east-1"}
+    created = store.create_secret(
+        "rest-auth-config", {"api_key": "synthetic"}, auth_config=initial_config
+    )
+
+    class LocalRestStore(RestSecretsStoreMixin):
+        def _call_endpoint(self, api, json_body):
+            assert api is UpdateGatewaySecret
+            with app.test_request_context(method="POST", json=json.loads(json_body)):
+                response = handlers._update_gateway_secret()
+            assert response.status_code == 200
+            response_proto = api.Response()
+            parse_dict(response.get_json(), response_proto)
+            return response_proto
+
+    updated = getattr(LocalRestStore(), method_name)(created.secret_id, auth_config=auth_config)
+
+    expected_config = initial_config if auth_config is None else auth_config or None
+    assert updated.auth_config == expected_config
+    assert store.get_secret_info(secret_id=created.secret_id).auth_config == expected_config
+    assert store._get_decrypted_secret(created.secret_id) == {"api_key": "synthetic"}
 
 
 def test_create_secret_duplicate_name_raises(store: SqlAlchemyStore):

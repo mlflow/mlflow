@@ -119,7 +119,7 @@ class SecretsStoreMixin:
                   "aws_secret_access_key": "..."}
             auth_config: Optional updated provider-specific auth configuration.
                 If provided, replaces existing auth_config. If None, auth_config is
-                unchanged. An empty dict clears it in the SQL store; REST updates preserve it.
+                unchanged. An empty dict clears it.
             updated_by: Username of the updater.
 
         Returns:
