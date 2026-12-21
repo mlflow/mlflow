@@ -615,6 +615,7 @@ ENV = "env"
 TASK = "task"
 
 _MODEL_DATA_SUBPATH = "data"
+_MODEL_SERVER_LOG_FORWARDER_SEMAPHORE = threading.BoundedSemaphore(1)
 _CHAT_PARAMS_WARNING_MESSAGE = (
     "Default values for temperature, n and stream in ChatParams will be removed in the "
     "next release. Specify them in the input example explicitly if needed."
@@ -1282,6 +1283,15 @@ class _ServedPyFuncModel(PyFuncModel):
         self._env_manager = value
 
 
+def _reset_model_server_log_forwarder_semaphore():
+    global _MODEL_SERVER_LOG_FORWARDER_SEMAPHORE
+    _MODEL_SERVER_LOG_FORWARDER_SEMAPHORE = threading.BoundedSemaphore(1)
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_model_server_log_forwarder_semaphore)
+
+
 def _drain_server_output(server_stdout, output_tail=None):
     if hasattr(server_stdout, "reconfigure"):
         server_stdout.reconfigure(errors="replace")
@@ -1289,26 +1299,36 @@ def _drain_server_output(server_stdout, output_tail=None):
     output_queue = queue.Queue(maxsize=64)
     output_finished = threading.Event()
     dropped_chunks = 0
+    forwarder_slot = _MODEL_SERVER_LOG_FORWARDER_SEMAPHORE
 
     def forward_output():
-        while not output_finished.is_set() or not output_queue.empty():
-            try:
-                output = output_queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            _logger.info("[model server] %s", output.rstrip())
-        if dropped_chunks:
-            _logger.warning(
-                "Dropped %s model server output chunks because log forwarding was too slow.",
-                dropped_chunks,
-            )
+        try:
+            while not output_finished.is_set() or not output_queue.empty():
+                try:
+                    output = output_queue.get(timeout=0.1)
+                except queue.Empty:
+                    continue
+                _logger.info("[model server] %s", output.rstrip())
+            if dropped_chunks:
+                _logger.warning(
+                    "Dropped %s model server output chunks because log forwarding was too slow.",
+                    dropped_chunks,
+                )
+        finally:
+            forwarder_slot.release()
 
-    logging_thread = threading.Thread(
-        target=forward_output,
-        daemon=True,
-        name=f"mlflow_pyfunc_model_server_log_forwarder_{uuid.uuid4().hex[:8]}",
-    )
-    logging_thread.start()
+    logging_thread = None
+    if forwarder_slot.acquire(blocking=False):
+        logging_thread = threading.Thread(
+            target=forward_output,
+            daemon=True,
+            name=f"mlflow_pyfunc_model_server_log_forwarder_{uuid.uuid4().hex[:8]}",
+        )
+        try:
+            logging_thread.start()
+        except Exception:
+            forwarder_slot.release()
+            raise
     try:
         while True:
             line = server_stdout.readline(4096)
@@ -1317,17 +1337,19 @@ def _drain_server_output(server_stdout, output_tail=None):
             ):
                 if output_tail is not None:
                     output_tail.append(decoded)
-                try:
-                    output_queue.put_nowait(decoded)
-                except queue.Full:
-                    # Diagnostics retain the latest output even when forwarded chunks are dropped.
-                    dropped_chunks += 1
+                if logging_thread is not None:
+                    try:
+                        output_queue.put_nowait(decoded)
+                    except queue.Full:
+                        # Diagnostics retain the latest output when forwarded chunks are dropped.
+                        dropped_chunks += 1
             if not line:
                 break
     finally:
         output_finished.set()
         # A blocked handler must not delay stdout cleanup indefinitely.
-        logging_thread.join(timeout=1)
+        if logging_thread is not None:
+            logging_thread.join(timeout=1)
 
 
 def _load_model_or_server(

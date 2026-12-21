@@ -218,6 +218,44 @@ def test_blocked_logging_keeps_draining_with_bounded_forwarding(blocked_server_l
     assert not any(t.name.startswith(forwarder_prefix) for t in threading.enumerate())
 
 
+def test_output_forwarding_is_bounded_across_streams_and_recovers(blocked_server_logging, caplog):
+    logging_started, release_logging = blocked_server_logging
+    forwarder_prefix = "mlflow_pyfunc_model_server_log_forwarder_"
+    first_drained = threading.Event()
+
+    def drain_first():
+        mlflow.pyfunc._drain_server_output(BytesIO(b"first stream\n"))
+        first_drained.set()
+
+    with caplog.at_level("INFO", logger=mlflow.pyfunc.__name__):
+        thread = threading.Thread(target=drain_first, name="test_overlapping_log_drainer")
+        thread.start()
+        try:
+            assert logging_started.wait(timeout=5)
+            assert first_drained.wait(timeout=2)
+            for index in range(3):
+                output = f"overlapping stream {index}\n"
+                tail = collections.deque(maxlen=64)
+                mlflow.pyfunc._drain_server_output(BytesIO(output.encode()), tail)
+                assert "".join(tail) == output
+                forwarders = [
+                    t for t in threading.enumerate() if t.name.startswith(forwarder_prefix)
+                ]
+                assert len(forwarders) == 1
+        finally:
+            release_logging.set()
+            thread.join(timeout=5)
+            for forwarder in threading.enumerate():
+                if forwarder.name.startswith(forwarder_prefix):
+                    forwarder.join(timeout=5)
+
+        mlflow.pyfunc._drain_server_output(BytesIO(b"forwarding recovered\n"))
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert "[model server] forwarding recovered" in messages
+    assert not any("overlapping stream" in message for message in messages)
+
+
 @pytest.mark.parametrize(
     "stream", [BytesIO(b"x" * 100_000 + b"\xff"), StringIO("x" * 100_000 + "\ufffd")]
 )
