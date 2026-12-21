@@ -51,7 +51,7 @@ def test_label_resolves_tie_using_most_recent_assessment():
     ("human", "outputs", "numeric", "agreement", "consistency"),
     [
         ({"a": True, "b": False}, {"a": [True, False], "b": [False, False]}, False, 0.75, 0.75),
-        ({"a": 1.0, "b": 2.0}, {"a": [1.5], "b": [2.0]}, True, 0.5, 1.0),
+        ({"a": 1.0, "b": 2.0}, {"a": [1.5], "b": [2.0]}, True, 0.5, None),
     ],
 )
 def test_summarize(human, outputs, numeric, agreement, consistency):
@@ -64,6 +64,11 @@ def test_summarize(human, outputs, numeric, agreement, consistency):
     else:
         assert result["per_class"]["False"]["precision"] == pytest.approx(2 / 3)
         assert result["kappa"] is not None
+
+
+def test_self_consistency_excludes_traces_with_one_successful_repeat():
+    result = _summarize({"a": True, "b": False}, {"a": [True], "b": [False, True]}, False)
+    assert result["self_consistency"] == 0.5
 
 
 def test_summarize_rejects_incompatible_types_without_coercion():

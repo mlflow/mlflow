@@ -1,395 +1,230 @@
-# Offline tests for align stages 1-4: split, state persistence, resume logic.
-# No network: the tracking store is a local sqlite store, and the Databricks
-# labeling/label-schema APIs and judge registration are monkeypatched with fakes.
 from types import SimpleNamespace
+from typing import Literal
+from unittest.mock import MagicMock
 
 import pytest
 
 import mlflow
-from mlflow.entities.assessment_source import AssessmentSourceType
 from mlflow.exceptions import MlflowException
-from mlflow.genai.judges.alignment.align import (
-    _feedback_value_type,
-    align_judge,
-    make_split,
-)
-from mlflow.genai.judges.alignment.evaluate import _human_label, _judge_values
-from mlflow.genai.judges.alignment.state import load_split, load_state, save_state
+from mlflow.genai.judges.alignment.align import _queue_traces_for_review, align_judge
+from mlflow.genai.judges.base import Judge
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
-from mlflow.tracking import MlflowClient
-
-ALIGN_SEARCH = "mlflow.genai.judges.alignment.align.search_traces"
+from mlflow.store.entities.paged_list import PagedList
 
 
-@pytest.fixture
-def local_store(tmp_path, monkeypatch):
-    # sqlite backend: file store is in maintenance mode in this MLflow version
-    uri = f"sqlite:///{tmp_path}/mlflow.db"
-    monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
-    mlflow.set_tracking_uri(uri)
-    experiment_id = mlflow.create_experiment(
-        "align-test", artifact_location=f"file://{tmp_path}/artifacts"
+def _trace(trace_id):
+    return SimpleNamespace(info=SimpleNamespace(trace_id=trace_id, assessments=[]))
+
+
+@pytest.mark.parametrize("value_type", [bool, float, Literal["yes", "no"]])
+def test_oss_review_queue_reuses_question_and_queue(value_type):
+    experiment = mlflow.set_experiment(f"queue-{value_type}")
+    with mlflow.start_span(name="request") as span:
+        span.set_inputs({"question": "hello"})
+        span.set_outputs("hello")
+    traces = mlflow.search_traces(locations=[experiment.experiment_id], return_type="list")
+    first = _queue_traces_for_review(experiment.experiment_id, "judge", traces, value_type, None)
+    second = _queue_traces_for_review(experiment.experiment_id, "judge", traces, value_type, None)
+    assert first == second
+    from mlflow.genai import label_schemas, review_queues
+
+    schema = label_schemas.get_label_schema(name="judge", experiment_id=experiment.experiment_id)
+    queue = review_queues.get_review_queue(
+        name="align-judge", experiment_id=experiment.experiment_id
     )
-    yield experiment_id
-    mlflow.set_tracking_uri(None)
-
-
-class FakeSession:
-    labeling_session_id = "sess-1"
-    mlflow_run_id = "run-1"
-    url = "https://review-app.example/sess-1"
-
-    def __init__(self):
-        self.added = []
-
-    def add_traces(self, traces):
-        self.added.extend(traces)
-
-
-def _fake_trace(trace_id, labeled=False):
-    assessments = []
-    if labeled:
-        assessments.append(
-            SimpleNamespace(
-                name="j",
-                source=SimpleNamespace(source_type=AssessmentSourceType.HUMAN),
-                feedback=SimpleNamespace(value=True),
-            )
-        )
-    return SimpleNamespace(info=SimpleNamespace(trace_id=trace_id, assessments=assessments))
-
-
-def _fake_judge():
-    return SimpleNamespace(
-        register=lambda **kw: None,
-    )
-
-
-@pytest.fixture
-def stub_stage5(monkeypatch):
-    # these tests stop at the split; stage 5 has its own test file
-    monkeypatch.setattr(
-        "mlflow.genai.judges.alignment.align._align_stage_five",
-        lambda *a, **kw: {"status": "aligned", "message": "stage 5 stubbed"},
-    )
-
-
-@pytest.fixture
-def patched_labeling(monkeypatch):
-    session = FakeSession()
-    monkeypatch.setattr("mlflow.genai.labeling.create_labeling_session", lambda **kw: session)
-    monkeypatch.setattr("mlflow.genai.labeling.get_labeling_session", lambda run_id: session)
-    monkeypatch.setattr(
-        "mlflow.genai.label_schemas.get_label_schema",
-        lambda **kw: (_ for _ in ()).throw(
-            MlflowException("not found", error_code=RESOURCE_DOES_NOT_EXIST)
-        ),
-    )
-    created = []
-    monkeypatch.setattr(
-        "mlflow.genai.label_schemas.create_label_schema", lambda **kw: created.append(kw)
-    )
-    monkeypatch.setattr("mlflow.genai.judges.make_judge", lambda **kw: _fake_judge())
-    return SimpleNamespace(session=session, created=created)
-
-
-def test_make_split_deterministic():
-    ids = [f"trace-{i}" for i in range(100)]
-    assert make_split(ids, 0.3, seed=0) == make_split(ids, 0.3, seed=0)
-
-
-def test_make_split_seed_changes_assignment():
-    ids = [f"trace-{i}" for i in range(100)]
-    assert make_split(ids, 0.3, seed=0) != make_split(ids, 0.3, seed=1)
-
-
-def test_make_split_fraction_approximate():
-    ids = [f"trace-{i}" for i in range(1000)]
-    split = make_split(ids, test_fraction=0.3, seed=0)
-    assert 0.2 < len(split["test"]) / 1000 < 0.4
-
-
-def test_make_split_preserves_all_ids():
-    ids = [f"trace-{i}" for i in range(50)]
-    split = make_split(ids, 0.3, seed=0)
-    assert sorted(split["train"] + split["test"]) == sorted(ids)
-
-
-def test_make_split_empty():
-    assert make_split([], 0.3, seed=0) == {"train": [], "test": []}
-
-
-def test_state_save_and_load(local_store):
-    client = MlflowClient()
-    save_state(client, local_store, "j", {"name": "j", "trace_ids": ["t1", "t2"]})
-    assert load_state(local_store, "j") == {"name": "j", "trace_ids": ["t1", "t2"]}
-
-
-def test_state_latest_version_wins(local_store):
-    client = MlflowClient()
-    save_state(client, local_store, "j", {"version_seen": 1})
-    save_state(client, local_store, "j", {"version_seen": 2})
-    assert load_state(local_store, "j")["version_seen"] == 2
-
-
-def test_state_load_missing_returns_none(local_store):
-    assert load_state(local_store, "j") is None
-    assert load_split(local_store, "j") is None
-
-
-def test_state_split_survives_long_trace_id_lists(local_store):
-    # a state larger than the experiment-tag value cap must round-trip
-    ids = [f"tr-{i:06d}-{'x' * 64}" for i in range(200)]
-    client = MlflowClient()
-    save_state(client, local_store, "j", {"split": {"train": ids, "test": []}})
-    assert load_split(local_store, "j") == {"train": ids, "test": []}
-
-
-def test_feedback_value_type_bool():
-    assert _feedback_value_type("bool", None) is bool
-
-
-def test_feedback_value_type_numeric():
-    assert _feedback_value_type("numeric", None) is float
-
-
-def test_feedback_value_type_categorical_requires_categories():
-    with pytest.raises(MlflowException, match="--categories"):
-        _feedback_value_type("categorical", None)
-
-
-def _trace_with_human_value(value):
-    # ReviewApp bool schemas store categorical strings; _human_label coerces them
-    trace = SimpleNamespace(
-        info=SimpleNamespace(
-            assessments=[
-                SimpleNamespace(
-                    name="j",
-                    source=SimpleNamespace(source_type=AssessmentSourceType.HUMAN),
-                    feedback=SimpleNamespace(value=value),
-                )
-            ]
-        )
-    )
-    return _human_label(trace, "j")
-
-
-def test_human_label_coerces_string_true_false():
-    assert _trace_with_human_value("true") is True
-    assert _trace_with_human_value("False") is False
-
-
-def test_human_label_native_bool_unchanged():
-    assert _trace_with_human_value(True) is True
-
-
-def test_human_label_other_values_unchanged():
-    assert _trace_with_human_value("good") == "good"
-    assert _trace_with_human_value(0.5) == 0.5
-
-
-def test_align_first_run_awaits_labels(local_store, patched_labeling, monkeypatch):
-    traces = [_fake_trace(f"t{i}") for i in range(20)]
-    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
-    messages = []
-    result = align_judge(
-        local_store, "j", instructions="Rate {{ outputs }}", min_labels=10, log=messages.append
-    )
-    assert result["status"] == "awaiting_labels"
-    assert result["labeled"] == 0
-    assert result["total"] == 20
-    assert "10 more" in result["message"]
-    assert result["url"] in result["message"]
-    assert any("Stage 3/4" in m for m in messages)
-    # traces were queued once, schema created once with feedback type
-    assert len(patched_labeling.session.added) == 20
-    assert patched_labeling.created[0]["type"] == "feedback"
-    state = load_state(local_store, "j")
-    assert len(state["trace_ids"]) == 20
-    assert state["labeling_session_run_id"] == "run-1"
-
-
-def test_align_first_run_requires_instructions(local_store, patched_labeling):
-    with pytest.raises(MlflowException, match="--instructions"):
-        align_judge(local_store, "j")
-
-
-def test_align_rerun_resumes_without_requeuing(
-    local_store, patched_labeling, stub_stage5, monkeypatch
-):
-    traces = [_fake_trace(f"t{i}") for i in range(20)]
-    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: list(traces))
-    result = align_judge(local_store, "j", instructions="Rate {{ outputs }}", min_labels=10)
-    assert result["status"] == "awaiting_labels"
-    assert len(patched_labeling.session.added) == 20
-
-    # labels appear; rerun without --instructions resumes and finishes the split
-    labeled = [_fake_trace(f"t{i}", labeled=(i < 10)) for i in range(20)]
-    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: labeled)
-    result = align_judge(local_store, "j", min_labels=10)
-    assert result["status"] == "aligned"  # stage 5 stubbed in these tests
-    # no double-queuing of traces
-    assert len(patched_labeling.session.added) == 20
-    # no second schema
-    assert len(patched_labeling.created) == 1
-    split = load_split(local_store, "j")
-    assert sorted(split["train"] + split["test"]) == [f"t{i}" for i in range(10)]
-
-
-def test_align_labels_ready_first_run_splits_immediately(
-    local_store, patched_labeling, stub_stage5, monkeypatch
-):
-    traces = [_fake_trace(f"t{i}", labeled=(i < 12)) for i in range(20)]
-    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
-    result = align_judge(local_store, "j", instructions="Rate {{ outputs }}", min_labels=10)
-    assert result["status"] == "aligned"  # stage 5 stubbed in these tests
-    split = load_split(local_store, "j")
-    assert sorted(split["train"] + split["test"]) == sorted(f"t{i}" for i in range(12))
-    # split is deterministic on rerun
-    align_judge(local_store, "j", min_labels=10)
-    assert load_split(local_store, "j") == split
-
-
-def test_align_no_traces_raises(local_store, patched_labeling, monkeypatch):
-    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: [])
-    with pytest.raises(MlflowException, match="No traces found"):
-        align_judge(local_store, "j", instructions="Rate {{ outputs }}")
-
-
-class _RateLimited(Exception):
-    pass
-
-
-def test_add_traces_retries_then_succeeds(local_store, patched_labeling, stub_stage5, monkeypatch):
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align.time.sleep", lambda s: None)
-    session = patched_labeling.session
-    calls = {"n": 0}
-
-    def flaky_add(traces):
-        calls["n"] += 1
-        if calls["n"] < 3:
-            raise _RateLimited("HTTPError: 429 RESOURCE_EXHAUSTED Too many requests")
-        session.added.extend(traces)
-
-    session.add_traces = flaky_add
-    traces = [_fake_trace(f"t{i}", labeled=(i < 12)) for i in range(20)]
-    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
-    result = align_judge(local_store, "j", instructions="Rate {{ outputs }}", min_labels=10)
-    assert result["status"] == "aligned"  # stage 5 stubbed
-    assert calls["n"] == 3
-    state = load_state(local_store, "j")
-    assert state["traces_added"] is True
-    assert len(session.added) == 20
-
-
-def test_add_traces_gives_up_but_continues_when_labels_exist(
-    local_store, patched_labeling, stub_stage5, monkeypatch
-):
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align.time.sleep", lambda s: None)
-    session = patched_labeling.session
-
-    def always_rate_limited(traces):
-        raise _RateLimited("HTTPError: 429 RESOURCE_EXHAUSTED Too many requests")
-
-    session.add_traces = always_rate_limited
-    traces = [_fake_trace(f"t{i}", labeled=(i < 12)) for i in range(20)]
-    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
-    messages = []
-    result = align_judge(
-        local_store, "j", instructions="Rate {{ outputs }}", min_labels=10, log=messages.append
-    )
-    assert result["status"] == "aligned"  # stage 5 stubbed
-    assert any("review queue could not be populated" in m for m in messages)
-    state = load_state(local_store, "j")
-    assert "traces_added" not in state or not state["traces_added"]
-
-
-def test_add_traces_gives_up_and_raises_when_unlabeled(local_store, patched_labeling, monkeypatch):
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align.time.sleep", lambda s: None)
-    session = patched_labeling.session
-
-    def always_rate_limited(traces):
-        raise _RateLimited("HTTPError: 429 RESOURCE_EXHAUSTED Too many requests")
-
-    session.add_traces = always_rate_limited
-    traces = [_fake_trace(f"t{i}") for i in range(20)]  # no labels
-    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
-    with pytest.raises(_RateLimited, match="RESOURCE_EXHAUSTED"):
-        align_judge(local_store, "j", instructions="Rate {{ outputs }}", min_labels=10)
-    state = load_state(local_store, "j")
-    assert "traces_added" not in state or not state["traces_added"]
-
-
-def test_add_traces_non_rate_limit_error_propagates_immediately(
-    local_store, patched_labeling, monkeypatch
-):
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align.time.sleep", lambda s: None)
-    session = patched_labeling.session
-    calls = {"n": 0}
-
-    def other_error(traces):
-        calls["n"] += 1
-        raise ValueError("boom")
-
-    session.add_traces = other_error
-    traces = [_fake_trace(f"t{i}") for i in range(20)]
-    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
-    with pytest.raises(ValueError, match="boom"):
-        align_judge(local_store, "j", instructions="Rate {{ outputs }}", min_labels=10)
-    assert calls["n"] == 1
-
-
-class _BadResponse(Exception):
-    pass
-
-
-def test_judge_values_returns_none_for_bad_response():
-    def judge(*, trace):
-        if trace.info.trace_id == "t1":
-            raise _BadResponse("Failed to parse response from the scorer model")
-        return True
-
-    values = _judge_values(judge, [_fake_trace("t0"), _fake_trace("t1"), _fake_trace("t2")])
-    assert values == [True, None, True]
-
-
-def test_judge_values_parallel_preserves_order():
-    # more traces than the default thread pool exercises the parallel path
-    traces = [_fake_trace(f"t{i}") for i in range(12)]
-
-    def judge(*, trace):
-        if trace.info.trace_id == "t5":
-            raise _BadResponse("Failed to parse response from the scorer model")
-        return int(trace.info.trace_id[1:]) * 10
-
-    values = _judge_values(judge, traces)
-    assert values == [i * 10 for i in range(12) if i != 5][:5] + [None] + [
-        i * 10 for i in range(6, 12)
+    assert queue.schema_ids == [schema.schema_id]
+    assert [item.item_id for item in review_queues.list_review_queue_items(queue.queue_id)] == [
+        traces[0].info.trace_id
     ]
 
 
-def test_active_experiment_set_before_first_labeling_call(
-    local_store, patched_labeling, monkeypatch
-):
-    # The Databricks labeling store resolves sessions against the ACTIVE
-    # experiment; align must set it before the first labeling call.
-    import mlflow.genai.labeling as labeling_mod
-    from mlflow.tracking.fluent import _get_experiment_id
+def test_oss_existing_empty_queue_gets_question():
+    from mlflow.genai import label_schemas, review_queues
 
-    seen = {}
-    session = patched_labeling.session
-    monkeypatch.setattr(
-        labeling_mod,
-        "create_labeling_session",
-        lambda **kw: (seen.setdefault("create", _get_experiment_id()), session)[1],
+    experiment = mlflow.set_experiment("existing-review-queue")
+    queue = review_queues.create_review_queue(
+        "align-judge", queue_type="custom", experiment_id=experiment.experiment_id
     )
+    with mlflow.start_span(name="request"):
+        pass
+    traces = mlflow.search_traces(locations=[experiment.experiment_id], return_type="list")
+    _queue_traces_for_review(experiment.experiment_id, "judge", traces, bool, None)
+    question = label_schemas.get_label_schema(name="judge", experiment_id=experiment.experiment_id)
+    assert review_queues.get_review_queue(queue.queue_id).schema_ids == [question.schema_id]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("value_type", [bool, float, Literal["yes", "no"]])
+def test_databricks_review_queue(existing, value_type, monkeypatch):
+    from mlflow.genai.databricks import review_queues as rq
+
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.is_databricks_uri", lambda uri: True)
     monkeypatch.setattr(
-        labeling_mod,
-        "get_labeling_session",
-        lambda run_id: (seen.setdefault("get", _get_experiment_id()), session)[1],
+        "mlflow.genai.judges.alignment.align.get_tracking_uri", lambda: "databricks"
     )
-    traces = [_fake_trace(f"t{i}") for i in range(20)]
-    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
-    align_judge(local_store, "j", instructions="Rate {{ outputs }}", min_labels=10)
-    assert seen["create"] == local_store
-    assert seen["get"] == local_store
+    input_type = (
+        rq.InputPassFail()
+        if value_type is bool
+        else rq.InputNumeric()
+        if value_type is float
+        else rq.InputCategorical(options=["yes", "no"])
+    )
+    question = SimpleNamespace(question_id="question-1", input=input_type, type="FEEDBACK")
+    queue = SimpleNamespace(
+        queue_id="queue-1", display_name="align-judge", url="https://example.com/queue"
+    )
+    get_question = MagicMock(return_value=question)
+    if not existing:
+        get_question.side_effect = MlflowException("missing", error_code=RESOURCE_DOES_NOT_EXIST)
+    create_question = MagicMock(return_value=question)
+    create_queue = MagicMock(return_value=queue)
+    add = MagicMock()
+    monkeypatch.setattr(rq, "get_review_question", get_question)
+    monkeypatch.setattr(rq, "create_review_question", create_question)
+    monkeypatch.setattr(rq, "create_review_queue", create_queue)
+    monkeypatch.setattr(
+        rq, "list_review_queues", lambda *a, **kw: PagedList([queue] if existing else [], None)
+    )
+    monkeypatch.setattr(rq, "resolve_effective_review_questions", lambda *a: [question])
+    monkeypatch.setattr(rq, "add_review_queue_items", add)
+    assert _queue_traces_for_review("1", "judge", [_trace("tr-1")], value_type, None) == queue.url
+    if existing:
+        create_question.assert_not_called()
+        create_queue.assert_not_called()
+    else:
+        create_question.assert_called_once_with(
+            "1", title="judge", type="FEEDBACK", input=input_type
+        )
+        create_queue.assert_called_once_with("1", "align-judge", question_ids=["question-1"])
+    add.assert_called_once_with("1", "queue-1", trace_ids=["tr-1"])
+
+
+@pytest.mark.parametrize(
+    ("optimizer_name", "class_name", "model_key"),
+    [
+        ("memalign", "MemAlignOptimizer", "reflection_lm"),
+        ("gepa", "GEPAAlignmentOptimizer", "model"),
+        ("simba", "SIMBAAlignmentOptimizer", "model"),
+    ],
+)
+@pytest.mark.parametrize("model", [None, "openai:/gpt-4"])
+@pytest.mark.parametrize(
+    ("baseline", "candidate", "registered"), [(0.5, 0.4, False), (0.5, 0.5, True), (0.5, 0.6, True)]
+)
+def test_align_uses_optimizer_and_registers_only_nonregressing(
+    optimizer_name, class_name, model_key, model, baseline, candidate, registered, monkeypatch
+):
+    from mlflow.genai.judges import optimizers
+
+    judge = MagicMock(spec=Judge)
+    judge.name = "judge"
+    judge.feedback_value_type = bool
+    aligned = MagicMock(spec=Judge)
+    aligned.name = "judge"
+    judge.align.return_value = aligned
+    optimizer_class = MagicMock()
+    optimizer_class.get_min_traces_required.return_value = 10
+    monkeypatch.setattr(optimizers, class_name, optimizer_class)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.set_experiment", lambda **kw: None)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.get_scorer", lambda **kw: judge)
+    traces = [_trace(f"tr-{i:02}") for i in range(20)]
+    search = MagicMock(return_value=traces)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.search_traces", search)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align._label", lambda *args: True)
+
+    def evaluate(scorer, test):
+        return {
+            "agreement": baseline if scorer is judge else candidate,
+            "_trace_ids": sorted(t.info.trace_id for t in test),
+        }
+
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align._evaluate_traces", evaluate)
+    result = align_judge("1", "judge", optimizer=optimizer_name, model=model)
+    optimizer_class.assert_called_once_with(**({model_key: model} if model else {}))
+    search.assert_called_once()
+    train = judge.align.call_args.args[0]
+    test_ids = {t.info.trace_id for t in traces} - {t.info.trace_id for t in train}
+    assert len(train) == 14
+    assert len(test_ids) == 6
+    assert result["baseline"]["agreement"] == baseline
+    assert result["aligned"]["agreement"] == candidate
+    assert aligned.register.called == registered
+    if registered:
+        aligned.register.assert_called_once_with(name="judge", experiment_id="1")
+    else:
+        assert "kept" in result["message"]
+
+
+def test_align_rejects_incomparable_test_results(monkeypatch):
+    from mlflow.genai.judges import optimizers
+
+    judge = MagicMock(spec=Judge)
+    judge.name = "judge"
+    judge.feedback_value_type = bool
+    aligned = judge.align.return_value
+    opt = MagicMock()
+    opt.get_min_traces_required.return_value = 1
+    monkeypatch.setattr(optimizers, "MemAlignOptimizer", opt)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.set_experiment", lambda **kw: None)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.get_scorer", lambda **kw: judge)
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.align.search_traces",
+        lambda **kw: [_trace(str(i)) for i in range(4)],
+    )
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align._label", lambda *args: True)
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.align._evaluate_traces",
+        lambda scorer, test: {"agreement": 1.0, "_trace_ids": ["a"] if scorer is judge else ["b"]},
+    )
+    with pytest.raises(MlflowException, match="same test traces"):
+        align_judge("1", "judge")
+    aligned.register.assert_not_called()
+
+
+def test_align_split_is_deterministic_for_unsorted_traces(monkeypatch):
+    from mlflow.genai.judges import optimizers
+
+    judge = MagicMock(spec=Judge)
+    judge.name = "judge"
+    judge.feedback_value_type = bool
+    opt = MagicMock()
+    opt.get_min_traces_required.return_value = 1
+    monkeypatch.setattr(optimizers, "MemAlignOptimizer", opt)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.set_experiment", lambda **kw: None)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.get_scorer", lambda **kw: judge)
+    traces = [_trace(f"tr-{i:02}") for i in range(20)]
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.align.search_traces",
+        lambda **kw: list(traces),
+    )
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align._label", lambda *args: True)
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.align._evaluate_traces",
+        lambda scorer, test: {
+            "agreement": 1.0,
+            "_trace_ids": sorted(t.info.trace_id for t in test),
+        },
+    )
+    align_judge("1", "judge")
+    first_train = {t.info.trace_id for t in judge.align.call_args.args[0]}
+    traces.reverse()
+    align_judge("1", "judge")
+    assert {t.info.trace_id for t in judge.align.call_args.args[0]} == first_train
+
+
+def test_align_queues_unlabeled_traces(monkeypatch):
+    judge = MagicMock(spec=Judge)
+    judge.name = "judge"
+    judge.feedback_value_type = bool
+    traces = [_trace("tr-1"), _trace("tr-2")]
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.set_experiment", lambda **kw: None)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.get_scorer", lambda **kw: judge)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.search_traces", lambda **kw: traces)
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align._label", lambda *args: None)
+    queue = MagicMock(return_value="queue-1")
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align._queue_traces_for_review", queue)
+    result = align_judge("1", "judge")
+    assert result["status"] == "awaiting_labels"
+    assert "queue-1" in result["message"]
+    queue.assert_called_once_with("1", "judge", traces, bool, None)
+    judge.align.assert_not_called()

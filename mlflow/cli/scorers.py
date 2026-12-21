@@ -275,110 +275,73 @@ def register_llm_judge(
 
 @commands.command("align")
 @mlflow_mcp(tool_name="align_scorer")
-@click.option("--experiment-id", required=True, help="Experiment containing the traces.")
-@click.option("--name", required=True, help="Name of the scorer to align.")
 @click.option(
-    "--instructions",
-    default=None,
-    help="Scorer instructions. Required on the first run; reused from state afterwards.",
+    "--experiment-id",
+    "-x",
+    envvar=MLFLOW_EXPERIMENT_ID.name,
+    required=True,
+    help="Experiment containing the traces.",
 )
+@click.option("--name", required=True, help="Name of the registered judge to align.")
+@click.option("--model", default=None, help="Model URI for the alignment optimizer.")
+@click.option("--optimizer", type=click.Choice(["memalign", "gepa", "simba"]), default="memalign")
+@click.option("--max-traces", type=click.IntRange(min=2), default=50)
+@click.option("--filter-string", default=None, help="Trace search filter.")
 @click.option(
-    "--model", default=None, help="Scorer model URI, e.g. databricks:/<serving endpoint>."
+    "--test-fraction",
+    type=click.FloatRange(min=0, max=1, min_open=True, max_open=True),
+    default=0.3,
 )
+@click.option("--seed", type=int, default=0, help="Random seed for the train/test split.")
 @click.option(
-    "--value-type",
-    type=click.Choice(["bool", "numeric", "categorical"]),
-    default="bool",
-    help="Scorer feedback value type; the label schema collects the same type.",
+    "--categories", default=None, help="Comma-separated review options for a string judge."
 )
-@click.option(
-    "--categories",
-    default=None,
-    help="Comma-separated options, required with --value-type categorical.",
-)
-@click.option(
-    "--optimizer",
-    type=click.Choice(["memalign", "agent"]),
-    default="memalign",
-    help="Stage-5 alignment optimizer.",
-)
-@click.option("--max-traces", type=int, default=50, help="Number of traces to sample for labeling.")
-@click.option("--filter-string", default=None, help="Trace search filter for sampling.")
-@click.option(
-    "--test-fraction", type=float, default=0.3, help="Fraction of labeled traces held out."
-)
-@click.option("--seed", type=int, default=0, help="Seed for the deterministic split.")
-@click.option(
-    "--reflection-model",
-    default=None,
-    help="MemAlign reflection model URI. Default: databricks:/databricks-claude-sonnet-4-5.",
-)
-@click.option(
-    "--embedding-model",
-    default=None,
-    help="MemAlign embedding model URI. Default: databricks:/databricks-gte-large-en.",
-)
-@click.option(
-    "--optimizer-model",
-    default=None,
-    help="Agent-optimizer model URI. Default: databricks:/databricks-claude-sonnet-4-5.",
-)
-@click.option(
-    "--embedding-dim",
-    type=int,
-    default=None,
-    help="Embedding dimension of --embedding-model (must match the model).",
-)
-@click.option("--iterations", type=int, default=5, help="Agent-optimizer hill-climb iterations.")
-@click.option(
-    "--force-realign",
-    is_flag=True,
-    default=False,
-    help="Redo alignment even if the scorer is already aligned.",
-)
+@click.option("--output", type=click.Choice(["table", "json"]), default="table")
 def align(
     experiment_id,
     name,
-    instructions,
     model,
-    value_type,
-    categories,
     optimizer,
     max_traces,
     filter_string,
     test_fraction,
     seed,
-    reflection_model,
-    embedding_model,
-    embedding_dim,
-    optimizer_model,
-    iterations,
-    force_realign,
+    categories,
+    output,
 ):
-    """Align a scorer with human feedback collected via the review app."""
+    """Align a registered judge with human feedback from review queues.
+
+    \b
+    Examples:
+
+    .. code-block:: bash
+
+        mlflow scorers align -x 123 --name relevance --optimizer gepa
+    """
     from mlflow.genai.judges.alignment.align import align_judge
 
     result = align_judge(
         experiment_id=experiment_id,
         name=name,
-        instructions=instructions,
         model=model,
-        value_type=value_type,
-        categories=categories.split(",") if categories else None,
         optimizer=optimizer,
         max_traces=max_traces,
         filter_string=filter_string,
         test_fraction=test_fraction,
         seed=seed,
-        reflection_model=reflection_model,
-        embedding_model=embedding_model,
-        embedding_dim=embedding_dim,
-        optimizer_model=optimizer_model,
-        iterations=iterations,
-        force_realign=force_realign,
-        log=click.echo,
+        categories=categories.split(",") if categories else None,
     )
-    click.echo(result["message"])
+    if output == "json":
+        click.echo(json.dumps(result, indent=2))
+    elif result["status"] == "awaiting_labels":
+        click.echo(result["message"])
+    else:
+        rows = [
+            ["baseline", f"{result['baseline']['agreement']:.3f}"],
+            ["aligned", f"{result['aligned']['agreement']:.3f}"],
+        ]
+        click.echo(_create_table(rows, headers=["Scorer", "Test agreement"]))
+        click.echo(result["message"])
 
 
 @commands.command("evaluate")
@@ -412,8 +375,9 @@ def _format_alignment_summary(summary: dict[str, Any]) -> str:
             "agreement 95% CI",
             f"[{summary['agreement_ci'][0]:.3f}, {summary['agreement_ci'][1]:.3f}]",
         ],
-        ["self-consistency", f"{summary['self_consistency']:.3f}"],
     ]
+    consistency = summary["self_consistency"]
+    rows.append(["self-consistency", f"{consistency:.3f}" if consistency is not None else "n/a"])
     if summary.get("kappa") is not None:
         rows.append(["Cohen's kappa", f"{summary['kappa']:.3f}"])
     if summary.get("mae") is not None:

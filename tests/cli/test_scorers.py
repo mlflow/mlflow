@@ -828,6 +828,49 @@ def test_evaluate_output(runner, monkeypatch, output):
         assert "0.750" in result.output
 
 
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_align_output(runner, monkeypatch, output):
+    result_data = {
+        "status": "aligned",
+        "baseline": {"agreement": 0.5},
+        "aligned": {"agreement": 0.75},
+        "message": "Registered aligned scorer.",
+    }
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.align.align_judge", lambda **kwargs: result_data
+    )
+    result = runner.invoke(
+        commands,
+        ["align", "-x", "1", "--name", "judge", "--optimizer", "gepa", "--output", output],
+    )
+    assert result.exit_code == 0
+    assert "0.75" in result.output
+    assert "Registered aligned scorer." in result.output
+
+
+def test_align_rejects_invalid_test_fraction(runner):
+    result = runner.invoke(
+        commands, ["align", "--experiment-id", "1", "--name", "judge", "--test-fraction", "1"]
+    )
+    assert result.exit_code != 0
+
+
+def test_evaluate_table_without_consistency(runner, monkeypatch):
+    summary = {
+        "n_traces": 1,
+        "n_repeats": 1,
+        "agreement": 1.0,
+        "agreement_ci": (1.0, 1.0),
+        "self_consistency": None,
+    }
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.evaluate.evaluate_judge", lambda **kwargs: summary
+    )
+    result = runner.invoke(commands, ["evaluate", "-x", "1", "--name", "judge"])
+    assert result.exit_code == 0
+    assert "n/a" in result.output
+
+
 def test_evaluate_rejects_zero_repeats(runner):
     result = runner.invoke(
         commands, ["evaluate", "--experiment-id", "1", "--name", "judge", "--repeats", "0"]

@@ -402,10 +402,7 @@ class DatabricksLabelingStore(AbstractLabelingStore):
             None,
         )
         if label_schema is None:
-            raise MlflowException(
-                f"Label schema with name `{name}` not found",
-                error_code=RESOURCE_DOES_NOT_EXIST,
-            )
+            raise MlflowException(f"Label schema with name `{name}` not found")
         return LabelSchema._from_databricks_label_schema(label_schema)
 
     def create_label_schema(
