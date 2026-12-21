@@ -230,6 +230,9 @@ export const useEvaluateTracesAsync = ({
         // Update job statuses for each evaluation request
         for (const { jobId, status, result } of results) {
           for (const evaluationRequest of Object.values(next)) {
+            if (finalizedRef.current.has(evaluationRequest.requestKey)) {
+              continue;
+            }
             if (evaluationRequest.jobIds.includes(jobId)) {
               const newJobStatuses = { ...evaluationRequest.jobStatuses, [jobId]: { status, result } };
               next[evaluationRequest.requestKey] = {

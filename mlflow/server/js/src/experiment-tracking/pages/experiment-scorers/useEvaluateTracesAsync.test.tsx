@@ -960,6 +960,74 @@ describe('useEvaluateTracesAsync', () => {
   });
 
   describe('Polling Behavior', () => {
+    it.each([
+      ['SUCCEEDED', 'RUNNING'],
+      ['SUCCEEDED', 'PENDING'],
+      ['FAILED', 'RUNNING'],
+      ['FAILED', 'PENDING'],
+    ])('preserves a finalized %s evaluation after an older %s poll returns', async (terminalStatus, staleStatus) => {
+      const traceId = 'trace-1';
+      const jobId = 'out-of-order-job';
+      setupTraceFetchHandlers(server, new Map([[traceId, createMockTrace(traceId)]]));
+      let releaseFirstPoll!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseFirstPoll = resolve;
+      });
+      const pollStarted = jest.fn();
+      const stalePollReturned = jest.fn();
+      server.use(
+        rest.post('ajax-api/3.0/mlflow/scorer/invoke', (_req, res, ctx) =>
+          res(ctx.json({ jobs: [{ job_id: jobId }] })),
+        ),
+        rest.get(`ajax-api/3.0/jobs/${jobId}`, async (_req, res, ctx) => {
+          pollStarted();
+          if (pollStarted.mock.calls.length === 1) {
+            await gate;
+            stalePollReturned();
+            return res(ctx.json({ status: staleStatus }));
+          }
+          return res(
+            ctx.json({
+              status: terminalStatus,
+              result: terminalStatus === 'SUCCEEDED' ? { [traceId]: { assessments: [] } } : 'Evaluation failed',
+            }),
+          );
+        }),
+      );
+      const { result } = renderHook(() => useEvaluateTracesAsync({}), { wrapper });
+      await act(async () => {
+        await result.current[0](
+          {
+            itemIds: [traceId],
+            locations: [{ mlflow_experiment: { experiment_id: 'exp-123' }, type: 'MLFLOW_EXPERIMENT' }],
+            experimentId: 'exp-123',
+            judgeInstructions: 'Test',
+            serializedScorer: 'mock-serialized-scorer',
+          },
+          'out-of-order',
+        );
+      });
+      await waitFor(() => {
+        expect(pollStarted).toHaveBeenCalledTimes(2);
+        expect(result.current[1].isLoading).toBe(false);
+      });
+      const terminalEvaluation = result.current[1].allEvaluations['out-of-order'];
+      expect(terminalEvaluation.jobStatuses[jobId].status).toBe(terminalStatus);
+      if (terminalStatus === 'SUCCEEDED') {
+        expect(result.current[1].latestEvaluation).toHaveLength(1);
+        expect(result.current[1].error).toBeNull();
+      } else {
+        expect(result.current[1].error?.message).toBe('Evaluation failed');
+      }
+
+      await act(async () => {
+        releaseFirstPoll();
+      });
+      expect(stalePollReturned).toHaveBeenCalledTimes(1);
+      expect(result.current[1].isLoading).toBe(false);
+      expect(result.current[1].allEvaluations['out-of-order']).toEqual(terminalEvaluation);
+    });
+
     it('should stop polling when job completes', async () => {
       const traceId = 'trace-1';
       const experimentId = 'exp-123';
