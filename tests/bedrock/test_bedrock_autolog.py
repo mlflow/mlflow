@@ -548,6 +548,59 @@ def test_bedrock_autolog_invoke_model_stream_openai_chat_chunks():
     _assert_token_usage_matches(span, {"input_tokens": 13, "output_tokens": 5, "total_tokens": 18})
 
 
+def test_bedrock_autolog_invoke_model_stream_llama_chunks():
+    mlflow.bedrock.autolog()
+
+    client = boto3.client("bedrock-runtime", region_name="us-west-2")
+    model_id = "meta.llama3-8b-instruct-v1:0"
+    request_body = json.dumps(_META_LLAMA_REQUEST)
+
+    # Llama streams report prompt_token_count on the first chunk only and a
+    # cumulative generation_token_count on every chunk. Later chunks set
+    # prompt_token_count to null, which must not clear the earlier prompt count.
+    dummy_chunks = [
+        {
+            "generation": "Hello",
+            "prompt_token_count": 2,
+            "generation_token_count": 1,
+            "stop_reason": None,
+        },
+        {
+            "generation": "!",
+            "prompt_token_count": None,
+            "generation_token_count": 12,
+            "stop_reason": "stop",
+            "amazon-bedrock-invocationMetrics": {
+                "inputTokenCount": 2,
+                "outputTokenCount": 12,
+                "invocationLatency": 399,
+                "firstByteLatency": 335,
+            },
+        },
+    ]
+
+    def dummy_stream():
+        for chunk in dummy_chunks:
+            yield {"chunk": {"bytes": json.dumps(chunk).encode("utf-8")}}
+
+    with mock.patch(
+        "botocore.client.BaseClient._make_api_call",
+        return_value={"body": dummy_stream()},
+    ) as mock_api_call:
+        response = client.invoke_model_with_response_stream(body=request_body, modelId=model_id)
+
+    events = list(response["body"])
+    assert len(events) == len(dummy_chunks)
+    mock_api_call.assert_called_once()
+
+    traces = get_traces()
+    assert len(traces) == 1
+    assert traces[0].info.status == "OK"
+    span = traces[0].data.spans[0]
+    assert span.name == "BedrockRuntime.invoke_model_with_response_stream"
+    _assert_token_usage_matches(span, {"input_tokens": 2, "output_tokens": 12, "total_tokens": 14})
+
+
 def test_capture_exception_does_not_raise_outside_tests(monkeypatch):
     monkeypatch.setenv("MLFLOW_TESTING", "false")
 

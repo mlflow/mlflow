@@ -83,7 +83,9 @@ def _extract_token_usage_from_chunk(chunk: dict[str, Any]) -> dict[str, int] | N
             case {"metadata": {"usage": usage}} | {"usage": usage}:
                 pass
             case _:
-                return None
+                # Meta Llama reports prompt_token_count / generation_token_count
+                # at the chunk root rather than in a nested usage object.
+                usage = chunk
         if isinstance(usage, dict):
             return parse_partial_token_usage_from_response(usage)
         return None
