@@ -17,7 +17,6 @@ from mlflow.protos.databricks_pb2 import RESOURCE_ALREADY_EXISTS, RESOURCE_DOES_
 from mlflow.protos.service_pb2 import UpdateGatewaySecret
 from mlflow.server import app, handlers
 from mlflow.store.tracking.dbmodels.models import (
-    SqlGatewayModelDefinition,
     SqlGatewaySecret,
     SqlSecret,
 )
@@ -52,11 +51,44 @@ def store(tmp_path: Path, db_uri: str, workspaces_enabled):
     artifact_uri = tmp_path / "artifacts"
     artifact_uri.mkdir(exist_ok=True)
     store_cls = WorkspaceAwareSqlAlchemyStore if workspaces_enabled else SqlAlchemyStore
-    s = store_cls(MLFLOW_TRACKING_URI.get() or db_uri, artifact_uri.as_uri())
-    yield s
-    with s.ManagedSessionMaker(read_only=False) as session:
-        session.query(SqlGatewayModelDefinition).delete()
-        session.query(SqlSecret).delete()
+    return store_cls(db_uri, artifact_uri.as_uri())
+
+
+def test_store_fixture_uses_isolated_database(
+    request, db_uri, tmp_path, monkeypatch, workspaces_enabled
+):
+    shared_uri = f"sqlite:///{tmp_path / 'shared.db'}"
+    store_cls = WorkspaceAwareSqlAlchemyStore if workspaces_enabled else SqlAlchemyStore
+    shared_store = store_cls(shared_uri, (tmp_path / "shared-artifacts").as_uri())
+    with WorkspaceContext("unrelated-workspace"):
+        shared_secret = shared_store.create_secret("unrelated-secret", {"api_key": "synthetic"})
+        shared_model = shared_store.create_gateway_model_definition(
+            name="unrelated-model",
+            secret_id=shared_secret.secret_id,
+            provider="openai",
+            model_name="synthetic-model",
+        )
+    monkeypatch.setenv(MLFLOW_TRACKING_URI.name, shared_uri)
+
+    def check_shared_resources():
+        with WorkspaceContext("unrelated-workspace"):
+            assert shared_store.get_secret_info(secret_id=shared_secret.secret_id).secret_name == (
+                "unrelated-secret"
+            )
+            assert (
+                shared_store.get_gateway_model_definition(
+                    shared_model.model_definition_id
+                ).secret_id
+                == shared_secret.secret_id
+            )
+
+    request.addfinalizer(check_shared_resources)
+    isolated_store = request.getfixturevalue("store")
+    assert isolated_store.db_uri == db_uri
+    isolated_secret = isolated_store.create_secret("isolated-secret", {"api_key": "synthetic"})
+    assert [secret.secret_id for secret in isolated_store.list_secret_infos()] == [
+        isolated_secret.secret_id
+    ]
 
 
 @pytest.fixture
