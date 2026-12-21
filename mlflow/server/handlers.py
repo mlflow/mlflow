@@ -7325,10 +7325,13 @@ def _get_gateway_secret_info():
             "secret_name": [_assert_string],
         },
     )
-    secret = _get_tracking_store().get_secret_info(
-        secret_id=request_message.secret_id or None,
-        secret_name=request_message.secret_name or None,
-    )
+    if secret_id := getattr(request, "mlflow_authorized_gateway_secret_id", None):
+        secret = _get_tracking_store().get_secret_info(secret_id=secret_id)
+    else:
+        secret = _get_tracking_store().get_secret_info(
+            secret_id=request_message.secret_id or None,
+            secret_name=request_message.secret_name or None,
+        )
     response_message = GetGatewaySecretInfo.Response()
     response_message.secret.CopyFrom(secret.to_proto())
     return _wrap_response(response_message)
