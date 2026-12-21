@@ -53,6 +53,9 @@ export const BulkDeleteApiKeyModal = ({
   };
 
   const handleClose = () => {
+    if (isDeleting) {
+      return;
+    }
     setError(null);
     onClose();
   };
