@@ -37,25 +37,28 @@ describe('useGatewayFeatureRequestsChartData', () => {
               dimensions: { time_bucket: bucket, trace_status: 'OK' },
               values: { COUNT: count },
             }));
-        return res(ctx.json({ data_points: dataPoints }));
+        return res(ctx.json({ data_points: dataPoints.slice(0, 1000) }));
       }),
     );
   };
 
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <OverviewChartProvider
-        experimentIds={['exp-1']}
-        startTimeMs={new Date(FIRST_BUCKET).getTime()}
-        endTimeMs={new Date(SECOND_BUCKET).getTime()}
-        timeIntervalSeconds={3600}
-        timeBuckets={[new Date(FIRST_BUCKET).getTime(), new Date(SECOND_BUCKET).getTime()]}
-        filters={['trace.status = "OK"']}
-      >
-        {children}
-      </OverviewChartProvider>
-    </QueryClientProvider>
-  );
+  const createWrapper =
+    (timeBuckets = [new Date(FIRST_BUCKET).getTime(), new Date(SECOND_BUCKET).getTime()]) =>
+    ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <OverviewChartProvider
+          experimentIds={['exp-1']}
+          startTimeMs={timeBuckets[0]}
+          endTimeMs={timeBuckets[timeBuckets.length - 1]}
+          timeIntervalSeconds={3600}
+          timeBuckets={timeBuckets}
+          filters={['trace.status = "OK"']}
+        >
+          {children}
+        </OverviewChartProvider>
+      </QueryClientProvider>
+    );
+  const wrapper = createWrapper();
 
   beforeEach(() => {
     capturedRequests = [];
@@ -86,7 +89,66 @@ describe('useGatewayFeatureRequestsChartData', () => {
       },
     ]);
     expect(result.current.hasData).toBe(true);
+    expect(result.current.hasIncompleteBuckets).toBe(false);
   });
+
+  it.each([
+    { query: 'callers', bucketCount: 720, callersPerBucket: 2, completeBuckets: 499 },
+    { query: 'callers with a partial final bucket', bucketCount: 340, callersPerBucket: 3, completeBuckets: 333 },
+    { query: 'totals', bucketCount: 1100, callersPerBucket: 0, completeBuckets: 999 },
+  ])(
+    'leaves incomplete buckets unknown when $query reach the result limit',
+    async ({ bucketCount, callersPerBucket, completeBuckets }) => {
+      const timeBuckets = Array.from(
+        { length: bucketCount },
+        (_, index) => new Date(FIRST_BUCKET).getTime() + index * 3600 * 1000,
+      );
+      const byCaller = Object.fromEntries(
+        timeBuckets.map((timestampMs) => [
+          new Date(timestampMs).toISOString(),
+          Object.fromEntries(
+            ['judge', 'simulator', 'prompt_optimization'].slice(0, callersPerBucket).map((caller) => [caller, 1]),
+          ),
+        ]),
+      );
+      const totals = Object.fromEntries(
+        timeBuckets.map((timestampMs) => [new Date(timestampMs).toISOString(), Math.max(callersPerBucket, 1)]),
+      );
+      respondWith(byCaller, totals);
+
+      const { result } = renderHook(() => useGatewayFeatureRequestsChartData(), {
+        wrapper: createWrapper(timeBuckets),
+      });
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      expect(result.current.hasIncompleteBuckets).toBe(true);
+      expect(
+        result.current.chartData
+          .slice(0, completeBuckets)
+          .every(
+            ({ values }) =>
+              values.judge === (callersPerBucket ? 1 : 0) && values[OTHER_CALLERS] === (callersPerBucket ? 0 : 1),
+          ),
+      ).toBe(true);
+      expect(result.current.chartData.slice(completeBuckets)).toHaveLength(bucketCount - completeBuckets);
+      for (const { values } of result.current.chartData.slice(completeBuckets)) {
+        expect(values).toEqual({
+          judge: null,
+          simulator: null,
+          issue_detection: null,
+          prompt_optimization: null,
+          [OTHER_CALLERS]: null,
+        });
+      }
+      expect(result.current.series).toEqual(
+        callersPerBucket === 0
+          ? [OTHER_CALLERS]
+          : callersPerBucket === 2
+            ? ['judge', 'simulator']
+            : ['judge', 'simulator', 'prompt_optimization'],
+      );
+    },
+  );
 
   it('queries requests per caller and per bucket within the chart filters', async () => {
     respondWith({}, {});

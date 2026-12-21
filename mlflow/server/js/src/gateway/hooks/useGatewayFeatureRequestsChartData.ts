@@ -21,10 +21,11 @@ import {
 export interface GatewayFeatureRequestsDataPoint {
   timestamp: string;
   timestampMs: number;
-  values: Record<GatewayFeatureUsageKey, number>;
+  values: Record<GatewayFeatureUsageKey, number | null>;
 }
 
 const SERIES_ORDER: GatewayFeatureUsageKey[] = [...GATEWAY_FEATURES, OTHER_CALLERS];
+const TRACE_METRICS_RESULT_LIMIT = 1000;
 
 const bucketTimestampMs = (dataPoint: MetricDataPoint): number =>
   new Date(dataPoint.dimensions?.[TIME_BUCKET_DIMENSION_KEY] ?? '').getTime();
@@ -54,7 +55,14 @@ export function useGatewayFeatureRequestsChartData() {
   // The same query as the Requests chart, so React Query shares its result.
   const totalsQuery = useTraceMetricsQuery({ ...queryScope, dimensions: [TraceDimensionKey.TRACE_STATUS] });
 
-  const { chartData, series } = useMemo(() => {
+  const { chartData, series, hasIncompleteBuckets } = useMemo(() => {
+    // Results are ordered by bucket, then dimension. The final bucket of a capped response may
+    // omit callers or statuses, so neither that bucket nor later buckets can be attributed safely.
+    const incompleteFrom = Math.min(
+      ...[byCallerQuery.data?.data_points, totalsQuery.data?.data_points].map((points = []) => {
+        return points.length >= TRACE_METRICS_RESULT_LIMIT ? Math.max(...points.map(bucketTimestampMs)) : Infinity;
+      }),
+    );
     const featureCountsByBucket = new Map<number, Map<GatewayFeature, number>>();
     for (const dataPoint of byCallerQuery.data?.data_points ?? []) {
       const caller = dataPoint.dimensions?.[TraceDimensionKey.GATEWAY_CALLER];
@@ -72,28 +80,34 @@ export function useGatewayFeatureRequestsChartData() {
     }
 
     const points = timeBuckets.map((timestampMs): GatewayFeatureRequestsDataPoint => {
-      const counts = featureCountsByBucket.get(timestampMs);
-      const values = { [OTHER_CALLERS]: totalsByBucket.get(timestampMs) ?? 0 } as Record<
+      const values = Object.fromEntries(SERIES_ORDER.map((key) => [key, null])) as Record<
         GatewayFeatureUsageKey,
-        number
+        number | null
       >;
-      for (const feature of GATEWAY_FEATURES) {
-        values[feature] = counts?.get(feature) ?? 0;
-        values[OTHER_CALLERS] -= values[feature];
+      if (timestampMs < incompleteFrom) {
+        const counts = featureCountsByBucket.get(timestampMs);
+        let otherRequests = totalsByBucket.get(timestampMs) ?? 0;
+        for (const feature of GATEWAY_FEATURES) {
+          const count = counts?.get(feature) ?? 0;
+          values[feature] = count;
+          otherRequests -= count;
+        }
+        values[OTHER_CALLERS] = Math.max(0, otherRequests);
       }
-      values[OTHER_CALLERS] = Math.max(0, values[OTHER_CALLERS]);
       return { timestamp: formatTimestampForTraceMetrics(timestampMs, timeIntervalSeconds), timestampMs, values };
     });
 
     return {
       chartData: points,
-      series: SERIES_ORDER.filter((key) => points.some(({ values }) => values[key] > 0)),
+      series: SERIES_ORDER.filter((key) => points.some(({ values }) => (values[key] ?? 0) > 0)),
+      hasIncompleteBuckets: timeBuckets.some((timestampMs) => timestampMs >= incompleteFrom),
     };
   }, [byCallerQuery.data?.data_points, totalsQuery.data?.data_points, timeBuckets, timeIntervalSeconds]);
 
   return {
     chartData,
     series,
+    hasIncompleteBuckets,
     hasData: series.length > 0,
     isLoading: byCallerQuery.isLoading || totalsQuery.isLoading,
     error: byCallerQuery.error || totalsQuery.error,

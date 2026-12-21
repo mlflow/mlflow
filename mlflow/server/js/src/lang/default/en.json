@@ -14807,6 +14807,10 @@
     "defaultMessage": "We couldn't load your experiments.",
     "description": "Home page experiments error message"
   },
+  "i4BNea": {
+    "defaultMessage": "Some time buckets may be incomplete. Choose a shorter time range or a coarser time unit to show all requests.",
+    "description": "Guidance when the gateway feature requests chart reaches the metrics result limit"
+  },
   "i4CzWM": {
     "defaultMessage": "online scorers",
     "description": "Monitor step caption before a scorer is selected"

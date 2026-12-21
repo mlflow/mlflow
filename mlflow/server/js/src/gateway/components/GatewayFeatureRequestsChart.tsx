@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { SparkleDoubleIcon, useDesignSystemTheme } from '@databricks/design-system';
+import { SparkleDoubleIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import {
@@ -36,7 +36,7 @@ export const GatewayFeatureRequestsChart = () => {
   const { getOpacity, handleLegendMouseEnter, handleLegendMouseLeave } = useLegendHighlight();
   const getFeatureColor = useGatewayFeatureUsageColor();
   const { experimentIds, timeIntervalSeconds } = useOverviewChartContext();
-  const { chartData, series, hasData, isLoading, error } = useGatewayFeatureRequestsChartData();
+  const { chartData, series, hasData, hasIncompleteBuckets, isLoading, error } = useGatewayFeatureRequestsChartData();
 
   // The selector and the legend show feature labels, so selection is by label.
   const seriesLabels = useMemo(
@@ -55,6 +55,7 @@ export const GatewayFeatureRequestsChart = () => {
         description: 'Gateway usage > requests by feature chart > selector label when no features are shown',
       }),
     },
+    JSON.stringify(seriesLabels),
   );
 
   // Recharts orders the stack and the legend by the order in which the bars mount, so a feature that is shown
@@ -73,6 +74,13 @@ export const GatewayFeatureRequestsChart = () => {
   if (error) {
     return <OverviewChartErrorState />;
   }
+
+  const incompleteBucketsMessage = (
+    <FormattedMessage
+      defaultMessage="Some time buckets may be incomplete. Choose a shorter time range or a coarser time unit to show all requests."
+      description="Guidance when the gateway feature requests chart reaches the metrics result limit"
+    />
+  );
 
   return (
     <OverviewChartContainer componentId="mlflow.gateway.usage.feature_requests">
@@ -100,6 +108,9 @@ export const GatewayFeatureRequestsChart = () => {
         )}
       </div>
 
+      {hasData && hasIncompleteBuckets && (
+        <Typography.Text color="secondary">{incompleteBucketsMessage}</Typography.Text>
+      )}
       <div css={{ height: 300, marginTop: theme.spacing.sm }}>
         {hasData && displayedItems.length > 0 ? (
           <ResponsiveContainer width="100%" height="100%">
@@ -145,7 +156,9 @@ export const GatewayFeatureRequestsChart = () => {
             </BarChart>
           </ResponsiveContainer>
         ) : (
-          <OverviewChartEmptyState />
+          <OverviewChartEmptyState
+            message={hasIncompleteBuckets && !hasData ? incompleteBucketsMessage : hasData ? selectorLabel : undefined}
+          />
         )}
       </div>
     </OverviewChartContainer>

@@ -9,6 +9,7 @@ import { renderWithIntl } from '../../common/utils/TestUtils.react18';
 import { setupServer } from '../../common/utils/setup-msw';
 import { OverviewChartProvider } from '../../experiment-tracking/pages/experiment-overview/OverviewChartContext';
 import { GatewayFeatureRequestsChart } from './GatewayFeatureRequestsChart';
+import { LazyGatewayFeatureRequestsChart } from './LazyGatewayFeatureRequestsChart';
 
 const userEvent = userEventGlobal.setup({ pointerEventsCheck: PointerEventsCheckLevel.Never });
 
@@ -28,14 +29,15 @@ describe('GatewayFeatureRequestsChart', () => {
               values: { COUNT: count },
             }))
           : [{ metric_name: 'trace_count', dimensions: { time_bucket: BUCKET }, values: { COUNT: total } }];
-        return res(ctx.json({ data_points: dataPoints }));
+        return res(ctx.json({ data_points: dataPoints.slice(0, 1000) }));
       }),
     );
   };
 
-  const renderComponent = () =>
-    renderWithIntl(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+  const renderComponent = (chart = <GatewayFeatureRequestsChart />) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const element = (filters?: string[]) => (
+      <QueryClientProvider client={client}>
         <DesignSystemProvider>
           <OverviewChartProvider
             experimentIds={['exp-1']}
@@ -43,12 +45,16 @@ describe('GatewayFeatureRequestsChart', () => {
             endTimeMs={new Date(BUCKET).getTime() + 3600 * 1000}
             timeIntervalSeconds={3600}
             timeBuckets={[new Date(BUCKET).getTime()]}
+            filters={filters}
           >
-            <GatewayFeatureRequestsChart />
+            {chart}
           </OverviewChartProvider>
         </DesignSystemProvider>
-      </QueryClientProvider>,
+      </QueryClientProvider>
     );
+    const rendered = renderWithIntl(element());
+    return { ...rendered, applyFilters: (filters: string[]) => rendered.rerender(element(filters)) };
+  };
 
   it('stacks a bar for each MLflow feature that made requests, and one for other requests', async () => {
     respondWith({ judge: 3, issue_detection: 2, OpenAI: 1 }, 7);
@@ -83,5 +89,62 @@ describe('GatewayFeatureRequestsChart', () => {
 
     expect(await screen.findByText('No data available for the selected time range')).toBeInTheDocument();
     expect(screen.queryByTestId('gateway-feature-selector')).not.toBeInTheDocument();
+  });
+
+  it('shows selection guidance when all features are hidden', async () => {
+    respondWith({ judge: 3, simulator: 2 }, 5);
+    renderComponent();
+
+    await userEvent.click(await screen.findByTestId('gateway-feature-selector'));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Select All' }));
+    await userEvent.keyboard('{Escape}');
+
+    expect(screen.queryByTestId('bar-chart')).not.toBeInTheDocument();
+    expect(screen.getAllByText('No features selected')).toHaveLength(2);
+    expect(screen.queryByText('No data available for the selected time range')).not.toBeInTheDocument();
+  });
+
+  it('resets the selection when filters change the available features', async () => {
+    respondWith({ judge: 3, simulator: 2, OpenAI: 1 }, 6);
+    const { applyFilters } = renderComponent();
+
+    await userEvent.click(await screen.findByTestId('gateway-feature-selector'));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Other' }));
+    await userEvent.keyboard('{Escape}');
+
+    respondWith({ judge: 3 }, 3);
+    applyFilters(['trace.status = "OK"']);
+    await waitFor(() => {
+      expect(screen.getByTestId('bar-Judges')).toBeInTheDocument();
+      expect(screen.queryByTestId('bar-Conversation simulator')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('All features')).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('gateway-feature-selector'));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Judges' }));
+    await userEvent.keyboard('{Escape}');
+
+    expect(screen.queryByTestId('bar-Judges')).not.toBeInTheDocument();
+    expect(screen.getAllByText('No features selected')).toHaveLength(2);
+  });
+
+  it('explains when the result limit prevents attributing any complete bucket', async () => {
+    respondWith(Object.fromEntries(Array.from({ length: 1000 }, (_, index) => [`caller-${index}`, 1])), 1000);
+    renderComponent();
+
+    expect(
+      await screen.findByText(
+        'Some time buckets may be incomplete. Choose a shorter time range or a coarser time unit to show all requests.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('bar-Other')).not.toBeInTheDocument();
+    expect(screen.queryByText('No data available for the selected time range')).not.toBeInTheDocument();
+  });
+
+  it('renders the chart after loading its lazy entry point', async () => {
+    respondWith({ judge: 3 }, 3);
+    renderComponent(<LazyGatewayFeatureRequestsChart />);
+
+    expect(await screen.findByText('Requests by Feature')).toBeInTheDocument();
+    expect(screen.getByTestId('bar-Judges')).toBeInTheDocument();
   });
 });

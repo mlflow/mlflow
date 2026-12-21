@@ -20,7 +20,7 @@ import {
   calculateDefaultTimeUnit,
 } from '../../experiment-tracking/pages/experiment-overview/utils/timeUtils';
 import { generateTimeBuckets } from '../../experiment-tracking/pages/experiment-overview/utils/chartUtils';
-import { GatewayFeatureRequestsChart } from './GatewayFeatureRequestsChart';
+import { LazyGatewayFeatureRequestsChart } from './LazyGatewayFeatureRequestsChart';
 import { GatewayFeatureUsageSummary } from './GatewayFeatureUsageSummary';
 
 interface GatewayChartsPanelProps {
@@ -102,7 +102,7 @@ const GatewayChartsPanelImpl = ({
             title={<FormattedMessage defaultMessage="Requests" description="Title for the requests chart in gateway" />}
           />
 
-          <GatewayFeatureRequestsChart />
+          <LazyGatewayFeatureRequestsChart />
           <GatewayFeatureUsageSummary />
 
           {/* Latency and Errors charts - side by side */}
