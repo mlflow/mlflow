@@ -2742,3 +2742,54 @@ def test_create_model_version_concurrent(store):
     # All versions should be unique
     assert len(results) == len(set(results))
     assert len(results) == num_threads * versions_per_thread
+
+
+def test_model_version_tag_updates_last_updated_timestamp(store):
+    name = "MVTagLastUpdated"
+    time_patch = "mlflow.store.model_registry.sqlalchemy_store.get_current_time_millis"
+    with mock.patch(time_patch, return_value=1000):
+        _rm_maker(store, name)
+        _mv_maker(store, name)
+        _mv_maker(store, name)
+    assert store.get_model_version(name, 1).last_updated_timestamp == 1000
+
+    with mock.patch(time_patch, return_value=2000):
+        store.set_model_version_tag(name, 1, ModelVersionTag("key", "value"))
+    assert store.get_model_version(name, 1).last_updated_timestamp == 2000
+
+    with mock.patch(time_patch, return_value=3000):
+        store.set_model_version_tag(name, 1, ModelVersionTag("key", "new value"))
+    assert store.get_model_version(name, 1).last_updated_timestamp == 3000
+
+    # deleting a tag that does not exist leaves the timestamp unchanged
+    with mock.patch(time_patch, return_value=4000):
+        store.delete_model_version_tag(name, 1, "missing")
+    assert store.get_model_version(name, 1).last_updated_timestamp == 3000
+
+    with mock.patch(time_patch, return_value=5000):
+        store.delete_model_version_tag(name, 1, "key")
+    assert store.get_model_version(name, 1).last_updated_timestamp == 5000
+
+    # other versions of the model are not affected
+    assert store.get_model_version(name, 2).last_updated_timestamp == 1000
+
+
+def test_registered_model_tag_updates_last_updated_timestamp(store):
+    name = "RMTagLastUpdated"
+    time_patch = "mlflow.store.model_registry.sqlalchemy_store.get_current_time_millis"
+    with mock.patch(time_patch, return_value=1000):
+        _rm_maker(store, name)
+    assert store.get_registered_model(name).last_updated_timestamp == 1000
+
+    with mock.patch(time_patch, return_value=2000):
+        store.set_registered_model_tag(name, RegisteredModelTag("key", "value"))
+    assert store.get_registered_model(name).last_updated_timestamp == 2000
+
+    # deleting a tag that does not exist leaves the timestamp unchanged
+    with mock.patch(time_patch, return_value=3000):
+        store.delete_registered_model_tag(name, "missing")
+    assert store.get_registered_model(name).last_updated_timestamp == 2000
+
+    with mock.patch(time_patch, return_value=4000):
+        store.delete_registered_model_tag(name, "key")
+    assert store.get_registered_model(name).last_updated_timestamp == 4000
