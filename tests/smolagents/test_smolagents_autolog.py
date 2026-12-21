@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -6,6 +7,7 @@ from smolagents import ChatMessage, CodeAgent, DuckDuckGoSearchTool, InferenceCl
 
 import mlflow
 from mlflow.entities.span import SpanType
+from mlflow.tracing.constant import SpanAttributeKey
 
 from tests.tracing.helper import get_traces
 
@@ -20,18 +22,49 @@ def clear_autolog_state():
     mlflow.utils.import_hooks._post_import_hooks = {}
 
 
-def _assert_agent_trace(status):
+@contextmanager
+def _autolog_with_mock_generate(**kwargs):
+    with patch("smolagents.InferenceClientModel.generate", **kwargs) as mock_generate:
+        mlflow.smolagents.autolog()
+        try:
+            yield mock_generate
+        finally:
+            # Autolog wraps the mock, so undo it before the mock is removed.
+            mlflow.smolagents.autolog(disable=True)
+
+
+def _assert_agent_trace(status, model_calls):
     traces = get_traces()
     assert len(traces) == 1
     assert traces[0].info.status == status
-    # TODO: Trace _step_stream and generate. Agent runs bypass the step and __call__
-    # patches, so the trace currently lacks child spans and token usage.
-    assert len(traces[0].data.spans) == 1
-    root = traces[0].data.spans[0]
+    # TODO: Trace _step_stream. Agent runs bypass the step patch, so the model spans are
+    # direct children of the root span.
+    root, *model_spans = traces[0].data.spans
     assert root.name == "CodeAgent.run"
     assert root.span_type == SpanType.AGENT
     assert root.parent_id is None
     assert root.inputs["task"] == _DUMMY_INPUT
+    assert len(model_spans) == model_calls
+    for span in model_spans:
+        assert span.name == "InferenceClientModel.call_original"
+        assert span.span_type == SpanType.CHAT_MODEL
+        assert span.parent_id == root.span_id
+        assert span.inputs
+    return traces[0]
+
+
+def _assert_token_usage(trace, model_calls):
+    for span in trace.data.spans[1:]:
+        assert span.get_attribute(SpanAttributeKey.CHAT_USAGE) == {
+            "input_tokens": 10,
+            "output_tokens": 18,
+            "total_tokens": 28,
+        }
+    assert trace.info.token_usage == {
+        "input_tokens": 10 * model_calls,
+        "output_tokens": 18 * model_calls,
+        "total_tokens": 28 * model_calls,
+    }
 
 
 def test_run_autolog():
@@ -53,36 +86,29 @@ def test_run_autolog():
         model=InferenceClientModel(model_id="gpt-3.5-turbo", token="test_id"),
         max_steps=2,
     )
-    with patch(
-        "smolagents.InferenceClientModel.generate",
-        return_value=_DUMMY_OUTPUT,
-    ) as mock_generate:
-        mlflow.smolagents.autolog()
+    with _autolog_with_mock_generate(return_value=_DUMMY_OUTPUT) as mock_generate:
         agent.run(_DUMMY_INPUT)
 
     mock_generate.assert_called()
-    _assert_agent_trace(status="OK")
+    trace = _assert_agent_trace(status="OK", model_calls=3)
+    _assert_token_usage(trace, model_calls=3)
 
     clear_autolog_state()
 
 
 def test_run_failure():
     clear_autolog_state()
-    mlflow.smolagents.autolog()
     agent = CodeAgent(
         tools=[],
         model=InferenceClientModel(model_id="gpt-3.5-turbo", token="test_id"),
         max_steps=1,
     )
-    with patch(
-        "smolagents.InferenceClientModel.generate",
-        side_effect=Exception("error"),
-    ) as mock_generate:
+    with _autolog_with_mock_generate(side_effect=Exception("error")) as mock_generate:
         with pytest.raises(Exception, match="error"):
             agent.run(_DUMMY_INPUT)
 
     mock_generate.assert_called()
-    _assert_agent_trace(status="ERROR")
+    _assert_agent_trace(status="ERROR", model_calls=1)
 
     clear_autolog_state()
 
@@ -107,15 +133,12 @@ def test_run_autolog_with_configured_tool():
         model=InferenceClientModel(model_id="gpt-3.5-turbo", token="test_id"),
         max_steps=1,
     )
-    with patch(
-        "smolagents.InferenceClientModel.generate",
-        return_value=_DUMMY_OUTPUT,
-    ) as mock_generate:
-        mlflow.smolagents.autolog()
+    with _autolog_with_mock_generate(return_value=_DUMMY_OUTPUT) as mock_generate:
         agent.run(_DUMMY_INPUT)
 
     mock_generate.assert_called()
-    _assert_agent_trace(status="OK")
+    trace = _assert_agent_trace(status="OK", model_calls=2)
+    _assert_token_usage(trace, model_calls=2)
 
     clear_autolog_state()
 
@@ -142,11 +165,7 @@ def test_model_credentials_not_logged():
     # Simulate client_kwargs containing secrets (as smolagents models may have)
     model.client_kwargs = {"api_key": "sk-test-secret-in-kwargs"}
 
-    with patch(
-        "smolagents.InferenceClientModel.generate",
-        return_value=_DUMMY_OUTPUT,
-    ) as mock_generate:
-        mlflow.smolagents.autolog()
+    with _autolog_with_mock_generate(return_value=_DUMMY_OUTPUT) as mock_generate:
         model()
 
     mock_generate.assert_called_once()
