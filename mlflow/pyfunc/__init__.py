@@ -1281,6 +1281,8 @@ class _ServedPyFuncModel(PyFuncModel):
 
 
 def _drain_server_output(server_stdout, output_tail=None):
+    if hasattr(server_stdout, "reconfigure"):
+        server_stdout.reconfigure(errors="replace")
     while line := server_stdout.readline(4096):
         decoded = line.decode(errors="replace") if isinstance(line, bytes) else line
         if output_tail is not None:

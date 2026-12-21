@@ -15,8 +15,8 @@ from mlflow.pyfunc.scoring_server.client import ScoringServerClient, StdinScorin
 from mlflow.utils import env_manager as _EnvManager
 
 
-@pytest.fixture
-def start_model_server(tmp_path, monkeypatch):
+@pytest.fixture(params=[False, True], ids=["binary", "text"])
+def start_model_server(tmp_path, monkeypatch, request):
     model_path = tmp_path / "model"
     model_path.mkdir()
     Model().save(model_path / "MLmodel")
@@ -29,7 +29,11 @@ def start_model_server(tmp_path, monkeypatch):
     def start(code, wait_ready, http=True):
         def serve(**kwargs):
             process = subprocess.Popen(
-                [sys.executable, "-c", code], stdout=kwargs["stdout"], stderr=kwargs["stderr"]
+                [sys.executable, "-c", code],
+                stdout=kwargs["stdout"],
+                stderr=kwargs["stderr"],
+                text=request.param,
+                encoding="utf-8" if request.param else None,
             )
             processes.append(process)
             return process
@@ -56,12 +60,13 @@ def start_model_server(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("newline", ["", "\n"])
-def test_startup_output_is_drained_before_readiness(start_model_server, tmp_path, newline):
+@pytest.mark.parametrize("prefix", [b"", b"\xff"])
+def test_startup_output_is_drained_before_readiness(start_model_server, tmp_path, newline, prefix):
     start, processes = start_model_server
     ready = tmp_path / "ready"
     code = (
-        "import pathlib,sys,time; "
-        f"sys.stdout.write('x' * 1_000_000 + {newline!r}); sys.stdout.flush(); "
+        "import os,pathlib,time; "
+        f"os.write(1, {prefix!r} + b'x' * 1_000_000 + {newline.encode()!r}); "
         f"pathlib.Path({str(ready)!r}).touch(); time.sleep(60)"
     )
 
@@ -91,6 +96,7 @@ def test_startup_failure_reports_bounded_output_tail(start_model_server):
     with pytest.raises(MlflowException, match="final startup failure") as exc:
         start(code, wait_ready)
     assert isinstance(exc.value.__cause__, RuntimeError)
+    assert "\ufffd final startup failure" in str(exc.value)
     assert len(str(exc.value)) < 300_000
     assert processes[0].returncode == 7
     assert processes[0].stdout.closed
