@@ -342,6 +342,19 @@ class Parameter:
             )
         return user_param_value
 
+    def _compute_bool_value(self, user_param_value):
+        if isinstance(user_param_value, bool):
+            return user_param_value
+        if is_string_type(user_param_value):
+            normalized = user_param_value.strip().lower()
+            if normalized == "true":
+                return True
+            if normalized == "false":
+                return False
+        raise ExecutionException(
+            f"Expected boolean value for parameter {self.name} but got {user_param_value}"
+        )
+
     def _compute_path_value(self, user_param_value, storage_dir, key_position):
         if local_path := get_local_path_or_none(user_param_value):
             if not os.path.exists(local_path):
@@ -362,6 +375,8 @@ class Parameter:
             return self._compute_path_value(param_value, storage_dir, key_position)
         elif self.type == "uri":
             return self._compute_uri_value(param_value)
+        elif self.type in ("bool", "boolean"):
+            return self._compute_bool_value(param_value)
         else:
             return param_value
 

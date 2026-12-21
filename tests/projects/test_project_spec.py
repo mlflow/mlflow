@@ -125,3 +125,29 @@ def test_load_invalid_project(tmp_path, invalid_project_contents, expected_error
     with pytest.raises(ExecutionException, match=expected_error_msg) as e:
         _project_spec.load_project(str(tmp_path))
     assert expected_error_msg in str(e.value)
+
+
+def test_load_project_bool_parameters(tmp_path):
+    tmp_path.joinpath("MLproject").write_text(
+        textwrap.dedent(
+            """
+            entry_points:
+              main:
+                parameters:
+                  train: {type: bool, default: false}
+                  eval_only: boolean
+                command: "python train.py --train={train} --eval-only={eval_only}"
+            """
+        )
+    )
+    project = _project_spec.load_project(str(tmp_path))
+    entry_point = project.get_entry_point("main")
+    assert entry_point.parameters["train"].type == "bool"
+    assert entry_point.parameters["train"].default is False
+    assert entry_point.parameters["eval_only"].type == "boolean"
+    assert entry_point.parameters["eval_only"].default is None
+    assert (
+        entry_point.compute_command({"eval_only": True}, None)
+        == "python train.py --train=False --eval-only=True"
+    )
+

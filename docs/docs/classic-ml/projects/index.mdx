@@ -132,13 +132,14 @@ entry_points:
 
 MLflow supports four parameter types with automatic validation and transformation:
 
-| Type       | Description      | Example                        | Special Handling                     |
-| ---------- | ---------------- | ------------------------------ | ------------------------------------ |
-| **string** | Text data        | `"hello world"`                | None                                 |
-| **float**  | Decimal numbers  | `0.1`, `3.14`                  | Validation                           |
-| **int**    | Whole numbers    | `42`, `100`                    | Validation                           |
-| **path**   | Local file paths | `data.csv`, `s3://bucket/file` | Downloads remote URIs to local files |
-| **uri**    | Any URI          | `s3://bucket/`, `./local/path` | Converts relative paths to absolute  |
+| Type                 | Description      | Example                        | Special Handling                     |
+| -------------------- | ---------------- | ------------------------------ | ------------------------------------ |
+| **string**           | Text data        | `"hello world"`                | None                                 |
+| **float**            | Decimal numbers  | `0.1`, `3.14`                  | Validation                           |
+| **int**              | Whole numbers    | `42`, `100`                    | Validation                           |
+| **bool** / **boolean** | Boolean values | `true`, `false`                | Validation (`True`/`False`)          |
+| **path**             | Local file paths | `data.csv`, `s3://bucket/file` | Downloads remote URIs to local files |
+| **uri**              | Any URI          | `s3://bucket/`, `./local/path` | Converts relative paths to absolute  |
 
 :::note[Parameter Resolution]
 `path` parameters automatically download remote files (S3, GCS, etc.) to local storage before execution. Use `uri` for applications that can read directly from remote storage.

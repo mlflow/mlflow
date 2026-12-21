@@ -260,3 +260,48 @@ def test_path_params():
         assert final_4 == {"constants": "s3://path.test/b1", "data": download_path}
         assert extra_4 == {}
         assert download_uri_mock.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("param_type", "user_value", "expected"),
+    [
+        ("bool", True, "True"),
+        ("bool", False, "False"),
+        ("bool", "true", "True"),
+        ("bool", "True", "True"),
+        ("bool", "FALSE", "False"),
+        ("boolean", "true", "True"),
+        ("boolean", False, "False"),
+    ],
+)
+def test_bool_parameter(param_type, user_value, expected):
+    entry_point = EntryPoint(
+        "entry_point_name",
+        {"flag": {"type": param_type, "default": False}, "required_flag": param_type},
+        "python train.py --flag={flag} --required={required_flag}",
+    )
+    params, extra = entry_point.compute_parameters(
+        {"flag": user_value, "required_flag": "true"}, None
+    )
+    assert params == {"flag": expected, "required_flag": "True"}
+    assert extra == {}
+    cmd = entry_point.compute_command({"flag": user_value, "required_flag": False}, None)
+    assert cmd == f"python train.py --flag={expected} --required=False"
+
+
+def test_bool_parameter_defaults_and_validation():
+    entry_point = EntryPoint(
+        "entry_point_name",
+        {"flag": {"type": "bool", "default": False}, "required_flag": "bool"},
+        "python train.py --flag={flag} --required={required_flag}",
+    )
+    with pytest.raises(ExecutionException, match="No value given for missing parameters"):
+        entry_point.compute_parameters({}, None)
+
+    params, _ = entry_point.compute_parameters({"required_flag": True}, None)
+    assert params == {"flag": "False", "required_flag": "True"}
+
+    for invalid in ["yes", "1", 1, None]:
+        with pytest.raises(ExecutionException, match="Expected boolean value for parameter flag"):
+            entry_point.compute_parameters({"flag": invalid, "required_flag": True}, None)
+
