@@ -87,7 +87,9 @@ service method, or a change to `mlflow/server/auth/`.
   or protects, and next to each write its auth entry. Take the list from the proto service,
   the `HANDLERS` map, or the router, not from the diff: the missing row is the one the diff
   never mentions. Any row without an entry is a finding, and so is a row whose only entry is
-  an after-request hook.
+  an after-request hook. The one exception is a read-only route whose after-request handler
+  is in `_SELF_AUTHORIZING_AFTER_REQUEST_HANDLERS`: that response filter is its authorization
+  decision. A write is never authorized by an after-request hook.
 - Flask `before_request` hooks do not run for FastAPI-native routes. A new FastAPI router
   needs coverage in the FastAPI auth middleware.
 - The validator must check the resource the request acts on. Check every resource the
@@ -169,8 +171,10 @@ with an f-string or `+`, `importlib.import_module`, `getattr` on a module, `eval
 Triggers: `pickle`, `cloudpickle`, `dill`, `joblib.load`, `torch.load`, `load_pickle`, or a
 library loader that unpickles, in a flavor's load path or the server.
 
-- Every new load path that can unpickle must be gated by `MLFLOW_ALLOW_PICKLE_DESERIALIZATION`
-  as the sklearn and pyfunc loaders are. A flavor that skips the guard bypasses the control.
+- Every new load path that can unpickle must be gated by `_is_pickle_loading_allowed()` from
+  `mlflow/utils/model_utils.py`, as the sklearn and pyfunc loaders are. The helper honors both
+  `MLFLOW_ALLOW_MODEL_CODE_EXECUTION` and the deprecated `MLFLOW_ALLOW_PICKLE_DESERIALIZATION`;
+  a loader that checks only one of them, or skips the shared guard, bypasses the control.
 - A checkout that predates the guard does not clear the finding. A new flavor or loader that
   unpickles a file from the model directory runs code for whoever loads a crafted model, and
   "the other flavors do the same" does not clear it.
