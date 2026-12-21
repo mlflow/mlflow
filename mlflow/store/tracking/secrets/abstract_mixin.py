@@ -189,9 +189,12 @@ class SecretsStoreMixin:
             legacy_name = f"{operation}_gateway_secret"
             for name, counterpart in ((generic_name, legacy_name), (legacy_name, generic_name)):
                 if name not in defined_names:
-                    inherited_method = next(
-                        (vars(base)[name] for base in cls.__mro__[1:] if name in vars(base)),
+                    inherited_base = next(
+                        (base for base in cls.__mro__[1:] if name in vars(base)),
                         None,
+                    )
+                    inherited_method = (
+                        vars(inherited_base)[name] if inherited_base is not None else None
                     )
                     descriptor_type = type(inherited_method)
                     if hasattr(descriptor_type, "__get__") and (
@@ -199,6 +202,20 @@ class SecretsStoreMixin:
                         or hasattr(descriptor_type, "__delete__")
                     ):
                         continue
+                    if inherited_base is not None:
+                        inherited_counterpart = vars(inherited_base).get(
+                            counterpart, _SECRET_METHOD_NOT_FOUND
+                        )
+                        # Distinct declarations keep their independent inheritance paths.
+                        if (
+                            inherited_counterpart is not _SECRET_METHOD_NOT_FOUND
+                            and inherited_method is not inherited_counterpart
+                            and getattr(inherited_method, "_secret_method_alias", None)
+                            is not inherited_method
+                            and getattr(inherited_counterpart, "_secret_method_alias", None)
+                            is not inherited_counterpart
+                        ):
+                            continue
                     setattr(
                         cls,
                         name,

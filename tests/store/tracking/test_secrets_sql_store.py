@@ -55,9 +55,11 @@ def store(tmp_path: Path, db_uri: str, workspaces_enabled):
 
 
 def test_store_fixture_uses_isolated_database(
-    request, db_uri, tmp_path, monkeypatch, workspaces_enabled
+    request, db_uri, cached_db, tmp_path, monkeypatch, workspaces_enabled
 ):
-    shared_uri = f"sqlite:///{tmp_path / 'shared.db'}"
+    shared_db = tmp_path / "shared.db"
+    shared_db.write_bytes(cached_db.read_bytes())
+    shared_uri = f"sqlite:///{shared_db}"
     store_cls = WorkspaceAwareSqlAlchemyStore if workspaces_enabled else SqlAlchemyStore
     shared_store = store_cls(shared_uri, (tmp_path / "shared-artifacts").as_uri())
     with WorkspaceContext("unrelated-workspace"):
@@ -404,6 +406,47 @@ def test_secret_override_failure_does_not_change_later_dispatch(
     assert calls == ["custom-key", "custom-key"]
     assert store._get_decrypted_secret(created.secret_id) == {"api_key": "synthetic"}
     store.delete_secret(created.secret_id)
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "delete"])
+@pytest.mark.parametrize("entry_name", ["generic", "gateway"])
+@pytest.mark.parametrize("override_name", ["generic", "gateway"])
+@pytest.mark.parametrize("inherited", [False, True])
+def test_secret_aliases_preserve_distinct_parent_implementations(
+    operation, entry_name, override_name, inherited
+):
+    calls = []
+    names = {
+        "generic": f"{operation}_secret",
+        "gateway": f"{operation}_gateway_secret",
+    }
+
+    def parent_method(name):
+        def method(self, secret_id):
+            calls.append(("parent", name))
+            return name, secret_id
+
+        return method
+
+    ParentStore = type(
+        "ParentStore",
+        (SecretsStoreMixin,),
+        {name: parent_method(name) for name in names.values()},
+    )
+    if inherited:
+        ParentStore = type("InheritedStore", (ParentStore,), {})
+
+    def override(self, secret_id):
+        calls.append(("child", names[override_name]))
+        return getattr(super(ChildStore, self), names[override_name])(secret_id)
+
+    ChildStore = type("ChildStore", (ParentStore,), {names[override_name]: override})
+    assert getattr(ChildStore(), names[entry_name])("synthetic-id") == (
+        names[entry_name],
+        "synthetic-id",
+    )
+    expected = [("child", names[entry_name])] if entry_name == override_name else []
+    assert calls == expected + [("parent", names[entry_name])]
 
 
 @pytest.mark.parametrize("operation", ["create", "update", "delete"])
