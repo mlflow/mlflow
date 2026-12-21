@@ -663,6 +663,62 @@ def test_pydantic_model_instance_validation_discards_failed_copy_memo():
     assert instance.resource is resource
 
 
+@pytest.mark.parametrize("slots", [False, True])
+def test_pydantic_model_instance_validation_with_dataclass_wrapped_models(slots):
+    class Inner(pydantic.BaseModel):
+        values: list[str] = pydantic.Field(alias="input_values")
+        _lock: Any = pydantic.PrivateAttr(default_factory=threading.Lock)
+
+    @dataclass(slots=slots)
+    class Wrapper:
+        first: Inner
+        second: Inner
+        cycle: Any | None = None
+
+    class Model(pydantic.BaseModel):
+        wrapper: Any
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            if self.wrapper.first is not self.wrapper.second:
+                raise ValueError("shared nested model reference was lost")
+            if self.wrapper.cycle is not self.wrapper:
+                raise ValueError("dataclass cycle was lost")
+            with self.wrapper.first._lock:
+                self.wrapper.first.values.append("validated")
+            return self
+
+    inner = Inner(input_values=["hello"])
+    wrapper = Wrapper(first=inner, second=inner)
+    wrapper.cycle = wrapper
+    instance = Model(wrapper=wrapper)
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, Model) is instance
+        assert inner.values == ["hello", "validated"]
+        assert wrapper.first is wrapper.second is inner
+        assert wrapper.cycle is wrapper
+        assert not inner._lock.locked()
+
+
+def test_pydantic_model_instance_validation_with_large_datetime_list():
+    class Model(pydantic.BaseModel):
+        timestamps: list[datetime.datetime]
+
+        @pydantic.model_validator(mode="after")
+        def reverse_values(self):
+            self.timestamps.reverse()
+            return self
+
+    values = [
+        datetime.datetime(2024, 1, 1) + datetime.timedelta(microseconds=i) for i in range(4096)
+    ]
+    instance = Model(timestamps=values)
+    expected = list(reversed(values))
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, Model) is instance
+        assert instance.timestamps == expected
+
+
 def test_pydantic_model_instance_validation_preserves_field_cycles():
     class Model(pydantic.BaseModel):
         values: list[Any]

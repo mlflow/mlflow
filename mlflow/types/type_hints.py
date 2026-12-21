@@ -1,6 +1,8 @@
 import base64
 import logging
 from copy import deepcopy
+from dataclasses import fields as dataclass_fields
+from dataclasses import is_dataclass
 from datetime import datetime
 from functools import lru_cache
 from types import UnionType
@@ -422,6 +424,10 @@ def _copy_pydantic_model_for_validation(model: pydantic.BaseModel) -> pydantic.B
         elif isinstance(value, (dict, list, tuple, set, frozenset)):
             for item in children(value):
                 collect(item)
+        elif is_dataclass(value) and not isinstance(value, type):
+            opaque_values.append(value)
+            for field in dataclass_fields(value):
+                collect(getattr(value, field.name, None))
         elif type(value) not in (NONE_TYPE, bool, int, float, str, bytes):
             opaque_values.append(value)
 
@@ -429,17 +435,17 @@ def _copy_pydantic_model_for_validation(model: pydantic.BaseModel) -> pydantic.B
     for value in opaque_values:
         if id(value) in memo:
             continue
-        trial = memo.copy()
+        keep_alive = memo.setdefault(id(memo), [])
+        memo_size = len(memo)
+        keep_alive_size = len(keep_alive)
         try:
-            deepcopy(value, trial)
+            deepcopy(value, memo)
         except TypeError:
             # Resource copies can fail after leaving partially copied objects in the memo.
+            while len(memo) > memo_size:
+                memo.popitem()
+            del keep_alive[keep_alive_size:]
             memo[id(value)] = value
-        else:
-            keep_alive = trial.pop(id(trial), ())
-            memo.update(trial)
-            if keep_alive:
-                memo.setdefault(id(memo), []).extend(keep_alive)
     for original, copied, fields in models:
         # Private attributes and cached properties can hold non-copyable runtime resources.
         copied.__dict__.update(deepcopy(fields, memo))
