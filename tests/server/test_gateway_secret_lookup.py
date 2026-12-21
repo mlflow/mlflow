@@ -9,9 +9,12 @@ from mlflow.exceptions import MlflowException
 from mlflow.gateway.constants import GATEWAY_DISABLED_MESSAGE
 from mlflow.protos.databricks_pb2 import INTERNAL_ERROR, INVALID_PARAMETER_VALUE
 from mlflow.server import auth, handlers
-from mlflow.server.auth.permissions import NO_PERMISSIONS, READ
+from mlflow.server.auth.permissions import DENY, NO_PERMISSIONS, READ
+from mlflow.server.auth.sqlalchemy_store import SqlAlchemyStore as AuthSqlAlchemyStore
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+from mlflow.store.tracking.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyStore
 from mlflow.utils.proto_json_utils import message_to_json
+from mlflow.utils.workspace_context import WorkspaceContext
 
 
 @pytest.fixture
@@ -27,6 +30,10 @@ def secret_store(tmp_path, monkeypatch, db_uri):
 @pytest.fixture
 def lookup_client(secret_store, monkeypatch):
     store, _ = secret_store
+    return create_lookup_test_client(store, monkeypatch)
+
+
+def create_lookup_test_client(store, monkeypatch):
     app = Flask(__name__)
     app.before_request(auth._before_request)
     app.add_url_rule(
@@ -39,6 +46,37 @@ def lookup_client(secret_store, monkeypatch):
     )
     monkeypatch.setattr(auth, "sender_is_admin", lambda: False)
     return app.test_client()
+
+
+@pytest.fixture
+def workspace_lookup_client(tmp_path, monkeypatch, db_uri):
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", "true")
+    monkeypatch.setenv("MLFLOW_CRYPTO_KEK_PASSPHRASE", "gateway-lookup-test-passphrase")
+    tracking_store = WorkspaceAwareSqlAlchemyStore(db_uri, str(tmp_path / "artifacts"))
+    auth_store = AuthSqlAlchemyStore()
+    auth_store.init_db(f"sqlite:///{tmp_path / 'auth.db'}")
+    auth_store.create_user("reader", "synthetic-password", is_admin=False)
+    monkeypatch.setattr(auth, "store", auth_store)
+    monkeypatch.setattr(
+        auth,
+        "auth_config",
+        auth.auth_config._replace(
+            default_permission=NO_PERMISSIONS.name, grant_default_workspace_access=False
+        ),
+    )
+    secrets = {}
+    for workspace in ["team-a", "team-b"]:
+        with WorkspaceContext(workspace):
+            secrets[workspace] = tracking_store.create_gateway_secret(
+                secret_name="shared-name",
+                secret_value={"api_key": f"synthetic-key-{workspace}"},
+                provider="openai",
+            )
+
+    yield create_lookup_test_client(tracking_store, monkeypatch), auth_store, secrets
+
+    tracking_store.engine.dispose()
+    auth_store.engine.dispose()
 
 
 @pytest.mark.parametrize(
@@ -121,24 +159,60 @@ def test_authorized_lookup_fetches_by_canonical_id(lookup_client, secret_store, 
     store, secret = secret_store
     params = {"secret_name": secret.secret_name} if by_name else {"secret_id": secret.secret_id}
     with (
-        mock.patch.object(auth, "_get_gateway_secret_permission", return_value=READ),
+        mock.patch.object(auth, "_get_gateway_secret_permission", return_value=READ) as permission,
         mock.patch.object(store, "get_secret_info", wraps=store.get_secret_info) as lookup,
     ):
         response = lookup_client.get("/api/3.0/mlflow/gateway/secrets/get", query_string=params)
 
     assert response.status_code == 200
     assert response.json == {"secret": json.loads(message_to_json(secret.to_proto()))}
+    permission.assert_called_once_with(secret.secret_id)
     assert lookup.call_args == mock.call(secret_id=secret.secret_id)
 
 
 @pytest.mark.parametrize("secret_name", ["lookup-test", "missing"])
-def test_unauthorized_name_lookup_returns_forbidden(lookup_client, secret_name):
-    with mock.patch.object(auth, "_get_gateway_secret_permission", return_value=NO_PERMISSIONS):
+def test_unauthorized_name_lookup_returns_forbidden(lookup_client, secret_store, secret_name):
+    _, secret = secret_store
+    with mock.patch.object(
+        auth, "_get_gateway_secret_permission", return_value=NO_PERMISSIONS
+    ) as permission:
         response = lookup_client.get(
             "/api/3.0/mlflow/gateway/secrets/get", query_string={"secret_name": secret_name}
         )
 
     assert response.status_code == 403
+    if secret_name == secret.secret_name:
+        permission.assert_called_once_with(secret.secret_id)
+    else:
+        permission.assert_not_called()
+
+
+@pytest.mark.parametrize("allowed_workspace", ["team-a", "team-b"])
+@pytest.mark.parametrize("by_name", [False, True])
+def test_workspace_lookup_honors_real_secret_grants(
+    workspace_lookup_client, allowed_workspace, by_name
+):
+    client, auth_store, secrets = workspace_lookup_client
+    for workspace, secret in secrets.items():
+        with WorkspaceContext(workspace):
+            auth_store.grant_user_permission(
+                "reader",
+                "gateway_secret",
+                secret.secret_id,
+                READ.name if workspace == allowed_workspace else DENY.name,
+            )
+
+    for workspace, secret in secrets.items():
+        params = {"secret_name": secret.secret_name} if by_name else {"secret_id": secret.secret_id}
+        with WorkspaceContext(workspace):
+            response = client.get("/api/3.0/mlflow/gateway/secrets/get", query_string=params)
+
+        if workspace == allowed_workspace:
+            assert response.status_code == 200
+            assert response.json == {"secret": json.loads(message_to_json(secret.to_proto()))}
+            assert f"synthetic-key-{workspace}" not in response.get_data(as_text=True)
+        else:
+            assert response.status_code == 403
 
 
 @pytest.mark.parametrize(
