@@ -9,7 +9,7 @@ import pytest
 import mlflow
 from mlflow.entities.assessment_source import AssessmentSourceType
 from mlflow.exceptions import MlflowException
-from mlflow.genai.judges.alignment.align import align_judge
+from mlflow.genai.judges.alignment.align import _content_to_text, align_judge
 from mlflow.genai.judges.alignment.state import load_split, load_state
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 
@@ -234,3 +234,59 @@ def test_rerun_after_aligned_prints_stored_result(stage5_env, local_store, monke
     forced = _run(local_store, optimizer="agent", force_realign=True)
     assert forced["status"] == "aligned"
     assert len(env.record) > calls_after_first
+
+
+def test_content_to_text_plain_string():
+    assert _content_to_text("new instructions") == "new instructions"
+
+
+def test_content_to_text_block_list_skips_reasoning():
+    # some Databricks Claude endpoints return content as a list of typed blocks
+    content = [
+        {"type": "reasoning", "reasoning_content": "<thinking>"},
+        {"type": "text", "text": "new instructions"},
+    ]
+    assert _content_to_text(content) == "new instructions"
+
+
+def test_content_to_text_no_text_block_raises():
+    with pytest.raises(MlflowException, match="no text content"):
+        _content_to_text([{"type": "reasoning", "reasoning_content": "only thinking"}])
+    with pytest.raises(MlflowException, match="no text content"):
+        _content_to_text(123)
+
+
+def test_memalign_retries_on_request_limit_exceeded(stage5_env, local_store, monkeypatch):
+    env = stage5_env
+    env.correct_counts.update({"Rate {{ outputs }}": 2, "aligned": N})
+    calls = {"n": 0}
+
+    class RateLimitedMemAlign:
+        def __init__(self, **kw):
+            pass
+
+        def align(self, judge, traces):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise MlflowException(
+                    "Alignment optimization failed: litellm.RateLimitError: "
+                    "Client error '429' ... REQUEST_LIMIT_EXCEEDED: Exceeded "
+                    "workspace QPS rate limit for databricks-gte-large-en"
+                )
+            return FakeJudge("aligned", env.record, env.correct_counts)
+
+    monkeypatch.setattr("mlflow.genai.judges.optimizers.MemAlignOptimizer", RateLimitedMemAlign)
+    sleeps = []
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.align.time.sleep",
+        lambda s: sleeps.append(s),
+    )
+    result = _run(
+        local_store,
+        optimizer="memalign",
+        reflection_model="databricks:/reflection",
+        embedding_model="databricks:/embed",
+    )
+    assert result["status"] == "aligned"
+    assert calls["n"] == 3
+    assert sleeps == [10.0, 20.0]  # long-backoff path for the embedding QPS limit

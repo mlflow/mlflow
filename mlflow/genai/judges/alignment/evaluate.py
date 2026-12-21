@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from mlflow.entities import Metric
 from mlflow.entities.assessment_source import AssessmentSourceType
 from mlflow.entities.trace import Trace
+from mlflow.environment_variables import MLFLOW_GENAI_EVAL_MAX_WORKERS
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.alignment.metrics import summarize
 from mlflow.genai.judges.alignment.state import load_split
@@ -37,6 +39,26 @@ def _human_label(trace: Trace, judge_name: str) -> Any:
                 return value.lower() == "true"
             return value
     return None
+
+
+def _judge_values(judge, traces: list[Trace]) -> list[Any]:
+    """Call the judge on every trace in parallel (MLFLOW_GENAI_EVAL_MAX_WORKERS
+    threads, default 10), preserving input order. A failed call becomes None so
+    one bad LLM response cannot kill a multi-hour run.
+    """
+    if not traces:
+        return []
+
+    def _one(trace):
+        try:
+            out = judge(trace=trace)
+            return getattr(out, "value", out)
+        except Exception:
+            return None
+
+    workers = min(len(traces), max(1, MLFLOW_GENAI_EVAL_MAX_WORKERS.get()))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="JudgeCall") as executor:
+        return list(executor.map(_one, traces))
 
 
 def load_labeled_traces(experiment_id: str, judge_name: str) -> list[Trace]:
@@ -94,14 +116,29 @@ def evaluate_judge(
 
     human = [_human_label(t, name) for t in labeled]
     repeat_outputs = []
+    judge_errors = 0
     for _ in range(repeats):
-        values = []
-        for t in labeled:
-            out = judge(trace=t)
-            values.append(getattr(out, "value", out))
+        values = _judge_values(judge, labeled)
+        judge_errors += values.count(None)
         repeat_outputs.append(values)
 
+    total_calls = repeats * len(labeled)
+    if judge_errors * 2 > total_calls or judge_errors == total_calls:
+        raise MlflowException(
+            f"{judge_errors} of {total_calls} judge calls failed while evaluating "
+            f"'{name}'; the judge model endpoint is likely broken."
+        )
+    # metrics skip traces whose judge value is None in any repeat
+    keep = [i for i in range(len(labeled)) if all(ro[i] is not None for ro in repeat_outputs)]
+    if not keep:
+        raise MlflowException(
+            f"all traces had at least one failed judge call while evaluating '{name}'."
+        )
+    human = [human[i] for i in keep]
+    repeat_outputs = [[ro[i] for i in keep] for ro in repeat_outputs]
+
     summary = summarize(human, repeat_outputs, confidence=confidence, seed=seed)
+    summary["judge_errors"] = judge_errors
     _log_run(experiment_id, name, split, repeats, confidence, seed, summary)
     return summary
 
@@ -136,6 +173,7 @@ def _log_run(
         client.log_param(run_id, key, value)
     metrics = {
         "agreement_mean": summary["agreement_mean"],
+        "judge_errors": float(summary.get("judge_errors", 0)),
         "agreement_ci_low": summary["agreement_ci_t"][0],
         "agreement_ci_high": summary["agreement_ci_t"][1],
         "pooled_agreement": summary["pooled"]["agreement"],

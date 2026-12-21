@@ -8,12 +8,17 @@ same command picks up where it stopped.
 from __future__ import annotations
 
 import hashlib
+import time
 from typing import Any, Callable, Literal
 
 from packaging.version import Version
 
 from mlflow.exceptions import MlflowException
-from mlflow.genai.judges.alignment.evaluate import _human_label
+from mlflow.genai.judges.alignment.evaluate import (
+    _ensure_active_experiment,
+    _human_label,
+    _judge_values,
+)
 from mlflow.genai.judges.alignment.metrics import agreement, summarize
 from mlflow.genai.judges.alignment.state import load_state, save_state
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
@@ -22,6 +27,48 @@ from mlflow.tracking import MlflowClient
 from mlflow.utils.uri import is_databricks_uri
 
 StageLogger = Callable[[str], None]
+
+
+def _is_rate_limited(error: BaseException) -> bool:
+    status = getattr(error, "status_code", None)
+    if status is None:
+        response = getattr(error, "response", None)
+        status = getattr(response, "status_code", None)
+    if status == 429:
+        return True
+    text = str(error)
+    return any(
+        marker in text
+        for marker in (
+            "RESOURCE_EXHAUSTED",
+            "Too many requests",
+            "REQUEST_LIMIT_EXCEEDED",
+            "RateLimitError",
+        )
+    )
+
+
+def _with_retry(
+    fn: Callable[[], Any],
+    attempts: int = 5,
+    initial_delay: float = 2.0,
+    max_delay: float = 32.0,
+) -> Any:
+    """Run `fn`, retrying with exponential backoff (doubling, capped) on
+    rate-limit errors (429/RESOURCE_EXHAUSTED/REQUEST_LIMIT_EXCEEDED). Other
+    errors propagate immediately.
+    """
+    delay = initial_delay
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn()
+        except Exception as e:
+            if attempt == attempts or not _is_rate_limited(e):
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, max_delay)
+    raise AssertionError("unreachable")
+
 
 DEFAULT_REFLECTION_MODEL = "databricks:/databricks-claude-sonnet-4-5"
 DEFAULT_EMBEDDING_MODEL = "databricks:/databricks-gte-large-en"  # gte-large-en: 1024 dims
@@ -118,6 +165,11 @@ def align_judge(
     Returns {"status": "awaiting_labels" | "aligned", ...}.
     """
     client = MlflowClient()
+    # The Databricks labeling store resolves sessions against the ACTIVE
+    # experiment, and registered MemAlign judges fetch their episodic-memory
+    # traces by plain trace ID, which also resolves via the active experiment.
+    # A fresh process starts with some other default, so set it before stage 1.
+    _ensure_active_experiment(experiment_id)
     state = load_state(experiment_id, name) or {}
     # explicitly passed models/dims override saved state (use when switching
     # to an endpoint with a different dimension or availability)
@@ -205,11 +257,24 @@ def align_judge(
         # get_labeling_session() looks sessions up by their MLflow run ID
         state["labeling_session_run_id"] = session.mlflow_run_id
         save_state(client, experiment_id, name, state)
-    session = get_labeling_session(state["labeling_session_run_id"])
+    session = _with_retry(lambda: get_labeling_session(state["labeling_session_run_id"]))
     if not state.get("traces_added"):
-        session.add_traces(traces)
-        state["traces_added"] = True
-        save_state(client, experiment_id, name, state)
+        try:
+            _with_retry(lambda: session.add_traces(traces))
+            state["traces_added"] = True
+            save_state(client, experiment_id, name, state)
+        except Exception as e:
+            # The review app listing behind the labeling store rate-limits
+            # easily; if the labels we need are already on the traces, the
+            # queue is redundant and alignment can proceed.
+            labeled_now = [t for t in traces if _human_label(t, name) is not None]
+            if len(labeled_now) >= min_labels:
+                log(
+                    f"WARNING: review queue could not be populated: {e}; continuing "
+                    f"because {len(labeled_now)} traces are already labeled."
+                )
+            else:
+                raise
 
     labeled = [t for t in traces if _human_label(t, name) is not None]
     log(f"Stage 3/4: review queue at {session.url}")
@@ -255,12 +320,26 @@ def align_judge(
     return _align_stage_five(client, experiment_id, name, state, labeled, force_realign, log)
 
 
-def _judge_values(judge, traces: list[Any]) -> list[Any]:
-    values = []
-    for trace in traces:
-        out = judge(trace=trace)
-        values.append(getattr(out, "value", out))
-    return values
+def _check_judge_failures(n_failed: int, n_total: int, context: str) -> None:
+    """Fail loudly when the majority of judge calls error (broken endpoint)."""
+    if n_failed * 2 > n_total:
+        raise MlflowException(
+            f"{n_failed} of {n_total} judge calls failed while {context}; "
+            "the judge model endpoint is likely broken."
+        )
+    if n_failed == n_total:
+        raise MlflowException(
+            f"all {n_total} judge calls failed while {context}; "
+            "the judge model endpoint is likely broken."
+        )
+
+
+def _agreement_with_errors(human: list[Any], values: list[Any]) -> tuple[float, int]:
+    """Agreement over the pairs where the judge produced a value (None skipped)."""
+    n_failed = sum(1 for v in values if v is None)
+    _check_judge_failures(n_failed, len(values), "scoring the train split")
+    pairs = [(h, v) for h, v in zip(human, values) if v is not None]
+    return agreement([p[0] for p in pairs], [p[1] for p in pairs]), n_failed
 
 
 def _trace_summary(trace) -> str:
@@ -272,6 +351,26 @@ def _trace_summary(trace) -> str:
     return (
         f"Request: {extract_request_from_trace(trace)}\n"
         f"Response: {extract_response_from_trace(trace)}"
+    )
+
+
+def _content_to_text(content: Any) -> str:
+    """Chat message content to text: plain strings pass through; Anthropic-style
+    responses return a LIST of blocks, so join the "text" ones (skip reasoning).
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        texts = [
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        if texts:
+            return "".join(texts)
+    raise MlflowException(
+        f"Model response contained no text content ({type(content).__name__}); "
+        "cannot extract the reply."
     )
 
 
@@ -288,10 +387,10 @@ def _ask_model(endpoint: str, prompt: str) -> str:
     if isinstance(resp, dict):
         # chat-completion shape from serving endpoints
         if resp.get("choices"):
-            return resp["choices"][0]["message"]["content"]
+            return _content_to_text(resp["choices"][0]["message"]["content"])
         if preds := resp.get("predictions"):
             pred = preds[0]
-            return pred.get("content") if isinstance(pred, dict) else str(pred)
+            return _content_to_text(pred.get("content")) if isinstance(pred, dict) else str(pred)
     return str(resp)
 
 
@@ -338,7 +437,9 @@ def _agent_optimize(
         )
 
     best_instructions = base_instructions
-    best_agreement = agreement(human_train, _judge_values(build(base_instructions), train_traces))
+    best_agreement, _ = _agreement_with_errors(
+        human_train, _judge_values(build(base_instructions), train_traces)
+    )
     log(f"Stage 5/5: baseline train agreement {best_agreement:.3f}")
     current = base_instructions
     for i in range(iterations):
@@ -346,7 +447,7 @@ def _agent_optimize(
         disagreements = [
             (_trace_summary(t), h, v)
             for t, h, v in zip(train_traces, human_train, values)
-            if h != v
+            if v is not None and h != v
         ]
         if not disagreements:
             log(f"iteration {i + 1}: no disagreements left on train; stopping")
@@ -357,7 +458,9 @@ def _agent_optimize(
         except MlflowException as e:
             log(f"iteration {i + 1}: candidate instructions invalid ({e}); stopping")
             break
-        candidate_agreement = agreement(human_train, _judge_values(candidate_judge, train_traces))
+        candidate_agreement, _ = _agreement_with_errors(
+            human_train, _judge_values(candidate_judge, train_traces)
+        )
         if candidate_agreement > best_agreement:
             best_instructions = candidate
             best_agreement = candidate_agreement
@@ -391,12 +494,6 @@ def _align_stage_five(client, experiment_id, name, state, labeled, force_realign
     human_train = [_human_label(t, name) for t in train_traces]
     human_test = [_human_label(t, name) for t in test_traces]
 
-    # registered MemAlign judges fetch episodic-memory traces by plain trace ID,
-    # which resolves only against the ACTIVE experiment on Databricks
-    from mlflow.genai.judges.alignment.evaluate import _ensure_active_experiment
-
-    _ensure_active_experiment(experiment_id)
-
     feedback_value_type = _feedback_value_type(state["value_type"], state.get("categories"))
     base_judge = make_judge(
         name=name,
@@ -427,7 +524,15 @@ def _align_stage_five(client, experiment_id, name, state, labeled, force_realign
             optimizer_kwargs["embedding_dim"] = state["embedding_dim"]
         optimizer = MemAlignOptimizer(**optimizer_kwargs)
         log(f"Stage 5/5: aligning with MemAlign over {len(train_traces)} train traces...")
-        aligned_judge = base_judge.align(train_traces, optimizer)
+        # The workspace-wide embedding QPS limit (REQUEST_LIMIT_EXCEEDED) needs
+        # a longer backoff to clear, so retry the whole MemAlign pass with
+        # slower exponential backoff.
+        aligned_judge = _with_retry(
+            lambda: base_judge.align(train_traces, optimizer),
+            attempts=6,
+            initial_delay=10.0,
+            max_delay=120.0,
+        )
         aligned_instructions = state["instructions"]  # memalign keeps instructions; memory changes
         kind = "memalign"
     else:
@@ -454,14 +559,21 @@ def _align_stage_five(client, experiment_id, name, state, labeled, force_realign
         )
         kind = "agent"
 
-    baseline_summary = summarize(
-        human_test, [_judge_values(base_judge, test_traces)], seed=state["seed"]
-    )
-    aligned_summary = summarize(
-        human_test, [_judge_values(aligned_judge, test_traces)], seed=state["seed"]
-    )
+    def _test_summary(judge):
+        """Summarize on the test split, skipping failed judge calls (None)."""
+        values = _judge_values(judge, test_traces)
+        n_failed = sum(1 for v in values if v is None)
+        _check_judge_failures(n_failed, len(values), "scoring the test split")
+        pairs = [(h, v) for h, v in zip(human_test, values) if v is not None]
+        summary = summarize([p[0] for p in pairs], [[p[1] for p in pairs]], seed=state["seed"])
+        summary["judge_errors"] = n_failed
+        return summary
+
+    baseline_summary = _test_summary(base_judge)
+    aligned_summary = _test_summary(aligned_judge)
     baseline_agreement = baseline_summary["agreement_mean"]
     aligned_agreement = aligned_summary["agreement_mean"]
+    judge_errors = baseline_summary["judge_errors"] + aligned_summary["judge_errors"]
     aligned_judge.register(name=name, experiment_id=experiment_id)
 
     report = {
@@ -469,6 +581,7 @@ def _align_stage_five(client, experiment_id, name, state, labeled, force_realign
         "n_test": len(test_traces),
         "baseline_test_agreement": baseline_agreement,
         "aligned_test_agreement": aligned_agreement,
+        "judge_errors": judge_errors,
         "message": (
             f"Aligned: test agreement {baseline_agreement:.3f} -> {aligned_agreement:.3f} "
             f"on {len(test_traces)} held-out test traces. The aligned judge is registered "
@@ -482,6 +595,7 @@ def _align_stage_five(client, experiment_id, name, state, labeled, force_realign
     run_id = save_state(client, experiment_id, name, state)
     client.log_metric(run_id, "baseline_test_agreement", float(baseline_agreement))
     client.log_metric(run_id, "aligned_test_agreement", float(aligned_agreement))
+    client.log_metric(run_id, "judge_errors", float(judge_errors))
     client.log_dict(
         run_id,
         {"base": state["instructions"], "aligned": aligned_instructions},

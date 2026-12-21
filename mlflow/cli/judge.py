@@ -162,6 +162,8 @@ def _format_summary(summary: dict[str, Any]) -> str:
         ],
         ["self-consistency", f"{summary['self_consistency']:.3f}"],
     ]
+    if summary.get("judge_errors"):
+        rows.append(["judge errors (skipped traces)", str(summary["judge_errors"])])
     if summary["pooled"].get("kappa") is not None:
         rows.append(["Cohen's kappa (pooled)", f"{summary['pooled']['kappa']:.3f}"])
     if summary["pooled"].get("mae") is not None:

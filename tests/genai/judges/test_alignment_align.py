@@ -13,7 +13,7 @@ from mlflow.genai.judges.alignment.align import (
     align_judge,
     make_split,
 )
-from mlflow.genai.judges.alignment.evaluate import _human_label
+from mlflow.genai.judges.alignment.evaluate import _human_label, _judge_values, evaluate_judge
 from mlflow.genai.judges.alignment.state import load_split, load_state, save_state
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from mlflow.tracking import MlflowClient
@@ -254,3 +254,183 @@ def test_align_no_traces_raises(local_store, patched_labeling, monkeypatch):
     monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: [])
     with pytest.raises(MlflowException, match="No traces found"):
         align_judge(local_store, "j", instructions="Rate {{ outputs }}")
+
+
+class _RateLimited(Exception):
+    pass
+
+
+def test_add_traces_retries_then_succeeds(local_store, patched_labeling, stub_stage5, monkeypatch):
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.time.sleep", lambda s: None)
+    session = patched_labeling.session
+    calls = {"n": 0}
+
+    def flaky_add(traces):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise _RateLimited("HTTPError: 429 RESOURCE_EXHAUSTED Too many requests")
+        session.added.extend(traces)
+
+    session.add_traces = flaky_add
+    traces = [_fake_trace(f"t{i}", labeled=(i < 12)) for i in range(20)]
+    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
+    result = align_judge(local_store, "j", instructions="Rate {{ outputs }}", min_labels=10)
+    assert result["status"] == "aligned"  # stage 5 stubbed
+    assert calls["n"] == 3
+    state = load_state(local_store, "j")
+    assert state["traces_added"] is True
+    assert len(session.added) == 20
+
+
+def test_add_traces_gives_up_but_continues_when_labels_exist(
+    local_store, patched_labeling, stub_stage5, monkeypatch
+):
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.time.sleep", lambda s: None)
+    session = patched_labeling.session
+
+    def always_rate_limited(traces):
+        raise _RateLimited("HTTPError: 429 RESOURCE_EXHAUSTED Too many requests")
+
+    session.add_traces = always_rate_limited
+    traces = [_fake_trace(f"t{i}", labeled=(i < 12)) for i in range(20)]
+    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
+    messages = []
+    result = align_judge(
+        local_store, "j", instructions="Rate {{ outputs }}", min_labels=10, log=messages.append
+    )
+    assert result["status"] == "aligned"  # stage 5 stubbed
+    assert any("review queue could not be populated" in m for m in messages)
+    state = load_state(local_store, "j")
+    assert "traces_added" not in state or not state["traces_added"]
+
+
+def test_add_traces_gives_up_and_raises_when_unlabeled(local_store, patched_labeling, monkeypatch):
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.time.sleep", lambda s: None)
+    session = patched_labeling.session
+
+    def always_rate_limited(traces):
+        raise _RateLimited("HTTPError: 429 RESOURCE_EXHAUSTED Too many requests")
+
+    session.add_traces = always_rate_limited
+    traces = [_fake_trace(f"t{i}") for i in range(20)]  # no labels
+    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
+    with pytest.raises(_RateLimited, match="RESOURCE_EXHAUSTED"):
+        align_judge(local_store, "j", instructions="Rate {{ outputs }}", min_labels=10)
+    state = load_state(local_store, "j")
+    assert "traces_added" not in state or not state["traces_added"]
+
+
+def test_add_traces_non_rate_limit_error_propagates_immediately(
+    local_store, patched_labeling, monkeypatch
+):
+    monkeypatch.setattr("mlflow.genai.judges.alignment.align.time.sleep", lambda s: None)
+    session = patched_labeling.session
+    calls = {"n": 0}
+
+    def other_error(traces):
+        calls["n"] += 1
+        raise ValueError("boom")
+
+    session.add_traces = other_error
+    traces = [_fake_trace(f"t{i}") for i in range(20)]
+    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
+    with pytest.raises(ValueError, match="boom"):
+        align_judge(local_store, "j", instructions="Rate {{ outputs }}", min_labels=10)
+    assert calls["n"] == 1
+
+
+class _BadResponse(Exception):
+    pass
+
+
+def test_judge_values_returns_none_for_bad_response():
+    def judge(*, trace):
+        if trace.info.trace_id == "t1":
+            raise _BadResponse("Failed to parse response from judge model")
+        return True
+
+    values = _judge_values(judge, [_fake_trace("t0"), _fake_trace("t1"), _fake_trace("t2")])
+    assert values == [True, None, True]
+
+
+def test_judge_values_parallel_preserves_order():
+    # more traces than the default thread pool exercises the parallel path
+    traces = [_fake_trace(f"t{i}") for i in range(12)]
+
+    def judge(*, trace):
+        if trace.info.trace_id == "t5":
+            raise _BadResponse("Failed to parse response from judge model")
+        return int(trace.info.trace_id[1:]) * 10
+
+    values = _judge_values(judge, traces)
+    assert values == [i * 10 for i in range(12) if i != 5][:5] + [None] + [
+        i * 10 for i in range(6, 12)
+    ]
+
+
+def test_evaluate_skips_bad_traces_and_counts_errors(local_store, monkeypatch):
+    traces = [_fake_trace(f"t{i}", labeled=True) for i in range(4)]
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.evaluate.search_traces", lambda *a, **kw: traces
+    )
+
+    class FlakyJudge:
+        def __call__(self, *, trace):
+            if trace.info.trace_id == "t1":
+                raise _BadResponse("Failed to parse response from judge model")
+            return True
+
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.evaluate.get_scorer", lambda **kw: FlakyJudge()
+    )
+    summary = evaluate_judge(local_store, "j", split="all", repeats=2, seed=0)
+    assert summary["judge_errors"] == 2  # one bad trace x two repeats
+    assert summary["n_traces"] == 3  # the bad trace is skipped in metrics
+    assert summary["agreement_mean"] == 1.0
+
+
+def test_evaluate_raises_when_majority_of_calls_fail(local_store, monkeypatch):
+    traces = [_fake_trace(f"t{i}", labeled=True) for i in range(4)]
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.evaluate.search_traces", lambda *a, **kw: traces
+    )
+
+    class BrokenJudge:
+        def __call__(self, *, trace):
+            if trace.info.trace_id != "t0":
+                raise _BadResponse("Failed to parse response from judge model")
+            return True
+
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.evaluate.get_scorer", lambda **kw: BrokenJudge()
+    )
+    # 3 of 4 traces fail on every repeat -> 6 of 8 calls, over half
+    with pytest.raises(MlflowException, match="judge calls failed"):
+        evaluate_judge(local_store, "j", split="all", repeats=2, seed=0)
+
+
+def test_active_experiment_set_before_first_labeling_call(
+    local_store, patched_labeling, monkeypatch
+):
+    # The Databricks labeling store resolves sessions against the ACTIVE
+    # experiment; align must set it before the first labeling call.
+    import mlflow.genai.labeling as labeling_mod
+    from mlflow.tracking.fluent import _get_experiment_id
+
+    seen = {}
+    session = patched_labeling.session
+    monkeypatch.setattr(
+        labeling_mod,
+        "create_labeling_session",
+        lambda **kw: (seen.setdefault("create", _get_experiment_id()), session)[1],
+    )
+    monkeypatch.setattr(
+        labeling_mod,
+        "get_labeling_session",
+        lambda run_id: (seen.setdefault("get", _get_experiment_id()), session)[1],
+    )
+    traces = [_fake_trace(f"t{i}") for i in range(20)]
+    monkeypatch.setattr(ALIGN_SEARCH, lambda *a, **kw: traces)
+    align_judge(local_store, "j", instructions="Rate {{ outputs }}", min_labels=10)
+    assert seen["create"] == local_store
+    assert seen["get"] == local_store
