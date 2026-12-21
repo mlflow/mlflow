@@ -1,4 +1,5 @@
 import collections
+import logging
 import subprocess
 import sys
 import threading
@@ -52,7 +53,10 @@ def start_model_server(tmp_path, monkeypatch, request):
             process.kill()
         process.wait(timeout=10)
     for thread in threading.enumerate():
-        if thread.name.startswith("mlflow_pyfunc_model_server_log_drainer_"):
+        if thread.name.startswith((
+            "mlflow_pyfunc_model_server_log_drainer_",
+            "mlflow_pyfunc_model_server_log_forwarder_",
+        )):
             thread.join(timeout=10)
     for process in processes:
         if process.stdout is not None:
@@ -132,6 +136,86 @@ def test_stdin_readiness_failure_without_captured_output(start_model_server):
     assert str(exc.value.__cause__) == "stdin server failed"
     assert processes[0].stdout is None
     assert processes[0].returncode is not None
+
+
+@pytest.fixture
+def blocked_server_logging():
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingHandler(logging.Handler):
+        def emit(self, record):
+            if record.msg == "[model server] %s":
+                started.set()
+                release.wait(timeout=30)
+
+    handler = BlockingHandler()
+    logger = mlflow.pyfunc._logger
+    logger.addHandler(handler)
+    try:
+        yield started, release
+    finally:
+        release.set()
+        logger.removeHandler(handler)
+        handler.close()
+
+
+def test_startup_output_is_drained_when_log_handler_blocks(
+    start_model_server, blocked_server_logging, tmp_path
+):
+    start, processes = start_model_server
+    logging_started, _ = blocked_server_logging
+    ready = tmp_path / "ready"
+    code = (
+        "import os,pathlib,time; os.write(1, b'x' * 1_000_000); "
+        f"pathlib.Path({str(ready)!r}).touch(); time.sleep(60)"
+    )
+
+    def wait_ready(self, **kwargs):
+        assert logging_started.wait(timeout=5)
+        deadline = time.monotonic() + 5
+        while not ready.exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("blocked logging prevented readiness")
+            time.sleep(0.01)
+
+    model = start(code, wait_ready)
+    assert model.pid == processes[0].pid
+    assert ready.exists()
+
+
+def test_blocked_logging_keeps_draining_with_bounded_forwarding(blocked_server_logging, caplog):
+    logging_started, release_logging = blocked_server_logging
+    forwarder_prefix = "mlflow_pyfunc_model_server_log_forwarder_"
+    tail = collections.deque(maxlen=64)
+    drained = threading.Event()
+
+    def drain():
+        mlflow.pyfunc._drain_server_output(BytesIO(b"x" * 1_000_000 + b"final output\n"), tail)
+        drained.set()
+
+    with caplog.at_level("INFO", logger=mlflow.pyfunc.__name__):
+        thread = threading.Thread(target=drain, name="test_blocked_log_drainer")
+        thread.start()
+        try:
+            assert logging_started.wait(timeout=5)
+            assert drained.wait(timeout=2)
+            assert "".join(tail).endswith("final output\n")
+            assert len("".join(tail)) <= 64 * 4096
+        finally:
+            release_logging.set()
+            thread.join(timeout=5)
+            for forwarder in threading.enumerate():
+                if forwarder.name.startswith(forwarder_prefix):
+                    forwarder.join(timeout=5)
+
+    forwarded = [r for r in caplog.records if r.msg == "[model server] %s"]
+    assert len(forwarded) <= 65
+    dropped = [r for r in caplog.records if "Dropped %s model server output chunks" in r.msg]
+    assert len(dropped) == 1
+    assert dropped[0].args[0] > 0
+    assert not thread.is_alive()
+    assert not any(t.name.startswith(forwarder_prefix) for t in threading.enumerate())
 
 
 @pytest.mark.parametrize(

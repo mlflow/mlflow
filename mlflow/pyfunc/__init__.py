@@ -402,6 +402,7 @@ import inspect
 import json
 import logging
 import os
+import queue
 import shutil
 import signal
 import subprocess
@@ -1285,14 +1286,48 @@ def _drain_server_output(server_stdout, output_tail=None):
     if hasattr(server_stdout, "reconfigure"):
         server_stdout.reconfigure(errors="replace")
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-    while True:
-        line = server_stdout.readline(4096)
-        if decoded := (decoder.decode(line, final=not line) if isinstance(line, bytes) else line):
-            if output_tail is not None:
-                output_tail.append(decoded)
-            _logger.info("[model server] %s", decoded.rstrip())
-        if not line:
-            break
+    output_queue = queue.Queue(maxsize=64)
+    output_finished = threading.Event()
+    dropped_chunks = 0
+
+    def forward_output():
+        while not output_finished.is_set() or not output_queue.empty():
+            try:
+                output = output_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            _logger.info("[model server] %s", output.rstrip())
+        if dropped_chunks:
+            _logger.warning(
+                "Dropped %s model server output chunks because log forwarding was too slow.",
+                dropped_chunks,
+            )
+
+    logging_thread = threading.Thread(
+        target=forward_output,
+        daemon=True,
+        name=f"mlflow_pyfunc_model_server_log_forwarder_{uuid.uuid4().hex[:8]}",
+    )
+    logging_thread.start()
+    try:
+        while True:
+            line = server_stdout.readline(4096)
+            if decoded := (
+                decoder.decode(line, final=not line) if isinstance(line, bytes) else line
+            ):
+                if output_tail is not None:
+                    output_tail.append(decoded)
+                try:
+                    output_queue.put_nowait(decoded)
+                except queue.Full:
+                    # Diagnostics retain the latest output even when forwarded chunks are dropped.
+                    dropped_chunks += 1
+            if not line:
+                break
+    finally:
+        output_finished.set()
+        # A blocked handler must not delay stdout cleanup indefinitely.
+        logging_thread.join(timeout=1)
 
 
 def _load_model_or_server(
