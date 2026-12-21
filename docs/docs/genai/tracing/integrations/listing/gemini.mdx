@@ -224,6 +224,16 @@ for chunk in client.models.generate_content_stream(
 
 If you stop reading the stream early, the trace is still logged with the chunks received so far.
 
+## Interactions API
+
+MLflow supports tracing the [Interactions API](https://ai.google.dev/gemini-api/docs/interactions-overview) of the Gemini SDK (Python only). This requires `google-genai` 2.9.0 or later. Synchronous, asynchronous, and streaming calls to `client.interactions.create` are supported.
+
+```python
+interaction = client.interactions.create(model="gemini-helium", input="The opposite of hot is")
+```
+
+If you pass `stream=True`, the trace output contains the complete interaction assembled from the streamed events, while the individual events are displayed in the `Events` tab.
+
 ## Async
 
 MLflow Tracing supports asynchronous API of the Gemini SDK since MLflow 3.2.0. The usage is same as the synchronous API.
