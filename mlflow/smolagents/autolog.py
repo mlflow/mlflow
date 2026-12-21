@@ -140,6 +140,15 @@ def _get_model_attributes(instance):
 
 def _parse_usage(output: Any) -> dict[str, int] | None:
     try:
+        # smolagents models report usage in `ChatMessage.token_usage`. `raw` holds the
+        # provider response, which only some models expose as an object with `usage`.
+        if isinstance(output, dict) and (token_usage := output.get("token_usage")):
+            return {
+                TokenUsageKey.INPUT_TOKENS: token_usage.input_tokens,
+                TokenUsageKey.OUTPUT_TOKENS: token_usage.output_tokens,
+                TokenUsageKey.TOTAL_TOKENS: token_usage.total_tokens,
+            }
+
         if isinstance(output, dict) and "raw" in output:
             output = output["raw"]
 
