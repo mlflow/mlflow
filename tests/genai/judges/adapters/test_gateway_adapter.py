@@ -35,7 +35,7 @@ from mlflow.genai.judges.adapters.gateway_adapter import (
 from mlflow.genai.judges.adapters.utils import ChatCompletionError, is_context_window_error
 from mlflow.genai.judges.utils.tool_calling_utils import _remove_oldest_tool_call_pair
 from mlflow.genai.scorers import scorer
-from mlflow.genai.scorers.base import Scorer
+from mlflow.genai.scorers.base import Scorer, make_scorer_ensemble
 from mlflow.genai.utils.gateway_utils import GatewayConfig, gateway_caller
 from mlflow.metrics.genai.model_utils import _get_provider_instance, _MlflowGatewayProvider
 from mlflow.types.llm import ChatMessage
@@ -1975,3 +1975,79 @@ def test_custom_scorer_catching_gateway_errors_keeps_native_retries(decorated, r
             assert "Temporarily unavailable" in result.error.error_message
         assert post.call_count == (2 if recovers else 3)
         assert inner_sleep.call_count == (1 if recovers else 2)
+
+
+@pytest.mark.parametrize("decorated", [False, True])
+@pytest.mark.parametrize("ensemble", [False, True])
+@pytest.mark.parametrize("recovers", [False, True])
+def test_custom_scorer_uncaught_gateway_error_uses_single_retry_budget(
+    decorated, ensemble, recovers
+):
+    failure = mock.Mock(status_code=429)
+    failure.json.return_value = {"error": {"message": "Temporarily unavailable"}}
+    success = mock.Mock(status_code=200)
+    success.json.return_value = _chat_response("yes")
+
+    def judge(outputs):
+        result = GatewayAdapter()._invoke_and_handle_tools(
+            provider="openai",
+            model_name="gpt-4",
+            messages=[ChatMessage(role="user", content=outputs)],
+            trace=None,
+            num_retries=2,
+        )
+        return result.response == "yes"
+
+    class CustomScorer(Scorer):
+        name: str = "custom"
+
+        def __call__(self, outputs):
+            return judge(outputs)
+
+    reduced_feedbacks = []
+
+    def tolerant(feedbacks):
+        reduced_feedbacks.extend(feedbacks)
+        return any(feedback.value is True for feedback in feedbacks)
+
+    custom = scorer(judge) if decorated else CustomScorer()
+    if ensemble:
+        custom = make_scorer_ensemble(name="tolerant", scorers=[custom], ensemble_fn=tolerant)
+    sleeps = []
+    with (
+        eval_retry_context(),
+        mock.patch("mlflow.genai.judges.adapters.utils._sleep_with_backoff") as inner_sleep,
+        mock.patch(
+            "mlflow.genai.judges.adapters.gateway_adapter._get_provider_instance",
+            return_value=_mock_provider(),
+        ),
+        mock.patch(
+            "mlflow.genai.judges.adapters.utils.requests.post",
+            side_effect=[failure, failure, success] if recovers else [failure] * 9,
+        ) as post,
+    ):
+        if recovers or ensemble:
+            result = call_with_retry(
+                lambda: custom.run(outputs="evaluate this"),
+                NoOpRateLimiter(),
+                max_retries=2,
+                sleep=sleeps.append,
+            )
+            assert (result.value if ensemble else result) is recovers
+        else:
+            with pytest.raises(MlflowException, match="Temporarily unavailable"):
+                call_with_retry(
+                    lambda: custom.run(outputs="evaluate this"),
+                    NoOpRateLimiter(),
+                    max_retries=2,
+                    sleep=sleeps.append,
+                )
+    assert post.call_count == 3
+    assert inner_sleep.call_count == 2
+    assert sleeps == []
+    if ensemble:
+        assert len(reduced_feedbacks) == 1
+        if recovers:
+            assert reduced_feedbacks[0].value is True
+        else:
+            assert "Temporarily unavailable" in reduced_feedbacks[0].error.error_message

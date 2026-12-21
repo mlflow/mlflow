@@ -109,6 +109,7 @@ class ChatCompletionError(Exception):
         is_context_window_error: bool = False,
         endpoint: str | None = None,
         other_url_failure: str | None = None,
+        rate_limit_retries_exhausted: bool = False,
     ):
         self.status_code = status_code
         self.message = message
@@ -118,6 +119,8 @@ class ChatCompletionError(Exception):
         # Set when the request was also sent to a second URL (the judge base_url or its fallback
         # endpoint) that did not answer, e.g. "http://host/v1/chat/completions returned HTTP 404".
         self.other_url_failure = other_url_failure
+        # Retry contexts may unwind before the error reaches evaluation or an ensemble.
+        self.rate_limit_retries_exhausted = rate_limit_retries_exhausted
         super().__init__(message)
 
 
@@ -125,14 +128,18 @@ def _should_propagate_gateway_rate_limit_error(exc: BaseException) -> bool:
     if not is_gateway_rate_limit_retries_disabled():
         return False
 
-    # Only this transport has yielded its inner retries to evaluation.
+    error = _get_gateway_rate_limit_error(exc)
+    return error is not None and not error.rate_limit_retries_exhausted
+
+
+def _get_gateway_rate_limit_error(exc: BaseException) -> ChatCompletionError | None:
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
         if isinstance(exc, ChatCompletionError) and exc.status_code == 429:
-            return True
+            return exc
         exc = exc.__cause__
-    return False
+    return None
 
 
 def redact_url(url: str) -> str:
@@ -327,6 +334,9 @@ def send_chat_request(
                     message=_safe_parse_error(resp),
                     endpoint=endpoint,
                     other_url_failure=other_url_failure,
+                    rate_limit_retries_exhausted=(
+                        resp.status_code == 429 and not is_gateway_rate_limit_retries_disabled()
+                    ),
                 )
                 if attempt < num_retries and not (
                     resp.status_code == 429 and is_gateway_rate_limit_retries_disabled()

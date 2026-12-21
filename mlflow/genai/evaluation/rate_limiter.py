@@ -251,6 +251,9 @@ def call_with_retry(
     max_retries: int,
     sleep: Callable[[float], None] = time.sleep,
 ) -> object:
+    # Lazy import avoids the evaluation -> judges import cycle.
+    from mlflow.genai.judges.adapters.utils import _get_gateway_rate_limit_error
+
     last_exc = None
     for attempt in range(max_retries + 1):
         rate_limiter.acquire()
@@ -261,6 +264,9 @@ def call_with_retry(
                 raise
             last_exc = e
             rate_limiter.report_throttle()
+            gateway_error = _get_gateway_rate_limit_error(e)
+            if gateway_error is not None and gateway_error.rate_limit_retries_exhausted:
+                raise
             if attempt < max_retries:
                 delay = min(2**attempt, 60)
                 _logger.info(
