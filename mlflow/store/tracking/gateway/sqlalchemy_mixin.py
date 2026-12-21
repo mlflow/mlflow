@@ -1370,7 +1370,16 @@ class SqlAlchemyGatewayStoreMixin:
                     "GatewayEndpoint",
                 )
 
-            sql_budget_policy.last_updated_at = get_current_time_millis()
+            # Redis orders committed edits by this value. Evaluate against the stored row
+            # atomically, so equal or slower server clocks cannot regress the revision.
+            current_time = get_current_time_millis()
+            sql_budget_policy.last_updated_at = case(
+                (
+                    SqlGatewayBudgetPolicy.last_updated_at >= current_time,
+                    SqlGatewayBudgetPolicy.last_updated_at + 1,
+                ),
+                else_=current_time,
+            )
             if updated_by is not None:
                 sql_budget_policy.last_updated_by = updated_by
 

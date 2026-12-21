@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -1101,6 +1102,27 @@ def test_calculate_existing_cost_skips_sliding_windows():
 
     assert calculate_existing_cost_for_windows(store, windows) == {}
     store.sum_gateway_trace_cost.assert_not_called()
+
+
+def test_refresh_discards_fixed_history_read_before_a_duration_edit():
+    policy = _make_policy()
+    updated = replace(
+        policy,
+        duration=BudgetDuration(unit=BudgetDurationUnit.HOURS, value=2),
+        last_updated_at=1,
+    )
+    tracker = get_budget_tracker()
+    store = _make_store(policies=[policy])
+
+    def read_old_history(**kwargs):
+        tracker.refresh_policies([updated])
+        return 150.0
+
+    store.sum_gateway_trace_cost.side_effect = read_old_history
+    maybe_refresh_budget_policies(store)
+    window = tracker._get_window_info("bp-test")
+    assert window.policy == updated
+    assert window.cumulative_spend == 0.0
 
 
 def test_calculate_existing_bucket_cost_queries_the_sliding_window():

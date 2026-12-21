@@ -1013,3 +1013,137 @@ def test_redis_sliding_window_expires_after_its_newest_bucket_ages_out():
     ttl = tracker._client.ttl("mlflow:budget:window:bp-test")
     # The newest bucket (12:00-12:01) ages out at 13:01, plus an hour of grace.
     assert 61 * 60 + 3600 - 60 < ttl <= 61 * 60 + 3600
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            {"target_scope": BudgetTargetScope.ENDPOINT, "target_value": "ep-old"},
+            {"target_value": "ep-new"},
+        ),
+        (
+            {"target_scope": BudgetTargetScope.USER, "target_value": "alice"},
+            {"target_value": "bob"},
+        ),
+        (
+            {"target_scope": BudgetTargetScope.WORKSPACE, "workspace": "ws-old"},
+            {"workspace": "ws-new"},
+        ),
+        ({}, {"target_scope": BudgetTargetScope.WORKSPACE, "workspace": "ws-new"}),
+    ],
+)
+def test_redis_sliding_retarget_discards_previous_spend_and_history(before, after):
+    tracker = _make_tracker()
+    old = _revised(_sliding_policy(**before), 1)
+    new = _revised(old, 2, **after)
+    history = SlidingWindowHistory(policy=old, bucket_spend={_ms(_NOW): 60.0})
+    with _clock(_NOW):
+        tracker.refresh_policies([old])
+        tracker.backfill_bucket_spend([history])
+        tracker.refresh_policies([new])
+        assert tracker._get_window_info("bp-test").cumulative_spend == 0.0
+        assert tracker.backfill_bucket_spend([history]) == []
+        assert tracker._get_window_info("bp-test").cumulative_spend == 0.0
+        tracker.backfill_bucket_spend([
+            SlidingWindowHistory(policy=new, bucket_spend={_ms(_NOW): 10.0})
+        ])
+        assert tracker._get_window_info("bp-test").cumulative_spend == 10.0
+
+
+@pytest.mark.parametrize("window_type", [BudgetWindowType.FIXED, BudgetWindowType.SLIDING])
+def test_redis_cached_alert_policy_reloads_before_rejection(window_type):
+    newer, stale = _make_shared_trackers()
+    old = _revised(_make_policy(window_type=window_type, duration=_ONE_HOUR), 1)
+    new = _revised(old, 2, budget_action=BudgetAction.REJECT)
+    with _clock(_NOW):
+        stale.refresh_policies([old])
+        newer.record_cost(150.0)
+        newer.refresh_policies([new])
+        rejected, window = stale.should_reject_request()
+    assert rejected is True
+    assert window.policy.budget_action == BudgetAction.REJECT
+
+
+def test_redis_cached_target_reloads_before_recording_newly_matching_cost():
+    newer, stale = _make_shared_trackers()
+    old = _revised(
+        _sliding_policy(target_scope=BudgetTargetScope.ENDPOINT, target_value="ep-old"), 1
+    )
+    new = _revised(old, 2, target_value="ep-new")
+    with _clock(_NOW):
+        stale.refresh_policies([old])
+        newer.refresh_policies([new])
+        stale.record_cost(60.0, endpoint_id="ep-new")
+        rejected, window = newer.should_reject_request(endpoint_id="ep-new")
+    assert rejected is True
+    assert window.cumulative_spend == 60.0
+
+
+def test_redis_fixed_record_retries_a_policy_edit_between_ensure_and_increment(monkeypatch):
+    from mlflow.gateway.budget_tracker.redis import _RECORD_COST_LUA
+
+    newer, stale = _make_shared_trackers()
+    old = _revised(_make_policy(duration=_ONE_HOUR), 1)
+    new = _revised(old, 2, window_type=BudgetWindowType.SLIDING)
+    evaluate = stale._client.eval
+    edited = False
+
+    def interleave_edit(script, *args):
+        nonlocal edited
+        if script == _RECORD_COST_LUA and not edited:
+            edited = True
+            newer.refresh_policies([new])
+            newer.record_cost(30.0)
+        return evaluate(script, *args)
+
+    with _clock(_NOW):
+        stale.refresh_policies([old])
+        # Run both real Lua scripts, inserting a second worker's edit at this boundary.
+        monkeypatch.setattr(stale._client, "eval", interleave_edit)
+        stale.record_cost(10.0)
+        window = newer._get_window_info("bp-test")
+    assert edited
+    assert window.policy.window_type == BudgetWindowType.SLIDING
+    assert window.cumulative_spend == 40.0
+
+
+def test_redis_fixed_backfill_does_not_mutate_a_reconfigured_window(monkeypatch):
+    from mlflow.gateway.budget_tracker.redis import _BACKFILL_SPEND_LUA
+
+    newer, stale = _make_shared_trackers()
+    old = _revised(_make_policy(duration=_ONE_HOUR, budget_amount=1000.0), 1)
+    new = _revised(old, 2, window_type=BudgetWindowType.SLIDING, budget_amount=50.0)
+    evaluate = stale._client.eval
+    edited = False
+
+    def interleave_edit(script, *args):
+        nonlocal edited
+        if script == _BACKFILL_SPEND_LUA and not edited:
+            edited = True
+            newer.refresh_policies([new])
+            assert len(newer.record_cost(60.0)) == 1
+        return evaluate(script, *args)
+
+    with _clock(_NOW):
+        stale.refresh_policies([old])
+        # Preserve real storage while scheduling the edit after backfill reads its policy.
+        monkeypatch.setattr(stale._client, "eval", interleave_edit)
+        assert stale.backfill_spend({"bp-test": 500.0}) == []
+        assert newer.record_cost(10.0) == []
+        window = newer._get_window_info("bp-test")
+    assert edited
+    assert window.cumulative_spend == 70.0
+
+
+def test_redis_fixed_backfill_retries_compatible_history_with_the_current_limit():
+    newer, stale = _make_shared_trackers()
+    old = _revised(_make_policy(duration=_ONE_HOUR), 1)
+    new = _revised(old, 2, budget_amount=50.0)
+    with _clock(_NOW):
+        snapshots = stale.refresh_policies([old])
+        newer.refresh_policies([new])
+        crossed = stale.backfill_spend({"bp-test": 60.0}, windows=snapshots)
+    assert len(crossed) == 1
+    assert crossed[0].cumulative_spend == 60.0
+    assert crossed[0].policy.budget_amount == 50.0

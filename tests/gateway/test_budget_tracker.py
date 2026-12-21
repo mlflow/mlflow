@@ -1,3 +1,4 @@
+import dataclasses
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -1287,3 +1288,39 @@ def test_sliding_month_bucket_expiry_grows_and_never_precedes_a_month(year):
         for instant_ms in (bucket_start_ms, bucket_start_ms + width_ms - 1):
             instant = datetime.fromtimestamp(instant_ms / 1000, tz=timezone.utc)
             assert expiry >= _one_calendar_month_after(instant)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            {"target_scope": BudgetTargetScope.ENDPOINT, "target_value": "ep-old"},
+            {"target_value": "ep-new"},
+        ),
+        (
+            {"target_scope": BudgetTargetScope.USER, "target_value": "alice"},
+            {"target_value": "bob"},
+        ),
+        (
+            {"target_scope": BudgetTargetScope.WORKSPACE, "workspace": "ws-old"},
+            {"workspace": "ws-new"},
+        ),
+        ({}, {"target_scope": BudgetTargetScope.WORKSPACE, "workspace": "ws-new"}),
+    ],
+)
+def test_sliding_retarget_discards_previous_spend_and_history(before, after):
+    tracker = InMemoryBudgetTracker()
+    old = _sliding_policy(**before)
+    new = dataclasses.replace(old, last_updated_at=1, **after)
+    history = SlidingWindowHistory(policy=old, bucket_spend={_ms(_NOW): 60.0})
+    with _clock(_NOW):
+        tracker.refresh_policies([old])
+        tracker.backfill_bucket_spend([history])
+        tracker.refresh_policies([new])
+        assert tracker._get_window_info("bp-test").cumulative_spend == 0.0
+        assert tracker.backfill_bucket_spend([history]) == []
+        assert tracker._get_window_info("bp-test").cumulative_spend == 0.0
+        tracker.backfill_bucket_spend([
+            SlidingWindowHistory(policy=new, bucket_spend={_ms(_NOW): 10.0})
+        ])
+        assert tracker._get_window_info("bp-test").cumulative_spend == 10.0

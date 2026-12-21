@@ -22,6 +22,7 @@ from mlflow.gateway.budget_tracker import (
     _sliding_bucket_start_ms,
     _sliding_bucket_width_ms,
     _to_epoch_ms,
+    _window_spend_config,
 )
 
 
@@ -62,12 +63,11 @@ class InMemoryBudgetTracker(BudgetTracker):
                 existing = self._windows.get(pid)
 
                 if policy.window_type == BudgetWindowType.SLIDING:
-                    # Buckets are sized from the duration, so they only carry over while
-                    # the duration is unchanged.
+                    # Preserve buckets only while their width and trace filters match.
                     if (
                         existing
                         and _is_sliding(existing)
-                        and existing.policy.duration == policy.duration
+                        and _window_spend_config(existing.policy) == _window_spend_config(policy)
                     ):
                         existing.policy = policy
                         window = existing
@@ -209,7 +209,9 @@ class InMemoryBudgetTracker(BudgetTracker):
 
         return False, None
 
-    def backfill_spend(self, spend_by_policy: dict[str, float]) -> list[BudgetWindow]:
+    def backfill_spend(
+        self, spend_by_policy: dict[str, float], *, windows: list[BudgetWindow] | None = None
+    ) -> list[BudgetWindow]:
         """Sync cumulative spend on windows from authoritative trace data.
 
         Uses max(current, db_value) so that in-process spend recorded since
@@ -219,12 +221,24 @@ class InMemoryBudgetTracker(BudgetTracker):
             Windows whose limit this sync crossed for the first time.
         """
         newly_exceeded: list[BudgetWindow] = []
+        snapshots = {w.policy.budget_policy_id: w for w in windows or []}
 
         with self._lock:
             for budget_policy_id, spend in spend_by_policy.items():
                 window = self._windows.get(budget_policy_id)
                 if window is None or _is_sliding(window):
                     continue
+                if windows is not None:
+                    snapshot = snapshots.get(budget_policy_id)
+                    if (
+                        snapshot is None
+                        or snapshot.policy.last_updated_at != window.policy.last_updated_at
+                        or _window_spend_config(snapshot.policy)
+                        != _window_spend_config(window.policy)
+                        or snapshot.window_start != window.window_start
+                        or snapshot.window_end != window.window_end
+                    ):
+                        continue
                 was_exceeded = window.exceeded
                 window.cumulative_spend = max(window.cumulative_spend, spend)
                 window.exceeded = window.cumulative_spend >= window.policy.budget_amount
@@ -250,9 +264,8 @@ class InMemoryBudgetTracker(BudgetTracker):
                 window = self._windows.get(history.policy.budget_policy_id)
                 if window is None or not _is_sliding(window):
                     continue
-                # Read for another duration, the buckets have another width; merging them
-                # would count the same spend under two bucket keys.
-                if history.policy.duration != window.policy.duration:
+                # Another width or trace filter describes different spend.
+                if _window_spend_config(history.policy) != _window_spend_config(window.policy):
                     continue
                 # Age out first: a flag set by spend that has since aged out must not hide
                 # a crossing made by the seeded spend.

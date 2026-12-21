@@ -2528,6 +2528,28 @@ def test_update_budget_policy_not_found_raises(store: SqlAlchemyStore):
         )
 
 
+def test_update_budget_policy_revision_increases_when_clock_does_not(store: SqlAlchemyStore):
+    with mock.patch(
+        "mlflow.store.tracking.gateway.sqlalchemy_mixin.get_current_time_millis",
+        side_effect=[2000, 2000, 1000],
+    ):
+        created = store.create_budget_policy(
+            budget_unit=BudgetUnit.USD,
+            budget_amount=100.0,
+            duration=BudgetDuration(unit=BudgetDurationUnit.HOURS, value=1),
+            target_scope=BudgetTargetScope.GLOBAL,
+            budget_action=BudgetAction.ALERT,
+        )
+        same_clock = store.update_budget_policy(created.budget_policy_id, budget_amount=200.0)
+        assert same_clock.last_updated_at == 2001
+        assert store.get_budget_policy(created.budget_policy_id).last_updated_at == 2001
+        slower_clock = store.update_budget_policy(created.budget_policy_id, budget_amount=300.0)
+    assert slower_clock.last_updated_at == 2002
+    persisted = store.get_budget_policy(created.budget_policy_id)
+    assert persisted.last_updated_at == 2002
+    assert persisted.budget_amount == 300.0
+
+
 def test_delete_budget_policy(store: SqlAlchemyStore):
     created = store.create_budget_policy(
         budget_unit=BudgetUnit.USD,

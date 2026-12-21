@@ -107,8 +107,8 @@ class BudgetWindow:
 class SlidingWindowHistory:
     """Spend per bucket of a sliding window, read from trace history for one policy version.
 
-    The buckets are only meaningful for the duration they were read with, so the policy
-    travels with them and trackers drop them once the window's policy no longer matches.
+    The buckets are only meaningful for the duration and target they were read with, so
+    the policy travels with them and trackers drop incompatible history after edits.
     """
 
     policy: GatewayBudgetPolicy
@@ -200,7 +200,9 @@ class BudgetTracker(ABC):
         """
 
     @abstractmethod
-    def backfill_spend(self, spend_by_policy: dict[str, float]) -> list[BudgetWindow]:
+    def backfill_spend(
+        self, spend_by_policy: dict[str, float], *, windows: list[BudgetWindow] | None = None
+    ) -> list[BudgetWindow]:
         """Set cumulative spend on windows from historical data.
 
         Used to seed newly created windows with spend from trace data
@@ -208,6 +210,8 @@ class BudgetTracker(ABC):
 
         Args:
             spend_by_policy: Dict mapping budget_policy_id to historical spend amount.
+            windows: Window snapshots used to read history, if available. Incompatible
+                history is discarded after a policy edit or window rollover.
 
         Returns:
             List of windows that were newly exceeded (the seeded spend carried them past
@@ -411,6 +415,21 @@ def _advance_sliding_window(window: BudgetWindow, now: datetime) -> int:
     window.cumulative_spend = sum(window.bucket_spend.values())
     window.exceeded = window.exceeded and window.cumulative_spend >= window.policy.budget_amount
     return cutoff_ms
+
+
+def _window_spend_config(
+    policy: GatewayBudgetPolicy,
+) -> tuple[str, int, str, str | None, str | None]:
+    """Configuration that determines which requests and buckets a window counts."""
+    return (
+        policy.duration.unit.value,
+        policy.duration.value,
+        policy.target_scope.value,
+        policy.workspace if policy.target_scope == BudgetTargetScope.WORKSPACE else None,
+        policy.target_value
+        if policy.target_scope in (BudgetTargetScope.ENDPOINT, BudgetTargetScope.USER)
+        else None,
+    )
 
 
 def _policy_applies(

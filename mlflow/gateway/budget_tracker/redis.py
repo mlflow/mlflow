@@ -35,6 +35,7 @@ from mlflow.gateway.budget_tracker import (
     _sliding_bucket_width_ms,
     _sliding_window_cutoff_ms,
     _to_epoch_ms,
+    _window_spend_config,
 )
 
 _logger = logging.getLogger(__name__)
@@ -64,8 +65,9 @@ local duration_unit = ARGV[4]
 local duration_value = ARGV[5]
 local revision = tonumber(ARGV[6])
 
+local policy_revision = tonumber(redis.call('HGET', KEYS[2], 'revision') or '-1')
 local stored_revision = tonumber(redis.call('HGET', wkey, 'policy_revision'))
-if stored_revision and revision < stored_revision then
+if revision < policy_revision or (stored_revision and revision < stored_revision) then
     return {0, '0.0', '0', 1}
 end
 
@@ -99,12 +101,21 @@ return {1, '0.0', '0', 0}
 """
 
 # Lua script: atomically increment spend and flip the exceeded flag exactly
-# once. Returns [new_spend, just_flipped] where just_flipped is 1 if this
+# once. Returns [new_spend, just_flipped, stale] where just_flipped is 1 if this
 # call was the one that transitioned exceeded from 0 to 1.
 _RECORD_COST_LUA = """
 local wkey = KEYS[1]
 local cost = tonumber(ARGV[1])
 local limit = tonumber(ARGV[2])
+
+if redis.call('HGET', KEYS[2], 'revision') ~= ARGV[3]
+    or redis.call('HGET', wkey, 'policy_revision') ~= ARGV[3]
+    or redis.call('HGET', wkey, 'window_type') == 'SLIDING'
+    or redis.call('HGET', wkey, 'duration_unit') ~= ARGV[4]
+    or redis.call('HGET', wkey, 'duration_value') ~= ARGV[5]
+    or redis.call('HGET', wkey, 'window_start') ~= ARGV[6] then
+    return {'0', 0, 1}
+end
 
 local new_spend = redis.call('HINCRBYFLOAT', wkey, 'cumulative_spend', cost)
 new_spend = tonumber(new_spend)
@@ -113,11 +124,11 @@ if new_spend >= limit then
     local was_exceeded = redis.call('HGET', wkey, 'exceeded')
     if was_exceeded ~= '1' then
         redis.call('HSET', wkey, 'exceeded', '1')
-        return {tostring(new_spend), 1}
+        return {tostring(new_spend), 1, 0}
     end
 end
 
-return {tostring(new_spend), 0}
+return {tostring(new_spend), 0, 0}
 """
 
 
@@ -143,7 +154,7 @@ def _window_duration_matches(stored: dict[str, str], policy: GatewayBudgetPolicy
 # counter, which un-sets exceeded, lets the same window alert twice as live spend
 # re-crosses the limit, and drops a REJECT policy below its limit until it does.
 #
-# Returns {flipped, cumulative_spend, window_start, window_end} so the caller can
+# Returns {flipped, cumulative_spend, window_start, window_end, stale} so the caller can
 # build the window from this same atomic read rather than a second round-trip that
 # could observe a rolled window.
 _BACKFILL_SPEND_LUA = """
@@ -151,8 +162,13 @@ local wkey = KEYS[1]
 local spend = tonumber(ARGV[1])
 local limit = tonumber(ARGV[2])
 
-if redis.call('EXISTS', wkey) == 0 then
-    return {0, '0', '', ''}
+if redis.call('HGET', KEYS[2], 'revision') ~= ARGV[3]
+    or redis.call('HGET', wkey, 'policy_revision') ~= ARGV[3]
+    or redis.call('HGET', wkey, 'window_type') == 'SLIDING'
+    or redis.call('HGET', wkey, 'duration_unit') ~= ARGV[4]
+    or redis.call('HGET', wkey, 'duration_value') ~= ARGV[5]
+    or redis.call('HGET', wkey, 'window_start') ~= ARGV[6] then
+    return {0, '0', '', '', 1}
 end
 
 local was_exceeded = redis.call('HGET', wkey, 'exceeded')
@@ -176,6 +192,7 @@ return {
     tostring(new_spend),
     redis.call('HGET', wkey, 'window_start'),
     redis.call('HGET', wkey, 'window_end'),
+    0,
 }
 """
 
@@ -188,12 +205,12 @@ return {
 # Buckets that start before the cutoff have aged out and are deleted.
 #
 # ARGV: duration_unit, duration_value, bucket_width_ms, cutoff_ms, limit, ttl,
-# policy_revision, mode, ... where mode is one of:
+# policy_revision, mode, spend_config, ... where mode is one of:
 #   'check'    - never create or reset the window: one that is missing or written under
 #                another config reads as empty
 #   'ensure'   - create or reset the window if needed
-#   'record'   - also add ARGV[10] to the bucket starting at ARGV[9]
-#   'backfill' - also raise each (bucket_start, spend) pair in ARGV[9..] to at least
+#   'record'   - also add ARGV[11] to the bucket starting at ARGV[10]
+#   'backfill' - also raise each (bucket_start, spend) pair in ARGV[10..] to at least
 #                that spend, taking max(stored, seeded) like _BACKFILL_SPEND_LUA
 #
 # As in _ENSURE_WINDOW_LUA, a caller holding an older version of the policy than the one
@@ -218,18 +235,21 @@ local ttl = tonumber(ARGV[6])
 local revision = tonumber(ARGV[7])
 local mode = ARGV[8]
 
+local policy_revision = tonumber(redis.call('HGET', KEYS[2], 'revision') or '-1')
 local stored_revision = tonumber(redis.call('HGET', wkey, 'policy_revision'))
-if stored_revision and revision < stored_revision then
+if revision < policy_revision or (stored_revision and revision < stored_revision) then
     return {0, 0, '0', {}, 1}
 end
 
 local created = 0
 local config = redis.call(
-    'HMGET', wkey, 'window_type', 'duration_unit', 'duration_value', 'bucket_width_ms')
+    'HMGET', wkey, 'window_type', 'duration_unit', 'duration_value', 'bucket_width_ms',
+    'spend_config')
 if config[1] ~= 'SLIDING'
     or config[2] ~= duration_unit
     or config[3] ~= duration_value
-    or config[4] ~= width then
+    or config[4] ~= width
+    or config[5] ~= ARGV[9] then
     if mode == 'check' then
         return {0, 0, '0', {}, 0}
     end
@@ -239,6 +259,7 @@ if config[1] ~= 'SLIDING'
         'duration_unit', duration_unit,
         'duration_value', duration_value,
         'bucket_width_ms', width,
+        'spend_config', ARGV[9],
         'exceeded', '0',
         'policy_revision', ARGV[7])
     created = 1
@@ -273,11 +294,11 @@ local was_exceeded = redis.call('HGET', wkey, 'exceeded') == '1' and spend >= li
 local exceeded = was_exceeded
 
 if mode == 'record' then
-    if tonumber(ARGV[9]) >= cutoff then
-        redis.call('HINCRBYFLOAT', wkey, 'b:' .. ARGV[9], ARGV[10])
+    if tonumber(ARGV[10]) >= cutoff then
+        redis.call('HINCRBYFLOAT', wkey, 'b:' .. ARGV[10], ARGV[11])
     end
 elseif mode == 'backfill' then
-    for i = 9, #ARGV, 2 do
+    for i = 10, #ARGV, 2 do
         local field = 'b:' .. ARGV[i]
         local stored = tonumber(redis.call('HGET', wkey, field) or '0')
         if tonumber(ARGV[i + 1]) > stored then
@@ -432,18 +453,20 @@ class RedisBudgetTracker(BudgetTracker):
         policy: GatewayBudgetPolicy,
         update: Callable[[GatewayBudgetPolicy], _WindowUpdate],
     ) -> _WindowUpdate:
-        """Run ``update`` for ``policy``, and again with the newer version if it was stale.
+        """Retry stale updates and callbacks that skipped the cached policy.
 
         Redis holds a version of each policy at least as new as any version that wrote its
         window (``_STORE_POLICY_LUA`` keeps it from regressing), so one retry is enough.
         """
         result = update(policy)
-        if not result.stale:
+        if not result.stale and result.window is not None:
             return result
         if not (policy_data := self._client.hget(_policy_key(policy.budget_policy_id), "data")):
             return result
         latest = _deserialize_policy(policy_data)
-        if latest.last_updated_at <= policy.last_updated_at:
+        if latest.last_updated_at < policy.last_updated_at or (
+            latest.last_updated_at == policy.last_updated_at and not result.stale
+        ):
             return result
         self._policy_cache[latest.budget_policy_id] = latest
         return update(latest)
@@ -461,8 +484,9 @@ class RedisBudgetTracker(BudgetTracker):
         ttl_seconds = int((window_end - now).total_seconds()) + 3600
         created, cumulative_spend, exceeded, stale = self._client.eval(
             _ENSURE_WINDOW_LUA,
-            1,
+            2,
             _window_key(policy.budget_policy_id),
+            _policy_key(policy.budget_policy_id),
             window_start.isoformat(),
             window_end.isoformat(),
             ttl_seconds,
@@ -498,8 +522,9 @@ class RedisBudgetTracker(BudgetTracker):
         ttl_seconds = int(expires_in.total_seconds()) + 3600
         created, flipped, spend, flat_buckets, stale = self._client.eval(
             _SLIDING_WINDOW_LUA,
-            1,
+            2,
             _window_key(policy.budget_policy_id),
+            _policy_key(policy.budget_policy_id),
             policy.duration.unit.value,
             str(policy.duration.value),
             str(width_ms),
@@ -508,6 +533,7 @@ class RedisBudgetTracker(BudgetTracker):
             ttl_seconds,
             str(policy.last_updated_at),
             mode,
+            json.dumps(_window_spend_config(policy)),
             *mode_args,
         )
         if int(stale):
@@ -637,13 +663,20 @@ class RedisBudgetTracker(BudgetTracker):
                 return update
 
             # Atomically increment spend and flip exceeded flag
-            new_spend, just_flipped = self._client.eval(
+            new_spend, just_flipped, stale = self._client.eval(
                 _RECORD_COST_LUA,
-                1,
+                2,
                 _window_key(policy.budget_policy_id),
+                _policy_key(policy.budget_policy_id),
                 str(cost_usd),
                 str(policy.budget_amount),
+                str(policy.last_updated_at),
+                policy.duration.unit.value,
+                str(policy.duration.value),
+                update.window.window_start.isoformat(),
             )
+            if int(stale):
+                return _WindowUpdate(window=None, stale=True)
             if int(just_flipped):
                 update.window.cumulative_spend = float(new_spend)
                 update.window.exceeded = True
@@ -688,37 +721,67 @@ class RedisBudgetTracker(BudgetTracker):
 
         return False, None
 
-    def backfill_spend(self, spend_by_policy: dict[str, float]) -> list[BudgetWindow]:
+    def backfill_spend(
+        self, spend_by_policy: dict[str, float], *, windows: list[BudgetWindow] | None = None
+    ) -> list[BudgetWindow]:
         newly_exceeded: list[BudgetWindow] = []
+        snapshots = {w.policy.budget_policy_id: w for w in windows or []}
+        now = datetime.now(timezone.utc)
 
         for budget_policy_id, spend in spend_by_policy.items():
             if not (policy_data := self._client.hget(_policy_key(budget_policy_id), "data")):
                 continue
             policy = _deserialize_policy(policy_data)
+            if windows is not None:
+                if not (snapshot := snapshots.get(budget_policy_id)):
+                    continue
+                policy = snapshot.policy
             if policy.window_type == BudgetWindowType.SLIDING:
                 continue
+            expected_start = (
+                snapshot.window_start
+                if windows is not None
+                else _compute_window_start(policy.duration, now)
+            )
             wkey = _window_key(budget_policy_id)
 
-            # The window may be absent (never created, or expired); the script writes
-            # nothing in that case, matching the previous existence check.
-            flipped, new_spend, window_start, window_end = self._client.eval(
-                _BACKFILL_SPEND_LUA,
-                1,
-                wkey,
-                str(spend),
-                str(policy.budget_amount),
-            )
-
-            if int(flipped):
-                newly_exceeded.append(
-                    BudgetWindow(
-                        policy=policy,
+            def backfill(latest: GatewayBudgetPolicy) -> _WindowUpdate:
+                # Amount/action edits can reuse the query, but another target, duration,
+                # or window period needs its own history.
+                if (
+                    latest.window_type != BudgetWindowType.FIXED
+                    or _window_spend_config(latest) != _window_spend_config(policy)
+                    or _compute_window_start(latest.duration, now) != expected_start
+                ):
+                    return _WindowUpdate(window=None)
+                flipped, new_spend, window_start, window_end, stale = self._client.eval(
+                    _BACKFILL_SPEND_LUA,
+                    2,
+                    wkey,
+                    _policy_key(budget_policy_id),
+                    str(spend),
+                    str(latest.budget_amount),
+                    str(latest.last_updated_at),
+                    latest.duration.unit.value,
+                    str(latest.duration.value),
+                    expected_start.isoformat(),
+                )
+                if int(stale):
+                    return _WindowUpdate(window=None, stale=True)
+                return _WindowUpdate(
+                    window=BudgetWindow(
+                        policy=latest,
                         window_start=datetime.fromisoformat(window_start),
                         window_end=datetime.fromisoformat(window_end),
                         cumulative_spend=float(new_spend),
-                        exceeded=True,
-                    )
+                        exceeded=float(new_spend) >= latest.budget_amount,
+                    ),
+                    flipped=bool(int(flipped)),
                 )
+
+            update = self._with_latest_policy(policy, backfill)
+            if update.flipped:
+                newly_exceeded.append(update.window)
 
         return newly_exceeded
 

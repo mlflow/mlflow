@@ -5,6 +5,7 @@ firing exceeded-budget webhooks, and creating on_complete callbacks for budget r
 """
 
 import logging
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
@@ -162,9 +163,9 @@ def maybe_refresh_budget_policies(store: SqlAlchemyStore) -> None:
     if tracker.needs_refresh():
         try:
             policies = store.list_budget_policies_across_workspaces()
-            windows = tracker.refresh_policies(policies)
+            windows = [replace(window) for window in tracker.refresh_policies(policies)]
             existing_spend = calculate_existing_cost_for_windows(store, windows)
-            newly_exceeded = tracker.backfill_spend(existing_spend)
+            newly_exceeded = tracker.backfill_spend(existing_spend, windows=windows)
             if histories := calculate_existing_bucket_cost_for_windows(store, windows):
                 newly_exceeded += tracker.backfill_bucket_spend(histories)
             if newly_exceeded:
