@@ -51,7 +51,7 @@ def test_create_endpoint(extra_args, expected_config):
             ["create-endpoint", "--endpoint", endpoint_name, "--target", f_target, *extra_args],
         )
 
-    assert res.exit_code == 0, res.exception
+    assert res.exit_code == 0
     get_deploy_client.assert_called_once_with(f_target)
     client.create_endpoint.assert_called_once_with(endpoint_name, config=expected_config)
     assert "Endpoint synthetic-created-endpoint is created" in res.stdout
