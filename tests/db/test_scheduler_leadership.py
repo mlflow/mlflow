@@ -3,12 +3,14 @@ import threading
 import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
 from unittest import mock
 
 import pytest
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError
 
+from mlflow.entities import Workspace
 from mlflow.entities._job_status import JobStatus
 from mlflow.environment_variables import MLFLOW_TRACKING_URI
 from mlflow.exceptions import MlflowException
@@ -19,21 +21,30 @@ from mlflow.server.constants import (
     PERIODIC_TASKS_LEASE_KEY,
 )
 from mlflow.server.jobs import job, submit_job
+from mlflow.server.jobs._executor_runner import _JobScheduler
 from mlflow.server.jobs._scheduler_leadership import _SchedulerLeadershipCoordinator
+from mlflow.server.jobs.executor import (
+    AbstractJobExecutor,
+    JobExecutorConfig,
+    JobRecoveryResult,
+    JobResult,
+)
+from mlflow.server.jobs.local_executor import LocalJobExecutor
 from mlflow.server.jobs.lock_manager import JobLockManager
 from mlflow.server.jobs.utils import (
     _get_or_init_huey_instance,
     _huey_instance_map,
+    _job_name_to_fn_fullname_map,
     _prevent_concurrent_periodic_task,
 )
 from mlflow.store.db.db_types import MSSQL, MYSQL, POSTGRES
 from mlflow.store.db.utils import get_current_time_millis_expression
-from mlflow.store.jobs.abstract_store import SchedulerLeaseOwner
+from mlflow.store.jobs.abstract_store import JobUpdateStatus, SchedulerLeaseOwner
 from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
 from mlflow.store.jobs.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyJobStore
 from mlflow.store.tracking.dbmodels.models import SqlJob, SqlSchedulerLease
 from mlflow.utils.uri import get_uri_scheme
-from mlflow.utils.workspace_context import WorkspaceContext
+from mlflow.utils.workspace_context import ServerWorkspaceContext, WorkspaceContext
 
 from tests.server.jobs.helpers import _launch_job_runner_for_test
 
@@ -97,6 +108,219 @@ def test_stale_scheduler_cannot_queue_job_after_takeover(scheduler_stores):
     ]
     with WorkspaceContext("other-workspace"):
         assert list(leader_store.list_jobs(job_name=lease_key)) == []
+
+
+def test_stale_leader_cannot_mark_executor_jobs_after_takeover(scheduler_stores):
+    leader, follower, key = scheduler_stores
+    old = JobLockManager(leader).acquire_scheduler_lease(key, ttl_seconds=60)
+    stale = _enqueue(leader, old)
+    healthy = _enqueue(leader, old)
+    with WorkspaceContext(stale.workspace):
+        assert leader.claim_executor_job(stale.job_id, "old", 60, 60) == JobUpdateStatus.APPLIED
+        assert (
+            leader.claim_executor_job(healthy.job_id, "healthy", 60, 60) == JobUpdateStatus.APPLIED
+        )
+    with follower.ManagedSessionMaker(read_only=False) as session:
+        session.execute(_expire_lease(key))
+        session.execute(update(SqlJob).where(SqlJob.id == stale.job_id).values(lease_expires_at=0))
+    new = JobLockManager(follower).acquire_scheduler_lease(key, ttl_seconds=60)
+    new_owner = SchedulerLeaseOwner(key, new.owner_token)
+    with WorkspaceContext("other-workspace"):
+        assert follower.mark_stale_executor_jobs(new_owner) == 0
+    with WorkspaceContext(stale.workspace):
+        with pytest.raises(MlflowException, match="without an active scheduler lease"):
+            leader.mark_stale_executor_jobs(SchedulerLeaseOwner(key, old.owner_token))
+        assert follower.mark_stale_executor_jobs(new_owner) == 1
+        assert follower.get_job(stale.job_id).status == JobStatus.NEEDS_RECOVERY
+        assert follower.get_job(healthy.job_id).status == JobStatus.RUNNING
+
+
+def test_concurrent_recovery_claims_have_one_winner(scheduler_stores):
+    leader, follower, key = scheduler_stores
+    lease = JobLockManager(leader).acquire_scheduler_lease(key, ttl_seconds=60)
+    job = _enqueue(leader, lease)
+    with WorkspaceContext(job.workspace):
+        assert leader.claim_executor_job(job.job_id, "original", 60, 60) == JobUpdateStatus.APPLIED
+        assert leader.mark_job_needs_recovery(job.job_id, claim_id="original") == (
+            JobUpdateStatus.APPLIED
+        )
+
+    barrier = threading.Barrier(2)
+
+    def claim(store, claim_id):
+        with ServerWorkspaceContext(job.workspace):
+            barrier.wait(timeout=10)
+            return store.claim_executor_recovery(job.job_id, "original", claim_id, 60)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(claim, leader, "first")
+        second = pool.submit(claim, follower, "second")
+        results = {"first": first.result(timeout=15), "second": second.result(timeout=15)}
+
+    assert set(results.values()) == {JobUpdateStatus.APPLIED, JobUpdateStatus.WRONG_STATE}
+    with ServerWorkspaceContext(job.workspace):
+        for claim_id, outcome in results.items():
+            with follower.guard_executor_recovery(job.job_id, claim_id, 60) as owns_recovery:
+                assert owns_recovery == (outcome == JobUpdateStatus.APPLIED)
+            assert (
+                follower.finish_executor_job(job.job_id, claim_id, JobStatus.PENDING, stopped=True)
+                == outcome
+            )
+        assert follower.get_job(job.job_id).status == JobStatus.PENDING
+
+
+def test_slow_builtin_recovery_allows_cancel_and_takeover(scheduler_stores):
+    leader, follower, key = scheduler_stores
+    lease = JobLockManager(leader).acquire_scheduler_lease(key, ttl_seconds=60)
+    job = _enqueue(leader, lease)
+    job_id = job.job_id
+    with ServerWorkspaceContext(job.workspace):
+        assert leader.claim_executor_job(job_id, "original", 60, 60) == JobUpdateStatus.APPLIED
+        assert leader.mark_job_needs_recovery(job_id, claim_id="original") == (
+            JobUpdateStatus.APPLIED
+        )
+
+    entered = threading.Event()
+    resume = threading.Event()
+    executor = LocalJobExecutor(JobExecutorConfig())
+    scheduler = _JobScheduler(leader, executor, 60)
+
+    def recover():
+        entered.set()
+        assert resume.wait(15)
+        return JobRecoveryResult(job_id, "requeue")
+
+    def run_recovery():
+        with ServerWorkspaceContext(job.workspace):
+            scheduler._recover_job(job, job.workspace, "original")
+
+    def cancel_and_take_over():
+        with ServerWorkspaceContext(job.workspace):
+            assert follower.cancel_job(job_id).status == JobStatus.CANCELED
+            with follower.ManagedSessionMaker(read_only=False) as session:
+                claim = session.get(SqlJob, job_id).claim_id
+                session.execute(
+                    update(SqlJob).where(SqlJob.id == job_id).values(lease_expires_at=0)
+                )
+            assert follower.claim_executor_recovery(job_id, claim, "successor", 60) == (
+                JobUpdateStatus.APPLIED
+            )
+
+    with mock.patch.object(executor, "_bind_recovery", return_value=recover) as bind:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            recovery = pool.submit(run_recovery)
+            try:
+                assert entered.wait(10)
+                pool.submit(cancel_and_take_over).result(timeout=5)
+            finally:
+                resume.set()
+            recovery.result(timeout=10)
+        bind.assert_called_once_with(job_id)
+    with ServerWorkspaceContext(job.workspace):
+        assert follower.owns_executor_job(job_id, "successor", JobStatus.CANCELED)
+
+
+class _DurableTestExecutor(AbstractJobExecutor):
+    def __init__(self, directory: Path):
+        super().__init__(JobExecutorConfig())
+        self.directory = directory
+        self.monitoring = threading.Event()
+        self.release_monitor = threading.Event()
+
+    def submit_job(self, job_id, **kwargs):
+        # Exclusive creation makes a duplicate submission observable even across instances.
+        with (self.directory / job_id).open("x") as workload:
+            workload.write(JobStatus.RUNNING.value)
+
+    def recover_jobs(self, unfinished_job_ids):
+        return [
+            JobRecoveryResult(job_id, "reattach" if (self.directory / job_id).exists() else "fail")
+            for job_id in unfinished_job_ids
+        ]
+
+    def wait_for_job(self, job_id):
+        self.monitoring.set()
+        assert self.release_monitor.wait(20)
+        status = JobStatus((self.directory / job_id).read_text())
+        # Model a delayed old monitor returning a result while the new monitor owns the row.
+        if status == JobStatus.RUNNING:
+            return JobResult(JobStatus.SUCCEEDED, result="42")
+        return JobResult(status)
+
+    def cancel_job(self, job_id):
+        (self.directory / job_id).write_text(JobStatus.CANCELED.value)
+        self.release_monitor.set()
+
+
+def test_executor_monitoring_handoff_between_runners(scheduler_stores, monkeypatch, tmp_path):
+    original, successor, key = scheduler_stores
+    lease = JobLockManager(original).acquire_scheduler_lease(key, ttl_seconds=60)
+    assert lease is not None
+    job = _enqueue(original, lease)
+    job_id = job.job_id
+    monkeypatch.setitem(
+        _job_name_to_fn_fullname_map, key, f"{__name__}._scheduler_leadership_test_job"
+    )
+    monkeypatch.setattr(
+        "mlflow.server.workspace_helpers._get_workspace_store",
+        lambda: mock.Mock(**{"list_workspaces.return_value": [Workspace(name=job.workspace)]}),
+    )
+    first_executor = _DurableTestExecutor(tmp_path)
+    second_executor = _DurableTestExecutor(tmp_path)
+    first = _JobScheduler(original, first_executor, 60)
+    second = _JobScheduler(successor, second_executor, 3)
+    workload = tmp_path / job_id
+
+    def claim_and_expiry():
+        with successor.ManagedSessionMaker() as session:
+            row = session.get(SqlJob, job_id)
+            return row.claim_id, row.lease_expires_at, row.token_hash
+
+    try:
+        assert first.tick() == 1
+        assert first_executor.monitoring.wait(10)
+        first_monitor = first._in_flight[job_id].thread
+        old_claim, _, _ = claim_and_expiry()
+        with successor.ManagedSessionMaker(read_only=False) as session:
+            session.execute(
+                update(SqlJob)
+                .where(SqlJob.id == job_id)
+                .values(lease_expires_at=0, token_hash="attempt")
+            )
+        with ServerWorkspaceContext(job.workspace):
+            owner = SchedulerLeaseOwner(key, lease.owner_token)
+            assert original.mark_stale_executor_jobs(owner) == 1
+            assert original.get_job(job_id).status == JobStatus.NEEDS_RECOVERY
+        assert second.tick() == 0
+        assert second_executor.monitoring.wait(10)
+        new_claim, expiry, token = claim_and_expiry()
+        assert new_claim != old_claim
+        assert token == "attempt"
+        assert workload.read_text() == JobStatus.RUNNING.value
+
+        first_executor.release_monitor.set()
+        first_monitor.join(timeout=10)
+        assert not first_monitor.is_alive()
+        with ServerWorkspaceContext(job.workspace):
+            assert original.get_job(job_id).status == JobStatus.RUNNING
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and claim_and_expiry()[1] <= expiry:
+            time.sleep(0.05)
+        assert claim_and_expiry()[1] > expiry
+
+        with ServerWorkspaceContext(job.workspace):
+            original.cancel_job(job_id)
+        second.tick()
+        second.join(timeout=10)
+        assert workload.read_text() == JobStatus.CANCELED.value
+        assert claim_and_expiry()[0] is None
+        with ServerWorkspaceContext(job.workspace):
+            assert successor.get_job(job_id).status == JobStatus.CANCELED
+    finally:
+        first_executor.release_monitor.set()
+        second_executor.release_monitor.set()
+        first.join(timeout=10)
+        second.join(timeout=10)
 
 
 def test_periodic_job_insert_holds_lease_row_lock(scheduler_stores, monkeypatch):

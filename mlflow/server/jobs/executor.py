@@ -127,6 +127,12 @@ class AbstractJobExecutor(ABC):
     def recover_jobs(self, unfinished_job_ids: list[str]) -> list[JobRecoveryResult]:
         """Determine recovery action for jobs whose monitoring loop disappeared.
 
+        Return ``reattach`` only after binding ``wait_for_job`` and ``cancel_job`` to the
+        existing backend workload. Return ``requeue`` only after confirming that the prior
+        workload has exited and cannot still start from an in-progress submission. Backend
+        lookup or cleanup errors are not evidence of stop. Do not mutate the job store from
+        this method; the framework owns recovery transitions.
+
         Args:
             unfinished_job_ids: Job IDs that were in-flight when the previous
                 monitoring loop stopped.

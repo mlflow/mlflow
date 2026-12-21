@@ -753,7 +753,7 @@ def test_local_executor_recover_jobs_kills_known_processes_before_requeue(execut
     wait_for_process_exit(pid)
     assert [(result.job_id, result.action) for result in results] == [
         (job_id, "requeue"),
-        ("missing-job", "requeue"),
+        ("missing-job", "fail"),
     ]
     assert executor._processes == {}
 

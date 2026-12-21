@@ -153,5 +153,16 @@ With job containers, the MLflow server depends on the Docker daemon:
 
 These cases need manual action:
 
-- **Leftover containers.** If the server is killed or crashes, job containers can keep running. Containers of online scoring jobs can also outlive a normal stop. The server removes leftover containers of an online scoring job when it next runs the same kind of job for the same experiment. To remove them yourself after you stop the server, run `docker ps -aq --filter label=mlflow.job_name | xargs -r docker rm -f`. This removes the job containers of every MLflow server that uses this Docker daemon.
+- **Recovery after runner loss.** The Docker job executor cannot resume monitoring after the
+  job runner is lost. If MLflow cannot confirm that the previous workload stopped, it does not
+  retry the job. Inspect the original Docker daemon and check the job runner logs before
+  resubmitting. Removing a leftover container does not clear an exclusive job lock. If later
+  work stays blocked after a job failed or was canceled, contact your MLflow administrator.
+- **Leftover containers.** Job containers can keep running after a crash. Online scoring
+  containers can also outlive a normal stop. If another online scoring job of the same kind
+  starts for the same experiment, it cleans up leftover containers before scoring. For manual
+  cleanup, inspect the containers on the original daemon and remove only the leftovers. The bulk
+  command `docker ps -aq --filter label=mlflow.job_name | xargs -r docker rm -f` removes the job
+  containers of **every** MLflow server using that daemon. Use it only after stopping all affected
+  servers.
 - **Changed settings.** If the server restarts without `MLFLOW_JOB_CUSTOM_SCORER_EXECUTOR_BACKEND=docker`, or with code-based scorers disabled, automatic evaluation stops running code-based scorers until the settings are restored. It never runs that code outside a job container.

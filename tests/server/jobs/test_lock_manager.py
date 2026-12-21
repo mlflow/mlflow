@@ -614,6 +614,58 @@ def test_acquire_exclusive_lock_not_evicted_for_needs_recovery_job(
     assert lock_mgr.acquire_exclusive_lock("shared-key", job2.job_id) is None
 
 
+def test_aged_lock_can_be_taken_from_job_awaiting_recovery(job_store, lock_mgr):
+    holder = job_store.create_job(job_name="holder", params="{}", timeout=60)
+    contender = job_store.create_job(job_name="contender", params="{}", timeout=60)
+    assert job_store.claim_job(holder.job_id) == JobUpdateStatus.APPLIED
+    assert job_store.claim_job(contender.job_id) == JobUpdateStatus.APPLIED
+    clock = "mlflow.server.jobs.lock_manager.get_current_time_millis_expression"
+    with mock.patch(clock, return_value=1_000) as now:
+        assert isinstance(lock_mgr.acquire_exclusive_lock("shared-key", holder.job_id), JobLock)
+        now.assert_called()
+    assert job_store.mark_job_needs_recovery(holder.job_id) == JobUpdateStatus.APPLIED
+
+    with mock.patch(clock, return_value=71_000) as now:
+        assert isinstance(lock_mgr.acquire_exclusive_lock("shared-key", contender.job_id), JobLock)
+        now.assert_called()
+    assert job_store.get_job(holder.job_id).status == JobStatus.NEEDS_RECOVERY
+
+
+def test_managed_lock_requires_stop_confirmation(job_store, lock_mgr):
+    holder = job_store.create_job(job_name="holder", params="{}", timeout=60)
+    contender = job_store.create_job(job_name="contender", params="{}", timeout=60)
+    assert job_store.claim_executor_job(holder.job_id, "old", 60, 60) == JobUpdateStatus.APPLIED
+    assert isinstance(
+        lock_mgr.acquire_exclusive_lock("key", holder.job_id, claim_id="old"), JobLock
+    )
+    assert job_store.claim_job(contender.job_id) == JobUpdateStatus.APPLIED
+    with job_store.ManagedSessionMaker(read_only=False) as session:
+        session.query(SqlJobLock).filter_by(job_id=holder.job_id).update({
+            SqlJobLock.acquired_at: 0
+        })
+    assert (
+        job_store.mark_job_needs_recovery(holder.job_id, claim_id="old") == JobUpdateStatus.APPLIED
+    )
+    assert lock_mgr.acquire_exclusive_lock("key", contender.job_id) is None
+    job_store.cancel_job(holder.job_id)
+    assert job_store.delete_jobs(job_ids=[holder.job_id]) == []
+    assert lock_mgr.acquire_exclusive_lock("key", contender.job_id) is None
+    assert (
+        job_store.claim_executor_recovery(holder.job_id, "old", "new", 60)
+        == JobUpdateStatus.APPLIED
+    )
+    assert (
+        job_store.finish_executor_job(holder.job_id, "old", JobStatus.CANCELED, stopped=True)
+        == JobUpdateStatus.WRONG_STATE
+    )
+    assert lock_mgr.acquire_exclusive_lock("key", contender.job_id) is None
+    assert (
+        job_store.finish_executor_job(holder.job_id, "new", JobStatus.CANCELED, stopped=True)
+        == JobUpdateStatus.APPLIED
+    )
+    assert isinstance(lock_mgr.acquire_exclusive_lock("key", contender.job_id), JobLock)
+
+
 def test_acquire_exclusive_lock_held_by_deleted_job_cascade_failure_raises(
     job_store: SqlAlchemyJobStore, lock_mgr: JobLockManager
 ) -> None:

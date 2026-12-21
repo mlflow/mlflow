@@ -335,6 +335,9 @@ class LocalJobExecutor(AbstractJobExecutor):
         # - mutable fields on _LocalJobProcess stored in self._processes
         # Never hold while blocking on process.wait().
         self._state_lock = threading.RLock()
+        # A runner pairs submit and wait on one thread. Recovery may remove that attempt's
+        # record from the shared job-ID index before its monitor resumes.
+        self._submission = threading.local()
         self._stopped = False
 
     @property
@@ -441,6 +444,7 @@ class LocalJobExecutor(AbstractJobExecutor):
                     f"Job {job_id!r} is already being managed by LocalJobExecutor."
                 )
             self._processes[job_id] = record
+        self._submission.job = (job_id, record)
 
         try:
             function = _load_function(fn_fullname)
@@ -502,9 +506,9 @@ class LocalJobExecutor(AbstractJobExecutor):
                     stderr=subprocess.PIPE,
                     start_new_session=True,
                 )
-                record.stderr_reader = _BoundedStderrReader(process.stderr, job_id=job_id)
                 record.active_process = process
                 record.job_process_launched = True
+                record.stderr_reader = _BoundedStderrReader(process.stderr, job_id=job_id)
         except _LocalJobSubmissionCanceled:
             return
         except _LocalJobSubmissionTimedOut:
@@ -512,12 +516,17 @@ class LocalJobExecutor(AbstractJobExecutor):
             # wait_for_job can report a TIMEOUT result to the caller.
             return
         except Exception:
-            self._finalize_record(job_id, record)
+            if record.active_process is None:
+                self._finalize_record(job_id, record)
             raise
 
     def wait_for_job(self, job_id: str) -> JobResult:
-        with self._state_lock:
-            record = self._processes.get(job_id)
+        submitted_id, record = getattr(self._submission, "job", (None, None))
+        if submitted_id == job_id:
+            del self._submission.job
+        else:
+            with self._state_lock:
+                record = self._processes.get(job_id)
 
         if record is None:
             raise MlflowException.invalid_parameter_value(
@@ -636,26 +645,30 @@ class LocalJobExecutor(AbstractJobExecutor):
                 record.cancel_requested = False
 
     def recover_jobs(self, unfinished_job_ids: list[str]) -> list[JobRecoveryResult]:
-        """Best-effort cleanup for unfinished local jobs.
+        return [self._bind_recovery(job_id)() for job_id in unfinished_job_ids]
 
-        LocalJobExecutor cannot reattach to prior subprocesses. Recovery therefore
-        always returns ``action="requeue"`` after killing/reaping any still-tracked
-        local process and removing its in-memory record.
-        """
-        recovery_results = []
-        for job_id in unfinished_job_ids:
+    def _bind_recovery(self, job_id: str) -> Callable[[], JobRecoveryResult]:
+        with self._state_lock:
+            record = self._processes.get(job_id)
+
+        def recover() -> JobRecoveryResult:
             with self._state_lock:
-                record = self._processes.get(job_id)
-                if record is not None:
-                    record.cancel_requested = True
-                    _kill_process(record.active_process)
+                if record is None or self._processes.get(job_id) is not record:
+                    return JobRecoveryResult(
+                        job_id, "fail", "The original local process could not be inspected."
+                    )
+                # The setup and job launch paths check this latch under the same lock.
+                record.cancel_requested = True
+                process = record.active_process
+                if process is not None and not _kill_process(process) and process.poll() is None:
+                    raise MlflowException(f"Could not stop local process for job {job_id}")
 
-            if record is not None:
-                _reap_process(record.active_process)
-                self._finalize_record(job_id, record)
+            if process is not None:
+                process.wait(timeout=5)
+            self._finalize_record(job_id, record)
+            return JobRecoveryResult(job_id=job_id, action="requeue")
 
-            recovery_results.append(JobRecoveryResult(job_id=job_id, action="requeue"))
-        return recovery_results
+        return recover
 
     def stop_executor(self) -> None:
         with self._state_lock:

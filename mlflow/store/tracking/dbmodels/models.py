@@ -2727,6 +2727,10 @@ class SqlJob(Base):
     Lease expiration timestamp in milliseconds since the UNIX epoch: `BigInteger`.
     """
 
+    # A non-null claim keeps an exclusive lock protected until backend stop is confirmed.
+    claim_id = Column(String(36), nullable=True)
+    hard_timeout_at = Column(BigInteger(), nullable=True)
+
     status_message = Column(Text, nullable=True)
     """
     Latest best-effort in-flight status message: `Text`.

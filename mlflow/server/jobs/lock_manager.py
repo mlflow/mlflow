@@ -351,6 +351,7 @@ class JobLockManager:
 
         filter_args = (
             SqlJobLock.lock_key == lock_key,
+            SqlJob.claim_id.is_(None),
             job_has_timed_out_or_status_is_eligible,
         )
 
@@ -392,12 +393,31 @@ class JobLockManager:
 
         raise MlflowException.invalid_parameter_value(f"Unsupported db type: {self.db_type}")
 
-    def _acquire_exclusive_lock(self, lock_key: str, job_id: str) -> JobLock | None:
+    def _acquire_exclusive_lock(
+        self, lock_key: str, job_id: str, claim_id: str | None = None
+    ) -> JobLock | None:
         app_now_millis = get_current_time_millis()
 
         with self._session_maker(read_only=False) as session:
+            if claim_id is not None:
+                # Serialize acquisition with recovery and finalization of this claim.
+                guarded = session.execute(
+                    update(SqlJob)
+                    .where(
+                        SqlJob.id == job_id,
+                        SqlJob.claim_id == claim_id,
+                        SqlJob.status == JobStatus.RUNNING.to_int(),
+                        SqlJob.lease_expires_at
+                        > get_current_time_millis_expression(self.db_type, wall_clock=True),
+                    )
+                    .values(claim_id=claim_id)
+                )
+                if guarded.rowcount == 0:
+                    return None
             calling_job: SqlJob = session.query(SqlJob).filter(SqlJob.id == job_id).one()
-            if calling_job.timeout is None:
+            if calling_job.claim_id != claim_id:
+                return None
+            if calling_job.timeout is None and claim_id is None:
                 raise MlflowException.invalid_parameter_value(
                     "Exclusive job locks require non-null timeout."
                 )
@@ -437,15 +457,8 @@ class JobLockManager:
                     acquired_at=new_lock.acquired_at,
                 )
 
-            # The same job reacquiring its own still-valid lock: refresh it and return it rather
-            # than refuse. This is the recovery path -- a NEEDS_RECOVERY job keeps its lock (so no
-            # same-key job runs beside possibly-live backend work), is reset to PENDING, and
-            # re-claimed; that re-claimed run must resume ownership of its own lock instead of
-            # being refused and spinning until the lock goes stale. Job claiming is atomic, so a
-            # same-job_id reacquire only happens once the prior holder is gone. Re-stamp
-            # acquired_at to now so the recovered run gets a full staleness window matching its
-            # fresh execution timeout; keeping the pre-crash acquired_at would let the lock cross
-            # the stale threshold mid-run and be stolen by another same-key job.
+            # Refresh a same-job lock, including one retained by a legacy requeue. Managed
+            # recovery keeps the lock during reattachment and releases it before requeueing.
             if existing_lock.job_id == job_id:
                 session.execute(
                     update(SqlJobLock)
@@ -465,15 +478,16 @@ class JobLockManager:
             _logger.debug("Job lock acquisition denied. A valid lock exists.")
             return None
 
-    def acquire_exclusive_lock(self, lock_key: str, job_id: str) -> JobLock | None:
+    def acquire_exclusive_lock(
+        self, lock_key: str, job_id: str, *, claim_id: str | None = None
+    ) -> JobLock | None:
         """
         Creates an exclusive job lock from ``lock_key`` and ``job_id``.
 
-        Returns ``JobLock`` if no lock exists, the existing lock is stale, or the same ``job_id``
-        is reacquiring its own still-valid lock (the recovery path, where a job resumes ownership
-        of the lock it kept while unfinished).
+        Returns ``JobLock`` if no lock exists, the existing legacy lock is stale, or the same
+        ``job_id`` is reacquiring its own lock.
 
-        Returns ``None`` if a valid lock is held by a different job.
+        Returns ``None`` if another job holds the lock or the caller no longer owns its claim.
 
         NOTE:
             This method cleans up stale locks only when a new acquisition
@@ -485,19 +499,17 @@ class JobLockManager:
             lock_key: Framework-computed key
             job_id: The job ID trying to acquire this lock. Must belong
                 to an existing ``SqlJob``
-
-        Returns:
-            JobLock if lock acquired (including a same-job_id reacquire), None if held by another
-            live job.
+            claim_id: The active executor claim, or None for a legacy job.
 
         Raises:
-            MlflowException: Calling job has null timeout.
+            MlflowException: A legacy calling job has no timeout.
         """
 
         return self._guard_insert_race(
             fn=self._acquire_exclusive_lock,
             lock_key=lock_key,
             job_id=job_id,
+            **({"claim_id": claim_id} if claim_id is not None else {}),
         )
 
     def release_exclusive_lock(self, job_lock: JobLock) -> None:
@@ -521,6 +533,9 @@ class JobLockManager:
                 SqlJobLock.lock_key == job_lock.lock_key,
                 SqlJobLock.job_id == job_lock.job_id,
                 SqlJobLock.acquired_at == job_lock.acquired_at,
+                ~select(SqlJob.id)
+                .where(SqlJob.id == job_lock.job_id, SqlJob.claim_id.is_not(None))
+                .exists(),
             )
 
             statement = delete(SqlJobLock).filter(*filter_args)

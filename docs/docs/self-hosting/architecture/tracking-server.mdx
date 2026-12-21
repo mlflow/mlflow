@@ -274,9 +274,10 @@ and archival failure / retry behavior, and [Getting Started with Workspaces](/se
 ### Server Jobs And Redis
 
 :::warning
-The opt-in executor engine currently supports only single-replica MLflow deployments; overlapping
-rolling restarts are also unsupported. Scheduler leadership does not provide stale-job recovery
-or make overlapping execution safe.
+Run the executor engine on a single server replica. Shared SQL scheduler coordination does not
+make multi-replica executor deployments supported. Before upgrading to a version with live
+executor recovery, let running jobs finish and stop the old job runners. Do not run old and new
+job runners against the same store during the upgrade.
 :::
 
 The default Huey engine uses local SQLite-backed queues. To use shared Redis-backed Huey queues,
@@ -290,6 +291,17 @@ database without consuming one another's tasks.
 scheduling on that instance. This does not disable job execution in either the default Huey
 engine or the opt-in executor engine. Job execution is controlled separately by
 `MLFLOW_SERVER_ENABLE_JOB_EXECUTION`.
+
+With the executor engine, periodic scheduling detects jobs that have lost their monitoring
+worker or exceeded their execution timeout. Keep periodic tasks enabled for automatic recovery.
+MLflow uses the job's original executor and does not retry the job unless it can confirm that
+the previous workload stopped.
+
+The built-in Local and Docker executors cannot resume monitoring after the job runner is lost.
+An unresponsive third-party executor can delay cancellation and recovery. If MLflow could not
+confirm that a failed or canceled job stopped, it can block later exclusive jobs. Check the job
+runner logs for recovery errors. See [Job Containers](/self-hosting/job-containers#when-something-fails)
+for Docker cleanup and troubleshooting.
 
 In a multi-replica Huey deployment, leave periodic scheduling enabled on exactly one instance
 and explicitly set `MLFLOW_SERVER_JOB_ENABLE_PERIODIC_TASKS=false` on the other replicas.
