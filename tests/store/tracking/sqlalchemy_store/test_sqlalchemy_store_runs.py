@@ -334,6 +334,28 @@ def test_create_run_stores_tag_values_as_strings(store: SqlAlchemyStore):
     assert store.get_run(run.info.run_id).data.tags == expected
 
 
+def test_create_run_rejects_long_tag_value(store: SqlAlchemyStore, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRUNCATE_LONG_VALUES", "false")
+    experiment_id = _create_experiments(store, "test_create_run_long_tag_value")
+    with pytest.raises(
+        MlflowException, match=f"exceeds the maximum length of {MAX_TAG_VAL_LENGTH} characters"
+    ):
+        store.create_run(
+            experiment_id, "user", 0, [RunTag("k", "a" * (MAX_TAG_VAL_LENGTH + 1))], "name"
+        )
+
+
+def test_create_run_truncates_long_tag_value(store: SqlAlchemyStore, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRUNCATE_LONG_VALUES", "true")
+    experiment_id = _create_experiments(store, "test_create_run_truncate_tag_value")
+    run = store.create_run(
+        experiment_id, "user", 0, [RunTag("k", "a" * (MAX_TAG_VAL_LENGTH + 1))], "name"
+    )
+    expected = "a" * MAX_TAG_VAL_LENGTH
+    assert run.data.tags["k"] == expected
+    assert store.get_run(run.info.run_id).data.tags["k"] == expected
+
+
 @pytest.mark.parametrize("last_value", ["second", ""])
 def test_create_run_with_duplicate_run_name_tags(store: SqlAlchemyStore, last_value):
     experiment_id = _create_experiments(store, "test_create_run_duplicate_run_name_tags")
