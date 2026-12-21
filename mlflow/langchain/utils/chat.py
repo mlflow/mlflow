@@ -258,9 +258,11 @@ def try_transform_response_to_chat_format(response: Any) -> dict[str, Any]:
         if isinstance(response, str):
             message_id = None
             message = ChatMessage(role="assistant", content=response)
+            finish_reason = None
         else:
             message_id = getattr(response, "id", None)
             message = convert_lc_message_to_chat_message(response)
+            finish_reason = (response.response_metadata or {}).get("finish_reason")
 
         transformed_response = ChatCompletionResponse(
             id=message_id,
@@ -271,7 +273,7 @@ def try_transform_response_to_chat_format(response: Any) -> dict[str, Any]:
                 ChatChoice(
                     index=0,
                     message=message,
-                    finish_reason=None,
+                    finish_reason=finish_reason,
                 )
             ],
             usage=ChatUsage(

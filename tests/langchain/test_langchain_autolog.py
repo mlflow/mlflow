@@ -206,6 +206,30 @@ def test_chat_model_autolog():
     assert span.model_name == "gpt-4o-mini"
 
 
+@pytest.mark.parametrize("finish_reason", ["stop", "length", "content_filter", "tool_calls"])
+def test_chat_model_autolog_records_finish_reason(finish_reason):
+    class StoppedModel(BaseChatModel):
+        finish_reason: str
+
+        @property
+        def _llm_type(self) -> str:
+            return "stopped-model"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            message = AIMessage(content="", response_metadata={"finish_reason": self.finish_reason})
+            generation = ChatGeneration(
+                message=message, generation_info={"finish_reason": self.finish_reason}
+            )
+            return ChatResult(generations=[generation])
+
+    mlflow.langchain.autolog()
+    StoppedModel(finish_reason=finish_reason).invoke("hi")
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    span = next(s for s in trace.data.spans if s.span_type == "CHAT_MODEL")
+    assert span.outputs["choices"][0]["finish_reason"] == finish_reason
+
+
 @pytest.mark.parametrize(
     ("mime_type", "expected_format"),
     [
