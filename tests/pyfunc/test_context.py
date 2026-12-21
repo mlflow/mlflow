@@ -475,7 +475,11 @@ def test_prediction_context_cross_context_close_preserves_caller(copy_during_pre
         assert get_prediction_context() is caller
 
 
-def test_prediction_context_copied_during_active_operation_preserves_caller():
+@pytest.mark.parametrize("owned_by_another_adapter", [False, True])
+@pytest.mark.parametrize("copy_execution_context", [False, True])
+def test_prediction_context_unrelated_generator_close_preserves_caller(
+    owned_by_another_adapter, copy_execution_context
+):
     def generate():
         with set_prediction_context(Context(request_id="nested")):
             yield get_prediction_context().request_id
@@ -483,14 +487,32 @@ def test_prediction_context_copied_during_active_operation_preserves_caller():
     with set_prediction_context(Context(request_id="origin")):
         first = contextvars.copy_context()
     stream = generate()
-    assert first.run(next, stream) == "nested"
+    if owned_by_another_adapter:
+
+        def source_predict_stream(data):
+            yield next(stream)
+
+        with set_prediction_context(Context(request_id="origin")):
+            source = _make_streaming_model(source_predict_stream).predict_stream("input")
+        assert first.run(next, source) == "nested"
+    else:
+        assert first.run(next, stream) == "nested"
 
     def predict_stream(data):
         caller = get_prediction_context()
-        second = contextvars.copy_context()
+        second = contextvars.copy_context() if copy_execution_context else None
+
+        def close_stream():
+            if second is None:
+                stream.close()
+            else:
+                second.run(stream.close)
+
         with pytest.raises(ValueError, match="was created in a different Context"):
-            second.run(stream.close)
-        assert second.run(get_prediction_context) is caller
+            close_stream()
+        if second is not None:
+            assert second.run(get_prediction_context) is caller
+        assert get_prediction_context() is caller
         yield caller.request_id
 
     caller = Context(request_id="caller")
@@ -499,6 +521,8 @@ def test_prediction_context_copied_during_active_operation_preserves_caller():
         assert next(prediction) == "caller"
         assert get_prediction_context() is caller
         prediction.close()
+    if owned_by_another_adapter:
+        first.run(source.close)
 
 
 @pytest.mark.parametrize("operation", ["close", "exhaust", "throw", "collect"])
@@ -541,3 +565,40 @@ def test_prediction_stream_releases_wrapped_generator_in_captured_context(operat
         assert get_prediction_context() is caller
     assert first.run(get_prediction_context) is None
     assert observed == ["nested", "captured"]
+
+
+@pytest.mark.parametrize("operation", ["transform", "send"])
+def test_prediction_stream_retained_exception_does_not_delay_cleanup(operation):
+    observed = []
+    retained_errors = []
+
+    def predict_stream(data):
+        def generate():
+            try:
+                yield "chunk"
+                yield "fail"
+            finally:
+                observed.append(get_prediction_context())
+
+        def transform(value):
+            if value == "fail":
+                raise RuntimeError("transform failed")
+            return value
+
+        return map(transform, generate())
+
+    captured = Context(request_id="captured")
+    with set_prediction_context(captured):
+        stream = _make_streaming_model(predict_stream).predict_stream("input")
+    caller = Context(request_id="caller")
+    with set_prediction_context(caller):
+        assert next(stream) == "chunk"
+        if operation == "transform":
+            with pytest.raises(RuntimeError, match="transform failed") as error:
+                next(stream)
+        else:
+            with pytest.raises(AttributeError, match="send") as error:
+                stream.send("value")
+        retained_errors.append(error.value)
+        assert observed == [captured]
+        assert get_prediction_context() is caller
