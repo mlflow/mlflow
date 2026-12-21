@@ -4075,7 +4075,7 @@ wheels = [
 
 [[package]]
 name = "mlflow"
-version = "3.18.3.dev0"
+version = "3.19.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
