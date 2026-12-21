@@ -248,9 +248,9 @@ onnx:
     minimum: "1.18.0"
     maximum: "1.23.2"
     requirements:
-      ">= 0.0.0": ["onnxruntime", "onnxscript", "torch", "scikit-learn"]
+      ">= 0.0.0": ["onnxruntime", "onnxscript", "torch", "scikit-learn", "sympy"]
     run: |
-      pytest tests/onnx/test_onnx_model_export.py
+      pytest tests/onnx/test_onnx_model_export.py tests/onnx/test_onnx_batchability.py
 
 semantic_kernel:
   package_info:

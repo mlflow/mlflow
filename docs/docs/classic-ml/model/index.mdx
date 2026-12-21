@@ -120,6 +120,15 @@ batches, the serving system checks that the first dimension of each input is the
 and a request whose dimensions don't match fails. Set `batchable: true` only when each row is
 processed independently of the other rows. MLflow doesn't verify this.
 
+For ONNX models logged without `inference={"batchable": ...}`, MLflow detects batchability when
+it saves the model and records it with `source: detected` and a `reason_code`, for example
+`ROWS_INDEPENDENT` or `ROWS_DEPENDENT`. Detection analyzes the ONNX graph and, when the model has
+an input example, compares the model's outputs for rows alone and together on CPU. `true` is
+recorded only when the graph analysis proves that rows are independent; otherwise the value is
+`false` or `unknown`. Detection needs `sympy`; without it, the value is `unknown` with
+`DETECTION_SKIPPED`. Detection never fails `log_model`. Set
+`MLFLOW_DISABLE_BATCHABILITY_DETECTION=true` to turn it off.
+
 `inference` is different from `model_config`, which holds settings that the model reads at runtime
 and that can be overridden when the model is loaded. It is also separate from `metadata`, which is
 free-form user data that MLflow doesn't interpret.
