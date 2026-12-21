@@ -17,6 +17,14 @@ SKILL = Path(__file__).resolve().parents[1]
 REPO_ROOT = SKILL.parents[2]
 
 
+class NoResult(RuntimeError):
+    """The run ended without a result (budget, turn limit); cost_usd is what it spent."""
+
+    def __init__(self, subtype: str | None, cost_usd: float | None) -> None:
+        super().__init__(f"no result: {subtype}")
+        self.cost_usd = cost_usd
+
+
 def schema() -> dict[str, Any]:
     doc: dict[str, Any] = yaml.safe_load((SKILL / "payload.schema.yml").read_text())
     # `claude --json-schema` cannot resolve the meta-schema reference.
@@ -52,7 +60,7 @@ def run(
     out = json.loads(proc.stdout)
     result = out.get("structured_output")
     if result is None:
-        raise RuntimeError(f"no result: {out.get('subtype')}")
+        raise NoResult(out.get("subtype"), out.get("total_cost_usd"))
     return {"result": result, "cost_usd": out.get("total_cost_usd"), "turns": out.get("num_turns")}
 
 

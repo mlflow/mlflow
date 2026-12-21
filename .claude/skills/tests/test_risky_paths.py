@@ -1,4 +1,5 @@
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -49,6 +50,20 @@ def test_schema_accepts_a_result_and_rejects_extra_fields() -> None:
     jsonschema.validate(RESULT, schema)
     with pytest.raises(jsonschema.ValidationError, match="Additional properties"):
         jsonschema.validate({**RESULT, "verdict": "flag"}, schema)
+
+
+def test_run_keeps_the_cost_of_a_run_with_no_result(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    stdout = '{"subtype": "error_max_budget_usd", "total_cost_usd": 3.02}'
+    monkeypatch.setattr(
+        check.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, stdout=stdout, stderr=""),
+    )
+    with pytest.raises(check.NoResult, match="error_max_budget_usd") as e:
+        check.run(tmp_path / "pr.json", tmp_path / "pr.diff", tmp_path, "model-x")
+    assert e.value.cost_usd == 3.02
 
 
 def test_trace_fields_hold_counts_but_no_finding_text() -> None:
@@ -141,6 +156,15 @@ def test_score_records_a_judge_failure_as_a_failed_miss(monkeypatch: pytest.Monk
         "failed": True,
         "cost_usd": 0.5,
     }
+
+
+def test_score_adds_the_judge_cost(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(evaluate, "judge", lambda *args: (True, 0.25))
+    outputs = {"flag": True, "findings": RESULT["findings"], "cost_usd": 0.5}
+    expectations = {"flag": True, "impact": "high", "findings": ["No permission check"]}
+    row = evaluate.score(outputs, expectations, "model-x", "")
+    assert row["matched"] is True
+    assert row["cost_usd"] == 0.75
 
 
 def test_score_skips_the_judge_for_a_clean_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -78,7 +78,10 @@ def prepare(repo: Path, inputs: dict[str, Any], root: Path) -> PreparedPR:
     return PreparedPR(pr_json=root / "pr.json", diff=root / "pr.diff", checkout=checkout)
 
 
-def judge(result: dict[str, Any], expected: list[Any], model: str, claude_args: str) -> bool:
+def judge(
+    result: dict[str, Any], expected: list[Any], model: str, claude_args: str
+) -> tuple[bool, float | None]:
+    """Whether a reported finding matches an expected one, and the judge call's cost."""
     prompt = JUDGE_PROMPT.format(
         expected=json.dumps(expected, indent=1), reported=json.dumps(result["findings"], indent=1)
     )
@@ -89,7 +92,8 @@ def judge(result: dict[str, Any], expected: list[Any], model: str, claude_args: 
     out = subprocess.run(
         cmd, capture_output=True, text=True, timeout=300, cwd=tempfile.gettempdir()
     )
-    return bool(json.loads(out.stdout)["structured_output"]["match"])
+    doc = json.loads(out.stdout)
+    return bool(doc["structured_output"]["match"]), doc.get("total_cost_usd")
 
 
 def score(
@@ -99,18 +103,22 @@ def score(
     failed = "error" in outputs
     flagged = bool(outputs["flag"])
     matched = False
+    cost = outputs.get("cost_usd")
     if flagged and expectations["flag"]:
         try:
-            matched = judge(outputs, expectations["findings"], judge_model, claude_args)
+            matched, judge_cost = judge(outputs, expectations["findings"], judge_model, claude_args)
         except Exception:
             failed = True
+        else:
+            if judge_cost is not None:
+                cost = (cost or 0.0) + judge_cost
     return {
         "expected": bool(expectations["flag"]),
         "impact": expectations.get("impact", "none"),
         "flagged": flagged,
         "matched": matched,
         "failed": failed,
-        "cost_usd": outputs.get("cost_usd"),
+        "cost_usd": cost,
     }
 
 
@@ -178,7 +186,8 @@ def main() -> None:
                 )
         except Exception as e:
             # Score the failure as a miss instead of dropping the pull request from the metrics.
-            return {"flag": False, "findings": [], "error": str(e), "cost_usd": None}
+            cost = getattr(e, "cost_usd", None)
+            return {"flag": False, "findings": [], "error": str(e), "cost_usd": cost}
         return {**out["result"], "cost_usd": out["cost_usd"]}
 
     @scorer
