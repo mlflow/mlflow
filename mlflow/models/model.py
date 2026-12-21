@@ -1695,7 +1695,7 @@ def update_model_requirements(
 
 
 __mlflow_model__ = None
-_model_from_code: ContextVar[Any] = ContextVar("model_from_code", default=None)
+_model_from_code: ContextVar[dict[str, Any] | None] = ContextVar("model_from_code", default=None)
 
 
 def _validate_langchain_model(model):
@@ -1744,14 +1744,16 @@ def set_model(model) -> None:
 
     if isinstance(model, PythonModel) or callable(model):
         globals()["__mlflow_model__"] = model
-        _model_from_code.set(model)
+        if (registration := _model_from_code.get()) is not None:
+            registration["model"] = model
         return
 
     for validate_function in [_validate_langchain_model, _validate_llama_index_model]:
         try:
             validated_model = validate_function(model)
             globals()["__mlflow_model__"] = validated_model
-            _model_from_code.set(validated_model)
+            if (registration := _model_from_code.get()) is not None:
+                registration["model"] = validated_model
             return
         except Exception:
             pass

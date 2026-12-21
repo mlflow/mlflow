@@ -1964,7 +1964,9 @@ def _mock_dbutils(globals_dict):
 # dynamically generated module name. This bypasses the caching mechanism, as each import is
 # considered a separate module by the Python interpreter.
 def _load_model_code_path(code_path: str, model_config: str | dict[str, Any] | None):
-    token = _model_from_code.set(None)
+    # Copied async contexts must share registrations without sharing them across loads.
+    registration: dict[str, Any] = {}
+    token = _model_from_code.set(registration)
     try:
         with _config_context(model_config):
             try:
@@ -1986,7 +1988,7 @@ def _load_model_code_path(code_path: str, model_config: str | dict[str, Any] | N
                     "Review the stack trace for more information."
                 ) from e
 
-        if (model := _model_from_code.get()) is None:
+        if (model := registration.get("model")) is None:
             raise MlflowException(
                 "If the model is logged as code, ensure the model is set using "
                 f"mlflow.models.set_model() within the code file {code_path}."

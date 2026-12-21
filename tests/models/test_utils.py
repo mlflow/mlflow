@@ -5,6 +5,7 @@ import re
 import sys
 import types
 import uuid
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from typing import Any, NamedTuple
@@ -723,6 +724,61 @@ def test_load_model_code_path_without_set_model(tmp_path, monkeypatch):
         MlflowException, match=rf"within the code file {re.escape(str(code_path))}\.$"
     ):
         _load_model_code_path(str(code_path), None)
+
+
+@pytest.mark.parametrize("register_in_thread", [False, True])
+@pytest.mark.parametrize(
+    "model_definition",
+    [
+        "model = lambda data: 'async'\n",
+        "class Model(mlflow.pyfunc.PythonModel):\n"
+        "    def predict(self, context, model_input):\n"
+        "        return 'async'\n"
+        "model = Model()\n",
+        "from langchain_core.runnables import RunnableLambda\n"
+        "model = RunnableLambda(lambda data: 'async')\n",
+    ],
+    ids=["function", "python_model", "langchain"],
+)
+def test_load_model_code_path_with_async_registration(
+    tmp_path, model_definition, register_in_thread
+):
+    code_path = tmp_path / "async_model.py"
+    code_path.write_text(
+        "import asyncio\n"
+        "import mlflow\n" + model_definition + "async def initialize():\n"
+        "    await asyncio.sleep(0)\n"
+        + (
+            "    await asyncio.to_thread(mlflow.models.set_model, model)\n"
+            if register_in_thread
+            else "    mlflow.models.set_model(model)\n"
+        )
+        + "asyncio.run(initialize())\n"
+    )
+
+    model = _load_model_code_path(str(code_path), None)
+    if isinstance(model, mlflow.pyfunc.PythonModel):
+        assert model.predict(None, None) == "async"
+    elif callable(model):
+        assert model(None) == "async"
+    else:
+        assert model.invoke(None) == "async"
+
+
+def test_set_model_outside_load_does_not_retain_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(mlflow.models.model, "__mlflow_model__", None)
+
+    def model(data):
+        return data
+
+    model_ref = weakref.ref(model)
+    mlflow.models.set_model(model)
+    del model
+
+    code_path = tmp_path / "model.py"
+    code_path.write_text("import mlflow\nmlflow.models.set_model(lambda data: data)\n")
+    assert _load_model_code_path(str(code_path), None)([1]) == [1]
+    assert model_ref() is None
 
 
 def test_load_model_code_path_requires_registration_for_each_load(tmp_path):
