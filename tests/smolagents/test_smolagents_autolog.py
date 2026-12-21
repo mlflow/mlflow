@@ -3,9 +3,11 @@ from unittest.mock import patch
 
 import pytest
 from smolagents import ChatMessage, CodeAgent, DuckDuckGoSearchTool, InferenceClientModel
+from smolagents.monitoring import TokenUsage
 
 import mlflow
 from mlflow.entities.span import SpanType
+from mlflow.tracing.constant import SpanAttributeKey
 
 from tests.tracing.helper import get_traces
 
@@ -176,5 +178,32 @@ def test_model_credentials_not_logged():
 
     # Verify non-secret attributes are still logged
     assert "gpt-3.5-turbo" in attributes_str, "Model ID should be logged"
+
+    clear_autolog_state()
+
+
+def test_model_call_logs_token_usage_when_raw_is_dict():
+    # TransformersModel, VLLMModel, MLXModel and AmazonBedrockModel return a dict in `raw`
+    # and report the counts only in `token_usage`.
+    output = ChatMessage(
+        role="assistant",
+        content="hi",
+        raw={"out": "hi"},
+        token_usage=TokenUsage(input_tokens=10, output_tokens=18),
+    )
+
+    clear_autolog_state()
+    with patch("smolagents.InferenceClientModel.generate", return_value=output) as mock_generate:
+        mlflow.smolagents.autolog()
+        InferenceClientModel(model_id="gpt-3.5-turbo", token="test_id")([])
+
+    mock_generate.assert_called_once()
+    traces = get_traces()
+    assert len(traces) == 1
+    span = traces[0].data.spans[0]
+    assert span.span_type == SpanType.CHAT_MODEL
+    expected_usage = {"input_tokens": 10, "output_tokens": 18, "total_tokens": 28}
+    assert span.get_attribute(SpanAttributeKey.CHAT_USAGE) == expected_usage
+    assert traces[0].info.token_usage == expected_usage
 
     clear_autolog_state()
