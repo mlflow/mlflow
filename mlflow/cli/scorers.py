@@ -384,58 +384,41 @@ def align(
 @commands.command("evaluate")
 @mlflow_mcp(tool_name="evaluate_scorer")
 @click.option(
-    "--experiment-id", required=True, help="Experiment containing the traces to evaluate."
+    "--experiment-id",
+    "-x",
+    envvar=MLFLOW_EXPERIMENT_ID.name,
+    required=True,
+    help="Experiment containing the traces to evaluate.",
 )
 @click.option("--name", required=True, help="Name of the registered scorer to evaluate.")
-@click.option(
-    "--split",
-    type=click.Choice(["test", "train", "all"]),
-    default="all",
-    help="Which part of the persisted train/test split to evaluate.",
-)
-@click.option("--repeats", type=int, default=5, help="Number of scorer runs per trace.")
-@click.option("--confidence", type=float, default=0.95, help="Confidence level for intervals.")
-@click.option("--seed", type=int, default=0, help="Seed for bootstrap resampling.")
-def evaluate(experiment_id, name, split, repeats, confidence, seed):
+@click.option("--repeats", type=click.IntRange(min=1), default=5, help="Scorer runs per trace.")
+@click.option("--output", type=click.Choice(["table", "json"]), default="table")
+def evaluate(experiment_id, name, repeats, output):
     """Measure a scorer's agreement with human feedback on traces."""
     from mlflow.genai.judges.alignment.evaluate import evaluate_judge
 
-    summary = evaluate_judge(
-        experiment_id=experiment_id,
-        name=name,
-        split=split,
-        repeats=repeats,
-        confidence=confidence,
-        seed=seed,
+    summary = evaluate_judge(experiment_id=experiment_id, name=name, repeats=repeats)
+    click.echo(
+        json.dumps(summary, indent=2) if output == "json" else _format_alignment_summary(summary)
     )
-    click.echo(_format_alignment_summary(summary))
 
 
 def _format_alignment_summary(summary: dict[str, Any]) -> str:
     header = ["metric", "value"]
     rows = [
-        ["value type", summary["value_type"]],
         ["traces x repeats", f"{summary['n_traces']} x {summary['n_repeats']}"],
-        ["agreement (pooled)", f"{summary['pooled']['agreement']:.3f}"],
+        ["agreement", f"{summary['agreement']:.3f}"],
         [
-            "agreement bootstrap CI (pooled)",
-            f"[{summary['pooled']['agreement_ci'][0]:.3f}, "
-            f"{summary['pooled']['agreement_ci'][1]:.3f}]",
-        ],
-        [
-            "agreement mean across repeats",
-            f"{summary['agreement_mean']:.3f} "
-            f"[{summary['agreement_ci_t'][0]:.3f}, {summary['agreement_ci_t'][1]:.3f}]",
+            "agreement 95% CI",
+            f"[{summary['agreement_ci'][0]:.3f}, {summary['agreement_ci'][1]:.3f}]",
         ],
         ["self-consistency", f"{summary['self_consistency']:.3f}"],
     ]
-    if summary.get("scorer_errors"):
-        rows.append(["scorer errors (skipped traces)", str(summary["scorer_errors"])])
-    if summary["pooled"].get("kappa") is not None:
-        rows.append(["Cohen's kappa (pooled)", f"{summary['pooled']['kappa']:.3f}"])
-    if summary["pooled"].get("mae") is not None:
-        rows.append(["MAE (pooled)", f"{summary['pooled']['mae']:.3f}"])
-    for label, pr in (summary["pooled"].get("per_class") or {}).items():
+    if summary.get("kappa") is not None:
+        rows.append(["Cohen's kappa", f"{summary['kappa']:.3f}"])
+    if summary.get("mae") is not None:
+        rows.append(["MAE", f"{summary['mae']:.3f}"])
+    for label, pr in (summary.get("per_class") or {}).items():
         precision = "n/a" if pr["precision"] is None else f"{pr['precision']:.3f}"
         rows.append([f"class {label!r} precision/recall", f"{precision} / {pr['recall']:.3f}"])
     return _create_table(rows, header)

@@ -803,3 +803,34 @@ def test_create_judge_extra_headers_non_string_values(runner: CliRunner, experim
 
     assert result.exit_code != 0
     assert "must all be strings" in result.output
+
+
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_evaluate_output(runner, monkeypatch, output):
+    summary = {
+        "n_traces": 2,
+        "n_repeats": 3,
+        "agreement": 0.75,
+        "agreement_ci": (0.5, 1.0),
+        "self_consistency": 1.0,
+    }
+    monkeypatch.setattr(
+        "mlflow.genai.judges.alignment.evaluate.evaluate_judge", lambda **kwargs: summary
+    )
+    result = runner.invoke(
+        commands, ["evaluate", "--experiment-id", "1", "--name", "judge", "--output", output]
+    )
+    assert result.exit_code == 0
+    if output == "json":
+        assert json.loads(result.output)["agreement"] == 0.75
+    else:
+        assert "agreement" in result.output
+        assert "0.750" in result.output
+
+
+def test_evaluate_rejects_zero_repeats(runner):
+    result = runner.invoke(
+        commands, ["evaluate", "--experiment-id", "1", "--name", "judge", "--repeats", "0"]
+    )
+    assert result.exit_code != 0
+    assert "x>=1" in result.output

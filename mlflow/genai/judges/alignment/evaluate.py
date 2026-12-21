@@ -1,37 +1,21 @@
-"""Orchestration for `mlflow scorers evaluate` (see mlflow/cli/scorers.py)."""
+"""Evaluation of registered judges against human feedback."""
 
-from __future__ import annotations
-
-import logging
-import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
 
-from mlflow.entities import Metric
+from mlflow.cli.genai_eval_utils import extract_assessments_from_results
 from mlflow.entities.assessment_source import AssessmentSourceType
-from mlflow.entities.trace import Trace
 from mlflow.environment_variables import MLFLOW_GENAI_EVAL_MAX_WORKERS
 from mlflow.exceptions import MlflowException
-from mlflow.genai.judges.alignment.metrics import summarize
-from mlflow.genai.judges.alignment.state import load_split
+from mlflow.genai.evaluation.comparison.significance_tests import _bootstrap_mean_ci
 from mlflow.genai.scorers.registry import get_scorer
-from mlflow.tracing.fluent import search_traces
-from mlflow.tracking import MlflowClient
-from mlflow.tracking.fluent import set_experiment
-
-_logger = logging.getLogger(__name__)
 
 
-def _human_label(trace: Trace, judge_name: str) -> Any:
-    """Value of the first HUMAN-source assessment named like the scorer, or None.
-
-    "true"/"false" strings from Databricks ReviewApp categorical bool schemas
-    are coerced to bool so they compare equal to bool scorer outputs.
-    """
-    target = judge_name.lower().strip()
+def _human_label(trace, judge_name):
+    # Kept temporarily for the existing align implementation; removed in the align rewrite.
     for assessment in trace.info.assessments or []:
         if (
-            assessment.name.lower().strip() == target
+            assessment.name.lower().strip() == judge_name.lower().strip()
             and assessment.source.source_type == AssessmentSourceType.HUMAN
         ):
             value = assessment.feedback.value if assessment.feedback else None
@@ -41,15 +25,9 @@ def _human_label(trace: Trace, judge_name: str) -> Any:
     return None
 
 
-def _judge_values(judge, traces: list[Trace]) -> list[Any]:
-    """Call the scorer on every trace in parallel (MLFLOW_GENAI_EVAL_MAX_WORKERS
-    threads, default 10), preserving input order. A failed call becomes None so
-    one bad LLM response cannot kill a multi-hour run.
-    """
-    if not traces:
-        return []
-
-    def _one(trace):
+def _judge_values(judge, traces):
+    # Kept temporarily for the existing align implementation; removed in the align rewrite.
+    def call(trace):
         try:
             out = judge(trace=trace)
             return getattr(out, "value", out)
@@ -57,136 +35,129 @@ def _judge_values(judge, traces: list[Trace]) -> list[Any]:
             return None
 
     workers = min(len(traces), max(1, MLFLOW_GENAI_EVAL_MAX_WORKERS.get()))
+    if not workers:
+        return []
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ScorerCall") as executor:
-        return list(executor.map(_one, traces))
+        return list(executor.map(call, traces))
 
 
-def load_labeled_traces(experiment_id: str, judge_name: str) -> list[Trace]:
-    """Traces in the experiment that carry a human label for the scorer."""
-    traces = search_traces(experiment_ids=[experiment_id], return_type="list")
-    labeled = [t for t in traces if _human_label(t, judge_name) is not None]
-    if not labeled:
-        raise MlflowException(
-            f"No HUMAN-source feedback named '{judge_name}' found on any trace in "
-            f"experiment {experiment_id}. Label traces in the review app first.",
+def _ensure_active_experiment(experiment_id):
+    from mlflow.tracking.fluent import set_experiment
+
+    set_experiment(experiment_id=experiment_id)
+
+
+def _label(trace, name):
+    from mlflow.genai.judges.optimizers.dspy_utils import (
+        _resolve_assessment_conflicts,
+        _sanitize_assessment_name,
+    )
+
+    assessments = _resolve_assessment_conflicts([
+        a
+        for a in trace.info.assessments or []
+        if _sanitize_assessment_name(a.name) == _sanitize_assessment_name(name)
+        and a.source.source_type == AssessmentSourceType.HUMAN
+        and a.feedback
+        and a.feedback.value is not None
+    ])
+    return assessments[0].feedback.value if assessments else None
+
+
+def _summarize(human, outputs, numeric):
+    import numpy as np
+    from sklearn.metrics import (
+        accuracy_score,
+        cohen_kappa_score,
+        mean_absolute_error,
+        precision_recall_fscore_support,
+    )
+
+    paired = [(human[trace_id], values) for trace_id, values in outputs.items() if values]
+    if not paired:
+        raise MlflowException.invalid_parameter_value("No successful scorer assessments found.")
+
+    trace_agreement = np.array([
+        accuracy_score([label == value for value in values], [True] * len(values))
+        for label, values in paired
+    ])
+    agreement = float(trace_agreement.mean())
+    interval = (
+        (agreement, agreement)
+        if np.all(trace_agreement == trace_agreement[0])
+        else _bootstrap_mean_ci(trace_agreement, 0.95)
+    )
+    labels = [label for label, values in paired for _ in values]
+    predictions = [value for _, values in paired for value in values]
+    summary = {
+        "n_traces": len(paired),
+        "agreement": agreement,
+        "agreement_ci": interval,
+        "self_consistency": float(
+            np.mean([Counter(values).most_common(1)[0][1] / len(values) for _, values in paired])
+        ),
+    }
+    if numeric:
+        summary["mae"] = float(mean_absolute_error(labels, predictions))
+    else:
+        if len({type(value) for value in labels + predictions}) > 1:
+            raise MlflowException.invalid_parameter_value(
+                "Human feedback and scorer results must have the same value type."
+            )
+        classes = sorted(set(labels) | set(predictions))
+        kappa = cohen_kappa_score(labels, predictions) if len(classes) > 1 else None
+        summary["kappa"] = float(kappa) if kappa is not None and np.isfinite(kappa) else None
+        precision, recall, _, _ = precision_recall_fscore_support(
+            labels, predictions, labels=classes, zero_division=0
         )
-    return labeled
-
-
-def _ensure_active_experiment(experiment_id: str) -> None:
-    """Make the experiment the active one.
-
-    Registered MemAlign judges fetch their episodic-memory traces by plain
-    trace ID, which on Databricks resolves only against the ACTIVE
-    experiment's trace destination. Without this, the judge runs with 0/N
-    memory.
-    """
-    experiment = MlflowClient().get_experiment(experiment_id)
-    set_experiment(experiment_name=experiment.name)
-
-
-def evaluate_judge(
-    experiment_id: str,
-    name: str,
-    split: str = "all",
-    repeats: int = 5,
-    confidence: float = 0.95,
-    seed: int = 0,
-) -> dict[str, Any]:
-    """Run a registered scorer over human-labeled traces and summarize agreement.
-
-    Returns the summary dict from :py:func:`mlflow.genai.judges.alignment.metrics.summarize`
-    and logs an MLflow run with params/metrics/summary artifact in the experiment.
-    """
-    judge = get_scorer(name=name, experiment_id=experiment_id)
-    _ensure_active_experiment(experiment_id)
-    labeled = load_labeled_traces(experiment_id, name)
-
-    if split != "all":
-        split_map = load_split(experiment_id, name)
-        if split_map is None:
-            _logger.warning(f"No persisted split for scorer '{name}'; falling back to all traces.")
-        else:
-            wanted = set(split_map.get(split, []))
-            labeled = [t for t in labeled if t.info.trace_id in wanted]
-            if not labeled:
-                raise MlflowException(
-                    f"The '{split}' split contains no human-labeled traces for scorer '{name}'."
-                )
-
-    human = [_human_label(t, name) for t in labeled]
-    repeat_outputs = []
-    scorer_errors = 0
-    for _ in range(repeats):
-        values = _judge_values(judge, labeled)
-        scorer_errors += values.count(None)
-        repeat_outputs.append(values)
-
-    total_calls = repeats * len(labeled)
-    if scorer_errors * 2 > total_calls or scorer_errors == total_calls:
-        raise MlflowException(
-            f"{scorer_errors} of {total_calls} scorer calls failed while evaluating "
-            f"'{name}'; the scorer model endpoint is likely broken."
-        )
-    # metrics skip traces whose scorer value is None in any repeat
-    keep = [i for i in range(len(labeled)) if all(ro[i] is not None for ro in repeat_outputs)]
-    if not keep:
-        raise MlflowException(
-            f"all traces had at least one failed scorer call while evaluating '{name}'."
-        )
-    human = [human[i] for i in keep]
-    repeat_outputs = [[ro[i] for i in keep] for ro in repeat_outputs]
-
-    summary = summarize(human, repeat_outputs, confidence=confidence, seed=seed)
-    summary["scorer_errors"] = scorer_errors
-    _log_run(experiment_id, name, split, repeats, confidence, seed, summary)
+        summary["per_class"] = {
+            str(label): {"precision": float(p), "recall": float(r)}
+            for label, p, r in zip(classes, precision, recall)
+        }
     return summary
 
 
-def _log_run(
-    experiment_id: str,
-    name: str,
-    split: str,
-    repeats: int,
-    confidence: float,
-    seed: int,
-    summary: dict[str, Any],
-) -> str:
-    client = MlflowClient()
-    run = client.create_run(
-        experiment_id,
-        tags={
-            "mlflow.runName": f"scorer evaluate {name}",
-            "mlflow.scorerEvaluate.name": name,
-        },
+def _evaluate_traces(judge, traces, repeats=1):
+    from mlflow.genai import evaluate
+
+    human = {t.info.trace_id: _label(t, judge.name) for t in traces}
+    human = {trace_id: label for trace_id, label in human.items() if label is not None}
+    traces = [t for t in traces if t.info.trace_id in human]
+    if not traces:
+        raise MlflowException.invalid_parameter_value(
+            f"No human feedback named '{judge.name}' found on the traces."
+        )
+    outputs = {trace_id: [] for trace_id in human}
+    for _ in range(repeats):
+        result = evaluate(data=traces, scorers=[judge])
+        if result.result_df is None:
+            raise MlflowException("Evaluation did not return per-row results.")
+        for row in extract_assessments_from_results(result.result_df, result.run_id):
+            for assessment in row.assessments:
+                if (
+                    row.trace_id in outputs
+                    and assessment.name == judge.name
+                    and assessment.error is None
+                    and assessment.result is not None
+                ):
+                    outputs[row.trace_id].append(assessment.result)
+    summary = _summarize(human, outputs, judge.feedback_value_type in (int, float))
+    summary["n_repeats"] = repeats
+    return summary
+
+
+def evaluate_judge(experiment_id, name, repeats=5):
+    from mlflow.tracing.fluent import search_traces
+    from mlflow.tracking.fluent import set_experiment
+
+    if repeats < 1:
+        raise MlflowException.invalid_parameter_value("Repeats must be at least 1.")
+    set_experiment(experiment_id=experiment_id)
+    judge = get_scorer(name=name, experiment_id=experiment_id)
+    traces = search_traces(
+        locations=[experiment_id],
+        filter_string=f"feedback.`{name}` IS NOT NULL",
+        max_results=1000,
+        return_type="list",
     )
-    run_id = run.info.run_id
-    params = {
-        "scorer_name": name,
-        "split": split,
-        "repeats": repeats,
-        "confidence": confidence,
-        "seed": seed,
-        "n_traces": summary["n_traces"],
-    }
-    for key, value in params.items():
-        client.log_param(run_id, key, value)
-    metrics = {
-        "agreement_mean": summary["agreement_mean"],
-        "scorer_errors": float(summary.get("scorer_errors", 0)),
-        "agreement_ci_low": summary["agreement_ci_t"][0],
-        "agreement_ci_high": summary["agreement_ci_t"][1],
-        "pooled_agreement": summary["pooled"]["agreement"],
-        "self_consistency": summary["self_consistency"],
-    }
-    if summary["pooled"].get("kappa") is not None:
-        metrics["pooled_kappa"] = summary["pooled"]["kappa"]
-    if summary["pooled"].get("mae") is not None:
-        metrics["pooled_mae"] = summary["pooled"]["mae"]
-    client.log_batch(
-        run_id,
-        metrics=[Metric(k, float(v), int(time.time() * 1000), 0) for k, v in metrics.items()],
-    )
-    client.log_dict(run_id, summary, "scorer_evaluate_summary.json")
-    client.set_terminated(run_id)
-    return run_id
+    return _evaluate_traces(judge, traces, repeats)
