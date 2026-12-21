@@ -49,6 +49,39 @@ describe('EditableEndpointName', () => {
     );
   });
 
+  test.each([false, true])(
+    'explains the rename restriction using the keyboard when submitting is %s',
+    async (isSubmitting) => {
+      const onNameUpdate = jest.fn(async () => {});
+      renderComponent({ hasTraces: true, isSubmitting, onNameUpdate });
+
+      const editButton = screen.getByRole('button', { name: 'Edit endpoint name' });
+      await userEvent.tab();
+
+      expect(editButton.parentElement).toHaveFocus();
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(
+        'This endpoint has logged traces that reference its current name, so it cannot be renamed.',
+      );
+
+      await userEvent.keyboard('{Enter}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(onNameUpdate).not.toHaveBeenCalled();
+
+      await userEvent.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+    },
+  );
+
+  test('opens the rename form from the keyboard without an extra tab stop when there are no traces', async () => {
+    renderComponent();
+
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Edit endpoint name' })).toHaveFocus();
+
+    await userEvent.keyboard('{Enter}');
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
   test('shows the server error when a rename is rejected', async () => {
     const onNameUpdate = jest.fn(async () => {
       throw new Error("Cannot rename endpoint 'my-endpoint' because it has logged traces");

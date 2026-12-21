@@ -126,8 +126,11 @@ export const EditableEndpointName = ({
                 })
           }
         >
-          {/* The span keeps the tooltip working while the button is disabled. */}
-          <span>
+          <span
+            // The disabled button cannot receive focus, so the tooltip needs its own tab stop.
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+            tabIndex={hasTraces ? 0 : undefined}
+          >
             <Button
               componentId="mlflow.gateway.edit-endpoint.name-edit-button"
               size="small"
