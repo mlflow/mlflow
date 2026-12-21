@@ -1,64 +1,29 @@
-/* eslint-disable @databricks/no-hardcoded-colors */
 import { ChevronDownIcon, ChevronRightIcon, useDesignSystemTheme } from '@databricks/design-system';
 import type { CSSObject } from '@emotion/react';
-import { isObject, truncate } from 'lodash';
+import { isObject } from 'lodash';
 import { Fragment, useMemo, useState } from 'react';
 
-const MAX_DEPTH = 100;
+import {
+  getJsonColors,
+  getJsonContainerPreview,
+  renderPrimitiveValue,
+  type JsonColors,
+} from './ModelTraceExplorerJsonRendering.utils';
+import {
+  getJsonRowsExpandDepth,
+  JSON_ROWS_MAX_DEPTH as MAX_DEPTH,
+  LARGE_JSON_MIN_CHARS,
+} from './ModelTraceExplorerJsonRows.utils';
+import { ModelTraceExplorerJsonRowsViewer } from './ModelTraceExplorerJsonRowsViewer';
+
 const INITIAL_EXPAND_DEPTH = 5;
-const MAX_STRING_LENGTH = 1000;
 interface CollapsibleJsonViewerProps {
   data: string;
   initialExpanded?: boolean;
+  virtualizeLargeJson?: boolean;
 }
 
-type JsonColors = {
-  key: string;
-  string: string;
-  number: string;
-  boolean: string;
-  null: string;
-  punctuation: string;
-};
-
-export function getJsonColors(isDarkMode: boolean, textPrimary: string, textSecondary: string): JsonColors {
-  // colors that match Prism's JSON syntax highlighting, this is what users are used to
-  // + combination of theme/databricks-duotone-dark.ts and theme/databricks-light.ts
-  return {
-    key: isDarkMode ? '#5DFAFC' : '#39adb5',
-    string: isDarkMode ? '#ffffff' : textPrimary,
-    number: isDarkMode ? '#3AACE2' : '#f5871f',
-    boolean: isDarkMode ? '#ffffff' : textPrimary,
-    null: isDarkMode ? '#ffffff' : textPrimary,
-    punctuation: textSecondary,
-  };
-}
-
-function renderPrimitiveValue(val: unknown, colors: JsonColors): React.ReactNode {
-  if (val === null) {
-    return <span css={{ color: colors.null }}>null</span>;
-  }
-  if (val === undefined) {
-    return <span css={{ color: colors.null }}>undefined</span>;
-  }
-  if (typeof val === 'string') {
-    const truncated = truncate(val, { length: MAX_STRING_LENGTH });
-    return <span css={{ color: colors.string }}>"{truncated}"</span>;
-  }
-  if (typeof val === 'number') {
-    if (Number.isNaN(val)) {
-      return <span css={{ color: colors.null }}>NaN</span>;
-    }
-    if (!Number.isFinite(val)) {
-      return <span css={{ color: colors.null }}>{val > 0 ? 'Infinity' : '-Infinity'}</span>;
-    }
-    return <span css={{ color: colors.number }}>{val}</span>;
-  }
-  if (typeof val === 'boolean') {
-    return <span css={{ color: colors.boolean }}>{String(val)}</span>;
-  }
-  return <span css={{ color: colors.null }}>{String(val)}</span>;
-}
+export { getJsonColors } from './ModelTraceExplorerJsonRendering.utils';
 
 interface LineInfo {
   lineNumber: number;
@@ -184,19 +149,6 @@ function JsonNode({
     );
   }
 
-  const getPreview = () => {
-    if (isArrayValue) {
-      const length = value.length;
-      return length === 0 ? '' : ` // ${length} ${length === 1 ? 'item' : 'items'}`;
-    }
-    if (isObjectValue) {
-      const keys = Object.keys(value);
-      const count = keys.length;
-      return count === 0 ? '' : ` // ${count} ${count === 1 ? 'property' : 'properties'}`;
-    }
-    return '';
-  };
-
   const brackets = isArrayValue ? { open: '[', close: ']' } : isObjectValue ? { open: '{', close: '}' } : null;
 
   if (isPrimitive) {
@@ -294,7 +246,7 @@ function JsonNode({
                   ...monoTextStyle,
                 }}
               >
-                {getPreview()}
+                {getJsonContainerPreview(isArrayValue, entries.length)}
               </span>
             </>
           ) : (
@@ -378,7 +330,11 @@ function IdeJsonViewer({ parsedData, initialExpanded, colors, theme }: IdeJsonVi
   );
 }
 
-export function CollapsibleJsonViewer({ data, initialExpanded = false }: CollapsibleJsonViewerProps): JSX.Element {
+export function CollapsibleJsonViewer({
+  data,
+  initialExpanded = false,
+  virtualizeLargeJson = false,
+}: CollapsibleJsonViewerProps): JSX.Element {
   const { theme } = useDesignSystemTheme();
 
   const parseResult = useMemo(() => {
@@ -434,6 +390,12 @@ export function CollapsibleJsonViewer({ data, initialExpanded = false }: Collaps
       >
         {renderPrimitiveValue(parseResult.data, colors)}
       </div>
+    );
+  }
+
+  if (virtualizeLargeJson && data.length >= LARGE_JSON_MIN_CHARS && isObject(parseResult.data)) {
+    return (
+      <ModelTraceExplorerJsonRowsViewer value={parseResult.data} expandDepth={getJsonRowsExpandDepth(data.length)} />
     );
   }
 

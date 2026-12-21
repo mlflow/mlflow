@@ -6,6 +6,7 @@ import { FormattedMessage } from '@databricks/i18n';
 
 import type { SearchMatch } from './ModelTrace.types';
 import { CodeSnippetRenderMode } from './ModelTrace.types';
+import { useModelTraceExplorerExpandableContent } from './ModelTraceExplorerContentExpansionContext';
 import { getTextPreview } from './ModelTraceExplorerCodeSnippet.utils';
 import { CollapsibleJsonViewer } from './CollapsibleJsonViewer';
 import { ModelTraceExplorerHighlightedCodeSnippet } from './ModelTraceExplorerHighlightedCodeSnippet';
@@ -38,7 +39,6 @@ export function ModelTraceExplorerCodeSnippetBody({
   const containsMatches = Boolean(searchFilter) && !isNil(activeMatch) && data.toLowerCase().includes(searchFilter);
   const { theme } = useDesignSystemTheme();
   const [isContentLong, setIsContentLong] = useState(false);
-  const [expanded, setExpanded] = useState(initialExpanded || containsMatches);
   const snippetRef = useRef<HTMLPreElement>(null);
   // if the data is rendered in text / markdown mode, then
   // we need to parse it so that the newlines are unescaped
@@ -59,6 +59,11 @@ export function ModelTraceExplorerCodeSnippetBody({
     isContentLong ||
     dataToTruncate.length > MAX_CHARS_FOR_PREVIEW ||
     dataToTruncate.split('\n').length > MAX_LINES_FOR_PREVIEW;
+
+  const [expanded, setExpanded] = useModelTraceExplorerExpandableContent(
+    expandable && !containsMatches,
+    initialExpanded || containsMatches,
+  );
 
   // Truncate to the preview limits while collapsed.
   const displayedData = useMemo(() => {

@@ -59,15 +59,10 @@ These examples show how to set up LLM judges that automatically evaluate traces 
 
    <img src={require('@site/static/images/genai/eval-monitor/judges-tab.png').default} alt="Judges tab" width="108" style={{ borderRadius: '8px', border: '1px solid #ddd', boxShadow: '0 1px 4px rgba(0,0,0,0.05)' }} />
 
-2. Click **+ New LLM judge**
-
-   <img src={require('@site/static/images/genai/eval-monitor/new-llm-judge-button.png').default} alt="New LLM judge button" width="180" style={{ borderRadius: '8px', border: '1px solid #ddd', boxShadow: '0 1px 4px rgba(0,0,0,0.05)' }} />
-
-3. **Select scope**:
-   - **Traces**: Evaluate individual traces
-   - **Sessions**: Evaluate entire multi-turn conversations
+2. Click **New judge** and choose a template under **Trace templates** or **Session templates**, or choose **Custom judge** to write your own instructions.
+3. A template sets the scope automatically. For **Custom judge**, choose **Traces** to evaluate individual traces or **Sessions** to evaluate entire multi-turn conversations.
 4. **Configure the judge**:
-   - **LLM judge**: Select a built-in judge or create a custom one
+   - **LLM judge**: Review the selected template or choose another one for the current scope
    - **Name**: A unique name for the judge
    - **Instructions**: Define evaluation criteria for the judge
    - **Output type**: Select the type of value the judge will return
@@ -79,7 +74,7 @@ These examples show how to set up LLM judges that automatically evaluate traces 
 
    <img src={require('@site/static/images/genai/eval-monitor/evaluation-settings.png').default} alt="Evaluation settings" width="400" style={{ borderRadius: '8px', border: '1px solid #ddd', boxShadow: '0 1px 4px rgba(0,0,0,0.05)' }} />
 
-6. Click **Save**
+6. Click **Create judge**.
 7. To edit or disable an existing judge, select it in the **Judges** tab.
 
    <img src={require('@site/static/images/genai/eval-monitor/edit-llm-judge-button.png').default} alt="Edit LLM judge button" width="270" style={{ borderRadius: '8px', border: '1px solid #ddd', boxShadow: '0 1px 4px rgba(0,0,0,0.05)' }} />

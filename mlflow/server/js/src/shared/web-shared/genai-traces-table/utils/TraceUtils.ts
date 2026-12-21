@@ -76,7 +76,7 @@ export const getTagKeyFromColumnId = (columnId: string) => {
 };
 
 export const getCustomMetadataKeyFromColumnId = (columnId: string) => {
-  return columnId.split(':').pop();
+  return columnId.slice(columnId.indexOf(':') + 1);
 };
 
 export const createTagColumnId = (tagKey: string) => {
@@ -255,6 +255,7 @@ export const convertFeedbackAssessmentToRunEvalAssessment = (
   const error = assessment.feedback?.error || assessment.error;
   return {
     name: assessment.assessment_name,
+    timestamp: Date.parse(assessment.last_update_time || assessment.create_time) || 0,
     stringValue: typeof assessmentValue === 'string' ? assessmentValue : undefined,
     booleanValue: typeof assessmentValue === 'boolean' ? assessmentValue : undefined,
     numericValue: typeof assessmentValue === 'number' ? assessmentValue : undefined,

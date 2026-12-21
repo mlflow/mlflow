@@ -1,18 +1,19 @@
 import {
   Alert,
   Button,
+  CheckCircleIcon,
   ChevronDownIcon,
   DropdownMenu,
   Typography,
-  useDesignSystemTheme,
+  UndoIcon,
 } from '@databricks/design-system';
 import { GenAIMarkdownRenderer } from '../../../shared/web-shared/genai-markdown-renderer';
 import { FormattedMessage, useIntl } from 'react-intl';
 import Utils from '../../../common/utils/Utils';
 import type { Issue, IssueStatus } from '../../components/run-page/hooks/useSearchIssuesQuery';
-import { IssueCompletionIcon, IssueStatusMarker } from './ExperimentIssueRow';
+import { IssueCompletionIcon } from './ExperimentIssueRow';
 import { IssueCategoryTag } from './IssueCategoryTag';
-import { SEVERITY_LABELS, STATUS_LABELS } from './issueLabels';
+import { SEVERITY_LABELS } from './issueLabels';
 import { IssueDetailSectionTitle } from './IssueDetailSectionTitle';
 import { IssueDetailColumn } from './IssueDetailColumn';
 import { useTriageExperimentIssue } from './useExperimentIssues';
@@ -40,69 +41,69 @@ export const ExperimentIssueDetailHeader = ({
   onUpdateStatus,
   isUpdatingStatus,
 }: ExperimentIssueDetailProps) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const severityColor: 'error' | 'warning' | 'secondary' =
     issue.severity === 'high' ? 'error' : issue.severity === 'medium' ? 'warning' : 'secondary';
 
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
-      <div css={{ display: 'flex', alignItems: 'flex-start', gap: theme.spacing.md }}>
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
+      <div css={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--db-space-4)' }}>
         <div css={{ flex: 1, minWidth: 0 }}>
-          <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm, minWidth: 0 }}>
+          <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)', minWidth: 0 }}>
             <IssueCompletionIcon status={issue.status} />
             <Typography.Title level={3} withoutMargins>
               {issue.name}
             </Typography.Title>
           </div>
         </div>
-        <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs, flexShrink: 0 }}>
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <Button
-                componentId="mlflow.experiment-issues.detail.status"
-                size="small"
-                endIcon={<ChevronDownIcon />}
-                loading={isUpdatingStatus}
-              >
-                <span css={{ display: 'inline-flex', alignItems: 'center', gap: theme.spacing.xs }}>
-                  <IssueStatusMarker status={issue.status} />
-                  {intl.formatMessage(STATUS_LABELS[issue.status])}
-                </span>
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              {issue.status === 'pending' ? (
-                <>
-                  <DropdownMenu.Item
-                    componentId="mlflow.experiment-issues.detail.status.resolve"
-                    disabled={isUpdatingStatus}
-                    onClick={() => onUpdateStatus('resolved')}
-                  >
-                    <FormattedMessage defaultMessage="Mark resolved" description="Experiment issue resolve action" />
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    componentId="mlflow.experiment-issues.detail.status.reject"
-                    disabled={isUpdatingStatus}
-                    onClick={() => onUpdateStatus('rejected')}
-                  >
-                    <FormattedMessage defaultMessage="Not an issue" description="Experiment issue reject action" />
-                  </DropdownMenu.Item>
-                </>
-              ) : (
-                <DropdownMenu.Item
-                  componentId="mlflow.experiment-issues.detail.status.reopen"
-                  disabled={isUpdatingStatus}
-                  onClick={() => onUpdateStatus('pending')}
+        <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-1)', flexShrink: 0 }}>
+          {issue.status === 'pending' ? (
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button
+                  componentId="mlflow.experiment-issues.detail.status"
+                  size="small"
+                  icon={<CheckCircleIcon />}
+                  endIcon={<ChevronDownIcon />}
+                  loading={isUpdatingStatus}
                 >
-                  <FormattedMessage defaultMessage="Reopen" description="Experiment issue reopen action" />
+                  <FormattedMessage
+                    defaultMessage="Close"
+                    description="Experiment issue detail > Button that opens the menu to resolve an issue or mark it not an issue"
+                  />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end">
+                <DropdownMenu.Item
+                  componentId="mlflow.experiment-issues.detail.status.resolve"
+                  disabled={isUpdatingStatus}
+                  onClick={() => onUpdateStatus('resolved')}
+                >
+                  <FormattedMessage defaultMessage="Mark resolved" description="Experiment issue resolve action" />
                 </DropdownMenu.Item>
-              )}
-            </DropdownMenu.Content>
-          </DropdownMenu.Root>
+                <DropdownMenu.Item
+                  componentId="mlflow.experiment-issues.detail.status.reject"
+                  disabled={isUpdatingStatus}
+                  onClick={() => onUpdateStatus('rejected')}
+                >
+                  <FormattedMessage defaultMessage="Not an issue" description="Experiment issue reject action" />
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          ) : (
+            <Button
+              componentId="mlflow.experiment-issues.detail.status.reopen"
+              size="small"
+              icon={<UndoIcon />}
+              loading={isUpdatingStatus}
+              onClick={() => onUpdateStatus('pending')}
+            >
+              <FormattedMessage defaultMessage="Reopen" description="Experiment issue reopen action" />
+            </Button>
+          )}
         </div>
       </div>
-      <div css={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+      <div css={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--db-space-2)' }}>
         {issue.severity && (
           <Typography.Text bold color={severityColor}>
             {intl.formatMessage(SEVERITY_LABELS[issue.severity ?? 'not_an_issue'])}
@@ -123,9 +124,8 @@ export const ExperimentIssueDetailHeader = ({
  * image URL can't send data out from every reader's browser.
  */
 export const ExperimentIssueDescription = ({ description }: { description: string }) => {
-  const { theme } = useDesignSystemTheme();
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
       <IssueDetailSectionTitle>
         <FormattedMessage
           defaultMessage="Description"

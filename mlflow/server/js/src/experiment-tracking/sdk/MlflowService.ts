@@ -16,6 +16,7 @@
 import type { ModelTraceInfo, ModelTraceData } from '@databricks/web-shared/model-trace-explorer';
 import { type ParsedQs, stringify as queryStringStringify } from 'qs';
 import { ErrorWrapper } from '../../common/utils/ErrorWrapper';
+import { encodeLoggedModelIdPathSegment } from '@databricks/web-shared/utils/encodeLoggedModelIdPathSegment';
 import {
   defaultResponseParser,
   deleteJson,
@@ -274,24 +275,32 @@ export class MlflowService {
   /**
    * List model artifacts for logged models
    */
-  static listArtifactsLoggedModel = ({ loggedModelId, path }: { loggedModelId: string; path: string }) =>
+  static listArtifactsLoggedModel = async ({ loggedModelId, path }: { loggedModelId: string; path: string }) =>
     getJson({
-      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${loggedModelId}/artifacts/directories`,
+      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}/artifacts/directories`,
       data: path ? { artifact_directory_path: path } : {},
     });
 
-  static getLoggedModel = (loggedModelId: string) =>
-    getJson({ relativeUrl: `ajax-api/2.0/mlflow/logged-models/${loggedModelId}` }) as Promise<{
+  static getLoggedModel = async (loggedModelId: string) =>
+    getJson({
+      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}`,
+    }) as Promise<{
       model: LoggedModelProto;
     }>;
 
-  static getLoggedModelPresignedDownloadUrl = ({ loggedModelId, path }: { loggedModelId: string; path: string }) =>
+  static getLoggedModelPresignedDownloadUrl = async ({
+    loggedModelId,
+    path,
+  }: {
+    loggedModelId: string;
+    path: string;
+  }) =>
     getJson({
-      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${loggedModelId}/artifacts/files`,
+      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}/artifacts/files`,
       data: { artifact_file_path: path, presigned: 'true' },
     }) as Promise<{ url?: string; headers?: Record<string, string> }>;
 
-  static getCredentialsForLoggedModelArtifactRead = ({
+  static getCredentialsForLoggedModelArtifactRead = async ({
     loggedModelId,
     path,
   }: {
@@ -299,7 +308,7 @@ export class MlflowService {
     path: string;
   }) =>
     postJson({
-      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${loggedModelId}/artifacts/credentials-for-download`,
+      relativeUrl: `ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}/artifacts/credentials-for-download`,
       data: {
         paths: [path],
       },

@@ -392,6 +392,77 @@ describe('presigned artifact utilities', () => {
     expect(credentials).not.toHaveBeenCalled();
   });
 
+  // eslint-disable-next-line no-script-url -- the URLs the check has to refuse
+  it.each(['javascript:alert(1)', 'JavaScript:alert(1)', ' javascript:alert(1)', 'data:text/html,hi', 'vbscript:x'])(
+    'refuses signed URLs that are not web URLs (%s)',
+    async (url) => {
+      const unsupportedScheme = { status: 502, text: expect.stringContaining('unsupported scheme') };
+      mockedModelPresignedDownloadsSupported.mockReturnValue(true);
+      mockedLoggedModelCredentialsSupported.mockReturnValue(true);
+      jest.spyOn(MlflowService, 'getLoggedModelPresignedDownloadUrl').mockResolvedValue({ url, headers: {} });
+      jest.spyOn(MlflowService, 'createPresignedDownloadUrl').mockResolvedValue({ presigned_url: url } as any);
+      jest.spyOn(MlflowService, 'getMlflowArtifactsPresignedDownloadUrl').mockResolvedValue({ url } as any);
+      const loggedModel = {
+        runUuid: '',
+        path: 'MLmodel',
+        isLoggedModelsMode: true,
+        loggedModelId: 'model-id',
+        artifactRootUri: 's3://bucket/model/artifacts',
+      };
+      await expect(resolveArtifactDownload(loggedModel)).rejects.toMatchObject(unsupportedScheme);
+      await expect(
+        resolveArtifactDownload({
+          runUuid: 'run-id',
+          path: 'MLmodel',
+          artifactRootUri: 's3://bucket/0/run-id/artifacts',
+        }),
+      ).rejects.toMatchObject(unsupportedScheme);
+      mockedPresignedOnly.mockReturnValue(true);
+      await expect(
+        resolveArtifactDownload({
+          runUuid: 'run-id',
+          path: 'MLmodel',
+          artifactRootUri: 'mlflow-artifacts:/0/run/artifacts',
+        }),
+      ).rejects.toMatchObject(unsupportedScheme);
+
+      mockedPresignedOnly.mockReturnValue(false);
+      mockedModelPresignedDownloadsSupported.mockReturnValue(false);
+      jest.spyOn(MlflowService, 'getCredentialsForLoggedModelArtifactRead').mockResolvedValue({
+        credentials: [{ credential_info: { type: 'AWS_PRESIGNED_URL', signed_uri: url, path: 'MLmodel' } }],
+      });
+      await expect(resolveArtifactDownload(loggedModel)).rejects.toMatchObject(unsupportedScheme);
+    },
+  );
+
+  it('refuses a supplied signed download that is not a web URL', async () => {
+    const getArtifact = jest.fn(async (_url: string) => 'contents');
+    await expect(
+      fetchArtifactPreferPresigned({ runUuid: '', path: 'MLmodel' }, '/get-artifact', getArtifact, {
+        url: 'data:text/plain,forged',
+        headers: {},
+      }),
+    ).rejects.toMatchObject({ status: 502, text: expect.stringContaining('unsupported scheme') });
+    expect(getArtifact).not.toHaveBeenCalled();
+  });
+
+  it.each(['https://storage.example/model', 'http://minio.example:9000/model', '/ajax-api/2.0/mlflow/model'])(
+    'accepts signed web URLs (%s)',
+    async (url) => {
+      mockedModelPresignedDownloadsSupported.mockReturnValue(true);
+      jest.spyOn(MlflowService, 'getLoggedModelPresignedDownloadUrl').mockResolvedValue({ url, headers: {} });
+      await expect(
+        resolvePresignedArtifactDownload({
+          runUuid: '',
+          path: 'MLmodel',
+          isLoggedModelsMode: true,
+          loggedModelId: 'model-id',
+          artifactRootUri: 's3://bucket/model/artifacts',
+        }),
+      ).resolves.toEqual({ url, headers: {} });
+    },
+  );
+
   it('resolves a logged-model artifact without requiring its root URI', async () => {
     mockedLoggedModelCredentialsSupported.mockReturnValue(true);
     const getRunSpy = jest.spyOn(MlflowService, 'getRun');

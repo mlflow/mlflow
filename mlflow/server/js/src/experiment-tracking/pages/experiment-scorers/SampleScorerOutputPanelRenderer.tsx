@@ -1,6 +1,5 @@
 import React, { useMemo } from 'react';
 import {
-  useDesignSystemTheme,
   Typography,
   Button,
   PlayCircleFillIcon,
@@ -42,7 +41,6 @@ const RunScorerButton: React.FC<{
   loading,
   disabled,
 }) => {
-  const { theme } = useDesignSystemTheme();
   const isRerun = variant === BUTTON_VARIANT.RERUN;
 
   const button = (
@@ -54,7 +52,7 @@ const RunScorerButton: React.FC<{
       loading={loading}
       disabled={disabled}
     >
-      <PlayCircleFillIcon css={{ marginRight: isRerun ? theme.spacing.xs : theme.spacing.sm }} />
+      <PlayCircleFillIcon css={{ marginRight: isRerun ? 'var(--db-space-1)' : 'var(--db-space-2)' }} />
       {isRerun ? (
         <FormattedMessage defaultMessage="Re-Run judge" description="Button text for re-running judge" />
       ) : (
@@ -98,8 +96,6 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
   selectedItemIds,
   onSelectedItemIdsChange,
 }) => {
-  const { theme } = useDesignSystemTheme();
-
   // Whether we are showing a trace or the initial screen
   const isInitialScreen = !currentEvalResult;
 
@@ -121,7 +117,7 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
     }
     if (isSessionJudgeEvaluationResult(currentEvalResult)) {
       return (
-        <div css={{ display: 'flex', gap: theme.spacing.md, paddingBottom: theme.spacing.md }}>
+        <div css={{ display: 'flex', gap: 'var(--db-space-4)', paddingBottom: 'var(--db-space-4)' }}>
           <div css={{ flex: 1 }}>
             <ExperimentSingleChatConversation
               traces={currentSessionTraces}
@@ -147,8 +143,8 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
-        border: `1px solid ${theme.colors.border}`,
-        borderRadius: theme.borders.borderRadiusMd,
+        border: '1px solid var(--db-border-base)',
+        borderRadius: 'var(--db-shape-container-small)',
         overflow: 'hidden',
       }}
     >
@@ -158,15 +154,15 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          padding: `${theme.spacing.sm}px ${theme.spacing.md}px`,
-          backgroundColor: theme.colors.backgroundSecondary,
-          borderBottom: `1px solid ${theme.colors.border}`,
+          padding: 'var(--db-space-2) var(--db-space-4)',
+          backgroundColor: 'var(--db-surface-subtle)',
+          borderBottom: '1px solid var(--db-border-base)',
         }}
       >
         <Typography.Text bold css={{ margin: 0, display: 'flex', alignItems: 'center' }}>
           <FormattedMessage defaultMessage="Sample judge output" description="Title for sample judge output panel" />
         </Typography.Text>
-        <div css={{ display: 'flex', gap: theme.spacing.sm, alignItems: 'center' }}>
+        <div css={{ display: 'flex', gap: 'var(--db-space-2)', alignItems: 'center' }}>
           {!isInitialScreen && (
             <>
               <SampleScorerTracesToEvaluatePicker
@@ -197,7 +193,7 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
           flex: 1,
           display: 'flex',
           minHeight: 0,
-          backgroundColor: theme.colors.backgroundPrimary,
+          backgroundColor: 'var(--db-surface-base)',
           overflowY: 'auto',
         }}
       >
@@ -206,20 +202,21 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
             css={{
               display: 'flex',
               flexDirection: 'column',
-              padding: theme.spacing.md,
-              gap: theme.spacing.xs,
+              padding: 'var(--db-space-4)',
+              gap: 'var(--db-space-1)',
               flex: 1,
             }}
           >
-            {/* Carousel controls and trace info */}
+            {/* Carousel controls and trace info, inset like the assessment cards below so they end together */}
             <div
               css={{
                 display: 'flex',
                 justifyContent: 'flex-end',
                 alignItems: 'center',
+                paddingRight: 'var(--db-space-4)',
               }}
             >
-              <div css={{ display: 'flex', gap: theme.spacing.sm, alignItems: 'center' }}>
+              <div css={{ display: 'flex', gap: 'var(--db-space-2)', alignItems: 'center' }}>
                 <Typography.Text size="sm" color="secondary">
                   <FormattedMessage
                     defaultMessage="{isTraces, select, true {Trace} other {Session}} {index} of {total}"
@@ -262,8 +259,8 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
               alignItems: 'center',
               justifyContent: 'center',
               flex: 1,
-              gap: theme.spacing.md,
-              padding: theme.spacing.lg,
+              gap: 'var(--db-space-4)',
+              padding: 'var(--db-space-6)',
             }}
           >
             <Alert
@@ -296,19 +293,24 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
               justifyContent: 'center',
               flex: 1,
               textAlign: 'center',
-              padding: theme.spacing.lg,
+              padding: 'var(--db-space-6)',
             }}
           >
             {isLoading ? (
               <>
-                <Typography.Text size="lg" color="secondary" bold css={{ margin: 0, marginBottom: theme.spacing.xs }}>
+                <Typography.Text
+                  size="lg"
+                  color="secondary"
+                  bold
+                  css={{ margin: 0, marginBottom: 'var(--db-space-1)' }}
+                >
                   <FormattedMessage
                     defaultMessage="Evaluating {isTraces, select, true {traces} other {sessions}}..."
                     description="Status text while evaluating traces or sessions"
                     values={{ isTraces: evaluationScope === ScorerEvaluationScope.TRACES }}
                   />
                 </Typography.Text>
-                <Spinner size="default" css={{ marginBottom: theme.spacing.md }} />
+                <Spinner size="default" css={{ marginBottom: 'var(--db-space-4)' }} />
                 <Button
                   componentId="codegen_mlflow_web_js_src_experiment_tracking_pages_experiment_scorers_samplescoreroutputpanelrenderer_cancel"
                   icon={<StopCircleFillIcon />}
@@ -319,21 +321,26 @@ const SampleScorerOutputPanelRenderer: React.FC<SampleScorerOutputPanelRendererP
               </>
             ) : (
               <>
-                <Typography.Text size="lg" color="secondary" bold css={{ margin: 0, marginBottom: theme.spacing.xs }}>
+                <Typography.Text
+                  size="lg"
+                  color="secondary"
+                  bold
+                  css={{ margin: 0, marginBottom: 'var(--db-space-1)' }}
+                >
                   <FormattedMessage
                     defaultMessage="Run judge on {isTraces, select, true {traces} other {sessions}}"
                     description="Title for running judge on traces or sessions"
                     values={{ isTraces: evaluationScope === ScorerEvaluationScope.TRACES }}
                   />
                 </Typography.Text>
-                <Typography.Text color="secondary" css={{ margin: 0, marginBottom: theme.spacing.md }}>
+                <Typography.Text color="secondary" css={{ margin: 0, marginBottom: 'var(--db-space-4)' }}>
                   <FormattedMessage
                     defaultMessage="Run the judge on the selected group of {isTraces, select, true {traces} other {sessions}}"
                     description="Description for running judge on traces or sessions"
                     values={{ isTraces: evaluationScope === ScorerEvaluationScope.TRACES }}
                   />
                 </Typography.Text>
-                <div css={{ display: 'flex', gap: theme.spacing.sm, alignItems: 'center' }}>
+                <div css={{ display: 'flex', gap: 'var(--db-space-2)', alignItems: 'center' }}>
                   <SampleScorerTracesToEvaluatePicker
                     selectedItemIds={selectedItemIds}
                     onSelectedItemIdsChange={onSelectedItemIdsChange}

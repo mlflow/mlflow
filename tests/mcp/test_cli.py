@@ -101,9 +101,11 @@ def test_tracking_http_client_tls_verification(creds_options, verify_kwargs):
         ),
     ],
 )
+@pytest.mark.notrackingurimock
 def test_status_reads_server_capability(monkeypatch, response, exit_code, message):
     uri = "https://mlflow.example.org/prefix"
     monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
+    # Earlier tests may leave the global tracking URI set, which takes precedence over the env var
     monkeypatch.setattr("mlflow.tracking._tracking_service.utils._tracking_uri", None)
     with patch("mlflow.mcp.cli.fetch_server_info", return_value=response) as fetch:
         result = CliRunner().invoke(cli, ["status"])

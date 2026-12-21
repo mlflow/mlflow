@@ -1,6 +1,39 @@
-import { fetchOrFail, getAjaxUrl } from '../../../common/utils/FetchUtils';
+import { fetchAPI, fetchOrFail, getAjaxUrl } from '../../../common/utils/FetchUtils';
 import { catchNetworkErrorIfExists } from '../../utils/NetworkUtils';
-import type { ScorerConfig } from './types';
+import type { FeedbackAssessment } from '@databricks/web-shared/model-trace-explorer';
+import type { TrackingJobQueryResult } from '../../../common/hooks/useGetTrackingServerJobStatus';
+import type { EvaluateTracesParams, ScorerConfig } from './types';
+
+export const SCORER_JOB_POLLING_INTERVAL = 1500;
+
+export type ScorerJobResult = Record<
+  string,
+  { assessments: FeedbackAssessment[]; failures?: { error_code: string; error_message: string }[] }
+>;
+
+export const invokeScorer = ({
+  experimentId,
+  serializedScorer,
+  traceIds,
+  saveAssessment,
+  registeredScorer,
+}: Pick<EvaluateTracesParams, 'experimentId' | 'serializedScorer' | 'saveAssessment' | 'registeredScorer'> & {
+  traceIds: string[];
+}): Promise<{ jobs: { job_id: string }[] }> =>
+  fetchAPI(getAjaxUrl('ajax-api/3.0/mlflow/scorer/invoke'), {
+    method: 'POST',
+    body: {
+      experiment_id: experimentId,
+      serialized_scorer: serializedScorer,
+      trace_ids: traceIds,
+      log_assessments: saveAssessment,
+      scorer_name: registeredScorer?.name,
+      scorer_version: registeredScorer?.version,
+    },
+  });
+
+export const getScorerInvokeJob = (jobId: string): Promise<TrackingJobQueryResult<ScorerJobResult>> =>
+  fetchAPI(getAjaxUrl(`ajax-api/3.0/jobs/${jobId}`));
 
 /**
  * Type for the registerScorer API response
@@ -26,6 +59,7 @@ export interface MLflowScorer {
   serialized_scorer: string;
   creation_time: number;
   scorer_id: string;
+  tags?: Record<string, string>;
 }
 
 /**
@@ -48,6 +82,26 @@ export async function listScheduledScorers(
   return fetchOrFail(getAjaxUrl(`ajax-api/3.0/mlflow/scorers/list?${params.toString()}`))
     .then((res) => res.json())
     .catch(catchNetworkErrorIfExists) as Promise<ListScorersResponse>;
+}
+
+export async function getRegisteredScorer(experimentId: string, name: string, version: number) {
+  const params = new URLSearchParams({ experiment_id: experimentId, name, version: String(version) });
+  return fetchOrFail(getAjaxUrl(`ajax-api/3.0/mlflow/scorers/get?${params.toString()}`))
+    .then((res) => res.json())
+    .catch(catchNetworkErrorIfExists) as Promise<{ scorer: MLflowScorer }>;
+}
+
+export function updateScorerTags(
+  experimentId: string,
+  name: string,
+  tags: Record<string, string>,
+  deleteKeys: string[],
+) {
+  return fetchOrFail(getAjaxUrl('ajax-api/3.0/mlflow/scorers/update-tags'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ experiment_id: experimentId, name, tags, delete_keys: deleteKeys }),
+  }).catch(catchNetworkErrorIfExists);
 }
 
 /**

@@ -85,6 +85,8 @@ ONLINE_SCORING_CONFIGS = _get_rest_path("/mlflow/scorers/online-configs", versio
 AJAX_ONLINE_SCORING_CONFIGS = _get_ajax_path("/mlflow/scorers/online-configs", version=3)
 ONLINE_SCORING_CONFIG = _get_rest_path("/mlflow/scorers/online-config", version=3)
 AJAX_ONLINE_SCORING_CONFIG = _get_ajax_path("/mlflow/scorers/online-config", version=3)
+UPDATE_SCORER_TAGS = _get_rest_path("/mlflow/scorers/update-tags", version=3)
+AJAX_UPDATE_SCORER_TAGS = _get_ajax_path("/mlflow/scorers/update-tags", version=3)
 
 # Gateway AJAX-only routes
 GATEWAY_SUPPORTED_PROVIDERS = _get_ajax_path("/mlflow/gateway/supported-providers", version=3)

@@ -159,7 +159,9 @@ jobs:
       - uses: ./trusted/.github/actions/setup-python
       - uses: ./trusted/.github/actions/setup-node
       - parallel:
-          - run: |
+          - env:
+              GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+            run: |
               trusted/.claude/scripts/install-claude.sh
           - run: |
               trusted/.claude/scripts/install-agent-browser.sh
@@ -294,6 +296,7 @@ jobs:
             --effort "$EFFORT" \
             --max-budget-usd 5 \
             --permission-mode auto \
+            --disallowed-tools "Monitor,ScheduleWakeup" \
             --print \
             --verbose \
             --output-format stream-json \
@@ -453,7 +456,7 @@ jobs:
           PR_CHECKOUT: ${{ github.workspace }}/pr
         run: |
           python "$SCRIPT" validate
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         if: env.DRY_RUN == 'false'
         id: app-token
         with:

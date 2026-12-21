@@ -2,8 +2,6 @@ from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, AsyncIterable
 
-import numpy as np
-
 import mlflow
 from mlflow.entities import SpanType
 from mlflow.entities.gateway_endpoint import FallbackStrategy
@@ -17,6 +15,7 @@ from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 from mlflow.tracing.fluent import start_span_no_context
 from mlflow.types.chat import ImageContentPart, TextContentPart
 from mlflow.utils.annotations import developer_stable
+from mlflow.utils.validation import _validate_gateway_traffic_weights
 
 
 class PassthroughAction(str, Enum):
@@ -728,10 +727,12 @@ class TrafficRouteProvider(BaseProvider):
     def __init__(
         self,
         configs: list[EndpointConfig],
-        traffic_splits: list[int],
+        traffic_splits: list[float],
         routing_strategy: str,
         enable_tracing: bool = False,
     ):
+        import numpy as np
+
         from mlflow.gateway.providers import get_provider
 
         if len(configs) != len(traffic_splits):
@@ -744,16 +745,22 @@ class TrafficRouteProvider(BaseProvider):
                 "'routing_strategy' must be 'TRAFFIC_SPLIT'."
             )
 
+        _validate_gateway_traffic_weights(traffic_splits)
+        weights = np.array(traffic_splits, dtype=np.float64)
+
+        # Scale before summing to avoid overflow for large finite weights.
+        weights /= weights.max()
+        self._weights = weights / weights.sum()
         self._providers = [
             get_provider(config.model.provider)(config, enable_tracing=enable_tracing)
             for config in configs
         ]
-        # Normalize the weights to sum to 1
-        self._weights = np.array(traffic_splits, dtype=np.float32) / np.sum(traffic_splits)
         self._indices = np.arange(len(self._providers))
         self._enable_tracing = enable_tracing
 
     def _get_provider(self):
+        import numpy as np
+
         chosen_index = np.random.choice(self._indices, p=self._weights)
         return self._providers[chosen_index]
 
