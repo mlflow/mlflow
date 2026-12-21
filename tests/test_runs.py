@@ -159,7 +159,7 @@ def test_csv_generation_neutralizes_formula_cells(tmp_path, to_file):
                 experiments.generate_csv_with_runs, ["--experiment-id", "1"]
             )
             assert result.exit_code == 0
-            assert result.output == expected_csv + "\n"
+            assert result.output.replace("\r\n", "\n") == expected_csv + "\n"
         mock_search_runs.assert_called_once_with(experiment_ids="1")
 
 

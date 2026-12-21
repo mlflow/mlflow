@@ -411,8 +411,6 @@ def _neutralize_csv_formula(value):
     """
     if not isinstance(value, str) or _CSV_NUMERIC_PATTERN.fullmatch(value):
         return value
-    if ";" in value:
-        return ";".join(_neutralize_csv_formula(part) for part in value.split(";"))
     if value.startswith(_CSV_FORMULA_CONTROL_PREFIXES) or value.lstrip().startswith(
         _CSV_FORMULA_PREFIXES
     ):
