@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import threading
+from functools import cached_property
 from typing import Any, Dict, List, Optional, Union, get_args
 from unittest import mock
 
@@ -498,6 +499,43 @@ def test_pydantic_model_instance_validation_with_private_lock(nested):
         assert _validate_data_against_type_hint(instance, type(instance)) is instance
         assert inner.value == original_value
         assert not inner._lock.locked()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_pydantic_model_instance_validation_preserves_cached_field_references(nested):
+    class Inner(pydantic.BaseModel):
+        values: list[str] = pydantic.Field(alias="input_values")
+
+        @cached_property
+        def cached_values(self):
+            return self.values
+
+        @cached_property
+        def cached_lock(self):
+            return threading.Lock()
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            with self.cached_lock:
+                self.cached_values.append("validated")
+            return self
+
+    class Outer(pydantic.BaseModel):
+        inner: Inner
+
+        @pydantic.model_validator(mode="after")
+        def append_value(self):
+            self.inner.cached_values.append("outer")
+            return self
+
+    inner = Inner(input_values=["hello"])
+    instance = Outer(inner=inner) if nested else inner
+    original_values = inner.values.copy()
+    for _ in range(2):
+        assert _validate_data_against_type_hint(instance, type(instance)) is instance
+        assert inner.values == original_values
+        assert inner.cached_values is inner.values
+        assert not inner.cached_lock.locked()
 
 
 def test_pydantic_model_instance_validation_does_not_serialize():

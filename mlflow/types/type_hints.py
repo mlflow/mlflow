@@ -423,6 +423,11 @@ def _copy_pydantic_model_for_validation(model: pydantic.BaseModel) -> pydantic.B
         # Private attributes and cached properties can hold non-copyable runtime resources.
         copied.__dict__.update(deepcopy(fields, memo))
         copied.__pydantic_extra__ = deepcopy(original.__pydantic_extra__, memo)
+    # Cached properties may alias fields copied in a nested model.
+    for original, copied, fields in models:
+        for name, value in original.__dict__.items():
+            if name not in fields and id(value) in memo:
+                copied.__dict__[name] = memo[id(value)]
     return memo[id(model)]
 
 
