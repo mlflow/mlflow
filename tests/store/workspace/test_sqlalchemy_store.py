@@ -64,6 +64,23 @@ def test_list_workspaces_returns_all(workspace_store):
     }
 
 
+def test_list_artifact_roots_is_independent_of_visible_workspaces(workspace_store):
+    visible = workspace_store.create_workspace(Workspace(name="team-a"))
+    workspace_store.create_workspace(
+        Workspace(name="team-b", default_artifact_root="s3://managed/team-b")
+    )
+    workspace_store.create_workspace(
+        Workspace(name="team-c", default_artifact_root="s3://managed/team-c")
+    )
+    with mock.patch.object(workspace_store, "list_workspaces", return_value=[visible]):
+        assert set(workspace_store.list_artifact_roots()) == {
+            "s3://managed/team-b",
+            "s3://managed/team-c",
+        }
+    workspace_store.update_workspace(Workspace(name="team-b", default_artifact_root=""))
+    assert set(workspace_store.list_artifact_roots()) == {"s3://managed/team-c"}
+
+
 def test_get_workspace_success(workspace_store):
     workspace_store.create_workspace(Workspace(name="team-a", description="Team A"))
 

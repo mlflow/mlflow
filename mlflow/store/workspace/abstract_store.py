@@ -49,6 +49,18 @@ class AbstractStore(ABC):
         determine which workspaces to expose.
         """
 
+    def list_artifact_roots(self) -> Iterable[str]:
+        """Return all server-managed workspace artifact roots, regardless of caller visibility.
+
+        Providers must include roots selected by ``resolve_artifact_root``, including those of
+        workspaces hidden from the current request. This inventory is used for model version
+        source authorization and must not be derived from a caller-filtered workspace listing.
+        """
+        raise MlflowException.invalid_parameter_value(
+            "The workspace provider must implement list_artifact_roots() to validate "
+            "model version sources independently of caller visibility."
+        )
+
     @abstractmethod
     def get_workspace(self, workspace_name: str) -> Workspace:
         """

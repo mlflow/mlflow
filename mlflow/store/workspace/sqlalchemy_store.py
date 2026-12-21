@@ -123,6 +123,12 @@ class SqlAlchemyStore(AbstractStore):
             rows = session.query(SqlWorkspace).order_by(SqlWorkspace.name.asc()).all()
             return [row.to_mlflow_entity() for row in rows]
 
+    def list_artifact_roots(self) -> Iterable[str]:
+        with self.ManagedSessionMaker() as session:
+            return [
+                root for (root,) in session.query(SqlWorkspace.default_artifact_root).all() if root
+            ]
+
     def get_workspace(self, workspace_name: str) -> Workspace:
         with self.ManagedSessionMaker() as session:
             workspace = self._get_workspace(session, workspace_name)

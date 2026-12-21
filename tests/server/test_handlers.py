@@ -314,6 +314,7 @@ from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRes
 from mlflow.store.model_registry.sqlalchemy_store import SqlAlchemyStore as RegistryStore
 from mlflow.store.tracking import MAX_RESULTS_QUERY_TRACE_METRICS
 from mlflow.store.tracking.databricks_rest_store import DatabricksTracingRestStore
+from mlflow.store.workspace.abstract_store import AbstractStore as AbstractWorkspaceStore
 from mlflow.telemetry.schemas import Record, Status
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
@@ -3509,11 +3510,125 @@ def test_validate_source_run_binds_source_in_another_workspace_artifact_root(mon
         mock.patch("mlflow.server.handlers._get_workspace_store") as get_workspace_store,
         WorkspaceContext("team-a"),
     ):
-        get_workspace_store.return_value.list_workspaces.return_value = workspaces
+        get_workspace_store.return_value.list_workspaces.return_value = workspaces[:1]
+        get_workspace_store.return_value.list_artifact_roots.return_value = [
+            ws.default_artifact_root for ws in workspaces if ws.default_artifact_root
+        ]
         get_store.return_value.get_run.return_value.info.artifact_uri = run_root
         with pytest.raises(MlflowException, match="must identify the resource that contains"):
             _validate_source_run(team_b_source, uuid.uuid4().hex)
         _validate_source_run("s3://unrelated-bucket/model", "")
+
+
+@pytest.mark.parametrize("validator", [_validate_source_run, _validate_source_model])
+def test_validate_source_requires_server_scoped_workspace_inventory(monkeypatch, validator):
+    class RequestScopedWorkspaceStore(AbstractWorkspaceStore):
+        def list_workspaces(self):
+            return [Workspace(name="team-a")]
+
+        def get_workspace(self, workspace_name):
+            return Workspace(name=workspace_name)
+
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, "true")
+    with (
+        mock.patch(
+            "mlflow.server.handlers._get_workspace_store",
+            return_value=RequestScopedWorkspaceStore(),
+        ),
+        pytest.raises(MlflowException, match="must implement list_artifact_roots"),
+    ):
+        validator("s3://unclassified/model", "")
+
+
+@pytest.mark.parametrize("validator", [_validate_source_run, _validate_source_model])
+@pytest.mark.parametrize(
+    ("root", "source"),
+    [
+        (
+            "abfss://fs@account.dfs.core.windows.net/root",
+            "abfss://fs@account.dfs.core.windows.net/root%2F1/resource/artifacts/model",
+        ),
+        (
+            "abfss://fs@account.dfs.core.windows.net/root%2Fbase",
+            "abfss://fs@account.dfs.core.windows.net/root/base/1/resource/artifacts/model",
+        ),
+        ("hdfs://namenode:8020/root", "hdfs://user@namenode/root/1/resource/artifacts/model"),
+        ("viewfs://namenode/root", "viewfs://user@namenode/root/1/resource/artifacts/model"),
+    ],
+)
+def test_validate_source_requires_resource_for_managed_storage_aliases(
+    monkeypatch, validator, root, source
+):
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, root)
+    with pytest.raises(MlflowException, match="request parameter"):
+        validator(source, "")
+
+
+@pytest.mark.parametrize("validator", [_validate_source_run, _validate_source_model])
+def test_validate_source_accounts_for_fixed_azure_storage_endpoint(monkeypatch, validator):
+    root = "wasbs://container@primary.blob.core.windows.net/root"
+    source = "wasbs://container@secondary.blob.core.windows.net/root/1/resource/artifacts/model"
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, root)
+    monkeypatch.delenv("AZURE_STORAGE_CONNECTION_STRING", raising=False)
+    validator(source, "")
+    monkeypatch.setenv("AZURE_STORAGE_CONNECTION_STRING", "synthetic-connection-string")
+    with pytest.raises(MlflowException, match="request parameter"):
+        validator(source, "")
+    validator("wasbs://external@secondary.blob.core.windows.net/root/model", "")
+
+
+@pytest.mark.parametrize("validator", [_validate_source_run, _validate_source_model])
+def test_validate_source_keeps_resource_containment_strict_for_managed_aliases(
+    monkeypatch, validator
+):
+    root = "abfss://fs@account.dfs.core.windows.net/root"
+    monkeypatch.setenv(ARTIFACT_ROOT_ENV_VAR, root)
+    resource_root = f"{root}/1/resource/artifacts"
+    source = f"{root}%2F1/resource/artifacts/model"
+    with mock.patch("mlflow.server.handlers._get_tracking_store") as get_store:
+        get_store.return_value.get_run.return_value.info.artifact_uri = resource_root
+        get_store.return_value.get_logged_model.return_value.artifact_location = resource_root
+        with pytest.raises(MlflowException, match="must identify the resource that contains"):
+            validator(source, "resource")
+
+
+@pytest.mark.parametrize("validator", [_validate_source_run, _validate_source_model])
+@pytest.mark.parametrize("workspace", [None, "default", "team-a"])
+@pytest.mark.parametrize("destination_type", ["s3", "local"])
+@pytest.mark.parametrize("proxy_scheme", ["mlflow-artifacts", "https"])
+def test_validate_source_binds_physical_sources_to_proxied_resource(
+    monkeypatch, tmp_path, validator, workspace, destination_type, proxy_scheme
+):
+    monkeypatch.setenv(SERVE_ARTIFACTS_ENV_VAR, "true")
+    monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(workspace is not None).lower())
+    destination = "s3://managed/root" if destination_type == "s3" else tmp_path.as_uri()
+    monkeypatch.setenv(ARTIFACTS_DESTINATION_ENV_VAR, destination)
+    relative_root = "1/resource/artifacts"
+    proxy_root = (
+        f"mlflow-artifacts:/{relative_root}"
+        if proxy_scheme == "mlflow-artifacts"
+        else f"https://tracking/api/2.0/mlflow-artifacts/artifacts/{relative_root}"
+    )
+    prefix = f"workspaces/{workspace}/" if workspace not in {None, "default"} else ""
+    physical_root = f"{destination}/{prefix}{relative_root}"
+    with (
+        mock.patch("mlflow.server.handlers._get_tracking_store") as get_store,
+        mock.patch("mlflow.server.handlers._get_workspace_store") as get_workspace_store,
+        WorkspaceContext(workspace),
+    ):
+        get_workspace_store.return_value.list_artifact_roots.return_value = []
+        get_store.return_value.get_run.return_value.info.artifact_uri = proxy_root
+        get_store.return_value.get_logged_model.return_value.artifact_location = proxy_root
+        validator(f"{physical_root}/model", "resource")
+        validator(f"{proxy_root}/model", "resource")
+        for source in [
+            f"{physical_root}-sibling/model",
+            f"{destination}/{prefix}1/other/artifacts/model",
+        ]:
+            with pytest.raises(MlflowException, match="(must identify|contained within)"):
+                validator(source, "resource")
+        with pytest.raises(MlflowException, match="request parameter"):
+            validator(f"{physical_root}/model", "")
 
 
 def test_validate_source_run_uses_active_workspace_for_source_lookup():
