@@ -527,7 +527,7 @@ def test_optimize_keeps_a_valid_unchanged_response(
     sample_train_data, sample_target_prompts, use_train_data
 ):
     response = Mock(choices=[Mock(message=Mock(content=json.dumps(sample_target_prompts)))])
-    with patch(_CALL_LLM, return_value=response):
+    with patch(_CALL_LLM, return_value=response) as mock_call:
         result = MetaPromptOptimizer(reflection_model="gateway:/my-endpoint").optimize(
             eval_fn=mock_eval_fn,
             train_data=sample_train_data if use_train_data else [],
@@ -535,6 +535,7 @@ def test_optimize_keeps_a_valid_unchanged_response(
             enable_tracking=False,
         )
 
+    mock_call.assert_called_once()
     assert result.optimized_prompts == sample_target_prompts
 
 
