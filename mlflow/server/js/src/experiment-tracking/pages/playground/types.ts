@@ -39,6 +39,9 @@ export interface ConversationMessage extends ChatMessage {
   // so a later change to the prompt or its variables can be detected. Display-only;
   // stripped before sending.
   requestMessages?: ChatMessage[];
+  requestSnapshot?: ChatCompletionRequest;
+  runUsage?: ChatCompletionUsage;
+  sourceTraceId?: string;
 }
 
 export type ResponseFormatType = 'text' | 'json_object' | 'json_schema';
@@ -52,7 +55,9 @@ export type ResponseFormat =
       json_schema: { name: string; schema: unknown; strict?: boolean };
     };
 
-export type ToolChoice = 'auto' | 'required';
+export type ToolChoice = 'auto' | 'required' | 'none' | { type: 'function'; function: { name: string } };
+
+export type ResponseSchemaOptions = { name: string; strict?: boolean };
 
 export interface PlaygroundTool {
   // Stable client-side id for React keys and per-tool updates; not sent to the gateway.

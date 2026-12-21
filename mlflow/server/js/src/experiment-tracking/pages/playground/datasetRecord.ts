@@ -37,8 +37,18 @@ export const getDatasetInputMessages = (
   variables: Record<string, string>,
 ): ChatMessage[] =>
   substituteVariables(getInputTurns(messages), variables)
-    .filter((message) => (message.content ?? '').trim().length > 0 || Boolean(message.tool_calls?.length))
-    .map(({ role, content, tool_calls }) => ({ role, content, ...(tool_calls?.length ? { tool_calls } : {}) }));
+    .filter(
+      (message) =>
+        (message.content ?? '').trim().length > 0 ||
+        Boolean(message.tool_calls?.length) ||
+        Boolean(message.tool_call_id),
+    )
+    .map(({ role, content, tool_calls, tool_call_id }) => ({
+      role,
+      content,
+      ...(tool_calls?.length ? { tool_calls } : {}),
+      ...(tool_call_id ? { tool_call_id } : {}),
+    }));
 
 export interface LatestReply {
   /** Text to pre-fill as the expected response, or `''` when there is nothing to pre-fill. */

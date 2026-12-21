@@ -428,3 +428,106 @@ describe('buildPlaygroundPrefillFromTrace', () => {
     ]);
   });
 });
+
+describe('faithful trace replay', () => {
+  const chat = [
+    { role: 'user', content: 'Question' },
+    { role: 'assistant', content: 'Answer' },
+  ];
+  it.each([
+    [
+      { model_settings: { temperature: 0.3, max_tokens: 23, stop_sequences: ['END'] } },
+      {},
+      { temperature: 0.3, max_tokens: 23, stop: ['END'] },
+    ],
+    [{ inferenceConfig: { maxTokens: 42, topP: 0.6 } }, {}, { max_tokens: 42, top_p: 0.6 }],
+    [{ config: { max_output_tokens: 32, top_k: 9 } }, {}, { max_tokens: 32, top_k: 9 }],
+    [
+      { temperature: 0.8 },
+      { invocation_params: JSON.stringify({ temperature: 0.1, max_tokens: 10 }) },
+      { temperature: 0.8, max_tokens: 10 },
+    ],
+  ])('restores nested provider settings', (inputs, attributes, expected) => {
+    mockParse.mockReturnValue([makeNode({ key: 's', inputs, attributes, chatMessages: chat })]);
+    expect(buildPlaygroundPrefillFromTrace(TRACE)?.params).toEqual(expected);
+  });
+  it.each(['none', 'required', { type: 'function', function: { name: 'weather' } }])(
+    'preserves captured tool choice %p',
+    (tool_choice) => {
+      mockParse.mockReturnValue([makeNode({ key: 's', inputs: { tool_choice }, chatMessages: chat })]);
+      expect(buildPlaygroundPrefillFromTrace(TRACE)?.toolChoice).toEqual(tool_choice);
+    },
+  );
+  it('preserves the JSON schema envelope', () => {
+    mockParse.mockReturnValue([
+      makeNode({
+        key: 's',
+        inputs: {
+          response_format: {
+            type: 'json_schema',
+            json_schema: { name: 'weather', strict: false, schema: { type: 'object' } },
+          },
+        },
+        chatMessages: chat,
+      }),
+    ]);
+    expect(buildPlaygroundPrefillFromTrace(TRACE)).toMatchObject({
+      responseFormatSchemaText: JSON.stringify({ type: 'object' }, null, 2),
+      responseFormatSchemaOptions: { name: 'weather', strict: false },
+    });
+  });
+  it.each(['Be helpful', [{ type: 'text', text: 'Be helpful' }]])('restores native system instructions', (system) => {
+    mockParse.mockReturnValue([makeNode({ key: 's', inputs: { system }, chatMessages: chat })]);
+    expect(buildPlaygroundPrefillFromTrace(TRACE)?.messages[0]).toEqual({ role: 'system', content: 'Be helpful' });
+  });
+  it('blocks multimodal replay even when the parser only exposes display text', () => {
+    mockParse.mockReturnValue([
+      makeNode({
+        key: 's',
+        inputs: {
+          messages: [
+            { role: 'user', content: [{ type: 'input_audio', input_audio: { data: 'synthetic', format: 'wav' } }] },
+          ],
+        },
+        chatMessages: [{ role: 'user', content: '' }],
+      }),
+    ]);
+    expect(buildPlaygroundPrefillFromTrace(TRACE)?.unsupportedMultimodal).toBe(true);
+  });
+  it('keeps complete tool exchanges before a follow-up user question', () => {
+    const call = { id: 'c1', function: { name: 'weather', arguments: '{}' } };
+    mockParse.mockReturnValue([
+      makeNode({
+        key: 's',
+        chatMessages: [
+          { role: 'user', content: 'Weather?' },
+          { role: 'assistant', content: '', tool_calls: [call] },
+          { role: 'tool', content: 'Sunny', tool_call_id: 'c1' },
+          { role: 'assistant', content: 'It is sunny' },
+          { role: 'user', content: 'Tomorrow?' },
+          { role: 'assistant', content: 'Still sunny' },
+        ],
+      }),
+    ]);
+    expect(buildPlaygroundPrefillFromTrace(TRACE)?.messages).toEqual([
+      { role: 'user', content: 'Weather?' },
+      { role: 'assistant', content: '', tool_calls: [call], isModelReply: true },
+      { role: 'tool', content: 'Sunny', tool_call_id: 'c1' },
+      { role: 'assistant', content: 'It is sunny' },
+      { role: 'user', content: 'Tomorrow?' },
+    ]);
+  });
+  it('uses only selected span tool definitions for span-level navigation', () => {
+    const tool = (name: string, type: string) => ({
+      type: 'function',
+      function: { name, parameters: { type: 'object', properties: { value: { type } } } },
+    });
+    mockParse.mockReturnValue([
+      makeNode({ key: 'old', chatMessages: chat, chatTools: [tool('weather', 'number'), tool('other', 'string')] }),
+      makeNode({ key: 'selected', chatMessages: chat, chatTools: [tool('weather', 'string')] }),
+    ]);
+    const prefill = buildPlaygroundPrefillFromTrace(TRACE, 'selected');
+    expect(prefill?.tools.map((t) => t.name)).toEqual(['weather']);
+    expect(JSON.parse(prefill?.tools[0].params ?? '{}').properties.value.type).toBe('string');
+  });
+});

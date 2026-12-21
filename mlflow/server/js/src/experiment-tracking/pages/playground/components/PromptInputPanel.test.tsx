@@ -54,3 +54,29 @@ describe('PromptInputPanel', () => {
     expect(screen.queryByPlaceholderText('Type a message')).not.toBeInTheDocument();
   });
 });
+
+describe('removing a tool exchange', () => {
+  it.each([1, 2, 3])('removes the whole exchange from card %i', async (index) => {
+    renderPanel([
+      { role: 'user', content: 'Keep this prompt' },
+      {
+        role: 'assistant',
+        content: '',
+        isModelReply: true,
+        tool_calls: [
+          { id: 'a', function: { name: 'first' } },
+          { id: 'b', function: { name: 'second' } },
+        ],
+      },
+      { role: 'tool', content: 'First result', tool_call_id: 'a' },
+      { role: 'tool', content: 'Second result', tool_call_id: 'b' },
+      { role: 'user', content: 'Keep this follow-up' },
+    ]);
+    await userEvent.click(screen.getAllByRole('button', { name: 'Remove message' })[index]);
+    expect(screen.getByDisplayValue('Keep this prompt')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Keep this follow-up')).toBeInTheDocument();
+    expect(screen.queryByTestId('mlflow.playground.assistant.tool_call_card')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('First result')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('Second result')).not.toBeInTheDocument();
+  });
+});

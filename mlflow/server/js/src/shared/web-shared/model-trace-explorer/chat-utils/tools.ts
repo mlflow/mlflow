@@ -129,7 +129,9 @@ const visit = (value: unknown, depth: number, tools: ModelTraceChatTool[], seenN
     // A matched definition is a leaf — don't descend into its schema.
     return;
   }
-  Object.values(record).forEach((item) => visit(item, depth + 1, tools, seenNames));
+  Object.entries(record).forEach(([key, item]) => {
+    if (key !== 'tool_choice') visit(item, depth + 1, tools, seenNames);
+  });
 };
 
 /**

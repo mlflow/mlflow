@@ -38,6 +38,9 @@ import { useChatCompletionMutation } from './hooks/useChatCompletionMutation';
 import { useLogPlaygroundTraceMutation } from './hooks/useLogPlaygroundTraceMutation';
 import type {
   ConversationMessage,
+  ChatCompletionRequest,
+  ChatCompletionUsage,
+  ResponseSchemaOptions,
   PlaygroundParams,
   PlaygroundTool,
   PromptType,
@@ -84,9 +87,9 @@ const resolveToolResult = (
     return undefined;
   }
   const wantArgs = parseToolArgs(args);
-  const exact = captured.find((entry) => entry.name === name && isEqual(parseToolArgs(entry.args), wantArgs));
-  if (exact) {
-    return { result: exact.result, exact: true };
+  const matches = captured.filter((entry) => entry.name === name && isEqual(parseToolArgs(entry.args), wantArgs));
+  if (matches.length > 0) {
+    return { result: matches[0].result, exact: matches.every((entry) => entry.result === matches[0].result) };
   }
   const fallback = captured.find((entry) => entry.name === name);
   return fallback ? { result: fallback.result, exact: false } : undefined;
@@ -110,6 +113,9 @@ const PlaygroundPage = () => {
   const toolIdRef = useRef(0);
   const [responseFormatType, setResponseFormatType] = useState<ResponseFormatType>('text');
   const [responseFormatSchemaText, setResponseFormatSchemaText] = useState<string>('');
+  const [responseSchemaOptions, setResponseSchemaOptions] = useState<ResponseSchemaOptions>();
+  const [unsupportedMultimodal, setUnsupportedMultimodal] = useState(false);
+  const conversationGenerationRef = useRef(0);
   const [showRegistryPicker, setShowRegistryPicker] = useState(false);
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [showAddToDatasetModal, setShowAddToDatasetModal] = useState(false);
@@ -166,6 +172,9 @@ const PlaygroundPage = () => {
     if (!prefill) {
       return;
     }
+    conversationGenerationRef.current += 1;
+    setUnsupportedMultimodal(Boolean(prefill.unsupportedMultimodal));
+    setResponseSchemaOptions(prefill.responseFormatSchemaOptions);
     setMessages(prefill.messages.length > 0 ? prefill.messages : [{ ...EMPTY_USER_MESSAGE }]);
     if (prefill.endpointName) {
       setEndpointName(prefill.endpointName);
@@ -194,6 +203,13 @@ const PlaygroundPage = () => {
   }, [savedToast]);
 
   const handleRegistryLoad = (payload: PromptLoadPayload) => {
+    conversationGenerationRef.current += 1;
+    setSourceTrace(null);
+    sourceToolResultsRef.current = [];
+    setUnsupportedMultimodal(false);
+    setResponseSchemaOptions(undefined);
+    setSavedTrace(null);
+    resetSaveTrace();
     setMessages(payload.messages.length > 0 ? payload.messages : [{ ...EMPTY_USER_MESSAGE }]);
     if (payload.settings !== null) {
       setParams(payload.settings.params);
@@ -283,6 +299,15 @@ const PlaygroundPage = () => {
 
   const submitBlockers = useMemo(() => {
     const blockers: string[] = [];
+    if (unsupportedMultimodal) {
+      blockers.push(
+        intl.formatMessage({
+          defaultMessage:
+            'Multimodal traces cannot be replayed in the playground. Clear the conversation to start a text prompt.',
+          description: 'Explanation shown when trace replay contains unsupported media',
+        }),
+      );
+    }
     if (!endpointName) {
       blockers.push(
         intl.formatMessage({
@@ -326,7 +351,16 @@ const PlaygroundPage = () => {
       );
     }
     return blockers;
-  }, [endpointName, messages, tools, firstToolError, responseFormatSchemaError, variables, intl]);
+  }, [
+    endpointName,
+    messages,
+    tools,
+    firstToolError,
+    responseFormatSchemaError,
+    variables,
+    intl,
+    unsupportedMultimodal,
+  ]);
 
   const canSubmit = submitBlockers.length === 0 && !isLoading;
 
@@ -335,91 +369,117 @@ const PlaygroundPage = () => {
   // is answered, the conversation automatically continues (bounded by MAX_AUTO_TOOL_ROUNDS) until
   // the model produces its final response. Calls the trace never executed are left as editable
   // tool-result inputs for the user to fill in and resubmit.
-  const submitConversation = (conversation: ConversationMessage[], depth: number) => {
+  const submitConversation = (
+    conversation: ConversationMessage[],
+    depth: number,
+    previousUsage?: ChatCompletionUsage,
+  ) => {
+    const generation = conversationGenerationRef.current;
+    const capturedToolResults = sourceToolResultsRef.current;
+    const sourceTraceId = sourceTrace?.traceId;
     // Validity is guaranteed by canSubmit at depth 0 (every tool has a name and valid parameters
     // JSON) and by construction on automatic rounds, so the parses are safe.
     const wireTools = tools.length > 0 ? tools.map(toWireTool) : undefined;
-    const response_format = buildResponseFormat(responseFormatType, responseFormatSchemaText);
+    const response_format = buildResponseFormat(responseFormatType, responseFormatSchemaText, responseSchemaOptions);
     // Forward the full tool exchange so the model can produce the final response.
     const wireMessages = buildRequestMessages(conversation, variables);
-    mutate(
-      {
-        model: endpointName,
-        messages: wireMessages,
-        ...(params.temperature !== undefined && { temperature: params.temperature }),
-        ...(params.max_tokens !== undefined && { max_tokens: params.max_tokens }),
-        ...(params.top_p !== undefined && { top_p: params.top_p }),
-        ...(params.top_k !== undefined && { top_k: params.top_k }),
-        ...(params.presence_penalty !== undefined && { presence_penalty: params.presence_penalty }),
-        ...(params.frequency_penalty !== undefined && { frequency_penalty: params.frequency_penalty }),
-        ...(params.stop && params.stop.length > 0 && { stop: params.stop }),
-        ...(wireTools && { tools: wireTools }),
-        ...(wireTools && { tool_choice: toolChoice }),
-        ...(response_format && { response_format }),
-      },
-      {
-        onSuccess: (response) => {
-          const assistant = response.choices?.[0]?.message;
-          if (!assistant) return;
-          const namedToolCalls = (assistant.tool_calls ?? []).filter((toolCall) => toolCall.function?.name);
-          const hasToolCalls = namedToolCalls.length > 0;
-          const appended: ConversationMessage = {
-            ...assistant,
-            content: assistant.content ?? '',
-            // Only named calls are kept: each kept call gets a paired tool-result message below,
-            // so the forwarded history never carries an unanswered tool call.
-            ...(hasToolCalls && { tool_calls: namedToolCalls }),
-            ...(response_format && { contentIsJson: true }),
-            usage: response.usage,
-            isModelReply: true,
-            requestMessages: wireMessages,
+    const request: ChatCompletionRequest = {
+      model: endpointName,
+      messages: wireMessages,
+      ...(params.temperature !== undefined && { temperature: params.temperature }),
+      ...(params.max_tokens !== undefined && { max_tokens: params.max_tokens }),
+      ...(params.top_p !== undefined && { top_p: params.top_p }),
+      ...(params.top_k !== undefined && { top_k: params.top_k }),
+      ...(params.presence_penalty !== undefined && { presence_penalty: params.presence_penalty }),
+      ...(params.frequency_penalty !== undefined && { frequency_penalty: params.frequency_penalty }),
+      ...(params.stop && params.stop.length > 0 && { stop: params.stop }),
+      ...(wireTools && { tools: wireTools }),
+      ...(wireTools && {
+        tool_choice:
+          conversation[conversation.length - 1]?.role === 'tool' && toolChoice !== 'none'
+            ? ('auto' as const)
+            : toolChoice,
+      }),
+      ...(response_format && { response_format }),
+    };
+    mutate(request, {
+      onSuccess: (response) => {
+        if (generation !== conversationGenerationRef.current) return;
+        const assistant = response.choices?.[0]?.message;
+        if (!assistant) return;
+        const namedToolCalls = (assistant.tool_calls ?? []).filter((toolCall) => toolCall.function?.name);
+        const hasToolCalls = namedToolCalls.length > 0;
+        const runUsage: ChatCompletionUsage = { ...previousUsage };
+        for (const key of ['prompt_tokens', 'completion_tokens', 'total_tokens'] as const) {
+          const count = response.usage?.[key];
+          if (count !== undefined) runUsage[key] = (runUsage[key] ?? 0) + count;
+        }
+        const appended: ConversationMessage = {
+          ...assistant,
+          content: assistant.content ?? '',
+          // Only named calls are kept: each kept call gets a paired tool-result message below,
+          // so the forwarded history never carries an unanswered tool call.
+          ...(hasToolCalls && { tool_calls: namedToolCalls }),
+          ...(response_format && { contentIsJson: true }),
+          usage: response.usage,
+          isModelReply: true,
+          requestMessages: wireMessages,
+          requestSnapshot: request,
+          ...(Object.keys(runUsage).length ? { runUsage } : {}),
+          ...(sourceTraceId ? { sourceTraceId } : {}),
+        };
+        if (!hasToolCalls) {
+          // Final response — append it plus a fresh user composer for the next turn.
+          setMessages((current) => [...current, appended, { ...EMPTY_USER_MESSAGE }]);
+          return;
+        }
+        // Answer each tool call from the trace's captured executions.
+        let allExact = true;
+        const toolMessages: ConversationMessage[] = namedToolCalls.map((toolCall) => {
+          const resolved = resolveToolResult(
+            capturedToolResults,
+            toolCall.function?.name,
+            toolCall.function?.arguments,
+          );
+          if (!resolved?.exact) {
+            allExact = false;
+          }
+          return {
+            role: 'tool',
+            content: resolved?.result ?? '',
+            ...(toolCall.id ? { tool_call_id: toolCall.id } : {}),
+            toolName: toolCall.function?.name,
           };
-          if (!hasToolCalls) {
-            // Final response — append it plus a fresh user composer for the next turn.
-            setMessages([...conversation, appended, { ...EMPTY_USER_MESSAGE }]);
-            return;
-          }
-          // Answer each tool call from the trace's captured executions.
-          let allExact = true;
-          const toolMessages: ConversationMessage[] = namedToolCalls.map((toolCall) => {
-            const resolved = resolveToolResult(
-              sourceToolResultsRef.current,
-              toolCall.function?.name,
-              toolCall.function?.arguments,
-            );
-            if (!resolved?.exact) {
-              allExact = false;
-            }
-            return {
-              role: 'tool',
-              content: resolved?.result ?? '',
-              ...(toolCall.id ? { tool_call_id: toolCall.id } : {}),
-              toolName: toolCall.function?.name,
-            };
-          });
-          const next = [...conversation, appended, ...toolMessages];
-          setMessages(next);
-          // Continue automatically only when every call was answered by an exact-arguments replay.
-          // Fallback results (same tool, different arguments — a stale stand-in) pre-fill the
-          // inputs but stop the loop so the user can review or edit them before resubmitting.
-          if (allExact && depth < MAX_AUTO_TOOL_ROUNDS) {
-            submitConversation(next, depth + 1);
-          }
-        },
+        });
+        const next = [...conversation, appended, ...toolMessages];
+        setMessages((current) => [...current, appended, ...toolMessages]);
+        // Continue automatically only when every call was answered by an exact-arguments replay.
+        // Fallback results (same tool, different arguments — a stale stand-in) pre-fill the
+        // inputs but stop the loop so the user can review or edit them before resubmitting.
+        if (allExact && depth < MAX_AUTO_TOOL_ROUNDS) {
+          submitConversation(next, depth + 1, runUsage);
+        }
       },
-    );
+    });
   };
 
   const handleSubmit = () => {
     if (!canSubmit) {
       return;
     }
-    submitConversation(messages, 0);
+    const priorToolRound =
+      messages[messages.length - 1]?.role === 'tool'
+        ? [...messages].reverse().find((message) => message.isModelReply)
+        : undefined;
+    submitConversation(messages, 0, priorToolRound?.runUsage);
   };
 
   const conversationIsEmpty = messages.length <= 1 && !messages[0]?.content?.trim();
 
   const handleClearConversation = () => {
+    conversationGenerationRef.current += 1;
+    setUnsupportedMultimodal(false);
+    setResponseSchemaOptions(undefined);
     setMessages([{ ...EMPTY_USER_MESSAGE }]);
     reset();
     setSavedTrace(null);
@@ -445,7 +505,11 @@ const PlaygroundPage = () => {
   // A run is saveable only once the model has produced a *final* reply. While the tool loop is
   // paused for review, the last assistant turn is a contentless tool-call request — saving then
   // would drop the trailing tool results and store that request as the trace's "response".
-  const hasFinalResponse = lastAssistantIndex >= 0 && !messages[lastAssistantIndex].tool_calls?.length;
+  const hasFinalResponse =
+    lastAssistantIndex >= 0 &&
+    messages[lastAssistantIndex].isModelReply &&
+    Boolean(messages[lastAssistantIndex].requestSnapshot) &&
+    !messages[lastAssistantIndex].tool_calls?.length;
 
   const canSaveTrace = hasFinalResponse && Boolean(experimentId) && !isSavingTrace;
 
@@ -457,17 +521,17 @@ const PlaygroundPage = () => {
     // re-save surfaces its error banner instead of hiding behind a stale success banner.
     setSavedTrace(null);
     resetSaveTrace();
-    const inputMessages = buildRequestMessages(messages.slice(0, lastAssistantIndex), variables);
     const assistant = messages[lastAssistantIndex];
-    // Capture the current tool + response-format configuration so the saved trace is a faithful,
-    // reloadable record. Unlike submit, save isn't gated on a valid config, so drop invalid tools
-    // and skip an invalid response-format schema rather than throwing.
-    const validTools = tools.filter((tool) => tool.name.trim() && !getToolParametersError(tool.params));
-    const wireTools = validTools.length > 0 ? validTools.map(toWireTool) : undefined;
-    const responseFormat =
-      responseFormatType === 'text' || responseFormatSchemaError
-        ? undefined
-        : buildResponseFormat(responseFormatType, responseFormatSchemaText);
+    const request = assistant.requestSnapshot;
+    if (!request) return;
+    const {
+      messages: inputMessages,
+      model,
+      tools: wireTools,
+      tool_choice,
+      response_format,
+      ...requestParams
+    } = request;
     logTraceMutate(
       {
         experiment_id: experimentId,
@@ -477,12 +541,12 @@ const PlaygroundPage = () => {
           content: assistant.content,
           ...(assistant.tool_calls ? { tool_calls: assistant.tool_calls } : {}),
         },
-        ...(assistant.usage ? { usage: assistant.usage } : {}),
-        ...(endpointName ? { model: endpointName } : {}),
-        params,
-        ...(wireTools ? { tools: wireTools, tool_choice: toolChoice } : {}),
-        ...(responseFormat ? { response_format: responseFormat } : {}),
-        ...(sourceTrace?.traceId ? { source_trace_id: sourceTrace.traceId } : {}),
+        ...(assistant.runUsage ? { usage: assistant.runUsage } : {}),
+        model,
+        params: requestParams,
+        ...(wireTools ? { tools: wireTools, tool_choice } : {}),
+        ...(response_format ? { response_format } : {}),
+        ...(assistant.sourceTraceId ? { source_trace_id: assistant.sourceTraceId } : {}),
       },
       { onSuccess: ({ trace_id }) => setSavedTrace({ traceId: trace_id }) },
     );
@@ -515,6 +579,9 @@ const PlaygroundPage = () => {
         onOpenAddToDataset={() => setShowAddToDatasetModal(true)}
         addToDatasetDisabled={conversationIsEmpty}
       />
+      {unsupportedMultimodal && (
+        <Alert componentId="mlflow.playground.unsupported_media" type="warning" message={submitBlockers[0]} />
+      )}
       <Spacer size="sm" shrinks={false} />
       <div css={{ borderTop: `1px solid ${theme.colors.border}`, flexShrink: 0 }} role="separator" aria-hidden="true" />
       <Spacer size="sm" shrinks={false} />

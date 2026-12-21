@@ -52,7 +52,16 @@ export const PromptInputPanel = ({ messages, onChange }: Props) => {
   };
 
   const removeMessage = (index: number) => {
-    onChange(messages.filter((_, i) => i !== index));
+    let start = index;
+    if (messages[index].role === 'tool') {
+      while (start > 0 && messages[start].role === 'tool') start -= 1;
+      if (!messages[start].tool_calls?.length) start = index;
+    }
+    let end = start + 1;
+    if (messages[start].tool_calls?.length) {
+      while (end < messages.length && messages[end].role === 'tool') end += 1;
+    }
+    onChange(messages.filter((_, i) => i < start || i >= end));
   };
 
   const addMessage = () => {

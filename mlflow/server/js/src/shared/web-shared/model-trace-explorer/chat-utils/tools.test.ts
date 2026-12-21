@@ -202,3 +202,25 @@ describe('normalizeToolDefinitions', () => {
     ]);
   });
 });
+
+describe('tool definition preservation', () => {
+  it('ignores tool choice selectors before the definition', () => {
+    const definition = {
+      type: 'function',
+      function: { name: 'weather', description: 'Weather', parameters: WEATHER_SCHEMA },
+    };
+    expect(
+      normalizeToolDefinitions({
+        tool_choice: { type: 'function', function: { name: 'weather' } },
+        tools: [definition],
+      }),
+    ).toEqual([definition]);
+  });
+  it('keeps nullable parameter schemas', () => {
+    const definition = {
+      type: 'function',
+      function: { name: 'weather', parameters: { type: 'object', properties: { city: { type: ['string', 'null'] } } } },
+    };
+    expect(normalizeToolDefinitions({ tools: [definition] })).toEqual([definition]);
+  });
+});

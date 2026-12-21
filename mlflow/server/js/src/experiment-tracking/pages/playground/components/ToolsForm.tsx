@@ -56,9 +56,10 @@ interface Props {
   onToolChoiceChange: (next: ToolChoice) => void;
 }
 
-const TOOL_CHOICE_OPTIONS: { value: ToolChoice; label: string }[] = [
+const TOOL_CHOICE_OPTIONS: { value: Extract<ToolChoice, string>; label: string }[] = [
   { value: 'auto', label: 'Auto' },
   { value: 'required', label: 'Required' },
+  { value: 'none', label: 'None' },
 ];
 
 export const ToolsForm = ({ tools, onAddTool, onRemoveTool, onUpdateTool, toolChoice, onToolChoiceChange }: Props) => {
@@ -112,9 +113,14 @@ export const ToolsForm = ({ tools, onAddTool, onRemoveTool, onUpdateTool, toolCh
           componentId="mlflow.playground.tools.tool_choice"
           id="mlflow.playground.tools.tool_choice"
           name="mlflow.playground.tools.tool_choice"
-          value={toolChoice}
-          onChange={(event) => onToolChoiceChange(event.target.value as ToolChoice)}
+          value={typeof toolChoice === 'object' ? 'captured-function' : toolChoice}
+          onChange={(event) => {
+            if (event.target.value !== 'captured-function') onToolChoiceChange(event.target.value as ToolChoice);
+          }}
         >
+          {typeof toolChoice === 'object' && (
+            <SegmentedControlButton value="captured-function">{toolChoice.function.name}</SegmentedControlButton>
+          )}
           {TOOL_CHOICE_OPTIONS.map(({ value: optionValue, label }) => (
             <SegmentedControlButton key={optionValue} value={optionValue}>
               {label}
@@ -122,7 +128,18 @@ export const ToolsForm = ({ tools, onAddTool, onRemoveTool, onUpdateTool, toolCh
           ))}
         </SegmentedControlGroup>
         <Typography.Hint css={{ display: 'block', marginTop: theme.spacing.xs }}>
-          {toolChoice === 'required' ? (
+          {toolChoice === 'none' ? (
+            <FormattedMessage
+              defaultMessage="The model cannot call tools."
+              description="Hint for the None tool choice"
+            />
+          ) : typeof toolChoice === 'object' ? (
+            <FormattedMessage
+              defaultMessage="The model must call {name}."
+              description="Hint for a captured named tool choice"
+              values={{ name: toolChoice.function.name }}
+            />
+          ) : toolChoice === 'required' ? (
             <FormattedMessage
               defaultMessage="The model must call at least one tool."
               description="Hint shown under the tool choice selector when Required is selected"

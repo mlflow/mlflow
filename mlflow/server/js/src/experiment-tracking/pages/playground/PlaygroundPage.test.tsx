@@ -1544,5 +1544,164 @@ describe('PlaygroundPage', () => {
       // The save belongs to the fresh session — it must not carry the discarded trace's id.
       expect(logTraceSpy.mock.calls[0][0]).not.toHaveProperty('source_trace_id');
     });
+
+    const reviewPrefill = (overrides: Record<string, unknown> = {}) => {
+      jest
+        .mocked(useGetTracesById)
+        .mockReturnValue({ data: [{ info: {}, data: { spans: [] } }], isFetching: false, isLoading: false } as any);
+      jest.mocked(buildPlaygroundPrefillFromTrace).mockReturnValue({
+        messages: [{ role: 'user', content: 'Weather?' }],
+        endpointName: 'my-endpoint',
+        params: { temperature: 0.2 },
+        tools: [{ name: 'weather', description: '', params: BLANK_JSON_SCHEMA }],
+        toolResults: [{ name: 'weather', args: '{}', result: 'Sunny' }],
+        toolChoice: 'required',
+        responseFormatType: 'text',
+        responseFormatSchemaText: '',
+        ...overrides,
+      } as any);
+    };
+    const toolResponse = {
+      choices: [
+        {
+          message: {
+            role: 'assistant' as const,
+            content: '',
+            tool_calls: [{ id: 'c1', type: 'function' as const, function: { name: 'weather', arguments: '{}' } }],
+          },
+        },
+      ],
+      usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+    };
+    it('uses Auto for the continuation and saves combined usage with the original request settings', async () => {
+      reviewPrefill({
+        responseFormatType: 'json_schema',
+        responseFormatSchemaText: BLANK_JSON_SCHEMA,
+        responseFormatSchemaOptions: { name: 'weather_reply', strict: false },
+      });
+      const api = jest
+        .spyOn(PlaygroundApi, 'chatCompletion')
+        .mockResolvedValueOnce(toolResponse)
+        .mockResolvedValueOnce({
+          choices: [{ message: { role: 'assistant', content: 'Final weather' } }],
+          usage: { prompt_tokens: 7, completion_tokens: 11, total_tokens: 18 },
+        });
+      const save = jest.spyOn(PlaygroundApi, 'logTrace').mockResolvedValue({ trace_id: 'tr-new' });
+      renderPlaygroundFromTrace();
+      await screen.findByText(/loaded from trace/i);
+      await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+      await screen.findByText('Final weather');
+      expect(api.mock.calls[0][0].tool_choice).toBe('required');
+      expect(api.mock.calls[1][0].tool_choice).toBe('auto');
+      expect(api.mock.calls[1][0].response_format).toMatchObject({
+        json_schema: { name: 'weather_reply', strict: false },
+      });
+      fireEvent.change(screen.getByDisplayValue('Weather?'), { target: { value: 'Changed prompt' } });
+      fireEvent.change(screen.getByTestId('endpoint-selector-test-input'), { target: { value: 'changed-endpoint' } });
+      await openSettingsDrawer();
+      fireEvent.change(screen.getByLabelText('Temperature'), { target: { value: '0.9' } });
+      await closeDrawer();
+      await userEvent.click(screen.getByRole('button', { name: /save as trace/i }));
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      expect(save.mock.calls[0][0]).toMatchObject({
+        model: 'my-endpoint',
+        params: { temperature: 0.2 },
+        usage: { prompt_tokens: 9, completion_tokens: 14, total_tokens: 23 },
+        messages: [
+          { role: 'user', content: 'Weather?' },
+          toolResponse.choices[0].message,
+          { role: 'tool', content: 'Sunny', tool_call_id: 'c1' },
+        ],
+      });
+    });
+    it('pauses conflicting captured results for review and uses Auto on manual continuation', async () => {
+      reviewPrefill({
+        toolResults: [
+          { name: 'weather', args: '{}', result: 'Sunny' },
+          { name: 'weather', args: '{}', result: 'Rain' },
+        ],
+      });
+      const api = jest
+        .spyOn(PlaygroundApi, 'chatCompletion')
+        .mockResolvedValueOnce(toolResponse)
+        .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: 'Reviewed weather' } }] });
+      renderPlaygroundFromTrace();
+      await screen.findByText(/loaded from trace/i);
+      await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+      expect(await screen.findByPlaceholderText('Enter the tool result')).toHaveValue('Sunny');
+      expect(api).toHaveBeenCalledTimes(1);
+      fireEvent.change(screen.getByPlaceholderText('Enter the tool result'), { target: { value: 'Reviewed result' } });
+      await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+      await screen.findByText('Reviewed weather');
+      expect(api.mock.calls[1][0]).toMatchObject({
+        tool_choice: 'auto',
+        messages: [
+          { role: 'user', content: 'Weather?' },
+          toolResponse.choices[0].message,
+          { role: 'tool', content: 'Reviewed result', tool_call_id: 'c1' },
+        ],
+      });
+    });
+    it.each([false, true])(
+      'preserves editor changes made during an in-flight request (tool call: %s)',
+      async (toolCall) => {
+        reviewPrefill();
+        let finish: (response: any) => void = () => undefined;
+        jest.spyOn(PlaygroundApi, 'chatCompletion').mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            }),
+        );
+        renderPlaygroundFromTrace();
+        await screen.findByText(/loaded from trace/i);
+        await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+        fireEvent.change(screen.getByDisplayValue('Weather?'), { target: { value: 'Edited during request' } });
+        finish(toolCall ? toolResponse : { choices: [{ message: { role: 'assistant', content: 'Deferred answer' } }] });
+        if (toolCall) await screen.findByPlaceholderText('Enter the tool result');
+        else await screen.findByText('Deferred answer');
+        expect(screen.getByDisplayValue('Edited during request')).toBeInTheDocument();
+      },
+    );
+    it('does not offer to save an authored assistant example as a generated trace', async () => {
+      reviewPrefill({
+        messages: [
+          { role: 'user', content: 'Question' },
+          { role: 'assistant', content: 'Authored example' },
+        ],
+      });
+      renderPlaygroundFromTrace();
+      await screen.findByDisplayValue('Authored example');
+      expect(screen.queryByRole('button', { name: /save as trace/i })).not.toBeInTheDocument();
+    });
+    it('disarms replay and source attribution when loading a registry prompt', async () => {
+      reviewPrefill();
+      stubPromptVersion('replacement', 'text', 'Registry prompt');
+      const api = jest
+        .spyOn(PlaygroundApi, 'chatCompletion')
+        .mockResolvedValueOnce(toolResponse)
+        .mockResolvedValueOnce({ choices: [{ message: { role: 'assistant', content: 'Registry answer' } }] });
+      const save = jest.spyOn(PlaygroundApi, 'logTrace').mockResolvedValue({ trace_id: 'tr-registry' });
+      renderPlaygroundFromTrace();
+      await screen.findByText(/loaded from trace/i);
+      await openRegistryAndLoad('replacement');
+      await screen.findByDisplayValue('Registry prompt');
+      expect(screen.queryByText(/loaded from trace/i)).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+      expect(await screen.findByPlaceholderText('Enter the tool result')).toHaveValue('');
+      expect(api).toHaveBeenCalledTimes(1);
+      fireEvent.change(screen.getByPlaceholderText('Enter the tool result'), { target: { value: 'Manual result' } });
+      await userEvent.click(screen.getByRole('button', { name: /submit/i }));
+      await screen.findByText('Registry answer');
+      await userEvent.click(screen.getByRole('button', { name: /save as trace/i }));
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      expect(save.mock.calls[0][0]).not.toHaveProperty('source_trace_id');
+    });
+    it('explains unsupported multimodal replay and disables submit', async () => {
+      reviewPrefill({ unsupportedMultimodal: true });
+      renderPlaygroundFromTrace();
+      expect(await screen.findByText(/Multimodal traces cannot be replayed/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /submit/i })).toBeDisabled();
+    });
   });
 });

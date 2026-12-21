@@ -60,6 +60,7 @@ from mlflow.gateway.providers.portkey import PortkeyProvider
 from mlflow.gateway.providers.utils import provider_call_duration_ms
 from mlflow.gateway.schemas import chat, embeddings
 from mlflow.gateway.ssrf import assert_public_upstream_url, upstream_ssrf_protection
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from mlflow.server.fastapi_app import add_gateway_timing_middleware
 from mlflow.server.gateway_api import (
     _build_endpoint_config,
@@ -68,6 +69,7 @@ from mlflow.server.gateway_api import (
     _decompress_zstd,
     _enable_upstream_ssrf_protection,
     _get_request_username,
+    _wait_for_playground_trace,
     anthropic_passthrough_messages,
     chat_completions,
     gateway_router,
@@ -5018,3 +5020,38 @@ def test_invocations_passes_caller_and_trace_metadata_to_budget_enforcement(
     check_kwargs = mock_check.call_args.kwargs
     assert check_kwargs["request_headers"]["x-mlflow-gateway-caller"] == "judge"
     assert check_kwargs["metadata"][TraceMetadataKey.AUTH_USERNAME] == "alice@example.com"
+
+
+@pytest.mark.parametrize("initial", [None, {}, {"playground": "true"}])
+def test_wait_for_playground_trace_waits_for_final_metadata(initial):
+    # Store responses model an async exporter: incremental data can arrive before final metadata.
+    finalized = SimpleNamespace(
+        trace_metadata={TraceMetadataKey.TRACE_INFO_FINALIZED: "true"},
+        tags={"playground": "true", "playground.source_trace_id": "tr-source"},
+    )
+    pending = (
+        MlflowException("not persisted", error_code=RESOURCE_DOES_NOT_EXIST)
+        if initial is None
+        else SimpleNamespace(trace_metadata={}, tags=initial)
+    )
+    with (
+        mock.patch("mlflow.server.gateway_api._get_store") as get_store,
+        mock.patch("mlflow.server.gateway_api.time.sleep"),
+        mock.patch("mlflow.tracing.fluent._flush_pending_async_trace_writes") as flush,
+    ):
+        get_store.return_value.get_trace_info.side_effect = [pending, finalized]
+        _wait_for_playground_trace("tr-owned", finalized.tags)
+        assert get_store.return_value.get_trace_info.call_args_list == [
+            mock.call("tr-owned"),
+            mock.call("tr-owned"),
+        ]
+        flush.assert_not_called()
+
+
+def test_wait_for_playground_trace_times_out_without_final_metadata():
+    with mock.patch("mlflow.server.gateway_api._get_store") as get_store:
+        get_store.return_value.get_trace_info.return_value = SimpleNamespace(
+            trace_metadata={}, tags={"playground": "true"}
+        )
+        with pytest.raises(HTTPException, match="Failed to log the playground trace"):
+            _wait_for_playground_trace("tr-owned", {"playground": "true"}, timeout=0)

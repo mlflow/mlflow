@@ -1257,16 +1257,28 @@ def _log_playground_trace(
         span.set_outputs(outputs)
         trace_id = span.trace_id
 
-    # Force the async trace export to finish and confirm the trace actually persisted. On tracing
-    # failure (e.g. an invalid experiment id or a store write error) start_span degrades to a
-    # no-op span with a sentinel trace id — that must surface as an error, not as a successful
-    # save pointing the UI at a nonexistent trace.
-    if (
-        trace_id == NO_OP_SPAN_TRACE_ID
-        or mlflow.get_trace(trace_id, silent=True, flush=True) is None
-    ):
+    # Reject no-op spans, then verify final metadata without draining unrelated export queues.
+    if trace_id == NO_OP_SPAN_TRACE_ID:
         raise HTTPException(status_code=500, detail="Failed to log the playground trace")
+    _wait_for_playground_trace(trace_id, tags)
     return trace_id
+
+
+def _wait_for_playground_trace(trace_id: str, tags: dict[str, str], timeout: float = 10) -> None:
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            info = _get_store().get_trace_info(trace_id)
+            if info.trace_metadata.get(TraceMetadataKey.TRACE_INFO_FINALIZED) == "true" and all(
+                info.tags.get(key) == value for key, value in tags.items()
+            ):
+                return
+        except MlflowException as exc:
+            if exc.error_code != "RESOURCE_DOES_NOT_EXIST":
+                raise
+        if time.monotonic() >= deadline:
+            raise HTTPException(status_code=500, detail="Failed to log the playground trace")
+        time.sleep(0.05)
 
 
 @gateway_router.post("/mlflow/v1/playground/log-trace", response_model=None)

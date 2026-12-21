@@ -2088,3 +2088,32 @@ describe('tryDeserializeAttribute', () => {
     expect(tryDeserializeAttribute('1000000000000000100')).toBe('1000000000000000100');
   });
 });
+
+describe('native provider tool definitions', () => {
+  it.each([
+    { tools: [{ name: 'weather', input_schema: { type: 'object', properties: {} } }] },
+    { tools: [{ function_declarations: [{ name: 'weather', parameters: { type: 'object', properties: {} } }] }] },
+    {
+      toolConfig: {
+        tools: [{ toolSpec: { name: 'weather', inputSchema: { json: { type: 'object', properties: {} } } } }],
+      },
+    },
+    {
+      model_request_parameters: {
+        function_tools: [{ name: 'weather', parameters_json_schema: { type: 'object', properties: {} } }],
+      },
+    },
+  ])('renders the normalized schema from native inputs %p', (inputs) => {
+    const span = {
+      ...MOCK_CHAT_TOOL_CALL_SPAN,
+      attributes: {
+        ...MOCK_CHAT_TOOL_CALL_SPAN.attributes,
+        'mlflow.chat.tools': undefined,
+        'mlflow.spanInputs': JSON.stringify(inputs),
+      },
+    };
+    expect(normalizeNewSpanData(span, 0, 0, [], {}, '').chatTools).toEqual([
+      { type: 'function', function: { name: 'weather', parameters: { type: 'object', properties: {} } } },
+    ]);
+  });
+});

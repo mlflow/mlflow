@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import type { ChatMessage } from './types';
+import type { ChatMessage, ConversationMessage } from './types';
 import {
   extractTemplateVariables,
   formatJson,
@@ -39,9 +39,9 @@ describe('extractTemplateVariables', () => {
   it('ignores placeholders inside model-generated and tool-result turns', () => {
     // Tool outputs and assistant replies are replayed content — a `{{ token }}` inside them
     // (code, docs, config) is not a prompt variable and must not demand a value.
-    const messages: ChatMessage[] = [
+    const messages: ConversationMessage[] = [
       { role: 'user', content: 'Render {{ template }}' },
-      { role: 'assistant', content: 'Use {{ mustache }} syntax like this.' },
+      { role: 'assistant', content: 'Use {{ mustache }} syntax like this.', isModelReply: true },
       { role: 'tool', content: '{"snippet": "Hello {{ name }}"}', tool_call_id: 'c1' },
     ];
     expect(extractTemplateVariables(messages)).toEqual(['template']);
@@ -77,7 +77,11 @@ describe('substituteVariables', () => {
 
   it('never rewrites model-generated or tool-result turns', () => {
     const toolTurn: ChatMessage = { role: 'tool', content: 'Result: "Hello {{ name }}"', tool_call_id: 'c1' };
-    const assistantTurn: ChatMessage = { role: 'assistant', content: 'Template is {{ name }}' };
+    const assistantTurn: ConversationMessage = {
+      role: 'assistant',
+      content: 'Template is {{ name }}',
+      isModelReply: true,
+    };
     const messages: ChatMessage[] = [{ role: 'user', content: 'Hi {{ name }}' }, assistantTurn, toolTurn];
 
     const substituted = substituteVariables(messages, { name: 'Joel' });
@@ -169,5 +173,19 @@ describe('prettyPrintJson', () => {
   it('falls back to the raw string for invalid/partial JSON', () => {
     expect(prettyPrintJson('{"city":"San Francisco"')).toBe('{"city":"San Francisco"');
     expect(prettyPrintJson('not json at all')).toBe('not json at all');
+  });
+});
+
+describe('authored assistant template variables', () => {
+  it('resolves authored examples while keeping generated responses literal', () => {
+    const messages: ConversationMessage[] = [
+      { role: 'assistant', content: 'Example: {{ name }}' },
+      { role: 'assistant', content: 'Generated {{ literal }}', isModelReply: true },
+    ];
+    expect(extractTemplateVariables(messages)).toEqual(['name']);
+    expect(substituteVariables(messages, { name: 'Ada' })).toEqual([
+      { role: 'assistant', content: 'Example: Ada' },
+      messages[1],
+    ]);
   });
 });

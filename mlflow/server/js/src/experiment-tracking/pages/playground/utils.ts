@@ -1,23 +1,30 @@
 import { uniq } from 'lodash';
-import type { ChatMessage, PlaygroundTool, ResponseFormat, ResponseFormatType } from './types';
+import type {
+  ChatMessage,
+  ConversationMessage,
+  PlaygroundTool,
+  ResponseFormat,
+  ResponseFormatType,
+  ResponseSchemaOptions,
+} from './types';
 
 // Mirrors the canonical `PROMPT_TEMPLATE_VARIABLE_PATTERN` in
 // `mlflow/prompt/constants.py`. The flag is `g` so we can `matchAll` across an
 // entire message body and `replaceAll`-style across substitution sites.
 const TEMPLATE_VARIABLE_PATTERN = /\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)\s*\}\}/g;
 
-// Template variables are a feature of the *authored* prompt template — the system/user turns the
+// Template variables are a feature of the *authored* prompt template — the turns the
 // user writes. Model-generated assistant turns and tool results are replayed verbatim: their
 // content may legitimately contain `{{ ... }}` tokens (code, docs, config fragments) that must
 // never be extracted as variables or rewritten by substitution.
-const isAuthoredMessage = (message: ChatMessage): boolean => message.role === 'system' || message.role === 'user';
+const isAuthoredMessage = (message: ConversationMessage): boolean => message.role !== 'tool' && !message.isModelReply;
 
 /**
  * Returns the unique `{{ var }}` placeholders that appear in the authored
- * (system/user) messages, in order of first appearance. Model-generated and
+ * messages, in order of first appearance. Model-generated and
  * tool-result turns are ignored.
  */
-export const extractTemplateVariables = (messages: ChatMessage[]): string[] => {
+export const extractTemplateVariables = (messages: ConversationMessage[]): string[] => {
   const names: string[] = [];
   for (const message of messages) {
     if (!isAuthoredMessage(message)) {
@@ -33,12 +40,12 @@ export const extractTemplateVariables = (messages: ChatMessage[]): string[] => {
 
 /**
  * Returns a new messages array where each `{{ var }}` in the authored
- * (system/user) messages is replaced with `values[var]` (empty string if
+ * messages is replaced with `values[var]` (empty string if
  * missing). Model-generated and tool-result turns are passed through verbatim.
  * Roles, order, and any placeholders the strict regex does not match (e.g.
  * malformed `{{ }}`) are preserved literally.
  */
-export const substituteVariables = (messages: ChatMessage[], values: Record<string, string>): ChatMessage[] => {
+export const substituteVariables = (messages: ConversationMessage[], values: Record<string, string>): ChatMessage[] => {
   return messages.map((message) =>
     isAuthoredMessage(message)
       ? {
@@ -54,7 +61,7 @@ export const substituteVariables = (messages: ChatMessage[], values: Record<stri
  * `{ role, content }` plus any `tool_calls` / `tool_call_id`, so a tool exchange is forwarded
  * intact and display-only fields (usage, toolName, contentIsJson) never reach the wire.
  */
-export const buildRequestMessages = (messages: ChatMessage[], values: Record<string, string>): ChatMessage[] =>
+export const buildRequestMessages = (messages: ConversationMessage[], values: Record<string, string>): ChatMessage[] =>
   substituteVariables(messages, values).map(({ role, content, tool_calls, tool_call_id }) => ({
     role,
     content,
@@ -67,7 +74,7 @@ export const buildRequestMessages = (messages: ChatMessage[], values: Record<str
  * missing or trims to an empty string. Used to surface a pre-submit warning
  * when placeholders would silently substitute as `''`.
  */
-export const getEmptyVariables = (messages: ChatMessage[], values: Record<string, string>): string[] => {
+export const getEmptyVariables = (messages: ConversationMessage[], values: Record<string, string>): string[] => {
   return extractTemplateVariables(messages).filter((name) => !(values[name] ?? '').trim());
 };
 
@@ -169,14 +176,18 @@ export const toWireTool = (tool: PlaygroundTool) => ({
  * `undefined` for plain text. Assumes the schema text is valid JSON for `json_schema` (callers gate
  * on the schema validation), so the parse is safe.
  */
-export const buildResponseFormat = (type: ResponseFormatType, schemaText: string): ResponseFormat | undefined => {
+export const buildResponseFormat = (
+  type: ResponseFormatType,
+  schemaText: string,
+  options: ResponseSchemaOptions = { name: 'response_schema', strict: true },
+): ResponseFormat | undefined => {
   if (type === 'json_object') {
     return { type: 'json_object' };
   }
   if (type === 'json_schema') {
     return {
       type: 'json_schema',
-      json_schema: { name: 'response_schema', schema: JSON.parse(schemaText), strict: true },
+      json_schema: { ...options, schema: JSON.parse(schemaText) },
     };
   }
   return undefined;

@@ -219,3 +219,14 @@ describe('buildPlaygroundDatasetRecord', () => {
     expect(record).not.toHaveProperty('tags');
   });
 });
+
+describe('tool exchange dataset serialization', () => {
+  it('retains call IDs and an empty completed result before the final reply', () => {
+    const inputs: ConversationMessage[] = [
+      { role: 'user', content: 'Weather?' },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'call1', function: { name: 'weather', arguments: '{}' } }] },
+      { role: 'tool', content: '', tool_call_id: 'call1' },
+    ];
+    expect(getDatasetInputMessages([...inputs, generatedReply('Sunny', inputs), EMPTY_COMPOSER], {})).toEqual(inputs);
+  });
+});

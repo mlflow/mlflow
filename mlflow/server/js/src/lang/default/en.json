@@ -10223,6 +10223,10 @@
     "defaultMessage": "Click to Expand",
     "description": "Hint next to the tools section chevron that the section can be expanded"
   },
+  "UCDOI9": {
+    "defaultMessage": "The model must call {name}.",
+    "description": "Hint for a captured named tool choice"
+  },
   "UCQwvo": {
     "defaultMessage": "Registered prompts",
     "description": "Run page > Overview > Run prompts section label"
@@ -10946,6 +10950,10 @@
   "WGe+QH": {
     "defaultMessage": "Load",
     "description": "Confirm-button label on the prompt-registry picker modal that loads the selected prompt version"
+  },
+  "WH8HF6": {
+    "defaultMessage": "The model cannot call tools.",
+    "description": "Hint for the None tool choice"
   },
   "WHf+VX": {
     "defaultMessage": "Please enter a name",
@@ -19662,6 +19670,10 @@
   "x353Vr": {
     "defaultMessage": "{count} total tokens",
     "description": "Tooltip for a session turn token count"
+  },
+  "x3yjrJ": {
+    "defaultMessage": "Multimodal traces cannot be replayed in the playground. Clear the conversation to start a text prompt.",
+    "description": "Explanation shown when trace replay contains unsupported media"
   },
   "x5IuGA": {
     "defaultMessage": "Loaded {name} v{version}",

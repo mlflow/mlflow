@@ -11,6 +11,7 @@ import type {
   PlaygroundParams,
   PlaygroundTool,
   ResponseFormatType,
+  ResponseSchemaOptions,
   ToolChoice,
 } from './types';
 import { BLANK_JSON_SCHEMA } from './utils';
@@ -45,6 +46,8 @@ export interface TracePlaygroundPrefill {
   // The response format the request used, restored so the playground re-runs it identically.
   responseFormatType: ResponseFormatType;
   responseFormatSchemaText: string;
+  responseFormatSchemaOptions?: ResponseSchemaOptions;
+  unsupportedMultimodal?: boolean;
   // The span the prefill was derived from, for the "loaded from trace" banner.
   spanName?: string;
 }
@@ -61,8 +64,7 @@ const NUMERIC_PARAM_KEYS = [
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
-// Roles the playground can edit. Trace messages with other roles (tool/function results) are
-// dropped from the prefill since the playground models a system/user/assistant conversation.
+// Normalize provider roles into the OpenAI-compatible roles the playground accepts.
 const mapRole = (role: ModelTraceChatMessage['role']): ChatRole | null => {
   switch (role) {
     case 'system':
@@ -72,6 +74,8 @@ const mapRole = (role: ModelTraceChatMessage['role']): ChatRole | null => {
       return 'user';
     case 'assistant':
       return 'assistant';
+    case 'tool':
+      return 'tool';
     default:
       return null;
   }
@@ -115,25 +119,58 @@ const pickSpanNode = (flat: ModelTraceSpanNode[], spanId?: string): ModelTraceSp
   );
 };
 
-const extractParams = (inputs: unknown): PlaygroundParams => {
-  const record = asRecord(inputs);
-  if (!record) {
-    return {};
+const parseRecord = (value: unknown): Record<string, unknown> | null => {
+  try {
+    return asRecord(typeof value === 'string' ? JSON.parse(value) : value);
+  } catch {
+    return null;
   }
+};
+
+const extractParams = (node: ModelTraceSpanNode): PlaygroundParams => {
+  const inputs = asRecord(node.inputs) ?? {};
+  const record = {
+    ...parseRecord(asRecord(node.attributes)?.['invocation_params']),
+    ...asRecord(inputs['model_settings']),
+    ...asRecord(inputs['inferenceConfig']),
+    ...asRecord(inputs['config']),
+    ...asRecord(inputs['invocation_params']),
+    ...inputs,
+  };
   const params: PlaygroundParams = {};
+  const aliases: Partial<Record<(typeof NUMERIC_PARAM_KEYS)[number], string[]>> = {
+    max_tokens: ['maxTokens', 'max_output_tokens'],
+    top_p: ['topP'],
+    top_k: ['topK'],
+  };
   for (const key of NUMERIC_PARAM_KEYS) {
-    const value = record[key];
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      params[key] = value;
-    }
+    const value = record[key] ?? aliases[key]?.map((alias) => record[alias]).find((entry) => entry !== undefined);
+    if (typeof value === 'number' && Number.isFinite(value)) params[key] = value;
   }
-  const stop = record['stop'];
-  if (typeof stop === 'string') {
-    params.stop = [stop];
-  } else if (Array.isArray(stop) && stop.every((entry) => typeof entry === 'string')) {
-    params.stop = stop as string[];
-  }
+  const stop = record['stop'] ?? record['stopSequences'] ?? record['stop_sequences'];
+  if (typeof stop === 'string') params.stop = [stop];
+  else if (Array.isArray(stop) && stop.every((entry) => typeof entry === 'string')) params.stop = stop;
   return params;
+};
+
+const hasUnsupportedMedia = (value: unknown, depth = 0): boolean => {
+  if (depth > 12) return false;
+  if (Array.isArray(value)) return value.some((part) => hasUnsupportedMedia(part, depth + 1));
+  const record = asRecord(value);
+  if (!record) return false;
+  if (
+    ['image', 'image_url', 'input_image', 'input_audio', 'audio', 'audio_url', 'video', 'file'].includes(
+      String(record['type']),
+    )
+  ) {
+    return true;
+  }
+  return Object.entries(record).some(
+    ([key, part]) =>
+      !['tools', 'toolConfig', 'model_request_parameters', 'response_format', 'tool_choice'].includes(key) &&
+      (['inline_data', 'inlineData', 'file_data', 'fileData', 'image', 'audio', 'video'].includes(key) ||
+        hasUnsupportedMedia(part, depth + 1)),
+  );
 };
 
 // Aggregates the tool definitions available anywhere in the trace, de-duplicated by tool name.
@@ -201,17 +238,29 @@ const extractToolResults = (flat: ModelTraceSpanNode[]): PrefillToolResult[] => 
   return results;
 };
 
-const extractToolChoice = (inputs: unknown): ToolChoice =>
-  asRecord(inputs)?.['tool_choice'] === 'required' ? 'required' : 'auto';
+const extractToolChoice = (inputs: unknown): ToolChoice => {
+  const choice = asRecord(inputs)?.['tool_choice'];
+  if (choice === 'auto' || choice === 'required' || choice === 'none') return choice;
+  const fn = asRecord(asRecord(choice)?.['function']);
+  return typeof fn?.['name'] === 'string' ? { type: 'function', function: { name: fn['name'] } } : 'auto';
+};
 
-const extractResponseFormat = (inputs: unknown): { type: ResponseFormatType; schemaText: string } => {
+const extractResponseFormat = (
+  inputs: unknown,
+): { type: ResponseFormatType; schemaText: string; options?: ResponseSchemaOptions } => {
   const format = asRecord(asRecord(inputs)?.['response_format']);
-  if (format?.['type'] === 'json_object') {
-    return { type: 'json_object', schemaText: '' };
-  }
+  if (format?.['type'] === 'json_object') return { type: 'json_object', schemaText: '' };
   if (format?.['type'] === 'json_schema') {
-    const schema = asRecord(format['json_schema'])?.['schema'];
-    return { type: 'json_schema', schemaText: schema ? JSON.stringify(schema, null, 2) : '' };
+    const envelope = asRecord(format['json_schema']);
+    const schema = envelope?.['schema'];
+    return {
+      type: 'json_schema',
+      schemaText: schema ? JSON.stringify(schema, null, 2) : '',
+      options: {
+        name: typeof envelope?.['name'] === 'string' ? envelope['name'] : 'response_schema',
+        ...(typeof envelope?.['strict'] === 'boolean' ? { strict: envelope['strict'] } : {}),
+      },
+    };
   }
   return { type: 'text', schemaText: '' };
 };
@@ -220,8 +269,7 @@ const extractResponseFormat = (inputs: unknown): { type: ResponseFormatType; sch
 // Everything after the last user turn — assistant tool-call rounds, tool results, and the final
 // reply — is the model's output being debugged; the user re-runs the input (with the restored
 // tools/params) to regenerate it. Assistant turns *before* the last user turn are genuine
-// multi-turn context and are kept as plain text; tool-result turns and empty assistant turns are
-// execution noise and dropped.
+// multi-turn context; complete tool exchanges are retained with their call IDs.
 const toConversationMessages = (chatMessages: ModelTraceChatMessage[]): ConversationMessage[] => {
   let lastUserIndex = -1;
   for (let i = chatMessages.length - 1; i >= 0; i -= 1) {
@@ -235,16 +283,53 @@ const toConversationMessages = (chatMessages: ModelTraceChatMessage[]): Conversa
   const mapped: ConversationMessage[] = [];
   for (const message of inputMessages) {
     const role = mapRole(message.role);
-    if (role === null || role === 'tool') {
-      continue;
-    }
+    if (role === null) continue;
     const content = coerceContent(message.content);
-    if (role === 'assistant' && !content) {
+    if (role === 'assistant' && !content && !message.tool_calls?.length) continue;
+    mapped.push({
+      role,
+      content,
+      ...(message.tool_calls?.length ? { tool_calls: message.tool_calls, isModelReply: true } : {}),
+      ...(message.tool_call_id ? { tool_call_id: message.tool_call_id } : {}),
+    });
+  }
+  const complete: ConversationMessage[] = [];
+  for (let index = 0; index < mapped.length; index += 1) {
+    const message = mapped[index];
+    if (message.role === 'tool') continue;
+    if (!message.tool_calls?.length) {
+      complete.push(message);
       continue;
     }
-    mapped.push({ role, content });
+    let end = index + 1;
+    while (end < mapped.length && mapped[end].role === 'tool') end += 1;
+    const results = mapped.slice(index + 1, end);
+    const calls = message.tool_calls.map((call, callIndex) => ({
+      ...call,
+      id: call.id ?? `trace-call-${index}-${callIndex}`,
+    }));
+    const paired = calls.map(
+      (call, callIndex) =>
+        results.find((result) => result.tool_call_id === call.id) ??
+        (!results[callIndex]?.tool_call_id ? results[callIndex] : undefined),
+    );
+    if (paired.every(Boolean) && results.length === calls.length) {
+      complete.push(
+        { ...message, tool_calls: calls },
+        ...paired.map((result, callIndex) => ({
+          ...result,
+          role: 'tool' as const,
+          content: result?.content ?? '',
+          tool_call_id: calls[callIndex].id,
+        })),
+      );
+    } else if (message.content) {
+      const { tool_calls, ...textMessage } = message;
+      complete.push(textMessage);
+    }
+    index = end - 1;
   }
-  return mapped;
+  return complete;
 };
 
 /**
@@ -277,16 +362,33 @@ export const buildPlaygroundPrefillFromTrace = (
   }
 
   const messages = toConversationMessages(node.chatMessages ?? []);
+  const nativeSystem = asRecord(node.inputs)?.['system'];
+  if (!messages.some((message) => message.role === 'system')) {
+    const systemText =
+      typeof nativeSystem === 'string'
+        ? nativeSystem
+        : Array.isArray(nativeSystem)
+          ? nativeSystem
+              .map((block) => asRecord(block)?.['text'])
+              .filter((text) => typeof text === 'string')
+              .join('\n')
+          : '';
+    if (systemText) messages.unshift({ role: 'system', content: systemText });
+  }
   const responseFormat = extractResponseFormat(node.inputs);
   return {
     messages: messages.length > 0 ? messages : [{ role: 'user', content: '' }],
     endpointName: typeof node.modelName === 'string' ? node.modelName : '',
-    params: extractParams(node.inputs),
-    tools: extractTools(flat),
+    params: extractParams(node),
+    tools: extractTools(spanId ? [node] : flat),
     toolResults: extractToolResults(flat),
     toolChoice: extractToolChoice(node.inputs),
     responseFormatType: responseFormat.type,
     responseFormatSchemaText: responseFormat.schemaText,
+    ...(responseFormat.options ? { responseFormatSchemaOptions: responseFormat.options } : {}),
+    ...(hasUnsupportedMedia(node.inputs) || hasUnsupportedMedia(node.chatMessages)
+      ? { unsupportedMultimodal: true }
+      : {}),
     spanName: typeof node.title === 'string' ? node.title : undefined,
   };
 };

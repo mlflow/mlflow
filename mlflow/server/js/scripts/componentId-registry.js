@@ -2101,6 +2101,7 @@ module.exports = {
   "mlflow.playground.tools.name": "",
   "mlflow.playground.tools.remove": "",
   "mlflow.playground.tools.tool_choice": "",
+  "mlflow.playground.unsupported_media": "",
   "mlflow.playground.variables.drawer": "",
   "mlflow.playground.variables.drawer.trigger": "",
   "mlflow.playground.variables.input": "",

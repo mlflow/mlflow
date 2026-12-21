@@ -1193,7 +1193,7 @@ export const isModelTraceChatToolParamProperty = (obj: any): obj is ModelTraceCh
     return false;
   }
 
-  if (!isNil(obj.type) && !isString(obj.type)) {
+  if (!isNil(obj.type) && !isString(obj.type) && !(Array.isArray(obj.type) && obj.type.every(isString))) {
     return false;
   }
 

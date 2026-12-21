@@ -18,6 +18,7 @@ import {
 
 import Utils from '../../../../common/utils/Utils';
 import { shouldEnableNewEvalRunsUi } from '../../../../common/utils/FeatureUtils';
+import { normalizeToolDefinitions } from '../chat-utils/tools';
 import { decodeLinkTraceId } from '../ModelTraceExplorer.utils';
 import { copyModelTraceSpanNode } from '../copyModelTraceSpanNode';
 
@@ -519,18 +520,7 @@ const getChatToolsFromSpan = (toolsAttributeValue: any, getInputs: () => any): M
     }
   }
 
-  // otherwise, attempt to parse tools from inputs
-  // TODO: support langchain format for tool inputs
-  const inputs = getInputs();
-  if (Array.isArray(inputs?.tools)) {
-    const validTools = inputs.tools.filter(isModelTraceChatTool);
-    logDroppedChatTools(inputs.tools.length, validTools.length, 'inputs.tools');
-    if (validTools.length > 0) {
-      return validTools;
-    }
-  }
-
-  return undefined;
+  return normalizeToolDefinitions(getInputs());
 };
 
 const getCostFromSpan = (costAttributeValue: any): SpanCostInfo | undefined => {
