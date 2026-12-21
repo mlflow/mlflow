@@ -1,8 +1,8 @@
-"""Dev-only e2e seeding for `mlflow judge align` on e2-dogfood.
+"""Dev-only e2e seeding for `mlflow scorers align` on your workspace.
 
 NOT part of the shipped CLI and NOT collected by pytest. This script
 SYNTHESIZES traces and simulated HUMAN feedback on purpose — the only place
-fake data is allowed (the `mlflow judge *` CLI has no seed/demo/simulate
+fake data is allowed (the `mlflow scorers *` CLI has no seed/demo/simulate
 flags by design).
 
 Requires env: MLFLOW_TRACKING_URI=databricks, DATABRICKS_HOST,

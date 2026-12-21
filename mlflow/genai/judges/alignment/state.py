@@ -1,6 +1,6 @@
-"""Resumable state for `mlflow judge align`, stored as artifacts on a dedicated run.
+"""Resumable state for `mlflow scorers align`, stored as artifacts on a dedicated run.
 
-The experiment holds only a short pointer tag (``mlflow.judgeAlign.<name>`` ->
+The experiment holds only a short pointer tag (``mlflow.scorerAlign.<name>`` ->
 align run ID); the state itself is a versioned JSON artifact on that run, so
 trace-ID lists of any size fit (experiment tag values are capped).
 """
@@ -16,7 +16,7 @@ from mlflow.tracking import MlflowClient
 
 
 def _align_run_tag(name: str) -> str:
-    return f"mlflow.judgeAlign.{name}"
+    return f"mlflow.scorerAlign.{name}"
 
 
 def _get_align_run_id(client: MlflowClient, experiment_id: str, name: str) -> str | None:
@@ -45,8 +45,8 @@ def save_state(client: MlflowClient, experiment_id: str, name: str, state: dict[
         run = client.create_run(
             experiment_id,
             tags={
-                "mlflow.runName": f"judge align {name}",
-                "mlflow.judgeAlign.name": name,
+                "mlflow.runName": f"scorer align {name}",
+                "mlflow.scorerAlign.name": name,
             },
         )
         run_id = run.info.run_id

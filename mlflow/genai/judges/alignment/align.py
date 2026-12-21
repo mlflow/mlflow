@@ -1,4 +1,4 @@
-"""All stages of `mlflow judge align` (see mlflow/cli/judge.py): setup, collect,
+"""All stages of `mlflow scorers align` (see mlflow/cli/scorers.py): setup, collect,
 review queue, split, align.
 
 Resumable: state is persisted after each stage (see state.py); rerunning the
@@ -190,7 +190,7 @@ def align_judge(
     if "instructions" not in state:
         if instructions is None:
             raise MlflowException(
-                f"No align state for judge '{name}' in experiment {experiment_id}. "
+                f"No align state for scorer '{name}' in experiment {experiment_id}. "
                 "First run must include --instructions (and optionally --model)."
             )
         state.update(
@@ -217,9 +217,9 @@ def align_judge(
         )
         judge.register(name=name, experiment_id=experiment_id)
         save_state(client, experiment_id, name, state)
-        log(f"Stage 1/4: judge '{name}' built and registered.")
+        log(f"Stage 1/4: scorer '{name}' built and registered.")
     else:
-        log(f"Stage 1/4: resuming judge '{name}' from saved state.")
+        log(f"Stage 1/4: resuming scorer '{name}' from saved state.")
 
     # Stage 2: collect traces (reused from state on rerun).
     if not state.get("trace_ids"):
@@ -321,21 +321,21 @@ def align_judge(
 
 
 def _check_judge_failures(n_failed: int, n_total: int, context: str) -> None:
-    """Fail loudly when the majority of judge calls error (broken endpoint)."""
+    """Fail loudly when the majority of scorer calls error (broken endpoint)."""
     if n_failed * 2 > n_total:
         raise MlflowException(
-            f"{n_failed} of {n_total} judge calls failed while {context}; "
-            "the judge model endpoint is likely broken."
+            f"{n_failed} of {n_total} scorer calls failed while {context}; "
+            "the scorer model endpoint is likely broken."
         )
     if n_failed == n_total:
         raise MlflowException(
-            f"all {n_total} judge calls failed while {context}; "
-            "the judge model endpoint is likely broken."
+            f"all {n_total} scorer calls failed while {context}; "
+            "the scorer model endpoint is likely broken."
         )
 
 
 def _agreement_with_errors(human: list[Any], values: list[Any]) -> tuple[float, int]:
-    """Agreement over the pairs where the judge produced a value (None skipped)."""
+    """Agreement over the pairs where the scorer produced a value (None skipped)."""
     n_failed = sum(1 for v in values if v is None)
     _check_judge_failures(n_failed, len(values), "scoring the train split")
     pairs = [(h, v) for h, v in zip(human, values) if v is not None]
@@ -396,14 +396,14 @@ def _ask_model(endpoint: str, prompt: str) -> str:
 
 def _revise_instructions(endpoint, name, instructions, disagreements) -> str:
     examples = "\n\n".join(
-        f"--- Example {i + 1} ---\n{summary}\nHuman label: {h!r}\nJudge output: {j!r}"
+        f"--- Example {i + 1} ---\n{summary}\nHuman label: {h!r}\nScorer output: {j!r}"
         for i, (summary, h, j) in enumerate(disagreements[:20])
     )
     prompt = (
-        f"You are improving the instructions for an LLM judge named {name!r}.\n\n"
+        f"You are improving the instructions for an LLM scorer named {name!r}.\n\n"
         f"Current instructions:\n{instructions}\n\n"
-        f"The judge disagreed with the human label on these examples:\n{examples}\n\n"
-        "Rewrite the instructions so the judge matches the human labels. Keep at least "
+        f"The scorer disagreed with the human label on these examples:\n{examples}\n\n"
+        "Rewrite the instructions so the scorer matches the human labels. Keep at least "
         "one template variable ({{ inputs }}, {{ outputs }}, {{ expectations }}, "
         "{{ trace }}, or {{ conversation }}). Reply with ONLY the new instructions, "
         "no commentary."
@@ -423,7 +423,7 @@ def _agent_optimize(
     iterations,
     log: StageLogger,
 ) -> tuple[str, float]:
-    """Hill-climb judge instructions on the train split only."""
+    """Hill-climb scorer instructions on the train split only."""
     from mlflow.genai.judges import make_judge
 
     feedback_value_type = _feedback_value_type(value_type, categories)
@@ -560,20 +560,20 @@ def _align_stage_five(client, experiment_id, name, state, labeled, force_realign
         kind = "agent"
 
     def _test_summary(judge):
-        """Summarize on the test split, skipping failed judge calls (None)."""
+        """Summarize on the test split, skipping failed scorer calls (None)."""
         values = _judge_values(judge, test_traces)
         n_failed = sum(1 for v in values if v is None)
         _check_judge_failures(n_failed, len(values), "scoring the test split")
         pairs = [(h, v) for h, v in zip(human_test, values) if v is not None]
         summary = summarize([p[0] for p in pairs], [[p[1] for p in pairs]], seed=state["seed"])
-        summary["judge_errors"] = n_failed
+        summary["scorer_errors"] = n_failed
         return summary
 
     baseline_summary = _test_summary(base_judge)
     aligned_summary = _test_summary(aligned_judge)
     baseline_agreement = baseline_summary["agreement_mean"]
     aligned_agreement = aligned_summary["agreement_mean"]
-    judge_errors = baseline_summary["judge_errors"] + aligned_summary["judge_errors"]
+    scorer_errors = baseline_summary["scorer_errors"] + aligned_summary["scorer_errors"]
     aligned_judge.register(name=name, experiment_id=experiment_id)
 
     report = {
@@ -581,11 +581,11 @@ def _align_stage_five(client, experiment_id, name, state, labeled, force_realign
         "n_test": len(test_traces),
         "baseline_test_agreement": baseline_agreement,
         "aligned_test_agreement": aligned_agreement,
-        "judge_errors": judge_errors,
+        "scorer_errors": scorer_errors,
         "message": (
             f"Aligned: test agreement {baseline_agreement:.3f} -> {aligned_agreement:.3f} "
-            f"on {len(test_traces)} held-out test traces. The aligned judge is registered "
-            f"as a new version of '{name}'. Run 'mlflow judge evaluate --name {name} "
+            f"on {len(test_traces)} held-out test traces. The aligned scorer is registered "
+            f"as a new version of '{name}'. Run 'mlflow scorers evaluate --name {name} "
             f"--experiment-id {experiment_id} --split test' for confidence intervals."
         ),
     }
@@ -595,7 +595,7 @@ def _align_stage_five(client, experiment_id, name, state, labeled, force_realign
     run_id = save_state(client, experiment_id, name, state)
     client.log_metric(run_id, "baseline_test_agreement", float(baseline_agreement))
     client.log_metric(run_id, "aligned_test_agreement", float(aligned_agreement))
-    client.log_metric(run_id, "judge_errors", float(judge_errors))
+    client.log_metric(run_id, "scorer_errors", float(scorer_errors))
     client.log_dict(
         run_id,
         {"base": state["instructions"], "aligned": aligned_instructions},

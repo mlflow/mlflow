@@ -1,4 +1,4 @@
-"""Pure-statistics helpers for judge-vs-human agreement.
+"""Pure-statistics helpers for scorer-vs-human agreement.
 
 All functions are deterministic given their inputs (and, where applicable, a
 seed); none of them touch the network or MLflow servers, so they are unit
@@ -30,7 +30,7 @@ def detect_value_type(values: list[Any]) -> str:
 def agreement(human: list[Any], judge: list[Any]) -> float:
     """Fraction of items where the judge exactly matches the human label."""
     if len(human) != len(judge):
-        raise ValueError("human and judge lists must have equal length")
+        raise ValueError("human and scorer lists must have equal length")
     if not human:
         return math.nan
     return sum(h == j for h, j in zip(human, judge)) / len(human)
@@ -51,7 +51,7 @@ def cohen_kappa(human: list[Any], judge: list[Any]) -> float:
 def mean_absolute_error(human: list[float], judge: list[float]) -> float:
     """Mean absolute error for numeric labels."""
     if len(human) != len(judge):
-        raise ValueError("human and judge lists must have equal length")
+        raise ValueError("human and scorer lists must have equal length")
     if not human:
         return math.nan
     return sum(abs(h - j) for h, j in zip(human, judge)) / len(human)
@@ -132,11 +132,11 @@ def summarize(
     confidence: float = 0.95,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Full judge-evaluation summary.
+    """Full scorer-evaluation summary.
 
     Args:
         human: human label per trace.
-        repeats: judge outputs per trace, one list per repeat (aligned with human).
+        repeats: scorer outputs per trace, one list per repeat (aligned with human).
         confidence: CI level for bootstrap and t intervals.
         seed: bootstrap RNG seed.
 

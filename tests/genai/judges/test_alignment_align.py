@@ -346,7 +346,7 @@ class _BadResponse(Exception):
 def test_judge_values_returns_none_for_bad_response():
     def judge(*, trace):
         if trace.info.trace_id == "t1":
-            raise _BadResponse("Failed to parse response from judge model")
+            raise _BadResponse("Failed to parse response from the scorer model")
         return True
 
     values = _judge_values(judge, [_fake_trace("t0"), _fake_trace("t1"), _fake_trace("t2")])
@@ -359,7 +359,7 @@ def test_judge_values_parallel_preserves_order():
 
     def judge(*, trace):
         if trace.info.trace_id == "t5":
-            raise _BadResponse("Failed to parse response from judge model")
+            raise _BadResponse("Failed to parse response from the scorer model")
         return int(trace.info.trace_id[1:]) * 10
 
     values = _judge_values(judge, traces)
@@ -377,14 +377,14 @@ def test_evaluate_skips_bad_traces_and_counts_errors(local_store, monkeypatch):
     class FlakyJudge:
         def __call__(self, *, trace):
             if trace.info.trace_id == "t1":
-                raise _BadResponse("Failed to parse response from judge model")
+                raise _BadResponse("Failed to parse response from the scorer model")
             return True
 
     monkeypatch.setattr(
         "mlflow.genai.judges.alignment.evaluate.get_scorer", lambda **kw: FlakyJudge()
     )
     summary = evaluate_judge(local_store, "j", split="all", repeats=2, seed=0)
-    assert summary["judge_errors"] == 2  # one bad trace x two repeats
+    assert summary["scorer_errors"] == 2  # one bad trace x two repeats
     assert summary["n_traces"] == 3  # the bad trace is skipped in metrics
     assert summary["agreement_mean"] == 1.0
 
@@ -398,14 +398,14 @@ def test_evaluate_raises_when_majority_of_calls_fail(local_store, monkeypatch):
     class BrokenJudge:
         def __call__(self, *, trace):
             if trace.info.trace_id != "t0":
-                raise _BadResponse("Failed to parse response from judge model")
+                raise _BadResponse("Failed to parse response from the scorer model")
             return True
 
     monkeypatch.setattr(
         "mlflow.genai.judges.alignment.evaluate.get_scorer", lambda **kw: BrokenJudge()
     )
     # 3 of 4 traces fail on every repeat -> 6 of 8 calls, over half
-    with pytest.raises(MlflowException, match="judge calls failed"):
+    with pytest.raises(MlflowException, match="scorer calls failed"):
         evaluate_judge(local_store, "j", split="all", repeats=2, seed=0)
 
 
