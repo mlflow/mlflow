@@ -1359,6 +1359,25 @@ async def test_autolog_run_tracer_inline_with_manual_traces_async():
     assert chat_model_span.model_name == "gpt-3.5-turbo"
 
 
+@pytest.mark.asyncio
+async def test_autolog_run_tracer_inline_sequential_ainvoke(async_logging_enabled):
+    mlflow.langchain.autolog(run_tracer_inline=True)
+    chain = RunnableLambda(lambda x: x + 1) | RunnableLambda(lambda x: x * 2)
+
+    assert await chain.ainvoke(1) == 4
+    assert await chain.ainvoke(2) == 6
+
+    if async_logging_enabled:
+        mlflow.flush_trace_async_logging(terminate=True)
+
+    traces = get_traces()
+    assert len(traces) == 2
+    for trace in traces:
+        spans = trace.data.spans
+        assert [s.name for s in spans] == ["RunnableSequence", "RunnableLambda", "RunnableLambda"]
+        assert spans[0].parent_id is None
+
+
 def test_autolog_secondary_patch_failure_emits_warning(caplog):
     """
     Verify that when the secondary patches for RunnableSequence.batch or
