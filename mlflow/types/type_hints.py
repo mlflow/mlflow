@@ -394,6 +394,15 @@ def _copy_pydantic_model_for_validation(model: pydantic.BaseModel) -> pydantic.B
     memo = {}
     models = []
     visited = set()
+    opaque_values = []
+
+    def children(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                yield key
+                yield item
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            yield from value
 
     def collect(value):
         if id(value) in visited:
@@ -410,24 +419,65 @@ def _copy_pydantic_model_for_validation(model: pydantic.BaseModel) -> pydantic.B
             models.append((value, copied, fields))
             collect(fields)
             collect(value.__pydantic_extra__)
-        elif isinstance(value, dict):
-            for key, item in value.items():
-                collect(key)
+        elif isinstance(value, (dict, list, tuple, set, frozenset)):
+            for item in children(value):
                 collect(item)
-        elif isinstance(value, (list, tuple, set, frozenset)):
-            for item in value:
-                collect(item)
+        elif type(value) not in (NONE_TYPE, bool, int, float, str, bytes):
+            opaque_values.append(value)
 
     collect(model)
+    for value in opaque_values:
+        if id(value) in memo:
+            continue
+        trial = memo.copy()
+        try:
+            deepcopy(value, trial)
+        except TypeError:
+            # Resource copies can fail after leaving partially copied objects in the memo.
+            memo[id(value)] = value
+        else:
+            keep_alive = trial.pop(id(trial), ())
+            memo.update(trial)
+            if keep_alive:
+                memo.setdefault(id(memo), []).extend(keep_alive)
     for original, copied, fields in models:
         # Private attributes and cached properties can hold non-copyable runtime resources.
         copied.__dict__.update(deepcopy(fields, memo))
         copied.__pydantic_extra__ = deepcopy(original.__pydantic_extra__, memo)
-    # Cached properties may alias fields copied in a nested model.
+
+    def references_copied_field(value, seen):
+        if id(value) in memo:
+            return memo[id(value)] is not value
+        if id(value) in seen:
+            return False
+        seen.add(id(value))
+        return any(references_copied_field(item, seen) for item in children(value))
+
+    prepared = set()
+
+    def prepare_runtime(value):
+        if id(value) in memo or id(value) in prepared:
+            return
+        prepared.add(id(value))
+        if not references_copied_field(value, set()):
+            memo[id(value)] = value
+        else:
+            for item in children(value):
+                prepare_runtime(item)
+
+    # Rebind only runtime containers that lead to copied fields, retaining opaque resources.
+    runtime_attributes = []
     for original, copied, fields in models:
         for name, value in original.__dict__.items():
-            if name not in fields and id(value) in memo:
-                copied.__dict__[name] = memo[id(value)]
+            if name not in fields:
+                runtime_attributes.append((copied.__dict__, name, value))
+        if original.__pydantic_private__ is not None:
+            for name, value in original.__pydantic_private__.items():
+                runtime_attributes.append((copied.__pydantic_private__, name, value))
+    for _, _, value in runtime_attributes:
+        prepare_runtime(value)
+    for target, name, value in runtime_attributes:
+        target[name] = deepcopy(value, memo)
     return memo[id(model)]
 
 

@@ -629,17 +629,19 @@ def test_python_model_local_testing_does_not_mutate_pydantic_instances(use_alias
         assert request.text == "prefix: hello"
 
 
-def test_python_model_local_testing_does_not_mutate_cached_pydantic_fields():
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_python_model_local_testing_does_not_mutate_cached_pydantic_fields(wrapped):
     class Request(pydantic.BaseModel):
         values: list[str] = pydantic.Field(alias="input_values")
 
         @cached_property
         def cached_values(self):
-            return self.values
+            return {"values": self.values} if wrapped else self.values
 
         @pydantic.model_validator(mode="after")
         def append_value(self):
-            self.cached_values.append("validated")
+            values = self.cached_values["values"] if wrapped else self.cached_values
+            values.append("validated")
             return self
 
     class Model(mlflow.pyfunc.PythonModel):
