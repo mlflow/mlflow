@@ -258,6 +258,8 @@ def test_content_to_text_no_text_block_raises():
 
 def test_memalign_retries_on_request_limit_exceeded(stage5_env, local_store, monkeypatch):
     env = stage5_env
+    # CI may install dspy>=3.5; pin the version so the dspy guard doesn't fire here
+    monkeypatch.setattr("dspy.__version__", "2.6.27")
     env.correct_counts.update({"Rate {{ outputs }}": 2, "aligned": N})
     calls = {"n": 0}
 
