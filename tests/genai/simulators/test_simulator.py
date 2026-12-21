@@ -491,9 +491,10 @@ def test_conversation_simulator_sparse_dataframe_optional_fields(
     with patch(
         "mlflow.genai.simulators.simulator.invoke_model_without_tracing",
         return_value='{"rationale": "Answered", "result": "yes"}',
-    ):
+    ) as mock_invoke:
         conversations = simulator.simulate(mock_predict_fn)
 
+    assert mock_invoke.call_count == 4
     assert len(conversations) == 2
     assert all(len(conversation) == 1 for conversation in conversations)
     assert simulator.test_cases[0][field] == value
