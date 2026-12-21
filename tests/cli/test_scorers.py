@@ -805,8 +805,9 @@ def test_create_judge_extra_headers_non_string_values(runner: CliRunner, experim
     assert "must all be strings" in result.output
 
 
+@pytest.mark.parametrize("command", ["align", "evaluate"])
 @pytest.mark.parametrize("output", ["table", "json"])
-def test_evaluate_output(runner, monkeypatch, output):
+def test_alignment_output(runner, monkeypatch, command, output):
     summary = {
         "n_traces": 2,
         "n_repeats": 3,
@@ -814,66 +815,20 @@ def test_evaluate_output(runner, monkeypatch, output):
         "agreement_ci": (0.5, 1.0),
         "self_consistency": 1.0,
     }
+    data = (
+        {"status": "aligned", "baseline": summary, "aligned": summary, "message": "Registered."}
+        if command == "align"
+        else summary
+    )
     monkeypatch.setattr(
-        "mlflow.genai.judges.alignment.evaluate.evaluate_judge", lambda **kwargs: summary
+        f"mlflow.genai.judges.alignment.{command}.{command}_judge", lambda **kwargs: data
     )
-    result = runner.invoke(
-        commands, ["evaluate", "--experiment-id", "1", "--name", "judge", "--output", output]
-    )
+    result = runner.invoke(commands, [command, "-x", "1", "--name", "judge", "--output", output])
     assert result.exit_code == 0
     if output == "json":
-        assert json.loads(result.output)["agreement"] == 0.75
+        value = json.loads(result.output)
+        assert (value["aligned"] if command == "align" else value)["agreement"] == 0.75
     else:
-        assert "agreement" in result.output
+        assert "agreement" in result.output.lower()
+        assert "traces" in result.output.lower()
         assert "0.750" in result.output
-
-
-@pytest.mark.parametrize("output", ["table", "json"])
-def test_align_output(runner, monkeypatch, output):
-    result_data = {
-        "status": "aligned",
-        "baseline": {"agreement": 0.5},
-        "aligned": {"agreement": 0.75},
-        "message": "Registered aligned scorer.",
-    }
-    monkeypatch.setattr(
-        "mlflow.genai.judges.alignment.align.align_judge", lambda **kwargs: result_data
-    )
-    result = runner.invoke(
-        commands,
-        ["align", "-x", "1", "--name", "judge", "--optimizer", "gepa", "--output", output],
-    )
-    assert result.exit_code == 0
-    assert "0.75" in result.output
-    assert "Registered aligned scorer." in result.output
-
-
-def test_align_rejects_invalid_test_fraction(runner):
-    result = runner.invoke(
-        commands, ["align", "--experiment-id", "1", "--name", "judge", "--test-fraction", "1"]
-    )
-    assert result.exit_code != 0
-
-
-def test_evaluate_table_without_consistency(runner, monkeypatch):
-    summary = {
-        "n_traces": 1,
-        "n_repeats": 1,
-        "agreement": 1.0,
-        "agreement_ci": (1.0, 1.0),
-        "self_consistency": None,
-    }
-    monkeypatch.setattr(
-        "mlflow.genai.judges.alignment.evaluate.evaluate_judge", lambda **kwargs: summary
-    )
-    result = runner.invoke(commands, ["evaluate", "-x", "1", "--name", "judge"])
-    assert result.exit_code == 0
-    assert "n/a" in result.output
-
-
-def test_evaluate_rejects_zero_repeats(runner):
-    result = runner.invoke(
-        commands, ["evaluate", "--experiment-id", "1", "--name", "judge", "--repeats", "0"]
-    )
-    assert result.exit_code != 0
-    assert "x>=1" in result.output

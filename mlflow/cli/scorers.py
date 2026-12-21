@@ -1,5 +1,5 @@
 import json
-from typing import Any, Literal
+from typing import Literal
 
 import click
 
@@ -284,19 +284,22 @@ def register_llm_judge(
 )
 @click.option("--name", required=True, help="Name of the registered judge to align.")
 @click.option("--model", default=None, help="Model URI for the alignment optimizer.")
-@click.option("--optimizer", type=click.Choice(["memalign", "gepa", "simba"]), default="memalign")
-@click.option("--max-traces", type=click.IntRange(min=2), default=50)
+@click.option(
+    "--optimizer",
+    type=click.Choice(["memalign", "gepa", "simba"]),
+    default="memalign",
+    help="Alignment optimizer to use.",
+)
+@click.option("--max-traces", type=click.IntRange(min=2), default=50, help="Maximum traces to use.")
 @click.option("--filter-string", default=None, help="Trace search filter.")
 @click.option(
     "--test-fraction",
     type=click.FloatRange(min=0, max=1, min_open=True, max_open=True),
     default=0.3,
+    help="Fraction of labeled traces held out for testing.",
 )
 @click.option("--seed", type=int, default=0, help="Random seed for the train/test split.")
-@click.option(
-    "--categories", default=None, help="Comma-separated review options for a string judge."
-)
-@click.option("--output", type=click.Choice(["table", "json"]), default="table")
+@click.option("--output", type=click.Choice(["table", "json"]), default="table", help="Format.")
 def align(
     experiment_id,
     name,
@@ -306,10 +309,11 @@ def align(
     filter_string,
     test_fraction,
     seed,
-    categories,
     output,
 ):
     """Align a registered judge with human feedback from review queues.
+
+    Register the judge first with ``mlflow scorers register-llm-judge``.
 
     \b
     Examples:
@@ -329,7 +333,6 @@ def align(
         filter_string=filter_string,
         test_fraction=test_fraction,
         seed=seed,
-        categories=categories.split(",") if categories else None,
     )
     if output == "json":
         click.echo(json.dumps(result, indent=2))
@@ -337,10 +340,10 @@ def align(
         click.echo(result["message"])
     else:
         rows = [
-            ["baseline", f"{result['baseline']['agreement']:.3f}"],
-            ["aligned", f"{result['aligned']['agreement']:.3f}"],
+            [key, f"{result[key]['agreement']:.3f}", str(result[key]["n_traces"])]
+            for key in ("baseline", "aligned")
         ]
-        click.echo(_create_table(rows, headers=["Scorer", "Test agreement"]))
+        click.echo(_create_table(rows, headers=["Scorer", "Test agreement", "Traces"]))
         click.echo(result["message"])
 
 
@@ -355,34 +358,34 @@ def align(
 )
 @click.option("--name", required=True, help="Name of the registered scorer to evaluate.")
 @click.option("--repeats", type=click.IntRange(min=1), default=5, help="Scorer runs per trace.")
-@click.option("--output", type=click.Choice(["table", "json"]), default="table")
+@click.option("--output", type=click.Choice(["table", "json"]), default="table", help="Format.")
 def evaluate(experiment_id, name, repeats, output):
-    """Measure a scorer's agreement with human feedback on traces."""
+    """Measure a scorer's agreement with human feedback on traces.
+
+    \b
+    Examples:
+
+    .. code-block:: bash
+
+        mlflow scorers evaluate -x 123 --name relevance --output json
+    """
     from mlflow.genai.judges.alignment.evaluate import evaluate_judge
 
     summary = evaluate_judge(experiment_id=experiment_id, name=name, repeats=repeats)
-    click.echo(
-        json.dumps(summary, indent=2) if output == "json" else _format_alignment_summary(summary)
-    )
-
-
-def _format_alignment_summary(summary: dict[str, Any]) -> str:
-    header = ["metric", "value"]
+    if output == "json":
+        click.echo(json.dumps(summary, indent=2))
+        return
     rows = [
-        ["traces x repeats", f"{summary['n_traces']} x {summary['n_repeats']}"],
-        ["agreement", f"{summary['agreement']:.3f}"],
         [
-            "agreement 95% CI",
-            f"[{summary['agreement_ci'][0]:.3f}, {summary['agreement_ci'][1]:.3f}]",
-        ],
+            key.replace("_", " "),
+            f"{value:.3f}"
+            if isinstance(value, float)
+            else str(value if value is not None else "n/a"),
+        ]
+        for key, value in summary.items()
+        if key != "per_class"
     ]
-    consistency = summary["self_consistency"]
-    rows.append(["self-consistency", f"{consistency:.3f}" if consistency is not None else "n/a"])
-    if summary.get("kappa") is not None:
-        rows.append(["Cohen's kappa", f"{summary['kappa']:.3f}"])
-    if summary.get("mae") is not None:
-        rows.append(["MAE", f"{summary['mae']:.3f}"])
-    for label, pr in (summary.get("per_class") or {}).items():
-        precision = "n/a" if pr["precision"] is None else f"{pr['precision']:.3f}"
-        rows.append([f"class {label!r} precision/recall", f"{precision} / {pr['recall']:.3f}"])
-    return _create_table(rows, header)
+    for label, metrics in summary.get("per_class", {}).items():
+        for metric, value in metrics.items():
+            rows.append([f"class {label!r} {metric}", f"{value:.3f}"])
+    click.echo(_create_table(rows, headers=["metric", "value"]))

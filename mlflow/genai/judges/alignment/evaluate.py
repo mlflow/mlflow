@@ -96,18 +96,15 @@ def _evaluate_traces(judge, traces, repeats=1):
         if result.result_df is None:
             raise MlflowException("Evaluation did not return per-row results.")
         for row in extract_assessments_from_results(result.result_df, result.run_id):
-            for assessment in row.assessments:
-                if (
-                    row.trace_id in outputs
-                    and assessment.name == judge.name
-                    and assessment.error is None
-                    and assessment.result is not None
-                ):
-                    outputs[row.trace_id].append(assessment.result)
-    summary = _summarize(human, outputs, judge.feedback_value_type in (int, float))
-    summary["n_repeats"] = repeats
-    summary["_trace_ids"] = sorted(trace_id for trace_id, values in outputs.items() if values)
-    return summary
+            if row.trace_id in outputs:
+                outputs[row.trace_id].extend(
+                    a.result
+                    for a in row.assessments
+                    if a.name == judge.name and a.error is None and a.result is not None
+                )
+    return _summarize(human, outputs, judge.feedback_value_type in (int, float)) | {
+        "n_repeats": repeats
+    }
 
 
 def evaluate_judge(experiment_id, name, repeats=5):
@@ -123,6 +120,4 @@ def evaluate_judge(experiment_id, name, repeats=5):
         filter_string=f"feedback.`{name}` IS NOT NULL",
         return_type="list",
     )
-    summary = _evaluate_traces(judge, traces, repeats)
-    summary.pop("_trace_ids")
-    return summary
+    return _evaluate_traces(judge, traces, repeats)

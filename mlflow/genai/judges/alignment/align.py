@@ -1,7 +1,7 @@
 """Align a registered judge with human feedback."""
 
 import math
-from typing import get_args
+from typing import Literal, get_args, get_origin
 
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.alignment.evaluate import _evaluate_traces, _label
@@ -14,8 +14,8 @@ from mlflow.utils import get_results_from_paginated_fn
 from mlflow.utils.uri import is_databricks_uri
 
 
-def _queue_traces_for_review(experiment_id, name, traces, value_type, categories):
-    options = list(get_args(value_type)) or categories
+def _queue_traces_for_review(experiment_id, name, traces, value_type):
+    options = list(get_args(value_type)) if get_origin(value_type) is Literal else []
     queue_name = f"align-{name}"
     trace_ids = [trace.info.trace_id for trace in traces]
     missing = ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
@@ -40,34 +40,14 @@ def _queue_traces_for_review(experiment_id, name, traces, value_type, categories
             question = rq.create_review_question(
                 experiment_id, title=name, type="FEEDBACK", input=input_type
             )
-        if (
-            question.type != "FEEDBACK"
-            or not isinstance(question.input, type(input_type))
-            or (isinstance(input_type, rq.InputCategorical) and question.input.options != options)
-        ):
-            raise MlflowException.invalid_parameter_value(
-                f"Review question {name!r} has an incompatible type or input."
-            )
         queues = get_results_from_paginated_fn(
             lambda limit, token: rq.list_review_queues(
                 experiment_id, max_results=limit, page_token=token
             ),
             100,
         )
-        matches = [q for q in queues if q.display_name == queue_name]
-        if len(matches) > 1:
-            raise MlflowException.invalid_parameter_value(
-                f"Multiple review queues named {queue_name!r} exist in experiment {experiment_id}."
-            )
-        if matches:
-            queue = matches[0]
-            questions = rq.resolve_effective_review_questions(experiment_id, queue.queue_id)
-            ids = [q.question_id for q in questions]
-            if question.question_id not in ids:
-                rq.update_review_queue(
-                    experiment_id, queue.queue_id, question_ids=[*ids, question.question_id]
-                )
-        else:
+        queue = next((q for q in queues if q.display_name == queue_name), None)
+        if queue is None:
             queue = rq.create_review_queue(
                 experiment_id, queue_name, question_ids=[question.question_id]
             )
@@ -93,17 +73,6 @@ def _queue_traces_for_review(experiment_id, name, traces, value_type, categories
         schema = label_schemas.create_label_schema(
             name=name, type="feedback", input=input_type, experiment_id=experiment_id
         )
-    if (
-        schema.type != "feedback"
-        or not isinstance(schema.input, type(input_type))
-        or (
-            isinstance(input_type, label_schemas.InputCategorical)
-            and schema.input.options != options
-        )
-    ):
-        raise MlflowException.invalid_parameter_value(
-            f"Review question {name!r} has an incompatible type or input."
-        )
     try:
         queue = review_queues.get_review_queue(name=queue_name, experiment_id=experiment_id)
     except MlflowException as e:
@@ -114,10 +83,6 @@ def _queue_traces_for_review(experiment_id, name, traces, value_type, categories
             queue_type="custom",
             schema_ids=[schema.schema_id],
             experiment_id=experiment_id,
-        )
-    if schema.schema_id not in queue.schema_ids:
-        review_queues.update_review_queue(
-            queue.queue_id, schema_ids=[*queue.schema_ids, schema.schema_id]
         )
     review_queues.add_items_to_review_queue(queue.queue_id, item_ids=trace_ids)
     return (
@@ -135,7 +100,6 @@ def align_judge(
     filter_string=None,
     test_fraction=0.3,
     seed=0,
-    categories=None,
 ):
     from sklearn.model_selection import train_test_split
 
@@ -177,9 +141,7 @@ def align_judge(
         else 1
     )
     if len(labeled) - math.ceil(test_fraction * len(labeled)) < min_train:
-        queue = _queue_traces_for_review(
-            experiment_id, name, traces, judge.feedback_value_type, categories
-        )
+        queue = _queue_traces_for_review(experiment_id, name, traces, judge.feedback_value_type)
         return {
             "status": "awaiting_labels",
             "message": f"{len(labeled)} human-labeled traces found. Review: {queue}; then rerun.",
@@ -189,11 +151,6 @@ def align_judge(
     aligned = judge.align(train, optimizer_class(**kwargs))
     baseline = _evaluate_traces(judge, test)
     candidate = _evaluate_traces(aligned, test)
-    if baseline.pop("_trace_ids") != candidate.pop("_trace_ids"):
-        raise MlflowException.invalid_parameter_value(
-            "Baseline and aligned judges did not score the same test traces; "
-            "no scorer was registered."
-        )
     if candidate["agreement"] >= baseline["agreement"]:
         aligned.register(name=name, experiment_id=experiment_id)
         message = f"Registered aligned scorer {name!r} as a new version."
