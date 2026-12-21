@@ -1267,7 +1267,10 @@ class SqlAlchemyStore(
                 SqlAlchemyStore.ARTIFACTS_FOLDER_NAME,
             )
             # Keep the last value for duplicate tag keys; each key is one row in the tags table.
-            tags = list({tag.key: tag for tag in tags or []}.values())
+            tags = [
+                _validate_tag(tag.key, tag.value if tag.value is None else str(tag.value))
+                for tag in {tag.key: tag for tag in tags or []}.values()
+            ]
             run_name_tag = _get_run_name_from_tags(tags)
             if run_name and run_name_tag and (run_name != run_name_tag):
                 raise MlflowException(

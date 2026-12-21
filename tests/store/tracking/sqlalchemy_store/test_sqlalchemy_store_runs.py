@@ -320,6 +320,20 @@ def test_create_run_with_duplicate_tag_keys_keeps_last_value(store: SqlAlchemySt
     assert run.data.tags == {"x": "2", "y": "a", mlflow_tags.MLFLOW_RUN_NAME: "name"}
 
 
+def test_create_run_rejects_invalid_tag_key(store: SqlAlchemyStore):
+    experiment_id = _create_experiments(store, "test_create_run_invalid_tag_key")
+    with pytest.raises(MlflowException, match=r"Invalid value \"bad key!\" for parameter 'key'"):
+        store.create_run(experiment_id, "user", 0, [RunTag("bad key!", "v")], "name")
+
+
+def test_create_run_stores_tag_values_as_strings(store: SqlAlchemyStore):
+    experiment_id = _create_experiments(store, "test_create_run_tag_value_types")
+    run = store.create_run(experiment_id, "user", 0, [RunTag("k", 1)], "name")
+    expected = {"k": "1", mlflow_tags.MLFLOW_RUN_NAME: "name"}
+    assert run.data.tags == expected
+    assert store.get_run(run.info.run_id).data.tags == expected
+
+
 @pytest.mark.parametrize("last_value", ["second", ""])
 def test_create_run_with_duplicate_run_name_tags(store: SqlAlchemyStore, last_value):
     experiment_id = _create_experiments(store, "test_create_run_duplicate_run_name_tags")
