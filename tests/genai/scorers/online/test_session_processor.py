@@ -8,6 +8,7 @@ import pytest
 
 from mlflow.entities import AssessmentSource, AssessmentSourceType, Trace, TraceData, TraceInfo
 from mlflow.entities.assessment import Assessment, Feedback
+from mlflow.entities.span import create_mlflow_span
 from mlflow.entities.trace_location import (
     MlflowExperimentLocation,
     TraceLocation,
@@ -31,6 +32,7 @@ from mlflow.genai.scorers.online.session_processor import (
     SessionScoringTask,
 )
 from mlflow.genai.scorers.online.trace_loader import OnlineTraceLoader
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.constant import (
     AssessmentMetadataKey,
     SpanAttributeKey,
@@ -39,7 +41,7 @@ from mlflow.tracing.constant import (
     TraceTagKey,
 )
 
-from tests.tracing.helper import create_otlp_ingested_span
+from tests.tracing.helper import create_mock_otel_span, create_otlp_ingested_span
 
 
 def make_online_scorer(scorer, sample_rate: float = 1.0, filter_string: str | None = None):
@@ -885,6 +887,48 @@ def test_score_session_loads_every_page(
 
     scored_traces = [item.trace for item in mock_evaluate.call_args.kwargs["session_items"]]
     assert [t.info.trace_id for t in scored_traces] == [t.info.trace_id for t in traces]
+
+
+def test_score_session_loads_large_db_backed_session(
+    db_uri, tmp_path, limit_sqlite_variables, mock_checkpoint_manager
+):
+    store = SqlAlchemyStore(db_uri, str(tmp_path / "artifacts"))
+    experiment_id = store.create_experiment("large-session")
+    trace_ids = [f"tr-{i:032x}" for i in range(1205)]
+    spans = []
+    for i, trace_id in enumerate(trace_ids):
+        otel_span = create_mock_otel_span(
+            trace_id=i + 1,
+            span_id=i + 1,
+            start_time=(1000 + i) * 1_000_000,
+            end_time=(1001 + i) * 1_000_000,
+        )
+        otel_span.set_attribute(SpanAttributeKey.SESSION_ID, "s1")
+        spans.append(create_mlflow_span(otel_span, trace_id, "LLM"))
+    store.log_spans(experiment_id, spans)
+    limit_sqlite_variables(store.engine)
+    scored_trace_ids = []
+
+    @scorer
+    def turns(session) -> int:
+        scored_trace_ids.extend(trace.info.trace_id for trace in session)
+        return len(session)
+
+    processor = OnlineSessionScoringProcessor(
+        trace_loader=OnlineTraceLoader(store),
+        checkpoint_manager=mock_checkpoint_manager,
+        sampler=OnlineScorerSampler([]),
+        experiment_id=experiment_id,
+        tracking_store=store,
+    )
+    processor._score_session(
+        SessionScoringTask(session=make_completed_session("s1", 1000, 2204), scorers=[turns])
+    )
+
+    assert scored_trace_ids == trace_ids
+    assessments = store.get_trace_info(trace_ids[0]).assessments
+    assert len(assessments) == 1
+    assert assessments[0].feedback.value == 1205
 
 
 def test_score_session_does_not_score_when_a_later_page_fails(
