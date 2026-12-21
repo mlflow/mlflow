@@ -230,7 +230,8 @@ def pytest_configure(config: pytest.Config):
         # another worker is using, and conda's package cache can corrupt under concurrent use
         # (https://github.com/conda/conda/issues/8870). Inherited values are overridden because
         # they would be shared by every worker.
-        worker_root = Path.home() / ".mlflow" / "xdist" / worker
+        worker_root = Path(tempfile.mkdtemp(prefix=f"mlflow-xdist-{worker}-"))
+        config.add_cleanup(lambda: shutil.rmtree(worker_root, ignore_errors=True))
         os.environ[MLFLOW_ENV_ROOT.name] = str(worker_root / "envs")
         os.environ["CONDA_ENVS_PATH"] = str(worker_root / "conda_envs")
         os.environ["CONDA_PKGS_DIRS"] = str(worker_root / "conda_pkgs")

@@ -448,16 +448,18 @@ jobs:
           SPLITS: ${{ matrix.splits }}
           GROUP: ${{ matrix.group }}
         run: |
+          status=0
           uv run --no-sync pytest -n logical --dist worksteal --splits=$SPLITS --group=$GROUP --durations=30 \
             tests/pyfunc tests/types --ignore tests/pyfunc/test_spark_connect.py \
-            --ignore tests/pyfunc/docker
+            --ignore tests/pyfunc/docker || status=$?
 
           # The docker tests share one image name and prune the build cache after each test,
-          # so they run one at a time.
-          uv run --no-sync pytest --splits=$SPLITS --group=$GROUP --durations=30 tests/pyfunc/docker
-
-          # test_spark_connect.py fails if it's run with other tests, so run it separately,
-          # in one shard only.
-          if [[ "$GROUP" == 1 ]]; then
-            uv run --no-sync pytest tests/pyfunc/test_spark_connect.py
-          fi
+          # so they run one at a time, including when the parallel tests fail.
+          uv run --no-sync pytest --splits=$SPLITS --group=$GROUP --durations=30 tests/pyfunc/docker || status=$?
+          exit "$status"
+      - name: Run Spark Connect tests
+        # test_spark_connect.py fails if it's run with other tests, so run it separately,
+        # in one shard only.
+        if: matrix.group == 1
+        run: |
+          uv run --no-sync pytest tests/pyfunc/test_spark_connect.py
