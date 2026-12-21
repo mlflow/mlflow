@@ -1,5 +1,6 @@
 import collections
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -254,6 +255,57 @@ def test_output_forwarding_is_bounded_across_streams_and_recovers(blocked_server
     messages = [r.getMessage() for r in caplog.records]
     assert "[model server] forwarding recovered" in messages
     assert not any("overlapping stream" in message for message in messages)
+
+
+@pytest.mark.parametrize("text", [False, True], ids=["binary", "text"])
+def test_live_stream_starts_forwarding_when_capacity_returns(blocked_server_logging, caplog, text):
+    logging_started, release_logging = blocked_server_logging
+    forwarder_prefix = "mlflow_pyfunc_model_server_log_forwarder_"
+    read_fd, write_fd = os.pipe()
+    reader = os.fdopen(read_fd, "r", encoding="utf-8") if text else os.fdopen(read_fd, "rb")
+    writer = os.fdopen(write_fd, "wb", buffering=0)
+    tail = collections.deque(maxlen=64)
+
+    with caplog.at_level("INFO", logger=mlflow.pyfunc.__name__):
+        mlflow.pyfunc._drain_server_output(BytesIO(b"first stream\n"))
+        assert logging_started.wait(timeout=5)
+        thread = threading.Thread(
+            target=mlflow.pyfunc._drain_server_output,
+            args=(reader, tail),
+            name="test_handoff_log_drainer",
+        )
+        thread.start()
+        try:
+            writer.write(b"overlapping startup\n")
+            deadline = time.monotonic() + 5
+            while not tail and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert "".join(tail) == "overlapping startup\n"
+
+            release_logging.set()
+            for forwarder in threading.enumerate():
+                if forwarder.name.startswith(forwarder_prefix):
+                    forwarder.join(timeout=5)
+
+            writer.write(b"inference error after handoff\n")
+            expected = "[model server] inference error after handoff"
+            deadline = time.monotonic() + 5
+            while not any(r.getMessage() == expected for r in caplog.records):
+                if time.monotonic() >= deadline:
+                    pytest.fail("live stream did not resume forwarding after capacity returned")
+                time.sleep(0.01)
+            assert thread.is_alive()
+        finally:
+            release_logging.set()
+            writer.close()
+            thread.join(timeout=5)
+            reader.close()
+            for forwarder in threading.enumerate():
+                if forwarder.name.startswith(forwarder_prefix):
+                    forwarder.join(timeout=5)
+
+    assert "".join(tail) == "overlapping startup\ninference error after handoff\n"
+    assert not thread.is_alive()
 
 
 @pytest.mark.parametrize(

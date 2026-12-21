@@ -1318,17 +1318,6 @@ def _drain_server_output(server_stdout, output_tail=None):
             forwarder_slot.release()
 
     logging_thread = None
-    if forwarder_slot.acquire(blocking=False):
-        logging_thread = threading.Thread(
-            target=forward_output,
-            daemon=True,
-            name=f"mlflow_pyfunc_model_server_log_forwarder_{uuid.uuid4().hex[:8]}",
-        )
-        try:
-            logging_thread.start()
-        except Exception:
-            forwarder_slot.release()
-            raise
     try:
         while True:
             line = server_stdout.readline(4096)
@@ -1337,6 +1326,18 @@ def _drain_server_output(server_stdout, output_tail=None):
             ):
                 if output_tail is not None:
                     output_tail.append(decoded)
+                if logging_thread is None and forwarder_slot.acquire(blocking=False):
+                    logging_thread = threading.Thread(
+                        target=forward_output,
+                        daemon=True,
+                        name=f"mlflow_pyfunc_model_server_log_forwarder_{uuid.uuid4().hex[:8]}",
+                    )
+                    try:
+                        logging_thread.start()
+                    except Exception:
+                        forwarder_slot.release()
+                        logging_thread = None
+                        raise
                 if logging_thread is not None:
                     try:
                         output_queue.put_nowait(decoded)
