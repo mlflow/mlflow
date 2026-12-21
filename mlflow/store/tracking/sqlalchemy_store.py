@@ -1268,6 +1268,15 @@ class SqlAlchemyStore(
             )
             # Keep the last value for duplicate tag keys; each key is one row in the tags table.
             tags = list({tag.key: tag for tag in tags or []}.values())
+            validated_tags = []
+            for tag in tags:
+                value = tag.value
+                if value is None:
+                    value = ""
+                elif not is_string_type(value):
+                    value = str(value)
+                validated_tags.append(_validate_tag(tag.key, value))
+            tags = validated_tags
             run_name_tag = _get_run_name_from_tags(tags)
             if run_name and run_name_tag and (run_name != run_name_tag):
                 raise MlflowException(

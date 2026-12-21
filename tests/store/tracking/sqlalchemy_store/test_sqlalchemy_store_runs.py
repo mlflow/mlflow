@@ -254,6 +254,32 @@ def test_create_run_with_tags(store: SqlAlchemyStore):
     assert actual.inputs.dataset_inputs == []
 
 
+def test_create_run_validates_and_stringifies_tags(store: SqlAlchemyStore):
+    experiment_id = _create_experiments(store, "test_create_run_tag_validation")
+
+    with pytest.raises(MlflowException, match="Invalid value"):
+        store.create_run(
+            experiment_id,
+            user_id="user",
+            start_time=0,
+            tags=[RunTag("bad key!", "v")],
+            run_name="invalid-tag-key",
+        )
+
+    run = store.create_run(
+        experiment_id,
+        user_id="user",
+        start_time=0,
+        tags=[RunTag("count", 1), RunTag("empty", None)],
+        run_name="coerced-tag-values",
+    )
+    stored = store.get_run(run.info.run_id)
+    assert run.data.tags["count"] == "1"
+    assert stored.data.tags["count"] == "1"
+    assert run.data.tags["empty"] == ""
+    assert stored.data.tags["empty"] == ""
+
+
 def test_create_run_sets_name(store: SqlAlchemyStore):
     experiment_id = _create_experiments(store, "test_create_run_run_name")
     configs = _get_run_configs(experiment_id=experiment_id)
