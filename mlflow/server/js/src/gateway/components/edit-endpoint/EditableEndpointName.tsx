@@ -17,6 +17,7 @@ interface EditableEndpointNameProps {
   endpoint: Endpoint | undefined;
   existingEndpoints: Endpoint[] | undefined;
   hasTraces?: boolean;
+  isCheckingTraces?: boolean;
   onNameUpdate: (newName: string) => Promise<void>;
   isSubmitting?: boolean;
 }
@@ -25,6 +26,7 @@ export const EditableEndpointName = ({
   endpoint,
   existingEndpoints,
   hasTraces = false,
+  isCheckingTraces = false,
   onNameUpdate,
   isSubmitting = false,
 }: EditableEndpointNameProps) => {
@@ -76,6 +78,8 @@ export const EditableEndpointName = ({
   };
 
   const handleSubmit = async () => {
+    if (hasTraces || isCheckingTraces) return;
+
     const validationError = validateName(newName);
     if (validationError) {
       setError(validationError);
@@ -120,16 +124,21 @@ export const EditableEndpointName = ({
                     'This endpoint has logged traces that reference its current name, so it cannot be renamed.',
                   description: 'Tooltip explaining why the endpoint name cannot be edited',
                 })
-              : intl.formatMessage({
-                  defaultMessage: 'Edit endpoint name',
-                  description: 'Tooltip for edit endpoint name button',
-                })
+              : isCheckingTraces
+                ? intl.formatMessage({
+                    defaultMessage: 'Checking whether this endpoint can be renamed.',
+                    description: 'Tooltip while checking whether the endpoint has logged traces',
+                  })
+                : intl.formatMessage({
+                    defaultMessage: 'Edit endpoint name',
+                    description: 'Tooltip for edit endpoint name button',
+                  })
           }
         >
           <span
             // The disabled button cannot receive focus, so the tooltip needs its own tab stop.
             // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-            tabIndex={hasTraces ? 0 : undefined}
+            tabIndex={hasTraces || isCheckingTraces ? 0 : undefined}
           >
             <Button
               componentId="mlflow.gateway.edit-endpoint.name-edit-button"
@@ -137,7 +146,7 @@ export const EditableEndpointName = ({
               type="tertiary"
               icon={<PencilIcon />}
               onClick={handleOpenModal}
-              disabled={isSubmitting || hasTraces}
+              disabled={isSubmitting || hasTraces || isCheckingTraces}
               aria-label={intl.formatMessage({
                 defaultMessage: 'Edit endpoint name',
                 description: 'Aria label for edit endpoint name button',
@@ -165,7 +174,7 @@ export const EditableEndpointName = ({
           description: 'Cancel button text',
         })}
         confirmLoading={isUpdating}
-        okButtonProps={{ disabled: !newName.trim() || newName === endpoint?.name }}
+        okButtonProps={{ disabled: hasTraces || isCheckingTraces || !newName.trim() || newName === endpoint?.name }}
         size="normal"
       >
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>

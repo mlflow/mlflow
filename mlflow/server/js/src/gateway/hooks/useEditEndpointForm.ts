@@ -66,6 +66,8 @@ export interface UseEditEndpointFormResult {
   endpoint: Endpoint | undefined;
   existingEndpoints: Endpoint[] | undefined;
   hasTraces: boolean;
+  isCheckingTraces: boolean;
+  refetchEndpointTraces: () => void;
   isFormComplete: boolean;
   hasChanges: boolean;
   handleSubmit: (values: EditEndpointFormData) => Promise<void>;
@@ -432,7 +434,15 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
   }, [endpoint, name, trafficSplitModels, fallbackModels]);
 
   const { data: existingEndpoints } = useEndpointsQuery();
-  const { data: hasTraces = false } = useEndpointHasTracesQuery(endpoint?.endpoint_id, endpoint?.experiment_id);
+  const {
+    data: hasTraces = false,
+    isLoading: isLoadingTraces,
+    isFetching: isFetchingTraces,
+    refetch: refetchEndpointTraces,
+  } = useEndpointHasTracesQuery(endpoint?.endpoint_id, endpoint?.experiment_id);
+  const isCheckingTraces = Boolean(
+    endpoint?.endpoint_id && endpoint?.experiment_id && (isLoadingTraces || isFetchingTraces),
+  );
 
   return {
     form,
@@ -443,6 +453,8 @@ export function useEditEndpointForm(endpointId: string): UseEditEndpointFormResu
     endpoint,
     existingEndpoints,
     hasTraces,
+    isCheckingTraces,
+    refetchEndpointTraces,
     isFormComplete,
     hasChanges,
     handleSubmit,

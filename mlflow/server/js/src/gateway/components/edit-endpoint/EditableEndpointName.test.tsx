@@ -82,6 +82,44 @@ describe('EditableEndpointName', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
+  test('explains a pending trace check using the keyboard without claiming traces exist', async () => {
+    renderComponent({ isCheckingTraces: true });
+    const editButton = screen.getByRole('button', { name: 'Edit endpoint name' });
+
+    expect(editButton).toBeDisabled();
+    await userEvent.tab();
+    expect(editButton.parentElement).toHaveFocus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Checking whether this endpoint can be renamed.');
+  });
+
+  test.each([{ hasTraces: true }, { isCheckingTraces: true }])(
+    'prevents saving an open rename form when its trace state changes to %j',
+    async (traceState) => {
+      const onNameUpdate = jest.fn(async () => {});
+      const { rerender } = renderComponent({ onNameUpdate });
+      await userEvent.click(screen.getByRole('button', { name: 'Edit endpoint name' }));
+      const input = screen.getByPlaceholderText('my-endpoint');
+      await userEvent.clear(input);
+      await userEvent.type(input, 'renamed-endpoint');
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+
+      rerender(
+        <EditableEndpointName
+          endpoint={endpoint}
+          existingEndpoints={[endpoint]}
+          onNameUpdate={onNameUpdate}
+          {...traceState}
+        />,
+      );
+
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      await userEvent.keyboard('{Enter}');
+      expect(onNameUpdate).not.toHaveBeenCalled();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      expect(input).toHaveValue('renamed-endpoint');
+    },
+  );
+
   test('shows the server error when a rename is rejected', async () => {
     const onNameUpdate = jest.fn(async () => {
       throw new Error("Cannot rename endpoint 'my-endpoint' because it has logged traces");

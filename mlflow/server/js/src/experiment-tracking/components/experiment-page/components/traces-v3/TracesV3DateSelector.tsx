@@ -41,12 +41,14 @@ interface TracesV3DateSelectorProps {
   excludeOptions?: string[];
   /** Optional custom componentId prefix for the refresh button */
   componentId?: string;
+  onRefresh?: () => void;
 }
 
 // eslint-disable-next-line react-component-name/react-component-name -- TODO(FEINF-4716)
 export const TracesV3DateSelector = React.memo(function TracesV3DateSelector({
   excludeOptions,
   componentId = 'mlflow.experiment-evaluation-monitoring',
+  onRefresh,
 }: TracesV3DateSelectorProps) {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
@@ -207,6 +209,7 @@ export const TracesV3DateSelector = React.memo(function TracesV3DateSelector({
           disabled={Boolean(isFetching)}
           onClick={() => {
             monitoringConfig.refresh();
+            onRefresh?.();
           }}
         >
           <RefreshIcon />

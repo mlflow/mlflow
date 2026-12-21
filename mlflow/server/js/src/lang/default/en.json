@@ -9307,6 +9307,10 @@
     "defaultMessage": "Scan your traces to surface failure modes, quality regressions, and cost anomalies, then triage and fix them in one place.",
     "description": "Experiment issues tab > Empty state description before detection has been run"
   },
+  "RNFtGJ": {
+    "defaultMessage": "Checking whether this endpoint can be renamed.",
+    "description": "Tooltip while checking whether the endpoint has logged traces"
+  },
   "RNxPRF": {
     "defaultMessage": "{column} {outcome} in {run}",
     "description": "Evaluation comparison outcome filter summary"

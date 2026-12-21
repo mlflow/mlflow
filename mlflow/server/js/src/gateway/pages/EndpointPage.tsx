@@ -17,6 +17,8 @@ const EndpointPage = () => {
     endpoint,
     existingEndpoints,
     hasTraces,
+    isCheckingTraces,
+    refetchEndpointTraces,
     isFormComplete,
     hasChanges,
     handleSubmit,
@@ -37,6 +39,8 @@ const EndpointPage = () => {
         endpoint={endpoint}
         existingEndpoints={existingEndpoints}
         hasTraces={hasTraces}
+        isCheckingTraces={isCheckingTraces}
+        onRefreshTraces={refetchEndpointTraces}
         isFormComplete={isFormComplete}
         hasChanges={hasChanges}
         onSubmit={handleSubmit}

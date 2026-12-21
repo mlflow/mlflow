@@ -1,5 +1,5 @@
 import { describe, beforeEach, test, jest, expect } from '@jest/globals';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 import { searchMlflowTracesQueryFn } from '@databricks/web-shared/genai-traces-table';
@@ -48,6 +48,16 @@ describe('useEndpointHasTracesQuery', () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toBe(false);
+  });
+
+  test('does not search when manually refreshed without an experiment', async () => {
+    const { result } = renderHook(() => useEndpointHasTracesQuery('ep-1', undefined), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await result.current.refetch();
+    });
+
+    expect(searchMlflowTracesQueryFn).not.toHaveBeenCalled();
   });
 
   test('does not search when the endpoint has no experiment', () => {

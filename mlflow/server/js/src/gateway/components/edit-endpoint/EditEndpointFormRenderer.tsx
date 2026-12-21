@@ -64,7 +64,7 @@ export const getStarterCodeProvider = (modelMappings: EndpointModelMapping[]): s
   return normalized.size <= 1 ? modelMappings[0]?.model_definition?.provider : undefined;
 };
 
-const LogsTabContent = ({ experimentId }: { experimentId: string }) => {
+const LogsTabContent = ({ experimentId, onRefresh }: { experimentId: string; onRefresh?: () => void }) => {
   const { theme } = useDesignSystemTheme();
   const timeRange = useMonitoringFiltersTimeRange();
 
@@ -78,7 +78,7 @@ const LogsTabContent = ({ experimentId }: { experimentId: string }) => {
           marginBottom: theme.spacing.sm,
         }}
       >
-        <TracesV3DateSelector excludeOptions={['ALL']} />
+        <TracesV3DateSelector excludeOptions={['ALL']} onRefresh={onRefresh} />
         <Link
           componentId="mlflow.gateway.edit_endpoint.traces_link"
           to={`/experiments/${experimentId}/traces`}
@@ -109,6 +109,8 @@ export interface EditEndpointFormRendererProps {
   endpoint: Endpoint | undefined;
   existingEndpoints: Endpoint[] | undefined;
   hasTraces?: boolean;
+  isCheckingTraces?: boolean;
+  onRefreshTraces?: () => void;
   isFormComplete: boolean;
   hasChanges: boolean;
   onSubmit: (values: EditEndpointFormData) => Promise<void>;
@@ -127,6 +129,8 @@ export const EditEndpointFormRenderer = ({
   endpoint,
   existingEndpoints,
   hasTraces = false,
+  isCheckingTraces = false,
+  onRefreshTraces,
   isFormComplete,
   hasChanges,
   onSubmit,
@@ -266,6 +270,7 @@ export const EditEndpointFormRenderer = ({
             endpoint={endpoint}
             existingEndpoints={existingEndpoints}
             hasTraces={hasTraces}
+            isCheckingTraces={isCheckingTraces}
             onNameUpdate={onNameUpdate}
             isSubmitting={isSubmitting}
           />
@@ -505,7 +510,7 @@ export const EditEndpointFormRenderer = ({
             <Tabs.Content value="traces" css={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
               {experimentId && (
                 <MonitoringConfigProvider>
-                  <LogsTabContent experimentId={experimentId} />
+                  <LogsTabContent experimentId={experimentId} onRefresh={onRefreshTraces} />
                 </MonitoringConfigProvider>
               )}
             </Tabs.Content>
