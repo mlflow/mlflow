@@ -815,11 +815,16 @@ jobs:
             echo '::warning::PR head changed before checkout; skipping'
             exit 0
           fi
-          gh api "repos/$REPO/pulls/$PR_NUMBER" > "$OUT_DIR/pr.json"
           # GitHub declines to serve diffs over ~20k changed lines.
           if ! gh pr diff "$PR_NUMBER" --repo "$REPO" \
             | trusted/.claude/scripts/mask-diff.sh > "$OUT_DIR/pr.diff"; then
             echo '::warning::GitHub declined to serve the diff (oversize); skipping'
+            exit 0
+          fi
+          # Fetched after the diff so a push during the fetches is caught here.
+          gh api "repos/$REPO/pulls/$PR_NUMBER" > "$OUT_DIR/pr.json"
+          if ! jq -e --arg head "$HEAD_SHA" '.head.sha == $head' "$OUT_DIR/pr.json" > /dev/null; then
+            echo '::warning::PR head changed while fetching the diff; skipping'
             exit 0
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
