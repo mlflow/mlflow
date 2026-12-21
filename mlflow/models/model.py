@@ -893,10 +893,24 @@ class Model:
 
         # Check if the path is a local directory and not remote
         path = str(path)
-        path_scheme = urlparse(path).scheme
-        sep = "/" if path_scheme == "file" else os.path.sep
-        local_path = local_file_uri_to_path(path) if path_scheme == "file" else path.rstrip(sep)
-        path = path.rstrip(sep)
+        parsed_path = urlparse(path)
+        path_scheme = parsed_path.scheme
+        if path_scheme == "file":
+            prefix = ""
+            if not parsed_path.path.startswith("/"):
+                # urlunparse would otherwise turn a relative file URI into an absolute one.
+                prefix = "file:"
+                parsed_path = parsed_path._replace(scheme="")
+            path = (
+                prefix
+                + parsed_path._replace(
+                    path=parsed_path.path.rstrip("/") or parsed_path.path
+                ).geturl()
+            )
+            local_path = local_file_uri_to_path(path)
+        else:
+            path = path.rstrip(os.path.sep)
+            local_path = path
         if (not path_scheme or path_scheme == "file") and not os.path.exists(local_path):
             raise MlflowException(
                 f'Could not find an "{MLMODEL_FILE_NAME}" configuration file at "{path}"',
@@ -906,8 +920,14 @@ class Model:
         if ModelsArtifactRepository._is_logged_model_uri(path):
             path = ModelsArtifactRepository.get_underlying_uri(path)
 
-        is_model_dir = path.rsplit(sep, maxsplit=1)[-1] != MLMODEL_FILE_NAME
-        mlmodel_file_path = f"{path}/{MLMODEL_FILE_NAME}" if is_model_dir else path
+        if path_scheme == "file":
+            is_model_dir = os.path.basename(local_path) != MLMODEL_FILE_NAME
+            mlmodel_file_path = (
+                append_to_uri_path(path, MLMODEL_FILE_NAME) if is_model_dir else path
+            )
+        else:
+            is_model_dir = path.rsplit(os.path.sep, maxsplit=1)[-1] != MLMODEL_FILE_NAME
+            mlmodel_file_path = f"{path}/{MLMODEL_FILE_NAME}" if is_model_dir else path
         mlmodel_local_path = _download_artifact_from_uri(artifact_uri=mlmodel_file_path)
         with open(mlmodel_local_path) as f:
             model_dict = yaml.safe_load(f)

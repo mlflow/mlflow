@@ -86,8 +86,21 @@ def test_model_save_load():
     assert m.to_yaml() == o.to_yaml()
 
 
-@pytest.mark.parametrize("dirname", ["model", "model with spaces", "model%20name", "mødel"])
-@pytest.mark.parametrize("suffix", ["", "/", "/MLmodel"])
+@pytest.mark.parametrize(
+    "dirname",
+    [
+        "model",
+        "model with spaces",
+        "model%20name",
+        "mødel",
+        "model#name",
+        pytest.param(
+            "model?name",
+            marks=pytest.mark.skipif(os.name == "nt", reason="Invalid Windows filename"),
+        ),
+    ],
+)
+@pytest.mark.parametrize("suffix", ["", "/", "/MLmodel", "/MLmodel/", "/%4DLmodel"])
 def test_model_load_file_uri(tmp_path, dirname, suffix):
     model_dir = tmp_path / dirname
     model_dir.mkdir()
@@ -95,6 +108,32 @@ def test_model_load_file_uri(tmp_path, dirname, suffix):
     model.save(model_dir / "MLmodel")
 
     assert Model.load(model_dir.as_uri() + suffix) == model
+
+
+@pytest.mark.parametrize("suffix", ["", "/", "/MLmodel", "/MLmodel/", "/%4DLmodel"])
+@pytest.mark.parametrize("query_and_fragment", ["?key=value", "#fragment", "?key=value#fragment"])
+def test_model_load_file_uri_with_query_or_fragment(tmp_path, suffix, query_and_fragment):
+    model_dir = tmp_path / "model with spaces"
+    model_dir.mkdir()
+    model = Model(flavors={"test": {"key": "value"}})
+    model.save(model_dir / "MLmodel")
+
+    assert Model.load(model_dir.as_uri() + suffix + query_and_fragment) == model
+
+
+@pytest.mark.parametrize("suffix", ["", "/", "/MLmodel", "/MLmodel/", "/%4DLmodel"])
+@pytest.mark.parametrize(
+    "query_and_fragment", ["", "?key=value", "#fragment", "?key=value#fragment"]
+)
+def test_model_load_relative_file_uri(tmp_path, monkeypatch, suffix, query_and_fragment):
+    model_dir = tmp_path / "model%20 name"
+    model_dir.mkdir()
+    model = Model(flavors={"test": {"key": "value"}})
+    model.save(model_dir / "MLmodel")
+    monkeypatch.chdir(tmp_path)
+    uri = "file:" + model_dir.as_uri().rsplit("/", maxsplit=1)[-1]
+
+    assert Model.load(uri + suffix + query_and_fragment) == model
 
 
 @pytest.mark.parametrize("suffix", ["", "/MLmodel"])
@@ -116,11 +155,12 @@ def test_model_load_local_path(tmp_path, monkeypatch, suffix, path_type):
 
 @pytest.mark.parametrize("suffix", ["", "/MLmodel"])
 @pytest.mark.parametrize("as_uri", [False, True])
-def test_model_load_missing_local_path(tmp_path, suffix, as_uri):
+def test_model_load_missing_local_path(tmp_path, monkeypatch, suffix, as_uri):
+    monkeypatch.chdir(tmp_path)
     missing_path = tmp_path / "missing model"
     if suffix:
         missing_path /= "MLmodel"
-    path = missing_path.as_uri() if as_uri else str(missing_path)
+    path = missing_path.as_uri() if as_uri else os.path.relpath(missing_path)
 
     with pytest.raises(MlflowException, match='Could not find an "MLmodel"') as exc:
         Model.load(path)
