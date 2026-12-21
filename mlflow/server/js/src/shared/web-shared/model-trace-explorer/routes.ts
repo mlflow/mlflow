@@ -13,3 +13,18 @@ export const getExperimentPageRoute = (experimentId: string) => {
 export const getExperimentPageTracesTabRoute = (experimentId: string) => {
   return `${getExperimentPageRoute(experimentId)}/traces`;
 };
+
+export const SELECTED_SCORER_NAME_QUERY_PARAM_KEY = 'selectedScorerName';
+
+export const SELECTED_SCORER_VERSION_QUERY_PARAM_KEY = 'selectedScorerVersion';
+
+export const getRegisteredScorerRoute = (experimentId: string, scorerName: string, scorerVersion?: number) => {
+  const searchParams = new URLSearchParams({ [SELECTED_SCORER_NAME_QUERY_PARAM_KEY]: scorerName });
+  if (scorerVersion !== undefined) {
+    searchParams.set(SELECTED_SCORER_VERSION_QUERY_PARAM_KEY, String(scorerVersion));
+  }
+  return {
+    pathname: getExperimentPageRoute(encodeURIComponent(experimentId)) + '/judges',
+    search: searchParams.toString(),
+  };
+};

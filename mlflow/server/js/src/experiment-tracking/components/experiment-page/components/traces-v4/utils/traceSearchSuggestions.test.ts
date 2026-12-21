@@ -208,7 +208,7 @@ describe('buildTraceSearchFields', () => {
         'bad`key': 'unsafe',
         'mlflow.internal': 'internal',
       },
-      trace_metadata: { owner: 'alice', 'bad key': 'unsafe' },
+      trace_metadata: { owner: 'alice', 'my key': 'space', 'my-key': 'hyphen', 'bad;key': 'unsafe' },
       assessments: [makeFeedbackAssessment('judge.score', 'good'), makeFeedbackAssessment('bad`name', 'unsafe')],
     });
     const fields = buildTraceSearchFields(
@@ -220,7 +220,11 @@ describe('buildTraceSearchFields', () => {
       'good key',
       'good.key',
     ]);
-    expect(fields.filter((field) => field.field.id === 'metadata').map((field) => field.key)).toEqual(['owner']);
+    expect(fields.filter((field) => field.field.id === 'metadata').map((field) => field.label)).toEqual([
+      "metadata.'my key'",
+      'metadata.my-key',
+      'metadata.owner',
+    ]);
     expect(fields.filter((field) => field.field.id === 'assessment').map((field) => field.key)).toEqual([
       'judge.score',
     ]);
@@ -434,5 +438,26 @@ describe('feedback and expectation suggestions', () => {
       { key: 'boolean', values: [{ value: 'false', label: 'false' }] },
       { key: 'score', values: [] },
     ]);
+  });
+
+  test('treats a serialized expectation number as numeric and skips other serialized values', () => {
+    const fields = buildTraceSearchFields(
+      [keyedField('expectation')],
+      [
+        makeTrace('expectations', {
+          assessments: [
+            {
+              ...makeExpectation('count', 'skip'),
+              expectation: { serialized_value: { value: '42', serialization_format: 'JSON_FORMAT' } },
+            },
+            {
+              ...makeExpectation('facts', 'skip'),
+              expectation: { serialized_value: { value: '["fact 1"]', serialization_format: 'JSON_FORMAT' } },
+            },
+          ],
+        }),
+      ],
+    );
+    expect(fields.map(({ key, values }) => ({ key, values }))).toEqual([{ key: 'count', values: [] }]);
   });
 });

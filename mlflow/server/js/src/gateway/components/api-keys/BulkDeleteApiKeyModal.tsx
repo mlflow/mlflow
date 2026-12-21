@@ -115,7 +115,7 @@ export const BulkDeleteApiKeyModal = ({
             maxHeight: 200,
             overflowY: 'auto',
             border: `1px solid ${theme.colors.borderDecorative}`,
-            borderRadius: theme.general.borderRadiusBase,
+            borderRadius: theme.borders.borderRadiusMd,
           }}
         >
           {secrets.map((secret) => (

@@ -55,7 +55,6 @@ const parseImageFile = (filename: string) => {
   return { imageKey, step, timestamp, fileKey, extension, isCompressed };
 };
 
-// TODO: add tests for this reducer
 export const imagesByRunUuid = (
   state: Record<string, Record<string, Record<string, ImageEntity>>> = {},
   action: AsyncFulfilledAction<ListImagesAction>,
@@ -76,16 +75,24 @@ export const imagesByRunUuid = (
             [runUuid]: {},
           };
         }
-        // Filter images to only include directories
         const result = files.reduce(
           (acc: Record<string, Record<string, ImageEntity>>, file: ArtifactFileInfo) => {
             if (!file.is_dir) {
               if (!file.path) {
                 return acc;
               }
-              const { imageKey, step, timestamp, fileKey, extension, isCompressed } = parseImageFile(
-                file.path.slice((MLFLOW_LOGGED_IMAGE_ARTIFACTS_PATH + '/').length),
-              );
+              let parsedImage: ReturnType<typeof parseImageFile>;
+              try {
+                parsedImage = parseImageFile(file.path.slice((MLFLOW_LOGGED_IMAGE_ARTIFACTS_PATH + '/').length));
+              } catch (e) {
+                if (e instanceof ImagePathParseError) {
+                  // eslint-disable-next-line no-console
+                  console.warn(`Skipping malformed logged image file "${file.path}": ${e.message}`);
+                  return acc;
+                }
+                throw e;
+              }
+              const { imageKey, step, timestamp, fileKey, extension, isCompressed } = parsedImage;
 
               // Double check extension of image files
               if (extension === IMAGE_FILE_EXTENSION || extension === IMAGE_COMPRESSED_FILE_EXTENSION) {
@@ -120,7 +127,6 @@ export const imagesByRunUuid = (
           [runUuid]: result,
         };
       } catch (e) {
-        // On malformed inputs we will report alert and continue without updating the state
         Utils.logErrorAndNotifyUser(e);
         return state;
       }

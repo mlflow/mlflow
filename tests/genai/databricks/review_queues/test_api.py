@@ -32,6 +32,7 @@ from mlflow.genai.databricks.review_queues import (
     add_review_queue_items,
     add_review_queue_member,
     add_review_queue_members,
+    assign_review_queue_items,
     create_review_question,
     create_review_queue,
     delete_review_question,
@@ -59,6 +60,7 @@ from mlflow.genai.labeling import LabelingSession
 from mlflow.genai.labeling.stores import DatabricksLabelingStore
 from mlflow.protos.databricks_pb2 import (
     ABORTED,
+    FEATURE_DISABLED,
     INVALID_PARAMETER_VALUE,
     INVALID_STATE,
     NOT_FOUND,
@@ -1397,6 +1399,7 @@ def test_add_review_queue_items_requires_queue_id():
         (set_review_queue_item_assignees, (), {"item_id": "i1", "assignees": ["a@x.com"]}),
         (add_review_queue_item_assignees, (), {"item_ids": ["i1"], "assignees": ["a@x.com"]}),
         (remove_review_queue_item_assignees, (), {"item_ids": ["i1"], "assignees": ["a@x.com"]}),
+        (assign_review_queue_items, (), {"strategy": "ROUND_ROBIN", "assignees_per_item": 1}),
     ],
 )
 def test_queue_only_functions_reject_sessions(function, args, kwargs):
@@ -2115,3 +2118,222 @@ def test_modify_item_assignees_with_no_items_sends_nothing():
     with mock.patch(_CALL) as mock_call:
         assert add_review_queue_item_assignees("1", "rq1", [], ["a@x.com"]) == []
     mock_call.assert_not_called()
+
+
+# ---- Assignment strategies ----
+
+_ASSIGN = f"{_PARENT}/items:assign"
+
+
+def _assign_response(method, path, *, json=None, params=None):
+    names = json.get("names", [f"{_PARENT}/items/i0"])
+    return {"review_queue_items": [{**_ITEM, "name": n, "assignees": ["a@x.com"]} for n in names]}
+
+
+def test_assign_review_queue_items_round_robin():
+    with mock.patch(_CALL, side_effect=_assign_response) as mock_call:
+        items = assign_review_queue_items(
+            "123", "rq-1", strategy="ROUND_ROBIN", assignees_per_item=2, item_ids=["i0", "i1", "i0"]
+        )
+    parent = "experiments/123/reviewQueues/rq-1"
+    mock_call.assert_called_once_with(
+        "POST",
+        f"{parent}/items:assign",
+        json={
+            "strategy": {"type": "ROUND_ROBIN", "assignees_per_item": 2},
+            "names": [f"{parent}/items/i0", f"{parent}/items/i1"],
+        },
+    )
+    assert [i.item_id for i in items] == ["i0", "i1"]
+    assert items[0].assignees == ["a@x.com"]
+
+
+def test_assign_review_queue_items_least_assigned_over_the_whole_queue():
+    with mock.patch(_CALL, side_effect=_assign_response) as mock_call:
+        items = assign_review_queue_items(
+            "1",
+            "rq1",
+            strategy="LEAST_ASSIGNED",
+            assignees_per_item=1,
+            candidates=["Alice@example.com", "Alice@example.com", "b@x.com"],
+        )
+    mock_call.assert_called_once_with(
+        "POST",
+        _ASSIGN,
+        json={
+            "strategy": {
+                "type": "LEAST_ASSIGNED",
+                "assignees_per_item": 1,
+                "candidates": ["Alice@example.com", "b@x.com"],
+            },
+        },
+    )
+    assert [i.item_id for i in items] == ["i0"]
+
+
+def test_assign_review_queue_items_with_no_eligible_items_returns_nothing():
+    with mock.patch(_CALL, return_value={}) as mock_call:
+        assert (
+            assign_review_queue_items("1", "rq1", strategy="ROUND_ROBIN", assignees_per_item=1)
+            == []
+        )
+    mock_call.assert_called_once_with(
+        "POST", _ASSIGN, json={"strategy": {"type": "ROUND_ROBIN", "assignees_per_item": 1}}
+    )
+
+
+def test_assign_review_queue_items_with_no_item_ids_sends_nothing():
+    with mock.patch(_CALL) as mock_call:
+        assert (
+            assign_review_queue_items(
+                "1", "rq1", strategy="ROUND_ROBIN", assignees_per_item=1, item_ids=[]
+            )
+            == []
+        )
+    mock_call.assert_not_called()
+
+
+def test_assign_review_queue_items_batches_of_100():
+    item_ids = [f"i{i}" for i in range(250)]
+    with mock.patch(_CALL, side_effect=_assign_response) as mock_call:
+        items = assign_review_queue_items(
+            "1", "rq1", strategy="ROUND_ROBIN", assignees_per_item=1, item_ids=item_ids
+        )
+    assert [len(c.kwargs["json"]["names"]) for c in mock_call.call_args_list] == [100, 100, 50]
+    for c in mock_call.call_args_list:
+        assert c.args == ("POST", _ASSIGN)
+        assert c.kwargs["json"]["strategy"] == {"type": "ROUND_ROBIN", "assignees_per_item": 1}
+    assert [n for c in mock_call.call_args_list for n in c.kwargs["json"]["names"]] == (
+        _item_names(250)
+    )
+    assert [i.item_id for i in items] == item_ids
+
+
+def test_assign_review_queue_items_reports_the_earlier_batches_when_a_later_one_fails():
+    error = MlflowException("b@x.com is not a member of the queue.", INVALID_PARAMETER_VALUE)
+    first = _assign_response("POST", _ASSIGN, json={"names": _item_names(100)})
+    with mock.patch(_CALL, side_effect=[first, error]) as mock_call:
+        with pytest.raises(MlflowException, match="Assigned 100 of 250 items") as e:
+            assign_review_queue_items(
+                "1",
+                "rq1",
+                strategy="ROUND_ROBIN",
+                assignees_per_item=1,
+                item_ids=[f"i{i}" for i in range(250)],
+            )
+    assert mock_call.call_count == 2
+    assert "repeating the call is safe" in e.value.message
+    assert "b@x.com is not a member of the queue." in e.value.message
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+def test_assign_review_queue_items_first_batch_failure_is_unchanged():
+    error = MlflowException("Assignment strategies are disabled.", FEATURE_DISABLED)
+    with mock.patch(_CALL, side_effect=error) as mock_call:
+        with pytest.raises(MlflowException, match="^Assignment strategies are disabled.$") as e:
+            assign_review_queue_items(
+                "1", "rq1", strategy="ROUND_ROBIN", assignees_per_item=1, item_ids=["i0"]
+            )
+    assert e.value.error_code == "FEATURE_DISABLED"
+    mock_call.assert_called_once_with(
+        "POST",
+        _ASSIGN,
+        json={
+            "strategy": {"type": "ROUND_ROBIN", "assignees_per_item": 1},
+            "names": _item_names(1),
+        },
+    )
+
+
+def test_assign_review_queue_items_preview_failure_says_nothing_was_assigned():
+    error = MlflowException("Transient error.", INVALID_PARAMETER_VALUE)
+    first = _assign_response("POST", _ASSIGN, json={"names": _item_names(100)})
+    with mock.patch(_CALL, side_effect=[first, error]):
+        with pytest.raises(MlflowException, match="Previewed 100 of 150 items") as e:
+            assign_review_queue_items(
+                "1",
+                "rq1",
+                strategy="ROUND_ROBIN",
+                assignees_per_item=1,
+                item_ids=[f"i{i}" for i in range(150)],
+                validate_only=True,
+            )
+    assert "nothing was assigned" in e.value.message
+    assert "may also have assigned" not in e.value.message
+
+
+def test_assign_review_queue_items_validate_only():
+    with mock.patch(_CALL, side_effect=_assign_response) as mock_call:
+        items = assign_review_queue_items(
+            "1",
+            "rq1",
+            strategy="LEAST_ASSIGNED",
+            assignees_per_item=1,
+            item_ids=["i0"],
+            validate_only=True,
+        )
+    mock_call.assert_called_once_with(
+        "POST",
+        _ASSIGN,
+        json={
+            "strategy": {"type": "LEAST_ASSIGNED", "assignees_per_item": 1},
+            "validate_only": True,
+            "names": _item_names(1),
+        },
+    )
+    assert [(i.item_id, i.assignees) for i in items] == [("i0", ["a@x.com"])]
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"strategy": "RANDOM", "assignees_per_item": 1}, "`strategy` must be one of"),
+        ({"strategy": "ROUND_ROBIN", "assignees_per_item": 0}, "must be at least 1"),
+        (
+            {"strategy": "ROUND_ROBIN", "assignees_per_item": 1, "item_ids": "i0"},
+            "`item_ids` must be a list",
+        ),
+        (
+            {"strategy": "ROUND_ROBIN", "assignees_per_item": 1, "candidates": "a@x.com"},
+            "`candidates` must be a list",
+        ),
+        (
+            {"strategy": "ROUND_ROBIN", "assignees_per_item": 1, "candidates": []},
+            "`candidates` must not be empty. Omit it",
+        ),
+    ],
+)
+def test_assign_review_queue_items_validates_arguments(kwargs, match):
+    with mock.patch(_CALL) as mock_call:
+        with pytest.raises(MlflowException, match=match):
+            assign_review_queue_items("1", "rq1", **kwargs)
+    mock_call.assert_not_called()
+
+
+def test_assign_review_queue_items_retries_aborted(no_sleep):
+    aborted = MlflowException("Transaction conflict.", ABORTED)
+    ok = _assign_response("POST", _ASSIGN, json={})
+    with mock.patch(_CALL, side_effect=[aborted, ok]) as mock_call:
+        items = assign_review_queue_items("1", "rq1", strategy="ROUND_ROBIN", assignees_per_item=1)
+    assert mock_call.call_count == 2
+    assert mock_call.call_args_list[0] == mock_call.call_args_list[1]
+    assert no_sleep.call_count == 1
+    assert [i.item_id for i in items] == ["i0"]
+
+
+def test_assign_review_queue_items_sends_identical_requests_when_repeated():
+    def call():
+        assign_review_queue_items(
+            "1",
+            "rq1",
+            strategy="LEAST_ASSIGNED",
+            assignees_per_item=2,
+            candidates=["a@x.com", "b@x.com"],
+            item_ids=[f"i{i}" for i in range(150)],
+        )
+
+    with mock.patch(_CALL, side_effect=_assign_response) as first:
+        call()
+    with mock.patch(_CALL, side_effect=_assign_response) as second:
+        call()
+    assert first.call_args_list == second.call_args_list

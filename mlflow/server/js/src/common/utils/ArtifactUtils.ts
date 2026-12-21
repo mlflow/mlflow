@@ -1,5 +1,6 @@
 import { ErrorWrapper } from './ErrorWrapper';
 import { getAjaxUrl, getDefaultHeaders, HTTPMethods } from './FetchUtils';
+import { encodeLoggedModelIdPathSegment } from '@databricks/web-shared/utils/encodeLoggedModelIdPathSegment';
 
 export type ArtifactRequestOptions = {
   /** Replace tracking-server headers with only those required by object storage. */
@@ -137,7 +138,7 @@ export async function getArtifactBytesContent(
 
 export const getLoggedModelArtifactLocationUrl = (path: string, loggedModelId: string) => {
   return getAjaxUrl(
-    `ajax-api/2.0/mlflow/logged-models/${loggedModelId}/artifacts/files?artifact_file_path=${encodeURIComponent(path)}`,
+    `ajax-api/2.0/mlflow/logged-models/${encodeLoggedModelIdPathSegment(loggedModelId)}/artifacts/files?artifact_file_path=${encodeURIComponent(path)}`,
   );
 };
 

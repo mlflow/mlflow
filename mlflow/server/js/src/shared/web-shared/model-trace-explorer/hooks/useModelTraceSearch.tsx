@@ -1,5 +1,5 @@
 import { compact } from 'lodash';
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { copyModelTraceSpanNode } from '../copyModelTraceSpanNode';
 
@@ -17,6 +17,7 @@ import {
   getTimelineTreeNodesList,
   getTimelineTreeNodesMap,
 } from '../timeline-tree/TimelineTree.utils';
+import { collectModelTraceSearchMatches } from './collectModelTraceSearchMatches';
 
 const EMPTY_COMPARISON_NODE_MAP: Record<string, ModelTraceSpanNode> = {};
 
@@ -121,6 +122,12 @@ const searchComparisonTree = (
     : { filteredTreeNodes: filteredChildren, matches: childMatches };
 };
 
+type RunningSearchScan = {
+  filter: string;
+  latestTreeNodes: ModelTraceSpanNode[];
+  cancel?: () => void;
+};
+
 export const useModelTraceSearch = ({
   treeNodes,
   selectedNode,
@@ -139,6 +146,7 @@ export const useModelTraceSearch = ({
   comparisonNodeMap?: Record<string, ModelTraceSpanNode>;
 }): {
   searchFilter: string;
+  searchQuery: string;
   setSearchFilter: (filter: string) => void;
   spanFilterState: SpanFilterState;
   setSpanFilterState: (state: SpanFilterState) => void;
@@ -154,9 +162,77 @@ export const useModelTraceSearch = ({
   const [searchFilter, setSearchFilter] = useState<string>('');
   const [spanFilterState, setSpanFilterState] = useState<SpanFilterState>(() => getDefaultSpanFilterState(treeNodes));
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
-  const treeNodesKeys = useMemo(() => treeNodes.map((n) => n.key).join(','), [treeNodes]);
+  const normalizedFilter = searchFilter.toLowerCase().trim();
+  const traceId = treeNodes[0]?.traceId;
+  const previousSearch = useRef<{
+    traceId: string | undefined;
+    nodeMap: Record<string, ModelTraceSpanNode>;
+    filter: string;
+    spanFilters: SpanFilterState;
+    matches: SearchMatch[];
+  }>();
+  const hasComparisonNodes = Object.keys(comparisonNodeMap).length > 0;
+  const [collection, setCollection] = useState<{
+    treeNodes: ModelTraceSpanNode[];
+    filter: string;
+    matches: Map<ModelTraceSpanNode, SearchMatch[]>;
+  }>();
+  const runningScan = useRef<RunningSearchScan>();
+
+  useEffect(() => {
+    const scan = runningScan.current;
+    if (
+      !hasComparisonNodes &&
+      scan?.filter === normalizedFilter &&
+      (scan.latestTreeNodes === treeNodes || (traceId !== undefined && scan.latestTreeNodes[0]?.traceId === traceId))
+    ) {
+      // Let the current snapshot finish so frequent polls cannot starve the search.
+      scan.latestTreeNodes = treeNodes;
+      return;
+    }
+
+    scan?.cancel?.();
+    runningScan.current = undefined;
+    if (!normalizedFilter || hasComparisonNodes) {
+      setCollection(undefined);
+      return;
+    }
+
+    const nextScan: RunningSearchScan = { filter: normalizedFilter, latestTreeNodes: treeNodes };
+    runningScan.current = nextScan;
+    const scanSnapshot = (snapshot: ModelTraceSpanNode[]) => {
+      nextScan.cancel = collectModelTraceSearchMatches(snapshot, normalizedFilter, (matches) => {
+        setCollection({ treeNodes: snapshot, filter: normalizedFilter, matches });
+        if (nextScan.latestTreeNodes === snapshot) {
+          runningScan.current = undefined;
+        } else {
+          scanSnapshot(nextScan.latestTreeNodes);
+        }
+      });
+    };
+    scanSnapshot(treeNodes);
+  }, [treeNodes, normalizedFilter, hasComparisonNodes, traceId]);
+
+  useEffect(
+    () => () => {
+      runningScan.current?.cancel?.();
+      runningScan.current = undefined;
+    },
+    [],
+  );
+
+  // Keep the last completed results during a refresh of the same trace.
+  // The match map is keyed by span objects, so it must be used with its original tree.
+  const canReuseCollection =
+    collection?.treeNodes === treeNodes || (traceId !== undefined && collection?.treeNodes[0]?.traceId === traceId);
+  const displayedCollection = normalizedFilter && !hasComparisonNodes && canReuseCollection ? collection : undefined;
+  const displayedTreeNodes = displayedCollection?.treeNodes ?? treeNodes;
+  const displayedFilter = hasComparisonNodes ? normalizedFilter : (displayedCollection?.filter ?? '');
+  const waitingForMatches = Boolean(
+    normalizedFilter && !hasComparisonNodes && displayedCollection?.filter !== normalizedFilter,
+  );
   const { filteredTreeNodes, matches } = useMemo(() => {
-    if (!treeNodes || treeNodes.length === 0) {
+    if (displayedTreeNodes.length === 0) {
       return {
         filteredTreeNodes: [],
         matches: [],
@@ -164,21 +240,26 @@ export const useModelTraceSearch = ({
     }
 
     // Run search over each root and merge results
-    const hasComparisonNodes = Object.keys(comparisonNodeMap).length > 0;
-    const merged = treeNodes.map((root) =>
+    const merged = displayedTreeNodes.map((root) =>
       hasComparisonNodes
-        ? searchComparisonTree(root, searchFilter, spanFilterState, comparisonNodeMap)
-        : searchTree(root, searchFilter, spanFilterState),
+        ? searchComparisonTree(root, displayedFilter, spanFilterState, comparisonNodeMap)
+        : searchTree(root, displayedFilter, spanFilterState, (span) => displayedCollection?.matches.get(span) ?? []),
     );
     return {
       filteredTreeNodes: merged.flatMap((r) => r.filteredTreeNodes),
       matches: merged.flatMap((r) => r.matches),
     };
-    // use the span IDs to determine whether the state should be recomputed.
-    // using the whole object seems to cause the state to be reset at
-    // unexpected times.
+    // Trace metadata can update without replacing the span tree.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [treeNodesKeys, searchFilter, spanFilterState, modelTraceInfo, comparisonNodeMap]);
+  }, [
+    displayedTreeNodes,
+    displayedFilter,
+    spanFilterState,
+    modelTraceInfo,
+    comparisonNodeMap,
+    hasComparisonNodes,
+    displayedCollection,
+  ]);
 
   const nodeMap = useMemo(() => {
     return getTimelineTreeNodesMap(filteredTreeNodes);
@@ -211,6 +292,23 @@ export const useModelTraceSearch = ({
   }, [activeMatchIndex, selectMatch]);
 
   useLayoutEffect(() => {
+    if (waitingForMatches) return;
+    const previous = previousSearch.current;
+    previousSearch.current = { traceId, nodeMap, filter: displayedFilter, spanFilters: spanFilterState, matches };
+    const sameSearch = previous?.filter === displayedFilter && previous.spanFilters === spanFilterState;
+    if (!previous || previous.traceId !== traceId || !sameSearch) {
+      setExpandedKeys(new Set(Object.values(nodeMap).map((node) => node.key)));
+    } else if (previous.nodeMap !== nodeMap) {
+      // Preserve manual expansion for spans that survived a refresh and expand newly visible spans.
+      setExpandedKeys((expanded) => {
+        const next = new Set(
+          Object.values(nodeMap)
+            .filter(({ key }) => expanded.has(key) || !Object.hasOwn(previous.nodeMap, key))
+            .map(({ key }) => key),
+        );
+        return next.size === expanded.size && [...next].every((key) => expanded.has(key)) ? expanded : next;
+      });
+    }
     if (filteredTreeNodes.length === 0) {
       return;
     }
@@ -240,12 +338,31 @@ export const useModelTraceSearch = ({
       return;
     }
 
-    // when matches update, select the first match
-    setActiveMatchIndex(0);
-    setSelectedNodeAndTab(matches[0].span, getTabForMatch(matches[0]));
+    if (previous && sameSearch) {
+      const active = previous.matches[activeMatchIndex];
+      const nextIndex = active
+        ? matches.findIndex(
+            (match) =>
+              match.span.traceId === active.span.traceId &&
+              match.span.key === active.span.key &&
+              match.section === active.section &&
+              match.key === active.key &&
+              match.isKeyMatch === active.isKeyMatch &&
+              match.matchIndex === active.matchIndex,
+          )
+        : -1;
+      if (nextIndex >= 0) {
+        setActiveMatchIndex(nextIndex);
+        const refreshedSelection = nodeMap[selectedNode?.key ?? ''] ?? matches[nextIndex].span;
+        if (refreshedSelection !== selectedNode) setSelectedNode(refreshedSelection);
+        return;
+      }
+    }
+
+    selectMatch(0);
     // don't subscribe to selectedNode to prevent infinite loop
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredTreeNodes, matches, setSelectedNodeAndTab]);
+  }, [filteredTreeNodes, matches, displayedFilter, spanFilterState, selectMatch, waitingForMatches, traceId]);
 
   return {
     matchData: {
@@ -253,7 +370,8 @@ export const useModelTraceSearch = ({
       totalMatches: matches.length,
       currentMatchIndex: activeMatchIndex,
     },
-    searchFilter: searchFilter.toLowerCase().trim(),
+    searchFilter: displayedFilter,
+    searchQuery: searchFilter,
     setSearchFilter,
     spanFilterState,
     setSpanFilterState,

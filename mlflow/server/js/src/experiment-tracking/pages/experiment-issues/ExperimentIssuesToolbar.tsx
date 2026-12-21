@@ -102,6 +102,11 @@ const STATUS_DIMENSION_LABEL = defineMessage({
   description: 'Experiment issues tab > Status dimension name in an active filter chip',
 });
 
+const RUN_DIMENSION_LABEL = defineMessage({
+  defaultMessage: 'Run',
+  description: 'Experiment issues tab > Originating detection run filter dimension',
+});
+
 /** The filter button and its popover of severity, category and status selections. */
 export const ExperimentIssuesFilterControl = ({
   controls,
@@ -185,7 +190,7 @@ export const ExperimentIssuesFilterControl = ({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              minHeight: theme.general.heightSm,
+              minHeight: `var(--db-size-8, ${theme.general.heightSm}px)`,
             }}
           >
             <Typography.Title level={4} withoutMargins>
@@ -213,9 +218,9 @@ export const ExperimentIssuesFilterControl = ({
             css={{
               display: 'flex',
               flexDirection: 'column',
-              gap: theme.spacing.md,
-              borderTop: `1px solid ${theme.colors.border}`,
-              paddingTop: theme.spacing.md,
+              gap: 'var(--db-space-4)',
+              borderTop: '1px solid var(--db-border-base)',
+              paddingTop: 'var(--db-space-4)',
             }}
           >
             <div
@@ -223,7 +228,7 @@ export const ExperimentIssuesFilterControl = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: theme.spacing.md,
+                gap: 'var(--db-space-4)',
               }}
             >
               <Typography.Text color="secondary">{severityRowLabel}</Typography.Text>
@@ -271,7 +276,7 @@ export const ExperimentIssuesFilterControl = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: theme.spacing.md,
+                gap: 'var(--db-space-4)',
               }}
             >
               <Typography.Text color="secondary">{categoryRowLabel}</Typography.Text>
@@ -337,7 +342,7 @@ export const ExperimentIssuesFilterControl = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                gap: theme.spacing.md,
+                gap: 'var(--db-space-4)',
               }}
             >
               <Typography.Text color="secondary">{statusRowLabel}</Typography.Text>
@@ -398,7 +403,6 @@ export const ExperimentIssuesSortControl = ({
   controls: ExperimentIssuesToolbarControls;
   labeled?: boolean;
 }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { sortKey, setSortKey } = controls;
   return (
@@ -411,7 +415,7 @@ export const ExperimentIssuesSortControl = ({
             size="small"
             endIcon={<ChevronDownIcon />}
           >
-            <span css={{ display: 'inline-flex', alignItems: 'baseline', gap: theme.spacing.sm }}>
+            <span css={{ display: 'inline-flex', alignItems: 'baseline', gap: 'var(--db-space-2)' }}>
               <Typography.Text color="secondary">
                 <FormattedMessage
                   defaultMessage="Sort"
@@ -457,9 +461,18 @@ export const ExperimentIssuesSortControl = ({
 
 /** A dismissible chip for each active filter value, or nothing when no filter is set. */
 export const ExperimentIssuesFilterChips = ({ controls }: { controls: ExperimentIssuesToolbarControls }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
-  const { severities, setSeverities, categories, setCategories, statuses, setStatuses, hasActiveFilters } = controls;
+  const {
+    severities,
+    setSeverities,
+    categories,
+    setCategories,
+    statuses,
+    setStatuses,
+    hasActiveFilters,
+    detectionRunId,
+    clearDetectionRun,
+  } = controls;
 
   // `color` is only passed for category chips, so a chip echoes the colour its tag carries in the
   // list. Severity and status have no colour language of their own here -- severity is a glyph, not
@@ -476,45 +489,46 @@ export const ExperimentIssuesFilterChips = ({ controls }: { controls: Experiment
     value: MessageDescriptor | string;
     color?: TagColors;
     onClose: () => void;
-  }) => (
-    <Tag
-      key={componentId}
-      componentId={componentId}
-      color={color}
-      css={TAG_MARGIN_RESET}
-      closable
-      onClose={onClose}
-      closeButtonProps={{
-        'aria-label': intl.formatMessage(
-          {
-            defaultMessage: 'Remove {value} from {dimension} filter',
-            description: 'Experiment issues tab > Accessible label for removing one selected value from a filter',
-          },
-          {
-            dimension: intl.formatMessage(dimension),
-            value: typeof value === 'string' ? value : intl.formatMessage(value),
-          },
-        ),
-      }}
-    >
-      {intl.formatMessage(
-        {
-          defaultMessage: '{dimension}: {value}',
-          description: 'Experiment issues tab > Active filter chip showing a dimension and its selected value',
-        },
-        {
-          dimension: intl.formatMessage(dimension),
-          value: typeof value === 'string' ? value : intl.formatMessage(value),
-        },
-      )}
-    </Tag>
-  );
+  }) => {
+    const dimensionLabel = intl.formatMessage(dimension);
+    const valueLabel = typeof value === 'string' ? value : intl.formatMessage(value);
+    return (
+      <Tag
+        key={componentId}
+        componentId={componentId}
+        color={color}
+        css={{ ...TAG_MARGIN_RESET, maxWidth: '100%', minWidth: 0 }}
+        closable
+        onClose={onClose}
+        closeButtonProps={{
+          style: { flexShrink: 0 },
+          'aria-label': intl.formatMessage(
+            {
+              defaultMessage: 'Remove {value} from {dimension} filter',
+              description: 'Experiment issues tab > Accessible label for removing one selected value from a filter',
+            },
+            { dimension: dimensionLabel, value: valueLabel },
+          ),
+        }}
+      >
+        <span title={valueLabel} css={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          {intl.formatMessage(
+            {
+              defaultMessage: '{dimension}: {value}',
+              description: 'Experiment issues tab > Active filter chip showing a dimension and its selected value',
+            },
+            { dimension: dimensionLabel, value: valueLabel },
+          )}
+        </span>
+      </Tag>
+    );
+  };
 
   if (!hasActiveFilters) {
     return null;
   }
   return (
-    <div css={{ display: 'flex', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+    <div css={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--db-space-2)' }}>
       {severities.map((severity) =>
         chip({
           componentId: `${COMPONENT_ID}.chip.severity.${severity}`,
@@ -542,6 +556,13 @@ export const ExperimentIssuesFilterChips = ({ controls }: { controls: Experiment
           onClose: () => setStatuses(statuses.filter((value) => value !== status)),
         }),
       )}
+      {detectionRunId &&
+        chip({
+          componentId: `${COMPONENT_ID}.chip.detection-run`,
+          dimension: RUN_DIMENSION_LABEL,
+          value: detectionRunId,
+          onClose: clearDetectionRun,
+        })}
     </div>
   );
 };

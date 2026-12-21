@@ -10,7 +10,6 @@ import {
   SparkleIcon,
   Spinner,
   Typography,
-  useDesignSystemTheme,
 } from '@databricks/design-system';
 import { shouldEnableExperimentIssuesTab, shouldEnableIssueDetection } from '../../../common/utils/FeatureUtils';
 import { generatePath, useLocation, useNavigate, useParams } from '../../../common/utils/RoutingUtils';
@@ -33,7 +32,6 @@ import { GenAIOverviewTraceActivityChart } from './components/GenAIOverviewTrace
 import { GenAIOverviewStaleIssueDetectionAlert } from './components/GenAIOverviewStaleIssueDetectionAlert';
 import { ManualTracingSetupLink, TracingSetup } from './components/GenAIOverviewTracingSetup';
 import type { GenAIOverviewChartContext, GenAIOverviewStageStatus } from './genAIOverview.types';
-import { useExperimentContainsTraces } from '../../components/traces/hooks/useExperimentContainsTraces';
 import { IssueDetectionModal } from '../../components/experiment-page/components/traces-v3/IssueDetectionModal';
 import { useGenAIOverviewIssueDetectionProgress } from './hooks/useGenAIOverviewIssueDetectionProgress';
 import { OverviewTab } from './hooks/useOverviewTab';
@@ -119,7 +117,6 @@ const getEvalRegressionCount = (state: GenAIOverviewEvalState) => {
 };
 
 export const ExperimentGenAIJourneyOverviewPage = () => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { experimentId = '' } = useParams<{ experimentId: string }>();
   const { search } = useLocation();
@@ -127,7 +124,6 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
   const isIssueDetectionEnabled = shouldEnableIssueDetection();
   const isExperimentIssuesTabEnabled = shouldEnableExperimentIssuesTab();
   const useRollingSevenDayRange = false;
-  const overviewTimeLabel = 'LAST_30_DAYS';
   const { canUseAssistant, openPanel, prefillPrompt, sendMessageWhenReady } = useAssistant();
   const { state: traceState, retry: retryTraceQuery } = useGenAIOverviewTraceState(
     experimentId,
@@ -167,22 +163,19 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
     }
   }, [issueDetectionPhase, refetchAnalyzeState]);
   const isIssueDetectionInProgress = issueDetectionPhase === 'starting' || issueDetectionPhase === 'running';
-  const isTracingOnboardingCandidate = traceState.status === 'empty' || traceState.status === 'unavailable';
-  const { containsTraces, isLoading: isCheckingTraceHistory } = useExperimentContainsTraces({
-    experimentId,
-    enabled: isTracingOnboardingCandidate,
-  });
+  const hasOlderTraces = traceState.status === 'empty' && traceState.hasOlderTraces;
+  const yearRange = traceState.status === 'ready' ? traceState.yearRange : undefined;
+  const activeTraceTimeLabel = yearRange ? 'LAST_YEAR' : hasOlderTraces ? 'ALL' : 'LAST_30_DAYS';
   const tracesRoute = useMemo(() => {
     const searchParams = new URLSearchParams(search);
-    searchParams.set('startTimeLabel', overviewTimeLabel);
+    searchParams.set('startTimeLabel', activeTraceTimeLabel);
     searchParams.delete('startTime');
     searchParams.delete('endTime');
     searchParams.delete('page');
     return `${Routes.getExperimentPageTabRoute(experimentId, ExperimentPageTabName.Traces)}?${searchParams.toString()}`;
-  }, [experimentId, overviewTimeLabel, search]);
-  const isResolvingOverviewState =
-    traceState.status === 'loading' || (isTracingOnboardingCandidate && isCheckingTraceHistory);
-  const showTracingOnboarding = isTracingOnboardingCandidate && !isCheckingTraceHistory && !containsTraces;
+  }, [activeTraceTimeLabel, experimentId, search]);
+  const showTracingOnboarding = traceState.status === 'empty' && !hasOlderTraces;
+  const hasTraces = traceState.status === 'ready' || hasOlderTraces;
   const issueDetectionTraces = useDetectionTraceIds(experimentId, isIssueDetectionModalOpen);
   const scorersRoute = Routes.getExperimentPageTabRoute(experimentId, ExperimentPageTabName.Judges);
   const qualityDashboardRoute = generatePath(RoutePaths.experimentPageTabDashboard, {
@@ -190,7 +183,11 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
     overviewTab: OverviewTab.Quality,
   });
 
-  const traceCaption = <FormattedMessage defaultMessage="traces" description="Trace step caption" />;
+  const traceCaption = yearRange ? (
+    <FormattedMessage defaultMessage="traces in last year" description="Trace stage caption for the previous year" />
+  ) : (
+    <FormattedMessage defaultMessage="traces" description="Trace step caption" />
+  );
   const issueCaption = <FormattedMessage defaultMessage="issues" description="Analyze step caption" />;
 
   const defaultTraceDescription = (
@@ -239,9 +236,31 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
             </Button>
           ),
         };
+      case 'empty':
+        return hasOlderTraces
+          ? {
+              description: (
+                <FormattedMessage
+                  defaultMessage="No traces in the last year."
+                  description="The experiment has older traces"
+                />
+              ),
+              action: (
+                <Button
+                  componentId="mlflow.genai-overview.view-all-traces"
+                  size="small"
+                  onClick={() => navigate(tracesRoute)}
+                >
+                  <FormattedMessage
+                    defaultMessage="View all traces"
+                    description="Open the Traces tab without a start time"
+                  />
+                </Button>
+              ),
+            }
+          : { description: defaultTraceDescription };
       case 'loading':
       case 'ready':
-      case 'empty':
       case 'unavailable':
         return { description: defaultTraceDescription };
     }
@@ -262,18 +281,17 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
     openPanel();
     prefillPrompt(prompt);
   };
-  const primaryStage =
-    traceState.status === 'empty'
-      ? 'trace'
-      : traceState.status === 'ready'
-        ? analyzeState.status !== 'completed'
-          ? 'analyze'
-          : evalState.status !== 'ready'
-            ? 'eval'
-            : monitorState.status !== 'ready'
-              ? 'monitor'
-              : undefined
-        : undefined;
+  const primaryStage = showTracingOnboarding
+    ? 'trace'
+    : hasTraces
+      ? analyzeState.status !== 'completed'
+        ? 'analyze'
+        : evalState.status !== 'ready'
+          ? 'eval'
+          : monitorState.status !== 'ready'
+            ? 'monitor'
+            : undefined
+      : undefined;
   const analyzeCardState = useMemo<GenAIOverviewStageStatus>(() => {
     switch (analyzeState.status) {
       case 'loading':
@@ -407,7 +425,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
       <Button
         componentId="mlflow.genai-overview.issue-detection-docs"
         size="small"
-        icon={<InfoBookIcon css={{ color: theme.colors.textSecondary, transform: 'scale(0.75)' }} />}
+        icon={<InfoBookIcon css={{ color: 'var(--db-text-subtle)', transform: 'scale(0.75)' }} />}
         href={ISSUE_DETECTION_DOCS_URL}
         target="_blank"
         rel="noopener noreferrer"
@@ -421,7 +439,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
           description="Analyze overview documentation button shown when issue detection is unavailable"
         />
       </Button>
-    ) : traceState.status === 'ready' ? (
+    ) : hasTraces ? (
       <Button
         componentId="mlflow.genai-overview.detect-issues"
         type={primaryStage === 'analyze' ? 'primary' : undefined}
@@ -433,7 +451,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
       </Button>
     ) : undefined;
 
-  if (isResolvingOverviewState) {
+  if (traceState.status === 'loading') {
     return (
       <main
         css={{
@@ -442,7 +460,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
           alignItems: 'center',
           justifyContent: 'center',
           overflowY: 'auto',
-          padding: `${theme.spacing.sm}px ${theme.spacing.lg}px ${theme.spacing.lg}px`,
+          padding: 'var(--db-space-2) var(--db-space-6) var(--db-space-6)',
         }}
       >
         <Spinner
@@ -458,9 +476,9 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
         display: 'flex',
         flexDirection: 'column',
         flex: 1,
-        gap: theme.spacing.lg,
+        gap: 'var(--db-space-6)',
         overflowY: 'auto',
-        padding: `${theme.spacing.sm}px ${theme.spacing.lg}px ${theme.spacing.lg}px`,
+        padding: 'var(--db-space-2) var(--db-space-6) var(--db-space-6)',
       }}
     >
       <div
@@ -470,14 +488,14 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
           alignSelf: 'center',
           display: 'flex',
           flexDirection: 'column',
-          gap: theme.spacing.xl,
+          gap: 'var(--db-space-8)',
           flex: 1,
           justifyContent: 'center',
         }}
       >
-        <section css={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: theme.spacing.md }}>
+        <section css={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--db-space-4)' }}>
           <div css={{ display: 'flex', lineHeight: 0 }}>
-            <SparkleIcon aria-hidden="true" color="ai" css={{ fontSize: theme.spacing.md }} />
+            <SparkleIcon aria-hidden="true" color="ai" css={{ fontSize: 'var(--db-size-4)' }} />
           </div>
           <Typography.Title level={2} withoutMargins>
             {showTracingOnboarding ? (
@@ -501,12 +519,12 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
           )}
         </section>
 
-        <section css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+        <section css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)' }}>
           {!showTracingOnboarding && (
             <div
-              css={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: theme.spacing.lg }}
+              css={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--db-space-6)' }}
             >
-              <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
+              <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}>
                 <Typography.Title level={3} withoutMargins>
                   <FormattedMessage
                     defaultMessage="Build a continuous quality loop in 4 steps"
@@ -531,14 +549,14 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
             </div>
           )}
           {showTracingOnboarding ? (
-            <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+            <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
               <div
                 css={{
                   overflow: 'hidden',
-                  border: `1px solid ${theme.colors.border}`,
-                  borderRadius: theme.borders.borderRadiusLg,
-                  backgroundColor: theme.colors.backgroundPrimary,
-                  boxShadow: theme.shadows.sm,
+                  border: '1px solid var(--db-border-base)',
+                  borderRadius: 'var(--db-shape-container-medium)',
+                  backgroundColor: 'var(--db-surface-base)',
+                  boxShadow: 'var(--db-elevation-low)',
                 }}
               >
                 <GenAIOverviewStageCard
@@ -559,10 +577,10 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                 css={{
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: theme.spacing.md,
-                  marginTop: theme.spacing.sm,
-                  paddingTop: theme.spacing.md,
-                  borderTop: `1px solid ${theme.colors.border}`,
+                  gap: 'var(--db-space-4)',
+                  marginTop: 'var(--db-space-2)',
+                  paddingTop: 'var(--db-space-4)',
+                  borderTop: '1px solid var(--db-border-base)',
                 }}
               >
                 <Typography.Text color="secondary" size="sm">
@@ -575,7 +593,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                   css={{
                     display: 'grid',
                     gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                    gap: theme.spacing.lg,
+                    gap: 'var(--db-space-6)',
                     '@media (max-width: 800px)': {
                       gridTemplateColumns: 'minmax(0, 1fr)',
                     },
@@ -620,19 +638,19 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                 display: 'flex',
                 flexDirection: 'column',
                 overflow: 'visible',
-                border: `1px solid ${theme.colors.border}`,
-                borderRadius: theme.borders.borderRadiusLg,
-                backgroundColor: theme.colors.backgroundPrimary,
+                border: '1px solid var(--db-border-base)',
+                borderRadius: 'var(--db-shape-container-medium)',
+                backgroundColor: 'var(--db-surface-base)',
                 '& > :not(:last-child)': {
-                  borderBottom: `1px solid ${theme.colors.border}`,
+                  borderBottom: '1px solid var(--db-border-base)',
                 },
                 '& > article:first-of-type': {
-                  borderTopLeftRadius: theme.borders.borderRadiusLg,
-                  borderTopRightRadius: theme.borders.borderRadiusLg,
+                  borderTopLeftRadius: 'var(--db-shape-container-medium)',
+                  borderTopRightRadius: 'var(--db-shape-container-medium)',
                 },
                 '& > article:last-of-type': {
-                  borderBottomLeftRadius: theme.borders.borderRadiusLg,
-                  borderBottomRightRadius: theme.borders.borderRadiusLg,
+                  borderBottomLeftRadius: 'var(--db-shape-container-medium)',
+                  borderBottomRightRadius: 'var(--db-shape-container-medium)',
                 },
               }}
             >
@@ -647,6 +665,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                   traceState.status === 'ready' ? (
                     <GenAIOverviewTraceActivityChart
                       activity={traceState.activity}
+                      yearRange={yearRange}
                       experimentId={experimentId}
                       onAskAssistant={canUseAssistant ? setPromptChartContext : undefined}
                     />
@@ -726,7 +745,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                   onDetectNewIssues={startIssueDetection}
                 />
                 {cancelIssueDetectionError && (
-                  <div css={{ padding: `0 ${theme.spacing.lg}px ${theme.spacing.md}px` }}>
+                  <div css={{ padding: '0 var(--db-space-6) var(--db-space-4)' }}>
                     <Alert
                       componentId="mlflow.genai-overview.cancel-issue-detection-error"
                       type="error"
@@ -742,7 +761,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                   </div>
                 )}
                 {isIssueDetectionModalOpen && issueDetectionTraces.error && (
-                  <div css={{ padding: `0 ${theme.spacing.lg}px ${theme.spacing.md}px` }}>
+                  <div css={{ padding: '0 var(--db-space-6) var(--db-space-4)' }}>
                     <Alert
                       componentId="mlflow.genai-overview.issue-detection-traces-error"
                       type="error"
@@ -852,7 +871,7 @@ export const ExperimentGenAIJourneyOverviewPage = () => {
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'flex-start',
-                        gap: theme.spacing.xs,
+                        gap: 'var(--db-space-1)',
                       }}
                     >
                       <GenAIOverviewMonitorScorerSelector

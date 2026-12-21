@@ -43,7 +43,8 @@ export function updateScheduledScorersCache(
       const updatedScorerMap = new Map(newScorers.map((scorer) => [scorer.name, scorer]));
 
       finalScorers = existingData.scheduledScorers.map((existingScorer) => {
-        return updatedScorerMap.get(existingScorer.name) || existingScorer;
+        const updatedScorer = updatedScorerMap.get(existingScorer.name);
+        return updatedScorer ? { ...updatedScorer, tags: updatedScorer.tags ?? existingScorer.tags } : existingScorer;
       });
 
       // Add any new scorers that don't exist in the cache yet

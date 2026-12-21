@@ -8,7 +8,6 @@ from operator import itemgetter
 from typing import Any
 from unittest import mock
 
-import langchain_core
 import pytest
 from langchain_community.document_loaders import TextLoader
 from langchain_community.vectorstores import FAISS
@@ -36,7 +35,6 @@ from langchain_core.runnables.router import RouterRunnable
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters.character import CharacterTextSplitter
-from packaging import version
 
 import mlflow
 from mlflow.entities.span import SpanType
@@ -63,8 +61,6 @@ TEST_CONTENT = "What is MLflow?"
 _EXPECTED_CHAIN_OUTPUT = json.dumps([{"role": "user", "content": TEST_CONTENT}])
 
 _SIMPLE_MODEL_CODE_PATH = "tests/langchain/sample_code/simple_runnable.py"
-
-IS_LANGCHAIN_v1 = version.parse(langchain_core.__version__).major >= 1
 
 
 def create_openai_runnable(temperature=0.9):
@@ -441,7 +437,6 @@ def test_chat_model_bind_tool_autolog():
     assert span.model_name == "gpt-4o-mini"
 
 
-@pytest.mark.skipif(not IS_LANGCHAIN_v1, reason="create_agent is not supported in langchain v0")
 @skip_when_testing_trace_sdk
 def test_agent_autolog(async_logging_enabled):
     mlflow.langchain.autolog()
@@ -1112,7 +1107,6 @@ def test_langchain_auto_tracing_in_serving_runnable(model_info):
     assert child_span.span_type == "CHAT_MODEL"
 
 
-@pytest.mark.skipif(not IS_LANGCHAIN_v1, reason="create_agent is not supported in langchain v0")
 @skip_when_testing_trace_sdk
 def test_langchain_auto_tracing_in_serving_agent():
     mlflow.langchain.autolog()
@@ -1363,6 +1357,25 @@ async def test_autolog_run_tracer_inline_with_manual_traces_async():
     # Find and verify ChatOpenAI span has model name
     chat_model_span = next(s for s in spans if s.name == "ChatOpenAI")
     assert chat_model_span.model_name == "gpt-3.5-turbo"
+
+
+@pytest.mark.asyncio
+async def test_autolog_run_tracer_inline_sequential_ainvoke(async_logging_enabled):
+    mlflow.langchain.autolog(run_tracer_inline=True)
+    chain = RunnableLambda(lambda x: x + 1) | RunnableLambda(lambda x: x * 2)
+
+    assert await chain.ainvoke(1) == 4
+    assert await chain.ainvoke(2) == 6
+
+    if async_logging_enabled:
+        mlflow.flush_trace_async_logging(terminate=True)
+
+    traces = get_traces()
+    assert len(traces) == 2
+    for trace in traces:
+        spans = trace.data.spans
+        assert [s.name for s in spans] == ["RunnableSequence", "RunnableLambda", "RunnableLambda"]
+        assert spans[0].parent_id is None
 
 
 def test_autolog_secondary_patch_failure_emits_warning(caplog):

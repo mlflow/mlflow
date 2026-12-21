@@ -95,6 +95,74 @@ def test_csv_generation(tmp_path):
             assert expected_csv == fd.read()
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("=1+1", "'=1+1"),
+        ("+1+1", "'+1+1"),
+        ("-1+1", "'-1+1"),
+        ("@SUM(1,1)", "'@SUM(1,1)"),
+        ("\t=1+1", "'\t=1+1"),
+        ("\r=1+1", "'\r=1+1"),
+        ("\tabc", "'\tabc"),
+        ("  =1+1", "'  =1+1"),
+        ("-0.01+1", "'-0.01+1"),
+        ("-0.01\n=1+1", "'-0.01\n=1+1"),
+        ("-١٢", "'-١٢"),
+        ("-0.01", "-0.01"),
+        ("+5", "+5"),
+        ("-1e-3", "-1e-3"),
+        ("-.5", "-.5"),
+        ("run-1", "run-1"),
+        ("", ""),
+        (None, None),
+        (1.5, 1.5),
+    ],
+)
+def test_neutralize_csv_formula(value, expected):
+    assert experiments._neutralize_csv_formula(value) == expected
+
+
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Skinny Client does not support predict due to the pandas dependency",
+)
+@pytest.mark.parametrize("to_file", [True, False])
+def test_csv_generation_neutralizes_formula_cells(tmp_path, to_file):
+    import pandas as pd
+
+    runs = pd.DataFrame({
+        "run_id": ["a", "b"],
+        "tags.mlflow.runName": ["=1+1", "normal-run"],
+        "tags.note": ["@SUM(1,1)", "plain"],
+        "params.lr": ["-0.01", "+1"],
+        "metrics.loss": [-1.5, 2.0],
+    })
+    expected_csv = textwrap.dedent(
+        """\
+        run_id,tags.mlflow.runName,tags.note,params.lr,metrics.loss
+        a,'=1+1,"'@SUM(1,1)",-0.01,-1.5
+        b,normal-run,plain,+1,2.0
+        """
+    )
+    with mock.patch("mlflow.experiments.fluent.search_runs", return_value=runs) as mock_search_runs:
+        if to_file:
+            result_filename = tmp_path / "result.csv"
+            result = CliRunner().invoke(
+                experiments.generate_csv_with_runs,
+                ["--experiment-id", "1", "--filename", str(result_filename)],
+            )
+            assert result.exit_code == 0
+            assert result_filename.read_text() == expected_csv
+        else:
+            result = CliRunner().invoke(
+                experiments.generate_csv_with_runs, ["--experiment-id", "1"]
+            )
+            assert result.exit_code == 0
+            assert result.output.replace("\r\n", "\n") == expected_csv + "\n"
+        mock_search_runs.assert_called_once_with(experiment_ids="1")
+
+
 def test_create_run_with_experiment_id():
     mlflow.create_experiment("test_create_run_exp")
     exp = mlflow.get_experiment_by_name("test_create_run_exp")

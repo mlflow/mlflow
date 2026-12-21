@@ -5,6 +5,7 @@ import { FileDocumentIcon, Typography, useDesignSystemTheme, NewWindowIcon } fro
 import { FormattedMessage } from '@databricks/i18n';
 import { GenAIMarkdownRenderer } from '../../../genai-markdown-renderer/GenAIMarkdownRenderer';
 
+import { AssessmentScorerDetails } from '../../assessments-pane/AssessmentScorerDetails';
 import { AssessmentDisplayValue } from '../../assessments-pane/AssessmentDisplayValue';
 import { FeedbackErrorItem } from '../../assessments-pane/FeedbackErrorItem';
 import { FeedbackHistoryModal } from '../../assessments-pane/FeedbackHistoryModal';
@@ -56,7 +57,7 @@ export const FeedbackItemContent = ({ feedback }: { feedback: FeedbackAssessment
 
   return (
     <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm, marginLeft: theme.spacing.lg }}>
-      {!isNil(feedback.feedback.error) && <FeedbackErrorItem error={feedback.feedback.error} />}
+      {!isNil(feedback.feedback.error) && <FeedbackErrorItem assessment={feedback} error={feedback.feedback.error} />}
       {documentPreview && (
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
           <Typography.Text size="sm" color="secondary">
@@ -130,6 +131,7 @@ export const FeedbackItemContent = ({ feedback }: { feedback: FeedbackAssessment
           </div>
         </div>
       )}
+      <AssessmentScorerDetails assessment={feedback} />
       {shouldShowCostSection && (
         <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}>
           <Typography.Text size="sm" color="secondary">

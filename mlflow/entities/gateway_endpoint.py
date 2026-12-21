@@ -132,7 +132,8 @@ class GatewayEndpointModelConfig(_MlflowObject):
     Args:
         model_definition_id: ID of the model definition to attach.
         linkage_type: Type of linkage (PRIMARY or FALLBACK).
-        weight: Routing weight for traffic distribution (default 1.0).
+        weight: Finite, non-negative routing weight (default 1.0). Traffic-split endpoints
+            require at least one primary model with a positive weight.
         fallback_order: Order for fallback attempts (only for FALLBACK linkages, None for PRIMARY).
     """
 

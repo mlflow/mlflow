@@ -21,6 +21,7 @@ from opentelemetry.sdk.resources import Resource as _OTelResource
 from opentelemetry.sdk.trace import ReadableSpan as OTelReadableSpan
 from sqlalchemy.dialects import mssql, mysql, postgresql
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm.attributes import set_committed_value
 
 import mlflow
 import mlflow.store.tracing.sqlalchemy_store as sqlalchemy_store_module
@@ -764,6 +765,8 @@ def test_search_traces_order_by_nullable_attribute(store, direction):
         # Search by name
         ("name = 'aaa'", ["tr-1"]),
         ("name != 'aaa'", ["tr-4", "tr-3", "tr-2", "tr-0"]),
+        ("name IN ('aaa', 'bbb')", ["tr-2", "tr-1"]),
+        ("trace.name NOT IN ('aaa')", ["tr-4", "tr-3", "tr-2", "tr-0"]),
         # Search by status
         ("status = 'OK'", ["tr-4", "tr-3", "tr-0"]),
         ("status != 'OK'", ["tr-2", "tr-1"]),
@@ -857,7 +860,7 @@ def test_search_traces_uses_narrow_child_projections(store: SqlAlchemyStore):
         ("invalid = 'foo'", r"Invalid attribute key 'invalid'"),
         ("trace.tags.foo = 'bar'", r"Invalid attribute key 'tags\.foo'"),
         ("trace.status < 'OK'", r"Invalid comparator '<'"),
-        ("name IN ('foo', 'bar')", r"Invalid comparator 'IN'"),
+        ("tag.fruit IN ('apple')", r"Invalid comparator 'IN' for tag 'fruit'"),
     ],
 )
 def test_search_traces_with_invalid_filter(store_with_traces, filter_string, error):
@@ -7717,6 +7720,49 @@ def test_log_spans_then_start_trace_preserves_preview(store: SqlAlchemyStore):
     assert "Hi" in trace_info.response_preview
 
 
+def test_log_spans_does_not_overwrite_preview_written_after_read(store: SqlAlchemyStore):
+    experiment_id = store.create_experiment("test_preview_written_after_read")
+    trace_id = f"tr-{uuid.uuid4().hex}"
+    child = create_test_span(trace_id, name="child", span_id=222, parent_id=111)
+    store.log_spans(experiment_id, [child])
+    store.start_trace(
+        TraceInfo(
+            trace_id=trace_id,
+            trace_location=trace_location.TraceLocation.from_experiment_id(experiment_id),
+            request_time=1000,
+            execution_duration=1000,
+            state=TraceState.OK,
+            request_preview="custom request",
+            response_preview="custom response",
+        )
+    )
+
+    # Simulate the race in which start_trace() commits the custom preview after log_spans()
+    # has read the trace row: reset the row's loaded previews to their earlier NULL values.
+    original = store.trace_store._update_trace_info_attributes
+
+    def update_with_stale_read(sql_trace_info, span_dict):
+        set_committed_value(sql_trace_info, "request_preview", None)
+        set_committed_value(sql_trace_info, "response_preview", None)
+        return original(sql_trace_info, span_dict)
+
+    root = create_test_span(
+        trace_id,
+        name="root",
+        span_id=111,
+        attributes={SpanAttributeKey.INPUTS: {"q": "raw"}, SpanAttributeKey.OUTPUTS: {"a": "raw"}},
+    )
+    with mock.patch.object(
+        store.trace_store, "_update_trace_info_attributes", side_effect=update_with_stale_read
+    ) as mock_update:
+        store.log_spans(experiment_id, [root])
+    mock_update.assert_called_once()
+
+    trace_info = store.get_trace_info(trace_id)
+    assert trace_info.request_preview == "custom request"
+    assert trace_info.response_preview == "custom response"
+
+
 def test_start_trace_rejects_experiment_change(store: SqlAlchemyStore):
     exp1 = store.create_experiment("exp1")
     exp2 = store.create_experiment("exp2")
@@ -8370,7 +8416,6 @@ def _archive_traces(
         return store.archive_traces(**kwargs)
 
 
-@pytest.fixture
 def test_log_spans_rejects_archived_trace_in_multi_trace_batch(store: SqlAlchemyStore):
     experiment_id = store.create_experiment("test_multi_trace_archived_experiment")
     archived_trace_id = "tr-multi-archived"

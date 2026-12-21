@@ -144,6 +144,7 @@ from mlflow.prompt.registry_utils import validate_prompt_version_tag_key_is_muta
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import (
     BAD_REQUEST,
+    ENDPOINT_NOT_FOUND,
     FEATURE_DISABLED,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
@@ -401,6 +402,7 @@ from mlflow.store.artifact.s3_artifact_repo import S3ArtifactRepository
 from mlflow.store.artifact.utils.models import _parse_model_uri, get_model_name_and_version
 from mlflow.store.db.db_types import DATABASE_ENGINES, MSSQL
 from mlflow.store.jobs.abstract_store import AbstractJobStore
+from mlflow.store.jobs.registry import _get_job_store_registry
 from mlflow.store.model_registry.abstract_store import AbstractStore as AbstractModelRegistryStore
 from mlflow.store.model_registry.rest_store import RestStore as ModelRegistryRestStore
 from mlflow.store.tracking import (
@@ -457,7 +459,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_TRACE_SPANS_LOCATION,
 )
 from mlflow.utils.promptlab_utils import _create_promptlab_run_impl
-from mlflow.utils.proto_json_utils import message_to_json, parse_dict
+from mlflow.utils.proto_json_utils import message_to_dict, message_to_json, parse_dict
 from mlflow.utils.providers import (
     get_all_providers,
     get_models,
@@ -706,6 +708,11 @@ def _get_servable_proxied_artifact_repo(artifact_uri: str) -> ArtifactRepository
             f"artifacts but {ARTIFACTS_DESTINATION_ENV_VAR} is unset."
         )
     path = _get_proxied_run_artifact_destination_path(artifact_uri)
+    # A workspace whose `default_artifact_root` is itself proxied stores locations without the
+    # `workspaces/<name>` prefix, but the upload routes add it; scope the path the same way so
+    # reads find what was written.
+    if MLFLOW_ENABLE_WORKSPACES.get() and workspace_context.get_request_workspace():
+        path = _get_workspace_scoped_repo_path_if_enabled(path)
     return get_artifact_repository(posixpath.join(root, path))
 
 
@@ -870,9 +877,6 @@ def _get_job_store(backend_store_uri: str | None = None) -> AbstractJobStore:
         An instance of AbstractJobStore
     """
     from mlflow.server import BACKEND_STORE_URI_ENV_VAR
-    from mlflow.store.jobs.sqlalchemy_store import SqlAlchemyJobStore
-    from mlflow.store.jobs.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchemyJobStore
-    from mlflow.utils.uri import extract_db_type_from_uri
 
     global _job_store
     if _job_store is None:
@@ -880,22 +884,20 @@ def _get_job_store(backend_store_uri: str | None = None) -> AbstractJobStore:
         if not store_uri:
             raise MlflowException.invalid_parameter_value("Job store requires a backend store URI")
         try:
-            extract_db_type_from_uri(store_uri)
+            store_builder = _get_job_store_registry().get_store_builder(store_uri)
         except (MlflowException, ValueError):
-            # Require a database backend URI for the job store
+            # Require a backend URI with a registered job store, such as a database URI
             # Raise MlflowException so the CLI/REST layer returns a structured 400
             # instead of surfacing a generic 500 from ValueError
             raise MlflowException.invalid_parameter_value("Job store requires a backend store URI")
 
-        store_cls = (
-            WorkspaceAwareSqlAlchemyJobStore
-            if MLFLOW_ENABLE_WORKSPACES.get()
-            else SqlAlchemyJobStore
-        )
-        _job_store = store_cls(store_uri)
+        job_store = store_builder(store_uri)
 
+        # Verify before caching, or a later call returns the rejected store unchecked.
         if MLFLOW_ENABLE_WORKSPACES.get():
-            _verify_job_store_workspace_support(_job_store)
+            _verify_job_store_workspace_support(job_store)
+
+        _job_store = job_store
 
     return _job_store
 
@@ -1543,13 +1545,17 @@ def _disable_unless_serve_artifacts(func):
     @wraps(func)
     def wrapper(*args, **kwargs):
         if not _is_serving_proxied_artifacts():
+            # 404 rather than 503: the client retries 503 as a transient failure.
+            e = MlflowException(
+                f"Endpoint: {request.url_rule} disabled due to the mlflow server running "
+                "with `--no-serve-artifacts`. To enable artifacts server functionality, "
+                "run `mlflow server` with `--serve-artifacts`",
+                error_code=ENDPOINT_NOT_FOUND,
+            )
             return Response(
-                (
-                    f"Endpoint: {request.url_rule} disabled due to the mlflow server running "
-                    "with `--no-serve-artifacts`. To enable artifacts server functionality, "
-                    "run `mlflow server` with `--serve-artifacts`"
-                ),
-                503,
+                e.serialize_as_json(),
+                status=e.get_http_status_code(),
+                mimetype="application/json",
             )
         return func(*args, **kwargs)
 
@@ -3526,6 +3532,20 @@ def _resolve_registered_model_source_lineage(
     )
 
 
+def _is_registered_model_version_source(source: str) -> bool:
+    return (
+        urllib.parse.urlparse(source).scheme == "models"
+        and _parse_model_version_source(source).model_id is None
+    )
+
+
+def _validate_source_model_run(source: str, run_id: str, model_id: str) -> None:
+    # A logged model records the run that produced it, so a run_id declared alongside it must be
+    # that run, as `_validate_source_run` requires when no model_id is given.
+    if _get_source_model(model_id, source).source_run_id != run_id:
+        _raise_invalid_model_version_source(source, "run_id")
+
+
 def _raise_invalid_model_version_source(source: str, source_id_name: str) -> None:
     raise MlflowException(
         f"Invalid model version source: '{source}'. The {source_id_name} request parameter must "
@@ -3576,6 +3596,9 @@ def _create_model_version():
         )
         if model_id:
             _validate_source_model(source, model_id)
+            # Lineage copied from a registered model version was already matched against it.
+            if run_id and not _is_registered_model_version_source(source):
+                _validate_source_model_run(source, run_id, model_id)
         else:
             _validate_source_run(source, run_id)
     store = _get_model_registry_store()
@@ -7134,12 +7157,18 @@ def _get_scorer_list_scope():
     return scope
 
 
+def _scorer_to_json(scorer):
+    data = message_to_dict(scorer.to_proto())
+    if scorer.tags:
+        data["tags"] = scorer.tags
+    return data
+
+
 @catch_mlflow_exception
 @_disable_if_artifacts_only
 def _list_scorers():
     request_message = _get_list_scorers_request()
     scope = _get_scorer_list_scope()
-    response_message = ListScorers.Response()
     store = _get_tracking_store()
     kwargs = {} if scope is None else {"scorer_scope": scope}
     field = request_message.DESCRIPTOR.fields_by_name["experiment_ids"]
@@ -7170,10 +7199,8 @@ def _list_scorers():
         else:
             experiment_ids = _search_active_experiment_ids(store)
         scorers = store.list_scorers_across_experiments(experiment_ids, **kwargs)
-    response_message.scorers.extend([scorer.to_proto() for scorer in scorers])
-    response = Response(mimetype="application/json")
-    response.set_data(message_to_json(response_message))
-    return response
+    data = {"scorers": [_scorer_to_json(scorer) for scorer in scorers]} if scorers else {}
+    return Response(json.dumps(data), mimetype="application/json")
 
 
 @catch_mlflow_exception
@@ -7186,14 +7213,11 @@ def _list_scorer_versions():
             "name": [_assert_required, _assert_string],
         },
     )
-    response_message = ListScorerVersions.Response()
     scorers = _get_tracking_store().list_scorer_versions(
         request_message.experiment_id, request_message.name
     )
-    response_message.scorers.extend([scorer.to_proto() for scorer in scorers])
-    response = Response(mimetype="application/json")
-    response.set_data(message_to_json(response_message))
-    return response
+    data = {"scorers": [_scorer_to_json(scorer) for scorer in scorers]} if scorers else {}
+    return Response(json.dumps(data), mimetype="application/json")
 
 
 @catch_mlflow_exception
@@ -7207,16 +7231,41 @@ def _get_scorer():
             "version": [_assert_intlike],
         },
     )
-    response_message = GetScorer.Response()
     scorer_version = _get_tracking_store().get_scorer(
         request_message.experiment_id,
         request_message.name,
         request_message.version if request_message.HasField("version") else None,
     )
-    response_message.scorer.CopyFrom(scorer_version.to_proto())
-    response = Response(mimetype="application/json")
-    response.set_data(message_to_json(response_message))
-    return response
+    return Response(
+        json.dumps({"scorer": _scorer_to_json(scorer_version)}), mimetype="application/json"
+    )
+
+
+def _get_scorer_tag_update():
+    body = _get_request_json()
+    if not isinstance(body, dict):
+        raise MlflowException.invalid_parameter_value("Expected a JSON object.")
+    _validate_request_json_with_schema(
+        body,
+        {
+            "experiment_id": [_assert_required, _assert_string],
+            "name": [_assert_required, _assert_string],
+            "tags": [_assert_dict],
+            "delete_keys": [_assert_array, _assert_item_type_string],
+        },
+        proto_parsing_succeeded=None,
+    )
+    tags = body.get("tags", {})
+    if any(not isinstance(value, str) for value in tags.values()):
+        raise MlflowException.invalid_parameter_value("Scorer tag values must be strings.")
+    return body["experiment_id"], body["name"], tags, body.get("delete_keys", [])
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
+def _update_scorer_tags():
+    _get_tracking_store().update_scorer_tags(*_get_scorer_tag_update())
+    return jsonify({})
 
 
 @catch_mlflow_exception
@@ -8768,6 +8817,10 @@ def get_endpoints(get_handler=get_handler):
     return (
         get_service_endpoints(MlflowService, get_handler)
         + get_internal_online_scoring_endpoints()
+        + [
+            (path, _update_scorer_tags, ["POST"])
+            for path in _get_paths("/mlflow/scorers/update-tags", version=3)
+        ]
         + get_service_endpoints(ModelRegistryService, get_handler)
         + get_service_endpoints(MlflowArtifactsService, get_handler)
         + get_service_endpoints(WebhookService, get_handler)
@@ -8940,17 +8993,18 @@ def _delete_demo():
     from mlflow.demo.base import DEMO_EXPERIMENT_NAME
     from mlflow.demo.registry import demo_registry
 
-    deleted_features = []
-    for name in demo_registry.list_generators():
-        generator = demo_registry.get(name)()
-        if generator._data_exists():
-            generator.delete_demo()
-            deleted_features.append(name)
+    with _demo_generate_lock:
+        deleted_features = []
+        for name in demo_registry.list_generators():
+            generator = demo_registry.get(name)()
+            if generator._data_exists():
+                generator.delete_demo()
+                deleted_features.append(name)
 
-    store = _get_tracking_store()
-    experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
-    if experiment and experiment.lifecycle_stage == "active":
-        store.delete_experiment(experiment.experiment_id)
+        store = _get_tracking_store()
+        experiment = store.get_experiment_by_name(DEMO_EXPERIMENT_NAME)
+        if experiment and experiment.lifecycle_stage == "active":
+            store.delete_experiment(experiment.experiment_id)
 
     return jsonify({
         "status": "deleted",
@@ -9090,7 +9144,16 @@ def _set_dataset_tags_handler(dataset_id):
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
-def _delete_dataset_tag_handler(dataset_id, key):
+def _delete_dataset_tag_handler(dataset_id, key=None):
+    if key is None:
+        request_message = _get_request_message(
+            DeleteDatasetTag(),
+            schema={"key": [_assert_string]},
+        )
+        if not request_message.HasField("key"):
+            raise MlflowException.invalid_parameter_value(missing_value("key"))
+        key = request_message.key
+
     _get_tracking_store().delete_dataset_tag(
         dataset_id=dataset_id,
         key=key,

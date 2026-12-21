@@ -87,6 +87,7 @@ from mlflow.tracing.constant import (
 from mlflow.tracing.utils import generate_request_id_v2
 from mlflow.tracking._tracking_service import utils as tracking_utils
 from mlflow.tracking._tracking_service.client import TrackingServiceClient
+from mlflow.utils.issue_utils import ISSUE_PULL_REQUEST_URL_KEY
 from mlflow.utils.mlflow_tags import MLFLOW_DATASET_CONTEXT
 from mlflow.utils.uri import append_to_uri_path
 from mlflow.utils.workspace_context import WorkspaceContext
@@ -128,11 +129,16 @@ def test_scorer_scope_direct_workspace_isolation(workspace_tracking_store):
         assert [s.experiment_id for s in store.list_scorers(b, scorer_scope=scope)] == [b]
         with pytest.raises(MlflowException, match="No Experiment"):
             store.list_scorers(a, scorer_scope=scope)
+        with pytest.raises(MlflowException, match="No Experiment"):
+            store.update_scorer_tags(a, "same", {"team": "other"}, [])
+        store.update_scorer_tags(b, "same", {"team": "local"}, [])
+        assert store.get_scorer(b, "same").tags == {"team": "local"}
     with WorkspaceContext("scope-a"):
         assert [
             s.experiment_id
             for s in store.list_scorers_across_experiments([a, b], scorer_scope=scope)
         ] == [a]
+        assert store.get_scorer(a, "same").tags == {}
 
 
 def _create_run(
@@ -1672,6 +1678,31 @@ def test_logged_model_operations_are_workspace_scoped(workspace_tracking_store):
 
         with pytest.raises(MlflowException, match="not found"):
             workspace_tracking_store.delete_logged_model_tag(model_a.model_id, "key")
+
+
+def test_experiment_lifecycle_of_logged_models_is_workspace_scoped(workspace_tracking_store):
+    with WorkspaceContext("team-model-a"):
+        exp_a = workspace_tracking_store.create_experiment("exp")
+        model_a = workspace_tracking_store.create_logged_model(exp_a, "model-a")
+
+    with WorkspaceContext("team-model-b"):
+        exp_b = workspace_tracking_store.create_experiment("exp")
+        model_b = workspace_tracking_store.create_logged_model(exp_b, "model-b")
+        assert workspace_tracking_store._get_logged_models_in_experiments([exp_a, exp_b]) == [
+            model_b.model_id
+        ]
+        workspace_tracking_store.delete_experiment(exp_b)
+        assert workspace_tracking_store.search_logged_models(experiment_ids=[exp_b]) == []
+
+    with WorkspaceContext("team-model-a"):
+        assert workspace_tracking_store.get_logged_model(model_a.model_id).model_id == (
+            model_a.model_id
+        )
+
+    with WorkspaceContext("team-model-b"):
+        workspace_tracking_store.restore_experiment(exp_b)
+        models = workspace_tracking_store.search_logged_models(experiment_ids=[exp_b])
+        assert [m.model_id for m in models] == [model_b.model_id]
 
 
 def test_search_logged_models_latest_metric_filter_is_workspace_scoped(
@@ -3329,6 +3360,27 @@ def test_gateway_config_resolver_scopes_endpoints(gateway_workspace_store):
         )
         assert config_a.endpoint_id == endpoint_a.endpoint_id
         assert config_a.models[0].secret_value["api_key"] == "val-a"
+
+
+def test_issue_merge_resolution_is_workspace_scoped(workspace_tracking_store):
+    store = workspace_tracking_store
+    url = "https://github.com/example/project/pull/42"
+    metadata = {ISSUE_PULL_REQUEST_URL_KEY: url}
+    with WorkspaceContext("team-a"):
+        exp_a = store.create_experiment("linked-issues")
+        issue_a = store.create_issue(exp_a, "Issue A", "In team A", metadata=metadata)
+
+    with WorkspaceContext("team-b"):
+        exp_b = store.create_experiment("linked-issues")
+        issue_b = store.create_issue(exp_b, "Issue B", "In team B", metadata=metadata)
+        assert store.resolve_issues_for_merged_pull_request(exp_a, url) == 0
+
+    with WorkspaceContext("team-a"):
+        assert store.resolve_issues_for_merged_pull_request(exp_a, url) == 1
+        assert store.get_issue(issue_a.issue_id).status == IssueStatus.RESOLVED
+
+    with WorkspaceContext("team-b"):
+        assert store.get_issue(issue_b.issue_id).status == IssueStatus.PENDING
 
 
 def test_get_issue_is_workspace_scoped(workspace_tracking_store):

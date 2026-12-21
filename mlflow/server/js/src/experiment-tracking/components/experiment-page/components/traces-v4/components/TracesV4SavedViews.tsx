@@ -50,7 +50,7 @@ import {
   TRACE_V4_SHARE_URL_PARAM_KEY,
 } from '../utils/tracesV4SavedViewState';
 import { capturedV4StatesMatch } from '../utils/tracesV4DirtyState';
-import { isSupportedFilterClause, useMlflowTraceFilterFields } from '../utils/filterModel';
+import { isSupportedFilterClause, useMlflowTraceFilterFields, validateMetadataFilters } from '../utils/filterModel';
 import {
   getTraceV3SavedViewIdFromTagKey,
   getTraceV3SavedViewTagKey,
@@ -160,8 +160,10 @@ export const useTracesV4SavedViews = ({
   const filterFields = useMlflowTraceFilterFields(stableAssessmentNames);
   const supportedFilters = useCallback(
     (filters: TraceFilterModel | undefined): TraceFilterModel =>
-      (filters ?? EMPTY_FILTER_MODEL).filter((clause) => isSupportedFilterClause(filterFields, clause)),
-    [filterFields],
+      (filters ?? EMPTY_FILTER_MODEL).filter(
+        (clause) => isSupportedFilterClause(filterFields, clause) && !validateMetadataFilters([clause], intl),
+      ),
+    [filterFields, intl],
   );
 
   // KNOWN LIMITATION (mirrors V3): read-only enforcement is deferred — the traces Apollo query does

@@ -166,7 +166,7 @@ export const EditableEndpointName = ({
             <Typography.Text bold>
               <FormattedMessage defaultMessage="Endpoint Name" description="Label for endpoint name input" />
             </Typography.Text>
-            <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
+            <Typography.Text color="secondary">
               <FormattedMessage
                 defaultMessage="The name is used in the endpoint URL. Only letters, numbers, underscores, hyphens, and dots are allowed."
                 description="Help text for endpoint name input"

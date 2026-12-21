@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { type InputRef, useDesignSystemTheme } from '@databricks/design-system';
-import { useIntl } from 'react-intl';
+import { FormattedMessage, useIntl } from 'react-intl';
 import { createTraceV4LongIdentifier, type ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import {
   doesTraceSupportV4API,
@@ -30,6 +30,7 @@ import { SELECTED_TRACE_ID_QUERY_PARAM } from '../../constants';
 import { useSlashFocusSearch } from '../experiment-evaluation-datasets-v2/hooks/useSlashFocusSearch';
 import { useDeleteTracesMutation } from '../../components/evaluations/hooks/useDeleteTraces';
 import { useTracesV4Density } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Density';
+import { useTracesV4ColumnOrder } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4ColumnOrder';
 import { useTracesV4Notifications } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4Notifications';
 import { useTracesV4TraceActions } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4TraceActions';
 import {
@@ -37,7 +38,9 @@ import {
   useTracesV4CustomColumnHeaderActions,
   useTracesV4CustomColumns,
 } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4CustomColumns';
+import { useMlflowTraceFilterFields } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import { useTracesV4UnifiedSearch } from '../../components/experiment-page/components/traces-v4/hooks/useTracesV4UnifiedSearch';
+import { validateMetadataFilters } from '../../components/experiment-page/components/traces-v4/utils/filterModel';
 import {
   getSessionAssessmentNames,
   isAssessmentColumnId,
@@ -79,19 +82,6 @@ const PREVIEW_LINE_CLAMP_BY_DENSITY = {
   standard: 2,
   tall: 6,
 } as const;
-
-/** Moves `activeColumn` to `targetColumn`'s position in `order`. */
-const moveColumn = (order: string[], activeColumn: string, targetColumn: string): string[] => {
-  const next = [...order];
-  const activeIndex = next.indexOf(activeColumn);
-  const targetIndex = next.indexOf(targetColumn);
-  if (activeIndex === -1 || targetIndex === -1) {
-    return next;
-  }
-  next.splice(activeIndex, 1);
-  next.splice(targetIndex, 0, activeColumn);
-  return next;
-};
 
 /** Evaluation-run composition over the shared V4 traces rendering surface. */
 export const EvalRunTracesV4Table = ({
@@ -218,32 +208,29 @@ export const EvalRunTracesV4Table = ({
     [assessmentColumnDefs, areAssessmentChartsCollapsed, toggleAssessmentCharts],
   );
 
-  // Assessments lead the default order so scores are on the first screen. A drag in the column selector
-  // reorders this view until the run changes.
+  const assessmentColumnIds = useMemo(
+    () => assessments.selectorOptions.map(({ id }) => id),
+    [assessments.selectorOptions],
+  );
+  // Assessments lead the default order so scores are on the first screen.
   const defaultColumnOrder = useMemo(
     () =>
       buildEvalRunTableColumnOrder(
         columns.columnOrder,
-        assessments.visibleIds,
+        assessmentColumnIds,
         page.traces,
         // Session-level judges are feedback too, so they sit with the other feedback columns.
         getSessionAssessmentNames(page.traces),
       ),
-    [assessments.visibleIds, columns.columnOrder, page.traces],
+    [assessmentColumnIds, columns.columnOrder, page.traces],
   );
-  const [reorderedColumns, setReorderedColumns] = useState<string[]>();
-  const evalRunColumnOrder = useMemo(
-    () =>
-      reorderedColumns
-        ? [...new Set([...reorderedColumns.filter((id) => defaultColumnOrder.includes(id)), ...defaultColumnOrder])]
-        : defaultColumnOrder,
-    [defaultColumnOrder, reorderedColumns],
+  const columnOrder = useTracesV4ColumnOrder(
+    persistenceId,
+    columns.columnOrder,
+    assessmentColumnIds,
+    defaultColumnOrder,
   );
-  const reorderColumn = useCallback(
-    (activeColumn: string, targetColumn: string) =>
-      setReorderedColumns(moveColumn(evalRunColumnOrder, activeColumn, targetColumn)),
-    [evalRunColumnOrder],
-  );
+  const evalRunColumnOrder = columnOrder.columnOrder;
   const evalRunColumnSizing = useMemo(
     () => ({ ...EVAL_RUN_DEFAULT_COLUMN_SIZING, ...columnSizing.columnSizing }),
     [columnSizing.columnSizing],
@@ -269,8 +256,8 @@ export const EvalRunTracesV4Table = ({
     columns.resetToDefaults();
     assessments.reset();
     customColumns.reset();
-    setReorderedColumns(undefined);
-  }, [columns, assessments, customColumns]);
+    columnOrder.reset();
+  }, [columns, assessments, customColumns, columnOrder]);
   const handleHideColumn = useCallback(
     (columnId: string) => {
       if (isCustomTraceColumnId(columnId)) {
@@ -377,7 +364,10 @@ export const EvalRunTracesV4Table = ({
     searchInput,
   });
 
+  const filterFields = useMlflowTraceFilterFields(assessments.candidateNames, page.traces, true);
   const toolbarSlots = useTracesV4ToolbarSlots({
+    filterFields,
+    validateFilters: (model) => validateMetadataFilters(model, intl),
     filterModel: unifiedSearch.searchFilterModel,
     onFilterChange: unifiedSearch.setSearchFilters,
     hideFilterButton: true,
@@ -386,7 +376,7 @@ export const EvalRunTracesV4Table = ({
     activeFilterCount: controller.activeFilterCount,
     visibleColumns,
     columnOrder: tableColumnOrder,
-    onReorderColumn: reorderColumn,
+    onReorderColumn: columnOrder.reorderColumn,
     onToggleColumn: columns.toggleColumn,
     onResetColumns: resetColumns,
     assessmentColumns: assessments,
@@ -420,8 +410,11 @@ export const EvalRunTracesV4Table = ({
           ? 'no-results'
           : 'ready';
   const getErrorDescription = useMemo(() => makeTracesV4ErrorDescription(intl), [intl]);
-  // The cursor API returns no total, so the footer count shows only when the run fits on one page.
-  const isTotalKnown = !page.hasNext && !page.hasPrev;
+  const isSearchingAssessments = controller.assessmentTracesScanned !== undefined;
+  const sessionsMayBeIncomplete =
+    controller.isGroupedBySession && (page.hasNext || page.hasPrev || isSearchingAssessments);
+  // The cursor API returns no total, so the footer count shows only when the results fit on one page.
+  const isTotalKnown = !isSearchingAssessments && !page.hasNext && !page.hasPrev;
   const extraColumns = useMemo(
     () => [...customColumns.columnDefs, ...assessmentColumnDefs],
     [customColumns.columnDefs, assessmentColumnDefs],
@@ -441,7 +434,7 @@ export const EvalRunTracesV4Table = ({
     columnOrder: tableColumnOrder,
     initialColumnSizing: evalRunColumnSizing,
     onColumnSizingSettled: columnSizing.setColumnSizing,
-    isLoading: controller.isResultsPending,
+    isLoading: controller.isResultsPending && (!isSearchingAssessments || !hasRows),
     isFetching: controller.isResultsPending,
     skeletonRowCount: url.pageSize,
     onTraceSelected: handleTraceSelected,
@@ -451,7 +444,7 @@ export const EvalRunTracesV4Table = ({
     isAllOnPageSelected: bulk.isAllVisibleChecked,
     isSomeOnPageSelected: bulk.isSomeVisibleChecked,
     onToggleBulkRow: bulk.toggle,
-    onToggleBulkRows: controller.isGroupedBySession && (page.hasNext || page.hasPrev) ? undefined : bulk.toggleMany,
+    onToggleBulkRows: sessionsMayBeIncomplete ? undefined : bulk.toggleMany,
     onToggleBulkAll: bulk.toggleAll,
     sort: url.sort,
     dir: url.dir,
@@ -463,8 +456,8 @@ export const EvalRunTracesV4Table = ({
     onHideColumn: handleHideColumn,
     headerBottomOverlay: assessmentHeaderBottomOverlay,
     isGroupedBySession: controller.isGroupedBySession,
-    sessionsMayBeIncomplete: controller.isGroupedBySession && (page.hasNext || page.hasPrev),
-    onReorderColumn: reorderColumn,
+    sessionsMayBeIncomplete,
+    onReorderColumn: columnOrder.reorderColumn,
     searchValue: searchInput.input,
     onSearchChange: searchInput.setInput,
     onSearchClear: searchInput.clear,
@@ -475,6 +468,7 @@ export const EvalRunTracesV4Table = ({
     searchControl: unifiedSearch.renderSearchControl({
       renderFilterEditor: toolbarSlots.renderFilterEditor,
       traces: page.traces,
+      filterFields,
       inputRef: searchInputRef,
       resetKey: runUuid,
       isSearchPending: controller.isResultsPending,
@@ -483,6 +477,15 @@ export const EvalRunTracesV4Table = ({
     rightControls: toolbarSlots.rightControls,
     bannerSlot: (
       <>
+        {controller.assessmentTracesScanned !== undefined && (
+          <div role="status" css={{ padding: theme.spacing.sm }}>
+            <FormattedMessage
+              defaultMessage="Searching assessments. {count, plural, one {# trace checked} other {# traces checked}}."
+              description="Progress while searching an evaluation run by assessment"
+              values={{ count: controller.assessmentTracesScanned }}
+            />
+          </div>
+        )}
         {actions.runJudges?.JudgesStatusBanner}
         {controller.selectedTraceValidation.error ? (
           <EvalRunSelectedTraceErrorAlert onRetry={controller.selectedTraceValidation.refetch} />
