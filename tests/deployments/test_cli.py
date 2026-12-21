@@ -39,9 +39,13 @@ def test_create():
 )
 def test_create_endpoint(extra_args, expected_config):
     endpoint_name = "synthetic-endpoint"
-    with mock.patch("mlflow.deployments.cli.interface.get_deploy_client") as get_deploy_client:
+    with mock.patch(
+        "mlflow.deployments.cli.interface.get_deploy_client",
+        return_value=mock.Mock(
+            create_endpoint=mock.Mock(return_value={"name": "synthetic-created-endpoint"})
+        ),
+    ) as get_deploy_client:
         client = get_deploy_client.return_value
-        client.create_endpoint.return_value = {"name": "synthetic-created-endpoint"}
         res = runner.invoke(
             cli.commands,
             ["create-endpoint", "--endpoint", endpoint_name, "--target", f_target, *extra_args],
