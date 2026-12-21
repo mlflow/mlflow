@@ -1,11 +1,13 @@
 import contextlib
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import numpy as np
 import pytest
 import zstandard
@@ -2861,6 +2863,80 @@ async def test_anthropic_passthrough_messages_streaming_error_is_a_named_event(
 # =============================================================================
 # Gemini generateContent/streamGenerateContent passthrough endpoint tests
 # =============================================================================
+
+
+def test_gemini_python_starter_code(monkeypatch, capsys):
+    genai = pytest.importorskip("google.genai")
+    monkeypatch.delenv("GOOGLE_GENAI_API_VERSION", raising=False)
+    source = (
+        Path(mlflow.__file__).parent
+        / "server/js/src/gateway/components/edit-endpoint/StarterCodeCard.tsx"
+    ).read_text()
+    gemini_source = source.split("case 'gemini-generate':", 1)[1]
+    snippet = re.search(r"python: `([^`]+)`", gemini_source).group(1)
+    snippet = snippet.replace("${base}", "http://127.0.0.1:20000").replace(
+        "${endpointName}", "synthetic-endpoint"
+    )
+    provider = MagicMock()
+    provider.passthrough = AsyncMock(
+        return_value={
+            "candidates": [
+                {
+                    "content": {"role": "model", "parts": [{"text": "synthetic-response"}]},
+                    "finishReason": "STOP",
+                }
+            ],
+        }
+    )
+    endpoint_config = GatewayEndpointConfig(
+        endpoint_id="synthetic-id", endpoint_name="synthetic-endpoint", usage_tracking=False
+    )
+    app = FastAPI()
+    app.include_router(gateway_router)
+    sdk_client = genai.Client
+    requests = []
+
+    with (
+        TestClient(app) as local_client,
+        mock.patch(
+            "mlflow.server.gateway_api._get_store", return_value=MagicMock(spec=SqlAlchemyStore)
+        ),
+        mock.patch(
+            "mlflow.server.gateway_api._create_provider_from_endpoint_name",
+            return_value=(provider, endpoint_config),
+        ) as create_provider,
+        mock.patch("mlflow.server.gateway_api._check_budget_limit"),
+        mock.patch("mlflow.server.gateway_api._get_guardrails_and_auth", return_value=([], {})),
+        mock.patch("mlflow.server.gateway_api.make_budget_on_complete", return_value=None),
+    ):
+
+        def relay(request):
+            response = local_client.post(
+                request.url.path,
+                content=request.content,
+                headers={"content-type": "application/json"},
+            )
+            requests.append((request.url.path, response.status_code))
+            return httpx.Response(response.status_code, content=response.content)
+
+        with httpx.Client(transport=httpx.MockTransport(relay)) as http_client:
+
+            def create_client(**kwargs):
+                kwargs["http_options"]["httpx_client"] = http_client
+                return sdk_client(**kwargs)
+
+            namespace = {}
+            with mock.patch.object(genai, "Client", side_effect=create_client):
+                try:
+                    exec(compile(snippet, "gemini_starter.py", "exec"), namespace)  # noqa: S102
+                finally:
+                    if client := namespace.get("client"):
+                        client.close()
+
+    assert requests == [("/gateway/gemini/v1beta/models/synthetic-endpoint:generateContent", 200)]
+    create_provider.assert_called_once()
+    provider.passthrough.assert_awaited_once()
+    assert capsys.readouterr().out == "synthetic-response\n"
 
 
 @pytest.mark.asyncio
