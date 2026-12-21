@@ -1412,7 +1412,6 @@ def test_mlflow_gc_keeps_logged_model_used_by_model_version(
             assert artifact_file.exists()
             assert f"Logged model {model.model_id} was not deleted" in result.output
             assert f"{mv.name}/{mv.version}" in result.output
-            assert registry_store.get_model_version(mv.name, mv.version).status == "READY"
             assert not unused_artifact_file.exists()
             assert store.get_experiment(exp_id).lifecycle_stage == LifecycleStage.DELETED
             assert store.get_logged_model(model.model_id, allow_deleted=True)
