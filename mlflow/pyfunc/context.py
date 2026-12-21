@@ -1,6 +1,6 @@
 import contextlib
 from collections.abc import Callable, Iterable
-from contextvars import ContextVar
+from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import Any
 
@@ -71,7 +71,7 @@ def set_prediction_context(context: Context | None):
             _PREDICTION_REQUEST_CTX.reset(token)
         except ValueError:
             operation = _PREDICTION_CONTEXT_OPERATION.get()
-            if operation is None or not operation.active:
+            if operation is None or not operation.owns_current_context():
                 raise
             # A nested streaming scope can finish in a different execution context.
             _PREDICTION_REQUEST_CTX.set(previous_context)
@@ -90,7 +90,18 @@ def get_prediction_context() -> Context | None:
 
 @dataclass
 class _PredictionContextOperation:
-    active: bool = True
+    token: Token | None = None
+
+    def owns_current_context(self):
+        if self.token is None:
+            return False
+        try:
+            _PREDICTION_CONTEXT_OPERATION.reset(self.token)
+        except (ValueError, RuntimeError):
+            return False
+        # A copied context cannot reset this token. Replace it for the operation's final reset.
+        self.token = _PREDICTION_CONTEXT_OPERATION.set(self)
+        return True
 
 
 class _PredictionContextIterator:
@@ -100,7 +111,7 @@ class _PredictionContextIterator:
 
     def _run(self, method, *args, **kwargs):
         operation = _PredictionContextOperation()
-        token = _PREDICTION_CONTEXT_OPERATION.set(operation)
+        operation.token = _PREDICTION_CONTEXT_OPERATION.set(operation)
         try:
             with set_prediction_context(self._context):
                 try:
@@ -109,9 +120,8 @@ class _PredictionContextIterator:
                     # A model may leave a nested prediction scope active across a yield.
                     self._context = get_prediction_context()
         finally:
-            # Copies of the execution context must not retain permission to use the fallback.
-            operation.active = False
-            _PREDICTION_CONTEXT_OPERATION.reset(token)
+            _PREDICTION_CONTEXT_OPERATION.reset(operation.token)
+            operation.token = None
 
     def _release(self):
         self._run(delattr, self, "_iterator")

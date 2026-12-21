@@ -475,6 +475,32 @@ def test_prediction_context_cross_context_close_preserves_caller(copy_during_pre
         assert get_prediction_context() is caller
 
 
+def test_prediction_context_copied_during_active_operation_preserves_caller():
+    def generate():
+        with set_prediction_context(Context(request_id="nested")):
+            yield get_prediction_context().request_id
+
+    with set_prediction_context(Context(request_id="origin")):
+        first = contextvars.copy_context()
+    stream = generate()
+    assert first.run(next, stream) == "nested"
+
+    def predict_stream(data):
+        caller = get_prediction_context()
+        second = contextvars.copy_context()
+        with pytest.raises(ValueError, match="was created in a different Context"):
+            second.run(stream.close)
+        assert second.run(get_prediction_context) is caller
+        yield caller.request_id
+
+    caller = Context(request_id="caller")
+    with set_prediction_context(caller):
+        prediction = _make_streaming_model(predict_stream).predict_stream("input")
+        assert next(prediction) == "caller"
+        assert get_prediction_context() is caller
+        prediction.close()
+
+
 @pytest.mark.parametrize("operation", ["close", "exhaust", "throw", "collect"])
 def test_prediction_stream_releases_wrapped_generator_in_captured_context(operation):
     observed = []
