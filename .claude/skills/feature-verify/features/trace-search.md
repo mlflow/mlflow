@@ -13,7 +13,7 @@ Users find an experiment's traces in its Traces tab or with the `mlflow traces s
 Traces tab lists the traces and has a filter popover where a field such as Trace name can use the
 `IN` operator with several values. The CLI prints traces as a table, JSON, or JSON Lines. With
 `--output jsonl` it writes one trace per line and can follow every page with `--all-pages`. Trace
-name, state, and span fields accept `IN`. Other tags do not.
+name, status (`trace.status`), and span fields accept `IN`. Other tags do not.
 
 ## Sub-features
 
@@ -66,6 +66,6 @@ Run the CLI checks with `MLFLOW_TRACKING_URI=http://localhost:5000` set on the c
 - In the "Values (match case)" list, click the `option` row, not its checkbox. The checkbox is covered by the option wrapper, so `$browser click` on it fails with "is covered by".
 - The values list is a listbox whose accessible name is "undefined options", so do not look for it by name.
 - The applied filter chip reads `trace_name IN (...)`, not "Trace name IN".
-- `IN` works on the trace name (`trace.name`, `name`, or `attributes.name`), state, and span fields. `tags.<key> IN (...)` is refused.
+- `IN` works on the trace name (`trace.name`, `name`, or `attributes.name`), the trace state (`trace.status`, not `trace.state`), and span fields such as `span.name`. `tags.<key> IN (...)` is refused.
 - With `--all-pages`, `--max-results` is the page size, not a cap on the total.
 - `--output jsonl` without `--all-pages` writes the next page token to stderr, so redirect stderr to see it.

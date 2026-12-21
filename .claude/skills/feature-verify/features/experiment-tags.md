@@ -50,7 +50,7 @@ Read the experiment's tags with `curl -sS "http://localhost:5000/api/2.0/mlflow/
 
 ## Gotchas
 
-- The experiment tag editor is the `useTagAssignmentModal` "Add tags" modal, not the run page's "Add/Edit tags" modal. Its rows have no labels, so find the key and value textboxes by their order in the dialog.
+- The experiment tag editor is the "Add tags" modal, not the run page's "Add/Edit tags" modal. Its rows have no labels, so find the key and value textboxes by their order in the dialog.
 - "Save" stays disabled until a row changes. A value without a key is refused with "Key is required if value is present", and a duplicate key with "Key must be unique".
 - Tags whose keys start with `mlflow.` or `_mlflow_` are hidden from the chips and the editor, so an experiment can show no chips while `experiments/get` lists tags.
 - The "Manage experiment tags" button has no visible text. Find it by its label, not by text.
