@@ -309,13 +309,13 @@ def test_conversation_simulator_gpt6_goal_check_stopping(
     )
     with (
         patch("requests.post", side_effect=post) as mock_post,
-        patch("mlflow.genai.scorers.llm_backend.time.sleep") as mock_sleep,
+        patch("mlflow.genai.scorers.llm_backend.time") as mock_time,
     ):
         all_traces = simulator.simulate(mock_predict_fn)
 
     assert len(all_traces[0]) == expected_turns
     assert mock_post.call_count == 2 * expected_turns
-    mock_sleep.assert_not_called()
+    mock_time.sleep.assert_not_called()
     expected_model = (user_model or "openai:/gpt-6.2-sol").removeprefix("openai:/")
     assert {call.kwargs["json"]["model"] for call in mock_post.call_args_list} == {expected_model}
 
