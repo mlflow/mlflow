@@ -362,3 +362,18 @@ def rename_payload_keys(payload: dict[str, Any], mapping: dict[str, str]) -> dic
 
     """
     return {mapping.get(k, k): v for k, v in payload.items()}
+
+
+_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def clamp_reasoning_effort(reasoning_effort: str, supported: tuple[str, ...]) -> str:
+    """
+    Return the lowest level in ``supported`` (ordered from lowest to highest) that is at least
+    ``reasoning_effort``, or the highest supported level if there is none. Unrecognized values are
+    returned unchanged so that the provider can report them.
+    """
+    if reasoning_effort not in _REASONING_EFFORTS:
+        return reasoning_effort
+    candidates = _REASONING_EFFORTS[_REASONING_EFFORTS.index(reasoning_effort) :]
+    return next((level for level in supported if level in candidates), supported[-1])
