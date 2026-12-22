@@ -958,6 +958,30 @@ MLFLOW_TRACE_MAX_ATTACHMENT_SIZE = _EnvironmentVariable(
     "MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", int, None
 )
 
+#: Number of threads per process that upload media from traces to the attachment volume of a
+#: Databricks Unity Catalog trace location. Uploads run separately from span export.
+#: (default: ``4``)
+MLFLOW_TRACE_ATTACHMENT_UPLOAD_MAX_WORKERS = _EnvironmentVariable(
+    "MLFLOW_TRACE_ATTACHMENT_UPLOAD_MAX_WORKERS", int, 4
+)
+
+#: Maximum total size in bytes of media from traces waiting to be uploaded to the attachment
+#: volume of a Databricks Unity Catalog trace location, per process. When the limit is reached,
+#: media in spans that end is stored inline in the span instead, within a per-span size limit.
+#: A file larger than the limit is still uploaded when nothing else is waiting.
+#: (default: ``268435456``, 256 MiB)
+MLFLOW_TRACE_ATTACHMENT_UPLOAD_MAX_QUEUE_BYTES = _EnvironmentVariable(
+    "MLFLOW_TRACE_ATTACHMENT_UPLOAD_MAX_QUEUE_BYTES", int, 256 * 1024 * 1024
+)
+
+#: Maximum time in seconds that ``mlflow.flush_trace_async_logging()`` and process exit wait for
+#: media from traces to finish uploading to the attachment volume of a Databricks Unity Catalog
+#: trace location. Uploads still pending after that are logged and skipped.
+#: (default: ``30``)
+MLFLOW_TRACE_ATTACHMENT_UPLOAD_FLUSH_TIMEOUT_SECONDS = _EnvironmentVariable(
+    "MLFLOW_TRACE_ATTACHMENT_UPLOAD_FLUSH_TIMEOUT_SECONDS", float, 30
+)
+
 #: Maximum number of prompt versions to cache in the LRU cache for _load_prompt_version_cached.
 #: This cache improves performance by avoiding repeated network calls for the same prompt version.
 #: (default: ``128``)

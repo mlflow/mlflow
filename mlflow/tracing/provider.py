@@ -958,7 +958,9 @@ def _get_span_processors(disabled: bool = False) -> list[SpanProcessor]:
             ):
                 uc_tracking_uri = "databricks"
             exporter = DatabricksUCTableSpanExporter(tracking_uri=uc_tracking_uri)
-            processor = DatabricksUCTableSpanProcessor(span_exporter=exporter)
+            processor = DatabricksUCTableSpanProcessor(
+                span_exporter=exporter, tracking_uri=uc_tracking_uri
+            )
             processors.append(processor)
             _logger.debug("Added DatabricksUCTableSpanProcessor based on trace destination")
 

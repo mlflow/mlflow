@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 from unittest import mock
 
@@ -7,6 +8,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from pydantic import BaseModel
 
 import mlflow
+from mlflow.entities import TraceLocation
 from mlflow.entities.span import LiveSpan
 from mlflow.environment_variables import MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT
 from mlflow.tracing.attachments import Attachment
@@ -1135,6 +1137,218 @@ def test_uc_trace_stores_reference_to_volume_file(uc_trace):
     metadata = _trace_metadata()
     assert metadata[TraceMetadataKey.REFERENCED_VOLUME_PREFIX + "main.claims.photos"] == "1"
     assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
+
+
+# --- Unity Catalog traces with an attachment volume ---
+
+VOLUME = "catalog.schema.prefix_attachments"
+TRACE_FOLDER = "/Volumes/catalog/schema/prefix_attachments/0123456789abcdef0123456789abcdef"
+
+
+def _volume_path(content_bytes):
+    return f"{TRACE_FOLDER}/{hashlib.sha256(content_bytes).hexdigest()}"
+
+
+def _register_uc_trace(span, attachment_volume):
+    trace_info = create_test_trace_info(UC_TRACE_ID)
+    trace_info.trace_location = TraceLocation.from_databricks_uc_table_prefix(
+        "catalog", "schema", "prefix"
+    )
+    trace_info.trace_location.uc_table_prefix.attachment_volume = attachment_volume
+    InMemoryTraceManager.get_instance().register_trace(span._span.context.trace_id, trace_info)
+
+
+@pytest.fixture
+def volume_span():
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    _register_uc_trace(span, VOLUME)
+    yield span
+    InMemoryTraceManager.reset()
+
+
+def _parsed(ref):
+    parsed = Attachment.parse_ref(ref)
+    assert parsed is not None, ref
+    return parsed
+
+
+def test_volume_trace_references_data_uri_in_the_volume(volume_span):
+    volume_span.set_inputs({"image": PNG_DATA_URI})
+
+    ref = volume_span.inputs["image"]
+    assert _parsed(ref)["volume_path"] == _volume_path(PNG_BYTES)
+    assert _parsed(ref)["content_type"] == "image/png"
+    (media,) = volume_span._captured_media.values()
+    assert media.ref == ref
+    assert media.attachment.content_bytes == PNG_BYTES
+    assert media.inline_value == PNG_DATA_URI
+    # Not uploaded through the trace's artifact location, which UC traces don't have.
+    assert volume_span._attachments == {}
+    with InMemoryTraceManager.get_instance().get_trace(UC_TRACE_ID) as trace:
+        metadata = trace.info.trace_metadata
+    assert metadata[TraceMetadataKey.REFERENCED_VOLUME_PREFIX + VOLUME] == "1"
+    assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
+
+
+def test_volume_trace_keeps_the_provider_block_around_the_reference(volume_span):
+    data = base64.b64encode(PNG_BYTES).decode()
+    block = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
+    volume_span.set_inputs({"messages": [{"role": "user", "content": [block]}]})
+
+    converted = volume_span.inputs["messages"][0]["content"][0]
+    assert converted["source"]["type"] == "base64"
+    assert _parsed(converted["source"]["data"])["volume_path"] == _volume_path(PNG_BYTES)
+    (media,) = volume_span._captured_media.values()
+    assert media.inline_value == data
+
+
+def test_volume_trace_references_explicit_attachment(volume_span):
+    with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
+        volume_span.set_outputs({
+            "image": Attachment(content_type="image/png", content_bytes=PNG_BYTES)
+        })
+
+    assert _parsed(volume_span.outputs["image"])["volume_path"] == _volume_path(PNG_BYTES)
+    (media,) = volume_span._captured_media.values()
+    # Explicit attachments go back inline as a data URI, like traces without a volume.
+    assert media.inline_value == PNG_DATA_URI
+    mock_warning.assert_not_called()
+
+
+def test_volume_trace_same_bytes_share_one_file(volume_span):
+    volume_span.set_inputs({"images": [PNG_DATA_URI, PNG_DATA_URI]})
+
+    first, second = volume_span.inputs["images"]
+    assert first != second
+    assert _parsed(first)["volume_path"] == _parsed(second)["volume_path"]
+    assert len(volume_span._captured_media) == 2
+
+
+def test_volume_trace_without_extraction_only_captures_explicit_attachments(
+    volume_span, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_TRACE_EXTRACT_ATTACHMENTS", "false")
+    volume_span.set_inputs({
+        "data_uri": PNG_DATA_URI,
+        "attachment": Attachment(content_type="image/png", content_bytes=PNG_BYTES),
+    })
+
+    assert volume_span.inputs["data_uri"] == PNG_DATA_URI
+    assert _parsed(volume_span.inputs["attachment"])["volume_path"] == _volume_path(PNG_BYTES)
+    assert len(volume_span._captured_media) == 1
+
+
+def test_volume_trace_still_discards_attachments_over_the_size_limit(volume_span, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACE_MAX_ATTACHMENT_SIZE", "1")
+    volume_span.set_inputs({"image": PNG_DATA_URI})
+
+    assert "[Attachment too large:" in volume_span.inputs["image"]
+    assert volume_span._captured_media == {}
+
+
+@pytest.mark.parametrize("volume", [None, "", "not-a-volume", "catalog.schema"])
+def test_uc_trace_without_a_usable_volume_keeps_media_inline(volume):
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    _register_uc_trace(span, volume)
+    try:
+        span.set_inputs({"image": PNG_DATA_URI})
+        assert span.inputs["image"] == PNG_DATA_URI
+        assert span._captured_media == {}
+    finally:
+        InMemoryTraceManager.reset()
+
+
+def test_non_uc_trace_ignores_attachment_volume():
+    span = _make_live_span()
+    span.set_inputs({"image": PNG_DATA_URI})
+
+    assert _parsed(span.inputs["image"])["volume_path"] is None
+    assert span._captured_media == {}
+    assert len(span._attachments) == 1
+
+
+def test_captured_media_to_upload_skips_media_no_longer_referenced(volume_span):
+    other_bytes = b"other image bytes"
+    other_uri = f"data:image/png;base64,{base64.b64encode(other_bytes).decode()}"
+    volume_span.set_inputs({"image": other_uri})
+    volume_span.set_inputs({"image": PNG_DATA_URI})
+    volume_span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=b"out")})
+
+    to_upload = volume_span._captured_media_to_upload()
+
+    assert [media.volume_path for media in to_upload] == [
+        _volume_path(PNG_BYTES),
+        _volume_path(b"out"),
+    ]
+
+
+def test_store_captured_media_inline_puts_the_original_form_back(volume_span):
+    data = base64.b64encode(PNG_BYTES).decode()
+    block = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
+    volume_span.set_inputs({
+        "messages": [{"role": "user", "content": [block]}],
+        "uri": PNG_DATA_URI,
+    })
+    volume_span.set_outputs({"image": Attachment(content_type="image/png", content_bytes=b"out")})
+
+    volume_span._store_captured_media_inline({_volume_path(PNG_BYTES)})
+
+    assert volume_span.inputs == {
+        "messages": [{"role": "user", "content": [block]}],
+        "uri": PNG_DATA_URI,
+    }
+    # Media whose file was accepted keeps its reference.
+    assert _parsed(volume_span.outputs["image"])["volume_path"] == _volume_path(b"out")
+    with InMemoryTraceManager.get_instance().get_trace(UC_TRACE_ID) as trace:
+        metadata = trace.info.trace_metadata
+    assert metadata[TraceMetadataKey.INLINE_MEDIA_COUNT] == "2"
+    # The volume is still referenced by the outputs.
+    assert metadata[TraceMetadataKey.REFERENCED_VOLUME_PREFIX + VOLUME] == "1"
+
+
+@pytest.mark.usefixtures("small_inline_budget")
+def test_store_captured_media_inline_keeps_to_the_span_budget(volume_span):
+    first = _data_uri(200)
+    second = _data_uri(300)
+    third = _data_uri(100)
+    volume_span.set_inputs({"images": [first, second]})
+    volume_span.set_outputs({"image": third})
+    paths = {media.volume_path for media in volume_span._captured_media.values()}
+
+    volume_span._store_captured_media_inline(paths)
+
+    # Inputs, then outputs, keeping each item that fits in what's left of the budget.
+    images = volume_span.inputs["images"]
+    assert images[0] == first
+    assert images[1].startswith("[Attachment not stored: image/png, 0.3 KiB doesn't fit")
+    assert volume_span.outputs["image"] == third
+    with InMemoryTraceManager.get_instance().get_trace(UC_TRACE_ID) as trace:
+        metadata = trace.info.trace_metadata
+    assert metadata[TraceMetadataKey.INLINE_MEDIA_COUNT] == "2"
+    assert metadata[TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT] == "1"
+    # No reference to the volume is left.
+    assert TraceMetadataKey.REFERENCED_VOLUME_PREFIX + VOLUME not in metadata
+
+
+def test_store_captured_media_inline_ignores_other_paths(volume_span):
+    volume_span.set_inputs({"image": PNG_DATA_URI})
+    ref = volume_span.inputs["image"]
+
+    volume_span._store_captured_media_inline({f"{TRACE_FOLDER}/other"})
+
+    assert volume_span.inputs["image"] == ref
+
+
+def test_volume_trace_references_media_inside_framework_objects(volume_span):
+    class Message(BaseModel):
+        role: str
+        image: str
+
+    volume_span.set_inputs({"message": Message(role="user", image=PNG_DATA_URI)})
+
+    image = volume_span.inputs["message"]["image"]
+    assert _parsed(image)["volume_path"] == _volume_path(PNG_BYTES)
+    assert len(volume_span._captured_media) == 1
 
 
 # --- OTLP-only export ---

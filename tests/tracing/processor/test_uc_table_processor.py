@@ -1,3 +1,4 @@
+import base64
 from unittest import mock
 
 import pytest
@@ -238,3 +239,125 @@ def test_start_trace_no_client_request_id_outside_model_serving(active_uc_schema
     trace_manager = InMemoryTraceManager.get_instance()
     created_trace = list(trace_manager._traces.values())[0]
     assert created_trace.info.client_request_id is None
+
+
+# --- Media uploaded to the experiment's attachment volume ---
+
+_VOLUME = "catalog.schema.prefix_attachments"
+_PNG = b"\x89PNG fake image bytes"
+_PNG_DATA_URI = "data:image/png;base64," + base64.b64encode(_PNG).decode()
+
+
+class _FakeUploader:
+    def __init__(self, reject=False):
+        self.reject = reject
+        self.submitted = []
+
+    def submit(self, trace_id, files):
+        self.submitted.append((trace_id, files))
+        return list(files) if self.reject else []
+
+
+@pytest.fixture
+def volume_destination(monkeypatch):
+    from mlflow.entities.trace_location import UnityCatalog
+
+    monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "false")
+    destination = UnityCatalog("catalog", "schema", "prefix", attachment_volume=_VOLUME)
+    destination._otel_spans_table_name = "catalog.schema.prefix_otel_spans"
+    mlflow.tracing.reset()
+    _MLFLOW_TRACE_USER_DESTINATION.set(destination)
+    with (
+        mock.patch("mlflow.tracing.client.TracingClient.log_spans") as log_spans,
+        mock.patch(
+            "mlflow.tracing.client.TracingClient.start_trace", side_effect=lambda info: info
+        ) as start_trace,
+    ):
+        yield log_spans, start_trace
+    _MLFLOW_TRACE_USER_DESTINATION.reset()
+    mlflow.tracing.reset()
+
+
+def _with_uploader(uploader):
+    return mock.patch(
+        "mlflow.tracing.export.attachment_volume_uploads.get_attachment_volume_uploader",
+        return_value=uploader,
+    )
+
+
+def _exported_inputs(log_spans):
+    (_, spans), _ = log_spans.call_args
+    (span,) = spans
+    return span.inputs
+
+
+@skip_when_testing_trace_sdk
+def test_on_end_uploads_captured_media_and_exports_the_reference(volume_destination):
+    from mlflow.tracing.attachments import Attachment
+
+    log_spans, start_trace = volume_destination
+    uploader = _FakeUploader()
+    with _with_uploader(uploader) as get_uploader:
+        with mlflow.start_span("llm") as span:
+            span.set_inputs({"image": _PNG_DATA_URI})
+        trace_id = span.trace_id
+
+    ((submitted_trace_id, files),) = uploader.submitted
+    assert submitted_trace_id == trace_id
+    (file,) = files
+    assert file.content_bytes == _PNG
+    assert file.volume_path.startswith(
+        f"/Volumes/catalog/schema/prefix_attachments/{trace_id[-32:]}/"
+    )
+    # Uploads use the credentials of the tracking URI that spans are exported with.
+    get_uploader.assert_called_once_with(mlflow.get_tracking_uri())
+    assert Attachment.parse_ref(_exported_inputs(log_spans)["image"])["volume_path"] == (
+        file.volume_path
+    )
+    (trace_info,), _ = start_trace.call_args
+    assert trace_info.trace_location.uc_table_prefix.attachment_volume == _VOLUME
+
+
+@skip_when_testing_trace_sdk
+def test_on_end_exports_media_inline_when_the_upload_isnt_accepted(volume_destination):
+    log_spans, start_trace = volume_destination
+    with _with_uploader(_FakeUploader(reject=True)):
+        with mlflow.start_span("llm") as span:
+            span.set_inputs({"image": _PNG_DATA_URI})
+
+    assert _exported_inputs(log_spans) == {"image": _PNG_DATA_URI}
+    (trace_info,), _ = start_trace.call_args
+    assert trace_info.trace_metadata[TraceMetadataKey.INLINE_MEDIA_COUNT] == "1"
+    assert TraceMetadataKey.REFERENCED_VOLUME_PREFIX + _VOLUME not in trace_info.trace_metadata
+
+
+@skip_when_testing_trace_sdk
+def test_on_end_doesnt_upload_media_a_span_processor_removed(volume_destination):
+    def remove_image(span):
+        span.set_inputs({"image": "[removed]"})
+
+    uploader = _FakeUploader()
+    with _with_uploader(uploader), mlflow.tracing.configure(span_processors=[remove_image]):
+        with mlflow.start_span("llm") as span:
+            span.set_inputs({"image": _PNG_DATA_URI})
+
+    assert uploader.submitted == []
+
+
+@skip_when_testing_trace_sdk
+def test_on_end_without_media_doesnt_get_an_uploader(volume_destination):
+    with _with_uploader(_FakeUploader()) as get_uploader:
+        with mlflow.start_span("llm") as span:
+            span.set_inputs({"question": "hi"})
+
+    get_uploader.assert_not_called()
+
+
+@skip_when_testing_trace_sdk
+def test_on_end_releases_the_spans_media(volume_destination):
+    with _with_uploader(_FakeUploader()):
+        with mlflow.start_span("llm") as span:
+            span.set_inputs({"image": _PNG_DATA_URI})
+            live_span = span
+
+    assert live_span._captured_media == {}
