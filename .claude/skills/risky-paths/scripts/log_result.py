@@ -2,7 +2,7 @@
 
 Consumes the file check.py wrote plus the PR metadata, and logs one trace. The result goes to
 the trace only: the workflow log is public, so this prints a status line and nothing else. Needs
-DATABRICKS_HOST, DATABRICKS_TOKEN, and RISKY_PATHS_MLFLOW_EXPERIMENT_ID; without them it prints
+DATABRICKS_HOST, DATABRICKS_TOKEN, and SEC_REVIEW_EXPERIMENT_ID; without them it prints
 a reason and exits 0 so the review never fails.
 """
 
@@ -46,7 +46,7 @@ def main() -> None:
     if not (
         os.environ.get("DATABRICKS_TOKEN")
         and os.environ.get("DATABRICKS_HOST")
-        and os.environ.get("RISKY_PATHS_MLFLOW_EXPERIMENT_ID")
+        and os.environ.get("SEC_REVIEW_EXPERIMENT_ID")
     ):
         sys.stdout.write("trace skipped: credentials or experiment not configured\n")
         return
@@ -56,7 +56,7 @@ def main() -> None:
     client = mlflow.tracking.MlflowClient()
     # Prime the UC trace location: without set_experiment, start_trace returns
     # a workspace-scoped id.
-    exp_id = os.environ["RISKY_PATHS_MLFLOW_EXPERIMENT_ID"]
+    exp_id = os.environ["SEC_REVIEW_EXPERIMENT_ID"]
     mlflow.set_experiment(client.get_experiment(exp_id).name)
     with open(args.pr_json) as f:
         pr = json.load(f)

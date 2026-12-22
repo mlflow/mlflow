@@ -753,14 +753,14 @@ jobs:
   # same with this job on or off. Read-only on GitHub (no labels, comments, or
   # reactions). The result lives on an MLflow trace only; it never goes to this
   # log, the step summary, or an artifact. Off until the repo variable
-  # RISKY_PATHS_MLFLOW_EXPERIMENT_ID is set; best-effort and never fails a
+  # SEC_REVIEW_EXPERIMENT_ID is set; best-effort and never fails a
   # review. Unlike merge-risk it also runs on a dry run (tagged on the trace),
   # because it posts nothing either way.
   risky-paths:
     needs: gate
     if: >-
       needs.gate.outputs.allowed == 'true' &&
-      vars.RISKY_PATHS_MLFLOW_EXPERIMENT_ID != ''
+      vars.SEC_REVIEW_EXPERIMENT_ID != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -904,7 +904,7 @@ jobs:
         if: steps.check.outcome == 'success' && steps.trace-token.outcome == 'success'
         continue-on-error: true
         env:
-          RISKY_PATHS_MLFLOW_EXPERIMENT_ID: ${{ vars.RISKY_PATHS_MLFLOW_EXPERIMENT_ID }}
+          SEC_REVIEW_EXPERIMENT_ID: ${{ vars.SEC_REVIEW_EXPERIMENT_ID }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ steps.trace-token.outputs.token }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
