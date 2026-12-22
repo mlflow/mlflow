@@ -648,9 +648,12 @@ class GatewayAdapter(BaseJudgeAdapter):
             judge_tools = list_judge_tools()
             tools = [tool.get_definition().to_dict() for tool in judge_tools]
 
-        # GPT-6 Luna rejects function tools in Chat Completions unless reasoning is disabled.
-        if tools and provider == "openai" and model_name.startswith("gpt-6-luna"):
-            inference_params = {"reasoning_effort": "none", **(inference_params or {})}
+        # GPT-6 Luna rejects function tools and non-default temperatures in Chat Completions
+        # unless reasoning is disabled.
+        if provider == "openai" and model_name.startswith("gpt-6-luna"):
+            params = inference_params or {}
+            if tools or params.get("temperature") not in (None, 1):
+                inference_params = {"reasoning_effort": "none", **params}
 
         include_response_format = _MODEL_RESPONSE_FORMAT_CAPABILITIES.get(
             f"{provider}/{model_name}", True

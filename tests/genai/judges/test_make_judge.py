@@ -33,7 +33,7 @@ from mlflow.genai.judges.constants import _RESULT_FIELD_DESCRIPTION
 from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.instructions_judge.constants import JUDGE_BASE_PROMPT
 from mlflow.genai.judges.utils import validate_judge_model
-from mlflow.genai.scorers import Safety
+from mlflow.genai.scorers import Guidelines, Safety
 from mlflow.genai.scorers.base import Scorer, ScorerKind, SerializedScorer
 from mlflow.genai.scorers.registry import _get_scorer_store
 from mlflow.genai.utils.gateway_utils import gateway_caller, get_gateway_caller_headers
@@ -4309,6 +4309,44 @@ def test_safety_default_model_provider_request_without_tools(monkeypatch):
     payload = mock_post.call_args.kwargs["json"]
     assert payload["model"] == "gpt-6-luna"
     assert payload.keys().isdisjoint({"tools", "reasoning_effort", "temperature"})
+
+
+@pytest.mark.parametrize(
+    ("model", "inference_params", "expected_reasoning_effort"),
+    [
+        (None, {"temperature": 0.0}, "none"),
+        (None, {"temperature": 0.0, "reasoning_effort": "low"}, "low"),
+        (None, {"temperature": 1.0}, None),
+        (None, {"max_tokens": 500}, None),
+        ("openai:/gpt-4o-mini", {"temperature": 0.0}, None),
+    ],
+)
+def test_judge_without_tools_reasoning_effort_in_provider_request(
+    monkeypatch, model, inference_params, expected_reasoning_effort
+):
+    monkeypatch.delenv("MLFLOW_GENAI_JUDGE_DEFAULT_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    scorer = Guidelines(
+        guidelines="The response should be professional.",
+        model=model,
+        inference_params=inference_params,
+    )
+
+    with mock.patch(
+        "requests.post",
+        return_value=_openai_chat_response({
+            "role": "assistant",
+            "content": json.dumps({"result": "yes", "rationale": "Professional"}),
+        }),
+    ) as mock_post:
+        feedback = scorer(inputs="What is MLflow?", outputs="MLflow tracks experiments.")
+
+    assert feedback.value == "yes"
+    mock_post.assert_called_once()
+    payload = mock_post.call_args.kwargs["json"]
+    assert "tools" not in payload
+    assert payload.get("reasoning_effort") == expected_reasoning_effort
+    assert payload.get("temperature") == inference_params.get("temperature")
 
 
 def test_inference_params_preserved_after_round_trip_serialization():
