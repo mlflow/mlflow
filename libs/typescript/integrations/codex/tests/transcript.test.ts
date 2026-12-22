@@ -1,3 +1,4 @@
+import type { RolloutLine } from '../src/types';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -14,6 +15,7 @@ import {
   findLastUserPrompt,
   getLastTurnRecords,
   getTokenUsage,
+  getRequestUsage,
   getModel,
   getSessionId,
   buildToolResultMap,
@@ -167,4 +169,84 @@ describe('findTranscriptForThread', () => {
 
     expect(findTranscriptForThread('empty-home-thread-id')).toBe(expectedPath);
   });
+});
+
+describe('request usage accounting', () => {
+  it('counts modern request IDs once and ignores their legacy mirror', () => {
+    const records = readTranscript(resolve(FIXTURES_DIR, 'priced-turn.jsonl'));
+    expect(getTokenUsage(records)).toEqual({
+      input_tokens: 3000,
+      output_tokens: 400,
+      total_tokens: 3400,
+      cached_input_tokens: 1200,
+      cache_write_input_tokens: 100,
+    });
+  });
+
+  it('deduplicates repeated cumulative counters and excludes earlier turns', () => {
+    const event = (payload: Record<string, unknown>): RolloutLine => ({
+      timestamp: '2026-04-05T10:00:00Z',
+      type: 'event_msg',
+      payload,
+    });
+    const count = (
+      input: number,
+      output: number,
+      cumulativeInput: number,
+      cumulativeOutput: number,
+    ) =>
+      event({
+        type: 'token_count',
+        info: {
+          last_token_usage: {
+            input_tokens: input,
+            output_tokens: output,
+            total_tokens: input + output,
+          },
+          total_token_usage: {
+            input_tokens: cumulativeInput,
+            output_tokens: cumulativeOutput,
+            total_tokens: cumulativeInput + cumulativeOutput,
+          },
+        },
+      });
+    const records = [
+      event({ type: 'task_started' }),
+      count(900, 100, 900, 100),
+      event({ type: 'task_complete' }),
+      event({ type: 'task_started' }),
+      count(100, 20, 1000, 120),
+      count(100, 20, 1000, 120),
+      count(200, 30, 1200, 150),
+      count(200, 30, 1200, 150),
+      event({ type: 'task_complete' }),
+    ];
+    expect(getTokenUsage(records)).toEqual({
+      input_tokens: 300,
+      output_tokens: 50,
+      total_tokens: 350,
+    });
+  });
+});
+
+it('uses the model active at each billed request rather than the final model for the turn', () => {
+  const record = (type: RolloutLine['type'], payload: Record<string, unknown>): RolloutLine => ({
+    timestamp: '2026-04-05T10:00:00Z',
+    type,
+    payload,
+  });
+  const usage = { input_tokens: 100, output_tokens: 10, total_tokens: 110 };
+  const records = [
+    record('turn_context', { model: 'first-model' }),
+    record('event_msg', { type: 'task_started' }),
+    record('token_usage_record', { response_id: 'first', usage }),
+    record('turn_context', { model: 'second-model' }),
+    record('token_usage_record', { response_id: 'second', usage }),
+    record('event_msg', { type: 'task_complete' }),
+  ];
+  expect(getRequestUsage(records).map((request) => request.model)).toEqual([
+    'first-model',
+    'second-model',
+  ]);
+  expect(getModel(records)).toBe('second-model');
 });
