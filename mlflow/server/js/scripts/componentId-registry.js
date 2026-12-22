@@ -2456,6 +2456,15 @@ module.exports = {
   "mlflow.skill_registry.use_modal": "",
   "mlflow.skill_registry.use_modal.version_status": "",
 
+  // -- mlflow.span_replay --
+  "mlflow.span_replay.load_error": "",
+  "mlflow.span_replay.open": "",
+  "mlflow.span_replay.outdated": "",
+  "mlflow.span_replay.output.error": "",
+  "mlflow.span_replay.request_selector": "",
+  "mlflow.span_replay.reset": "",
+  "mlflow.span_replay.submit": "",
+
   // -- mlflow.storybook --
   "mlflow.storybook.country-selector": "",
   "mlflow.storybook.custom-render": "",

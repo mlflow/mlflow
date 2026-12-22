@@ -1,3 +1,4 @@
+import { prettyPrintToolCall } from './formatChatMessage';
 import {
   isNil,
   once,
@@ -95,6 +96,8 @@ import {
   TOKEN_USAGE_METADATA_KEY,
 } from './constants';
 import { getExperimentPageTracesTabRoute } from './routes';
+
+export { prettyPrintToolCall } from './formatChatMessage';
 
 export const FETCH_TRACE_INFO_QUERY_KEY = 'model-trace-info-v3';
 
@@ -1458,23 +1461,6 @@ export const normalizeConversation = (input: any, messageFormat?: string): Model
   } catch (e) {
     return null;
   }
-};
-
-export const prettyPrintToolCall = (toolCall: ModelTraceToolCall): ModelTraceToolCall => {
-  // add some spacing to the arguments for better readability
-  let args = toolCall.function?.arguments;
-  try {
-    args = JSON.stringify(JSON.parse(args), null, 2);
-  } catch (e) {
-    // use original args
-  }
-  return {
-    id: toolCall.id,
-    function: {
-      arguments: args,
-      name: toolCall.function.name,
-    },
-  };
 };
 
 const formatChatContent = (content?: ModelTraceContentType | null): string | undefined | null => {

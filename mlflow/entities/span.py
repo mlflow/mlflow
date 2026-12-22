@@ -631,10 +631,37 @@ class Span:
         dump_attribute_value = (
             _dump_otlp_attribute_value if keep_json_string_attributes else dump_span_attribute_value
         )
-        serialized_attributes = {
-            attr.key: dump_attribute_value(_decode_otel_proto_anyvalue(attr.value))
-            for attr in otel_proto_span.attributes
+        decoded_attributes = {
+            attr.key: _decode_otel_proto_anyvalue(attr.value) for attr in otel_proto_span.attributes
         }
+        request_envelope = decoded_attributes.get(SpanAttributeKey.MODEL_REQUEST)
+        if isinstance(request_envelope, str):
+            try:
+                request_envelope = json.loads(request_envelope)
+            except json.JSONDecodeError:
+                request_envelope = None
+        opaque_payload_key = (
+            SpanAttributeKey.INPUTS
+            if isinstance(request_envelope, dict)
+            and request_envelope.get("schema_version") == 1
+            and request_envelope.get("encoding") == "json"
+            and request_envelope.get("payload_attribute") == SpanAttributeKey.INPUTS
+            else None
+        )
+        serialized_attributes = {}
+        for key, value in decoded_attributes.items():
+            if keep_json_string_attributes and key == opaque_payload_key and isinstance(value, str):
+                # A normal OTLP producer sends opaque JSON as a string; MLflow's OTel
+                # exporter adds a JSON string layer. Preserve either representation.
+                try:
+                    already_encoded = isinstance(json.loads(value), str)
+                except json.JSONDecodeError:
+                    already_encoded = False
+                serialized_attributes[key] = (
+                    value if already_encoded else dump_span_attribute_value(value)
+                )
+            else:
+                serialized_attributes[key] = dump_attribute_value(value)
         mlflow_trace_id = (
             generate_trace_id_v4_from_otel_trace_id(trace_id, location_id)
             if location_id
@@ -844,6 +871,10 @@ class LiveSpan(Span):
         # and logs. As spans are logged, we incrementally add numeric suffixes (_1, _2, etc.) to
         # make each span uniquely identifiable within its trace
         self._original_name = otel_span.name
+
+        from mlflow.tracing.model_request import on_span_start
+
+        on_span_start(self)
 
     def __reduce__(self) -> NoReturn:
         raise TypeError(
@@ -1422,6 +1453,10 @@ class LiveSpan(Span):
                 self.set_outputs(outputs)
             if status is not None:
                 self.set_status(status)
+
+            from mlflow.tracing.model_request import on_span_end
+
+            on_span_end(self, end_time_ns)
 
             # NB: In OpenTelemetry, status code remains UNSET if not explicitly set
             # by the user. However, there is not way to set the status when using

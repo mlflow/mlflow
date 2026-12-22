@@ -1,4 +1,6 @@
 import type { Interpolation, Theme } from '@emotion/react';
+import { SpanReplayButton } from '../SpanReplayButton';
+import { useModelTraceExplorerContext } from '../ModelTraceExplorerContext';
 import { isNil } from 'lodash';
 import React, { useCallback, useMemo, useState } from 'react';
 
@@ -41,6 +43,7 @@ function ModelTraceExplorerRightPaneTabsImpl({
   onPaneResize?: (width: number) => void;
 }) {
   const { theme } = useDesignSystemTheme();
+  const { experimentId } = useModelTraceExplorerContext();
   const {
     assessmentsPaneExpanded,
     assessmentsPaneEnabled,
@@ -99,6 +102,7 @@ function ModelTraceExplorerRightPaneTabsImpl({
           <AssessmentPaneToggle />
         </div>
       )}
+      <SpanReplayButton span={activeSpan} experimentId={experimentId} />
       <Tabs.List
         css={{
           padding: 0,

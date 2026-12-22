@@ -121,6 +121,17 @@ MLFLOW_ENABLE_WORKSPACES = _BooleanEnvironmentVariable("MLFLOW_ENABLE_WORKSPACES
 #: (default: ``True``)
 MLFLOW_ENABLE_AI_GATEWAY = _BooleanEnvironmentVariable("MLFLOW_ENABLE_AI_GATEWAY", True)
 
+#: Enables experimental model request capture in traced Python applications
+#: and replay in Playground.
+#: (default: ``False``)
+MLFLOW_ENABLE_SPAN_REPLAY = _BooleanEnvironmentVariable("MLFLOW_ENABLE_SPAN_REPLAY", False)
+
+#: Maximum bytes of native request JSON captured per trace for experimental span replay.
+#: Requests exceeding the budget remain traceable but are marked unavailable for replay.
+MLFLOW_SPAN_REPLAY_MAX_TRACE_BYTES = _EnvironmentVariable(
+    "MLFLOW_SPAN_REPLAY_MAX_TRACE_BYTES", int, 16 * 1024 * 1024
+)
+
 #: **Experimental** — subject to change or removal in a future release.
 #: Controls whether the MLflow Assistant API is reachable from non-localhost clients. When true,
 #: the server runs the work the assistant would otherwise run on the host — the ``Bash`` tool and

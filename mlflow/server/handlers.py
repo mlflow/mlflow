@@ -94,6 +94,7 @@ from mlflow.environment_variables import (
     MLFLOW_ENABLE_AI_GATEWAY,
     MLFLOW_ENABLE_PROXY_MULTIPART_DOWNLOAD,
     MLFLOW_ENABLE_PROXY_MULTIPART_UPLOAD,
+    MLFLOW_ENABLE_SPAN_REPLAY,
     MLFLOW_ENABLE_WORKSPACES,
     MLFLOW_PRESIGNED_DOWNLOAD_URL_TTL_SECONDS,
     MLFLOW_SERVER_ENABLE_JOB_EXECUTION,
@@ -8588,6 +8589,7 @@ def build_server_info_payload(*, tracking_mcp_enabled: bool = False) -> dict[str
         SERVER_INFO_MODEL_ARTIFACT_PRESIGNED_DOWNLOADS_SUPPORTED: presigned_transfers_supported,
         SERVER_INFO_FEATURES_ENABLED: {
             "gateway": MLFLOW_ENABLE_AI_GATEWAY.get(),
+            "span_replay": MLFLOW_ENABLE_SPAN_REPLAY.get() and MLFLOW_ENABLE_AI_GATEWAY.get(),
             "tracking_mcp": tracking_mcp_enabled,
             "scheduled_issue_detection": scheduled_issue_detection_enabled,
         },

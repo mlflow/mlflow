@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { SpanReplayButton } from '../../SpanReplayButton';
 import { useMemo } from 'react';
 
 import {
@@ -36,7 +37,7 @@ import { formatCompactNumber, getSpanTokenUsage, type SpanTokenUsage } from '../
 import { ModelTraceExplorerLinkedPromptsPopover } from '../../linked-prompts/ModelTraceExplorerLinkedPromptsPopover';
 import { MLFLOW_LINKED_PROMPTS_TAG, parseLinkedPrompts } from '../../linked-prompts/utils';
 import { useModelTraceExplorerViewControls } from '../ModelTraceExplorerViewStateContext';
-import { shouldEnableNewEvalRunsUi } from '../../../../../common/utils/FeatureUtils';
+import { isSpanReplayEnabled, shouldEnableNewEvalRunsUi } from '../../../../../common/utils/FeatureUtils';
 
 export type HeaderTokenUsage = SpanTokenUsage;
 
@@ -673,7 +674,7 @@ export const ModelTraceExplorerRightPaneHeader = ({
             )}
           </div>
         )}
-        {!comparisonRole && (showAssessmentsToggle || rightPaneHeaderActions) && (
+        {!comparisonRole && (showAssessmentsToggle || rightPaneHeaderActions || isSpanReplayEnabled()) && (
           <div
             css={{
               display: 'flex',
@@ -683,6 +684,7 @@ export const ModelTraceExplorerRightPaneHeader = ({
               marginLeft: 'auto',
             }}
           >
+            <SpanReplayButton span={activeSpan} experimentId={experimentId} />
             {rightPaneHeaderActions}
             {showAssessmentsToggle && (
               <AssessmentPaneToggle assessmentCount={getNonIssueAssessmentCount(activeSpan.assessments)} />

@@ -1,4 +1,4 @@
-export type ChatRole = 'system' | 'user' | 'assistant';
+export type ChatRole = 'system' | 'user' | 'assistant' | 'tool' | 'function' | 'developer';
 
 // Registry prompt type, mirroring PROMPT_TYPE_TEXT / PROMPT_TYPE_CHAT in `../prompts/utils`.
 export type PromptType = 'text' | 'chat';
@@ -7,6 +7,9 @@ export interface ChatMessage {
   role: ChatRole;
   content: string | null;
   tool_calls?: ToolCall[];
+  tool_call_id?: string;
+  name?: string;
+  function_call?: { name: string; arguments: string };
 }
 
 export interface ToolCall {

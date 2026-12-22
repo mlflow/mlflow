@@ -113,6 +113,7 @@ class GatewayRequestType(str, Enum):
     PASSTHROUGH_MODEL_GEMINI_GENERATE_CONTENT = "passthrough/model/gemini-generateContent"
     PASSTHROUGH_MODEL_TYPESAFE_SYSTEM_ONE = "passthrough/model/typesafe-systemone"
     RAW_PROXY = "proxy/raw"
+    NATIVE_REPLAY = "passthrough/model/replay"
 
 
 class CohereConfig(ConfigModel):

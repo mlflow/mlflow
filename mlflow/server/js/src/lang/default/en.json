@@ -971,6 +971,10 @@
     "defaultMessage": "Using controls above, select at least one artifact containing table.",
     "description": "Experiment page > artifact compare view > empty state for no tables selected > subtitle with the hint"
   },
+  "1840Xb": {
+    "defaultMessage": "Replaying…",
+    "description": "Replay comparison placeholder while the model request runs"
+  },
   "19CglZ": {
     "defaultMessage": "AI reviews every trace, groups failures into issues, and shows you what to fix. No manual trace reading required.",
     "description": "Supporting description for the issue detection modal"
@@ -2183,13 +2187,13 @@
     "defaultMessage": "Runs per request (including children)",
     "description": "Label for the experiment Runs page size selector"
   },
-  "4iMYW6": {
-    "defaultMessage": "{count, plural, =0 {Add to dataset} one {Add to dataset} other {Add to # datasets}}",
-    "description": "Confirm-button label on the add-to-evaluation-datasets modal, reflecting how many datasets are selected"
-  },
   "4i0A75": {
     "defaultMessage": "Run",
     "description": "Experiment issues tab > Originating detection run filter dimension"
+  },
+  "4iMYW6": {
+    "defaultMessage": "{count, plural, =0 {Add to dataset} one {Add to dataset} other {Add to # datasets}}",
+    "description": "Confirm-button label on the add-to-evaluation-datasets modal, reflecting how many datasets are selected"
   },
   "4iVjvu": {
     "defaultMessage": "Create a user to get started.",
@@ -2846,6 +2850,10 @@
   "6ocbch": {
     "defaultMessage": "Could not re-run the judge. {error}",
     "description": "Notification when a judge cannot be re-run on a trace"
+  },
+  "6pIRqr": {
+    "defaultMessage": "Replay latency includes network and gateway overhead. Tool results from the recorded history are reused; application tools are not executed.",
+    "description": "Explains replay latency measurement and tool execution behavior"
   },
   "6sFPJF": {
     "defaultMessage": "Learn more",
@@ -5427,6 +5435,10 @@
     "defaultMessage": "Not a number ({metricKey})",
     "description": "Label indicating \"not-a-number\" used as a hover text in a plot UI element"
   },
+  "ESImdw": {
+    "defaultMessage": "Replay",
+    "description": "Run the recorded model request"
+  },
   "ESmLOR": {
     "defaultMessage": "Using regular expression quick filter. The following query will be used: {filterSample}",
     "description": "Experiment page > control bar > search filter > a label displayed when user has entered a simple query that will be automatically transformed into RLIKE SQL query before being sent to the API"
@@ -5582,6 +5594,10 @@
   "F9Aau+": {
     "defaultMessage": "Table view",
     "description": "Label for the table view toggle button in the logged model list page"
+  },
+  "F9bbvI": {
+    "defaultMessage": "Latency Δ: {latency}; tokens Δ: {tokens}",
+    "description": "Difference between replay and original span metrics"
   },
   "FA55BK": {
     "defaultMessage": "API key",
@@ -5931,6 +5947,10 @@
     "defaultMessage": "Input and output schema for your model. <link>Learn more</link>",
     "description": "Input and output params of the model that is registered from the experiment run"
   },
+  "GB7PnN": {
+    "defaultMessage": "Compare with original span",
+    "description": "Heading for the original versus replayed span outputs"
+  },
   "GBKcqK": {
     "defaultMessage": "Load more",
     "description": "Button loading more evaluation runs that use the current dataset"
@@ -6246,6 +6266,10 @@
   "H6aarx": {
     "defaultMessage": "Reset to saved",
     "description": "Menu item that discards unsaved edits and re-applies the active saved view's stored state"
+  },
+  "H6gov7": {
+    "defaultMessage": "The request changed after this replay. Submit again to compare the updated request.",
+    "description": "Warning when replay results belong to an earlier edit"
   },
   "H7JwOl": {
     "defaultMessage": "Delete version",
@@ -7767,6 +7791,10 @@
     "defaultMessage": "Select all",
     "description": "Select all available assessments in the evaluation runs chart"
   },
+  "LkTdS+": {
+    "defaultMessage": "Span replay comparison",
+    "description": "Accessible name of the original and replayed span comparison"
+  },
   "Ll6vbT": {
     "defaultMessage": "Model versions in the `{currentStage}` stage will be moved to the `Archived` stage.",
     "description": "Tooltip text for transitioning existing model versions in stage to archived\n     in the model versions page"
@@ -8791,6 +8819,10 @@
     "defaultMessage": "Unresolved",
     "description": "Label for a user_frustration assessment with 'unresolved' value"
   },
+  "OdyIHv": {
+    "defaultMessage": "Request {number}",
+    "description": "Select a recorded request or retry within a model span"
+  },
   "OeKIA4": {
     "defaultMessage": "Expectations added for a trace",
     "description": "Description for expectations variable"
@@ -8818,6 +8850,10 @@
   "OhVnQ5": {
     "defaultMessage": "Record saved",
     "description": "Success toast after saving an edited dataset record"
+  },
+  "OhYztl": {
+    "defaultMessage": "Span replay is not enabled on this server.",
+    "description": "Explains that the span replay feature is disabled"
   },
   "OiNC9u": {
     "defaultMessage": "No budget policies created",
@@ -9095,6 +9131,10 @@
     "defaultMessage": "No conversation turns found in this session.",
     "description": "Empty state in the V4 session drawer"
   },
+  "PWZuCi": {
+    "defaultMessage": "Original",
+    "description": "Label for the original recorded span output"
+  },
   "PX5Nlz": {
     "defaultMessage": "Clear selection",
     "description": "Clear model selection"
@@ -9354,6 +9394,10 @@
   "QEm0Sg": {
     "defaultMessage": "Retry",
     "description": "Link-styled button to retry saving a setting"
+  },
+  "QFe8r0": {
+    "defaultMessage": "Latency: {latency}",
+    "description": "Latency of a recorded or replayed span"
   },
   "QGhkwo": {
     "defaultMessage": "Session level: {level}",
@@ -9867,6 +9911,10 @@
     "defaultMessage": "Name must start and end with a letter or digit, be less than 63 characters long, and contain only letters, digits, dots (.), underscores (_), and hyphens (-).",
     "description": "Webhook name validation error"
   },
+  "RtooY/": {
+    "defaultMessage": "Reset request",
+    "description": "Restore the recorded native request body"
+  },
   "RvdwBR": {
     "defaultMessage": "Examples:",
     "description": "Text header for examples of Skill Registry search syntax"
@@ -10311,6 +10359,10 @@
     "defaultMessage": "Hide raw server.json",
     "description": "Toggle to hide raw server.json"
   },
+  "THxuin": {
+    "defaultMessage": "Tool calls and arguments",
+    "description": "Section showing differences in model tool calls"
+  },
   "TKo/CQ": {
     "defaultMessage": "Metadata",
     "description": "Column selector label for the aggregate metadata column"
@@ -10450,6 +10502,10 @@
   "Thvxee": {
     "defaultMessage": "Manage experiment tags",
     "description": "Label for the experiment header button that opens Settings to edit experiment tags"
+  },
+  "TjhWEB": {
+    "defaultMessage": "Replay",
+    "description": "Label for the newly replayed model output"
   },
   "Tl63jz": {
     "defaultMessage": "All runs are filtered",
@@ -14223,6 +14279,10 @@
     "defaultMessage": "Analyze",
     "description": "Analyze step"
   },
+  "enqT2E": {
+    "defaultMessage": "Replay: {span}",
+    "description": "Title of the selected span replay"
+  },
   "eosMdD": {
     "defaultMessage": "Logout",
     "description": "Sidebar logout menu item"
@@ -15879,6 +15939,10 @@
     "defaultMessage": "Clear any optional field and save to remove the workspace override.",
     "description": "Hint for clearing optional values in edit workspace modal"
   },
+  "jGApUp": {
+    "defaultMessage": "Open a recorded model span from an experiment to replay it.",
+    "description": "Explains that trace, span, and experiment identifiers are required for replay"
+  },
   "jGK68y": {
     "defaultMessage": "Create an evaluation dataset",
     "description": "Title for the V2 evaluation datasets empty state"
@@ -15962,6 +16026,10 @@
   "jUStcI": {
     "defaultMessage": "Weekly",
     "description": "Budget reset period of 1 week"
+  },
+  "jV4fgV": {
+    "defaultMessage": "Edit system prompts, message history, tool schemas, and model settings in the recorded request. The selected endpoint controls the target model and must support the recorded API.",
+    "description": "Help for editing an actual provider request in span replay"
   },
   "jW3Cwp": {
     "defaultMessage": "User",
@@ -16127,6 +16195,10 @@
     "defaultMessage": "Is the answer correct?",
     "description": "Review question name input placeholder"
   },
+  "jz8NBZ": {
+    "defaultMessage": "Tokens: {tokens}",
+    "description": "Token usage of a recorded or replayed span"
+  },
   "jzNMBH": {
     "defaultMessage": "This key is currently in use. After deleting, you will need to attach a different API key to continue using the endpoints currently using this key.",
     "description": "Gateway > Delete API key modal > Warning about endpoints using this key"
@@ -16242,6 +16314,10 @@
   "kD2Vww": {
     "defaultMessage": "The model decides whether to call one or more tools.",
     "description": "Hint shown under the tool choice selector when Auto is selected"
+  },
+  "kD6hCc": {
+    "defaultMessage": "Replay in Playground",
+    "description": "Open the selected model span request in Playground for replay and comparison"
   },
   "kEmVw4": {
     "defaultMessage": "Trace Archival Retention",
@@ -17142,6 +17218,10 @@
   "n0SReK": {
     "defaultMessage": "View \"{name}\" saved.",
     "description": "Success toast shown after an experiment view is saved"
+  },
+  "n0cYtd": {
+    "defaultMessage": "Recorded request",
+    "description": "Label for the native model request editor"
   },
   "n0i7kI": {
     "defaultMessage": "Created by",
@@ -18059,6 +18139,10 @@
     "defaultMessage": "Copy session ID",
     "description": "Tooltip for copying a trace session ID"
   },
+  "pqZKlc": {
+    "defaultMessage": "Replay uses the recorded request body with the selected model. Streaming is collected as one response. Recorded tool results are reused; application tools are not executed.",
+    "description": "Explains the explicit model and transport differences when replaying a captured request"
+  },
   "pr9Xqo": {
     "defaultMessage": "{start} – {end}",
     "description": "Selected date range in the evaluation chart context chip"
@@ -18634,6 +18718,10 @@
   "rRhMQt": {
     "defaultMessage": "Execution time (ms)",
     "description": "Column label for execution time with the unit suffix"
+  },
+  "rS4TBw": {
+    "defaultMessage": "Submit the request to compare outputs.",
+    "description": "Replay comparison placeholder before the first request"
   },
   "rSMOD+": {
     "defaultMessage": "Absolute difference: {delta}. {directionNote}",
@@ -20578,6 +20666,10 @@
   "xQ9fuC": {
     "defaultMessage": "View error traces for this tool",
     "description": "Link text to navigate to traces filtered by tool name and error status"
+  },
+  "xQxe/H": {
+    "defaultMessage": "Unable to replay this span",
+    "description": "Title for a span replay loading or configuration error"
   },
   "xRM/Eb": {
     "defaultMessage": "Latency (AVG)",

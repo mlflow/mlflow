@@ -31,6 +31,7 @@ class PassthroughAction(str, Enum):
     GEMINI_GENERATE_CONTENT = "gemini_generate_content"
     GEMINI_STREAM_GENERATE_CONTENT = "gemini_stream_generate_content"
     TYPESAFE_SYSTEM_ONE = "typesafe_system_one"
+    BEDROCK_CONVERSE = "bedrock_converse"
 
 
 # Mapping of passthrough actions to their gateway API routes
@@ -316,6 +317,23 @@ class BaseProvider(ABC):
 
     async def embeddings(self, payload: embeddings.RequestPayload) -> embeddings.ResponsePayload:
         return await self._maybe_trace_method("embeddings", self._embeddings, payload)
+
+    def prepare_replay(self, action: PassthroughAction, payload: dict[str, Any]) -> dict[str, Any]:
+        """Validate native API support without projecting the request through chat schemas."""
+        self._validate_replay_support(action)
+        prepared = dict(payload)
+        if "model" in prepared or "modelId" in prepared:
+            raise AIGatewayException(
+                status_code=400, detail="Choose the target model through the endpoint selector."
+            )
+        if "stream" in prepared:
+            prepared["stream"] = False
+        if action == PassthroughAction.OPENAI_CHAT:
+            prepared.pop("stream_options", None)
+        return prepared
+
+    def _validate_replay_support(self, action: PassthroughAction) -> None:
+        self._validate_passthrough_action(action)
 
     async def passthrough(
         self,
@@ -717,7 +735,18 @@ class BaseProvider(ABC):
             )
 
 
-class TrafficRouteProvider(BaseProvider):
+class _RoutingProvider(BaseProvider):
+    _providers: list[BaseProvider]
+
+    def _validate_replay_support(self, action: PassthroughAction) -> None:
+        for provider in self._replay_targets():
+            provider._validate_replay_support(action)
+
+    def _replay_targets(self) -> list[BaseProvider]:
+        return self._providers
+
+
+class TrafficRouteProvider(_RoutingProvider):
     """
     A provider that split traffic and forward to multiple providers
     """
@@ -764,6 +793,9 @@ class TrafficRouteProvider(BaseProvider):
         chosen_index = np.random.choice(self._indices, p=self._weights)
         return self._providers[chosen_index]
 
+    def _replay_targets(self) -> list[BaseProvider]:
+        return [provider for provider, weight in zip(self._providers, self._weights) if weight > 0]
+
     async def chat_stream(
         self, payload: chat.RequestPayload
     ) -> AsyncIterable[chat.StreamResponsePayload]:
@@ -809,7 +841,7 @@ class TrafficRouteProvider(BaseProvider):
         return await prov.proxy(path, payload, headers)
 
 
-class FallbackProvider(BaseProvider):
+class FallbackProvider(_RoutingProvider):
     """
     A provider that implements fallback routing across multiple providers.
 
@@ -836,6 +868,9 @@ class FallbackProvider(BaseProvider):
         max_attempts = max_attempts if max_attempts is not None else len(self._providers)
         self._max_attempts = min(max_attempts, len(self._providers))
         self._strategy = strategy
+
+    def _replay_targets(self) -> list[BaseProvider]:
+        return self._providers[: self._max_attempts]
 
     async def _execute_with_fallback(self, method_name: str, *args, **kwargs):
         """

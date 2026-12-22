@@ -141,6 +141,8 @@ class SpanAttributeKey:
     # This attribute indicates which flavor/format generated the LLM span. This is
     # used by downstream (e.g., UI) to determine the message format for parsing.
     MESSAGE_FORMAT = "mlflow.message.format"
+    MODEL_REQUEST = "mlflow.model.request"
+    MODEL_REQUEST_SPAN_IDS = "mlflow.model.request_span_ids"
     # This attribute is used to populate `intermediate_outputs` property of a trace data
     # representing intermediate outputs of the trace. This attribute is not empty only on
     # the root span of a trace created by the `mlflow.log_trace` API. The `intermediate_outputs`

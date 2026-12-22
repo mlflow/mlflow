@@ -1,4 +1,4 @@
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEventGlobal, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import React from 'react';
@@ -11,6 +11,16 @@ import { RegisteredPromptsApi } from '../prompts/api';
 import { PlaygroundApi } from './api';
 import PlaygroundPage from './PlaygroundPage';
 import { useChatCompletionMutation } from './hooks/useChatCompletionMutation';
+import * as FeatureUtils from '../../../common/utils/FeatureUtils';
+import { TracesServiceV3 } from '../../../shared/web-shared/model-trace-explorer/api';
+import {
+  makeReplayTrace,
+  recordedHistory,
+  recordedTraceId,
+  recordedModelSpanId,
+  recordedExperimentId,
+} from './spanReplay.test-utils';
+import * as SpanReplayApi from './spanReplayApi';
 
 // Monaco does not render in jsdom; stand the editor in with a labelled textarea.
 jest.mock('../experiment-evaluation-datasets-v2/components/LazyJsonRecordEditor', () => ({
@@ -81,7 +91,7 @@ jest.mock('../../components/EndpointSelector', () => ({
   ),
 }));
 
-const renderPlayground = (initialEntry = '/') => {
+const renderPlayground = (initialEntry = '/', route = '/') => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<PlaygroundPage />, {
     wrapper: ({ children }) => (
@@ -89,7 +99,7 @@ const renderPlayground = (initialEntry = '/') => {
         <DesignSystemProvider>
           <QueryClientProvider client={queryClient}>
             <TestRouter
-              routes={[testRoute(<>{children}</>, '/'), testRoute(<div />, '*')]}
+              routes={[testRoute(<>{children}</>, route), testRoute(<div />, '*')]}
               initialEntries={[initialEntry]}
             />
           </QueryClientProvider>
@@ -1124,5 +1134,89 @@ describe('PlaygroundPage', () => {
       messages: [{ role: 'user', content: 'Hello there' }],
     });
     expect(result.current.data?.choices?.[0]?.message?.content).toBe('Hello back!');
+  });
+});
+
+describe('recorded span replay in Playground', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(FeatureUtils, 'isSpanReplayEnabled').mockReturnValue(true);
+    jest.spyOn(GatewayApi, 'listEndpoints').mockResolvedValue({
+      endpoints: [
+        { endpoint_id: 'ep-replay', name: 'gpt-4o-mini', model_mappings: [], created_at: 0, last_updated_at: 0 },
+      ],
+    });
+    jest.spyOn(RegisteredPromptsApi, 'listRegisteredPrompts').mockResolvedValue({ registered_models: [] });
+    jest.spyOn(TracesServiceV3, 'getTraceV3').mockResolvedValue(makeReplayTrace());
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+  const openReplay = () =>
+    renderPlayground(
+      `/experiments/${recordedExperimentId}/playground?replayTraceId=${recordedTraceId}&replaySpanId=${recordedModelSpanId}`,
+      '/experiments/:experimentId/playground',
+    );
+
+  it('edits real request history and schemas, changes models and repeats without appending output', async () => {
+    const native = jest.spyOn(SpanReplayApi, 'runNativeReplay').mockResolvedValue({
+      model: 'another-model',
+      choices: [{ message: { role: 'assistant', content: 'The replayed local forecast.' } }],
+      usage: { total_tokens: 20 },
+    });
+    const unified = jest.spyOn(PlaygroundApi, 'chatCompletion');
+    openReplay();
+    const editor = await screen.findByLabelText('Recorded request');
+    await waitFor(() => expect(screen.getByTestId('endpoint-selector-test-input')).toHaveValue('gpt-4o-mini'));
+    expect(screen.getByTestId('span-replay-original')).toHaveTextContent('Paris is sunny at 21 C.');
+    const payload = JSON.parse((editor as HTMLTextAreaElement).value);
+    payload.messages[0].content = 'An edited system prompt with {{literal}} braces.';
+    payload.tools[0].function.parameters = { type: 'object', additionalProperties: { type: 'string' } };
+    fireEvent.change(editor, { target: { value: JSON.stringify(payload) } });
+    fireEvent.change(screen.getByTestId('endpoint-selector-test-input'), { target: { value: 'another-endpoint' } });
+    await userEvent.click(screen.getByRole('button', { name: /^replay$/i }));
+    await waitFor(() => expect(native).toHaveBeenCalledTimes(1));
+    expect(native).toHaveBeenLastCalledWith('openai_chat', 'another-endpoint', JSON.stringify(payload), 'gpt-4o-mini');
+    expect(unified).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(screen.getByTestId('span-replay-replay')).toHaveTextContent('The replayed local forecast.'),
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^replay$/i }));
+    await waitFor(() => expect(native).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(native.mock.calls[1][2]).messages).toHaveLength(recordedHistory.length);
+    fireEvent.change(editor, { target: { value: JSON.stringify({ ...payload, temperature: 0.61 }) } });
+    expect(await screen.findByText(/request changed after this replay/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /reset request/i }));
+    expect(JSON.parse((editor as HTMLTextAreaElement).value).messages).toEqual(recordedHistory);
+  });
+
+  it.each(['', '[]', '{invalid'])(
+    'blocks an invalid request and can restore the complete captured history from %s',
+    async (text) => {
+      const native = jest.spyOn(SpanReplayApi, 'runNativeReplay');
+      openReplay();
+      const editor = await screen.findByLabelText('Recorded request');
+      fireEvent.change(editor, { target: { value: text } });
+      expect(screen.getByRole('button', { name: /^replay$/i })).toBeDisabled();
+      await userEvent.click(screen.getByRole('button', { name: /reset request/i }));
+      expect(JSON.parse((editor as HTMLTextAreaElement).value).messages).toEqual(recordedHistory);
+      expect(native).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not read traces or send requests while replay is disabled', async () => {
+    jest.spyOn(FeatureUtils, 'isSpanReplayEnabled').mockReturnValue(false);
+    const native = jest.spyOn(SpanReplayApi, 'runNativeReplay');
+    openReplay();
+    expect(await screen.findByText('Span replay is not enabled on this server.')).toBeInTheDocument();
+    expect(TracesServiceV3.getTraceV3).not.toHaveBeenCalled();
+    expect(native).not.toHaveBeenCalled();
+  });
+
+  it('shows trace access failures without loading another request', async () => {
+    jest.spyOn(TracesServiceV3, 'getTraceV3').mockRejectedValue(new Error('Trace access denied'));
+    openReplay();
+    expect(await screen.findByText('Trace access denied')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^replay$/i })).not.toBeInTheDocument();
   });
 });

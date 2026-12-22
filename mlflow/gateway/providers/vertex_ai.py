@@ -485,6 +485,11 @@ class VertexAIProvider(GeminiProvider):
             return await self._delegate._passthrough(action, payload, headers)
         return await super()._passthrough(action, payload, headers)
 
+    def _validate_replay_support(self, action):
+        if self._delegate:
+            return self._delegate._validate_replay_support(action)
+        return super()._validate_replay_support(action)
+
     async def _proxy(self, path, payload, headers=None):
         if self._delegate:
             return await self._delegate._proxy(path, payload, headers)

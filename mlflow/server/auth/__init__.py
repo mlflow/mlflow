@@ -9637,6 +9637,7 @@ def get_graphql_authorization_middleware():
 
 # Routes that need request body to extract endpoint name for validation
 _ROUTES_NEEDING_BODY = frozenset((
+    "/gateway/replay",
     "/gateway/mlflow/v1/chat/completions",
     "/gateway/openai/v1/chat/completions",
     "/gateway/openai/v1/embeddings",
@@ -9831,6 +9832,9 @@ def _flask_response_to_starlette(flask_resp: Response) -> StarletteResponse:
 
 def _extract_gateway_endpoint_name(path: str, body: dict[str, Any] | None) -> str | None:
     """Extract endpoint name from gateway routes."""
+    if path == "/gateway/replay":
+        endpoint_name = body.get("endpoint_name") if isinstance(body, dict) else None
+        return endpoint_name if isinstance(endpoint_name, str) else None
     # Pattern 1: /gateway/{endpoint_name}/mlflow/invocations
     if match := re.match(r"^/gateway/([^/]+)/mlflow/invocations$", path):
         return match.group(1)

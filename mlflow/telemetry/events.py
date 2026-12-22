@@ -870,6 +870,7 @@ class GatewayListSecretsEvent(Event):
 class GatewayInvocationType(str, Enum):
     """Type of gateway invocation endpoint."""
 
+    NATIVE_REPLAY = "native_replay"
     MLFLOW_INVOCATIONS = "mlflow_invocations"
     MLFLOW_CHAT_COMPLETIONS = "mlflow_chat_completions"
     OPENAI_PASSTHROUGH_CHAT = "openai_passthrough_chat"
