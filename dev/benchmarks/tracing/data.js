@@ -1,62 +1,8 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797907049941,
+  "lastUpdate": 1797909257189,
   "repoUrl": "https://github.com/mlflow/mlflow",
   "entries": {
     "MLflow Tracing Benchmark": [
-      {
-        "commit": {
-          "author": {
-            "email": "105514503+JoeyTan21@users.noreply.github.com",
-            "name": "Joey Tan",
-            "username": "JoeyTan21"
-          },
-          "committer": {
-            "email": "noreply@github.com",
-            "name": "GitHub",
-            "username": "web-flow"
-          },
-          "distinct": false,
-          "id": "a50ace091fc12764b53e6b063682e092a34761de",
-          "message": "Reject non-positive max_results in SqlAlchemyStore.search_registered_models (#27492)\n\nSigned-off-by: Joey Tan <zhouweitan9@gmail.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
-          "timestamp": "2026-11-05T01:17:56Z",
-          "tree_id": "a1db2e85c2eb05584545ae76dcb39c29ea94f7c6",
-          "url": "https://github.com/mlflow/mlflow/commit/a50ace091fc12764b53e6b063682e092a34761de"
-        },
-        "date": 1793841664858,
-        "tool": "customSmallerIsBetter",
-        "benches": [
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_ingest",
-            "value": 28.35975320000017,
-            "unit": "ms"
-          },
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_tag",
-            "value": 3.9637895609758185,
-            "unit": "ms"
-          },
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_state",
-            "value": 3.1599424900989135,
-            "unit": "ms"
-          },
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_name_like",
-            "value": 3.194530782805451,
-            "unit": "ms"
-          },
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_timestamp",
-            "value": 3.56259337704931,
-            "unit": "ms"
-          },
-          {
-            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_e2e_agent",
-            "value": 2.803711833330169,
-            "unit": "ms"
-          }
-        ]
-      },
       {
         "commit": {
           "author": {
@@ -26999,6 +26945,60 @@ window.BENCHMARK_DATA = {
           {
             "name": "dev/benchmarks/tracing/test_trace_perf.py::test_e2e_agent",
             "value": 7.71307480000587,
+            "unit": "ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "oussamaprivateone@gmail.com",
+            "name": "Oussama El Mir",
+            "username": "osamaPY"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "eef870f3d8a31f0790c35dab9ba1f62b586c8d81",
+          "message": "Record LangChain chat finish_reason in autolog traces (#29298)\n\nSigned-off-by: Oussama Elmir <184858015+osamaPY@users.noreply.github.com>\nSigned-off-by: harupy <17039389+harupy@users.noreply.github.com>\nCo-authored-by: Oussama Elmir <184858015+osamaPY@users.noreply.github.com>\nCo-authored-by: osamaPY <osamaPY@users.noreply.github.com>\nCo-authored-by: harupy <17039389+harupy@users.noreply.github.com>",
+          "timestamp": "2026-12-22T03:10:35Z",
+          "tree_id": "212956932bfc171c1a18d268d1cbc9b898612993",
+          "url": "https://github.com/mlflow/mlflow/commit/eef870f3d8a31f0790c35dab9ba1f62b586c8d81"
+        },
+        "date": 1797909251944,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_ingest",
+            "value": 43.43686975000196,
+            "unit": "ms"
+          },
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_tag",
+            "value": 5.054828769230787,
+            "unit": "ms"
+          },
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_state",
+            "value": 4.191227323699396,
+            "unit": "ms"
+          },
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_name_like",
+            "value": 4.204451052023017,
+            "unit": "ms"
+          },
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_search_by_timestamp",
+            "value": 4.680207018404408,
+            "unit": "ms"
+          },
+          {
+            "name": "dev/benchmarks/tracing/test_trace_perf.py::test_e2e_agent",
+            "value": 8.139524333335165,
             "unit": "ms"
           }
         ]
