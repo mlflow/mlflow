@@ -4,7 +4,6 @@ import json
 import queue
 import time
 from collections.abc import Callable
-from contextlib import suppress
 from enum import Enum
 from typing import Any, AsyncIterable
 from urllib.parse import quote
@@ -33,7 +32,12 @@ from mlflow.gateway.providers.base import (
     _drop_client_auth_headers,
 )
 from mlflow.gateway.providers.cohere import CohereAdapter
-from mlflow.gateway.providers.utils import rename_payload_keys, send_request, send_stream_request
+from mlflow.gateway.providers.utils import (
+    rename_payload_keys,
+    run_tracked_call_in_thread,
+    send_request,
+    send_stream_request,
+)
 from mlflow.gateway.schemas import chat, completions, embeddings
 from mlflow.tracing.constant import TokenUsageKey
 from mlflow.tracing.fluent import get_current_active_span
@@ -869,22 +873,15 @@ class AmazonBedrockProvider(BaseProvider):
         call: Callable[[], dict[str, Any]],
         get_usage: Callable[[dict[str, Any]], dict[str, int] | None],
     ) -> dict[str, Any]:
-        future = asyncio.get_running_loop().run_in_executor(None, call)
         if not self._enable_tracing or get_current_active_span() is None:
-            return await future
+            return await asyncio.get_running_loop().run_in_executor(None, call)
 
-        # Cancelling the await cannot stop a running boto3 call. Keep its result available
-        # until we can record the billed tokens, before the gateway's budget callback runs.
-        try:
-            return await asyncio.shield(future)
-        except asyncio.CancelledError:
-            # Even if this call fails, earlier inputs in a Titan batch may have been billed.
-            response = {}
-            with suppress(Exception):
-                response = await future
-            if usage := get_usage(response):
+        def record_usage(response):
+            # Earlier Titan inputs may have been billed even if this call never started.
+            if usage := get_usage(response or {}):
                 self._set_span_token_usage(usage)
-            raise
+
+        return await run_tracked_call_in_thread(call, on_cancel=record_usage)
 
     async def _chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
         if self._is_token_auth:

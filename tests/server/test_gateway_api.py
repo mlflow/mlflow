@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1947,6 +1948,53 @@ async def test_bedrock_records_usage_after_disconnect(
     assert trace.info.state == TraceState.ERROR
     usage = json.loads(trace.info.trace_metadata[TraceMetadataKey.TOKEN_USAGE])
     assert usage[TokenUsageKey.TOTAL_TOKENS] == total_tokens
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_judge", [False, True], ids=["bedrock", "judge"])
+async def test_disconnect_skips_queued_calls(store: SqlAlchemyStore, use_judge):
+    endpoint = _create_endpoint(
+        store,
+        "bedrock",
+        "bedrock",
+        auth_config={"auth_mode": "default_chain", "aws_region_name": "us-east-1"},
+        secret_value={},
+    )
+    guard = _make_guardrail_judge("BEFORE")
+    request = create_mock_request(cached_body={"messages": [{"role": "user", "content": "Hi"}]})
+    messages = asyncio.Queue()
+    request.receive = messages.get
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    run_in_executor = loop.run_in_executor
+
+    def submit(executor, func, *args):
+        future = run_in_executor(pool, func, *args)
+        messages.put_nowait({"type": "http.disconnect"})
+        return future
+
+    with (
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="gateway-test") as pool,
+        patch.object(loop, "run_in_executor", new=submit),
+        patch(
+            "mlflow.server.gateway_api.load_guardrails", return_value=[guard] if use_judge else []
+        ),
+        patch.object(AmazonBedrockProvider, "get_bedrock_client") as client,
+    ):
+        # The gateway must handle the disconnect while the only worker is still busy.
+        pool.submit(release.wait)
+        task = asyncio.create_task(invocations(endpoint.name, request))
+        try:
+            done, _ = await asyncio.wait({task}, timeout=5)
+        finally:
+            release.set()
+        with pytest.raises(HTTPException, match="Client disconnected") as exc:
+            await task
+
+    assert task in done
+    assert exc.value.status_code == 499
+    client.assert_not_called()
+    assert guard.scorer.call_count == 0
 
 
 def test_response_timing_headers(store: SqlAlchemyStore):

@@ -5,7 +5,7 @@ import asyncio
 import json
 import logging
 import urllib.parse
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
@@ -21,7 +21,7 @@ from mlflow.entities.gateway_guardrail import (
     GuardrailStage,
 )
 from mlflow.exceptions import MlflowException
-from mlflow.gateway.providers.utils import send_request
+from mlflow.gateway.providers.utils import run_tracked_call_in_thread, send_request
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.utils.gateway_utils import server_gateway_uri
 from mlflow.protos.databricks_pb2 import INVALID_PARAMETER_VALUE, INVALID_STATE
@@ -224,17 +224,9 @@ class JudgeGuardrail(Guardrail):
         self, inputs: dict[str, Any], outputs: dict[str, Any] | None = None
     ) -> ScorerResult:
         with _guardrail_span("judge", SpanType.EVALUATOR) as span:
-            task = asyncio.create_task(
-                asyncio.to_thread(self._invoke_judge, inputs=inputs, outputs=outputs)
+            result = await run_tracked_call_in_thread(
+                lambda: self._invoke_judge(inputs=inputs, outputs=outputs)
             )
-            try:
-                result = await asyncio.shield(task)
-            except asyncio.CancelledError:
-                # The worker keeps running. Let it record usage before the budget callback,
-                # without letting a late judge error replace the cancellation.
-                with suppress(Exception):
-                    await task
-                raise
             passed = self._is_passing(result)
             span.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
             return result
