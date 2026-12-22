@@ -9,7 +9,6 @@ import paddle.nn.functional as F
 import pandas as pd
 import pytest
 import yaml
-from packaging.version import Version
 from paddle.nn import Linear
 from sklearn import preprocessing
 from sklearn.datasets import load_diabetes
@@ -30,7 +29,6 @@ from mlflow.utils.file_utils import TempDir
 from mlflow.utils.model_utils import _get_flavor_configuration
 
 from tests.helper_functions import (
-    PROTOBUF_REQUIREMENT,
     _assert_pip_requirements,
     _compare_logged_code_paths,
     _mlflow_major_version_string,
@@ -605,9 +603,6 @@ def test_pyfunc_serve_and_score(pd_model):
         model_info = mlflow.paddle.log_model(
             model,
             name=artifact_path,
-            extra_pip_requirements=[PROTOBUF_REQUIREMENT]
-            if Version(paddle.__version__) < Version("2.5.0")
-            else None,
             input_example=pd.DataFrame(inference_dataframe),
         )
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import { dump } from 'js-yaml';
 import userEvent from '@testing-library/user-event';
@@ -23,6 +23,10 @@ const Wrapper = ({ children }: { children: React.ReactNode }) => (
 );
 
 describe('collapsed YAML serialization', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
     HTMLElement.prototype.scrollIntoView = jest.fn();
@@ -87,6 +91,35 @@ describe('collapsed YAML serialization', () => {
     isKeyMatch: false,
     matchIndex: 0,
   };
+
+  it('uses serialized match positions when YAML would fold a large search value', async () => {
+    // jsdom does not measure the virtualizer's scroll region.
+    const getBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+    jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const bounds = getBoundingClientRect.call(this);
+      if (this.getAttribute('aria-label') === 'Trace text') {
+        return { ...bounds, width: 600, height: 400, right: 600, bottom: 400 };
+      }
+      return this.hasAttribute('data-index') ? { ...bounds, height: 20, bottom: bounds.top + 20 } : bounds;
+    });
+
+    const data = JSON.stringify({ context: `${'a '.repeat(53)}needle compass ${'a '.repeat(60_000)}` }, null, 2);
+    render(
+      <ModelTraceExplorerCodeSnippetBody
+        data={data}
+        renderMode={CodeSnippetRenderMode.YAML}
+        searchFilter="needle compass"
+        activeMatch={activeMatch}
+        containsActiveMatch
+      />,
+      { wrapper: Wrapper },
+    );
+
+    const region = screen.getByRole('region', { name: 'Trace text' });
+    expect(region.querySelector('[aria-current="true"]')).toHaveTextContent('needle compass');
+    await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(global.navigator.clipboard.writeText).toHaveBeenCalledWith(data);
+  });
 
   it('shares the full dump across search, expansion and remounts under the pane cache', async () => {
     const data = JSON.stringify(records);

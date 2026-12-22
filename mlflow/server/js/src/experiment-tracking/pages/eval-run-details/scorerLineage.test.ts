@@ -1,10 +1,7 @@
 import { describe, expect, test } from '@jest/globals';
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
-import {
-  getConsistentScorerDigest,
-  getConsistentScorerReference,
-  parseRegisteredScorerReference,
-} from './scorerLineage';
+import { parseRegisteredScorerReference } from '@databricks/web-shared/model-trace-explorer/assessmentScorerMetadata';
+import { getConsistentScorerDigest, getConsistentScorerReference } from './scorerLineage';
 
 const registeredScorerMetadata = (scorerName: string, scorerVersion?: string): Record<string, string> => ({
   'mlflow.assessment.scorerName': scorerName,
@@ -86,6 +83,25 @@ describe('getConsistentScorerReference', () => {
         'quality',
       ),
     ).toBeUndefined();
+  });
+
+  test('requires the same registration experiment across assessments', () => {
+    const fromExperiment = (experimentId: string) =>
+      traceWithAssessments([
+        {
+          name: 'quality',
+          metadata: {
+            ...registeredScorerMetadata('quality', '2'),
+            'mlflow.assessment.scorerExperimentId': experimentId,
+          },
+        },
+      ]);
+    expect(getConsistentScorerReference([fromExperiment('123'), fromExperiment('123')], 'quality')).toEqual({
+      experimentId: '123',
+      scorerName: 'quality',
+      scorerVersion: 2,
+    });
+    expect(getConsistentScorerReference([fromExperiment('123'), fromExperiment('456')], 'quality')).toBeUndefined();
   });
 
   test('returns nothing when no assessment has the name', () => {

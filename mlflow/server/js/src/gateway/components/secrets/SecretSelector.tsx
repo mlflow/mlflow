@@ -48,7 +48,12 @@ const AuthConfigDisplay = ({ secret }: { secret: SecretInfo | undefined }) => {
             <Typography.Text color="secondary" css={{ fontSize: theme.typography.fontSizeSm }}>
               {formatCredentialFieldName(key)}:
             </Typography.Text>
-            <Typography.Text css={{ fontFamily: 'monospace', fontSize: theme.typography.fontSizeSm }}>
+            <Typography.Text
+              css={{
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: theme.typography.fontSizeSm,
+              }}
+            >
               {String(value)}
             </Typography.Text>
           </div>
@@ -114,7 +119,7 @@ export const SecretSelector = ({ provider, value, onChange, disabled, error, hid
         <div
           css={{
             backgroundColor: theme.colors.backgroundSecondary,
-            borderRadius: theme.general.borderRadiusBase,
+            borderRadius: theme.borders.borderRadiusMd,
             padding: theme.spacing.md,
             display: 'flex',
             flexDirection: 'column',

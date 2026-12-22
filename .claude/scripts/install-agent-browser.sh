@@ -10,15 +10,15 @@ if [ "${CI:-}" != "true" ]; then
   exit 1
 fi
 
-VERSION="0.45.0"
+VERSION="0.45.1"
 case "$(uname -m)" in
   x86_64)
     PLATFORM="linux-x64"
-    CHECKSUM="5eff2baaabb337ec728e4571ccfb228ad1fb6babce529fcaf7a6062fcdec6087"
+    CHECKSUM="02a8212b11c45807eea77cee4dd3cd394f5b7574106d3b7f9d289fc23b934603"
     ;;
   aarch64 | arm64)
     PLATFORM="linux-arm64"
-    CHECKSUM="dcdab91ae7ce8ee3bd6a189e3e5ce41b8f713e4b07c25cb18506b984960cd224"
+    CHECKSUM="dfb777dc8730ed24ddbb9f832265307d3027c302660a04bd6c83f60fc7dc78c3"
     ;;
   *)
     echo "Error: unsupported architecture $(uname -m)" >&2

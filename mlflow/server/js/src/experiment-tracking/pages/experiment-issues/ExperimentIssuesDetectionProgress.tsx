@@ -44,7 +44,7 @@ export const ExperimentIssuesDetectionProgress = ({
         textAlign: 'center',
       }}
     >
-      <div css={{ marginBottom: theme.spacing.md }}>
+      <div css={{ marginBottom: 'var(--db-space-4)' }}>
         <IssueDetectionIllustration />
       </div>
       <Typography.Title level={3} color="secondary" withoutMargins>
@@ -58,7 +58,7 @@ export const ExperimentIssuesDetectionProgress = ({
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
-          marginTop: theme.spacing.xs,
+          marginTop: 'var(--db-space-1)',
         }}
       >
         <Typography.Text color="secondary">
@@ -80,7 +80,7 @@ export const ExperimentIssuesDetectionProgress = ({
           />
         </Typography.Text>
       </div>
-      <div css={{ display: 'flex', gap: theme.spacing.sm, marginTop: theme.spacing.md }}>
+      <div css={{ display: 'flex', gap: 'var(--db-space-2)', marginTop: 'var(--db-space-4)' }}>
         <CancelIssueDetectionButton
           componentId="mlflow.experiment-issues.detection-progress.cancel"
           onCancel={onCancelDetection}

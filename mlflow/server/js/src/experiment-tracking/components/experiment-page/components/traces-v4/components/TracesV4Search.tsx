@@ -2,24 +2,31 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObj
 import { flushSync } from 'react-dom';
 import { useIntl } from 'react-intl';
 import { type InputRef, useDesignSystemTheme } from '@databricks/design-system';
+import { AiFilterButton } from '../../../../AiFilterButton';
 import { UnifiedSearch, type UnifiedSearchOption } from '../../../../UnifiedSearch';
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import {
   FilterOp,
   isClauseComplete,
+  useTracesTableSearchDraftValue,
   type FilterClause,
   type FilterFieldDef,
+  type TracesTableSearchDraft,
   type TraceFilterModel,
 } from '@databricks/web-shared/traces-table';
-import { useMlflowTraceFilterFields } from '../utils/filterModel';
+import { compileFilterModel, useMlflowTraceFilterFields } from '../utils/filterModel';
 import {
   buildTraceSearchFields,
   formatTraceSearchFieldName,
   formatTraceSearchValue,
+  formatTraceSearchValueList,
   getTraceSearchExamples,
 } from '../utils/traceSearchSuggestions';
 import { getTraceSearchQuerySuggestions, parseTraceSearchQuery } from '../utils/traceSearchQuery';
 
+const TRACE_FILTER_INSTRUCTIONS =
+  `Include all constraints in the request. For "failed traces slower than 5 seconds", return ["state = 'ERROR'", "latency > 5000"]. ` +
+  "Use trace filter syntax: state = 'ERROR' (states OK, ERROR or IN_PROGRESS), latency > 5000 (milliseconds), trace_name = 'checkout', input CONTAINS 'refund', output CONTAINS 'approved', span_name = 'lookup', tag.example = 'value', or metadata.example = 'value'. Each predicate has one field and one operator. Do not use SQL statements or OR.";
 const MAX_SUGGESTIONS = 5;
 const SEARCH_ICON_WIDTH = 24;
 const PILL_MAX_WIDTH = 200;
@@ -31,11 +38,13 @@ const NO_ASSESSMENT_NAMES: string[] = [];
 
 export interface TracesV4SearchProps {
   traces: ModelTraceInfoV3[];
+  filterFields?: FilterFieldDef[];
   value: string;
   onChange: (value: string) => void;
   onClear: () => void;
   onSubmit: () => void;
   onApplyFilter: (clause: FilterClause) => void;
+  onApplyAiFilters?: (clauses: FilterClause[]) => void;
   filterModel?: TraceFilterModel;
   onRemoveFilter?: (index: number) => void;
   onOpenFilter?: (index?: number) => void;
@@ -82,28 +91,46 @@ const QueryLabel = ({ field, operator, value, suffix }: QueryLabelProps) => {
 interface FilterQueryLabelProps {
   field: Pick<FilterFieldDef, 'id' | 'valueInput'> | string;
   fieldKey?: string;
-  operator?: string;
+  operator?: FilterOp;
   value?: string;
+  /** An `IN` clause's value list; shown instead of `value`. */
+  values?: string[];
   displayValue?: string;
   suffix?: string;
 }
 
-const FilterQueryLabel = ({ field, fieldKey, operator, value, displayValue, suffix }: FilterQueryLabelProps) => (
+const FilterQueryLabel = ({
+  field,
+  fieldKey,
+  operator,
+  value,
+  values,
+  displayValue,
+  suffix,
+}: FilterQueryLabelProps) => (
   <QueryLabel
     field={formatTraceSearchFieldName(typeof field === 'string' ? field : field.id, fieldKey)}
     operator={operator}
-    value={value ? formatTraceSearchValue(field, value, displayValue) : undefined}
+    value={
+      values
+        ? formatTraceSearchValueList(values)
+        : value
+          ? formatTraceSearchValue(field, value, displayValue, operator)
+          : undefined
+    }
     suffix={suffix}
   />
 );
 
 export const TracesV4Search = ({
   traces,
+  filterFields,
   value,
   onChange,
   onClear,
   onSubmit,
   onApplyFilter,
+  onApplyAiFilters,
   inputRef,
   suffix,
   isSearchPending,
@@ -115,7 +142,8 @@ export const TracesV4Search = ({
 }: TracesV4SearchProps) => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
-  const fields = useMlflowTraceFilterFields(NO_ASSESSMENT_NAMES);
+  const defaultFields = useMlflowTraceFilterFields(NO_ASSESSMENT_NAMES, traces);
+  const fields = filterFields ?? defaultFields;
   const searchFields = useMemo(() => buildTraceSearchFields(fields, traces), [fields, traces]);
   const [open, setOpen] = useState(false);
   const pillRailRef = useRef<HTMLDivElement>(null);
@@ -163,16 +191,18 @@ export const TracesV4Search = ({
   const [inputFocused, setInputFocused] = useState(false);
   const fieldDefinition = (clause: FilterClause) => fields.find((field) => field.id === clause.field) ?? clause.field;
   const clauseText = (clause: FilterClause) =>
-    `${formatTraceSearchFieldName(clause.field, clause.key)} ${clause.operator} ${formatTraceSearchValue(
-      fieldDefinition(clause),
-      clause.value,
-    )}`;
+    `${formatTraceSearchFieldName(clause.field, clause.key)} ${clause.operator} ${
+      clause.values
+        ? formatTraceSearchValueList(clause.values)
+        : formatTraceSearchValue(fieldDefinition(clause), clause.value, undefined, clause.operator)
+    }`;
   const clauseLabel = (clause: FilterClause) => (
     <FilterQueryLabel
       field={fieldDefinition(clause)}
       fieldKey={clause.key}
       operator={clause.operator}
       value={clause.value}
+      values={clause.values}
     />
   );
   const remember = (entry: RecentSearch) => {
@@ -191,12 +221,18 @@ export const TracesV4Search = ({
   );
   const querySuggestionLabel = (suggestion: (typeof querySuggestions)[number]): ReactNode => {
     const parsedSuggestion = parseTraceSearchQuery(suggestion.query, fields, searchFields);
+    const listValues =
+      parsedSuggestion.clause?.values ??
+      (parsedSuggestion.listValues && parsedSuggestion.prefix
+        ? [...parsedSuggestion.listValues, parsedSuggestion.prefix]
+        : undefined);
     return parsedSuggestion.field ? (
       <FilterQueryLabel
         field={parsedSuggestion.field}
         fieldKey={parsedSuggestion.key}
         operator={parsedSuggestion.operator}
         value={parsedSuggestion.value}
+        values={listValues}
         suffix={
           suggestion.kind === 'key' && parsedSuggestion.field.requiresKey && parsedSuggestion.key === undefined
             ? '.'
@@ -344,10 +380,16 @@ export const TracesV4Search = ({
               field.field,
               candidate.value,
               field.field.id === 'duration' ? candidate.label : undefined,
+              FilterOp.EQUALS,
             )}`,
             select: () =>
               selectQuery(
-                `${formatTraceSearchFieldName(field.field.id, field.key)} = ${formatTraceSearchValue(field.field, candidate.value)}`,
+                `${formatTraceSearchFieldName(field.field.id, field.key)} = ${formatTraceSearchValue(
+                  field.field,
+                  candidate.value,
+                  undefined,
+                  FilterOp.EQUALS,
+                )}`,
               ),
           });
         }
@@ -399,6 +441,17 @@ export const TracesV4Search = ({
     ? textSearchPlaceholder
     : intl.formatMessage({ defaultMessage: 'Add a filter', description: 'Idle trace search placeholder' });
 
+  const parseAiFilter = (predicates: string[]) => {
+    const clauses = predicates.flatMap((predicate) => {
+      const parsed = parseTraceSearchQuery(predicate, fields, searchFields);
+      return parsed.clause ? [parsed.clause] : [];
+    });
+    if (compileFilterModel(clauses).length === predicates.length) {
+      return { filter: clauses, expression: clauses.map(clauseText).join(' AND ') };
+    }
+    return undefined;
+  };
+
   const chips = filterModel.flatMap((clause, index) =>
     isClauseComplete(clause)
       ? [
@@ -434,7 +487,20 @@ export const TracesV4Search = ({
       recentOptions={recentOptions}
       suggestions={suggestions}
       chips={chips}
-      suffix={suffix}
+      suffix={
+        onApplyAiFilters ? (
+          <>
+            {suffix}
+            <AiFilterButton
+              instructions={TRACE_FILTER_INSTRUCTIONS}
+              parseFilter={parseAiFilter}
+              onApply={onApplyAiFilters}
+            />
+          </>
+        ) : (
+          suffix
+        )
+      }
       inputRef={inputRef}
       pillRailRef={pillRailRef}
       alignDropdownToContainer
@@ -442,3 +508,10 @@ export const TracesV4Search = ({
     />
   );
 };
+
+export const TracesV4DraftSearch = ({
+  draft,
+  ...props
+}: Omit<TracesV4SearchProps, 'value'> & { draft: TracesTableSearchDraft }) => (
+  <TracesV4Search {...props} value={useTracesTableSearchDraftValue(draft)} />
+);

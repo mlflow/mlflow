@@ -6,7 +6,7 @@ import { AssessmentActionsOverflowMenu } from './AssessmentActionsOverflowMenu';
 import { AssessmentDeleteModal } from './AssessmentDeleteModal';
 import { AssessmentSourceName } from './AssessmentSourceName';
 import { timeSinceStr } from './AssessmentsPane.utils';
-import { getSourceIcon } from './utils';
+import { AssessmentSourceAvatar } from './AssessmentSourceAvatar';
 import type { Assessment } from '../ModelTrace.types';
 
 export const AssessmentItemHeader = ({
@@ -23,8 +23,6 @@ export const AssessmentItemHeader = ({
 }) => {
   const { theme } = useDesignSystemTheme();
   const [showDeleteModal, setShowDeleteModal] = useState(false);
-
-  const SourceIcon = getSourceIcon(assessment.source);
 
   return (
     <div css={{ display: 'flex', flexDirection: 'row', alignItems: 'center' }}>
@@ -43,8 +41,8 @@ export const AssessmentItemHeader = ({
           }}
         />
       )}
-      <SourceIcon
-        size={theme.typography.fontSizeSm}
+      <AssessmentSourceAvatar
+        source={assessment.source}
         css={{
           padding: 2,
           backgroundColor: theme.colors.actionIconBackgroundHover,

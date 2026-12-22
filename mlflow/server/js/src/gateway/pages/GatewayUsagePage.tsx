@@ -390,7 +390,6 @@ export const GatewayUsagePage = () => {
                 alignItems: 'center',
                 justifyContent: 'center',
                 minHeight: 200,
-                color: theme.colors.textSecondary,
               }}
             >
               <Typography.Text>
@@ -437,7 +436,6 @@ export const GatewayUsagePage = () => {
                 alignItems: 'center',
                 justifyContent: 'center',
                 minHeight: 200,
-                color: theme.colors.textSecondary,
               }}
             >
               <Typography.Text>

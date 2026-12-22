@@ -78,7 +78,6 @@ const OVERSCAN = 20;
 
 const VirtualizedTable = ({ header, rows }: { header: React.ReactNode; rows: React.ReactNode[] }) => {
   const { theme } = useDesignSystemTheme();
-
   const parentRef = React.useRef<HTMLDivElement>(null);
 
   const rowVirtualizer = useVirtual({
@@ -97,9 +96,9 @@ const VirtualizedTable = ({ header, rows }: { header: React.ReactNode; rows: Rea
         overflow: 'auto',
         maxHeight: MAX_TABLE_HEIGHT,
         border: '1px solid',
-        borderColor: theme.colors.border,
-        borderRadius: theme.borders.borderRadiusMd,
-        marginBottom: theme.spacing.md,
+        borderColor: `var(--db-border-base, ${theme.colors.border})`,
+        borderRadius: `var(--db-shape-container-small, ${theme.borders.borderRadiusMd}px)`,
+        marginBottom: `var(--db-space-4, ${theme.spacing.md}px)`,
         zIndex: 0, // Ensure the raised header doesn't cover elements outside the table
       }}
     >
@@ -146,14 +145,19 @@ const VirtualizedTable = ({ header, rows }: { header: React.ReactNode; rows: Rea
 };
 
 export const VirtualizedTableRow = ({ children, node }: ReactMarkdownProps<'tr'>) => {
+  const { theme } = useDesignSystemTheme();
   // @ts-expect-error Property 'tagName' does not exist on type 'ElementContent
   const isHeader = node?.children.some((child) => child.tagName === 'th');
-  const { theme } = useDesignSystemTheme();
   return (
     <TableRow
       style={
         isHeader
-          ? { position: 'sticky', top: 0, zIndex: 1, backgroundColor: theme.colors.backgroundPrimary }
+          ? {
+              position: 'sticky',
+              top: 0,
+              zIndex: 1,
+              backgroundColor: `var(--db-surface-base, ${theme.colors.backgroundPrimary})`,
+            }
           : undefined
       }
       children={children}
@@ -163,15 +167,19 @@ export const VirtualizedTableRow = ({ children, node }: ReactMarkdownProps<'tr'>
 };
 
 export const VirtualizedTableCell = ({ children, node }: ReactMarkdownProps<'td' | 'th'>) => {
-  const isHeader = node?.tagName === 'th';
   const { theme } = useDesignSystemTheme();
+  const isHeader = node?.tagName === 'th';
 
   if (isHeader) {
     return (
       <TableHeader
         data-testid="virtualized-table-header"
         componentId="virtualized-table-header"
-        css={{ paddingLeft: theme.spacing.sm, borderColor: theme.colors.border, color: theme.colors.textPrimary }}
+        css={{
+          paddingLeft: `var(--db-space-2, ${theme.spacing.sm}px)`,
+          borderColor: `var(--db-border-base, ${theme.colors.border})`,
+          color: `var(--db-text-base, ${theme.colors.textPrimary})`,
+        }}
         children={children}
       />
     );

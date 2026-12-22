@@ -1,9 +1,10 @@
 import json
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from mlflow.entities._mlflow_object import _MlflowObject
 from mlflow.protos.service_pb2 import Scorer as ProtoScorer
+from mlflow.utils.proto_json_utils import parse_dict
 
 if TYPE_CHECKING:
     from mlflow.genai.scorers.base import SerializedScorer
@@ -30,6 +31,7 @@ class ScorerVersion(_MlflowObject):
         serialized_scorer (str): JSON-serialized string containing the scorer's metadata and code.
         creation_time (int): Unix timestamp (in milliseconds) when this version was created.
         scorer_id (str, optional): The unique identifier for the scorer.
+        tags (dict[str, str], optional): Tags shared by all versions of the scorer.
 
     Example:
         .. code-block:: python
@@ -58,6 +60,7 @@ class ScorerVersion(_MlflowObject):
         serialized_scorer: str,
         creation_time: int,
         scorer_id: str | None = None,
+        tags: dict[str, str] | None = None,
     ) -> None:
         self._experiment_id = experiment_id
         self._scorer_name = scorer_name
@@ -65,6 +68,7 @@ class ScorerVersion(_MlflowObject):
         self._serialized_scorer = serialized_scorer
         self._creation_time = creation_time
         self._scorer_id = scorer_id
+        self._tags = dict(tags or {})
 
     @property
     def experiment_id(self) -> str:
@@ -142,8 +146,15 @@ class ScorerVersion(_MlflowObject):
         """
         return self._scorer_id
 
+    @property
+    def tags(self) -> dict[str, str]:
+        """The registered scorer's tags, shared across versions."""
+        return self._tags
+
     @classmethod
-    def from_proto(cls, proto: ProtoScorer) -> "ScorerVersion":
+    def from_proto(
+        cls, proto: ProtoScorer, *, tags: dict[str, str] | None = None
+    ) -> "ScorerVersion":
         """
         Create a ScorerVersion instance from a protobuf message.
 
@@ -153,6 +164,7 @@ class ScorerVersion(_MlflowObject):
 
         Args:
             proto: A protobuf message containing scorer version data.
+            tags: Scorer tags from the tracking server response, if present.
 
         Returns:
             ScorerVersion: A new ScorerVersion instance populated with data from the protobuf.
@@ -169,7 +181,14 @@ class ScorerVersion(_MlflowObject):
             serialized_scorer=proto.serialized_scorer,
             creation_time=proto.creation_time,
             scorer_id=proto.scorer_id if proto.HasField("scorer_id") else None,
+            tags=tags,
         )
+
+    @classmethod
+    def _from_json(cls, data: dict[str, Any]) -> "ScorerVersion":
+        proto = ProtoScorer()
+        parse_dict(data, proto)
+        return cls.from_proto(proto, tags=data.get("tags"))
 
     def to_proto(self) -> ProtoScorer:
         """

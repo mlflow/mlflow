@@ -828,6 +828,15 @@ CREATE TABLE review_queue_users (
 )
 
 
+CREATE TABLE scorer_tags (
+	scorer_id VARCHAR(36) COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
+	key VARCHAR(250) COLLATE "SQL_Latin1_General_CP1_CS_AS" NOT NULL,
+	value VARCHAR COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
+	CONSTRAINT scorer_tag_pk PRIMARY KEY (scorer_id, key),
+	CONSTRAINT fk_scorer_tags_scorer_id FOREIGN KEY(scorer_id) REFERENCES scorers (scorer_id) ON DELETE CASCADE
+)
+
+
 CREATE TABLE scorer_versions (
 	scorer_id VARCHAR(36) COLLATE "SQL_Latin1_General_CP1_CI_AS" NOT NULL,
 	scorer_version INTEGER NOT NULL,

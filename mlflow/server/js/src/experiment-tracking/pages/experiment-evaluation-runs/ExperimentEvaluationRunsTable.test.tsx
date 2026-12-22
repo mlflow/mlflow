@@ -21,6 +21,7 @@ import type { RunEntityWithChildren } from '../../types';
 import { RunGroupingMode } from '../../components/experiment-page/utils/experimentPage.row-types';
 import Routes from '../../routes';
 import { TestRouter, testRoute } from '../../../common/utils/RoutingTestUtils';
+import { EVAL_RUN_QUALITY_CRITERIA_RUN_TAG_KEY } from './EvalRunQualityCriteria';
 
 // Capture the columns passed to useReactTable
 let capturedTableOptions: TableOptions<any> | undefined;
@@ -199,6 +200,64 @@ const renderTable = ({
   const result = render(table(data));
   return { ...result, rerenderWithData: (nextData: RunEntityOrGroupData[]) => result.rerender(table(nextData)) };
 };
+
+describe('ExperimentEvaluationRunsTable quality', () => {
+  const makeQualityRun = (id: string, accuracy?: number) => {
+    const run = accuracy === undefined ? makeRun(id) : withAccuracy(id, accuracy);
+    return {
+      ...run,
+      data: {
+        ...run.data,
+        tags: [
+          {
+            key: EVAL_RUN_QUALITY_CRITERIA_RUN_TAG_KEY,
+            value: JSON.stringify({
+              schemaVersion: 1,
+              revision: 'revision-1',
+              rules: [{ metricKey: 'accuracy', comparator: 'GTE', threshold: 0.9 }],
+            }),
+          },
+        ],
+      },
+    };
+  };
+  const qualityRun = makeQualityRun('quality', 0.7);
+
+  test('shows per-run quality and the metric target in the new table', () => {
+    renderTable({
+      data: [qualityRun, makeRun('unconfigured')],
+      enableNewEvalRunsUi: true,
+      uniqueColumns: [metricColumn],
+    });
+
+    expect(screen.getByText('Quality')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Does not meet quality criteria: accuracy' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Misses target. Value: 0.7. Target: ≥ 0.9.' })).toBeInTheDocument();
+    expect(screen.getByText('Not set')).toBeInTheDocument();
+  });
+
+  test('sorts configured runs together in both directions', () => {
+    renderTable({
+      data: [makeRun('unconfigured'), makeQualityRun('passes', 0.95), makeQualityRun('missing'), qualityRun],
+      enableNewEvalRunsUi: true,
+    });
+    const runOrder = () =>
+      screen.getAllByText(/^Run (unconfigured|passes|missing|quality)$/).map((node) => node.textContent);
+
+    act(() => capturedTableOptions!.onSortingChange?.([{ id: EvalRunsTableColumnId.quality, desc: false }]));
+    expect(runOrder()).toEqual(['Run quality', 'Run missing', 'Run passes', 'Run unconfigured']);
+
+    act(() => capturedTableOptions!.onSortingChange?.([{ id: EvalRunsTableColumnId.quality, desc: true }]));
+    expect(runOrder()).toEqual(['Run unconfigured', 'Run passes', 'Run missing', 'Run quality']);
+  });
+
+  test('keeps the legacy table layout', () => {
+    renderTable({ data: [qualityRun], uniqueColumns: [metricColumn] });
+
+    expect(screen.queryByText('Quality')).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /Target: ≥ 0.9/ })).not.toBeInTheDocument();
+  });
+});
 
 describe('ExperimentEvaluationRunsTable baseline', () => {
   beforeEach(() => {
@@ -656,31 +715,60 @@ describe('ExperimentEvaluationRunsTable dataset cell', () => {
     expect(screen.queryByRole('link', { name: /View dataset/ })).not.toBeInTheDocument();
   });
 
-  test('links to the evaluation dataset from the hover card when the input came from one', async () => {
+  test.each([true, false])('selects the logged dataset with the new UI flag set to %s', async (enableNewEvalRunsUi) => {
+    const setSelectedDatasetWithRun = jest.fn();
+    const tags = [{ key: 'mlflow.data.context', value: 'eval' }];
     const run = makeRun('run-1', {
       inputs: {
         datasetInputs: [
           {
+            dataset: { digest: 'inline', name: 'dataset', profile: '', schema: '', source: '{}', sourceType: 'code' },
+            tags: [],
+          },
+          {
             dataset: {
-              digest: 'd1',
+              digest: 'stored-version',
               name: 'golden-set',
               profile: '',
               schema: '',
               source: JSON.stringify({ dataset_id: 'd-123' }),
               sourceType: 'mlflow_evaluation_dataset',
             },
-            tags: [],
+            tags,
           },
         ],
         modelInputs: [],
       },
     } as Partial<RunEntityWithChildren>);
-    renderTable({ data: [run], enableNewEvalRunsUi: true });
+    renderTable({
+      data: [run],
+      enableNewEvalRunsUi,
+      selectedColumns: {
+        ...getEvalRunsBaseSelectionState(enableNewEvalRunsUi),
+        [EvalRunsTableColumnId.datasetVersion]: true,
+      },
+      setSelectedDatasetWithRun,
+    });
+    if (!enableNewEvalRunsUi) {
+      expect(screen.getByText('dataset')).toBeInTheDocument();
+      expect(screen.queryByText('golden-set')).not.toBeInTheDocument();
+      return;
+    }
 
-    await userEvent.hover(screen.getByText('golden-set'));
+    expect(screen.getByText('stored-version')).toBeInTheDocument();
+    expect(screen.queryByText('Unnamed dataset')).not.toBeInTheDocument();
+    const datasetPill = screen.getByText('golden-set');
+    await userEvent.hover(datasetPill);
     const link = await screen.findByRole('link', { name: /View dataset/ });
     expect(link).toHaveAttribute('href', Routes.getExperimentPageDatasetDetailRoute('exp-1', 'd-123'));
     expect(link).toHaveAttribute('target', '_blank');
+
+    await userEvent.click(datasetPill);
+    expect(setSelectedDatasetWithRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        datasetWithTags: expect.objectContaining({ dataset: expect.objectContaining({ name: 'golden-set' }), tags }),
+      }),
+    );
   });
 
   test('flag off: the dataset pill keeps the name-only tooltip', async () => {
@@ -818,7 +906,8 @@ describe('ExperimentEvaluationRunsTable column sizing', () => {
     expect(tableWithSizes).not.toBeNull();
     // The checkbox column is index 0; Run Name follows it.
     expect(tableWithSizes!.style.getPropertyValue('--eval-runs-table-column-1')).toBe('333px');
-    expect(tableWithSizes!.style.getPropertyValue('--eval-runs-table-column-2')).toBe('100px');
+    expect(tableWithSizes!.style.getPropertyValue('--eval-runs-table-column-2')).toBe('130px');
+    expect(tableWithSizes!.style.getPropertyValue('--eval-runs-table-column-3')).toBe('100px');
   });
 
   test('flag on: columns become resizable and are seeded with shared size specs', () => {

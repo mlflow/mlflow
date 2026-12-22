@@ -5,7 +5,7 @@ import { AutoSizer, Grid } from 'react-virtualized';
 import { Link } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 import Routes from '@mlflow/mlflow/src/experiment-tracking/routes';
 import Utils from '@mlflow/mlflow/src/common/utils/Utils';
-import { Tooltip, useDesignSystemTheme } from '@databricks/design-system';
+import { ChartLineIcon, Tooltip, useDesignSystemTheme } from '@databricks/design-system';
 
 export type CompareRunMetricTableRef = {
   setScrollLeft: (scrollLeft: number) => void;
@@ -48,27 +48,17 @@ export const CompareRunMetricTable = forwardRef<CompareRunMetricTableRef, Compar
       [hoveredSet],
     );
 
-    const addHoveredEntry = useCallback(
-      (row: number, column: number) => {
-        setHoveredSet((previous) => {
-          if (!isHovered(row, column)) {
-            return [...previous, { row, column }];
-          } else {
-            return previous;
-          }
-        });
-      },
-      [setHoveredSet, isHovered],
-    );
+    const addHoveredEntry = useCallback((row: number, column: number) => {
+      setHoveredSet((previous) =>
+        previous.some((entry) => entry.row === row && entry.column === column)
+          ? previous
+          : [...previous, { row, column }],
+      );
+    }, []);
 
-    const removeHoveredEntry = useCallback(
-      (row: number, column: number) => {
-        setHoveredSet((previous) => {
-          return previous.filter((e) => e.row !== row || e.column !== column);
-        });
-      },
-      [setHoveredSet],
-    );
+    const removeHoveredEntry = useCallback((row: number, column: number) => {
+      setHoveredSet((previous) => previous.filter((entry) => entry.row !== row || entry.column !== column));
+    }, []);
 
     const synchronize = useCallback(() => {
       if (headerRef.current && bodyRef.current) {
@@ -107,8 +97,9 @@ export const CompareRunMetricTable = forwardRef<CompareRunMetricTableRef, Compar
         <CompareRunMetricTableHeaderCell
           key={key}
           style={style}
-          onMouseEnter={() => addHoveredEntry(rowIndex, 0)}
-          onMouseLeave={() => removeHoveredEntry(rowIndex, 0)}
+          rowIndex={rowIndex}
+          onMouseEnter={addHoveredEntry}
+          onMouseLeave={removeHoveredEntry}
           highlightDiff={props.metricRows[rowIndex].highlightDiff}
           metricRowKey={props.metricRows[rowIndex].key}
           metricPageRoute={Routes.getMetricPageRoute(
@@ -138,8 +129,10 @@ export const CompareRunMetricTable = forwardRef<CompareRunMetricTableRef, Compar
         <CompareRunMetricTableBodyCell
           key={key}
           style={style}
-          onMouseEnter={() => addHoveredEntry(rowIndex, columnIndex + 1)}
-          onMouseLeave={() => removeHoveredEntry(rowIndex, columnIndex + 1)}
+          rowIndex={rowIndex}
+          columnIndex={columnIndex}
+          onMouseEnter={addHoveredEntry}
+          onMouseLeave={removeHoveredEntry}
           formattedMetric={Utils.formatMetric(props.metricRows[rowIndex].values[columnIndex])}
           highlightDiff={props.metricRows[rowIndex].highlightDiff}
           rowHovered={isHovered(rowIndex, undefined)}
@@ -201,17 +194,18 @@ export const CompareRunMetricTable = forwardRef<CompareRunMetricTableRef, Compar
 );
 
 interface CompareRunMetricTableHeaderCellProps {
-  key: string;
+  rowIndex: number;
   style: React.CSSProperties;
   highlightDiff: boolean;
   metricRowKey: string;
   metricPageRoute: string;
-  onMouseEnter: () => void;
-  onMouseLeave: () => void;
+  onMouseEnter: (row: number, column: number) => void;
+  onMouseLeave: (row: number, column: number) => void;
 }
 
-function CompareRunMetricTableHeaderCell({
-  key,
+// react-virtualized clones cached cells while scrolling; memo preserves unchanged cells.
+const CompareRunMetricTableHeaderCell = React.memo(function CompareRunMetricTableHeaderCell({
+  rowIndex,
   style,
   highlightDiff,
   metricRowKey,
@@ -222,10 +216,9 @@ function CompareRunMetricTableHeaderCell({
   const { theme } = useDesignSystemTheme();
   return (
     <div
-      key={key}
       style={style}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
+      onMouseEnter={() => onMouseEnter(rowIndex, 0)}
+      onMouseLeave={() => onMouseLeave(rowIndex, 0)}
       css={{
         overflow: 'hidden',
         overflowWrap: 'break-word',
@@ -243,24 +236,27 @@ function CompareRunMetricTableHeaderCell({
         title="Plot chart"
       >
         {metricRowKey}
-        <i className="fa fa-chart-line" css={{ paddingLeft: '6px' }} />
+        <ChartLineIcon css={{ paddingLeft: '6px' }} />
       </Link>
     </div>
   );
-}
+});
 
 interface CompareRunMetricTableBodyCellProps {
-  key: string;
+  rowIndex: number;
+  columnIndex: number;
   style: React.CSSProperties;
   formattedMetric: string;
   highlightDiff: boolean;
   rowHovered: boolean;
-  onMouseEnter: () => void;
-  onMouseLeave: () => void;
+  onMouseEnter: (row: number, column: number) => void;
+  onMouseLeave: (row: number, column: number) => void;
 }
 
-function CompareRunMetricTableBodyCell({
-  key,
+// react-virtualized clones cached cells while scrolling; memo preserves unchanged cells.
+const CompareRunMetricTableBodyCell = React.memo(function CompareRunMetricTableBodyCell({
+  rowIndex,
+  columnIndex,
   style,
   formattedMetric,
   highlightDiff,
@@ -271,10 +267,9 @@ function CompareRunMetricTableBodyCell({
   const { theme } = useDesignSystemTheme();
   return (
     <div
-      key={key}
       style={style}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
+      onMouseEnter={() => onMouseEnter(rowIndex, columnIndex + 1)}
+      onMouseLeave={() => onMouseLeave(rowIndex, columnIndex + 1)}
       css={{
         overflow: 'hidden',
         textOverflow: 'ellipsis',
@@ -299,4 +294,4 @@ function CompareRunMetricTableBodyCell({
       </Tooltip>
     </div>
   );
-}
+});
