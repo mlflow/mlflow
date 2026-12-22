@@ -61,6 +61,35 @@ Global___UCSchemaLocation: _TypeAlias = UCSchemaLocation  # noqa: Y015
 class UcTablePrefixLocation(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
+    class _AttachmentVolumeSkipReason:
+        ValueType = _typing.NewType("ValueType", _builtins.int)
+        V: _TypeAlias = ValueType  # noqa: Y015
+
+    class _AttachmentVolumeSkipReasonEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[UcTablePrefixLocation._AttachmentVolumeSkipReason.ValueType], _builtins.type):
+        DESCRIPTOR: _descriptor.EnumDescriptor
+        ATTACHMENT_VOLUME_SKIP_REASON_UNSPECIFIED: UcTablePrefixLocation._AttachmentVolumeSkipReason.ValueType  # 0
+        MISSING_CREATE_VOLUME_PERMISSION: UcTablePrefixLocation._AttachmentVolumeSkipReason.ValueType  # 1
+        """The caller doesn't have `CREATE VOLUME` on the location's schema."""
+        DEFAULT_VOLUME_NAME_TAKEN: UcTablePrefixLocation._AttachmentVolumeSkipReason.ValueType  # 2
+        """A volume with the default name already exists in the schema, and MLflow didn't create it."""
+        ATTACHMENT_VOLUME_NOT_ACCESSIBLE: UcTablePrefixLocation._AttachmentVolumeSkipReason.ValueType  # 3
+        """The volume passed in `attachment_volume` doesn't exist or isn't a
+        `<catalog>.<schema>.<volume>` name, or the caller can't read the attachment volume.
+        """
+
+    class AttachmentVolumeSkipReason(_AttachmentVolumeSkipReason, metaclass=_AttachmentVolumeSkipReasonEnumTypeWrapper):
+        """Why an attachment volume couldn't be set up for a location."""
+
+    ATTACHMENT_VOLUME_SKIP_REASON_UNSPECIFIED: UcTablePrefixLocation.AttachmentVolumeSkipReason.ValueType  # 0
+    MISSING_CREATE_VOLUME_PERMISSION: UcTablePrefixLocation.AttachmentVolumeSkipReason.ValueType  # 1
+    """The caller doesn't have `CREATE VOLUME` on the location's schema."""
+    DEFAULT_VOLUME_NAME_TAKEN: UcTablePrefixLocation.AttachmentVolumeSkipReason.ValueType  # 2
+    """A volume with the default name already exists in the schema, and MLflow didn't create it."""
+    ATTACHMENT_VOLUME_NOT_ACCESSIBLE: UcTablePrefixLocation.AttachmentVolumeSkipReason.ValueType  # 3
+    """The volume passed in `attachment_volume` doesn't exist or isn't a
+    `<catalog>.<schema>.<volume>` name, or the caller can't read the attachment volume.
+    """
+
     CATALOG_NAME_FIELD_NUMBER: _builtins.int
     SCHEMA_NAME_FIELD_NUMBER: _builtins.int
     TABLE_PREFIX_FIELD_NUMBER: _builtins.int
@@ -69,6 +98,9 @@ class UcTablePrefixLocation(_message.Message):
     METRICS_TABLE_NAME_FIELD_NUMBER: _builtins.int
     LOCATION_ID_FIELD_NUMBER: _builtins.int
     ANNOTATIONS_TABLE_NAME_FIELD_NUMBER: _builtins.int
+    ATTACHMENT_VOLUME_FIELD_NUMBER: _builtins.int
+    ENABLE_ATTACHMENTS_FIELD_NUMBER: _builtins.int
+    ATTACHMENT_VOLUME_SKIP_REASON_FIELD_NUMBER: _builtins.int
     catalog_name: _builtins.str
     schema_name: _builtins.str
     table_prefix: _builtins.str
@@ -77,6 +109,21 @@ class UcTablePrefixLocation(_message.Message):
     metrics_table_name: _builtins.str
     location_id: _builtins.str
     annotations_table_name: _builtins.str
+    attachment_volume: _builtins.str
+    """The full name (`<catalog>.<schema>.<volume>`) of the Unity Catalog volume where MLflow
+    stores media that traces in this location refer to, such as images and PDFs. When creating
+    the location or linking an experiment to it, set this to use an existing volume instead of
+    the default one. Empty when the location has no attachment volume.
+    """
+    enable_attachments: _builtins.bool
+    """Whether to set up an attachment volume when creating the location or linking an experiment
+    to it. Defaults to true. When false, media stays inline in the trace data. Input only.
+    """
+    attachment_volume_skip_reason: Global___UcTablePrefixLocation.AttachmentVolumeSkipReason.ValueType
+    """Why the location has no attachment volume when one was requested but couldn't be set up.
+    Creating the location or linking the experiment still succeeds, and media stays inline in
+    the trace data until attachments are enabled. Output only.
+    """
     def __init__(
         self,
         *,
@@ -88,10 +135,13 @@ class UcTablePrefixLocation(_message.Message):
         metrics_table_name: _builtins.str | None = ...,
         location_id: _builtins.str | None = ...,
         annotations_table_name: _builtins.str | None = ...,
+        attachment_volume: _builtins.str | None = ...,
+        enable_attachments: _builtins.bool | None = ...,
+        attachment_volume_skip_reason: Global___UcTablePrefixLocation.AttachmentVolumeSkipReason.ValueType | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["annotations_table_name", b"annotations_table_name", "catalog_name", b"catalog_name", "location_id", b"location_id", "logs_table_name", b"logs_table_name", "metrics_table_name", b"metrics_table_name", "schema_name", b"schema_name", "spans_table_name", b"spans_table_name", "table_prefix", b"table_prefix"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["annotations_table_name", b"annotations_table_name", "attachment_volume", b"attachment_volume", "attachment_volume_skip_reason", b"attachment_volume_skip_reason", "catalog_name", b"catalog_name", "enable_attachments", b"enable_attachments", "location_id", b"location_id", "logs_table_name", b"logs_table_name", "metrics_table_name", b"metrics_table_name", "schema_name", b"schema_name", "spans_table_name", b"spans_table_name", "table_prefix", b"table_prefix"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["annotations_table_name", b"annotations_table_name", "catalog_name", b"catalog_name", "location_id", b"location_id", "logs_table_name", b"logs_table_name", "metrics_table_name", b"metrics_table_name", "schema_name", b"schema_name", "spans_table_name", b"spans_table_name", "table_prefix", b"table_prefix"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["annotations_table_name", b"annotations_table_name", "attachment_volume", b"attachment_volume", "attachment_volume_skip_reason", b"attachment_volume_skip_reason", "catalog_name", b"catalog_name", "enable_attachments", b"enable_attachments", "location_id", b"location_id", "logs_table_name", b"logs_table_name", "metrics_table_name", b"metrics_table_name", "schema_name", b"schema_name", "spans_table_name", b"spans_table_name", "table_prefix", b"table_prefix"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -1078,12 +1128,21 @@ class LinkTraceLocation(_message.Message):
     class Response(_message.Message):
         DESCRIPTOR: _descriptor.Descriptor
 
+        UC_TABLE_PREFIX_FIELD_NUMBER: _builtins.int
+        @_builtins.property
+        def uc_table_prefix(self) -> Global___UcTablePrefixLocation:
+            """The UC table prefix location the experiment is now linked to, with its attachment volume or
+            the reason it has none. Empty when linking a UC schema location.
+            """
+
         def __init__(
             self,
+            *,
+            uc_table_prefix: Global___UcTablePrefixLocation | None = ...,
         ) -> None: ...
-        _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+        _HasFieldArgType: _TypeAlias = _typing.Literal["uc_table_prefix", b"uc_table_prefix"]  # noqa: Y015
         def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-        _ClearFieldArgType: _TypeAlias = _Never  # noqa: Y015
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["uc_table_prefix", b"uc_table_prefix"]  # noqa: Y015
         def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
         def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -1111,6 +1170,54 @@ class LinkTraceLocation(_message.Message):
     def WhichOneof(self, oneof_group: _WhichOneofArgType_location) -> _WhichOneofReturnType_location | None: ...
 
 Global___LinkTraceLocation: _TypeAlias = LinkTraceLocation  # noqa: Y015
+
+@_typing.final
+class EnableAttachments(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    @_typing.final
+    class Response(_message.Message):
+        DESCRIPTOR: _descriptor.Descriptor
+
+        UC_TABLE_PREFIX_FIELD_NUMBER: _builtins.int
+        @_builtins.property
+        def uc_table_prefix(self) -> Global___UcTablePrefixLocation:
+            """The experiment's trace location, with its attachment volume."""
+
+        def __init__(
+            self,
+            *,
+            uc_table_prefix: Global___UcTablePrefixLocation | None = ...,
+        ) -> None: ...
+        _HasFieldArgType: _TypeAlias = _typing.Literal["uc_table_prefix", b"uc_table_prefix"]  # noqa: Y015
+        def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+        _ClearFieldArgType: _TypeAlias = _typing.Literal["uc_table_prefix", b"uc_table_prefix"]  # noqa: Y015
+        def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+        def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+    NAME_FIELD_NUMBER: _builtins.int
+    ATTACHMENT_VOLUME_FIELD_NUMBER: _builtins.int
+    name: _builtins.str
+    """The experiment to enable attachments for.
+    Format: `experiments/{experiment_id}`
+    """
+    attachment_volume: _builtins.str
+    """The full name (`<catalog>.<schema>.<volume>`) of an existing Unity Catalog volume to use
+    instead of the location's default attachment volume.
+    """
+    def __init__(
+        self,
+        *,
+        name: _builtins.str | None = ...,
+        attachment_volume: _builtins.str | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["attachment_volume", b"attachment_volume", "name", b"name"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["attachment_volume", b"attachment_volume", "name", b"name"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___EnableAttachments: _TypeAlias = EnableAttachments  # noqa: Y015
 
 @_typing.final
 class Assessment(_message.Message):
