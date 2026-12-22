@@ -1,5 +1,5 @@
 import { jest, describe, beforeEach, afterEach, it, expect } from '@jest/globals';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
@@ -32,7 +32,7 @@ describe('ModelTraceExplorerOSSNotebookRenderer', () => {
     Object.defineProperty(window, 'location', {
       configurable: true,
       writable: true,
-      value: new URL('http://localhost:5000/?trace_id=1&experiment_id=1'),
+      value: new URL('http://localhost:5000/?trace_id=1&trace_id=2&experiment_id=1&experiment_id=1'),
     });
 
     jest.mocked(getTraceArtifact).mockResolvedValue(MOCK_TRACE);
@@ -78,5 +78,29 @@ describe('ModelTraceExplorerOSSNotebookRenderer', () => {
     // falls back to the full trace list. `selectedEvaluationId` is kept for the legacy table.
     expect(href).toContain('selectedEvaluationId=1');
     expect(href).toContain('traceId=1');
+  });
+
+  it('clears the previous trace when fetching the next page fails', async () => {
+    jest.mocked(getTraceArtifact).mockResolvedValueOnce(MOCK_TRACE).mockResolvedValueOnce('Synthetic artifact missing');
+    const queryClient = new QueryClient();
+
+    render(
+      <IntlProvider locale="en">
+        <DesignSystemProvider>
+          <QueryClientProvider client={queryClient}>
+            <ModelTraceExplorerOSSNotebookRenderer />
+          </QueryClientProvider>
+        </DesignSystemProvider>
+      </IntlProvider>,
+    );
+
+    expect(await screen.findByText('document-qa-chain')).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('2'));
+
+    expect(await screen.findByText('Synthetic artifact missing')).toBeInTheDocument();
+    expect(getTraceArtifact).toHaveBeenLastCalledWith('2');
+    expect(screen.getByText(/An error occurred while attempting to fetch trace data \(ID: 2\)/)).toBeInTheDocument();
+    expect(screen.queryByText('document-qa-chain')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View in MLflow UI' })).not.toBeInTheDocument();
   });
 });
