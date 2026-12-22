@@ -1,10 +1,14 @@
+import json
 import logging
 import os
 from typing import Any
 
 import mlflow
 from mlflow.client import MlflowClient
+from mlflow.entities._job import Job
+from mlflow.entities._job_status import JobStatus
 from mlflow.entities.run_status import RunStatus
+from mlflow.entities.view_type import ViewType
 from mlflow.environment_variables import (
     _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN,
     MLFLOW_SERVER_JUDGE_INVOKE_MAX_WORKERS,
@@ -26,6 +30,7 @@ from mlflow.genai.discovery.constants import (
 )
 from mlflow.genai.discovery.pipeline import discover_issues
 from mlflow.genai.discovery.sampling import sample_traces
+from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
 from mlflow.server.jobs import job
 from mlflow.server.jobs.utils import MLFLOW_SERVER_JOB_ID_ENV_VAR
 from mlflow.store.tracking import MAX_TRACE_LINKS_PER_REQUEST
@@ -621,3 +626,69 @@ def run_scheduled_issue_detection_job(
     if checkpoint := advance_checkpoint(newest, run_id=run_id):
         write_detection_checkpoint(client, experiment_id, checkpoint)
     return result | {"traces_in_window": len(traces), "run_id": run_id}
+
+
+def _uses_backend_store() -> bool:
+    """Whether this process writes detection runs directly to the server's backend store."""
+    return bool(os.environ.get(BACKEND_STORE_URI_ENV_VAR))
+
+
+_ISSUE_DETECTION_JOB_NAMES = {
+    invoke_issue_detection_job._job_fn_metadata.name,
+    run_scheduled_issue_detection_job._job_fn_metadata.name,
+}
+
+
+def _runs_of_job(client: MlflowClient, job: Job) -> list[str]:
+    """The detection runs ``job`` ended up writing to."""
+    params = json.loads(job.params)
+    # An ad hoc job is handed the run it fills in. A scheduled job creates its own and tags it
+    # with the job, and may have created none yet if it was cancelled while still queued.
+    if run_id := params.get("run_id"):
+        return [run_id]
+    runs = client.search_runs(
+        experiment_ids=[params["experiment_id"]],
+        filter_string=f"tags.`{MLFLOW_ISSUE_DETECTION_JOB_ID}` = '{job.job_id}'",
+        run_view_type=ViewType.ALL,
+    )
+    return [run.info.run_id for run in runs]
+
+
+def end_cancelled_detection_run(job: Job) -> None:
+    """Finalize a cancellation only after its worker has stopped, or before it started."""
+    if job.status == JobStatus.CANCELED:
+        finalize_detection_job(job, only_active=True)
+
+
+def detection_job_needs_reconciliation(job: Job) -> bool:
+    if job.job_name not in _ISSUE_DETECTION_JOB_NAMES or not _uses_backend_store():
+        return False
+    client = MlflowClient(tracking_uri=os.environ[BACKEND_STORE_URI_ENV_VAR])
+    run_ids = _runs_of_job(client, job)
+    # A scheduled worker may have been interrupted before it created its run.
+    return not run_ids or any(
+        client.get_run(run_id).info.status in ("RUNNING", "SCHEDULED") for run_id in run_ids
+    )
+
+
+def finalize_detection_job(job: Job, *, only_active: bool = False) -> None:
+    """Reconcile an active detection run after its worker has stopped."""
+    if job.job_name not in _ISSUE_DETECTION_JOB_NAMES or not JobStatus.is_finalized(job.status):
+        return
+    if not _uses_backend_store():
+        return
+    try:
+        client = MlflowClient(tracking_uri=os.environ[BACKEND_STORE_URI_ENV_VAR])
+        for run_id in _runs_of_job(client, job):
+            active = client.get_run(run_id).info.status in ("RUNNING", "SCHEDULED")
+            if only_active and not active:
+                continue
+            if active:
+                if job.status == JobStatus.CANCELED:
+                    client.set_terminated(run_id, RunStatus.to_string(RunStatus.KILLED))
+                else:
+                    _record_failure(
+                        client, run_id, RuntimeError("Issue detection worker did not complete")
+                    )
+    except Exception:
+        _logger.warning("Could not finalize the detection run of job %s", job.job_id, exc_info=True)

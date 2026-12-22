@@ -274,15 +274,16 @@ class AbstractJobStore(ABC):
         """
 
     @abstractmethod
-    def cancel_job(self, job_id: str) -> Job:
+    def cancel_job(self, job_id: str, *, pending_only: bool = False) -> Job | None:
         """
         Cancel a job by its ID.
 
         Args:
             job_id: The ID of the job to cancel
+            pending_only: Cancel only if no runner has claimed the job.
 
         Returns:
-            Job entity
+            Job entity, or None if ``pending_only`` and the job is no longer pending.
 
         Raises:
             MlflowException: If job with the given ID is not found

@@ -787,15 +787,16 @@ class SqlAlchemyJobStore(AbstractJobStore):
 
             return ids_to_delete
 
-    def cancel_job(self, job_id: str) -> Job:
+    def cancel_job(self, job_id: str, *, pending_only: bool = False) -> Job | None:
         """
         Cancel a job by its ID.
 
         Args:
             job_id: The ID of the job to cancel
+            pending_only: Cancel only if no runner has claimed the job.
 
         Returns:
-            Job entity
+            Job entity, or None if ``pending_only`` and the job is no longer pending.
 
         Raises:
             MlflowException: If job with the given ID is not found
@@ -806,11 +807,15 @@ class SqlAlchemyJobStore(AbstractJobStore):
                 self._conditional_status_update(
                     session,
                     job_id,
-                    (JobStatus.PENDING, JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY),
+                    (JobStatus.PENDING,)
+                    if pending_only
+                    else (JobStatus.PENDING, JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY),
                     self._terminal_update_values(JobStatus.CANCELED, None, update_time),
                 )
                 != JobUpdateStatus.APPLIED
             ):
+                if pending_only:
+                    return None
                 self._raise_invalid_transition(
                     session,
                     job_id,

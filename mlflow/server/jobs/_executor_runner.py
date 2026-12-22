@@ -34,6 +34,10 @@ from mlflow.environment_variables import (
     MLFLOW_JOB_DEFAULT_EXECUTOR_BACKEND,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.genai.discovery.constants import (
+    INVOKE_ISSUE_DETECTION_JOB_NAME,
+    SCHEDULED_ISSUE_DETECTION_JOB_NAME,
+)
 from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE, ErrorCode
 from mlflow.server.constants import (
     BACKEND_STORE_URI_ENV_VAR,
@@ -278,7 +282,11 @@ def _execute_claimed_job(
     The exclusivity lock is released at the re-pend via ``on_transient_release``; the retry backoff
     itself is enforced by the store (``next_attempt_at``), not by the caller of this function.
     """
-    from mlflow.server.jobs.utils import _load_function, get_job_fn_fullname
+    from mlflow.server.jobs.utils import (
+        _finalize_issue_detection_job,
+        _load_function,
+        get_job_fn_fullname,
+    )
 
     fn_fullname = get_job_fn_fullname(job.job_name)
     function = _load_function(fn_fullname)
@@ -290,6 +298,7 @@ def _execute_claimed_job(
     # executor (there is no backend job yet). Check the store here so such a job is not started at
     # all; the row is already terminal CANCELED, so there is nothing to record.
     if job_store.get_job(job.job_id).status == JobStatus.CANCELED:
+        _finalize_issue_detection_job(job_store, job.job_id, job.job_name)
         return None
 
     backend = _job_backend(job)
@@ -321,9 +330,12 @@ def _execute_claimed_job(
             on_submitted()
         result = executor.wait_for_job(job.job_id)
     _logger.info(f"Executor engine job {job.job_id} finished with status {result.status.value}")
-    return _record_result(
-        job_store, job.job_id, job.job_name, result, on_transient_release=on_transient_release
-    )
+    try:
+        return _record_result(
+            job_store, job.job_id, job.job_name, result, on_transient_release=on_transient_release
+        )
+    finally:
+        _finalize_issue_detection_job(job_store, job.job_id, job.job_name)
 
 
 def _max_workers_for(job_name: str) -> int:
@@ -336,10 +348,10 @@ def _max_workers_for(job_name: str) -> int:
 
 @dataclass
 class _InFlightJob:
-    """Bookkeeping for a claimed job while its worker thread runs."""
+    """Bookkeeping for backend work, including work whose monitoring thread failed."""
 
     workspace: str | None
-    thread: threading.Thread
+    thread: threading.Thread | None
     # The executor running this job (the backend it was assigned at submission), so cancellations
     # are forwarded to the right backend.
     executor: AbstractJobExecutor
@@ -349,6 +361,7 @@ class _InFlightJob:
     # Set once a store-side cancellation has been successfully forwarded to the executor, so it is
     # forwarded at most once (AbstractJobExecutor.cancel_job is not required to be idempotent).
     cancel_forwarded: bool = False
+    monitoring_failed: bool = False
     # The exclusive lock this job holds while it runs, released when the worker finishes. None for
     # a non-exclusive job.
     job_lock: JobLock | None = None
@@ -459,6 +472,22 @@ class _JobScheduler:
         self._forward_cancellations()
         return self._schedule_pending()
 
+    def _track_cancellation_recovery(self, job: Job, workspace: str | None) -> None:
+        if (executor := self._executors.get(_job_backend(job))) is None:
+            _logger.error("Cannot reconcile canceled job %s: its backend is not served", job.job_id)
+            return
+        with self._in_flight_lock:
+            self._in_flight.setdefault(
+                job.job_id,
+                _InFlightJob(
+                    workspace=workspace,
+                    thread=None,
+                    executor=executor,
+                    submitted=True,
+                    monitoring_failed=True,
+                ),
+            )
+
     def _forward_cancellations(self) -> None:
         with self._in_flight_lock:
             snapshot = list(self._in_flight.items())
@@ -466,7 +495,7 @@ class _JobScheduler:
             # Only forward once the job has reached the executor and not already forwarded. Before
             # submission there is no backend job to cancel; the worker's own pre-submit check
             # (see _execute_claimed_job) handles a cancel that arrives in that window.
-            if not handle.submitted or handle.cancel_forwarded:
+            if not handle.submitted or (handle.cancel_forwarded and not handle.monitoring_failed):
                 continue
             try:
                 with ServerWorkspaceContext(handle.workspace):
@@ -480,20 +509,32 @@ class _JobScheduler:
                 # Stop the still-running job so it cannot keep performing side effects after the
                 # caller cancelled it. The worker's wait_for_job then returns and _record_result
                 # skips the already-CANCELED row.
-                handle.executor.cancel_job(job_id)
+                if not handle.cancel_forwarded:
+                    handle.executor.cancel_job(job_id)
+                    with self._in_flight_lock:
+                        handle.cancel_forwarded = True
+                if handle.monitoring_failed:
+                    results = handle.executor.recover_jobs([job_id])
+                    if not any(
+                        result.job_id == job_id and result.action in ("requeue", "fail")
+                        for result in results
+                    ):
+                        continue
+                    from mlflow.genai.discovery.job import finalize_detection_job
+
+                    with ServerWorkspaceContext(handle.workspace):
+                        finalize_detection_job(self._job_store.get_job(job_id), only_active=True)
+                    with self._in_flight_lock:
+                        self._in_flight.pop(job_id, None)
+                    self._release_lock(handle.job_lock)
+                    continue
             except Exception:
-                # Leave cancel_forwarded false so the next tick retries rather than letting the
-                # canceled job run to normal completion. Log every failure: a repeated failure may
-                # differ each time, so silencing later ones could hide something useful.
+                # Retry cancellation until forwarded, then retry recovery until shutdown is
+                # confirmed. A failed monitor must not strand the canceled run.
                 _logger.exception(
-                    "Failed to forward cancellation to executor for %s; retrying next tick", job_id
+                    "Failed to stop or reconcile canceled job %s; retrying next tick", job_id
                 )
                 continue
-            with self._in_flight_lock:
-                # cancel_job may already have unblocked the worker, whose finally pops _in_flight;
-                # only record on the live handle so a finished job's id is not left behind.
-                if (live := self._in_flight.get(job_id)) is not None:
-                    live.cancel_forwarded = True
 
     def _schedule_pending(self) -> int:
         from mlflow.server.jobs.utils import _workspace_contexts_for_recovery
@@ -621,12 +662,15 @@ class _JobScheduler:
         Cancellation is terminal and does NOT requeue or preserve the work item; correctness
         depends on the scheduler's level-triggered discovery recreating a fresh PENDING job later
         if the work is still needed. The job was claimed (RUNNING) but no backend work
-        was submitted, so cancelling moves it to CANCELED without anything having run. Runs inside
-        the caller's workspace context.
+        was submitted on this attempt. A recovered job may already own a detection run from its
+        earlier attempt, whose backend recovery stopped. Runs inside the caller's workspace context.
         """
+        from mlflow.server.jobs.utils import _finalize_issue_detection_job
+
         _logger.info("Skipping job %s - exclusive lock %s already held", job.job_id, lock_key)
         try:
             self._job_store.cancel_job(job.job_id)
+            _finalize_issue_detection_job(self._job_store, job.job_id, job.job_name)
         except Exception:
             # Do not represent a store hiccup as a job failure. Leave the claimed row: nothing
             # renews its lease (no worker started), so recovery reclaims it and a later attempt
@@ -646,11 +690,14 @@ class _JobScheduler:
         transition (the row is no longer RUNNING) or any other error — won't succeed on a retry, so
         it is logged once and not retried.
         """
+        from mlflow.server.jobs.utils import _finalize_issue_detection_job
+
         temporarily_unavailable = ErrorCode.Name(TEMPORARILY_UNAVAILABLE)
         for attempt in (1, 2):
             try:
                 with ServerWorkspaceContext(workspace):
                     self._job_store.fail_job(job_id, error)
+                    _finalize_issue_detection_job(self._job_store, job_id)
                 return
             except MlflowException as e:
                 if attempt == 1 and e.error_code == temporarily_unavailable:
@@ -800,7 +847,17 @@ class _JobScheduler:
             # every replica honors the same delay. The exclusive lock was already released at the
             # re-pend.
             with self._in_flight_lock:
-                handle = self._in_flight.pop(job.job_id, None)
+                handle = self._in_flight.get(job.job_id)
+                if needs_recovery and job.job_name in (
+                    INVOKE_ISSUE_DETECTION_JOB_NAME,
+                    SCHEDULED_ISSUE_DETECTION_JOB_NAME,
+                ):
+                    # Keep forwarding cancellations after the monitor exits. The canceled job
+                    # and its active run also let startup recovery resume this reconciliation.
+                    if handle is not None:
+                        handle.monitoring_failed = True
+                else:
+                    self._in_flight.pop(job.job_id, None)
             # Release the exclusive lock so a later same-key job can run -- EXCEPT when the job is
             # NEEDS_RECOVERY (its backend work may still be running; recovery releases it after
             # confirming termination) or it was already released at the transient re-pend above.
@@ -821,7 +878,9 @@ class _JobScheduler:
         ``timeout`` is a total budget across all workers, not per worker, so shutdown is bounded.
         """
         with self._in_flight_lock:
-            threads = [handle.thread for handle in self._in_flight.values()]
+            threads = [
+                handle.thread for handle in self._in_flight.values() if handle.thread is not None
+            ]
         if timeout is None:
             for thread in threads:
                 thread.join()
@@ -847,7 +906,11 @@ class _JobScheduler:
         acquisition once its holder is terminal or its timeout + grace window elapses.
         """
         with self._in_flight_lock:
-            orphans = [(job_id, handle.workspace) for job_id, handle in self._in_flight.items()]
+            orphans = [
+                (job_id, handle.workspace)
+                for job_id, handle in self._in_flight.items()
+                if not handle.monitoring_failed
+            ]
         if not orphans:
             return
         _logger.warning(
@@ -886,11 +949,13 @@ def run_executor_loop(
     # shutdown that killed daemon workers) so they are re-scheduled instead of stuck. A transient
     # store error here must not crash the runner (same reasoning as the tick loop below): log it
     # and proceed to claim PENDING jobs; the next launch's recovery retries the reset.
+    scheduler = _JobScheduler(job_store, executor, lease_duration, executors=executors)
     try:
-        _recover_orphaned_executor_jobs(job_store, executor, executors=executors)
+        _recover_orphaned_executor_jobs(
+            job_store, executor, executors=executors, scheduler=scheduler
+        )
     except Exception:
         _logger.exception("Executor job recovery failed at startup; continuing.")
-    scheduler = _JobScheduler(job_store, executor, lease_duration, executors=executors)
     try:
         while not stop_event.is_set():
             try:
@@ -915,6 +980,7 @@ def _recover_orphaned_executor_jobs(
     job_store: AbstractJobStore,
     executor: AbstractJobExecutor,
     executors: dict[str, AbstractJobExecutor] | None = None,
+    scheduler: _JobScheduler | None = None,
 ) -> None:
     """Recover jobs left unfinished by a previous server generation.
 
@@ -924,7 +990,8 @@ def _recover_orphaned_executor_jobs(
     the default backend) via ``recover_jobs``, and the returned action is honored: ``requeue``
     resets it to PENDING for the scheduler to re-claim, ``fail`` marks it FAILED, and ``reattach``
     leaves it RUNNING because the executor is still monitoring it. A job assigned a backend this
-    runner does not serve is failed closed.
+    runner does not serve is failed closed. Canceled detection jobs with active runs also go
+    through backend recovery before their runs are reconciled, but are never requeued.
 
     NOTE: with the in-tree ``LocalJobExecutor`` this always resolves to ``requeue`` (its only
     action), and its kill/reap step is a no-op here because a fresh runner has no in-memory record
@@ -958,11 +1025,28 @@ def _recover_orphaned_executor_jobs(
     # run in the right workspace context. recover_jobs itself is workspace-agnostic (it acts on
     # backend job ids), so it is called once per backend for all of that backend's orphans.
     orphaned: list[tuple[Job, str | None]] = []
+
+    def collect(job: Job, workspace: str | None) -> None:
+        if job.status == JobStatus.CANCELED:
+            from mlflow.genai.discovery.job import detection_job_needs_reconciliation
+
+            try:
+                if not detection_job_needs_reconciliation(job):
+                    return
+            except Exception:
+                _logger.exception("Could not check canceled detection job %s", job.job_id)
+                return
+            if scheduler is not None:
+                # Retry on later ticks if the backend is unavailable or has not stopped yet.
+                scheduler._track_cancellation_recovery(job, workspace)
+                return
+        orphaned.append((job, workspace))
+
     _for_each_unfinished_job(
         job_store,
-        [JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY],
+        [JobStatus.RUNNING, JobStatus.NEEDS_RECOVERY, JobStatus.CANCELED],
         launch_ts,
-        lambda job, workspace: orphaned.append((job, workspace)),
+        collect,
     )
     if not orphaned:
         return
@@ -998,6 +1082,14 @@ def _recover_orphaned_executor_jobs(
             # key. A lock left by a crashed holder is reclaimed through normal acquisition instead;
             # a recovered job reacquires its own preserved lock when it is re-claimed.
             try:
+                if job.status == JobStatus.CANCELED:
+                    # A cancellation is terminal in the store, but its backend may have outlived
+                    # the monitoring worker. Never requeue it or end its run before shutdown.
+                    if backend in served and result is not None and action in ("requeue", "fail"):
+                        from mlflow.genai.discovery.job import finalize_detection_job
+
+                        finalize_detection_job(job, only_active=True)
+                    continue
                 if backend not in served:
                     # Fail closed rather than requeue onto a backend the job was not assigned to.
                     job_store.fail_job(job.job_id, _unserved_backend_message(backend, served))

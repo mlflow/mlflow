@@ -489,6 +489,26 @@ def _compute_job_lock_key(
     return _compute_exclusive_lock_key(lock_key_job_name, lock_params)
 
 
+def _finalize_issue_detection_job(
+    job_store: "AbstractJobStore", job_id: str, job_name: str | None = None
+) -> None:
+    if job_name is not None and job_name not in (
+        "invoke_issue_detection",
+        "scheduled_issue_detection",
+    ):
+        return
+    try:
+        job = job_store.get_job(job_id)
+        if job.job_name not in ("invoke_issue_detection", "scheduled_issue_detection"):
+            return
+        # Imported here because detection jobs import this module during registration.
+        from mlflow.genai.discovery.job import finalize_detection_job
+
+        finalize_detection_job(job)
+    except Exception:
+        _logger.warning("Could not finalize issue detection job %s", job_id, exc_info=True)
+
+
 def _exec_job(
     job_id: str,
     workspace: str | None,
@@ -566,6 +586,9 @@ def _exec_job(
             if job_result is None:
                 return
 
+            if job_store.get_job(job_id).status == JobStatus.CANCELED:
+                return
+
             if job_result.succeeded:
                 job_store.finish_job(job_id, job_result.result)
                 return
@@ -601,6 +624,8 @@ def _exec_job(
                     )
             raise
         finally:
+            if job_started:
+                _finalize_issue_detection_job(job_store, job_id, job_name)
             if lock is not None:
                 lock.release()
 
