@@ -5,6 +5,7 @@ from unittest import mock
 
 import pytest
 
+from mlflow import MlflowClient
 from mlflow.entities.run_status import RunStatus
 from mlflow.entities.trace import Trace
 from mlflow.entities.trace_data import TraceData
@@ -25,6 +26,7 @@ from mlflow.genai.discovery.job import (
     run_scheduled_issue_detection_job,
 )
 from mlflow.genai.discovery.sampling import sample_traces
+from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
 from mlflow.server.jobs.utils import MLFLOW_SERVER_JOB_ID_ENV_VAR
 from mlflow.tracing.constant import TraceMetadataKey
 from mlflow.utils.mlflow_tags import (
@@ -679,14 +681,106 @@ def test_a_long_failure_message_is_truncated_rather_than_dropped():
     assert described.endswith("…")
 
 
+@pytest.fixture
+def deliver(monkeypatch):
+    # A job the server runs is handed the backend store's URI; that is what makes it notify.
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, "sqlite:///mlflow.db")
+    with mock.patch(
+        "mlflow.genai.discovery.job.deliver_issue_detection_run_completed_webhook"
+    ) as deliver:
+        yield deliver
+
+
+@pytest.mark.parametrize("window", ["empty", "nothing sampled"])
+def test_an_occurrence_with_nothing_to_analyze_announces_its_run(occurrence, deliver, window):
+    # A quiet window is announced like any other run, so a subscriber can tell it from a
+    # schedule that stopped firing.
+    if window == "empty":
+        occurrence.newest.return_value = None
+    else:
+        occurrence.sample.return_value = []
+
+    with mock.patch("mlflow.genai.discovery.job.issue_detection_run_completed_payload") as build:
+        occurrence.run()
+
+    occurrence.client.get_run.assert_called_once_with("run-scheduled")
+    build.assert_called_once_with(
+        occurrence.client.get_run.return_value,
+        experiment_name=occurrence.client.get_experiment.return_value.name,
+        issues=[],
+        new_issue_ids=[],
+    )
+    deliver.assert_called_once_with(build.return_value, wait=True)
+
+
+def test_a_successful_occurrence_announces_its_run_once(occurrence, deliver):
+    occurrence.run()
+
+    deliver.assert_called_once()
+
+
+def test_a_failed_occurrence_announces_its_run_once(occurrence, deliver):
+    occurrence.discover.side_effect = MlflowException("model unavailable")
+
+    with pytest.raises(MlflowException, match="model unavailable"):
+        occurrence.run()
+
+    deliver.assert_called_once()
+    occurrence.write_checkpoint.assert_not_called()
+
+
 @pytest.mark.parametrize("stage", ["newest", "sample"])
-def test_lookup_failures_end_the_created_run(occurrence, stage):
+def test_lookup_failures_end_the_created_run(occurrence, deliver, stage):
     getattr(occurrence, stage).side_effect = RuntimeError("local trace store unavailable")
+
     with pytest.raises(RuntimeError, match="local trace store unavailable"):
         occurrence.run()
+
     occurrence.client.create_run.assert_called_once()
     occurrence.client.set_terminated.assert_called_once_with("run-scheduled", "FAILED")
     occurrence.write_checkpoint.assert_not_called()
+    deliver.assert_called_once()
+
+
+@pytest.mark.parametrize("empty_sample", [False, True])
+def test_checkpoint_is_persisted_before_delivery(occurrence, deliver, empty_sample):
+    if empty_sample:
+        occurrence.sample.return_value = []
+
+    order = []
+    occurrence.write_checkpoint.side_effect = lambda *args: order.append("checkpoint")
+    deliver.side_effect = lambda *args, **kwargs: order.append("delivery")
+    occurrence.run()
+
+    assert order == ["checkpoint", "delivery"]
+
+
+def test_a_lookup_failure_reports_an_unknown_trace_count(db_uri, monkeypatch):
+    monkeypatch.setenv(BACKEND_STORE_URI_ENV_VAR, db_uri)
+    client = MlflowClient(tracking_uri=db_uri)
+    experiment_id = client.create_experiment("local-lookup-failure")
+    with (
+        mock.patch("mlflow.genai.discovery.job.MlflowClient", return_value=client),
+        mock.patch(
+            "mlflow.genai.discovery.job._newest_trace_matching",
+            side_effect=RuntimeError("synthetic lookup failure"),
+        ),
+        mock.patch(
+            "mlflow.genai.discovery.job.deliver_issue_detection_run_completed_webhook"
+        ) as deliver,
+        pytest.raises(RuntimeError, match="synthetic lookup failure"),
+    ):
+        run_scheduled_issue_detection_job(
+            experiment_id, WINDOW_LOWER_MS, WINDOW_UPPER_MS, CATEGORIES
+        )
+
+    runs = client.search_runs([experiment_id])
+    assert len(runs) == 1
+    assert runs[0].info.status == "FAILED"
+    deliver.assert_called_once()
+    payload = deliver.call_args.args[0]
+    assert payload["trace_count"] is None
+    assert payload["outcome"] == "FAILED"
 
 
 def test_an_occurrence_calls_its_gateway_endpoint_as_the_schedule_owner(occurrence, monkeypatch):
@@ -712,21 +806,27 @@ def test_an_occurrence_calls_its_gateway_endpoint_as_the_schedule_owner(occurren
 
 
 def test_an_unowned_gateway_schedule_fails_its_run_and_says_to_save_it_again(
-    occurrence, monkeypatch
+    occurrence, monkeypatch, deliver
 ):
+    # Holding the internal token is what tells the job its server authenticates gateway calls.
     monkeypatch.setenv("_MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN", "internal-token")
     monkeypatch.setenv("MLFLOW_TRACKING_USERNAME", "")
     monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "")
+
     with pytest.raises(MlflowException, match="Save the schedule again"):
         occurrence.run(model="gateway:/judge")
+
+    # The endpoint is never called: it would only answer "You are not authenticated".
     occurrence.discover.assert_not_called()
     occurrence.client.create_run.assert_called_once()
+    deliver.assert_called_once()
     error = occurrence.client.set_tag.call_args_list[-1].args
     assert error[:2] == ("run-scheduled", MLFLOW_ISSUE_DETECTION_ERROR)
     assert "AI Gateway endpoint 'judge'" in error[2]
     occurrence.client.set_terminated.assert_called_once_with(
         "run-scheduled", RunStatus.to_string(RunStatus.FAILED)
     )
+    # The next occurrence must cover this window again.
     occurrence.write_checkpoint.assert_not_called()
 
 

@@ -9,6 +9,7 @@ from mlflow.client import MlflowClient
 from mlflow.entities._job import Job
 from mlflow.entities._job_status import JobStatus
 from mlflow.entities.run_status import RunStatus
+from mlflow.entities.run_tag import RunTag
 from mlflow.entities.view_type import ViewType
 from mlflow.environment_variables import (
     _MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN,
@@ -29,6 +30,7 @@ from mlflow.genai.discovery.constants import (
     INVOKE_ISSUE_DETECTION_JOB_NAME,
     SCHEDULED_ISSUE_DETECTION_JOB_NAME,
 )
+from mlflow.genai.discovery.entities import DiscoverIssuesResult
 from mlflow.genai.discovery.pipeline import discover_issues
 from mlflow.genai.discovery.sampling import sample_traces
 from mlflow.server.constants import BACKEND_STORE_URI_ENV_VAR
@@ -48,10 +50,16 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_RUN_TYPE_ISSUE_DETECTION,
 )
 from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_env_vars
-from mlflow.utils.validation import _validate_gateway_region_keys
+from mlflow.utils.validation import MAX_TAG_VAL_LENGTH, _validate_gateway_region_keys
+from mlflow.webhooks.issue_detection import (
+    deliver_issue_detection_run_completed_webhook,
+    issue_detection_run_completed_payload,
+)
 
 _logger = logging.getLogger(__name__)
 
+_COMPLETED_ISSUES_KEY = "issue_detection_completed_issues"
+_COMPLETED_ISSUES_TAG = "mlflow.issueDetection.completedIssues"
 
 # Variables beyond ``_CORE_PROVIDER_ENV_VARS`` that LiteLLM, or the SDK it calls, reads a
 # provider's credential or account from. A job that runs on a stored secret has these removed, so
@@ -277,6 +285,73 @@ def _uses_backend_store() -> bool:
     return bool(os.environ.get(BACKEND_STORE_URI_ENV_VAR))
 
 
+def _experiment_name(client: MlflowClient, experiment_id: str) -> str | None:
+    try:
+        return client.get_experiment(experiment_id).name
+    except Exception:
+        _logger.debug("Could not read the name of experiment %s", experiment_id, exc_info=True)
+        return None
+
+
+def _read_completed_issue_details(tags: dict[str, str]) -> dict[str, Any] | None:
+    try:
+        count = int(tags.get(_COMPLETED_ISSUES_TAG, "0"))
+        if not count:
+            return None
+        details = json.loads("".join(tags[f"{_COMPLETED_ISSUES_TAG}.{i}"] for i in range(count)))
+        return {key: details[key] for key in ("new_issues", "updated_issues")}
+    except (KeyError, TypeError, ValueError):
+        _logger.warning("Could not read persisted webhook issue summaries", exc_info=True)
+        return None
+
+
+def _notify_run_completed(
+    client: MlflowClient,
+    run_id: str,
+    result: DiscoverIssuesResult | None = None,
+    *,
+    wait: bool = True,
+    issue_details: dict[str, Any] | None = None,
+) -> None:
+    """
+    Fire ``issue_detection_run.completed`` for a detection run that has just ended.
+
+    Never raises: it runs after the run has ended, on the failure path too, where an error here
+    would replace the one that failed the run or fail a run that finished.
+
+    Args:
+        client: The client the run was written with.
+        run_id: The detection run, already terminated.
+        result: What the run found, when it analyzed traces.
+        wait: Block until delivery finishes. Request handlers and server runners enqueue delivery.
+        issue_details: Issue summaries saved by the worker before it stopped.
+    """
+    # The runner delivers after the subprocess has stopped, outside its cancel/timeout budget.
+    if not _uses_backend_store() or os.environ.get(MLFLOW_SERVER_JOB_ID_ENV_VAR):
+        return
+    try:
+        run = client.get_run(run_id)
+        payload = issue_detection_run_completed_payload(
+            run,
+            experiment_name=_experiment_name(client, run.info.experiment_id),
+            issues=result.issues if result else [],
+            new_issue_ids=result.new_issue_ids if result else [],
+        )
+        if payload is None:
+            return
+        issue_details = _read_completed_issue_details(run.data.tags) or issue_details
+        if issue_details and payload["outcome"] == "COMPLETED":
+            for key in ("new_issues", "updated_issues"):
+                payload[key] = issue_details[key]
+        deliver_issue_detection_run_completed_webhook(payload, wait=wait)
+    except Exception:
+        _logger.warning(
+            "Could not send the issue_detection_run.completed webhook for run %s",
+            run_id,
+            exc_info=True,
+        )
+
+
 def _detect_issues_into_run(
     client: MlflowClient,
     experiment_id: str,
@@ -314,12 +389,42 @@ def _detect_issues_into_run(
         # submitted: the ``total_traces`` tag counts what was
         # handed in, so a run given 200 sessionless traces carries 200 there and 100 here.
         client.set_tag(run_id, "total_traces_analyzed", result.total_traces_analyzed)
+        if os.environ.get(MLFLOW_SERVER_JOB_ID_ENV_VAR):
+            try:
+                payload = issue_detection_run_completed_payload(
+                    client.get_run(run_id),
+                    experiment_name=None,
+                    issues=result.issues,
+                    new_issue_ids=result.new_issue_ids,
+                )
+                if payload is not None:
+                    details = json.dumps({
+                        "new_issues": payload["new_issues"],
+                        "updated_issues": payload["updated_issues"],
+                    })
+                    chunks = [
+                        details[i : i + MAX_TAG_VAL_LENGTH]
+                        for i in range(0, len(details), MAX_TAG_VAL_LENGTH)
+                    ]
+                    # Run tags remain writable after the job row has been canceled.
+                    client.log_batch(
+                        run_id,
+                        tags=[RunTag(_COMPLETED_ISSUES_TAG, str(len(chunks)))]
+                        + [
+                            RunTag(f"{_COMPLETED_ISSUES_TAG}.{i}", chunk)
+                            for i, chunk in enumerate(chunks)
+                        ],
+                        synchronous=True,
+                    )
+            except Exception:
+                _logger.warning("Could not save webhook issue summaries for run %s", run_id)
         if on_success is not None:
             on_success()
         client.set_terminated(run_id, RunStatus.to_string(RunStatus.FINISHED))
     except Exception as error:
         _record_failure(client, run_id, error)
         raise
+    _notify_run_completed(client, run_id, result)
     return {
         "summary": result.summary,
         "issues": len(result.issues),
@@ -329,8 +434,23 @@ def _detect_issues_into_run(
     }
 
 
-def _record_failure(client: MlflowClient, run_id: str, error: BaseException) -> None:
-    """Finish a detection run as FAILED, with why."""
+def _record_failure(
+    client: MlflowClient,
+    run_id: str,
+    error: BaseException,
+    *,
+    wait_for_webhooks: bool = True,
+) -> None:
+    """
+    Finish a detection run as FAILED, with why, and announce it.
+
+    Args:
+        client: The client the run was written with.
+        run_id: The detection run.
+        error: Why it failed.
+        wait_for_webhooks: Block until the ``issue_detection_run.completed`` webhooks are
+            delivered. Callers in a request handler pass False.
+    """
     # Recorded before the status so a run that reads as FAILED already carries its reason,
     # and best-effort so a store that refuses the tag cannot swallow the original failure.
     try:
@@ -338,6 +458,7 @@ def _record_failure(client: MlflowClient, run_id: str, error: BaseException) -> 
     except Exception:
         _logger.warning("Could not record why detection run %s failed", run_id, exc_info=True)
     client.set_terminated(run_id, RunStatus.to_string(RunStatus.FAILED))
+    _notify_run_completed(client, run_id, wait=wait_for_webhooks)
 
 
 def _identify_to_gateway(username: str | None) -> None:
@@ -425,6 +546,7 @@ def invoke_issue_detection_job(
             _record_failure(client, run_id, error)
             raise
         if not trace_ids:
+            _notify_run_completed(client, run_id)
             return {"total_traces_analyzed": 0, "total_cost_usd": 0.0}
     return _detect_issues_into_run(
         client, experiment_id, trace_ids, categories, run_id, model, instructions
@@ -608,6 +730,7 @@ def run_scheduled_issue_detection_job(
         except Exception as error:
             _record_failure(client, run_id, error)
             raise
+        _notify_run_completed(client, run_id)
         return {"traces_in_window": 0, "run_id": run_id}
 
     if error := _unowned_gateway_schedule_error(model, username):
@@ -666,7 +789,7 @@ def detection_job_needs_reconciliation(job: Job) -> bool:
 
 
 def finalize_detection_job(job: Job, *, only_active: bool = False) -> None:
-    """Reconcile an active detection run after its worker has stopped."""
+    """Reconcile a terminal job after worker shutdown and deliver its completion event."""
     if job.job_name not in _ISSUE_DETECTION_JOB_NAMES or not JobStatus.is_finalized(job.status):
         return
     if not _uses_backend_store():
@@ -680,9 +803,19 @@ def finalize_detection_job(job: Job, *, only_active: bool = False) -> None:
             if active:
                 if job.status == JobStatus.CANCELED:
                     client.set_terminated(run_id, RunStatus.to_string(RunStatus.KILLED))
+                    continue
                 else:
                     _record_failure(
-                        client, run_id, RuntimeError("Issue detection worker did not complete")
+                        client,
+                        run_id,
+                        RuntimeError("Issue detection worker did not complete"),
+                        wait_for_webhooks=False,
                     )
+                    continue
+            details = job.status_details if isinstance(job.status_details, dict) else {}
+            if issue_details := details.get(_COMPLETED_ISSUES_KEY):
+                _notify_run_completed(client, run_id, wait=False, issue_details=issue_details)
+            else:
+                _notify_run_completed(client, run_id, wait=False)
     except Exception:
         _logger.warning("Could not finalize the detection run of job %s", job.job_id, exc_info=True)

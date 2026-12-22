@@ -1,10 +1,13 @@
 """MLflow webhooks module.
 
-This module provides webhook functionality for MLflow model registry and prompt registry events.
+This module provides webhook functionality for MLflow model registry, prompt registry and issue
+detection events.
 """
 
 from mlflow.webhooks.constants import WEBHOOK_SIGNATURE_HEADER
 from mlflow.webhooks.types import (
+    IssueDetectionRunCompletedPayload,
+    IssueDetectionRunIssue,
     ModelVersionAliasCreatedPayload,
     ModelVersionAliasDeletedPayload,
     ModelVersionCreatedPayload,
@@ -37,6 +40,8 @@ __all__ = [
     "PromptVersionTagDeletedPayload",
     "PromptAliasCreatedPayload",
     "PromptAliasDeletedPayload",
+    "IssueDetectionRunCompletedPayload",
+    "IssueDetectionRunIssue",
     "WebhookPayload",
     "WEBHOOK_SIGNATURE_HEADER",
 ]
