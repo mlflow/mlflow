@@ -10991,7 +10991,9 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
         # Authenticate using either the custom authorization_function (via Flask
         # request context bridge) or the native FastAPI Basic Auth path.
         try:
-            auth_result = authenticate_fastapi_request_user(request)
+            # Off the event loop: password verification is CPU-bound and would otherwise
+            # stall every request on this worker.
+            auth_result = await asyncio.to_thread(authenticate_fastapi_request_user, request)
             if isinstance(auth_result, StarletteResponse):
                 return auth_result
             user = auth_result
