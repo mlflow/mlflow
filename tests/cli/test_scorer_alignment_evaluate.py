@@ -3,10 +3,10 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
-import mlflow
+from mlflow.cli import scorer_alignment
+from mlflow.cli.scorer_alignment import _evaluate_traces, _label, _summarize
 from mlflow.entities import AssessmentSource, Feedback
 from mlflow.entities.assessment_source import AssessmentSourceType
-from mlflow.genai.judges.alignment.evaluate import _evaluate_traces, _label, _summarize
 from mlflow.tracing.constant import AssessmentMetadataKey
 
 
@@ -79,7 +79,7 @@ def test_evaluate_excludes_failed_and_previous_run_assessments(monkeypatch):
             },
         ]),
     )
-    monkeypatch.setattr(mlflow.genai, "evaluate", lambda data, scorers: result)
+    monkeypatch.setattr(scorer_alignment, "evaluate", lambda data, scorers: result)
     summary = _evaluate_traces(judge, traces)
     assert summary["agreement"] == 1
     assert summary["n_traces"] == 1

@@ -4,8 +4,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from mlflow.cli.scorer_alignment import _queue_traces_for_review, align_judge, evaluate_judge
 from mlflow.exceptions import MlflowException
-from mlflow.genai.judges.alignment.align import _queue_traces_for_review, align_judge
 from mlflow.genai.judges.base import Judge
 from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST
 from mlflow.store.entities.paged_list import PagedList
@@ -31,7 +31,7 @@ def test_review_queue_backend(backend, existing, value_type, input_name, monkeyp
     from mlflow.genai.databricks import review_queues as db
 
     monkeypatch.setattr(
-        "mlflow.genai.judges.alignment.align.is_databricks_uri", lambda uri: backend == "databricks"
+        "mlflow.cli.scorer_alignment.is_databricks_uri", lambda uri: backend == "databricks"
     )
     missing = MlflowException("missing", error_code=RESOURCE_DOES_NOT_EXIST)
     question = SimpleNamespace(question_id="q1", schema_id="q1")
@@ -70,6 +70,8 @@ def test_review_queue_backend(backend, existing, value_type, input_name, monkeyp
         )
         if input_name == "InputCategorical":
             assert input_type.options == ["yes", "no"]
+        elif input_name == "InputPassFail":
+            assert input_type.positive_label == (None if backend == "databricks" else "Pass")
         create_queue.assert_called_once()
     add.assert_called_once()
 
@@ -95,18 +97,18 @@ def test_align_optimizer_and_registration(
     optimizer_class = MagicMock()
     optimizer_class.get_min_traces_required.return_value = 10
     monkeypatch.setattr(optimizers, class_name, optimizer_class)
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align.set_experiment", lambda **kw: None)
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align.get_scorer", lambda **kw: judge)
+    monkeypatch.setattr("mlflow.cli.scorer_alignment.set_experiment", lambda **kw: None)
+    monkeypatch.setattr("mlflow.cli.scorer_alignment.get_scorer", lambda **kw: judge)
     monkeypatch.setattr(
-        "mlflow.genai.judges.alignment.align.search_traces",
+        "mlflow.cli.scorer_alignment.search_traces",
         lambda **kw: [_trace(f"tr-{i:02}") for i in range(20)],
     )
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align._label", lambda *args: True)
+    monkeypatch.setattr("mlflow.cli.scorer_alignment._label", lambda *args: True)
     monkeypatch.setattr(
-        "mlflow.genai.judges.alignment.align._evaluate_traces",
+        "mlflow.cli.scorer_alignment._evaluate_traces",
         lambda scorer, traces: {"agreement": 0.5 if scorer is judge else candidate},
     )
-    result = align_judge("1", "judge", optimizer=optimizer_name, model=model)
+    result = align_judge(experiment_id="1", name="judge", optimizer=optimizer_name, model=model)
     optimizer_class.assert_called_once_with(**({model_key: model} if model else {}))
     assert len(judge.align.call_args.args[0]) == 14
     assert aligned.register.called == registered
@@ -117,14 +119,29 @@ def test_align_queues_unlabeled_traces(monkeypatch):
     judge = MagicMock(spec=Judge)
     judge.configure_mock(name="judge", feedback_value_type=bool)
     traces = [_trace("tr-1"), _trace("tr-2")]
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align.set_experiment", lambda **kw: None)
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align.get_scorer", lambda **kw: judge)
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align.search_traces", lambda **kw: traces)
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align._label", lambda *args: None)
+    monkeypatch.setattr("mlflow.cli.scorer_alignment.set_experiment", lambda **kw: None)
+    monkeypatch.setattr("mlflow.cli.scorer_alignment.get_scorer", lambda **kw: judge)
+    monkeypatch.setattr("mlflow.cli.scorer_alignment.search_traces", lambda **kw: traces)
+    monkeypatch.setattr("mlflow.cli.scorer_alignment._label", lambda *args: None)
     queue = MagicMock(return_value="queue-1")
-    monkeypatch.setattr("mlflow.genai.judges.alignment.align._queue_traces_for_review", queue)
-    result = align_judge("1", "judge")
+    monkeypatch.setattr("mlflow.cli.scorer_alignment._queue_traces_for_review", queue)
+    result = align_judge(experiment_id="1", name="judge")
     assert result["status"] == "awaiting_labels"
     assert "queue-1" in result["message"]
     queue.assert_called_once_with("1", "judge", traces, bool)
     judge.align.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("function", "kwargs", "message"),
+    [
+        (align_judge, {"max_traces": 1}, "max_traces must be at least 2"),
+        (align_judge, {"test_fraction": 0}, "test_fraction must be between 0 and 1"),
+        (align_judge, {"test_fraction": 1}, "test_fraction must be between 0 and 1"),
+        (align_judge, {"test_fraction": float("nan")}, "test_fraction must be between 0 and 1"),
+        (evaluate_judge, {"repeats": 0}, "repeats must be at least 1"),
+    ],
+)
+def test_numeric_range_validation(function, kwargs, message):
+    with pytest.raises(MlflowException, match=message):
+        function(experiment_id="1", name="judge", **kwargs)

@@ -280,37 +280,42 @@ def register_llm_judge(
     "-x",
     envvar=MLFLOW_EXPERIMENT_ID.name,
     required=True,
-    help="Experiment containing the traces.",
+    help="Experiment containing the traces. Can be set via MLFLOW_EXPERIMENT_ID env var.",
 )
-@click.option("--name", required=True, help="Name of the registered judge to align.")
-@click.option("--model", default=None, help="Model URI for the alignment optimizer.")
+@click.option("--name", "-n", required=True, help="Name of the registered judge to align.")
+@click.option("--model", "-m", default=None, help="Model URI for the alignment optimizer.")
 @click.option(
     "--optimizer",
     type=click.Choice(["memalign", "gepa", "simba"]),
     default="memalign",
     help="Alignment optimizer to use.",
 )
-@click.option("--max-traces", type=click.IntRange(min=2), default=50, help="Maximum traces to use.")
+@click.option("--max-traces", type=click.INT, default=50, help="Maximum traces to use.")
 @click.option("--filter-string", default=None, help="Trace search filter.")
 @click.option(
     "--test-fraction",
-    type=click.FloatRange(min=0, max=1, min_open=True, max_open=True),
+    type=click.FLOAT,
     default=0.3,
     help="Fraction of labeled traces held out for testing.",
 )
 @click.option("--seed", type=int, default=0, help="Random seed for the train/test split.")
-@click.option("--output", type=click.Choice(["table", "json"]), default="table", help="Format.")
+@click.option(
+    "--output",
+    type=click.Choice(["table", "json"]),
+    default="table",
+    help="Output format: 'table' for formatted table (default) or 'json' for JSON format",
+)
 def align(
-    experiment_id,
-    name,
-    model,
-    optimizer,
-    max_traces,
-    filter_string,
-    test_fraction,
-    seed,
-    output,
-):
+    experiment_id: str,
+    name: str,
+    model: str | None,
+    optimizer: Literal["memalign", "gepa", "simba"],
+    max_traces: int,
+    filter_string: str | None,
+    test_fraction: float,
+    seed: int,
+    output: Literal["table", "json"],
+) -> None:
     """Align a registered judge with human feedback from review queues.
 
     Register the judge first with ``mlflow scorers register-llm-judge``.
@@ -322,7 +327,7 @@ def align(
 
         mlflow scorers align -x 123 --name relevance --optimizer gepa
     """
-    from mlflow.genai.judges.alignment.align import align_judge
+    from mlflow.cli.scorer_alignment import align_judge
 
     result = align_judge(
         experiment_id=experiment_id,
@@ -354,12 +359,19 @@ def align(
     "-x",
     envvar=MLFLOW_EXPERIMENT_ID.name,
     required=True,
-    help="Experiment containing the traces to evaluate.",
+    help=(
+        "Experiment containing the traces to evaluate. Can be set via MLFLOW_EXPERIMENT_ID env var."
+    ),
 )
-@click.option("--name", required=True, help="Name of the registered scorer to evaluate.")
-@click.option("--repeats", type=click.IntRange(min=1), default=5, help="Scorer runs per trace.")
-@click.option("--output", type=click.Choice(["table", "json"]), default="table", help="Format.")
-def evaluate(experiment_id, name, repeats, output):
+@click.option("--name", "-n", required=True, help="Name of the registered scorer to evaluate.")
+@click.option("--repeats", type=click.INT, default=5, help="Scorer runs per trace.")
+@click.option(
+    "--output",
+    type=click.Choice(["table", "json"]),
+    default="table",
+    help="Output format: 'table' for formatted table (default) or 'json' for JSON format",
+)
+def evaluate(experiment_id: str, name: str, repeats: int, output: Literal["table", "json"]) -> None:
     """Measure a scorer's agreement with human feedback on traces.
 
     \b
@@ -369,7 +381,7 @@ def evaluate(experiment_id, name, repeats, output):
 
         mlflow scorers evaluate -x 123 --name relevance --output json
     """
-    from mlflow.genai.judges.alignment.evaluate import evaluate_judge
+    from mlflow.cli.scorer_alignment import evaluate_judge
 
     summary = evaluate_judge(experiment_id=experiment_id, name=name, repeats=repeats)
     if output == "json":

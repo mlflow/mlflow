@@ -1,6 +1,6 @@
 import json
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from click.testing import CliRunner
@@ -9,6 +9,7 @@ import mlflow
 from mlflow.cli.scorers import commands
 from mlflow.exceptions import MlflowException
 from mlflow.genai.scorers import get_all_scorers, list_scorers, scorer
+from mlflow.mcp.server import fn_wrapper, get_input_schema
 from mlflow.utils.string_utils import _create_table
 
 
@@ -820,9 +821,7 @@ def test_alignment_output(runner, monkeypatch, command, output):
         if command == "align"
         else summary
     )
-    monkeypatch.setattr(
-        f"mlflow.genai.judges.alignment.{command}.{command}_judge", lambda **kwargs: data
-    )
+    monkeypatch.setattr(f"mlflow.cli.scorer_alignment.{command}_judge", lambda **kwargs: data)
     result = runner.invoke(commands, [command, "-x", "1", "--name", "judge", "--output", output])
     assert result.exit_code == 0
     if output == "json":
@@ -832,3 +831,35 @@ def test_alignment_output(runner, monkeypatch, command, output):
         assert "agreement" in result.output.lower()
         assert "traces" in result.output.lower()
         assert "0.750" in result.output
+
+
+@pytest.mark.parametrize(
+    ("command", "options", "schema_types"),
+    [
+        (
+            "align",
+            {"max_traces": 12, "test_fraction": 0.25},
+            {"max_traces": "integer", "test_fraction": "number"},
+        ),
+        ("evaluate", {"repeats": 3}, {"repeats": "integer"}),
+    ],
+)
+def test_scorer_mcp_numeric_options(monkeypatch, command, options, schema_types):
+    cmd = commands.commands[command]
+    properties = get_input_schema(cmd.params)["properties"]
+    assert {name: properties[name]["type"] for name in schema_types} == schema_types
+    result = (
+        {"status": "awaiting_labels", "message": "Review traces."}
+        if command == "align"
+        else {
+            "n_traces": 1,
+            "n_repeats": 3,
+            "agreement": 1.0,
+            "agreement_ci": (1.0, 1.0),
+            "self_consistency": None,
+        }
+    )
+    callback = Mock(return_value=result)
+    monkeypatch.setattr(f"mlflow.cli.scorer_alignment.{command}_judge", callback)
+    fn_wrapper(cmd)(experiment_id="1", name="judge", **options)
+    assert {name: callback.call_args.kwargs[name] for name in options} == options
