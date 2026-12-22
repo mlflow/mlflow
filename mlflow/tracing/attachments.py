@@ -59,7 +59,7 @@ class Attachment:
         return cls(content_type=content_type, content_bytes=path.read_bytes())
 
     @classmethod
-    @experimental(version="3.19.0")
+    @experimental(version="3.20.0")
     def from_uc_volume(cls, path: str, content_type: str | None = None) -> "Attachment":
         """
         Reference a file that's already in a Unity Catalog Volume, without reading or uploading
