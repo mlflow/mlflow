@@ -1,9 +1,16 @@
 import logging
 import threading
+import time
 from unittest import mock
 
 import pytest
-from databricks.sdk.errors import AlreadyExists, PermissionDenied
+from databricks.sdk.errors import (
+    AlreadyExists,
+    InternalError,
+    NotFound,
+    PermissionDenied,
+    TooManyRequests,
+)
 
 import mlflow
 from mlflow.tracing.export import attachment_volume_uploads
@@ -166,7 +173,7 @@ def test_a_file_that_already_exists_counts_as_uploaded(monkeypatch, caplog):
 
 
 def test_logs_an_error_when_an_upload_fails(monkeypatch, caplog):
-    files_api = FakeFilesApi(error=PermissionDenied("no WRITE VOLUME"))
+    files_api = FakeFilesApi(error=InternalError("server error"))
     uploader = _uploader(files_api, monkeypatch)
 
     with caplog.at_level(logging.ERROR, logger=attachment_volume_uploads.__name__):
@@ -176,7 +183,7 @@ def test_logs_an_error_when_an_upload_fails(monkeypatch, caplog):
     (record,) = caplog.records
     assert record.levelno == logging.ERROR
     assert PATH.format("a") in record.getMessage()
-    assert "no WRITE VOLUME" in record.getMessage()
+    assert "server error" in record.getMessage()
     # The failed file's bytes don't stay counted against the budget.
     assert uploader._queued_bytes == 0
 
@@ -302,3 +309,211 @@ def test_signing_in_doesnt_hold_up_submitting(files_api, monkeypatch):
         assert done.wait(5)
         release.set()
         uploader.flush(timeout=10)
+
+
+# --- Throttling and volumes that refuse uploads ---
+
+OTHER_VOLUME_PATH = "/Volumes/catalog/schema/other/0123456789abcdef0123456789abcdef/{}"
+
+
+class ScriptedFilesApi(FakeFilesApi):
+    """Fails uploads with the next scripted error, or the volume's error, and records when."""
+
+    def __init__(self, outcomes=(), errors_by_volume=None):
+        super().__init__()
+        self.outcomes = list(outcomes)
+        self.errors_by_volume = errors_by_volume or {}
+        self.upload_times = {}
+
+    def upload(self, file_path, contents, *, overwrite=None):
+        self.gate.wait(10)
+        with self._lock:
+            self.uploads.append((file_path, contents.read(), overwrite))
+            self.upload_times[file_path] = time.monotonic()
+            error = self.outcomes.pop(0) if self.outcomes else None
+        for volume, volume_error in self.errors_by_volume.items():
+            if file_path.startswith(volume):
+                raise volume_error
+        if error:
+            raise error
+
+
+def _throttled():
+    return TooManyRequests("rate limited")
+
+
+def _uploaded(files_api):
+    return [path for path, _, _ in files_api.uploads]
+
+
+def _messages(caplog, level):
+    return [r.getMessage() for r in caplog.records if r.levelno == level]
+
+
+@pytest.fixture
+def short_pause(monkeypatch):
+    monkeypatch.setattr(attachment_volume_uploads, "_PAUSE_SECONDS", 0.3)
+
+
+def test_pauses_uploads_after_repeated_throttling(monkeypatch, caplog):
+    files_api = ScriptedFilesApi([_throttled()] * 3)
+    uploader = _uploader(files_api, monkeypatch, max_workers=1)
+
+    with caplog.at_level(logging.WARNING, logger=attachment_volume_uploads.__name__):
+        uploader.submit("trace-1", [_file("a", 1), _file("b", 1), _file("c", 1)])
+        uploader.flush(timeout=10)
+        # Paused: new media goes inline.
+        assert uploader.submit("trace-1", [_file("d", 1)]) == [_file("d", 1)]
+        assert uploader.submit("trace-2", [_file("e", 1)]) == [_file("e", 1)]
+
+    (warning,) = _messages(caplog, logging.WARNING)
+    assert "throttled 3 uploads" in warning
+    assert "60 seconds" in warning
+    assert "stored inline" in warning
+    # The queue-full warning is only for a full queue.
+    assert "MLFLOW_TRACE_ATTACHMENT_UPLOAD_MAX_QUEUE_BYTES" not in warning
+    assert len(_messages(caplog, logging.ERROR)) == 3
+
+
+def test_throttling_that_doesnt_repeat_doesnt_pause(monkeypatch):
+    files_api = ScriptedFilesApi([_throttled(), _throttled(), None, _throttled(), _throttled()])
+    uploader = _uploader(files_api, monkeypatch, max_workers=1)
+
+    uploader.submit("trace-1", [_file(name, 1) for name in "abcde"])
+    uploader.flush(timeout=10)
+
+    assert uploader.submit("trace-1", [_file("f", 1)]) == []
+
+
+@pytest.mark.usefixtures("short_pause")
+def test_resumes_after_a_test_upload_succeeds(monkeypatch, caplog):
+    files_api = ScriptedFilesApi([_throttled()] * 3)
+    uploader = _uploader(files_api, monkeypatch, max_workers=2)
+    uploader.submit("trace-1", [_file("a", 1), _file("b", 1), _file("c", 1)])
+    uploader.flush(timeout=10)
+    time.sleep(0.4)
+
+    with caplog.at_level(logging.INFO, logger=attachment_volume_uploads.__name__):
+        # After the pause, one file is accepted to test with, and the rest still go inline.
+        assert uploader.submit("trace-1", [_file("test", 1), _file("next", 1)]) == [
+            _file("next", 1)
+        ]
+        uploader.flush(timeout=10)
+
+    assert _uploaded(files_api)[-1] == PATH.format("test")
+    assert any("resumed" in message for message in _messages(caplog, logging.INFO))
+    assert uploader.submit("trace-1", [_file("after", 1), _file("more", 1)]) == []
+
+
+@pytest.mark.usefixtures("short_pause")
+def test_files_already_waiting_upload_after_the_pause(monkeypatch):
+    files_api = ScriptedFilesApi([_throttled()] * 3)
+    uploader = _uploader(files_api, monkeypatch, max_workers=1)
+
+    uploader.submit("trace-1", [_file(name, 1) for name in "abcde"])
+    assert uploader.flush(timeout=10)
+
+    assert _uploaded(files_api) == [PATH.format(name) for name in "abcde"]
+    times = files_api.upload_times
+    # "d" waited out the pause and tested; "e" followed once it succeeded.
+    assert times[PATH.format("d")] - times[PATH.format("c")] >= 0.25
+    assert times[PATH.format("e")] >= times[PATH.format("d")]
+
+
+@pytest.mark.usefixtures("short_pause")
+def test_a_throttled_test_upload_pauses_again(monkeypatch):
+    files_api = ScriptedFilesApi([_throttled()] * 4)
+    uploader = _uploader(files_api, monkeypatch, max_workers=1)
+    uploader.submit("trace-1", [_file("a", 1), _file("b", 1), _file("c", 1)])
+    uploader.flush(timeout=10)
+    time.sleep(0.4)
+
+    uploader.submit("trace-1", [_file("test", 1)])
+    uploader.flush(timeout=10)
+
+    assert uploader.submit("trace-1", [_file("during", 1)]) == [_file("during", 1)]
+    time.sleep(0.4)
+    assert uploader.submit("trace-1", [_file("after", 1)]) == []
+    uploader.flush(timeout=10)
+    assert _uploaded(files_api)[-1] == PATH.format("after")
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (PermissionDenied("denied"), "needs the WRITE VOLUME privilege on the volume"),
+        (NotFound("no such volume"), "it doesn't exist"),
+    ],
+)
+def test_stops_uploading_to_a_volume_that_refuses(monkeypatch, caplog, error, expected):
+    files_api = ScriptedFilesApi(errors_by_volume={"/Volumes/catalog/schema/media/": error})
+    uploader = _uploader(files_api, monkeypatch, max_workers=1)
+    files_api.gate.clear()
+
+    with caplog.at_level(logging.ERROR, logger=attachment_volume_uploads.__name__):
+        uploader.submit("trace-1", [_file("a", 1), _file("b", 1)])
+        files_api.gate.set()
+        uploader.flush(timeout=10)
+        rejected = uploader.submit("trace-1", [_file("c", 1)])
+
+    (message,) = _messages(caplog, logging.ERROR)
+    assert "catalog.schema.media" in message
+    assert expected in message
+    # The file already waiting is skipped, and new media for the volume goes inline.
+    assert _uploaded(files_api) == [PATH.format("a")]
+    assert rejected == [_file("c", 1)]
+
+
+def test_other_volumes_keep_uploading_after_one_refuses(monkeypatch):
+    files_api = ScriptedFilesApi(
+        errors_by_volume={"/Volumes/catalog/schema/media/": PermissionDenied("denied")}
+    )
+    uploader = _uploader(files_api, monkeypatch, max_workers=1)
+    uploader.submit("trace-1", [_file("a", 1)])
+    uploader.flush(timeout=10)
+
+    other = VolumeFile(OTHER_VOLUME_PATH.format("b"), b"x")
+    assert uploader.submit("trace-2", [other]) == []
+    uploader.flush(timeout=10)
+    assert _uploaded(files_api)[-1] == OTHER_VOLUME_PATH.format("b")
+
+
+@pytest.mark.usefixtures("short_pause")
+def test_warns_about_pausing_once(monkeypatch, caplog):
+    files_api = ScriptedFilesApi([_throttled()] * 3 + [None] + [_throttled()] * 3)
+    uploader = _uploader(files_api, monkeypatch, max_workers=1)
+
+    with caplog.at_level(logging.WARNING, logger=attachment_volume_uploads.__name__):
+        uploader.submit("trace-1", [_file(name, 1) for name in "abc"])
+        uploader.flush(timeout=10)
+        time.sleep(0.4)
+        # The test upload succeeds, then uploads are throttled again and pause again.
+        uploader.submit("trace-1", [_file("test", 1)])
+        uploader.flush(timeout=10)
+        uploader.submit("trace-1", [_file(name, 1) for name in "def"])
+        uploader.flush(timeout=10)
+        assert uploader.submit("trace-1", [_file("g", 1)]) == [_file("g", 1)]
+
+    assert len(_messages(caplog, logging.WARNING)) == 1
+
+
+def test_logs_one_error_per_refusing_volume(monkeypatch, caplog):
+    files_api = ScriptedFilesApi(
+        errors_by_volume={"/Volumes/catalog/schema/media/": PermissionDenied("denied")}
+    )
+    uploader = _uploader(files_api, monkeypatch, max_workers=2)
+    files_api.gate.clear()
+
+    with caplog.at_level(logging.ERROR, logger=attachment_volume_uploads.__name__):
+        uploader.submit("trace-1", [_file("a", 1), _file("b", 1)])
+        # Both uploads are in progress when the volume refuses them.
+        deadline = time.monotonic() + 5
+        while (len(uploader._workers) < 2 or uploader._queue.qsize()) and (
+            time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+        files_api.gate.set()
+        uploader.flush(timeout=10)
+
+    assert len(_uploaded(files_api)) == 2
+    assert len(_messages(caplog, logging.ERROR)) == 1
