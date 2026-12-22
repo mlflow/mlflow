@@ -149,11 +149,11 @@ results = mlflow.genai.evaluate(data=data, scorers=[english, clarity])
 
 ### Parameters
 
-| Parameter    | Type               | Required | Description                                         |
-| ------------ | ------------------ | -------- | --------------------------------------------------- |
-| `name`       | `str`              | Yes      | Name for the judge, displayed in evaluation results |
-| `guidelines` | `str \| list[str]` | Yes      | Guidelines to apply uniformly to all rows           |
-| `model`      | `str`              | No       | Custom judge model (defaults to `gpt-4o-mini`)      |
+| Parameter    | Type               | Required | Description                                           |
+| ------------ | ------------------ | -------- | ----------------------------------------------------- |
+| `name`       | `str`              | Yes      | Name for the judge, displayed in evaluation results   |
+| `guidelines` | `str \| list[str]` | Yes      | Guidelines to apply uniformly to all rows             |
+| `model`      | `str`              | No       | Custom judge model (defaults to `openai:/gpt-6-luna`) |
 
 ## 2. Built-in `ExpectationsGuidelines()` judge: per-row guidelines
 

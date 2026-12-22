@@ -95,7 +95,7 @@ _MODEL_API_DOC = {
 (e.g., `"databricks:/databricks-claude-sonnet-4-5"`)
 * `"gateway:/<endpoint-name>"` - Uses an MLflow AI Gateway endpoint \
 (e.g., `"gateway:/my-chat-endpoint"`)
-* `"<provider>:/<model-name>"` - Uses LiteLLM (e.g., `"openai:/gpt-4.1-mini"`, \
+* `"<provider>:/<model-name>"` - Uses LiteLLM (e.g., `"openai:/gpt-6.2-sol"`, \
 `"anthropic:/claude-3.5-sonnet-20240620"`)
 
 MLflow natively supports `["openai", "anthropic", "bedrock", "mistral"]`, and more \
@@ -104,7 +104,7 @@ providers are supported through `LiteLLM <https://docs.litellm.ai/docs/providers
 Default model depends on the tracking URI setup:
 
 * Databricks: `"databricks"`
-* Otherwise: `"openai:/gpt-4.1-mini"`
+* Otherwise: `"openai:/gpt-6.2-sol"`
 """,
 }
 
@@ -845,10 +845,12 @@ class ConversationSimulator:
             last_response=last_response,
         )
         messages = [ChatMessage(role="user", content=eval_prompt)]
-        # Claude Opus 4.7+ and Claude 5 models reject non-default sampling params with a 400,
-        # so let Anthropic models use their default temperature.
+        # Claude Opus 4.7+, Claude 5 and GPT-6.2 Sol models reject non-default sampling params with
+        # a 400, so let Anthropic and Sol models use their default temperature.
         inference_params = (
-            None if self.user_model.startswith("anthropic:/") else {"temperature": 0.0}
+            None
+            if self.user_model.startswith(("anthropic:/", "openai:/gpt-6.2-sol"))
+            else {"temperature": 0.0}
         )
 
         try:

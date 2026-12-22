@@ -110,7 +110,7 @@ def test_custom_prompt_judge_with_numeric_values():
     mock_score.assert_called_once()
     call_kwargs = mock_score.call_args.kwargs
     assert call_kwargs["provider"] == "openai"
-    assert call_kwargs["model_name"] == "gpt-4.1-mini"
+    assert call_kwargs["model_name"] == "gpt-6-luna"
     prompt = call_kwargs["messages"][0].content
     assert prompt.startswith("Rate the response.")
     assert '"rationale": "Reason for the decision.' in prompt
