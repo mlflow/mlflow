@@ -5,7 +5,6 @@ import asyncio
 import json
 from typing import Any
 
-import httpx
 import pytest
 from google import genai
 from google.oauth2.credentials import Credentials
@@ -17,6 +16,12 @@ from mlflow.gemini.interactions import construct_streaming_interaction
 from mlflow.tracing.constant import SpanAttributeKey, TokenUsageKey
 
 from tests.tracing.helper import get_traces
+
+# google-genai >= 3 sends requests through `httpx2` instead of `httpx`
+if Version(genai.__version__).major >= 3:
+    import httpx2 as httpx
+else:
+    import httpx
 
 if Version(genai.__version__) < Version("2.9.0"):
     pytest.skip(
