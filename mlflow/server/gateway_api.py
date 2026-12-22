@@ -823,7 +823,7 @@ def _create_provider_from_endpoint_name(
         store: The SQLAlchemy store instance.
         endpoint_name: The endpoint name.
         endpoint_type: Endpoint type (chat or embeddings).
-        enable_tracing: If True, enables MLflow tracing for provider calls.
+        enable_tracing: Whether to trace provider calls when endpoint usage tracking is enabled.
         system_one_route: Whether the provider is being created for the System One route.
         endpoint_config: The endpoint's config if the caller already resolved it in this
             request, so it isn't resolved (and its tracing settings checked) a second time.
@@ -836,7 +836,9 @@ def _create_provider_from_endpoint_name(
     _validate_system_one_endpoint(endpoint_config, system_one_route=system_one_route)
     _enable_upstream_ssrf_protection(endpoint_config)
     return _create_provider(
-        endpoint_config, endpoint_type, enable_tracing=enable_tracing
+        endpoint_config,
+        endpoint_type,
+        enable_tracing=enable_tracing and endpoint_config.usage_tracking,
     ), endpoint_config
 
 

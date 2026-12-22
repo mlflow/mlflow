@@ -1815,6 +1815,7 @@ async def test_chat_completions_endpoint(store: SqlAlchemyStore):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("usage_tracking", [True, False], ids=["tracked", "untracked"])
 @pytest.mark.parametrize(
     ("path", "provider", "payload"),
     [
@@ -1836,9 +1837,11 @@ async def test_chat_completions_endpoint(store: SqlAlchemyStore):
     ],
 )
 async def test_gateway_cancels_provider_on_disconnect(
-    store: SqlAlchemyStore, path, provider, payload
+    store: SqlAlchemyStore, path, provider, payload, usage_tracking
 ):
     endpoint = _create_endpoint(store, "test", provider)
+    if not usage_tracking:
+        store.update_gateway_endpoint(endpoint.endpoint_id, usage_tracking=False)
     app = FastAPI()
     app.include_router(gateway_router)
     add_gateway_timing_middleware(app)
@@ -1868,6 +1871,12 @@ async def test_gateway_cancels_provider_on_disconnect(
 
     assert upstream.cancelled()
     assert send.await_args_list[0].args[0]["status"] == 499
+    if not usage_tracking:
+        budget.return_value.assert_not_called()
+        locations = [exp.experiment_id for exp in store.search_experiments()]
+        assert not TracingClient().search_traces(locations=locations)
+        return
+
     budget.return_value.assert_called_once_with()
     [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
     assert trace.info.state == TraceState.ERROR
@@ -1995,6 +2004,9 @@ async def test_disconnect_skips_queued_calls(store: SqlAlchemyStore, use_judge):
     assert exc.value.status_code == 499
     client.assert_not_called()
     assert guard.scorer.call_count == 0
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    [queued] = trace.search_spans(span_type=SpanType.EVALUATOR if use_judge else SpanType.LLM)
+    assert queued.status.status_code == SpanStatusCode.ERROR
 
 
 def test_response_timing_headers(store: SqlAlchemyStore):
