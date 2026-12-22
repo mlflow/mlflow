@@ -4458,6 +4458,14 @@ def test_evaluate_binary_classifier_calculate_label_list_correctly(evaluator_con
             {"default": {"label_list": [0, 1, 2], "pos_label": 1}},
             {"target": [0, 0, 0, 0], "prediction": [0, 0, 0, 0]},
         ),
+        (
+            {"default": {"pos_label": 0}},
+            {"target": [1, 2, 3, 1], "prediction": [1, 2, 3, 2]},
+        ),
+        (
+            {"default": {"label_list": [1, 2, 3], "pos_label": 0}},
+            {"target": [1, 2, 3, 1], "prediction": [1, 2, 3, 2]},
+        ),
     ],
 )
 def test_evaluate_multi_classifier_calculate_label_list_correctly(

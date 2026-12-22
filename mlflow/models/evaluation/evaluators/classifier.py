@@ -55,6 +55,7 @@ class ClassifierEvaluator(BuiltInEvaluator):
         if (
             self.pos_label is not None
             and self.label_list is not None
+            and len(self.label_list) <= 2
             and self.pos_label not in self.label_list
         ):
             raise MlflowException.invalid_parameter_value(
@@ -124,9 +125,14 @@ class ClassifierEvaluator(BuiltInEvaluator):
         # sort label_list ASC, for binary classification it makes sure the last one is pos label
         self.label_list.sort()
 
-        if self.pos_label is not None and self.pos_label not in self.label_list:
+        if (
+            len(self.label_list) == 2
+            and self.pos_label is not None
+            and self.pos_label not in self.label_list
+        ):
             raise MlflowException.invalid_parameter_value(
-                f"'pos_label' {self.pos_label} must exist in 'label_list' {self.label_list.tolist()}."
+                f"'pos_label' {self.pos_label} must exist in 'label_list' "
+                f"{self.label_list.tolist()}."
             )
 
         if len(self.label_list) == 2:
@@ -647,7 +653,7 @@ def _gen_classifier_curve(
         xlabel = "False Positive Rate"
         ylabel = "True Positive Rate"
         title = "ROC curve"
-        if pos_label is not None:
+        if is_binomial and pos_label is not None:
             xlabel = f"False Positive Rate (Positive label: {pos_label})"
             ylabel = f"True Positive Rate (Positive label: {pos_label})"
     elif curve_type == "pr":
@@ -672,7 +678,7 @@ def _gen_classifier_curve(
         xlabel = "Recall"
         ylabel = "Precision"
         title = "Precision recall curve"
-        if pos_label is not None:
+        if is_binomial and pos_label is not None:
             xlabel = f"Recall (Positive label: {pos_label})"
             ylabel = f"Precision (Positive label: {pos_label})"
     else:
