@@ -1365,11 +1365,12 @@ def test_mlflow_gc_deleted_experiment_deletes_logged_model_artifacts(
 
 
 @pytest.mark.parametrize("workspace_mode", [False, True])
+@pytest.mark.parametrize("copy_version", [False, True])
 @pytest.mark.parametrize(
     "source_kind", ["models_uri", "artifact_location", "local_path", "file_uri", "runs_uri"]
 )
 def test_mlflow_gc_keeps_logged_model_used_by_model_version(
-    monkeypatch, db_uri, tmp_path, workspace_mode, source_kind
+    monkeypatch, db_uri, tmp_path, workspace_mode, copy_version, source_kind
 ):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(workspace_mode).lower())
     monkeypatch.setenv("MLFLOW_TRACKING_URI", db_uri)
@@ -1399,15 +1400,18 @@ def test_mlflow_gc_keeps_logged_model_used_by_model_version(
                 "file_uri": f"file:{local_path.as_posix()}",
                 "runs_uri": f"runs:/{run_id}/model",
             }[source_kind]
-            registry_store.create_model_version("champion", source)
+            mv = registry_store.create_model_version("champion", source)
+            if copy_version:
+                mv = registry_store.copy_model_version(mv, "copied")
+                registry_store.delete_model_version("champion", "1")
             store.delete_experiment(exp_id)
 
             result = CliRunner().invoke(gc, ["--backend-store-uri", db_uri], catch_exceptions=False)
 
             assert result.exit_code == 0
-            assert f"Logged model {model.model_id} was not deleted" in result.output
-            assert "champion/1" in result.output
             assert artifact_file.exists()
+            assert f"Logged model {model.model_id} was not deleted" in result.output
+            assert f"{mv.name}/{mv.version}" in result.output
             assert not unused_artifact_file.exists()
             assert store.get_experiment(exp_id).lifecycle_stage == LifecycleStage.DELETED
             assert store.get_logged_model(model.model_id, allow_deleted=True)
@@ -1418,7 +1422,7 @@ def test_mlflow_gc_keeps_logged_model_used_by_model_version(
                 with pytest.raises(MlflowException, match="not found"):
                     store.get_run(run_id)
 
-            registry_store.delete_model_version("champion", "1")
+            registry_store.delete_model_version(mv.name, mv.version)
             result = CliRunner().invoke(gc, ["--backend-store-uri", db_uri], catch_exceptions=False)
 
             assert result.exit_code == 0
