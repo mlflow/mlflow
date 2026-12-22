@@ -90,6 +90,10 @@ The gateway uses a _budget tracker_ to accumulate spend and evaluate budget poli
 
 ### Local
 
+Each worker records its own costs immediately and reads spend from traces when it [refreshes policies](#policy-refresh-interval). For windows longer than an hour, the worker caches older spend. Each refresh reads traces starting five minutes before the previous refresh. Once an hour has elapsed since the last full calculation, the next refresh reads the entire window again.
+
+Traces use the request start time. If a long-running request or delayed export falls outside the five-minute overlap, other workers may miss its cost until the next full calculation or until the window ends. For windows of an hour or less, every refresh reads the full window.
+
 **Pros:**
 
 - No external dependencies — runs entirely in-process.

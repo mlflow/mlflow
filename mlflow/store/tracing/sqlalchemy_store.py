@@ -4401,23 +4401,20 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         username: str | None = None,
     ) -> float:
         with self._tracking_store.ManagedSessionMaker() as session:
-            query = (
-                session
-                .query(func.coalesce(func.sum(SqlTraceInfo.total_cost), 0.0))
-                .join(
-                    SqlTraceMetadata,
-                    SqlTraceMetadata.request_id == SqlTraceInfo.request_id,
-                )
-                .filter(
-                    SqlTraceMetadata.key == TraceMetadataKey.GATEWAY_ENDPOINT_ID,
-                    SqlTraceInfo.timestamp_ms >= start_time_ms,
-                    SqlTraceInfo.timestamp_ms < end_time_ms,
-                )
+            # A join can make SQLite scan all metadata even for a narrow time range.
+            # EXISTS lets it look up each matching trace by the (request_id, key) PK.
+            gateway = exists().where(
+                SqlTraceMetadata.request_id == SqlTraceInfo.request_id,
+                SqlTraceMetadata.key == TraceMetadataKey.GATEWAY_ENDPOINT_ID,
             )
-
             if endpoint_id is not None:
-                query = query.filter(SqlTraceMetadata.value == endpoint_id)
+                gateway = gateway.where(SqlTraceMetadata.value == endpoint_id)
 
+            query = session.query(func.coalesce(func.sum(SqlTraceInfo.total_cost), 0.0)).filter(
+                SqlTraceInfo.timestamp_ms >= start_time_ms,
+                SqlTraceInfo.timestamp_ms < end_time_ms,
+                gateway,
+            )
             if workspace is not None:
                 query = query.join(
                     SqlExperiment,
@@ -4425,16 +4422,12 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 ).filter(SqlExperiment.workspace == workspace)
 
             if username is not None:
-                # Filter to traces whose recorded auth username matches the username.
-                # Uses a separate aliased join because SqlTraceMetadata is already
-                # joined above for the gateway-endpoint marker.
-                user_metadata = aliased(SqlTraceMetadata)
-                query = query.join(
-                    user_metadata,
-                    user_metadata.request_id == SqlTraceInfo.request_id,
-                ).filter(
-                    user_metadata.key == TraceMetadataKey.AUTH_USERNAME,
-                    user_metadata.value == username,
+                query = query.filter(
+                    exists().where(
+                        SqlTraceMetadata.request_id == SqlTraceInfo.request_id,
+                        SqlTraceMetadata.key == TraceMetadataKey.AUTH_USERNAME,
+                        SqlTraceMetadata.value == username,
+                    )
                 )
 
             return float(query.scalar())
