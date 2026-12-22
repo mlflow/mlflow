@@ -1,3 +1,4 @@
+import logging
 from unittest import mock
 
 import pytest
@@ -14,6 +15,7 @@ from mlflow.tracking.fluent import (
 )
 from mlflow.utils.mlflow_tags import (
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_ANNOTATIONS_TABLE,
+    MLFLOW_EXPERIMENT_DATABRICKS_TRACE_ATTACHMENT_VOLUME,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_LOG_STORAGE_TABLE,
     MLFLOW_EXPERIMENT_DATABRICKS_TRACE_SPAN_STORAGE_TABLE,
@@ -467,3 +469,241 @@ def test_uc_upsell_not_shown_when_experiment_has_uc_tag():
         mock_client_cls.return_value.get_experiment_by_name.return_value = exp
         mlflow.set_experiment("test-experiment")
         mock_eprint.assert_not_called()
+
+
+def _resolve_new_link(requested, created, linked):
+    """Resolves `requested` for an experiment that isn't linked yet, returning the result and the
+    location passed to the link.
+    """
+    with (
+        mock.patch("mlflow.tracking.fluent._resolve_tracking_uri", return_value="databricks"),
+        mock.patch("mlflow.tracking.fluent.is_databricks_uri", return_value=True),
+        mock.patch("mlflow.tracing.client.TracingClient") as tc_cls,
+    ):
+        tc = tc_cls.return_value
+        tc._create_or_get_trace_location.return_value = created
+        tc._link_trace_location.return_value = linked
+        result = _resolve_experiment_to_trace_location(
+            experiment=_experiment(), trace_location=requested
+        )
+    tc._create_or_get_trace_location.assert_called_once()
+    assert tc._create_or_get_trace_location.call_args.args[0] is requested
+    return result, tc._link_trace_location.call_args.kwargs["location"]
+
+
+def _warnings(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def test_link_gets_requested_attachment_choices_and_linked_volume():
+    requested = UnityCatalog(
+        "catalog",
+        "schema",
+        "prefix",
+        attachment_volume="catalog.schema.media",
+        enable_attachments=True,
+    )
+    created = UnityCatalog("catalog", "schema", "prefix")
+    created._otel_spans_table_name = "catalog.schema.prefix_otel_spans"
+    linked = UnityCatalog("catalog", "schema", "prefix", attachment_volume="catalog.schema.media")
+
+    result, link_location = _resolve_new_link(requested, created, linked)
+
+    assert link_location.attachment_volume == "catalog.schema.media"
+    assert link_location.enable_attachments is True
+    assert link_location._otel_spans_table_name == "catalog.schema.prefix_otel_spans"
+    assert result is created
+    assert result.attachment_volume == "catalog.schema.media"
+
+
+def test_link_gets_opt_out():
+    requested = UnityCatalog("catalog", "schema", "prefix", enable_attachments=False)
+    _, link_location = _resolve_new_link(
+        requested, UnityCatalog("catalog", "schema", "prefix"), None
+    )
+    assert link_location.enable_attachments is False
+    assert link_location.attachment_volume is None
+
+
+def test_keeps_created_location_when_link_returns_no_location():
+    # Backends without attachment volumes return an empty link response.
+    created = UnityCatalog("catalog", "schema", "prefix")
+    result, _ = _resolve_new_link(UnityCatalog("catalog", "schema", "prefix"), created, None)
+    assert result is created
+    assert result.attachment_volume is None
+
+
+@pytest.mark.parametrize(
+    ("reason", "requested_volume", "expected"),
+    [
+        (
+            "MISSING_CREATE_VOLUME_PERMISSION",
+            None,
+            [
+                "`catalog.schema.prefix_attachments`",
+                "CREATE VOLUME privilege on the schema `catalog.schema`",
+            ],
+        ),
+        (
+            "DEFAULT_VOLUME_NAME_TAKEN",
+            None,
+            ["`catalog.schema.prefix_attachments`", "already exists"],
+        ),
+        (
+            "ATTACHMENT_VOLUME_NOT_ACCESSIBLE",
+            "catalog.schema.missing",
+            ["`catalog.schema.missing`", "doesn't exist"],
+        ),
+    ],
+)
+def test_warns_when_attachment_volume_is_skipped(reason, requested_volume, expected, caplog):
+    linked = UnityCatalog("catalog", "schema", "prefix")
+    linked._attachment_volume_skip_reason = reason
+    requested = UnityCatalog("catalog", "schema", "prefix", attachment_volume=requested_volume)
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.tracking.fluent"):
+        result, _ = _resolve_new_link(
+            requested, UnityCatalog("catalog", "schema", "prefix"), linked
+        )
+
+    (warning,) = _warnings(caplog)
+    for text in expected:
+        assert text in warning
+    assert "stored inline" in warning
+    assert "mlflow.tracing.enable_attachments()" in warning
+    assert result.attachment_volume is None
+
+
+def test_warns_with_created_location_skip_reason_when_link_returns_no_location(caplog):
+    created = UnityCatalog("catalog", "schema", "prefix")
+    created._attachment_volume_skip_reason = "MISSING_CREATE_VOLUME_PERMISSION"
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.tracking.fluent"):
+        _resolve_new_link(UnityCatalog("catalog", "schema", "prefix"), created, None)
+
+    (warning,) = _warnings(caplog)
+    assert "CREATE VOLUME" in warning
+
+
+@pytest.mark.parametrize(
+    ("requested_kwargs", "linked_volume"),
+    [
+        ({}, "catalog.schema.prefix_attachments"),
+        ({"enable_attachments": False}, None),
+    ],
+)
+def test_no_warning_without_skip_reason(requested_kwargs, linked_volume, caplog):
+    linked = UnityCatalog("catalog", "schema", "prefix", attachment_volume=linked_volume)
+    requested = UnityCatalog("catalog", "schema", "prefix", **requested_kwargs)
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.tracking.fluent"):
+        _resolve_new_link(requested, UnityCatalog("catalog", "schema", "prefix"), linked)
+
+    assert _warnings(caplog) == []
+
+
+def _linked_experiment(volume):
+    tags = {MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH: "catalog.schema.prefix"}
+    if volume:
+        tags[MLFLOW_EXPERIMENT_DATABRICKS_TRACE_ATTACHMENT_VOLUME] = volume
+    return _experiment(tags=tags)
+
+
+def _resolve_linked(experiment, requested):
+    with (
+        mock.patch("mlflow.tracking.fluent._resolve_tracking_uri", return_value="databricks"),
+        mock.patch("mlflow.tracking.fluent.is_databricks_uri", return_value=True),
+        mock.patch("mlflow.tracing.client.TracingClient") as tc_cls,
+    ):
+        result = _resolve_experiment_to_trace_location(
+            experiment=experiment, trace_location=requested
+        )
+    # An experiment that is already linked is never linked again.
+    tc_cls.return_value._link_trace_location.assert_not_called()
+    return result
+
+
+@pytest.mark.parametrize(
+    ("volume", "requested_kwargs", "expected"),
+    [
+        (
+            "catalog.schema.prefix_attachments",
+            {"enable_attachments": False},
+            "`enable_attachments=False` is ignored",
+        ),
+        (
+            "catalog.schema.prefix_attachments",
+            {"attachment_volume": "catalog.schema.other"},
+            "`attachment_volume='catalog.schema.other'` is ignored",
+        ),
+        (
+            None,
+            {"attachment_volume": "catalog.schema.other"},
+            "mlflow.tracing.enable_attachments(attachment_volume='catalog.schema.other')",
+        ),
+        (None, {"enable_attachments": True}, "mlflow.tracing.enable_attachments()"),
+    ],
+)
+def test_warns_when_attachment_choice_doesnt_apply_to_linked_experiment(
+    volume, requested_kwargs, expected, caplog
+):
+    requested = UnityCatalog("catalog", "schema", "prefix", **requested_kwargs)
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.tracking.fluent"):
+        result = _resolve_linked(_linked_experiment(volume), requested)
+
+    (warning,) = _warnings(caplog)
+    assert expected in warning
+    assert result.attachment_volume == volume
+
+
+@pytest.mark.parametrize(
+    ("volume", "requested_kwargs"),
+    [
+        ("catalog.schema.prefix_attachments", {}),
+        ("catalog.schema.prefix_attachments", {"enable_attachments": True}),
+        (
+            "catalog.schema.prefix_attachments",
+            {"attachment_volume": "catalog.schema.prefix_attachments"},
+        ),
+        (None, {}),
+        (None, {"enable_attachments": False}),
+    ],
+)
+def test_no_warning_when_linked_experiment_matches_attachment_choice(
+    volume, requested_kwargs, caplog
+):
+    requested = UnityCatalog("catalog", "schema", "prefix", **requested_kwargs)
+
+    with caplog.at_level(logging.WARNING, logger="mlflow.tracking.fluent"):
+        result = _resolve_linked(_linked_experiment(volume), requested)
+
+    assert _warnings(caplog) == []
+    assert result.attachment_volume == volume
+
+
+def test_set_experiment_default_prefix_keeps_attachment_choices():
+    with (
+        mock.patch("mlflow.tracking.fluent.TrackingServiceClient") as mock_client_cls,
+        mock.patch(
+            "mlflow.tracking.fluent._resolve_experiment_to_trace_location",
+            return_value=UnityCatalog("catalog", "schema", table_prefix="123"),
+        ) as mock_resolve,
+        mock.patch("mlflow.tracking.fluent._sync_trace_destination_and_provider"),
+    ):
+        mock_client_cls.return_value.get_experiment_by_name.return_value = _experiment()
+
+        mlflow.set_experiment(
+            "test-experiment",
+            trace_location=UnityCatalog(
+                "catalog",
+                "schema",
+                attachment_volume="catalog.schema.media",
+                enable_attachments=True,
+            ),
+        )
+
+    passed_location = mock_resolve.call_args.kwargs["trace_location"]
+    assert passed_location.table_prefix == "123"
+    assert passed_location.attachment_volume == "catalog.schema.media"
+    assert passed_location.enable_attachments is True
