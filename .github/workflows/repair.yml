@@ -22,11 +22,10 @@ on:
         type: boolean
         default: false
       model:
-        description: "AI Gateway Claude model; blank uses the default"
+        description: "AI Gateway Claude model"
         type: choice
-        default: ""
+        default: system.ai.claude-sonnet-5-5
         options:
-          - ""
           - system.ai.claude-opus-5-5
           - system.ai.claude-sonnet-5-5
           - system.ai.claude-haiku-5-5
