@@ -12,9 +12,9 @@ function ghApi(endpoint, ...args) {
 }
 
 function parseCommand(body) {
-  const match = /^\/triage(?:\s+([\s\S]+))?$/.exec(body.trim());
+  const match = /^\/triage(?:[ \t]+(--safe))?(?:\s+([\s\S]+))?$/.exec(body.trim());
   if (!match) throw new Error("Use /triage followed by your instructions.");
-  return match[1]?.trim() ?? "";
+  return { safe: Boolean(match[1]), instructions: match[2]?.trim() ?? "" };
 }
 
 const TRIAGE_MARKER = /^[ \t]*<!-- triage(?:[ \t]|\r?\n|$)/m;
@@ -59,8 +59,9 @@ function parseIssueFrontmatter(body) {
   return result;
 }
 
-function isTrustedActor({ repo, actor, api = ghApi }) {
+function isTrustedActor({ repo, actor, requireMaintainer = false, api = ghApi }) {
   if (!actor?.login) return false;
+  if (requireMaintainer && actor.type !== "User") return false;
   if (actor.type === "Bot" && actor.login === TRUSTED_BOT) return true;
   let permission;
   try {
@@ -70,7 +71,8 @@ function isTrustedActor({ repo, actor, api = ghApi }) {
     if (/HTTP 404\b|404 Not Found/.test(detail)) return false;
     throw error;
   }
-  return ["admin", "maintain", "write"].includes(permission.role_name);
+  const roles = requireMaintainer ? ["admin", "maintain"] : ["admin", "maintain", "write"];
+  return roles.includes(permission.role_name);
 }
 
 function resolveIssueOptions({ repo, eventName, event, issue, api = ghApi }) {
@@ -105,14 +107,16 @@ function checkExistingPr({ repo, issueNumber, dryRun = false, api = ghApi }) {
   }
 }
 
-function prepareFollowup({ repo, issue, comment, dryRun = false, api = ghApi }) {
+function prepareFollowup({ repo, issue, comment, eventIssue, dryRun = false, api = ghApi }) {
   if (issue.pull_request || issue.state !== "open")
     throw new Error("Triage requires an open issue.");
   if (comment.issue_url !== issue.url) {
     throw new Error("The command must be a comment on this issue.");
   }
-  const instructions = parseCommand(comment.body);
-  if (!isTrustedActor({ repo, actor: comment.user, api })) {
+  const { safe, instructions } = parseCommand(comment.body);
+  if (safe && !eventIssue) throw new Error("Use /triage --safe in an issue comment.");
+  if (!isTrustedActor({ repo, actor: comment.user, requireMaintainer: safe, api })) {
+    if (safe) throw new Error("Only repository admins and maintainers can use /triage --safe.");
     throw new Error(
       "Only repository admins, maintainers, and collaborators can request follow-up triage."
     );
@@ -124,8 +128,19 @@ function prepareFollowup({ repo, issue, comment, dryRun = false, api = ghApi }) 
     "--paginate",
     "--slurp"
   ).flat();
-  const precedingComments = comments
-    .filter((candidate) => comment.id === undefined || candidate.id < comment.id)
+  const preceding = comments.filter(
+    (candidate) => comment.id === undefined || candidate.id < comment.id
+  );
+  // A queued follow-up can see edits that the maintainer did not review.
+  if (
+    safe &&
+    (issue.title !== eventIssue.title ||
+      issue.body !== eventIssue.body ||
+      !preceding.every((candidate) => candidate.updated_at < comment.created_at))
+  ) {
+    throw new Error("Review the current issue and discussion, then post /triage --safe again.");
+  }
+  const precedingComments = preceding
     .sort((a, b) => a.id - b.id)
     .map((candidate) => ({
       author: candidate.user?.login ?? "deleted user",
@@ -139,6 +154,7 @@ function prepareFollowup({ repo, issue, comment, dryRun = false, api = ghApi }) 
     followup: {
       instructions: sanitizeInput(instructions),
       author: comment.user.login,
+      skip_safety: safe,
     },
   };
 }
@@ -162,7 +178,7 @@ function prepareContext({
     };
   }
   const context = request
-    ? prepareFollowup({ repo, issue, comment: request, dryRun, api })
+    ? prepareFollowup({ repo, issue, comment: request, eventIssue: event.issue, dryRun, api })
     : { body: issue.body ?? "", comments: [], followup: null };
   const triage_options = resolveIssueOptions({ repo, eventName, event, issue, api });
   return {
