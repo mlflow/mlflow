@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import json
 from pathlib import Path
@@ -24,6 +25,7 @@ from mlflow.entities import (
     GatewayEndpointModelConfig,
     GatewayModelLinkageType,
     RoutingStrategy,
+    SpanStatusCode,
     SpanType,
 )
 from mlflow.entities.gateway_guardrail import GuardrailAction, GuardrailStage
@@ -118,6 +120,7 @@ def create_mock_request(
 ) -> MagicMock:
     """Create a mock request with proper state attributes for gateway tests."""
     mock_request = MagicMock()
+    mock_request.receive = asyncio.Queue().get
     mock_request.state.cached_body = cached_body
     mock_request.state.username = username
     mock_request.state.user_id = user_id
@@ -1803,6 +1806,67 @@ async def test_chat_completions_endpoint(store: SqlAlchemyStore):
         assert response.id == "test-id"
         assert response.choices[0].message.content == "Hello from OpenAI!"
         assert mock_provider.chat.called
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "provider", "payload"),
+    [
+        (
+            "mlflow/v1/chat/completions",
+            "openai",
+            {"model": "test", "messages": [{"role": "user", "content": "Hi"}]},
+        ),
+        ("test/mlflow/invocations", "openai", {"messages": [{"role": "user", "content": "Hi"}]}),
+        ("test/mlflow/invocations", "openai", {"input": "Hi"}),
+        ("openai/v1/chat/completions", "openai", {"model": "test"}),
+        ("openai/v1/embeddings", "openai", {"model": "test", "input": "Hi"}),
+        ("openai/v1/responses", "openai", {"model": "test", "input": "Hi"}),
+        ("openai/v1/responses/compact", "openai", {"model": "test", "input": "Hi"}),
+        ("anthropic/v1/messages", "anthropic", {"model": "test"}),
+        ("gemini/v1beta/models/test:generateContent", "gemini", {}),
+        ("typesafe/v1/systemone", "typesafe", {"model": "test"}),
+        ("proxy/test/chat/completions", "openai", {"model": "gpt-4o"}),
+    ],
+)
+async def test_gateway_cancels_provider_on_disconnect(
+    store: SqlAlchemyStore, path, provider, payload
+):
+    endpoint = _create_endpoint(store, "test", provider)
+    app = FastAPI()
+    app.include_router(gateway_router)
+    add_gateway_timing_middleware(app)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": f"/gateway/{path}",
+        "headers": [],
+        "query_string": b"",
+    }
+    messages = asyncio.Queue()
+    messages.put_nowait({"type": "http.request", "body": json.dumps(payload).encode()})
+    send = AsyncMock()
+    upstream = asyncio.get_running_loop().create_future()
+
+    @contextlib.asynccontextmanager
+    async def slow_provider(*args, **kwargs):
+        messages.put_nowait({"type": "http.disconnect"})
+        yield await upstream
+
+    with (
+        patch("mlflow.gateway.providers.utils._aiohttp_post", new=slow_provider),
+        patch("mlflow.server.gateway_api.make_budget_on_complete") as budget,
+    ):
+        await asyncio.wait_for(app(scope, messages.get, send), timeout=5)
+
+    assert upstream.cancelled()
+    assert send.await_args_list[0].args[0]["status"] == 499
+    budget.return_value.assert_called_once_with()
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.ERROR
+    assert all(span.status.status_code == SpanStatusCode.ERROR for span in trace.data.spans)
+    assert TraceMetadataKey.TOKEN_USAGE not in trace.info.trace_metadata
 
 
 def test_response_timing_headers(store: SqlAlchemyStore):
@@ -4206,10 +4270,7 @@ def _make_guardrail_chat_response(content: str = "Hello!") -> chat.ResponsePaylo
 
 
 def _make_guardrail_mock_request(body: dict[str, Any], headers: dict[str, str] | None = None):
-    req = MagicMock()
-    req.state.cached_body = None
-    req.state.username = None
-    req.state.user_id = None
+    req = create_mock_request()
     req.json = AsyncMock(return_value=body)
     req.headers = headers or {}
     req.scope = {"server": ("127.0.0.1", 5000)}

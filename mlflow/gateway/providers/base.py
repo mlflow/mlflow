@@ -1,3 +1,4 @@
+import asyncio
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, AsyncIterable
@@ -582,7 +583,12 @@ class BaseProvider(ABC):
                 GatewaySpanAttributeKey.METHOD: method_name,
             })
 
-            result = await method(*args, **kwargs)
+            try:
+                result = await method(*args, **kwargs)
+            except asyncio.CancelledError:
+                # Cancellation bypasses start_span's Exception handler.
+                span.set_status("ERROR")
+                raise
 
             if token_usage := self._extract_token_usage(result):
                 span.set_attribute(SpanAttributeKey.CHAT_USAGE, token_usage)

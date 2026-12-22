@@ -6,6 +6,7 @@ rather than from a static YAML configuration file. It integrates the AI Gateway
 functionality directly into the MLflow tracking server.
 """
 
+import asyncio
 import functools
 import io
 import json
@@ -14,6 +15,7 @@ import re
 import sys
 import time
 from collections.abc import AsyncIterable, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -206,6 +208,32 @@ async def _get_request_body(request: Request) -> dict[str, Any]:
         return await request.json()
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Invalid JSON payload: {e!s}")
+
+
+@asynccontextmanager
+async def _cancel_on_disconnect(request: Request):
+    """Cancel a gateway call on disconnect. Only start listening after reading the request body."""
+
+    async def listen_for_disconnect():
+        # Middleware can replay a cached body. Keep reading until the actual disconnect.
+        while True:
+            if (await request.receive())["type"] == "http.disconnect":
+                # Raising cancels the task group and gives FastAPI a response for the middleware.
+                raise HTTPException(status_code=499, detail="Client disconnected")
+
+    # Keep the provider in the handler task so its timing ContextVar updates are visible.
+    try:
+        async with asyncio.TaskGroup() as group:
+            listener = group.create_task(listen_for_disconnect())
+            try:
+                yield
+            finally:
+                listener.cancel()
+    except ExceptionGroup as exc:
+        # Preserve the original exception for guardrail and HTTP error handling.
+        if len(exc.exceptions) != 1:
+            raise
+        raise exc.exceptions[0] from None
 
 
 def _get_user_metadata(request: Request) -> dict[str, Any]:
@@ -964,6 +992,7 @@ async def invocations(endpoint_name: str, request: Request):
             )
         else:
 
+            @_cancel_on_disconnect(request)
             async def _guarded_chat(
                 payload: chat.RequestPayload,
             ) -> chat.ResponsePayload:
@@ -1013,8 +1042,12 @@ async def invocations(endpoint_name: str, request: Request):
             store, endpoint_name, endpoint_type, endpoint_config=endpoint_config
         )
 
+        @_cancel_on_disconnect(request)
+        async def _embeddings(payload: embeddings.RequestPayload) -> embeddings.ResponsePayload:
+            return await provider.embeddings(payload)
+
         return await maybe_traced_gateway_call(
-            provider.embeddings,
+            _embeddings,
             endpoint_config,
             user_metadata,
             request_headers=headers,
@@ -1113,6 +1146,7 @@ async def chat_completions(request: Request):
         )
     else:
 
+        @_cancel_on_disconnect(request)
         async def _guarded_chat(
             payload: chat.RequestPayload,
         ) -> chat.ResponsePayload:
@@ -1248,6 +1282,7 @@ async def openai_passthrough_chat(request: Request):
             safe_stream(traced_stream(body), as_bytes=True), media_type="text/event-stream"
         )
 
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1320,6 +1355,7 @@ async def openai_passthrough_embeddings(request: Request):
 
     # Guardrails run inside the traced call, as on the other routes, so their spans nest
     # under the gateway span and follow the endpoint's tracing mode (e.g. exclude_content).
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1382,6 +1418,7 @@ async def typesafe_passthrough_system_one(request: Request):
     _check_budget_limit(store, endpoint_config, request, workspace)
     guardrails, auth_headers = _get_guardrails_and_auth(store, endpoint_config, request)
 
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1450,6 +1487,7 @@ async def _openai_responses_passthrough_unary(
     _check_budget_limit(store, endpoint_config, request, workspace)
     guardrails, auth_headers = _get_guardrails_and_auth(store, endpoint_config, request)
 
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1683,6 +1721,7 @@ async def anthropic_passthrough_messages(request: Request):
             media_type="text/event-stream",
         )
 
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1758,6 +1797,7 @@ async def gemini_passthrough_generate_content(endpoint_name: str, request: Reque
     _check_budget_limit(store, endpoint_config, request, workspace)
     guardrails, auth_headers = _get_guardrails_and_auth(store, endpoint_config, request)
 
+    @_cancel_on_disconnect(request)
     async def _guarded_passthrough(body: dict[str, Any]) -> dict[str, Any]:
         body = await run_pre_llm_guardrails(
             guardrails,
@@ -1934,7 +1974,8 @@ async def raw_proxy(endpoint_name: str, path: str, request: Request):
         except GuardrailViolation as e:
             raise HTTPException(status_code=400, detail=str(e))
 
-        result = await provider.proxy(path, body, headers)
+        async with _cancel_on_disconnect(request):
+            result = await provider.proxy(path, body, headers)
 
         if isinstance(result, AsyncIterable):
             # Post-LLM guardrails are not applied to streaming responses.
