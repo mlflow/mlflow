@@ -276,6 +276,12 @@ def test_compute_aggregated_metrics_custom_error_count_aggregation_wins():
     [
         # Some rows unevaluable: the mean covers the judged rows, the count covers the rest.
         ([1.0, 0.0, None], {"scorer/mean": pytest.approx(0.5), "scorer/unevaluable_count": 1}),
+        # A built-in judge's "unknown" rating is also a row the scorer declined to judge.
+        (
+            [CategoricalRating.YES, CategoricalRating.UNKNOWN],
+            {"scorer/mean": pytest.approx(1.0), "scorer/unevaluable_count": 1},
+        ),
+        (["no", " Unknown "], {"scorer/mean": pytest.approx(0.0), "scorer/unevaluable_count": 1}),
         # Every row unevaluable: only the count is logged.
         ([None, None], {"scorer/unevaluable_count": 2}),
     ],
@@ -345,3 +351,53 @@ def test_compute_aggregated_metrics_custom_unevaluable_count_aggregation_wins():
     result = compute_aggregated_metrics(eval_results, [scorer])
 
     assert result == {"scorer/unevaluable_count": 42.0}
+
+
+@pytest.mark.parametrize("value", ["pass", ["good"], {"rating": "good"}, ""])
+def test_compute_aggregated_metrics_does_not_count_other_non_numeric_values(value):
+    scorer = Scorer(name="scorer")
+    eval_results = [
+        EvalResult(eval_item=_EVAL_ITEM, assessments=[Feedback(name="scorer", value=1.0)]),
+        EvalResult(eval_item=_EVAL_ITEM, assessments=[Feedback(name="scorer", value=value)]),
+    ]
+
+    with mock.patch("mlflow.agent.hint.maybe_warn_agent"):
+        result = compute_aggregated_metrics(eval_results, [scorer])
+
+    assert result == {"scorer/mean": pytest.approx(1.0)}
+
+
+def test_compute_aggregated_metrics_counts_unevaluable_per_feedback():
+    # A scorer that returns one feedback per retrieved chunk is averaged and counted per chunk.
+    scorer = Scorer(name="relevance")
+    eval_results = [
+        EvalResult(
+            eval_item=_EVAL_ITEM,
+            assessments=[
+                Feedback(name="relevance", value=CategoricalRating.YES),
+                Feedback(name="relevance", value=CategoricalRating.UNKNOWN),
+                Feedback(name="relevance", value=CategoricalRating.UNKNOWN),
+            ],
+        ),
+        EvalResult(
+            eval_item=_EVAL_ITEM,
+            assessments=[Feedback(name="relevance", value=CategoricalRating.NO)],
+        ),
+    ]
+
+    result = compute_aggregated_metrics(eval_results, [scorer])
+
+    assert result == {"relevance/mean": pytest.approx(0.5), "relevance/unevaluable_count": 2}
+
+
+def test_compute_aggregated_metrics_skips_unevaluable_count_with_invalid_metric_key():
+    name = "s" * 240
+    scorer = Scorer(name=name)
+    eval_results = [
+        EvalResult(eval_item=_EVAL_ITEM, assessments=[Feedback(name=name, value=1.0)]),
+        EvalResult(eval_item=_EVAL_ITEM, assessments=[Feedback(name=name, value=None)]),
+    ]
+
+    result = compute_aggregated_metrics(eval_results, [scorer])
+
+    assert result == {f"{name}/mean": pytest.approx(1.0)}

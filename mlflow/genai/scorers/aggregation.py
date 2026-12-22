@@ -18,6 +18,14 @@ from mlflow.utils.validation import (
 _logger = logging.getLogger(__name__)
 
 
+def _is_valid_metric_key(key: str) -> bool:
+    return (
+        len(key) <= MAX_ENTITY_KEY_LENGTH
+        and validate_param_and_metric_name(key)
+        and not path_not_unique(key)
+    )
+
+
 _AGGREGATE_FUNCTIONS = {
     "min": np.min,
     "max": np.max,
@@ -45,10 +53,11 @@ def compute_aggregated_metrics(
         scorer_stats: Invocation stats by scorer name. Logged as ``<scorer>/error_count`` for
             scorers that failed at least once.
 
-    A feedback with no value and no error means the scorer declined to judge the row (for
-    example, a numeric check on a non-numeric answer). It is left out of the aggregations and
-    counted as ``<name>/unevaluable_count``, so a run where a scorer judged fewer rows does not
-    look the same as one where it judged them all.
+    A feedback with no value and no error, or with the ``unknown`` rating that built-in judges
+    give when the answer is neither yes nor no, means the scorer declined to judge. It is left out
+    of the aggregations and counted as ``<name>/unevaluable_count``, so a run where a scorer judged
+    fewer items does not look the same as one where it judged them all. Like the aggregations, the
+    count is per feedback: a scorer that returns one feedback per retrieved chunk counts chunks.
 
     Returns:
         Dictionary of aggregated metrics (metric name -> aggregated value)
@@ -59,7 +68,7 @@ def compute_aggregated_metrics(
     for eval_result in eval_results:
         for assessment in eval_result.assessments:
             if isinstance(assessment, Feedback):
-                if assessment.value is None and assessment.error is None:
+                if _is_unevaluable(assessment):
                     unevaluable_counts[assessment.name] += 1
                     continue
                 value = _cast_assessment_value_to_float(assessment)
@@ -95,30 +104,37 @@ def compute_aggregated_metrics(
         for agg_name, agg_value in aggregation_results.items():
             result[f"{name}/{agg_name}"] = agg_value
 
-    # Count rows each scorer declined to judge. A custom aggregation of the same name takes
-    # precedence.
-    for name, count in unevaluable_counts.items():
-        _set_count_metric(result, f"{name}/unevaluable_count", count)
-
     # Count failures per scorer invocation (a row, or a session for session-level scorers), the
     # same count as the failure summary. A custom aggregation named "error_count" takes precedence.
     for name, stat in (scorer_stats or {}).items():
         if not stat.has_failures:
             continue
-        _set_count_metric(result, f"{name}/error_count", stat.failure_count)
+        key = f"{name}/error_count"
+        if not _is_valid_metric_key(key):
+            _logger.warning("Skipping scorer error count with invalid metric key %r.", key)
+            continue
+        result.setdefault(key, stat.failure_count)
+
+    # Count feedback each scorer declined to judge. A custom aggregation named "unevaluable_count"
+    # takes precedence.
+    for name, count in unevaluable_counts.items():
+        key = f"{name}/unevaluable_count"
+        if not _is_valid_metric_key(key):
+            _logger.warning("Skipping scorer unevaluable count with invalid metric key %r.", key)
+            continue
+        result.setdefault(key, count)
 
     return result
 
 
-def _set_count_metric(result: dict[str, float], key: str, count: int) -> None:
-    if (
-        len(key) > MAX_ENTITY_KEY_LENGTH
-        or not validate_param_and_metric_name(key)
-        or path_not_unique(key)
-    ):
-        _logger.warning("Skipping scorer count with invalid metric key %r.", key)
-        return
-    result.setdefault(key, count)
+def _is_unevaluable(assessment: Feedback) -> bool:
+    """Whether the scorer declined to judge: no value and no error, or an ``unknown`` rating."""
+    if assessment.error is not None:
+        return False
+    value = assessment.value
+    return value is None or (
+        isinstance(value, str) and value.strip().lower() == CategoricalRating.UNKNOWN
+    )
 
 
 def _cast_assessment_value_to_float(assessment: Feedback) -> float | None:
