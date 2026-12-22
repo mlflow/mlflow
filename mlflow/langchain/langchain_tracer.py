@@ -629,7 +629,10 @@ class MlflowLangchainTracer(BaseCallbackHandler, metaclass=ExceptionSafeAbstract
                                         msg_dict["content"] = transcript
                         else:
                             msg_dict = {"role": "assistant", "content": g.text}
-                        choices.append({"message": msg_dict, "finish_reason": None})
+                        finish_reason = (g.generation_info or {}).get("finish_reason")
+                        if finish_reason is None and hasattr(g, "message"):
+                            finish_reason = (g.message.response_metadata or {}).get("finish_reason")
+                        choices.append({"message": msg_dict, "finish_reason": finish_reason})
                     normalized_outputs = {"choices": choices}
                 case _:
                     # Batched invocations (len > 1) are rare in autolog usage.
