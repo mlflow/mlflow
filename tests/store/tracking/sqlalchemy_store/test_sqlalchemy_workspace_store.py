@@ -2603,13 +2603,18 @@ def test_endpoint_exclude_content_is_workspace_scoped(gateway_workspace_store):
         assert updated.exclude_content is False
 
 
-def test_sum_gateway_trace_cost_combines_workspace_and_metadata_filters(workspace_tracking_store):
+# Short ranges filter metadata with EXISTS and long ranges with joins.
+@pytest.mark.parametrize("end_time_ms", [2000, 1000 + 2 * 60 * 60 * 1000])
+def test_sum_gateway_trace_cost_combines_workspace_and_metadata_filters(
+    workspace_tracking_store, end_time_ms
+):
     store = workspace_tracking_store
     for workspace, endpoint, username, cost in [
         ("ws-a", "ep-1", "alice", 1.0),
         ("ws-b", "ep-1", "alice", 2.0),
         ("ws-a", "ep-2", "alice", 4.0),
         ("ws-a", "ep-1", "bob", 8.0),
+        ("ws-a", None, "alice", 16.0),
     ]:
         with WorkspaceContext(workspace):
             _create_trace(
@@ -2618,7 +2623,7 @@ def test_sum_gateway_trace_cost_combines_workspace_and_metadata_filters(workspac
                 experiment_id=store.create_experiment(f"{endpoint}-{username}"),
                 request_time=1000,
                 trace_metadata={
-                    TraceMetadataKey.GATEWAY_ENDPOINT_ID: endpoint,
+                    **({TraceMetadataKey.GATEWAY_ENDPOINT_ID: endpoint} if endpoint else {}),
                     TraceMetadataKey.AUTH_USERNAME: username,
                     TraceMetadataKey.COST: json.dumps({"total_cost": cost}),
                 },
@@ -2627,10 +2632,11 @@ def test_sum_gateway_trace_cost_combines_workspace_and_metadata_filters(workspac
     with WorkspaceContext("ws-b"):
         assert (
             store.sum_gateway_trace_cost(
-                1000, 2000, workspace="ws-a", endpoint_id="ep-1", username="alice"
+                1000, end_time_ms, workspace="ws-a", endpoint_id="ep-1", username="alice"
             )
             == 1.0
         )
+        assert store.sum_gateway_trace_cost(1000, end_time_ms) == 15.0
 
 
 def test_budget_policies_are_workspace_scoped(gateway_workspace_store):
