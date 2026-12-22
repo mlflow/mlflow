@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from collections.abc import Callable
 from typing import Any
 
 import mlflow
@@ -50,6 +51,7 @@ from mlflow.utils.providers import _CORE_PROVIDER_ENV_VARS, provider_credential_
 from mlflow.utils.validation import _validate_gateway_region_keys
 
 _logger = logging.getLogger(__name__)
+
 
 # Variables beyond ``_CORE_PROVIDER_ENV_VARS`` that LiteLLM, or the SDK it calls, reads a
 # provider's credential or account from. A job that runs on a stored secret has these removed, so
@@ -270,6 +272,11 @@ def _newest_trace_matching(experiment_id: str, filter_string: str) -> Checkpoint
     return CheckpointTrace(trace_id=traces[0].info.trace_id, time_ms=traces[0].info.request_time)
 
 
+def _uses_backend_store() -> bool:
+    """Whether this process writes detection runs directly to the server's backend store."""
+    return bool(os.environ.get(BACKEND_STORE_URI_ENV_VAR))
+
+
 def _detect_issues_into_run(
     client: MlflowClient,
     experiment_id: str,
@@ -278,6 +285,8 @@ def _detect_issues_into_run(
     run_id: str,
     model: str | None,
     instructions: str | None = None,
+    *,
+    on_success: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """
     Link the traces to the run, analyze them, and finish the run either way.
@@ -298,23 +307,26 @@ def _detect_issues_into_run(
             run_id=run_id,
             categories=categories,
             instructions=instructions,
+            _finish_run=False,
         )
-        client.set_terminated(run_id, RunStatus.to_string(RunStatus.FINISHED))
         client.set_tag(run_id, "total_cost_usd", result.total_cost_usd)
         # How many traces the model was actually shown, which the sampler caps below the number
-        # submitted: the ``total_traces`` tag written when the run was created counts what was
+        # submitted: the ``total_traces`` tag counts what was
         # handed in, so a run given 200 sessionless traces carries 200 there and 100 here.
         client.set_tag(run_id, "total_traces_analyzed", result.total_traces_analyzed)
-        return {
-            "summary": result.summary,
-            "issues": len(result.issues),
-            "new_issue_count": result.new_issue_count,
-            "total_traces_analyzed": result.total_traces_analyzed,
-            "total_cost_usd": result.total_cost_usd,
-        }
+        if on_success is not None:
+            on_success()
+        client.set_terminated(run_id, RunStatus.to_string(RunStatus.FINISHED))
     except Exception as error:
         _record_failure(client, run_id, error)
         raise
+    return {
+        "summary": result.summary,
+        "issues": len(result.issues),
+        "new_issue_count": result.new_issue_count,
+        "total_traces_analyzed": result.total_traces_analyzed,
+        "total_cost_usd": result.total_cost_usd,
+    }
 
 
 def _record_failure(client: MlflowClient, run_id: str, error: BaseException) -> None:
@@ -409,10 +421,11 @@ def invoke_issue_detection_job(
                 client.set_tag(run_id, "total_cost_usd", 0.0)
                 client.set_tag(run_id, "total_traces_analyzed", 0)
                 client.set_terminated(run_id, RunStatus.to_string(RunStatus.FINISHED))
-                return {"total_traces_analyzed": 0, "total_cost_usd": 0.0}
         except Exception as error:
             _record_failure(client, run_id, error)
             raise
+        if not trace_ids:
+            return {"total_traces_analyzed": 0, "total_cost_usd": 0.0}
     return _detect_issues_into_run(
         client, experiment_id, trace_ids, categories, run_id, model, instructions
     )
@@ -444,7 +457,6 @@ def _create_scheduled_run(
     experiment_id: str,
     categories: list[str],
     model: str | None,
-    total_traces: int,
     window: SampleWindow,
 ) -> str:
     """
@@ -459,9 +471,6 @@ def _create_scheduled_run(
         MLFLOW_ISSUE_DETECTION_TRIGGER: MLFLOW_ISSUE_DETECTION_TRIGGER_SCHEDULE,
         "categories": ",".join(categories),
         "model": model or DEFAULT_MODEL,
-        # Stringified because create_run stores tag values verbatim, unlike the fluent
-        # start_run the manual path uses, which coerces them.
-        "total_traces": str(total_traces),
         # The stretch of trace history this occurrence was entitled to cover. Recorded here
         # because the checkpoint keeps only the newest watermark, so after the next occurrence
         # advances it there is nothing left that says how far back this one reached.
@@ -480,25 +489,19 @@ def _create_scheduled_run(
 
 def _record_quiet_occurrence(
     client: MlflowClient,
-    experiment_id: str,
-    categories: list[str],
-    model: str | None,
-    window: SampleWindow,
+    run_id: str,
 ) -> str:
     """
-    Record an occurrence that had nothing to analyze: a finished run over zero traces.
+    Record zero-trace statistics before the occurrence commits its checkpoint and finishes.
 
     A schedule that fired over a quiet window and one that never fired are otherwise
     indistinguishable. Nothing is linked and the model is never called, so this costs nothing
     beyond the run itself, and it carries the same tags as any other scheduled run -- a
     ``total_traces`` of zero is what tells them apart.
     """
-    run_id = _create_scheduled_run(
-        client, experiment_id, categories, model, total_traces=0, window=window
-    )
+    client.set_tag(run_id, "total_traces", "0")
     client.set_tag(run_id, "total_cost_usd", 0.0)
     client.set_tag(run_id, "total_traces_analyzed", 0)
-    client.set_terminated(run_id, RunStatus.to_string(RunStatus.FINISHED))
     return run_id
 
 
@@ -570,45 +573,43 @@ def run_scheduled_issue_detection_job(
     window = SampleWindow(lower_bound_ms=lower_bound_ms, now_ms=window_upper_bound_ms)
     window_clause = window.to_filter_clause()
 
-    # Deliberately the window alone, without the schedule's clauses: they scope what this
-    # occurrence analyzes, not how far it covered. Applying them here too would stall the
-    # watermark on every window that holds traces but none matching, leaving each later
-    # occurrence to re-scan the same stretch until the stale cap cut it off.
-    newest = _newest_trace_matching(experiment_id, window_clause)
-    if newest is None:
-        run_id = _record_quiet_occurrence(client, experiment_id, categories, model, window)
-        _logger.info(
-            "Scheduled issue detection found no traces for experiment %s in %s; recorded run %s "
-            "over zero traces and left its watermark where it is",
-            experiment_id,
-            window_clause,
-            run_id,
-        )
-        return {"traces_in_window": 0, "run_id": run_id}
+    # Record the occurrence before trace lookup or sampling can fail.
+    run_id = _create_scheduled_run(client, experiment_id, categories, model, window)
+    try:
+        # The schedule filter scopes analysis, while the window alone determines coverage.
+        newest = _newest_trace_matching(experiment_id, window_clause)
+        traces = []
+        if newest is not None:
+            filter_string = " AND ".join(filter(None, [window_clause, trace_filter]))
+            traces = sample_traces(
+                MAX_SCHEDULED_SESSION_SAMPLE_SIZE,
+                search_kwargs={"experiment_ids": [experiment_id], "filter_string": filter_string},
+            )
+        if traces:
+            try:
+                client.set_tag(run_id, "total_traces", str(len(traces)))
+            except Exception:
+                _logger.warning(
+                    "Could not record the trace count for run %s", run_id, exc_info=True
+                )
+    except Exception as error:
+        _record_failure(client, run_id, error)
+        raise
 
-    filter_string = " AND ".join(filter(None, [window_clause, trace_filter]))
-    # Whole sessions, so a multi-turn conversation is analyzed together rather than cut in half.
-    # The session count bounds the traces too -- see MAX_SCHEDULED_SESSION_SAMPLE_SIZE.
-    traces = sample_traces(
-        MAX_SCHEDULED_SESSION_SAMPLE_SIZE,
-        search_kwargs={"experiment_ids": [experiment_id], "filter_string": filter_string},
-    )
-    if not traces:
-        # Nothing matched, so there is nothing to analyze -- but the occurrence did cover its
-        # window, so the watermark still moves past it.
-        run_id = _record_quiet_occurrence(client, experiment_id, categories, model, window)
-        _logger.info(
-            "Scheduled issue detection sampled no traces for experiment %s in %s; recorded run %s "
-            "over zero traces and advanced its watermark across the window regardless",
-            experiment_id,
-            filter_string,
-            run_id,
-        )
-        if checkpoint := advance_checkpoint(newest, run_id=run_id):
+    def write_checkpoint() -> None:
+        if newest is not None and (checkpoint := advance_checkpoint(newest, run_id=run_id)):
             write_detection_checkpoint(client, experiment_id, checkpoint)
+
+    if not traces:
+        try:
+            _record_quiet_occurrence(client, run_id)
+            write_checkpoint()
+            client.set_terminated(run_id, RunStatus.to_string(RunStatus.FINISHED))
+        except Exception as error:
+            _record_failure(client, run_id, error)
+            raise
         return {"traces_in_window": 0, "run_id": run_id}
 
-    run_id = _create_scheduled_run(client, experiment_id, categories, model, len(traces), window)
     if error := _unowned_gateway_schedule_error(model, username):
         # Recorded on a run of its own, so the schedule's history shows why nothing was analyzed.
         _record_failure(client, run_id, error)
@@ -621,16 +622,9 @@ def run_scheduled_issue_detection_job(
         run_id,
         model,
         instructions,
+        on_success=write_checkpoint,
     )
-    # Only now that the run has finished does the window count as covered.
-    if checkpoint := advance_checkpoint(newest, run_id=run_id):
-        write_detection_checkpoint(client, experiment_id, checkpoint)
     return result | {"traces_in_window": len(traces), "run_id": run_id}
-
-
-def _uses_backend_store() -> bool:
-    """Whether this process writes detection runs directly to the server's backend store."""
-    return bool(os.environ.get(BACKEND_STORE_URI_ENV_VAR))
 
 
 _ISSUE_DETECTION_JOB_NAMES = {

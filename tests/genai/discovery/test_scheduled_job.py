@@ -143,7 +143,8 @@ def test_an_empty_window_records_a_finished_run_and_leaves_the_watermark_alone(c
     # distinguishable from "never fired". Nothing is analyzed, so the model is never called.
     assert result == {"traces_in_window": 0, "run_id": "run-scheduled"}
     tags = client.create_run.call_args.kwargs["tags"]
-    assert tags["total_traces"] == "0"
+    assert "total_traces" not in tags
+    client.set_tag.assert_any_call("run-scheduled", "total_traces", "0")
     assert tags[MLFLOW_RUN_TYPE] == MLFLOW_RUN_TYPE_ISSUE_DETECTION
     assert tags[MLFLOW_ISSUE_DETECTION_TRIGGER] == "schedule"
     client.set_terminated.assert_called_once_with(
@@ -173,7 +174,8 @@ def test_a_window_whose_sample_comes_back_empty_records_a_run_over_zero_traces(c
         )
 
     assert result == {"traces_in_window": 0, "run_id": "run-scheduled"}
-    assert client.create_run.call_args.kwargs["tags"]["total_traces"] == "0"
+    assert "total_traces" not in client.create_run.call_args.kwargs["tags"]
+    client.set_tag.assert_any_call("run-scheduled", "total_traces", "0")
     sample.assert_called_once()
     # The window was still covered, so the watermark moves, and it names the run that covered it.
     checkpoint = write_checkpoint.call_args.args[2]
@@ -215,7 +217,8 @@ def test_a_successful_occurrence_records_a_run_and_advances_the_watermark(client
     assert tags[MLFLOW_RUN_TYPE] == MLFLOW_RUN_TYPE_ISSUE_DETECTION
     assert tags[MLFLOW_ISSUE_DETECTION_TRIGGER] == "schedule"
     assert tags["categories"] == "correctness,cost"
-    assert tags["total_traces"] == "2"
+    assert "total_traces" not in tags
+    client.set_tag.assert_any_call("run-scheduled", "total_traces", "2")
     # Tags go to create_run, which stores values verbatim: a non-string value is a TypeError at
     # run creation, not a cosmetic difference.
     assert all(isinstance(value, str) for value in tags.values())
@@ -387,7 +390,8 @@ def test_a_window_whose_traces_all_fail_the_filter_still_advances_the_watermark(
     # No analysis for an empty sample -- but a run records that the occurrence happened, and the
     # watermark moves to the window's newest.
     discover.assert_not_called()
-    assert client.create_run.call_args.kwargs["tags"]["total_traces"] == "0"
+    assert "total_traces" not in client.create_run.call_args.kwargs["tags"]
+    client.set_tag.assert_any_call("run-scheduled", "total_traces", "0")
     assert result == {"traces_in_window": 0, "run_id": "run-scheduled"}
     assert write_checkpoint.call_args.args[2].last_scanned_trace_time_ms == newest.time_ms
 
@@ -606,7 +610,7 @@ def test_a_queued_occurrence_records_the_window_it_actually_covered(occurrence):
 
 def test_an_occurrence_records_how_many_traces_it_analyzed(occurrence):
     # Two were sampled and handed in; the sampler left one of them to analyze. The run has to
-    # carry both, because the submitted count is the one the run already recorded at creation and
+    # carry both, because the submitted count is the one the run recorded after sampling and
     # reporting it as the analyzed count overstates what the model was shown.
     result = _result()
     result.total_traces_analyzed = 1
@@ -614,7 +618,7 @@ def test_an_occurrence_records_how_many_traces_it_analyzed(occurrence):
 
     occurrence.run()
 
-    assert _created_tags(occurrence.client)["total_traces"] == "2"
+    occurrence.client.set_tag.assert_any_call("run-scheduled", "total_traces", "2")
     occurrence.client.set_tag.assert_any_call("run-scheduled", "total_traces_analyzed", 1)
 
 
@@ -675,6 +679,16 @@ def test_a_long_failure_message_is_truncated_rather_than_dropped():
     assert described.endswith("…")
 
 
+@pytest.mark.parametrize("stage", ["newest", "sample"])
+def test_lookup_failures_end_the_created_run(occurrence, stage):
+    getattr(occurrence, stage).side_effect = RuntimeError("local trace store unavailable")
+    with pytest.raises(RuntimeError, match="local trace store unavailable"):
+        occurrence.run()
+    occurrence.client.create_run.assert_called_once()
+    occurrence.client.set_terminated.assert_called_once_with("run-scheduled", "FAILED")
+    occurrence.write_checkpoint.assert_not_called()
+
+
 def test_an_occurrence_calls_its_gateway_endpoint_as_the_schedule_owner(occurrence, monkeypatch):
     # setenv (not delenv) so monkeypatch restores both after the job overwrites os.environ
     monkeypatch.setenv("MLFLOW_TRACKING_USERNAME", "")
@@ -700,23 +714,19 @@ def test_an_occurrence_calls_its_gateway_endpoint_as_the_schedule_owner(occurren
 def test_an_unowned_gateway_schedule_fails_its_run_and_says_to_save_it_again(
     occurrence, monkeypatch
 ):
-    # Holding the internal token is what tells the job its server authenticates gateway calls.
     monkeypatch.setenv("_MLFLOW_INTERNAL_GATEWAY_AUTH_TOKEN", "internal-token")
     monkeypatch.setenv("MLFLOW_TRACKING_USERNAME", "")
     monkeypatch.setenv("MLFLOW_TRACKING_PASSWORD", "")
-
     with pytest.raises(MlflowException, match="Save the schedule again"):
         occurrence.run(model="gateway:/judge")
-
-    # The endpoint is never called: it would only answer "You are not authenticated".
     occurrence.discover.assert_not_called()
+    occurrence.client.create_run.assert_called_once()
     error = occurrence.client.set_tag.call_args_list[-1].args
     assert error[:2] == ("run-scheduled", MLFLOW_ISSUE_DETECTION_ERROR)
     assert "AI Gateway endpoint 'judge'" in error[2]
     occurrence.client.set_terminated.assert_called_once_with(
         "run-scheduled", RunStatus.to_string(RunStatus.FAILED)
     )
-    # The next occurrence must cover this window again.
     occurrence.write_checkpoint.assert_not_called()
 
 
