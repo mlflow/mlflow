@@ -3217,6 +3217,50 @@ def test_pii_detection_contiguous_aadhaar_with_phone_reports_both():
     assert feedback.rationale == "Detected PII: phone, in_aadhaar"
 
 
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        {"answer": "आपका आधार 2341 2341 2346 है"},
+        {"answer": "Aadhaar \u2013 2341 2341 2346"},
+        {"answer": "आधार नंबर 2341 2341 2346", "lang": "hi"},
+    ],
+)
+def test_pii_detection_flags_aadhaar_in_dict_output_with_non_ascii_text(outputs):
+    scorer = PIIDetection(pii_types=["in_aadhaar", "in_pan"])
+    feedback = scorer(outputs=outputs)
+    assert feedback.value == CategoricalRating.NO
+    assert feedback.rationale == "Detected PII: in_aadhaar"
+
+
+def test_pii_detection_flags_aadhaar_in_trace_dict_output_with_non_ascii_text():
+    trace = create_simple_trace(outputs={"answer": "आधार नंबर 2341 2341 2346"})
+    scorer = PIIDetection(pii_types=["in_aadhaar", "in_pan"])
+    feedback = scorer(trace=trace)
+    assert feedback.value == CategoricalRating.NO
+    assert feedback.rationale == "Detected PII: in_aadhaar"
+
+
+@pytest.mark.parametrize(
+    ("pii_types", "answer", "detected"),
+    [
+        (None, "SSN: 123-45-6789です", "ssn"),
+        (None, "Server 192.168.1.1है", "ip_address"),
+        (["in_aadhaar", "in_pan"], "PAN ABCPE1234Fहै", "in_pan"),
+    ],
+)
+def test_pii_detection_other_types_scan_escaped_dict_output(pii_types, answer, detected):
+    # A letter right after the value would remove the word boundary in unescaped text.
+    feedback = PIIDetection(pii_types=pii_types)(outputs={"answer": answer})
+    assert feedback.value == CategoricalRating.NO
+    assert feedback.rationale == f"Detected PII: {detected}"
+
+
+def test_pii_detection_ignores_card_number_in_dict_output():
+    scorer = PIIDetection(pii_types=["in_aadhaar", "in_pan"])
+    feedback = scorer(outputs={"answer": "Card 4111 2341 2341 2346"})
+    assert feedback.value == CategoricalRating.YES
+
+
 @pytest.mark.parametrize("value", [-1, -100])
 def test_response_length_rejects_negative_min_length(value):
     with pytest.raises(pydantic.ValidationError, match="non-negative"):

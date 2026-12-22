@@ -3376,12 +3376,14 @@ def _contains_pii(pii_type: str, text: str) -> bool:
 def _resolve_output_text(
     outputs: Any | None,
     trace: Trace | None,
+    *,
+    ensure_ascii: bool = True,
 ) -> str | None:
     """Resolve outputs from trace if needed and coerce to a string.
 
     Returns None when no outputs are available so the caller can
     produce a scorer-specific Feedback instead of crashing the
-    evaluation run.
+    evaluation run. ``ensure_ascii`` is passed to ``parse_outputs_to_str``.
     """
     if outputs is None and trace is not None:
         outputs = resolve_outputs_from_trace(outputs, trace)
@@ -3391,7 +3393,7 @@ def _resolve_output_text(
 
     if isinstance(outputs, str):
         return outputs
-    return parse_outputs_to_str(outputs)
+    return parse_outputs_to_str(outputs, ensure_ascii=ensure_ascii)
 
 
 class RegexMatch(BuiltInScorer):
@@ -3601,8 +3603,18 @@ class PIIDetection(BuiltInScorer):
 
         types_to_check = self.pii_types if self.pii_types is not None else _DEFAULT_PII_TYPES
 
+        # Scan in_aadhaar on text that keeps non-ASCII characters: a "\uXXXX" escape before
+        # a number would put a digit in front of it and the lookbehinds would reject a valid
+        # match. Other types keep the escaped text, so their results don't change.
+        aadhaar_str = (
+            _resolve_output_text(outputs, trace, ensure_ascii=False)
+            if "in_aadhaar" in types_to_check
+            else outputs_str
+        )
         detected: list[str] = [
-            pii_type for pii_type in types_to_check if _contains_pii(pii_type, outputs_str)
+            pii_type
+            for pii_type in types_to_check
+            if _contains_pii(pii_type, aadhaar_str if pii_type == "in_aadhaar" else outputs_str)
         ]
 
         if detected:

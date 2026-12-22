@@ -709,8 +709,14 @@ def parse_inputs_to_str(value: Any) -> str:
     return str(value)
 
 
-def parse_outputs_to_str(value: Any) -> str:
-    """Parse the outputs to a string compatible with the judges API"""
+def parse_outputs_to_str(value: Any, *, ensure_ascii: bool = True) -> str:
+    """Parse the outputs to a string compatible with the judges API
+
+    Args:
+        value: The outputs to parse.
+        ensure_ascii: Passed to ``json.dumps`` when the outputs are serialized as JSON.
+            Set to False to keep non-ASCII characters instead of ``\\uXXXX`` escapes.
+    """
     if is_none_or_nan(value):
         return " "
     if isinstance(value, str):
@@ -718,7 +724,7 @@ def parse_outputs_to_str(value: Any) -> str:
 
     # PyFuncModel.predict wraps the output in a list
     if isinstance(value, list) and len(value) > 0:
-        return parse_outputs_to_str(value[0])
+        return parse_outputs_to_str(value[0], ensure_ascii=ensure_ascii)
 
     value = _to_dict(value)
     if _is_chat_choices(value.get(_CHOICES_KEY)):
@@ -728,7 +734,7 @@ def parse_outputs_to_str(value: Any) -> str:
     elif _is_responses_api_output(value.get(_OUTPUT_KEY)):
         content = _extract_responses_api_content(value[_OUTPUT_KEY])
     else:
-        content = json.dumps(value, cls=TraceJSONEncoder)
+        content = json.dumps(value, cls=TraceJSONEncoder, ensure_ascii=ensure_ascii)
     return content
 
 
