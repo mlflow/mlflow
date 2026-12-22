@@ -883,7 +883,7 @@ def _resolve_uc_trace_id(trace_id: str) -> str:
     return construct_trace_id_v4(location, trace_id)
 
 
-@experimental(version="3.19.0")
+@experimental(version="3.20.0")
 def get_trace_attachments(trace: str | Trace, span_id: str | None = None) -> list[TraceAttachment]:
     """
     Download the attachments that a trace's spans reference.
