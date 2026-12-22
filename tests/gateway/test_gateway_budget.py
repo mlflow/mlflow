@@ -471,7 +471,7 @@ def test_incremental_refresh_rechecks_recent_spend_and_reconciles_late_traces(bu
     def trace(minutes, cost):
         return _GatewayCost(timestamp(minutes), "default", "ep", "alice", cost)
 
-    history = [trace(-60, 10.0), trace(-5, 5.0)]
+    history = [trace(-60, 10.0), trace(-30, 5.0)]
     store.sum_gateway_trace_cost.side_effect = _CostTraceStore(history).sum_gateway_trace_cost
 
     def refresh(minutes):
@@ -484,11 +484,11 @@ def test_incremental_refresh_rechecks_recent_spend_and_reconciles_late_traces(bu
     assert refresh(0) == 15.0
     tracker.record_cost(3.0)
     # A late export from a different worker and our own request both become visible.
-    history.extend([trace(-2, 7.0), trace(1, 3.0)])
+    history.extend([trace(-27, 7.0), trace(1, 3.0)])
     assert refresh(2) == 25.0
     older, recent = store.sum_gateway_trace_cost.call_args_list
-    assert older.kwargs["start_time_ms"] == timestamp(-5)
-    assert older.kwargs["end_time_ms"] == recent.kwargs["start_time_ms"] == timestamp(-3)
+    assert older.kwargs["start_time_ms"] == timestamp(-30)
+    assert older.kwargs["end_time_ms"] == recent.kwargs["start_time_ms"] == timestamp(-28)
     assert recent.kwargs["end_time_ms"] == timestamp(2) + 1
     assert refresh(10) == 25.0
 
@@ -528,7 +528,7 @@ def test_incremental_refresh_resets_after_rollover_and_target_change(budget_cloc
     maybe_refresh_budget_policies(store)
     assert tracker._get_window_info("bp-test").cumulative_spend == 42.0
 
-    budget_clock.now.return_value += timedelta(minutes=20)
+    budget_clock.now.return_value += timedelta(minutes=50)
     tracker.record_cost(1.0, username="alice")
     tracker.invalidate()
     maybe_refresh_budget_policies(store)

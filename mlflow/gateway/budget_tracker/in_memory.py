@@ -20,7 +20,7 @@ from mlflow.gateway.budget_tracker import (
 
 # Traces are indexed by request start, but cost arrives after streaming and export.
 # Re-read recent requests on every refresh and periodically catch later arrivals.
-_LOOKBACK = timedelta(minutes=5)
+_LOOKBACK = timedelta(minutes=30)
 _FULL_REFRESH_INTERVAL = timedelta(hours=1)
 
 
