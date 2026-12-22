@@ -468,6 +468,87 @@ def test_conversation_simulator_rejects_invalid_context_types(test_cases, expect
         )
 
 
+@pytest.mark.parametrize("missing_value", [float("nan"), None, pd.NA, pd.NaT])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("persona", "A curious user"),
+        ("context", {"user_id": "U001"}),
+        ("expectations", {"expected_topic": "tracking"}),
+        ("simulation_guidelines", ["Ask a short question"]),
+    ],
+)
+def test_conversation_simulator_sparse_dataframe_optional_fields(
+    field, value, missing_value, mock_predict_fn
+):
+    test_cases = pd.DataFrame([
+        {"goal": "Learn about tracking", field: value},
+        {"goal": "Learn about registry", field: missing_value},
+    ])
+    simulator = ConversationSimulator(test_cases=test_cases, max_turns=1)
+
+    # Replace external model inference; conversation execution and tracing remain real.
+    with patch(
+        "mlflow.genai.simulators.simulator.invoke_model_without_tracing",
+        return_value='{"rationale": "Answered", "result": "yes"}',
+    ) as mock_invoke:
+        conversations = simulator.simulate(mock_predict_fn)
+
+    assert mock_invoke.call_count == 4
+    assert len(conversations) == 2
+    assert all(len(conversation) == 1 for conversation in conversations)
+    assert simulator.test_cases[0][field] == value
+    assert simulator.test_cases[1][field] is None
+    trace_by_goal = {
+        conversation[0].info.trace_metadata["mlflow.simulation.goal"]: conversation[0]
+        for conversation in conversations
+    }
+    missing_trace = trace_by_goal["Learn about registry"]
+    assert missing_trace.info.trace_metadata["mlflow.simulation.persona"] == DEFAULT_PERSONA
+    assert "mlflow.simulation.simulation_guidelines" not in missing_trace.info.trace_metadata
+    assert not missing_trace.info.assessments
+    if field == "expectations":
+        assessments = trace_by_goal["Learn about tracking"].info.assessments
+        assert [(assessment.name, assessment.value) for assessment in assessments] == [
+            ("expected_topic", "tracking")
+        ]
+
+
+def test_conversation_simulator_dataframe_preserves_nested_values():
+    context = {"missing": pd.NA, "nested": {"value": float("nan")}}
+    expectations = {"answer": None, "score": 0, "allowed": False}
+    guidelines = ["Ask a short question", "Wait for a reply"]
+    simulator = ConversationSimulator(
+        test_cases=pd.DataFrame([
+            {
+                "goal": "Learn about tracking",
+                "context": context,
+                "expectations": expectations,
+                "simulation_guidelines": guidelines,
+            },
+            {"goal": "Learn about registry"},
+        ])
+    )
+
+    assert simulator.test_cases[0]["context"] is context
+    assert simulator.test_cases[0]["expectations"] == expectations
+    assert simulator.test_cases[0]["simulation_guidelines"] == guidelines
+    assert simulator.test_cases[1] == {
+        "goal": "Learn about registry",
+        "context": None,
+        "expectations": None,
+        "simulation_guidelines": None,
+    }
+
+
+@pytest.mark.parametrize("missing_value", [float("nan"), None, pd.NA, pd.NaT])
+def test_conversation_simulator_dataframe_rejects_missing_goal(missing_value):
+    with pytest.raises(ValueError, match=r"indices \[1\].*'goal' field"):
+        ConversationSimulator(
+            test_cases=pd.DataFrame([{"goal": "Learn about tracking"}, {"goal": missing_value}])
+        )
+
+
 def test_conversation_simulator_accepts_dataframe_with_missing_context_values():
     test_cases_df = pd.DataFrame([
         {"goal": "Debug an error", "context": {"user_id": "U001"}},

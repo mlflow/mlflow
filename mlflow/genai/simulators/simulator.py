@@ -531,7 +531,7 @@ class ConversationSimulator:
             return records
 
         if isinstance(test_cases, DataFrame):
-            return test_cases.to_dict("records")
+            return test_cases.astype(object).where(test_cases.notna(), None).to_dict("records")
 
         return test_cases
 
