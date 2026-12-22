@@ -200,6 +200,8 @@ def extract_assessments_from_results(
 
             if (feedback := assessment_dict.get("feedback")) and isinstance(feedback, dict):
                 assessment_result = feedback.get("value")
+                if error := feedback.get("error"):
+                    assessment_error = str(error)
 
             if rationale := assessment_dict.get("rationale"):
                 assessment_rationale = rationale

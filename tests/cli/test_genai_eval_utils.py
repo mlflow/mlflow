@@ -12,6 +12,7 @@ from mlflow.cli.genai_eval_utils import (
     format_table_output,
     resolve_scorers,
 )
+from mlflow.entities import Feedback
 from mlflow.exceptions import MlflowException
 from mlflow.tracing.constant import AssessmentMetadataKey
 
@@ -465,6 +466,17 @@ def test_extract_multiple_assessments_from_same_run():
         )
     ]
     assert result == expected
+
+
+def test_extract_feedback_error_from_serialized_assessment():
+    feedback = Feedback(
+        name="judge",
+        error=ValueError("judge failed"),
+        metadata={AssessmentMetadataKey.SOURCE_RUN_ID: "run-123"},
+    )
+    results_df = pd.DataFrame([{"trace_id": "tr-123", "assessments": [feedback.to_dictionary()]}])
+    result = extract_assessments_from_results(results_df, "run-123")
+    assert "judge failed" in result[0].assessments[0].error
 
 
 def test_extract_no_assessments_on_trace_shows_error():
