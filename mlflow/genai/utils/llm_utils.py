@@ -32,6 +32,27 @@ _DEFAULT_MAX_TOKENS = 8192
 _DEFAULT_NUM_RETRIES = 5
 
 
+def _adapt_chat_params(
+    provider: str,
+    model_name: str,
+    params: dict[str, Any] | None,
+    has_tools: bool = False,
+) -> dict[str, Any] | None:
+    """Adapt Chat Completions parameters to the restrictions of the target model."""
+    if provider != "openai" or not model_name.startswith("gpt-6-luna"):
+        return params
+
+    params = dict(params or {})
+    # OpenAI deprecated `max_tokens`, and some reasoning models reject it.
+    if (max_tokens := params.pop("max_tokens", None)) is not None:
+        params.setdefault("max_completion_tokens", max_tokens)
+    # GPT-6 Luna rejects function tools and non-default sampling parameters unless reasoning is
+    # disabled.
+    if has_tools or any(params.get(key) not in (None, 1) for key in ("temperature", "top_p")):
+        params.setdefault("reasoning_effort", "none")
+    return params
+
+
 def _resolve_model_for_gateway(endpoint_name: str) -> str | None:
     """
     Resolve a gateway model name to its actual provider/model URI.

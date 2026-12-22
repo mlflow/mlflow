@@ -52,7 +52,7 @@ from mlflow.genai.judges.utils.tool_calling_utils import (
     _remove_oldest_tool_call_pair,
 )
 from mlflow.genai.utils.gateway_utils import get_gateway_caller_headers
-from mlflow.genai.utils.llm_utils import _lookup_model_cost
+from mlflow.genai.utils.llm_utils import _adapt_chat_params, _lookup_model_cost
 from mlflow.genai.utils.message_utils import pydantic_to_response_format
 from mlflow.metrics.genai.model_utils import (
     _call_llm_provider_api,
@@ -648,12 +648,9 @@ class GatewayAdapter(BaseJudgeAdapter):
             judge_tools = list_judge_tools()
             tools = [tool.get_definition().to_dict() for tool in judge_tools]
 
-        # GPT-6 Luna rejects function tools and non-default temperatures in Chat Completions
-        # unless reasoning is disabled.
-        if provider == "openai" and model_name.startswith("gpt-6-luna"):
-            params = inference_params or {}
-            if tools or params.get("temperature") not in (None, 1):
-                inference_params = {"reasoning_effort": "none", **params}
+        inference_params = _adapt_chat_params(
+            provider, model_name, inference_params, has_tools=bool(tools)
+        )
 
         include_response_format = _MODEL_RESPONSE_FORMAT_CAPABILITIES.get(
             f"{provider}/{model_name}", True

@@ -4317,8 +4317,11 @@ def test_safety_default_model_provider_request_without_tools(monkeypatch):
         (None, {"temperature": 0.0}, "none"),
         (None, {"temperature": 0.0, "reasoning_effort": "low"}, "low"),
         (None, {"temperature": 1.0}, None),
-        (None, {"max_tokens": 500}, None),
-        ("openai:/gpt-4o-mini", {"temperature": 0.0}, None),
+        (None, {"top_p": 0.9}, "none"),
+        (None, {"top_p": 0.9, "reasoning_effort": "low"}, "low"),
+        (None, {"top_p": 1.0}, None),
+        (None, {"max_completion_tokens": 500}, None),
+        ("openai:/gpt-4o-mini", {"temperature": 0.0, "top_p": 0.9}, None),
     ],
 )
 def test_judge_without_tools_reasoning_effort_in_provider_request(
@@ -4347,6 +4350,46 @@ def test_judge_without_tools_reasoning_effort_in_provider_request(
     assert "tools" not in payload
     assert payload.get("reasoning_effort") == expected_reasoning_effort
     assert payload.get("temperature") == inference_params.get("temperature")
+    assert payload.get("top_p") == inference_params.get("top_p")
+
+
+@pytest.mark.parametrize(
+    ("model", "inference_params", "expected_limits"),
+    [
+        (None, {"max_tokens": 500}, {"max_completion_tokens": 500}),
+        (
+            None,
+            {"max_tokens": 500, "max_completion_tokens": 200},
+            {"max_completion_tokens": 200},
+        ),
+        ("openai:/gpt-4o-mini", {"max_tokens": 500}, {"max_tokens": 500}),
+    ],
+)
+def test_judge_token_limit_in_provider_request(
+    monkeypatch, model, inference_params, expected_limits
+):
+    monkeypatch.delenv("MLFLOW_GENAI_JUDGE_DEFAULT_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    scorer = Guidelines(
+        guidelines="The response should be professional.",
+        model=model,
+        inference_params=inference_params,
+    )
+
+    with mock.patch(
+        "requests.post",
+        return_value=_openai_chat_response({
+            "role": "assistant",
+            "content": json.dumps({"result": "yes", "rationale": "Professional"}),
+        }),
+    ) as mock_post:
+        scorer(inputs="What is MLflow?", outputs="MLflow tracks experiments.")
+
+    mock_post.assert_called_once()
+    payload = mock_post.call_args.kwargs["json"]
+    limits = {k: v for k, v in payload.items() if k in ("max_tokens", "max_completion_tokens")}
+    assert limits == expected_limits
+    assert scorer.inference_params == inference_params
 
 
 def test_inference_params_preserved_after_round_trip_serialization():
