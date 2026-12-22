@@ -112,6 +112,11 @@ def test_complete_native(monkeypatch):
         ("openai:/gpt-6-luna", {"top_p": 0.9}, {"top_p": 0.9, "reasoning_effort": "none"}),
         (
             "openai:/gpt-6-luna",
+            {"max_tokens": 1024},
+            {"max_completion_tokens": 1024, "reasoning_effort": "none"},
+        ),
+        (
+            "openai:/gpt-6-luna",
             {"temperature": 0.0, "reasoning_effort": "low"},
             {"temperature": 0.0, "reasoning_effort": "low"},
         ),

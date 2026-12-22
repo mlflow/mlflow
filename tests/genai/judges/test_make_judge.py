@@ -4320,8 +4320,14 @@ def test_safety_default_model_provider_request_without_tools(monkeypatch):
         (None, {"top_p": 0.9}, "none"),
         (None, {"top_p": 0.9, "reasoning_effort": "low"}, "low"),
         (None, {"top_p": 1.0}, None),
+        (None, {"max_tokens": 500}, "none"),
+        (None, {"max_tokens": 500, "reasoning_effort": "low"}, "low"),
         (None, {"max_completion_tokens": 500}, None),
-        ("openai:/gpt-4o-mini", {"temperature": 0.0, "top_p": 0.9}, None),
+        (
+            "openai:/gpt-4o-mini",
+            {"temperature": 0.0, "top_p": 0.9, "max_tokens": 500},
+            None,
+        ),
     ],
 )
 def test_judge_without_tools_reasoning_effort_in_provider_request(

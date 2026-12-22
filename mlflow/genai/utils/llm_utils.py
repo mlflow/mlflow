@@ -43,12 +43,18 @@ def _adapt_chat_params(
         return params
 
     params = dict(params or {})
-    # OpenAI deprecated `max_tokens`, and some reasoning models reject it.
-    if (max_tokens := params.pop("max_tokens", None)) is not None:
+    # `max_completion_tokens` replaces the deprecated `max_tokens` but also counts reasoning
+    # tokens, which can use up the limit before the model writes any output.
+    has_max_tokens = (max_tokens := params.pop("max_tokens", None)) is not None
+    if has_max_tokens:
         params.setdefault("max_completion_tokens", max_tokens)
     # GPT-6 Luna rejects function tools and non-default sampling parameters unless reasoning is
     # disabled.
-    if has_tools or any(params.get(key) not in (None, 1) for key in ("temperature", "top_p")):
+    if (
+        has_tools
+        or has_max_tokens
+        or any(params.get(key) not in (None, 1) for key in ("temperature", "top_p"))
+    ):
         params.setdefault("reasoning_effort", "none")
     return params
 
