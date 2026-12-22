@@ -1,8 +1,10 @@
+import json
 import re
 from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
+import requests
 
 import mlflow
 from mlflow.exceptions import MlflowException
@@ -257,6 +259,65 @@ def test_check_goal_achieved_temperature_in_provider_request(
     mock_send.assert_called_once()
     payload = mock_send.call_args.kwargs["payload"]
     assert payload.get("temperature") == expected_temperature
+
+
+@pytest.mark.parametrize(
+    ("user_model", "goal_check_result", "expected_turns"),
+    [
+        (None, "yes", 1),
+        (None, "no", 3),
+        ("openai:/gpt-6.2-sol", "yes", 1),
+        ("openai:/gpt-6-luna", "yes", 1),
+    ],
+)
+def test_conversation_simulator_gpt6_goal_check_stopping(
+    monkeypatch, simple_test_case, mock_predict_fn, user_model, goal_check_result, expected_turns
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    goal_check_response = json.dumps({"rationale": "Checked", "result": goal_check_result})
+
+    # Sol rejects any explicit temperature other than 1, and Luna does unless reasoning is
+    # disabled. The simulator treats a failed goal check as an unmet goal, so only the number of
+    # turns shows whether the check worked.
+    def post(url, json, **kwargs):
+        response = Mock(spec=requests.Response, status_code=200, text="")
+        reasoning_disabled = (
+            json["model"] == "gpt-6-luna" and json.get("reasoning_effort") == "none"
+        )
+        if json.get("temperature", 1) != 1 and not reasoning_disabled:
+            response.status_code = 400
+            response.text = "Unsupported value: 'temperature' does not support 0.0"
+            response.raise_for_status.side_effect = requests.HTTPError(response=response)
+        content = goal_check_response if "response_format" in json else "Test message"
+        response.json.return_value = {
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "created": 0,
+            "model": json["model"],
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop",
+                }
+            ],
+        }
+        return response
+
+    simulator = ConversationSimulator(
+        test_cases=[simple_test_case], max_turns=3, user_model=user_model
+    )
+    with (
+        patch("requests.post", side_effect=post) as mock_post,
+        patch("mlflow.genai.scorers.llm_backend.time") as mock_time,
+    ):
+        all_traces = simulator.simulate(mock_predict_fn)
+
+    assert len(all_traces[0]) == expected_turns
+    assert mock_post.call_count == 2 * expected_turns
+    mock_time.sleep.assert_not_called()
+    expected_model = (user_model or "openai:/gpt-6.2-sol").removeprefix("openai:/")
+    assert {call.kwargs["json"]["model"] for call in mock_post.call_args_list} == {expected_model}
 
 
 @pytest.mark.parametrize(
