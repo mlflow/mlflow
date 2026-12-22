@@ -2659,6 +2659,74 @@ async def test_openai_passthrough_responses_compact_rejects_stream():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "handler", "target"),
+    [
+        ("openai", openai_passthrough_chat, "mlflow.gateway.providers.openai.send_stream_request"),
+        (
+            "groq",
+            openai_passthrough_chat,
+            "mlflow.gateway.providers.openai_compatible.send_stream_request",
+        ),
+        ("hosted_vllm", chat_completions, "litellm.acompletion"),
+        ("hosted_vllm", openai_passthrough_chat, "litellm.acompletion"),
+        ("hosted_vllm", openai_passthrough_responses, "litellm.aresponses"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (None, {"include_usage": True}),
+        ({"include_usage": False}, {"include_usage": False}),
+        ({"include_obfuscation": False}, {"include_obfuscation": False, "include_usage": True}),
+    ],
+)
+async def test_stream_usage_without_tracking(store, provider, handler, target, options, expected):
+    endpoint = _create_endpoint(store, "untracked", provider)
+    store.update_gateway_endpoint(endpoint.endpoint_id, usage_tracking=False)
+    body = {"model": endpoint.name, "stream": True}
+    if handler is openai_passthrough_responses:
+        body["input"] = "hello"
+    else:
+        body["messages"] = [{"role": "user", "content": "hello"}]
+    if options is not None:
+        body["stream_options"] = options
+
+    async def stream(**kwargs):
+        payload = kwargs.get("payload", kwargs)
+        if not payload.get("stream_options", {}).get("include_usage"):
+            return
+        if handler is chat_completions:
+            yield SimpleNamespace(
+                id="chunk",
+                object="chat.completion.chunk",
+                created=123,
+                model="m",
+                choices=[],
+                usage=SimpleNamespace(prompt_tokens=1, completion_tokens=2, total_tokens=3),
+            )
+        else:
+            yield b'data: {"usage":{"total_tokens":3}}\n\n'
+
+    with mock.patch(target, side_effect=stream) as send:
+        response = await handler(create_mock_request(cached_body=body))
+        chunks = [
+            json.loads(chunk[len("data: ") :])
+            async for chunk in response.body_iterator
+            if chunk not in ("data: [DONE]\n\n", b"data: [DONE]\n\n")
+        ]
+
+    send.assert_called_once()
+    kwargs = send.call_args.kwargs
+    assert kwargs.get("payload", kwargs)["stream_options"] == expected
+    assert [chunk["usage"]["total_tokens"] for chunk in chunks] == (
+        [3] if expected["include_usage"] else []
+    )
+    locations = [exp.experiment_id for exp in store.search_experiments()]
+    assert not TracingClient().search_traces(locations=locations)
+
+
+@pytest.mark.asyncio
 async def test_openai_passthrough_chat_streaming(store: SqlAlchemyStore):
     secret = store.create_gateway_secret(
         secret_name="openai-stream-passthrough-key",

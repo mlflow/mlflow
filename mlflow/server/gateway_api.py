@@ -666,8 +666,7 @@ def _build_endpoint_config(
         provider_config = LiteLLMConfig(**litellm_config)
         model_config.provider = Provider.LITELLM
 
-    # Build and return EndpointConfig
-    return EndpointConfig(
+    config = EndpointConfig(
         name=endpoint_name,
         endpoint_type=endpoint_type,
         model={
@@ -676,6 +675,9 @@ def _build_endpoint_config(
             "config": provider_config.model_dump(),
         },
     )
+    # Gateway clients expect the final usage chunk even when the endpoint stores no traces.
+    config._include_stream_usage = True
+    return config
 
 
 def _create_provider(

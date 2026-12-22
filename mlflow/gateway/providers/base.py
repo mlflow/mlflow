@@ -264,6 +264,13 @@ class BaseProvider(ABC):
             detail=f"The proxy endpoint is not implemented for {self.DISPLAY_NAME} models.",
         )
 
+    def _set_stream_usage_default(self, payload: dict[str, Any]) -> None:
+        if self._enable_tracing or self.config._include_stream_usage:
+            payload["stream_options"] = {
+                "include_usage": True,
+                **(payload.get("stream_options") or {}),
+            }
+
     def _supports_cache_control(self) -> bool:
         """Whether the chat routes forward `cache_control` markers on content parts.
 

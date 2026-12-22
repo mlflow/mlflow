@@ -367,11 +367,7 @@ class OpenAICompatibleProvider(BaseProvider):
         supports_streaming = action != PassthroughAction.OPENAI_EMBEDDINGS
 
         if supports_streaming and payload_with_model.get("stream"):
-            if self._enable_tracing:
-                if payload_with_model.get("stream_options") is None:
-                    payload_with_model["stream_options"] = {"include_usage": True}
-                elif "include_usage" not in payload_with_model["stream_options"]:
-                    payload_with_model["stream_options"]["include_usage"] = True
+            self._set_stream_usage_default(payload_with_model)
 
             stream = send_stream_request(
                 headers=request_headers,
