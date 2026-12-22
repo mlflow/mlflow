@@ -769,7 +769,7 @@ jobs:
     env:
       # The runner context is not available in job-level env.
       OUT_DIR: /tmp/sec-review
-      MODEL: ${{ vars.SEC_REVIEW_MODEL || 'system.ai.claude-opus-5-5' }}
+      MODEL: ${{ vars.SEC_REVIEW_MODEL || 'system.ai.claude-opus-5-6' }}
     steps:
       # Same layout as the review job: the agent starts in trusted/ and only reads pr/.
       - name: Checkout trusted workflow files
