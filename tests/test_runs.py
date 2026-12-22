@@ -35,7 +35,26 @@ def test_list_run():
     assert "apple" in result.output
 
 
-def test_list_run_returns_every_page():
+def test_list_run_filter_string():
+    for name, env in [("apple", "prod"), ("banana", "dev")]:
+        with mlflow.start_run(run_name=name, tags={"env": env}):
+            pass
+    result = CliRunner().invoke(
+        list_run, ["--experiment-id", "0", "--filter-string", "tags.env = 'prod'"]
+    )
+    assert result.exit_code == 0
+    assert "apple" in result.output
+    assert "banana" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("args", "expected_filter"),
+    [
+        ([], None),
+        (["--filter-string", "status = 'FINISHED'"], "status = 'FINISHED'"),
+    ],
+)
+def test_list_run_returns_every_page(args: list[str], expected_filter: str | None):
     for name in ["apple", "banana"]:
         with mlflow.start_run(run_name=name):
             pass
@@ -45,10 +64,11 @@ def test_list_run_returns_every_page():
     })
 
     with mock.patch("mlflow.runs._get_store", return_value=store) as mock_get_store:
-        result = CliRunner().invoke(list_run, ["--experiment-id", "0"])
+        result = CliRunner().invoke(list_run, ["--experiment-id", "0", *args])
 
     mock_get_store.assert_called_once_with()
     assert [c.kwargs["page_token"] for c in store.search_runs.call_args_list] == [None, "token"]
+    assert [c.args[1] for c in store.search_runs.call_args_list] == [expected_filter] * 2
     assert "apple" in result.output
     assert "banana" in result.output
 
