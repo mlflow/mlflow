@@ -22,8 +22,13 @@ on:
         type: boolean
         default: false
       model:
-        description: AI Gateway Claude model
-        type: string
+        description: "AI Gateway Claude model"
+        type: choice
+        default: system.ai.claude-sonnet-5-5
+        options:
+          - system.ai.claude-opus-5-5
+          - system.ai.claude-sonnet-5-5
+          - system.ai.claude-haiku-5-5
       effort:
         description: Claude reasoning effort
         type: choice
@@ -223,8 +228,14 @@ jobs:
           MODEL: ${{ inputs.model || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_MODEL || 'system.ai.claude-opus-5-5')) || vars.REPAIR_MODEL || 'system.ai.claude-sonnet-5-5' }}
           EFFORT: ${{ inputs.effort || (matrix.pr.author_is_bot && startsWith(matrix.pr.head_ref, 'triage/') && (vars.REPAIR_FIX_EFFORT || 'high')) || vars.REPAIR_EFFORT || 'high' }}
         run: |
-          # $GITHUB_OUTPUT is line-based; a newline in the model could inject another output.
-          [[ "$MODEL" != *$'\n'* ]] || { echo "::error::Model must be a single line."; exit 1; }
+          # Keep the allowed values in sync with the workflow_dispatch choices.
+          case "$MODEL" in
+            system.ai.claude-opus-5-5 | system.ai.claude-sonnet-5-5 | system.ai.claude-haiku-5-5) ;;
+            *)
+              echo "::error::Invalid model. Check the REPAIR_MODEL or REPAIR_FIX_MODEL repository variable."
+              exit 1
+              ;;
+          esac
           case "$EFFORT" in
             low | medium | high | xhigh | max) ;;
             *)

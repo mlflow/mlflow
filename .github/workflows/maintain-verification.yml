@@ -21,9 +21,14 @@ on:
         type: boolean
         default: true
       model:
-        description: "AI Gateway Claude model for the agent, e.g. system.ai.claude-opus-5-5"
+        description: "AI Gateway Claude model for the agent"
         required: false
-        type: string
+        type: choice
+        default: system.ai.claude-opus-5-5
+        options:
+          - system.ai.claude-opus-5-5
+          - system.ai.claude-sonnet-5-5
+          - system.ai.claude-haiku-5-5
       effort:
         description: "Reasoning effort for the agent"
         required: false
@@ -80,8 +85,14 @@ jobs:
           # and features past the limit are deferred to the next pass.
           MAX_NEW_FEATURES: ${{ inputs.max_new_features || '4' }}
         run: |
-          # $GITHUB_OUTPUT is line-based; a newline in the model could inject another output.
-          [[ "$MODEL" != *$'\n'* ]] || { echo "::error::Model must be a single line."; exit 1; }
+          # Keep the allowed values in sync with the workflow_dispatch choices.
+          case "$MODEL" in
+            system.ai.claude-opus-5-5 | system.ai.claude-sonnet-5-5 | system.ai.claude-haiku-5-5) ;;
+            *)
+              echo "::error::Invalid model. Check the MAINTAIN_VERIFICATION_MODEL repository variable."
+              exit 1
+              ;;
+          esac
           case "$EFFORT" in
             low | medium | high | xhigh | max) ;;
             *)
