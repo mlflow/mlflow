@@ -5,7 +5,7 @@
 # A dry run previews triage without updating the issue.
 # Sonnet/medium is the dispatch default for workflow smoke tests. Opus/high matches
 # automatic issue runs unless the TRIAGE_MODEL or TRIAGE_EFFORT repository variables override them:
-# `-f model=system.ai.claude-opus-5-5 -f effort=high`.
+# `-f model=system.ai.claude-opus-5-6 -f effort=high`.
 name: Triage
 
 on:
@@ -35,10 +35,10 @@ on:
         description: "AI Gateway Claude model for the triage agent"
         required: false
         type: choice
-        default: system.ai.claude-sonnet-5-5
+        default: system.ai.claude-sonnet-5-6
         options:
-          - system.ai.claude-opus-5-5
-          - system.ai.claude-sonnet-5-5
+          - system.ai.claude-opus-5-6
+          - system.ai.claude-sonnet-5-6
           - system.ai.claude-haiku-5-5
       effort:
         description: "Reasoning effort for the triage agent"
@@ -112,12 +112,12 @@ jobs:
       - name: Resolve agent model and effort
         id: agent
         env:
-          MODEL: ${{ inputs.model || vars.TRIAGE_MODEL || 'system.ai.claude-opus-5-5' }}
+          MODEL: ${{ inputs.model || vars.TRIAGE_MODEL || 'system.ai.claude-opus-5-6' }}
           EFFORT: ${{ inputs.effort || vars.TRIAGE_EFFORT || 'high' }}
         run: |
           # Keep the allowed values in sync with the workflow_dispatch choices.
           case "$MODEL" in
-            system.ai.claude-opus-5-5 | system.ai.claude-sonnet-5-5 | system.ai.claude-haiku-5-5) ;;
+            system.ai.claude-opus-5-6 | system.ai.claude-sonnet-5-6 | system.ai.claude-haiku-5-5) ;;
             *)
               echo "::error::Invalid model. Check the TRIAGE_MODEL repository variable."
               exit 1
