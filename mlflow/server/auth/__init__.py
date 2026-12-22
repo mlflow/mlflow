@@ -3233,6 +3233,18 @@ def validate_can_view_request_workspace() -> bool:
 
 
 # Scorers
+def _scorer_experiment_not_denied(experiment_id: str, name: str) -> Requirement:
+    # The scorer tier decides the level, but a DENY on its experiment still vetoes, as it does
+    # for the scorer listing and the experiment's runs and traces. With no experiment grant, the
+    # scorer grant answers, so a DENY default_permission does not override it.
+    return Requirement(
+        RESOURCE_TYPE_EXPERIMENT,
+        experiment_id,
+        ACTION_NOT_DENIED,
+        fallback_if_no_grant=((RESOURCE_TYPE_SCORER, store._scorer_pattern(experiment_id, name)),),
+    )
+
+
 def _scorer_version_not_denied() -> bool:
     experiment_id = _get_request_param("experiment_id")
     name = _get_request_param("name")
@@ -3241,12 +3253,13 @@ def _scorer_version_not_denied() -> bool:
         authenticate_request().username,
         (RESOURCE_TYPE_EXPERIMENT, experiment_id),
         [
+            _scorer_experiment_not_denied(experiment_id, name),
             Requirement(
                 RESOURCE_TYPE_SCORER_VERSION,
                 "*",
                 ACTION_NOT_DENIED,
                 fallback_if_no_grant=(scorer,),
-            )
+            ),
         ],
     )
 
@@ -3256,7 +3269,13 @@ def validate_can_read_scorer():
 
 
 def validate_can_update_scorer():
-    return _get_permission_from_scorer_name().can_update
+    experiment_id = _get_request_param("experiment_id")
+    name = _get_request_param("name")
+    return _get_permission_from_scorer_name().can_update and authorize(
+        authenticate_request().username,
+        (RESOURCE_TYPE_EXPERIMENT, experiment_id),
+        [_scorer_experiment_not_denied(experiment_id, name)],
+    )
 
 
 def validate_can_update_scorer_tags():
@@ -3272,6 +3291,7 @@ def _scorer_version_delete_allowed() -> bool:
         authenticate_request().username,
         (RESOURCE_TYPE_EXPERIMENT, experiment_id),
         [
+            _scorer_experiment_not_denied(experiment_id, name),
             Requirement(
                 RESOURCE_TYPE_SCORER_VERSION,
                 "*",
