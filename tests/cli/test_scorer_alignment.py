@@ -10,8 +10,8 @@ from sklearn.model_selection import train_test_split
 import mlflow
 from mlflow.cli.scorer_alignment import (
     _queue_traces_for_review,
-    align_judge,
-    evaluate_judge,
+    align_scorer,
+    evaluate_scorer,
 )
 from mlflow.cli.scorers import commands
 from mlflow.entities import AssessmentSource, Feedback
@@ -37,7 +37,7 @@ def model_calls(monkeypatch):
         text = str(kwargs["prompt"])
         calls.append(text)
         if "BAD" in text:
-            raise ValueError("judge failed")
+            raise ValueError("scorer failed")
         return Feedback(name=kwargs["assessment_name"], value="no" if "REJECT" in text else " yes ")
 
     monkeypatch.setattr("mlflow.genai.judges.instructions_judge.invoke_judge_model", invoke_model)
@@ -56,7 +56,7 @@ def _trace(index, *, human=None, code=None, tag=None):
         if value is not None:
             mlflow.log_feedback(
                 trace_id=span.trace_id,
-                name="judge",
+                name="quality",
                 value=value,
                 source=AssessmentSource(source_type=source, source_id=f"{source}-reviewer"),
             )
@@ -65,14 +65,14 @@ def _trace(index, *, human=None, code=None, tag=None):
     return span.trace_id
 
 
-def _register_judge(experiment_id, value_type=str):
-    judge = make_judge(
-        name="judge",
+def _register_scorer(experiment_id, value_type=str):
+    scorer = make_judge(
+        name="quality",
         instructions="Evaluate {{ outputs }}",
         model="openai:/test",
         feedback_value_type=value_type,
     )
-    return judge.register(experiment_id=experiment_id)
+    return scorer.register(experiment_id=experiment_id)
 
 
 class _IdentityOptimizer:
@@ -82,9 +82,9 @@ class _IdentityOptimizer:
     def __init__(self, **kwargs):
         self.kwargs = kwargs
 
-    def align(self, judge, traces):
+    def align(self, scorer, traces):
         self.calls.append((self.kwargs, [trace.info.trace_id for trace in traces]))
-        return self.candidate or judge
+        return self.candidate or scorer
 
 
 @pytest.mark.parametrize(
@@ -99,7 +99,7 @@ class _IdentityOptimizer:
 def test_align_uses_labeled_traces_outside_recent_window(
     experiment, model_calls, monkeypatch, optimizer, class_name, model_key, improves
 ):
-    _register_judge(experiment)
+    _register_scorer(experiment)
     old = [_trace(i, human="YES", tag="keep") for i in range(3, 6)]
     excluded = _trace(6, human="YES", tag="other")
     recent = [_trace(i, tag="keep") for i in range(7, 10)]
@@ -107,15 +107,15 @@ def test_align_uses_labeled_traces_outside_recent_window(
     monkeypatch.setattr(optimizers, class_name, _IdentityOptimizer)
     if not improves:
         candidate = make_judge(
-            name="judge",
+            name="quality",
             instructions="REJECT {{ outputs }}",
             model="openai:/test",
             feedback_value_type=str,
         )
         monkeypatch.setattr(_IdentityOptimizer, "candidate", candidate)
-    result = align_judge(
+    result = align_scorer(
         experiment_id=experiment,
-        name="judge",
+        scorer_name="quality",
         max_traces=2,
         filter_string="tag.group = 'keep'",
         optimizer=optimizer,
@@ -135,19 +135,19 @@ def test_align_uses_labeled_traces_outside_recent_window(
 
 
 def test_integer_literal_review_input(experiment, monkeypatch):
-    _register_judge(experiment, Literal[1, 2])
+    _register_scorer(experiment, Literal[1, 2])
     _trace(3, human=1)
-    result = align_judge(experiment_id=experiment, name="judge")
+    result = align_scorer(experiment_id=experiment, scorer_name="quality")
     assert "No unlabeled traces" in result["message"]
     assert not review_queues.list_review_queues(experiment_id=experiment)
     trace_ids = {_trace(4), _trace(5)}
     assert (
-        align_judge(experiment_id=experiment, name="judge", max_traces=3)["status"]
+        align_scorer(experiment_id=experiment, scorer_name="quality", max_traces=3)["status"]
         == "awaiting_labels"
     )
-    schema = label_schemas.get_label_schema(name="judge", experiment_id=experiment)
+    schema = label_schemas.get_label_schema(name="quality", experiment_id=experiment)
     assert isinstance(schema.input, label_schemas.InputNumeric)
-    queue = review_queues.get_review_queue(name="align-judge", experiment_id=experiment)
+    queue = review_queues.get_review_queue(name="align-quality", experiment_id=experiment)
     assert {
         item.item_id for item in review_queues.list_review_queue_items(queue.queue_id)
     } == trace_ids
@@ -155,17 +155,22 @@ def test_integer_literal_review_input(experiment, monkeypatch):
         "mlflow.genai.judges.instructions_judge.invoke_judge_model",
         lambda **kwargs: Feedback(name=kwargs["assessment_name"], value=1),
     )
-    assert evaluate_judge(experiment_id=experiment, name="judge", repeats=1)["agreement"] == 1
+    assert (
+        evaluate_scorer(experiment_id=experiment, scorer_name="quality", repeats=1)["agreement"]
+        == 1
+    )
 
 
 def test_evaluate_caps_human_traces_and_counts_errors(experiment, model_calls):
-    _register_judge(experiment)
+    _register_scorer(experiment)
     _trace(1, human="YES")
     _trace(2, human="YES")
     _trace(3, human="YES")
     for index in range(4, 105):
         _trace(index, code="yes")
-    summary = evaluate_judge(experiment_id=experiment, name="judge", repeats=2, max_traces=2)
+    summary = evaluate_scorer(
+        experiment_id=experiment, scorer_name="quality", repeats=2, max_traces=2
+    )
     assert summary["n_labeled"] == 2
     assert summary["n_scored"] == 2
     assert summary["n_errored"] == 2
@@ -176,55 +181,59 @@ def test_evaluate_caps_human_traces_and_counts_errors(experiment, model_calls):
 
 
 def test_evaluate_reports_all_failed_calls(experiment, model_calls):
-    _register_judge(experiment)
+    _register_scorer(experiment)
     _trace(2, human="yes")
     with pytest.raises(MlflowException, match="1 labeled, 0 scored, 2 errored"):
-        evaluate_judge(experiment_id=experiment, name="judge", repeats=2)
+        evaluate_scorer(experiment_id=experiment, scorer_name="quality", repeats=2)
     assert len(model_calls) == 2
 
 
 @pytest.mark.parametrize(
     ("command", "kwargs", "message"),
     [
-        (align_judge, {"max_traces": 1}, "max_traces must be at least 2"),
-        (align_judge, {"test_fraction": 0}, "test_fraction must be between 0 and 1"),
-        (align_judge, {"test_fraction": 1}, "test_fraction must be between 0 and 1"),
-        (align_judge, {"test_fraction": float("nan")}, "test_fraction must be between 0 and 1"),
-        (evaluate_judge, {"repeats": 0}, "repeats must be at least 1"),
-        (evaluate_judge, {"max_traces": 0}, "max_traces must be at least 1"),
+        (align_scorer, {"max_traces": 1}, "max_traces must be at least 2"),
+        (align_scorer, {"test_fraction": 0}, "test_fraction must be between 0 and 1"),
+        (align_scorer, {"test_fraction": 1}, "test_fraction must be between 0 and 1"),
+        (align_scorer, {"test_fraction": float("nan")}, "test_fraction must be between 0 and 1"),
+        (evaluate_scorer, {"repeats": 0}, "repeats must be at least 1"),
+        (evaluate_scorer, {"max_traces": 0}, "max_traces must be at least 1"),
     ],
 )
 def test_numeric_range_validation(command, kwargs, message):
     with pytest.raises(MlflowException, match=message):
-        command(experiment_id="1", name="judge", **kwargs)
+        command(experiment_id="1", scorer_name="quality", **kwargs)
 
 
-def test_nonjudge_is_rejected_before_evaluation(experiment):
+def test_non_llm_scorer_is_rejected_before_evaluation(experiment):
     ensemble = make_scorer_ensemble(
-        name="judge", scorers=[Safety(model="openai:/test")], ensemble_fn="majority_vote"
+        name="quality", scorers=[Safety(model="openai:/test")], ensemble_fn="majority_vote"
     )
     ensemble.register(experiment_id=experiment)
     _trace(1, human="yes")
     before = len(mlflow.search_runs(experiment_ids=[experiment]))
-    with pytest.raises(MlflowException, match="not a judge"):
-        evaluate_judge(experiment_id=experiment, name="judge")
+    with pytest.raises(MlflowException, match="not an LLM scorer"):
+        evaluate_scorer(experiment_id=experiment, scorer_name="quality")
     assert len(mlflow.search_runs(experiment_ids=[experiment])) == before
 
 
 @pytest.mark.parametrize("value_type", [list[str], dict[str, str]])
-@pytest.mark.parametrize("command", [align_judge, evaluate_judge])
+@pytest.mark.parametrize("command", [align_scorer, evaluate_scorer])
 def test_collection_feedback_types_are_rejected(experiment, value_type, command):
-    _register_judge(experiment, value_type)
+    _register_scorer(experiment, value_type)
     with pytest.raises(MlflowException, match="list or dict"):
-        command(experiment_id=experiment, name="judge")
+        command(experiment_id=experiment, scorer_name="quality")
 
 
 @pytest.mark.parametrize("output_format", ["table", "json"])
-def test_cli_options_use_real_judge_and_traces(experiment, model_calls, monkeypatch, output_format):
-    _register_judge(experiment)
+def test_cli_options_use_real_scorer_and_traces(
+    experiment, model_calls, monkeypatch, output_format
+):
+    _register_scorer(experiment)
     trace_ids = [_trace(index, human="YES") for index in (3, 4, 5)]
     runner = CliRunner(catch_exceptions=False)
-    args = f"evaluate -x {experiment} -n judge --repeats 2 --max-traces 1 --output {output_format}"
+    args = (
+        f"evaluate -x {experiment} -n quality --repeats 2 --max-traces 1 --output {output_format}"
+    )
     result = runner.invoke(commands, args.split())
     assert result.exit_code == 0
     if output_format == "json":
@@ -237,7 +246,7 @@ def test_cli_options_use_real_judge_and_traces(experiment, model_calls, monkeypa
     _IdentityOptimizer.calls.clear()
     monkeypatch.setattr(optimizers, "MemAlignOptimizer", _IdentityOptimizer)
     args = (
-        f"align -x {experiment} -n judge -m openai:/optimizer --optimizer memalign "
+        f"align -x {experiment} -n quality -m openai:/optimizer --optimizer memalign "
         f"--max-traces 2 --test-fraction 0.5 --seed 42 --output {output_format}"
     )
     result = runner.invoke(commands, args.split())
@@ -252,8 +261,8 @@ def test_cli_options_use_real_judge_and_traces(experiment, model_calls, monkeypa
     assert _IdentityOptimizer.calls[-1][1] == expected_train
 
 
-def test_mcp_numeric_options_with_real_judge(experiment, model_calls, monkeypatch):
-    _register_judge(experiment)
+def test_mcp_numeric_options_with_real_scorer(experiment, model_calls, monkeypatch):
+    _register_scorer(experiment)
     for index in (3, 4, 5):
         _trace(index, human="yes")
     monkeypatch.setattr(optimizers, "MemAlignOptimizer", _IdentityOptimizer)
@@ -262,7 +271,7 @@ def test_mcp_numeric_options_with_real_judge(experiment, model_calls, monkeypatc
     assert align_schema["max_traces"]["type"] == "integer"
     assert align_schema["test_fraction"]["type"] == "number"
     result = fn_wrapper(align_command)(
-        experiment_id=experiment, name="judge", max_traces=2, test_fraction=0.5
+        experiment_id=experiment, scorer_name="quality", max_traces=2, test_fraction=0.5
     )
     assert "Registered aligned scorer" in result
     evaluate_command = commands.commands["evaluate"]
@@ -270,7 +279,7 @@ def test_mcp_numeric_options_with_real_judge(experiment, model_calls, monkeypatc
     assert evaluate_schema["repeats"]["type"] == "integer"
     assert evaluate_schema["max_traces"]["type"] == "integer"
     result = fn_wrapper(evaluate_command)(
-        experiment_id=experiment, name="judge", repeats=2, max_traces=1
+        experiment_id=experiment, scorer_name="quality", repeats=2, max_traces=1
     )
     assert "n labeled" in result
     assert "n errored" in result
@@ -291,13 +300,13 @@ def test_databricks_queue_at_http_boundary(
     experiment_path = f"experiments/{experiment}"
     question = {
         "name": f"{experiment_path}/reviewQuestions/q1",
-        "title": "judge",
+        "title": "quality",
         "type": "FEEDBACK",
     }
     question[input_field] = input_value
     queue = {
         "name": f"{experiment_path}/reviewQueues/rq1",
-        "display_name": "align-judge",
+        "display_name": "align-quality",
         "queue_type": "CUSTOM",
     }
     responses = [{"review_questions": []}, question, {"review_queues": []}, queue, {}, queue]
@@ -310,7 +319,7 @@ def test_databricks_queue_at_http_boundary(
             review_client, "call_api", return_value={"userName": "reviewer@example.com"}
         ),
     ):
-        url = _queue_traces_for_review(experiment, "judge", [trace], value_type)
+        url = _queue_traces_for_review(experiment, "quality", [trace], value_type)
     assert "rq1" in url
     assert call.call_args_list[1].kwargs["json"][input_field] == input_value
     items = call.call_args_list[4].kwargs["json"]["requests"]

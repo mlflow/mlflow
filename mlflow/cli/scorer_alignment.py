@@ -1,4 +1,4 @@
-"""Align and evaluate registered judges against human feedback."""
+"""Align and evaluate registered scorers against human feedback."""
 
 import math
 from collections import Counter
@@ -43,21 +43,21 @@ def _review_input(value_type: Any, inputs: ModuleType) -> Any:
 
 
 def _queue_traces_for_review(
-    experiment_id: str, name: str, traces: list[Trace], value_type: Any
+    experiment_id: str, scorer_name: str, traces: list[Trace], value_type: Any
 ) -> str:
-    queue_name = f"align-{name}"
+    queue_name = f"align-{scorer_name}"
     trace_ids = [trace.info.trace_id for trace in traces]
     missing = ErrorCode.Name(RESOURCE_DOES_NOT_EXIST)
 
     if is_databricks_uri(get_tracking_uri()):
         input_type = _review_input(value_type, db_review_queues)
         try:
-            question = db_review_queues.get_review_question(experiment_id, title=name)
+            question = db_review_queues.get_review_question(experiment_id, title=scorer_name)
         except MlflowException as e:
             if e.error_code != missing:
                 raise
             question = db_review_queues.create_review_question(
-                experiment_id, title=name, type="FEEDBACK", input=input_type
+                experiment_id, title=scorer_name, type="FEEDBACK", input=input_type
             )
         queues = get_results_from_paginated_fn(
             lambda limit, token: db_review_queues.list_review_queues(
@@ -75,12 +75,12 @@ def _queue_traces_for_review(
 
     input_type = _review_input(value_type, label_schemas)
     try:
-        schema = label_schemas.get_label_schema(name=name, experiment_id=experiment_id)
+        schema = label_schemas.get_label_schema(name=scorer_name, experiment_id=experiment_id)
     except MlflowException as e:
         if e.error_code != missing:
             raise
         schema = label_schemas.create_label_schema(
-            name=name, type="feedback", input=input_type, experiment_id=experiment_id
+            name=scorer_name, type="feedback", input=input_type, experiment_id=experiment_id
         )
     try:
         queue = review_queues.get_review_queue(name=queue_name, experiment_id=experiment_id)
@@ -100,27 +100,29 @@ def _queue_traces_for_review(
     )
 
 
-def _get_judge(*, experiment_id: str, name: str) -> Judge:
-    judge = get_scorer(name=name, experiment_id=experiment_id)
-    if not isinstance(judge, Judge):
-        raise MlflowException.invalid_parameter_value(f"Scorer {name!r} is not a judge.")
-    value_type = judge.feedback_value_type
+def _get_scorer(*, experiment_id: str, scorer_name: str) -> Judge:
+    scorer = get_scorer(name=scorer_name, experiment_id=experiment_id)
+    if not isinstance(scorer, Judge):
+        raise MlflowException.invalid_parameter_value(
+            f"Scorer {scorer_name!r} is not an LLM scorer."
+        )
+    value_type = scorer.feedback_value_type
     if value_type in (list, dict) or get_origin(value_type) in (list, dict):
         raise MlflowException.invalid_parameter_value(
-            "Judges with list or dict feedback values are not supported."
+            "Scorers with list or dict feedback values are not supported."
         )
-    return judge
+    return scorer
 
 
 def _labeled_traces(
     *,
     experiment_id: str,
-    name: str,
+    scorer_name: str,
     filter_string: str | None = None,
     max_traces: int | None = None,
 ) -> list[Trace]:
     client = MlflowClient()
-    feedback_filter = f"feedback.`{name}` IS NOT NULL"
+    feedback_filter = f"feedback.`{scorer_name}` IS NOT NULL"
     if filter_string:
         feedback_filter = f"{feedback_filter} AND {filter_string}"
 
@@ -132,15 +134,15 @@ def _labeled_traces(
             max_results=SEARCH_TRACES_DEFAULT_MAX_RESULTS,
             page_token=token,
         )
-        trace_ids = [t.info.trace_id for t in result if _label(t, name) is not None]
+        trace_ids = [t.info.trace_id for t in result if _label(t, scorer_name) is not None]
         return PagedList(trace_ids[:size], result.token)
 
     trace_ids = get_results_from_paginated_fn(page, SEARCH_TRACES_DEFAULT_MAX_RESULTS, max_traces)
     return [client.get_trace(trace_id, display=False) for trace_id in trace_ids]
 
 
-def _label(trace: Trace, name: str) -> Any:
-    # DSPy is optional and only needed when resolving judge feedback.
+def _label(trace: Trace, scorer_name: str) -> Any:
+    # DSPy is optional and only needed when resolving scorer feedback.
     from mlflow.genai.judges.optimizers.dspy_utils import (
         _resolve_assessment_conflicts,
         _sanitize_assessment_name,
@@ -149,7 +151,7 @@ def _label(trace: Trace, name: str) -> Any:
     assessments = _resolve_assessment_conflicts([
         a
         for a in trace.info.assessments or []
-        if _sanitize_assessment_name(a.name) == _sanitize_assessment_name(name)
+        if _sanitize_assessment_name(a.name) == _sanitize_assessment_name(scorer_name)
         and a.source.source_type == AssessmentSourceType.HUMAN
         and a.feedback
         and a.feedback.value is not None
@@ -211,24 +213,26 @@ def _summarize(
     return summary
 
 
-def _evaluate_traces(judge: Judge, traces: list[Trace], repeats: int = 1) -> dict[str, Any]:
-    human = {t.info.trace_id: label for t in traces if (label := _label(t, judge.name)) is not None}
+def _evaluate_traces(scorer: Judge, traces: list[Trace], repeats: int = 1) -> dict[str, Any]:
+    human = {
+        t.info.trace_id: label for t in traces if (label := _label(t, scorer.name)) is not None
+    }
     traces = [t for t in traces if t.info.trace_id in human]
     if not traces:
         raise MlflowException.invalid_parameter_value(
-            f"No human feedback named '{judge.name}' found on the traces."
+            f"No human feedback named '{scorer.name}' found on the traces."
         )
     outputs = {trace_id: [] for trace_id in human}
     n_errored = 0
     for _ in range(repeats):
-        result = evaluate(data=traces, scorers=[judge])
+        result = evaluate(data=traces, scorers=[scorer])
         if result.result_df is None:
             raise MlflowException("Evaluation did not return per-row results.")
         for row in extract_assessments_from_results(result.result_df, result.run_id):
             if row.trace_id not in outputs:
                 continue
             for assessment in row.assessments:
-                if assessment.name == judge.name:
+                if assessment.name == scorer.name:
                     if assessment.error:
                         n_errored += 1
                     elif assessment.result is not None:
@@ -239,7 +243,7 @@ def _evaluate_traces(judge: Judge, traces: list[Trace], repeats: int = 1) -> dic
             f"0 scored, {n_errored} errored."
         )
     numeric = isinstance(
-        _review_input(judge.feedback_value_type, label_schemas), label_schemas.InputNumeric
+        _review_input(scorer.feedback_value_type, label_schemas), label_schemas.InputNumeric
     )
     return _summarize(human, outputs, numeric) | {
         "n_repeats": repeats,
@@ -249,10 +253,10 @@ def _evaluate_traces(judge: Judge, traces: list[Trace], repeats: int = 1) -> dic
     }
 
 
-def align_judge(
+def align_scorer(
     *,
     experiment_id: str,
-    name: str,
+    scorer_name: str,
     optimizer: Literal["memalign", "gepa", "simba"] = "memalign",
     model: str | None = None,
     max_traces: int = 50,
@@ -260,11 +264,11 @@ def align_judge(
     test_fraction: float = 0.3,
     seed: int = 0,
 ) -> dict[str, Any]:
-    """Align a registered judge using human feedback on traces.
+    """Align a registered scorer using human feedback on traces.
 
     Args:
-        experiment_id: Experiment containing the judge and traces.
-        name: Name of the registered judge.
+        experiment_id: Experiment containing the scorer and traces.
+        scorer_name: Name of the registered scorer.
         optimizer: Alignment optimizer to use.
         model: Optional model for the optimizer.
         max_traces: Maximum number of recent traces to consider for review.
@@ -277,12 +281,12 @@ def align_judge(
     if not 0 < test_fraction < 1:
         raise MlflowException.invalid_parameter_value("test_fraction must be between 0 and 1.")
     set_experiment(experiment_id=experiment_id)
-    judge = _get_judge(experiment_id=experiment_id, name=name)
+    scorer = _get_scorer(experiment_id=experiment_id, scorer_name=scorer_name)
 
     # scikit-learn is optional and only needed when splitting traces.
     from sklearn.model_selection import train_test_split
 
-    # Judge optimizers depend on the optional DSPy package.
+    # Alignment optimizers depend on the optional DSPy package.
     from mlflow.genai.judges.optimizers import (
         GEPAAlignmentOptimizer,
         MemAlignOptimizer,
@@ -295,7 +299,9 @@ def align_judge(
         "simba": (SIMBAAlignmentOptimizer, "model"),
     }
     labeled = sorted(
-        _labeled_traces(experiment_id=experiment_id, name=name, filter_string=filter_string),
+        _labeled_traces(
+            experiment_id=experiment_id, scorer_name=scorer_name, filter_string=filter_string
+        ),
         key=lambda trace: trace.info.trace_id,
     )
     optimizer_class, model_key = optimizers[optimizer]
@@ -311,7 +317,7 @@ def align_judge(
         labeled_ids = {trace.info.trace_id for trace in labeled}
         if pending := [trace for trace in traces if trace.info.trace_id not in labeled_ids]:
             queue = _queue_traces_for_review(
-                experiment_id, name, pending, judge.feedback_value_type
+                experiment_id, scorer_name, pending, scorer.feedback_value_type
             )
             message = f"Review: {queue}; then rerun."
         else:
@@ -322,25 +328,25 @@ def align_judge(
         }
     train, test = train_test_split(labeled, test_size=test_fraction, random_state=seed)
     kwargs = {model_key: model} if model is not None else {}
-    aligned = judge.align(train, optimizer_class(**kwargs))
-    baseline = _evaluate_traces(judge, test)
+    aligned = scorer.align(train, optimizer_class(**kwargs))
+    baseline = _evaluate_traces(scorer, test)
     candidate = _evaluate_traces(aligned, test)
     if candidate["agreement"] >= baseline["agreement"]:
-        aligned.register(name=name, experiment_id=experiment_id)
-        message = f"Registered aligned scorer {name!r} as a new version."
+        aligned.register(name=scorer_name, experiment_id=experiment_id)
+        message = f"Registered aligned scorer {scorer_name!r} as a new version."
     else:
-        message = f"Baseline scorer {name!r} was kept; aligned test agreement decreased."
+        message = f"Baseline scorer {scorer_name!r} was kept; aligned test agreement decreased."
     return {"status": "aligned", "baseline": baseline, "aligned": candidate, "message": message}
 
 
-def evaluate_judge(
-    *, experiment_id: str, name: str, repeats: int = 5, max_traces: int = 50
+def evaluate_scorer(
+    *, experiment_id: str, scorer_name: str, repeats: int = 5, max_traces: int = 50
 ) -> dict[str, Any]:
-    """Measure a registered judge's agreement with human feedback.
+    """Measure a registered scorer's agreement with human feedback.
 
     Args:
-        experiment_id: Experiment containing the judge and traces.
-        name: Name of the registered judge.
+        experiment_id: Experiment containing the scorer and traces.
+        scorer_name: Name of the registered scorer.
         repeats: Number of times to evaluate each trace.
         max_traces: Maximum number of human-labeled traces to evaluate.
 
@@ -351,6 +357,8 @@ def evaluate_judge(
     if max_traces < 1:
         raise MlflowException.invalid_parameter_value("max_traces must be at least 1.")
     set_experiment(experiment_id=experiment_id)
-    judge = _get_judge(experiment_id=experiment_id, name=name)
-    traces = _labeled_traces(experiment_id=experiment_id, name=name, max_traces=max_traces)
-    return _evaluate_traces(judge, traces, repeats)
+    scorer = _get_scorer(experiment_id=experiment_id, scorer_name=scorer_name)
+    traces = _labeled_traces(
+        experiment_id=experiment_id, scorer_name=scorer_name, max_traces=max_traces
+    )
+    return _evaluate_traces(scorer, traces, repeats)
