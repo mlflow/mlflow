@@ -716,6 +716,9 @@ jobs:
           labels="repos/$REPO/issues/$PR_NUMBER/labels"
           if [ "$SMALL_CHANGE" = true ]; then
             gh api -X POST "$labels" -f 'labels[]=small-change' --silent
-          elif gh api "$labels" --jq 'any(.[]; .name == "small-change")' | grep -qx true; then
-            gh api -X DELETE "$labels/small-change" --silent
+          else
+            has=$(gh api "$labels" --jq 'any(.[]; .name == "small-change")')
+            if [ "$has" = true ]; then
+              gh api -X DELETE "$labels/small-change" --silent
+            fi
           fi
