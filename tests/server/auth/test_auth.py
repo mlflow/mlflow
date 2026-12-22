@@ -3247,6 +3247,54 @@ def test_scorer_read_permission(client, monkeypatch):
             response.raise_for_status()
 
 
+def test_experiment_deny_applies_to_scorer_routes(client, monkeypatch):
+    owner, owner_pw = create_user(client.tracking_uri)
+    with User(owner, owner_pw, monkeypatch):
+        experiment_id = client.create_experiment(f"scorer-experiment-deny-{random_str()}")
+    _send_rest_tracking_post_request(
+        client.tracking_uri,
+        "/api/3.0/mlflow/scorers/register",
+        json_payload={
+            "experiment_id": experiment_id,
+            "name": "judge",
+            "serialized_scorer": '{"name": "judge", "type": "pyfunc"}',
+        },
+        auth=(owner, owner_pw),
+    ).raise_for_status()
+
+    endpoint = client.tracking_uri + "/api/3.0/mlflow/scorers"
+    scorer = {"experiment_id": experiment_id, "name": "judge"}
+    pattern = auth_module.store._scorer_pattern(experiment_id, "judge")
+
+    def statuses(auth):
+        return [
+            requests.get(f"{endpoint}/get", params=scorer, auth=auth).status_code,
+            requests.get(f"{endpoint}/versions", params=scorer, auth=auth).status_code,
+            requests.post(
+                f"{endpoint}/update-tags", json={**scorer, "tags": {"k": "v"}}, auth=auth
+            ).status_code,
+        ]
+
+    editor, editor_pw = create_user(client.tracking_uri)
+    grant_role_permission(client.tracking_uri, editor, "scorer", pattern, "EDIT")
+    assert statuses((editor, editor_pw)) == [200, 200, 200]
+
+    # A DENY on the experiment vetoes the scorer routes, even over a grant on the scorer.
+    grant_role_permission(client.tracking_uri, editor, "experiment", experiment_id, "DENY")
+    assert statuses((editor, editor_pw)) == [403, 403, 403]
+
+    manager, manager_pw = create_user(client.tracking_uri)
+    grant_role_permission(client.tracking_uri, manager, "scorer", pattern, "MANAGE")
+    grant_role_permission(client.tracking_uri, manager, "experiment", experiment_id, "DENY")
+    for body in [scorer, {**scorer, "version": 1}]:
+        response = requests.delete(f"{endpoint}/delete", json=body, auth=(manager, manager_pw))
+        assert response.status_code == 403
+
+    # Without a DENY, the default READ still lets other users read the scorer.
+    reader, reader_pw = create_user(client.tracking_uri)
+    assert statuses((reader, reader_pw)) == [200, 200, 403]
+
+
 def _graphql_query(tracking_uri, query, variables=None, auth=None):
     return requests.post(
         f"{tracking_uri}/graphql",
