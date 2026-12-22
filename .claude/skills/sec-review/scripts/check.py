@@ -1,4 +1,4 @@
-"""Run the risky-paths skill on one pull request and write its JSON result.
+"""Run the sec-review skill on one pull request and write its JSON result.
 
 The review workflow's silent job and evaluate.py both call this, so they run the same command.
 Prints nothing about the result: the workflow log is public.
@@ -53,7 +53,7 @@ def run(
         "--output-format", "json",
         "--json-schema", json.dumps(schema()),
         *shlex.split(claude_args),
-        f"/risky-paths {pr_json} {diff} {pr_checkout}",
+        f"/sec-review {pr_json} {diff} {pr_checkout}",
     ]  # fmt: skip
     # The skill is found from the repository root.
     proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=timeout)

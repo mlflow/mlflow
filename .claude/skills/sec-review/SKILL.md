@@ -1,12 +1,12 @@
 ---
-name: risky-paths
-description: Check an MLflow pull request for mistakes in code paths that are costly to get wrong after release, such as request handling, permission checks, path handling, loaders, commands, outbound requests, and credentials. Writes a findings JSON for the review workflow's silent risky-paths job; posts nothing.
+name: sec-review
+description: Check an MLflow pull request for mistakes in code paths that are costly to get wrong after release, such as request handling, permission checks, path handling, loaders, commands, outbound requests, and credentials. Writes a findings JSON for the review workflow's silent sec-review job; posts nothing.
 disable-model-invocation: true
 argument-hint: "<pr_json> <diff> <pr_checkout>"
 arguments: [pr_json, diff, pr_checkout]
 ---
 
-# Risky code paths
+# Security review
 
 Deeper checks for changes where a mistake is hard to see in a general pass and costly after
 release: code that takes input from a caller it does not control, or that decides who may do

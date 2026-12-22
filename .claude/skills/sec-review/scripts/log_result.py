@@ -1,4 +1,4 @@
-"""Write the risky-paths result to an MLflow trace.
+"""Write the sec-review result to an MLflow trace.
 
 Consumes the file check.py wrote plus the PR metadata, and logs one trace. The result goes to
 the trace only: the workflow log is public, so this prints a status line and nothing else. Needs
@@ -64,7 +64,7 @@ def main() -> None:
         check = json.load(f)
     tags, attributes = trace_fields(pr, check, args.model, args.dry_run)
     span = client.start_trace(
-        name=f"risky-paths-pr-{pr['number']}",
+        name=f"sec-review-pr-{pr['number']}",
         experiment_id=exp_id,
         inputs={"pr_number": pr["number"], "head_sha": pr["head"]["sha"]},
         tags=tags,

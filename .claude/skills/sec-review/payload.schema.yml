@@ -1,7 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
-title: Risky-paths result
+title: Sec-review result
 description: >-
-  The result of the risky-paths check. The agent returns one JSON object that
+  The result of the sec-review check. The agent returns one JSON object that
   matches this schema.
 type: object
 additionalProperties: false

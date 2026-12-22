@@ -8,11 +8,11 @@ from unittest import mock
 import jsonschema  # type: ignore[import-untyped]
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "risky-paths/scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "sec-review/scripts"
 
 
 def load_script(name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(f"risky_paths_{name}", SCRIPTS / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(f"sec_review_{name}", SCRIPTS / f"{name}.py")
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)

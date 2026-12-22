@@ -1,6 +1,6 @@
-# risky-paths
+# sec-review
 
-`SKILL.md` holds the checks. The `risky-paths` job in `.github/workflows/review.yml` runs them
+`SKILL.md` holds the checks. The `sec-review` job in `.github/workflows/review.yml` runs them
 beside the review and writes the result to an MLflow trace. It posts nothing.
 
 ## Evaluation
@@ -10,7 +10,7 @@ set is an MLflow evaluation dataset; nothing about it lives in this repository.
 
 ```bash
 uv run --no-project --with 'mlflow[databricks]' --with pyyaml \
-  python .claude/skills/risky-paths/scripts/evaluate.py \
+  python .claude/skills/sec-review/scripts/evaluate.py \
   --dataset <catalog.schema.table> --experiment-id <id> --model <model>
 ```
 

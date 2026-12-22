@@ -747,8 +747,8 @@ jobs:
             kill "$(cat "$RUNNER_TEMP/merge-risk-gateway-proxy.pid")" 2>/dev/null || true
           fi
 
-  # Risky-paths smoke test: a silent Claude Code run per review, using the
-  # risky-paths skill. It runs beside the review and never feeds it: the review
+  # Sec-review smoke test: a silent Claude Code run per review, using the
+  # sec-review skill. It runs beside the review and never feeds it: the review
   # job, its skill, and its inputs are untouched, so the published review is the
   # same with this job on or off. Read-only on GitHub (no labels, comments, or
   # reactions). The result lives on an MLflow trace only; it never goes to this
@@ -756,7 +756,7 @@ jobs:
   # SEC_REVIEW_EXPERIMENT_ID is set; best-effort and never fails a
   # review. Unlike merge-risk it also runs on a dry run (tagged on the trace),
   # because it posts nothing either way.
-  risky-paths:
+  sec-review:
     needs: gate
     if: >-
       needs.gate.outputs.allowed == 'true' &&
@@ -768,8 +768,8 @@ jobs:
       pull-requests: read
     env:
       # The runner context is not available in job-level env.
-      OUT_DIR: /tmp/risky-paths
-      MODEL: ${{ vars.RISKY_PATHS_MODEL || 'system.ai.claude-opus-5-5' }}
+      OUT_DIR: /tmp/sec-review
+      MODEL: ${{ vars.SEC_REVIEW_MODEL || 'system.ai.claude-opus-5-5' }}
     steps:
       # Same layout as the review job: the agent starts in trusted/ and only reads pr/.
       - name: Checkout trusted workflow files
@@ -783,7 +783,7 @@ jobs:
             /.python-version
             # pyproject.toml carries the uv version for setup-python.
             /pyproject.toml
-            .claude/skills/risky-paths
+            .claude/skills/sec-review
             .claude/scripts
             .claude/sandbox
             .github/actions/setup-gateway
@@ -834,7 +834,7 @@ jobs:
         uses: ./trusted/.github/actions/setup-gateway
         continue-on-error: true
         with:
-          task: risky-paths
+          task: sec-review
           host: ${{ secrets.DATABRICKS_HOST }}
           client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
           client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
@@ -851,10 +851,10 @@ jobs:
           printf 'placeholder-token=%s\n' "$placeholder_token" >> "$GITHUB_OUTPUT"
           printf '%s\n%s\n' "$GATEWAY_TOKEN" "$placeholder_token" | env -u GATEWAY_TOKEN \
             node trusted/.claude/sandbox/gateway-proxy.mjs \
-            > "$RUNNER_TEMP/risky-paths-gateway-proxy.log" 2>&1 &
+            > "$RUNNER_TEMP/sec-review-gateway-proxy.log" 2>&1 &
           proxy_pid=$!
           unset GATEWAY_TOKEN placeholder_token
-          echo "$proxy_pid" > "$RUNNER_TEMP/risky-paths-gateway-proxy.pid"
+          echo "$proxy_pid" > "$RUNNER_TEMP/sec-review-gateway-proxy.pid"
           for _ in $(seq 1 30); do
             if ! kill -0 "$proxy_pid" 2>/dev/null; then
               break
@@ -864,13 +864,13 @@ jobs:
             fi
             sleep 2
           done
-          cat "$RUNNER_TEMP/risky-paths-gateway-proxy.log"
+          cat "$RUNNER_TEMP/sec-review-gateway-proxy.log"
           exit 1
       # The check and trace steps run uv, which is only on the runner after this shared setup.
-      - name: Set up Python for the risky-paths check
+      - name: Set up Python for the sec-review check
         if: steps.gateway-proxy.outcome == 'success'
         uses: ./trusted/.github/actions/setup-python
-      - name: Check with the risky-paths skill
+      - name: Check with the sec-review skill
         id: check
         if: steps.gateway-proxy.outcome == 'success'
         continue-on-error: true
@@ -885,7 +885,7 @@ jobs:
         run: |
           # check.py prints nothing about the result, so this log stays free of it.
           timeout --kill-after=10s 30m uv run --no-project --with pyyaml \
-            python trusted/.claude/skills/risky-paths/scripts/check.py \
+            python trusted/.claude/skills/sec-review/scripts/check.py \
             --pr-json "$OUT_DIR/pr.json" \
             --diff "$OUT_DIR/pr.diff" \
             --pr-checkout "$GITHUB_WORKSPACE/pr" \
@@ -900,7 +900,7 @@ jobs:
           host: ${{ secrets.DATABRICKS_HOST }}
           client-id: ${{ secrets.DATABRICKS_CLIENT_ID }}
           client-secret: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
-      - name: Write the risky-paths trace
+      - name: Write the sec-review trace
         if: steps.check.outcome == 'success' && steps.trace-token.outcome == 'success'
         continue-on-error: true
         env:
@@ -914,7 +914,7 @@ jobs:
             args+=(--dry-run)
           fi
           uv run --no-project --with 'mlflow[databricks]' \
-            python trusted/.claude/skills/risky-paths/scripts/log_result.py \
+            python trusted/.claude/skills/sec-review/scripts/log_result.py \
             --pr-json "$OUT_DIR/pr.json" \
             --result "$OUT_DIR/result.json" \
             --model "$MODEL" \
@@ -922,9 +922,9 @@ jobs:
       - name: Stop gateway proxy
         if: always() && steps.gateway-proxy.outcome == 'success'
         run: |
-          if [ -s "$RUNNER_TEMP/risky-paths-gateway-proxy.log" ]; then
-            cat "$RUNNER_TEMP/risky-paths-gateway-proxy.log"
+          if [ -s "$RUNNER_TEMP/sec-review-gateway-proxy.log" ]; then
+            cat "$RUNNER_TEMP/sec-review-gateway-proxy.log"
           fi
-          if [ -f "$RUNNER_TEMP/risky-paths-gateway-proxy.pid" ]; then
-            kill "$(cat "$RUNNER_TEMP/risky-paths-gateway-proxy.pid")" 2>/dev/null || true
+          if [ -f "$RUNNER_TEMP/sec-review-gateway-proxy.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/sec-review-gateway-proxy.pid")" 2>/dev/null || true
           fi

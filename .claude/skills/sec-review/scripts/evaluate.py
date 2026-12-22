@@ -1,4 +1,4 @@
-"""Evaluate the risky-paths skill on a labelled set of merged pull requests.
+"""Evaluate the sec-review skill on a labelled set of merged pull requests.
 
 The labelled set is an MLflow evaluation dataset; nothing about it lives in this repository.
 Each record has:
@@ -21,7 +21,7 @@ cost_usd. See README.md in this skill for the definitions. In short:
   drops out of the metrics.
 
     uv run --no-project --with 'mlflow[databricks]' --with pyyaml \
-        python .claude/skills/risky-paths/scripts/evaluate.py \
+        python .claude/skills/sec-review/scripts/evaluate.py \
         --dataset <catalog.schema.table> --experiment-id <id> --model <model>
 """
 
