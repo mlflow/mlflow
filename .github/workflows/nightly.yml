@@ -24,10 +24,10 @@ on:
         description: "AI Gateway Claude model for the nightly agent"
         required: false
         type: choice
-        default: system.ai.claude-sonnet-5-5
+        default: system.ai.claude-sonnet-5-6
         options:
-          - system.ai.claude-opus-5-5
-          - system.ai.claude-sonnet-5-5
+          - system.ai.claude-opus-5-6
+          - system.ai.claude-sonnet-5-6
           - system.ai.claude-haiku-5-5
       effort:
         description: "Reasoning effort for the nightly agent"
@@ -127,12 +127,12 @@ jobs:
       - name: Resolve agent model and effort
         id: agent
         env:
-          MODEL: ${{ inputs.model || vars.NIGHTLY_MODEL || 'system.ai.claude-sonnet-5-5' }}
+          MODEL: ${{ inputs.model || vars.NIGHTLY_MODEL || 'system.ai.claude-sonnet-5-6' }}
           EFFORT: ${{ inputs.effort || vars.NIGHTLY_EFFORT || 'medium' }}
         run: |
           # Keep the allowed values in sync with the workflow_dispatch choices.
           case "$MODEL" in
-            system.ai.claude-opus-5-5 | system.ai.claude-sonnet-5-5 | system.ai.claude-haiku-5-5) ;;
+            system.ai.claude-opus-5-6 | system.ai.claude-sonnet-5-6 | system.ai.claude-haiku-5-5) ;;
             *)
               echo "::error::Invalid model. Check the NIGHTLY_MODEL repository variable."
               exit 1

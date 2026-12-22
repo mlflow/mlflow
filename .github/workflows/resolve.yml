@@ -4,7 +4,7 @@
 # To avoid unnecessary cross-references, don't mention the PR used for the dry run.
 # Dispatches from a PR branch require dry_run=true (the default).
 # Opus/high is the default for review runs unless the RESOLVE_MODEL or RESOLVE_EFFORT repository
-# variables override them; previews can pick another, e.g. `-f model=system.ai.claude-sonnet-5-5`.
+# variables override them; previews can pick another, e.g. `-f model=system.ai.claude-sonnet-5-6`.
 name: Resolve feedback
 
 on:
@@ -29,10 +29,10 @@ on:
         description: "AI Gateway Claude model for the resolve agent"
         required: false
         type: choice
-        default: system.ai.claude-opus-5-5
+        default: system.ai.claude-opus-5-6
         options:
-          - system.ai.claude-opus-5-5
-          - system.ai.claude-sonnet-5-5
+          - system.ai.claude-opus-5-6
+          - system.ai.claude-sonnet-5-6
           - system.ai.claude-haiku-5-5
       effort:
         description: "Reasoning effort for the resolve agent"
@@ -242,12 +242,12 @@ jobs:
       - name: Resolve agent model and effort
         id: agent
         env:
-          MODEL: ${{ inputs.model || vars.RESOLVE_MODEL || 'system.ai.claude-opus-5-5' }}
+          MODEL: ${{ inputs.model || vars.RESOLVE_MODEL || 'system.ai.claude-opus-5-6' }}
           EFFORT: ${{ inputs.effort || vars.RESOLVE_EFFORT || 'high' }}
         run: |
           # Keep the allowed values in sync with the workflow_dispatch choices.
           case "$MODEL" in
-            system.ai.claude-opus-5-5 | system.ai.claude-sonnet-5-5 | system.ai.claude-haiku-5-5) ;;
+            system.ai.claude-opus-5-6 | system.ai.claude-sonnet-5-6 | system.ai.claude-haiku-5-5) ;;
             *)
               echo "::error::Invalid model. Check the RESOLVE_MODEL repository variable."
               exit 1
