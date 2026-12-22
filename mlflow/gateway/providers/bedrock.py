@@ -3,6 +3,8 @@ import base64
 import json
 import queue
 import time
+from collections.abc import Callable
+from contextlib import suppress
 from enum import Enum
 from typing import Any, AsyncIterable
 from urllib.parse import quote
@@ -33,6 +35,8 @@ from mlflow.gateway.providers.base import (
 from mlflow.gateway.providers.cohere import CohereAdapter
 from mlflow.gateway.providers.utils import rename_payload_keys, send_request, send_stream_request
 from mlflow.gateway.schemas import chat, completions, embeddings
+from mlflow.tracing.constant import TokenUsageKey
+from mlflow.tracing.fluent import get_current_active_span
 
 AWS_BEDROCK_ANTHROPIC_MAXIMUM_MAX_TOKENS = 8191
 
@@ -860,6 +864,28 @@ class AmazonBedrockProvider(BaseProvider):
         )
         return self._converse_to_chat_response(resp)
 
+    async def _run_boto3(
+        self,
+        call: Callable[[], dict[str, Any]],
+        get_usage: Callable[[dict[str, Any]], dict[str, int] | None],
+    ) -> dict[str, Any]:
+        future = asyncio.get_running_loop().run_in_executor(None, call)
+        if not self._enable_tracing or get_current_active_span() is None:
+            return await future
+
+        # Cancelling the await cannot stop a running boto3 call. Keep its result available
+        # until we can record the billed tokens, before the gateway's budget callback runs.
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            # Even if this call fails, earlier inputs in a Titan batch may have been billed.
+            response = {}
+            with suppress(Exception):
+                response = await future
+            if usage := get_usage(response):
+                self._set_span_token_usage(usage)
+            raise
+
     async def _chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
         if self._is_token_auth:
             return await self._chat_with_token(payload)
@@ -872,8 +898,9 @@ class AmazonBedrockProvider(BaseProvider):
         messages = payload_dict.pop("messages", [])
         kwargs = self._build_converse_kwargs(messages, payload_dict)
 
-        response = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: self.get_bedrock_client().converse(**kwargs)
+        response = await self._run_boto3(
+            lambda: self.get_bedrock_client().converse(**kwargs),
+            lambda resp: self._extract_token_usage(self._converse_to_chat_response(resp)),
         )
 
         return self._converse_to_chat_response(response)
@@ -942,6 +969,12 @@ class AmazonBedrockProvider(BaseProvider):
 
         input_text = payload_dict.get("input", "")
         texts = input_text if isinstance(input_text, list) else [input_text]
+        total_tokens = 0
+
+        def get_usage(response):
+            # Titan sends one request per input. Include earlier inputs in a cancelled batch.
+            if count := total_tokens + response.get("inputTextTokenCount", 0):
+                return {TokenUsageKey.INPUT_TOKENS: count, TokenUsageKey.TOTAL_TOKENS: count}
 
         if self._underlying_provider == AmazonBedrockModelProvider.COHERE:
             # Cohere Embed takes the whole batch as `texts`, and Embed v3 rejects a request
@@ -952,19 +985,15 @@ class AmazonBedrockProvider(BaseProvider):
                 "input_type": "search_document",
                 "embedding_types": ["float"],
             }
-            response = await asyncio.get_running_loop().run_in_executor(
-                None, lambda: self._request(body)
-            )
+            response = await self._run_boto3(lambda: self._request(body), get_usage)
             response["embeddings"] = response["embeddings"]["float"]
             return CohereAdapter.model_to_embeddings(response, self.config)
 
         embedding_data = []
-        total_tokens = 0
 
         for idx, text in enumerate(texts):
             body = {"inputText": text}
-            response = await asyncio.get_running_loop().run_in_executor(
-                None,
+            response = await self._run_boto3(
                 lambda b=body: json.loads(
                     self
                     .get_bedrock_client()
@@ -977,6 +1006,7 @@ class AmazonBedrockProvider(BaseProvider):
                     .get("body")
                     .read()
                 ),
+                get_usage,
             )
 
             embedding_data.append(

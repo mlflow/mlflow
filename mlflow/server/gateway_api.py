@@ -230,10 +230,13 @@ async def _cancel_on_disconnect(request: Request):
             finally:
                 listener.cancel()
     except ExceptionGroup as exc:
-        # Preserve the original exception for guardrail and HTTP error handling.
         if len(exc.exceptions) != 1:
             raise
-        raise exc.exceptions[0] from None
+        error = exc.exceptions[0]
+    else:
+        return
+    # Raise outside the handler to keep the provider's original exception chain.
+    raise error
 
 
 def _get_user_metadata(request: Request) -> dict[str, Any]:
@@ -1964,34 +1967,31 @@ async def raw_proxy(endpoint_name: str, path: str, request: Request):
     # non-streaming responses it yields a single dict.  The route handler peeks at
     # the first item to decide how to respond to the client.
     async def _do_proxy(body: dict[str, Any]):
-        try:
-            body = await run_pre_llm_guardrails(
-                guardrails,
-                body,
-                auth_headers=auth_headers,
-                usage_tracking=endpoint_config.usage_tracking,
-            )
-        except GuardrailViolation as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
+        # Stop listening before we yield control to the streaming response.
         async with _cancel_on_disconnect(request):
-            result = await provider.proxy(path, body, headers)
-
-        if isinstance(result, AsyncIterable):
-            # Post-LLM guardrails are not applied to streaming responses.
-            async for chunk in result:
-                yield chunk
-        else:
             try:
-                result = await run_post_llm_guardrails_passthrough(
+                body = await run_pre_llm_guardrails(
                     guardrails,
                     body,
-                    result,
                     auth_headers=auth_headers,
                     usage_tracking=endpoint_config.usage_tracking,
                 )
+                result = await provider.proxy(path, body, headers)
+                if not isinstance(result, AsyncIterable):
+                    result = await run_post_llm_guardrails_passthrough(
+                        guardrails,
+                        body,
+                        result,
+                        auth_headers=auth_headers,
+                        usage_tracking=endpoint_config.usage_tracking,
+                    )
             except GuardrailViolation as e:
                 raise HTTPException(status_code=400, detail=str(e))
+
+        if isinstance(result, AsyncIterable):
+            async for chunk in result:
+                yield chunk
+        else:
             yield result
 
     traced_proxy = maybe_traced_gateway_call(

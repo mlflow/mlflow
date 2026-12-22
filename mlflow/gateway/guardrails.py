@@ -5,7 +5,7 @@ import asyncio
 import json
 import logging
 import urllib.parse
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
@@ -64,6 +64,17 @@ Issue: {rationale}
 
 Input payload:
 {payload_json}"""
+
+
+@contextmanager
+def _guardrail_span(name: str, span_type: str):
+    with mlflow.start_span(name=name, span_type=span_type) as span:
+        try:
+            yield span
+        except asyncio.CancelledError:
+            # Cancellation bypasses start_span's Exception handler.
+            span.set_status("ERROR")
+            raise
 
 
 class GuardrailViolation(MlflowException):
@@ -209,6 +220,25 @@ class JudgeGuardrail(Guardrail):
         with server_gateway_uri(self.gateway_uri):
             return self.scorer(**kwargs)
 
+    async def _invoke_traced_judge(
+        self, inputs: dict[str, Any], outputs: dict[str, Any] | None = None
+    ) -> ScorerResult:
+        with _guardrail_span("judge", SpanType.EVALUATOR) as span:
+            task = asyncio.create_task(
+                asyncio.to_thread(self._invoke_judge, inputs=inputs, outputs=outputs)
+            )
+            try:
+                result = await asyncio.shield(task)
+            except asyncio.CancelledError:
+                # The worker keeps running. Let it record usage before the budget callback,
+                # without letting a late judge error replace the cancellation.
+                with suppress(Exception):
+                    await task
+                raise
+            passed = self._is_passing(result)
+            span.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
+            return result
+
     def _is_passing(self, result: ScorerResult) -> bool:
         """Determine whether the judge result indicates a pass.
 
@@ -344,9 +374,7 @@ class JudgeGuardrail(Guardrail):
         server_hostname = self._tls_server_hostname(url)
 
         span_ctx = (
-            mlflow.start_span(name="sanitization", span_type=SpanType.LLM)
-            if usage_tracking
-            else nullcontext()
+            _guardrail_span("sanitization", SpanType.LLM) if usage_tracking else nullcontext()
         )
         with span_ctx as san_span:
             if san_span is not None:
@@ -440,14 +468,9 @@ class JudgeGuardrail(Guardrail):
             result = await asyncio.to_thread(self._invoke_judge, inputs=request)
             return await self._enforce(request, result, auth_headers, payload_schema=payload_schema)
 
-        with mlflow.start_span(
-            name=f"guardrail/{self.name}", span_type=SpanType.GUARDRAIL
-        ) as gspan:
+        with _guardrail_span(f"guardrail/{self.name}", SpanType.GUARDRAIL) as gspan:
             gspan.set_inputs(request)
-            with mlflow.start_span(name="judge", span_type=SpanType.EVALUATOR) as jspan:
-                result = await asyncio.to_thread(self._invoke_judge, inputs=request)
-                passed = self._is_passing(result)
-                jspan.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
+            result = await self._invoke_traced_judge(request)
             output = await self._enforce(
                 request,
                 result,
@@ -475,16 +498,9 @@ class JudgeGuardrail(Guardrail):
                 response, result, auth_headers, payload_schema=payload_schema
             )
 
-        with mlflow.start_span(
-            name=f"guardrail/{self.name}", span_type=SpanType.GUARDRAIL
-        ) as gspan:
+        with _guardrail_span(f"guardrail/{self.name}", SpanType.GUARDRAIL) as gspan:
             gspan.set_inputs({"request": request, "response": response})
-            with mlflow.start_span(name="judge", span_type=SpanType.EVALUATOR) as jspan:
-                result = await asyncio.to_thread(
-                    self._invoke_judge, inputs=request, outputs=response
-                )
-                passed = self._is_passing(result)
-                jspan.set_outputs({"passed": passed, "rationale": self._get_rationale(result)})
+            result = await self._invoke_traced_judge(request, response)
             output = await self._enforce(
                 response,
                 result,

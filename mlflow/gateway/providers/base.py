@@ -359,13 +359,15 @@ class BaseProvider(ABC):
                     return result
 
                 return await passthrough()
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
                 span.set_attributes({
                     **self._get_provider_attributes(),
                     GatewaySpanAttributeKey.ACTION: action.value,
                 })
-                raise e
+                if isinstance(e, asyncio.CancelledError):
+                    span.set_status("ERROR")
+                raise
 
     async def proxy(
         self,
@@ -405,13 +407,15 @@ class BaseProvider(ABC):
                     return result
 
                 return await proxy()
-        except Exception as e:
+        except (Exception, asyncio.CancelledError) as e:
             with mlflow.start_span(span_type=SpanType.LLM, name=self._get_span_name()) as span:
                 span.set_attributes({
                     **self._get_provider_attributes(),
                     GatewaySpanAttributeKey.PROXY_PATH: path,
                 })
-                raise e
+                if isinstance(e, asyncio.CancelledError):
+                    span.set_status("ERROR")
+                raise
 
     # -------------------------------------------------------------------------
     # Tracing helper methods

@@ -1,6 +1,8 @@
 import asyncio
 import contextlib
+import io
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -35,6 +37,7 @@ from mlflow.environment_variables import (
     MLFLOW_GATEWAY_MAX_DECOMPRESSED_REQUEST_SIZE,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.budget_tracker import get_budget_tracker
 from mlflow.gateway.config import (
     EndpointType,
     GatewayRequestType,
@@ -54,6 +57,7 @@ from mlflow.gateway.providers.base import (
     FallbackProvider,
     TrafficRouteProvider,
 )
+from mlflow.gateway.providers.bedrock import AmazonBedrockProvider
 from mlflow.gateway.providers.databricks import DatabricksConfig, DatabricksProvider
 from mlflow.gateway.providers.gemini import GeminiProvider
 from mlflow.gateway.providers.litellm import LiteLLMProvider
@@ -87,6 +91,7 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, Gatewa
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import (
+    CostKey,
     SpanAttributeKey,
     TokenUsageKey,
     TraceMetadataKey,
@@ -1865,8 +1870,83 @@ async def test_gateway_cancels_provider_on_disconnect(
     budget.return_value.assert_called_once_with()
     [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
     assert trace.info.state == TraceState.ERROR
-    assert all(span.status.status_code == SpanStatusCode.ERROR for span in trace.data.spans)
+    [provider_span] = trace.search_spans(span_type=SpanType.LLM)
+    assert provider_span.status.status_code == SpanStatusCode.ERROR
+    assert provider_span.attributes[SpanAttributeKey.MODEL_PROVIDER] == provider
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == "m"
     assert TraceMetadataKey.TOKEN_USAGE not in trace.info.trace_metadata
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "expected_calls", "late_error", "total_tokens"),
+    [
+        ({"messages": [{"role": "user", "content": "Hi"}]}, 1, False, 30),
+        ({"input": ["first", "second", "third"]}, 2, False, 10),
+        ({"input": ["first", "second", "third"]}, 2, True, 5),
+    ],
+    ids=["chat", "embeddings", "embeddings-late-error"],
+)
+async def test_bedrock_records_usage_after_disconnect(
+    store: SqlAlchemyStore, payload, expected_calls, late_error, total_tokens
+):
+    endpoint = _create_endpoint(
+        store,
+        "bedrock",
+        "bedrock",
+        auth_config={"auth_mode": "default_chain", "aws_region_name": "us-east-1"},
+        secret_value={},
+    )
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    finish = threading.Event()
+
+    def respond(**kwargs):
+        # Disconnect during the second embedding so the third should never be sent.
+        if invoke.call_count == expected_calls:
+            loop.call_soon_threadsafe(started.set)
+            assert finish.wait(timeout=5)
+            if late_error:
+                raise RuntimeError("Bedrock call failed after disconnect")
+        if "messages" in kwargs:
+            return {
+                "output": {"message": {"content": [{"text": "Hi"}]}},
+                "usage": {"inputTokens": 10, "outputTokens": 20},
+            }
+        return {"body": io.BytesIO(b'{"embedding": [0.1], "inputTextTokenCount": 5}')}
+
+    async def receive():
+        await started.wait()
+        loop.call_soon(finish.set)
+        return {"type": "http.disconnect"}
+
+    request = create_mock_request(cached_body=payload)
+    request.receive = receive
+    invoke = mock.Mock(side_effect=respond)
+    client = SimpleNamespace(converse=invoke, invoke_model=invoke)
+    with (
+        patch.object(AmazonBedrockProvider, "get_bedrock_client", return_value=client) as factory,
+        patch(
+            "mlflow.gateway.budget.calculate_cost_by_model_and_token_usage",
+            return_value={CostKey.TOTAL_COST: 1.8},
+        ) as calculate_cost,
+        patch.object(get_budget_tracker(), "record_cost", return_value=[]) as record_cost,
+        pytest.raises(HTTPException, match="Client disconnected") as exc,
+    ):
+        await asyncio.wait_for(invocations(endpoint.name, request), timeout=5)
+
+    assert exc.value.status_code == 499
+    factory.assert_called()
+    assert invoke.call_count == expected_calls
+    calculate_cost.assert_called_once()
+    assert calculate_cost.call_args.args[1][TokenUsageKey.TOTAL_TOKENS] == total_tokens
+    record_cost.assert_called_once_with(
+        1.8, workspace=None, endpoint_id=endpoint.endpoint_id, username=None
+    )
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.ERROR
+    usage = json.loads(trace.info.trace_metadata[TraceMetadataKey.TOKEN_USAGE])
+    assert usage[TokenUsageKey.TOTAL_TOKENS] == total_tokens
 
 
 def test_response_timing_headers(store: SqlAlchemyStore):
@@ -1975,6 +2055,33 @@ def test_response_timing_headers_streaming(store: SqlAlchemyStore):
     assert int(response.headers[MLFLOW_GATEWAY_DURATION_HEADER]) >= 0
     # Overhead header is omitted for streaming since provider_call_duration_ms is not set.
     assert MLFLOW_GATEWAY_OVERHEAD_HEADER not in response.headers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit", [True, False])
+async def test_gateway_preserves_provider_error_chain(store: SqlAlchemyStore, explicit):
+    endpoint = _create_endpoint(store, "test", "openai")
+    request = create_mock_request(cached_body={"messages": [{"role": "user", "content": "Hi"}]})
+    cause = ConnectionRefusedError("Connection refused")
+
+    async def fail(payload):
+        try:
+            raise cause
+        except ConnectionRefusedError:
+            if explicit:
+                raise RuntimeError("Provider unavailable") from cause
+            raise RuntimeError("Provider unavailable")
+
+    with (
+        patch.object(OpenAIProvider, "chat", side_effect=fail) as chat_call,
+        pytest.raises(RuntimeError, match="Provider unavailable") as exc,
+    ):
+        await invocations(endpoint.name, request)
+
+    chat_call.assert_awaited_once()
+    assert exc.value.__context__ is cause
+    assert exc.value.__cause__ is (cause if explicit else None)
+    assert exc.value.__suppress_context__ is explicit
 
 
 def test_response_timing_headers_error(store: SqlAlchemyStore):
@@ -4733,6 +4840,48 @@ async def test_guardrails_run_in_execution_order(store: SqlAlchemyStore):
             await invocations(endpoint.name, mock_request)
 
     assert call_order == ["order-1", "order-2", "order-3", "order-4", "order-5"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["BEFORE", "AFTER"])
+async def test_raw_proxy_cancels_sanitization_on_disconnect(store: SqlAlchemyStore, stage):
+    endpoint = _create_endpoint(store, "test", "openai")
+    guardrail = JudgeGuardrail(
+        scorer=_SimpleScorer(passing=False),
+        stage=GuardrailStage(stage),
+        action=GuardrailAction.SANITIZATION,
+        name="sanitize",
+        action_llm_url="http://localhost:5000",
+        action_endpoint_name="sanitizer",
+    )
+    request = create_mock_request(cached_body={"model": "gpt-4o"})
+    request.url.query = ""
+    messages = asyncio.Queue()
+    request.receive = messages.get
+    upstream = asyncio.get_running_loop().create_future()
+
+    async def sanitize(**kwargs):
+        messages.put_nowait({"type": "http.disconnect"})
+        return await upstream
+
+    with (
+        patch("mlflow.server.gateway_api.load_guardrails", return_value=[guardrail]),
+        patch.object(OpenAIProvider, "proxy", return_value={"choices": []}) as proxy,
+        patch("mlflow.gateway.guardrails.send_request", side_effect=sanitize) as send,
+        pytest.raises(HTTPException, match="Client disconnected") as exc,
+    ):
+        await asyncio.wait_for(raw_proxy(endpoint.name, "chat/completions", request), timeout=5)
+
+    assert exc.value.status_code == 499
+    send.assert_awaited_once()
+    assert upstream.cancelled()
+    assert proxy.await_count == (0 if stage == "BEFORE" else 1)
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.ERROR
+    spans = {span.name: span for span in trace.data.spans}
+    assert spans["guardrail/sanitize"].status.status_code == SpanStatusCode.ERROR
+    assert spans["sanitization"].status.status_code == SpanStatusCode.ERROR
+    assert spans["judge"].status.status_code == SpanStatusCode.OK
 
 
 @pytest.mark.asyncio
