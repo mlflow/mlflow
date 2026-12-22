@@ -58,6 +58,7 @@ from mlflow.protos.databricks_tracing_pb2 import (
     DatabricksTrackingService,
     DeleteAssessment,
     DeleteTraceTag,
+    EnableAttachments,
     GetAssessment,
     GetLocation,
     GetOperationRequest,
@@ -99,7 +100,7 @@ from mlflow.utils.databricks_tracing_utils import (
     uc_schema_location_from_proto,
     uc_schema_location_to_proto,
     uc_table_prefix_location_from_proto,
-    uc_table_prefix_location_to_proto,
+    uc_table_prefix_location_setup_to_proto,
 )
 from mlflow.utils.issue_utils import validate_issue_fields, validate_issue_search
 from mlflow.utils.proto_json_utils import (
@@ -123,6 +124,7 @@ from mlflow.utils.uri import append_to_uri_path, append_to_uri_query_params
 
 DATABRICKS_UC_TABLE_HEADER = "X-Databricks-UC-Table-Name"
 _V5_TRACE_LOCATION_ENDPOINT = "/api/5.0/mlflow/tracing/locations"
+_V5_EXPERIMENTS_ENDPOINT = "/api/5.0/mlflow/experiments"
 
 # The trace ingest API writes all the spans in a request as one batch and rejects the whole
 # request if the batch is over 10 MiB. Requests are kept under 9 MiB because the server's records
@@ -287,7 +289,7 @@ class DatabricksTracingRestStore(RestStore):
         sql_warehouse_id: str | None = None,
     ) -> UnityCatalogEntity:
         request_proto = CreateLocation(
-            uc_table_prefix=uc_table_prefix_location_to_proto(location),
+            uc_table_prefix=uc_table_prefix_location_setup_to_proto(location),
             sql_warehouse_id=self._resolve_sql_warehouse_id(sql_warehouse_id),
         )
         req_body = message_to_json(request_proto)
@@ -305,19 +307,49 @@ class DatabricksTracingRestStore(RestStore):
         self,
         experiment_id: str,
         location: UnityCatalogEntity,
-    ) -> None:
+    ) -> UnityCatalogEntity | None:
+        """
+        Link the experiment to the location. Returns the linked location with the experiment's
+        attachment volume, or ``None`` if the backend doesn't return it.
+        """
         request_proto = LinkTraceLocation(
             experiment_id=experiment_id,
-            uc_table_prefix=uc_table_prefix_location_to_proto(location),
+            uc_table_prefix=uc_table_prefix_location_setup_to_proto(location),
         )
         req_body = message_to_json(request_proto)
-        self._call_endpoint(
+        response_proto = self._call_endpoint(
             LinkTraceLocation,
             req_body,
-            endpoint=f"/api/5.0/mlflow/experiments/{experiment_id}/trace-location:link",
+            endpoint=f"{_V5_EXPERIMENTS_ENDPOINT}/{experiment_id}/trace-location:link",
             response_proto=LinkTraceLocation.Response(),
         )
         _logger.debug(f"Linked experiment {experiment_id} to trace location: {location}")
+        if response_proto.HasField("uc_table_prefix"):
+            return uc_table_prefix_location_from_proto(response_proto.uc_table_prefix)
+        return None
+
+    def enable_attachments(
+        self,
+        experiment_id: str,
+        attachment_volume: str | None = None,
+    ) -> UnityCatalogEntity:
+        """
+        Set up the attachment volume of an experiment on a Unity Catalog table prefix location:
+        ``attachment_volume`` if given, otherwise the location's default volume. Returns the
+        experiment's location with its attachment volume.
+        """
+        request_proto = EnableAttachments(name=f"experiments/{experiment_id}")
+        if attachment_volume is not None:
+            request_proto.attachment_volume = attachment_volume
+        response_proto = self._call_endpoint(
+            EnableAttachments,
+            message_to_json(request_proto),
+            endpoint=f"{_V5_EXPERIMENTS_ENDPOINT}/{experiment_id}/trace-location:enableAttachments",
+            response_proto=EnableAttachments.Response(),
+        )
+        if response_proto.HasField("uc_table_prefix"):
+            return uc_table_prefix_location_from_proto(response_proto.uc_table_prefix)
+        raise MlflowException("EnableAttachments response did not include uc_table_prefix.")
 
     def start_trace(self, trace_info: TraceInfo) -> TraceInfo:
         """

@@ -1039,11 +1039,19 @@ class TracingClient:
             return self.store.create_or_get_trace_location(location, sql_warehouse_id)
         raise MlflowException("Creating trace location is not supported on this backend.")
 
-    def _link_trace_location(self, experiment_id: str, location: UnityCatalog) -> None:
+    def _link_trace_location(
+        self, experiment_id: str, location: UnityCatalog
+    ) -> UnityCatalog | None:
         if is_databricks_uri(self.tracking_uri) and hasattr(self.store, "link_trace_location"):
-            self.store.link_trace_location(experiment_id, location)
-            return
+            return self.store.link_trace_location(experiment_id, location)
         raise MlflowException("Linking trace location is not supported on this backend.")
+
+    def _enable_attachments(
+        self, experiment_id: str, attachment_volume: str | None = None
+    ) -> UnityCatalog:
+        if is_databricks_uri(self.tracking_uri) and hasattr(self.store, "enable_attachments"):
+            return self.store.enable_attachments(experiment_id, attachment_volume)
+        raise MlflowException("Enabling trace attachments is not supported on this backend.")
 
     def _unset_experiment_trace_location(
         self, experiment_id: str, location: UCSchemaLocation | UnityCatalog

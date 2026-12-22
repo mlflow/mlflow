@@ -188,6 +188,11 @@ MLFLOW_EXPERIMENT_DATABRICKS_TRACE_LOG_STORAGE_TABLE = (
 MLFLOW_EXPERIMENT_DATABRICKS_TRACE_ANNOTATIONS_TABLE = (
     "mlflow.experiment.databricksTraceAnnotationStorageTable"
 )
+# The Unity Catalog volume (`<catalog>.<schema>.<volume>`) where media from the experiment's
+# traces is stored, set by Databricks when it sets up the volume for the experiment.
+MLFLOW_EXPERIMENT_DATABRICKS_TRACE_ATTACHMENT_VOLUME = (
+    "mlflow.experiment.databricksTraceAttachmentVolume"
+)
 # Prefix for experiment tags that store saved custom trace views. The versioned UI key is
 # `mlflow.customView.view.v1.<id>`; keeping the backend prefix version-agnostic ensures future
 # persisted formats share the same per-experiment limit.

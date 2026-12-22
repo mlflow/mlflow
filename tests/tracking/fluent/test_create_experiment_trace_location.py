@@ -174,3 +174,25 @@ def test_link_failure_rollback_failure_logs_warning(caplog):
 
         # Cleanup failure is surfaced as a warning, not silently swallowed.
         assert "Failed to soft-delete experiment" in caplog.text
+
+
+def test_default_prefix_keeps_attachment_choices():
+    with (
+        mock.patch("mlflow.tracking.fluent.MlflowClient") as mock_client_cls,
+        mock.patch(
+            "mlflow.tracking.fluent._resolve_experiment_to_trace_location",
+            return_value=None,
+        ) as mock_resolve,
+    ):
+        client = mock_client_cls.return_value
+        client.create_experiment.return_value = "789"
+        client.get_experiment.return_value = _experiment()
+
+        mlflow.create_experiment(
+            "my-exp",
+            trace_location=UnityCatalog("catalog", "schema", enable_attachments=False),
+        )
+
+    passed_location = mock_resolve.call_args.kwargs["trace_location"]
+    assert passed_location.table_prefix == "789"
+    assert passed_location.enable_attachments is False

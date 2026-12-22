@@ -219,3 +219,32 @@ def test_experiment_roundtrip_preserves_workspace():
     assert proto_without_workspace.HasField("workspace")
     recovered_without_workspace = Experiment.from_proto(proto_without_workspace)
     assert recovered_without_workspace.workspace == DEFAULT_WORKSPACE_NAME
+
+
+def test_trace_location_reads_attachment_volume_tag():
+    # The key Databricks sets when it sets up the experiment's attachment volume. It's literal so
+    # that a constant drifting from it fails here.
+    exp = Experiment(
+        experiment_id="1",
+        name="test",
+        artifact_location="/tmp",
+        lifecycle_stage=LifecycleStage.ACTIVE,
+        tags=[
+            ExperimentTag(MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH, "cat.sch.pfx"),
+            ExperimentTag(
+                "mlflow.experiment.databricksTraceAttachmentVolume", "cat.sch.pfx_attachments"
+            ),
+        ],
+    )
+    assert exp.trace_location.attachment_volume == "cat.sch.pfx_attachments"
+
+
+def test_trace_location_has_no_attachment_volume_without_tag():
+    exp = Experiment(
+        experiment_id="1",
+        name="test",
+        artifact_location="/tmp",
+        lifecycle_stage=LifecycleStage.ACTIVE,
+        tags=[ExperimentTag(MLFLOW_EXPERIMENT_DATABRICKS_TRACE_DESTINATION_PATH, "cat.sch.pfx")],
+    )
+    assert exp.trace_location.attachment_volume is None
