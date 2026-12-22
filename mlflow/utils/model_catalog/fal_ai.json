@@ -1506,7 +1506,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2026-12-27",
+      "last_updated_at": "2026-12-22"
     },
     "decart/lucy-2-6/realtime": {
       "mode": "video_generation",
@@ -1517,7 +1518,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2026-12-27",
+      "last_updated_at": "2026-12-22"
     },
     "decart/lucy-5b/image-to-video": {
       "mode": "video_generation",
@@ -1539,7 +1541,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2026-12-27",
+      "last_updated_at": "2026-12-22"
     },
     "decart/lucy2-vton/realtime": {
       "mode": "video_generation",
@@ -1550,7 +1553,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2026-12-27",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/ai-avatar/multi": {
       "mode": "video_generation",
@@ -1913,7 +1917,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-03",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/davinci-magihuman": {
       "mode": "video_generation",
@@ -5015,7 +5020,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/krea-wan-14b/video-to-video": {
       "mode": "video_generation",
@@ -5026,7 +5032,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/latentsync": {
       "mode": "video_generation",
@@ -7362,7 +7369,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-22-vace-fun-a14b/inpainting": {
       "mode": "video_generation",
@@ -7373,7 +7381,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-22-vace-fun-a14b/outpainting": {
       "mode": "video_generation",
@@ -7384,7 +7393,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-22-vace-fun-a14b/reframe": {
       "mode": "video_generation",
@@ -7395,7 +7405,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-25-preview/image-to-image": {
       "mode": "image_generation",
@@ -7450,7 +7461,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-13"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-pro/image-to-video": {
       "mode": "video_generation",
@@ -7461,7 +7473,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-13"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-t2v-lora": {
       "mode": "video_generation",
@@ -7472,7 +7485,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-13"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-vace-14b": {
       "mode": "video_generation",
@@ -7483,7 +7497,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-vace-14b/depth": {
       "mode": "video_generation",
@@ -7494,7 +7509,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-vace-14b/inpainting": {
       "mode": "video_generation",
@@ -7505,7 +7521,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-vace-14b/outpainting": {
       "mode": "video_generation",
@@ -7516,7 +7533,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-vace-14b/pose": {
       "mode": "video_generation",
@@ -7527,7 +7545,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-vace-14b/reframe": {
       "mode": "video_generation",
@@ -7538,7 +7557,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-vace-apps/long-reframe": {
       "mode": "video_generation",
@@ -7549,7 +7569,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-12"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan-vace-apps/video-edit": {
       "mode": "video_generation",
@@ -7560,7 +7581,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-14b/animate/move": {
       "mode": "video_generation",
@@ -7571,7 +7593,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-12"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-14b/animate/replace": {
       "mode": "video_generation",
@@ -7582,7 +7605,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-12"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-14b/speech-to-video": {
       "mode": "video_generation",
@@ -7593,7 +7617,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-5b/image-to-video": {
       "mode": "video_generation",
@@ -7604,7 +7629,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-13"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-5b/text-to-image": {
       "mode": "image_generation",
@@ -7615,7 +7641,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-5b/text-to-video": {
       "mode": "video_generation",
@@ -7626,7 +7653,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-13"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-a14b/image-to-image": {
       "mode": "image_generation",
@@ -7637,7 +7665,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-a14b/image-to-video": {
       "mode": "video_generation",
@@ -7648,7 +7677,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-a14b/image-to-video/lora": {
       "mode": "video_generation",
@@ -7659,7 +7689,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-a14b/text-to-image": {
       "mode": "image_generation",
@@ -7670,7 +7701,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-a14b/text-to-image/lora": {
       "mode": "image_generation",
@@ -7681,7 +7713,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-a14b/text-to-video": {
       "mode": "video_generation",
@@ -7692,7 +7725,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-a14b/text-to-video/lora": {
       "mode": "video_generation",
@@ -7703,7 +7737,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.2-a14b/video-to-video": {
       "mode": "video_generation",
@@ -7714,7 +7749,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-11-11"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-22"
     },
     "fal-ai/wan/v2.7/edit": {
       "mode": "image_generation",
@@ -11591,6 +11627,28 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-11"
+    },
+    "tbc/mischief/mischief-1/image-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-22"
+    },
+    "tbc/mischief/mischief-2/image-to-video": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-22"
     },
     "tripo3d/h3.1/image-to-3d": {
       "mode": "image_generation",
