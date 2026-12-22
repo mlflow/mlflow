@@ -4401,9 +4401,9 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         username: str | None = None,
     ) -> float:
         with self._tracking_store.ManagedSessionMaker() as session:
-            # A join can make SQLite scan all metadata even for a narrow time range.
-            # EXISTS lets it look up each matching trace by the (request_id, key) PK.
-            gateway = exists().where(
+            # A join can make SQLite visit every gateway marker even for a narrow
+            # time range. Check metadata by key and request ID for traces in range.
+            gateway = select(1).where(
                 SqlTraceMetadata.request_id == SqlTraceInfo.request_id,
                 SqlTraceMetadata.key == TraceMetadataKey.GATEWAY_ENDPOINT_ID,
             )
@@ -4413,7 +4413,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             query = session.query(func.coalesce(func.sum(SqlTraceInfo.total_cost), 0.0)).filter(
                 SqlTraceInfo.timestamp_ms >= start_time_ms,
                 SqlTraceInfo.timestamp_ms < end_time_ms,
-                gateway,
+                gateway.exists(),
             )
             if workspace is not None:
                 query = query.join(
