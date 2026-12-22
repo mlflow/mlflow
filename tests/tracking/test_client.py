@@ -4365,6 +4365,10 @@ def test_register_prompt_ui_link_logs_debug_on_error(tracking_uri):
     log_debug.assert_called_once_with("Failed to log prompt UI link", exc_info=True)
 
 
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Dataset record operations require pandas",
+)
 @pytest.mark.parametrize("method", ["create", "get", "search", "add", "remove"])
 @pytest.mark.parametrize("change_default_after_retrieval", [False, True])
 def test_dataset_handles_keep_client_tracking_uri(
@@ -4428,6 +4432,10 @@ def test_dataset_handles_keep_client_tracking_uri(
         assert default_uri not in str(error.value)
 
 
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Dataset record operations require pandas",
+)
 @pytest.mark.parametrize("serialization", ["dict", "proto"])
 def test_deserialized_dataset_handles_use_global_tracking_uri(tmp_path, db_uri, serialization):
     origin_uri = db_uri
@@ -4454,6 +4462,10 @@ def test_deserialized_dataset_handles_use_global_tracking_uri(tmp_path, db_uri, 
         assert {record.inputs["question"] for record in dataset.records} == {"original", "bound"}
 
 
+@pytest.mark.skipif(
+    "MLFLOW_SKINNY" in os.environ,
+    reason="Dataset record operations require pandas",
+)
 @pytest.mark.parametrize("bound", [False, True])
 def test_pickled_dataset_handles_keep_tracking_uri_compatibility(db_uri, tmp_path, bound):
     shutil.copy2(Path(db_uri.removeprefix("sqlite:///")), tmp_path / "default.db")
