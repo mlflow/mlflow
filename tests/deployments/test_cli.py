@@ -27,6 +27,36 @@ def test_create():
     assert f"{f_flavor} deployment {f_name} is created" in res.stdout
 
 
+@pytest.mark.parametrize(
+    ("extra_args", "expected_config"),
+    [
+        ([], {}),
+        (
+            ["-C", "key=value", "--config", "expression=value=other"],
+            {"key": "value", "expression": "value=other"},
+        ),
+    ],
+)
+def test_create_endpoint(extra_args, expected_config):
+    endpoint_name = "synthetic-endpoint"
+    with mock.patch(
+        "mlflow.deployments.cli.interface.get_deploy_client",
+        return_value=mock.Mock(
+            create_endpoint=mock.Mock(return_value={"name": "synthetic-created-endpoint"})
+        ),
+    ) as get_deploy_client:
+        client = get_deploy_client.return_value
+        res = runner.invoke(
+            cli.commands,
+            ["create-endpoint", "--endpoint", endpoint_name, "--target", f_target, *extra_args],
+        )
+
+    assert res.exit_code == 0
+    get_deploy_client.assert_called_once_with(f_target)
+    client.create_endpoint.assert_called_once_with(endpoint_name, config=expected_config)
+    assert "Endpoint synthetic-created-endpoint is created" in res.stdout
+
+
 def test_update():
     res = runner.invoke(
         cli.update_deployment,

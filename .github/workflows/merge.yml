@@ -3,7 +3,7 @@
 # Share the Actions run URL when reporting a dry run in a PR description or comment.
 # To avoid unnecessary cross-references, don't mention the PRs used for the dry run.
 # Scheduled runs use the MERGE_MODEL and MERGE_EFFORT repository variables; manual runs can
-# override them: `-f model=system.ai.claude-sonnet-5-5 -f effort=high`.
+# override them: `-f model=system.ai.claude-sonnet-5-6 -f effort=high`.
 # Set the MERGE_AUTO_MERGE_ENABLED repository variable to true to enable auto-merge for
 # eligible triage PRs. With the variable off or in a dry run, report which PRs would have auto-merge enabled.
 name: Merge
@@ -22,8 +22,13 @@ on:
         description: "Comma-separated PR numbers to assess in any state (defaults to eligible triage PRs, at most 3 in a dry run)"
         type: string
       model:
-        description: "AI Gateway Claude model, e.g. system.ai.claude-opus-5-5"
-        type: string
+        description: "AI Gateway Claude model"
+        type: choice
+        default: system.ai.claude-opus-5-6
+        options:
+          - system.ai.claude-opus-5-6
+          - system.ai.claude-sonnet-5-6
+          - system.ai.claude-haiku-5-5
       effort:
         description: "Claude reasoning effort"
         type: choice
@@ -42,7 +47,7 @@ permissions: {}
 cache-mode: none
 
 env:
-  MODEL: ${{ inputs.model || vars.MERGE_MODEL || 'system.ai.claude-opus-5-5' }}
+  MODEL: ${{ inputs.model || vars.MERGE_MODEL || 'system.ai.claude-opus-5-6' }}
   EFFORT: ${{ inputs.effort || vars.MERGE_EFFORT || 'medium' }}
   BASE_BRANCH: ${{ github.event.repository.default_branch }}
   PR_NUMBERS: ${{ inputs.pr_numbers }}
@@ -68,6 +73,16 @@ jobs:
       candidates: ${{ steps.collect.outputs.candidates }}
       cached_verdicts: ${{ steps.collect.outputs.cached_verdicts }}
     steps:
+      - name: Validate agent model
+        run: |
+          # Keep the allowed values in sync with the workflow_dispatch choices.
+          case "$MODEL" in
+            system.ai.claude-opus-5-6 | system.ai.claude-sonnet-5-6 | system.ai.claude-haiku-5-5) ;;
+            *)
+              echo "::error::Invalid model. Check the MERGE_MODEL repository variable."
+              exit 1
+              ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

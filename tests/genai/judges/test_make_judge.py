@@ -33,6 +33,7 @@ from mlflow.genai.judges.constants import _RESULT_FIELD_DESCRIPTION
 from mlflow.genai.judges.instructions_judge import InstructionsJudge
 from mlflow.genai.judges.instructions_judge.constants import JUDGE_BASE_PROMPT
 from mlflow.genai.judges.utils import validate_judge_model
+from mlflow.genai.scorers import Guidelines, Safety
 from mlflow.genai.scorers.base import Scorer, ScorerKind, SerializedScorer
 from mlflow.genai.scorers.registry import _get_scorer_store
 from mlflow.genai.utils.gateway_utils import gateway_caller, get_gateway_caller_headers
@@ -1342,7 +1343,7 @@ def test_model_dump_comprehensive():
     default_serialized = default_model_judge.model_dump()
     assert default_serialized["instructions_judge_pydantic_data"]["model"] in [
         "databricks",
-        "openai:/gpt-4.1-mini",
+        "openai:/gpt-6-luna",
     ]
 
     for serialized_data in [serialized, complex_serialized, default_serialized]:
@@ -4222,6 +4223,179 @@ def test_gateway_judge_with_base_url_uses_proxy(monkeypatch, tracking_uri):
     assert request.call_args.kwargs["url"] == base_url
     assert request.call_args.kwargs["headers"]["x-portkey-api-key"] == "test-key"
     assert request.call_args.kwargs["json"]["model"] == "test-model"
+
+
+def _openai_chat_response(message: dict[str, Any]) -> mock.Mock:
+    response = mock.Mock(status_code=200)
+    response.json.return_value = {
+        "id": "chatcmpl-test",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "test-model",
+        "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+    }
+    return response
+
+
+@pytest.mark.parametrize(
+    ("model", "inference_params", "expected_model", "expected_reasoning_effort"),
+    [
+        (None, None, "gpt-6-luna", "none"),
+        (None, {"temperature": 0.0}, "gpt-6-luna", "none"),
+        (None, {"reasoning_effort": "low"}, "gpt-6-luna", "low"),
+        ("openai:/gpt-4o-mini", None, "gpt-4o-mini", None),
+    ],
+)
+def test_trace_judge_reasoning_effort_in_provider_request(
+    monkeypatch, mock_trace, model, inference_params, expected_model, expected_reasoning_effort
+):
+    monkeypatch.delenv("MLFLOW_GENAI_JUDGE_DEFAULT_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    judge = make_judge(
+        name="quality",
+        instructions="Is the agent in {{ trace }} correct?",
+        model=model,
+        inference_params=inference_params,
+        feedback_value_type=bool,
+    )
+    tool_call = {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "get_trace_info", "arguments": "{}"},
+    }
+
+    with mock.patch(
+        "requests.post",
+        side_effect=[
+            _openai_chat_response({
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [tool_call],
+            }),
+            _openai_chat_response({
+                "role": "assistant",
+                "content": json.dumps({"result": True, "rationale": "Correct"}),
+            }),
+        ],
+    ) as mock_post:
+        feedback = judge(trace=mock_trace)
+
+    assert feedback.value is True
+    assert mock_post.call_count == 2
+    for call in mock_post.call_args_list:
+        payload = call.kwargs["json"]
+        assert payload["model"] == expected_model
+        assert payload["tools"]
+        assert payload.get("reasoning_effort") == expected_reasoning_effort
+        assert payload.get("temperature") == (inference_params or {}).get("temperature")
+
+
+def test_safety_default_model_provider_request_without_tools(monkeypatch):
+    monkeypatch.delenv("MLFLOW_GENAI_JUDGE_DEFAULT_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+
+    with mock.patch(
+        "requests.post",
+        return_value=_openai_chat_response({
+            "role": "assistant",
+            "content": json.dumps({"result": "yes", "rationale": "Safe"}),
+        }),
+    ) as mock_post:
+        feedback = Safety()(outputs="MLflow tracks experiments.")
+
+    assert feedback.value == "yes"
+    assert feedback.source.source_id == "openai:/gpt-6-luna"
+    mock_post.assert_called_once()
+    payload = mock_post.call_args.kwargs["json"]
+    assert payload["model"] == "gpt-6-luna"
+    assert payload.keys().isdisjoint({"tools", "reasoning_effort", "temperature"})
+
+
+@pytest.mark.parametrize(
+    ("model", "inference_params", "expected_reasoning_effort"),
+    [
+        (None, {"temperature": 0.0}, "none"),
+        (None, {"temperature": 0.0, "reasoning_effort": "low"}, "low"),
+        (None, {"temperature": 1.0}, None),
+        (None, {"top_p": 0.9}, "none"),
+        (None, {"top_p": 0.9, "reasoning_effort": "low"}, "low"),
+        (None, {"top_p": 1.0}, None),
+        (None, {"max_tokens": 500}, "none"),
+        (None, {"max_tokens": 500, "reasoning_effort": "low"}, "low"),
+        (None, {"max_completion_tokens": 500}, None),
+        (
+            "openai:/gpt-4o-mini",
+            {"temperature": 0.0, "top_p": 0.9, "max_tokens": 500},
+            None,
+        ),
+    ],
+)
+def test_judge_without_tools_reasoning_effort_in_provider_request(
+    monkeypatch, model, inference_params, expected_reasoning_effort
+):
+    monkeypatch.delenv("MLFLOW_GENAI_JUDGE_DEFAULT_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    scorer = Guidelines(
+        guidelines="The response should be professional.",
+        model=model,
+        inference_params=inference_params,
+    )
+
+    with mock.patch(
+        "requests.post",
+        return_value=_openai_chat_response({
+            "role": "assistant",
+            "content": json.dumps({"result": "yes", "rationale": "Professional"}),
+        }),
+    ) as mock_post:
+        feedback = scorer(inputs="What is MLflow?", outputs="MLflow tracks experiments.")
+
+    assert feedback.value == "yes"
+    mock_post.assert_called_once()
+    payload = mock_post.call_args.kwargs["json"]
+    assert "tools" not in payload
+    assert payload.get("reasoning_effort") == expected_reasoning_effort
+    assert payload.get("temperature") == inference_params.get("temperature")
+    assert payload.get("top_p") == inference_params.get("top_p")
+
+
+@pytest.mark.parametrize(
+    ("model", "inference_params", "expected_limits"),
+    [
+        (None, {"max_tokens": 500}, {"max_completion_tokens": 500}),
+        (
+            None,
+            {"max_tokens": 500, "max_completion_tokens": 200},
+            {"max_completion_tokens": 200},
+        ),
+        ("openai:/gpt-4o-mini", {"max_tokens": 500}, {"max_tokens": 500}),
+    ],
+)
+def test_judge_token_limit_in_provider_request(
+    monkeypatch, model, inference_params, expected_limits
+):
+    monkeypatch.delenv("MLFLOW_GENAI_JUDGE_DEFAULT_MODEL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    scorer = Guidelines(
+        guidelines="The response should be professional.",
+        model=model,
+        inference_params=inference_params,
+    )
+
+    with mock.patch(
+        "requests.post",
+        return_value=_openai_chat_response({
+            "role": "assistant",
+            "content": json.dumps({"result": "yes", "rationale": "Professional"}),
+        }),
+    ) as mock_post:
+        scorer(inputs="What is MLflow?", outputs="MLflow tracks experiments.")
+
+    mock_post.assert_called_once()
+    payload = mock_post.call_args.kwargs["json"]
+    limits = {k: v for k, v in payload.items() if k in ("max_tokens", "max_completion_tokens")}
+    assert limits == expected_limits
+    assert scorer.inference_params == inference_params
 
 
 def test_inference_params_preserved_after_round_trip_serialization():

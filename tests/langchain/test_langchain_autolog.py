@@ -207,6 +207,35 @@ def test_chat_model_autolog():
 
 
 @pytest.mark.parametrize(
+    ("generation_info", "response_metadata", "expected"),
+    [
+        ({"finish_reason": "stop"}, {"finish_reason": "length"}, "stop"),
+        (None, {"finish_reason": "length"}, "length"),
+        ({}, {"finish_reason": "content_filter"}, "content_filter"),
+        ({"finish_reason": None}, {"finish_reason": "tool_calls"}, "tool_calls"),
+        (None, {}, None),
+    ],
+)
+def test_chat_model_autolog_records_finish_reason(generation_info, response_metadata, expected):
+    class StoppedModel(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "stopped-model"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            message = AIMessage(content="", response_metadata=response_metadata)
+            generation = ChatGeneration(message=message, generation_info=generation_info)
+            return ChatResult(generations=[generation])
+
+    mlflow.langchain.autolog()
+    StoppedModel().invoke("hi")
+
+    trace = mlflow.get_trace(mlflow.get_last_active_trace_id())
+    span = next(s for s in trace.data.spans if s.span_type == "CHAT_MODEL")
+    assert span.outputs["choices"][0]["finish_reason"] == expected
+
+
+@pytest.mark.parametrize(
     ("mime_type", "expected_format"),
     [
         ("audio/wav", "wav"),

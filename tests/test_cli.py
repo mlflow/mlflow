@@ -1365,11 +1365,12 @@ def test_mlflow_gc_deleted_experiment_deletes_logged_model_artifacts(
 
 
 @pytest.mark.parametrize("workspace_mode", [False, True])
+@pytest.mark.parametrize("copy_version", [False, True])
 @pytest.mark.parametrize(
     "source_kind", ["models_uri", "artifact_location", "local_path", "file_uri", "runs_uri"]
 )
 def test_mlflow_gc_keeps_logged_model_used_by_model_version(
-    monkeypatch, db_uri, tmp_path, workspace_mode, source_kind
+    monkeypatch, db_uri, tmp_path, workspace_mode, copy_version, source_kind
 ):
     monkeypatch.setenv(MLFLOW_ENABLE_WORKSPACES.name, str(workspace_mode).lower())
     monkeypatch.setenv("MLFLOW_TRACKING_URI", db_uri)
@@ -1399,15 +1400,18 @@ def test_mlflow_gc_keeps_logged_model_used_by_model_version(
                 "file_uri": f"file:{local_path.as_posix()}",
                 "runs_uri": f"runs:/{run_id}/model",
             }[source_kind]
-            registry_store.create_model_version("champion", source)
+            mv = registry_store.create_model_version("champion", source)
+            if copy_version:
+                mv = registry_store.copy_model_version(mv, "copied")
+                registry_store.delete_model_version("champion", "1")
             store.delete_experiment(exp_id)
 
             result = CliRunner().invoke(gc, ["--backend-store-uri", db_uri], catch_exceptions=False)
 
             assert result.exit_code == 0
-            assert f"Logged model {model.model_id} was not deleted" in result.output
-            assert "champion/1" in result.output
             assert artifact_file.exists()
+            assert f"Logged model {model.model_id} was not deleted" in result.output
+            assert f"{mv.name}/{mv.version}" in result.output
             assert not unused_artifact_file.exists()
             assert store.get_experiment(exp_id).lifecycle_stage == LifecycleStage.DELETED
             assert store.get_logged_model(model.model_id, allow_deleted=True)
@@ -1418,7 +1422,7 @@ def test_mlflow_gc_keeps_logged_model_used_by_model_version(
                 with pytest.raises(MlflowException, match="not found"):
                     store.get_run(run_id)
 
-            registry_store.delete_model_version("champion", "1")
+            registry_store.delete_model_version(mv.name, mv.version)
             result = CliRunner().invoke(gc, ["--backend-store-uri", db_uri], catch_exceptions=False)
 
             assert result.exit_code == 0
@@ -2089,6 +2093,74 @@ def test_mlflow_gc_all_jobs_deleted_with_jobs_flag(sqlite_store_with_jobs):
         job_store.get_job(job2.job_id)
     with pytest.raises(MlflowException, match=r"Job .+ not found"):
         job_store.get_job(job3.job_id)
+
+
+@pytest.mark.parametrize("use_job_ids", [False, True])
+def test_mlflow_gc_jobs_use_tracking_uri_without_backend_store_uri(
+    sqlite_store_with_jobs, monkeypatch, use_job_ids
+):
+    tracking_store, job_store, db_uri = sqlite_store_with_jobs
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", db_uri)
+    monkeypatch.delenv("MLFLOW_BACKEND_STORE_URI", raising=False)
+    run = _create_run_in_store(tracking_store, create_artifacts=False)
+    tracking_store.delete_run(run.info.run_id)
+    job = _create_test_job(job_store)
+
+    args = ["--job-ids", job.job_id] if use_job_ids else ["--jobs"]
+    result = CliRunner().invoke(gc, args, catch_exceptions=False)
+
+    assert result.exit_code == 0
+    with pytest.raises(MlflowException, match=r"Run .+ not found"):
+        tracking_store.get_run(run.info.run_id)
+    with pytest.raises(MlflowException, match=r"Job .+ not found"):
+        job_store.get_job(job.job_id)
+
+
+def test_mlflow_gc_deletes_jobs_through_job_store_plugin(sqlite_store_with_jobs):
+    _, job_store, db_uri = sqlite_store_with_jobs
+    job = _create_test_job(job_store)
+    plugin_store_uris = []
+
+    class PluginJobStore(SqlAlchemyJobStore):
+        def __init__(self, store_uri):
+            plugin_store_uris.append(store_uri)
+            super().__init__(store_uri)
+
+    entrypoint = mock.Mock(load=mock.Mock(return_value=PluginJobStore))
+    entrypoint.name = "sqlite"
+    with mock.patch(
+        "mlflow.utils.plugins._get_entry_points",
+        side_effect=lambda group: [entrypoint] if group == "mlflow.job_store" else [],
+    ):
+        CliRunner().invoke(gc, ["--backend-store-uri", db_uri, "--jobs"], catch_exceptions=False)
+
+    assert plugin_store_uris == [db_uri]
+    with pytest.raises(MlflowException, match=r"Job .+ not found"):
+        job_store.get_job(job.job_id)
+
+
+def test_mlflow_gc_rejects_job_store_plugin_without_workspace_support(
+    sqlite_store_with_jobs, monkeypatch
+):
+    _, job_store, db_uri = sqlite_store_with_jobs
+    job = _create_test_job(job_store)
+    monkeypatch.setenv("MLFLOW_ENABLE_WORKSPACES", "true")
+
+    class PluginJobStore(SqlAlchemyJobStore):
+        pass
+
+    entrypoint = mock.Mock(load=mock.Mock(return_value=PluginJobStore))
+    entrypoint.name = "sqlite"
+    with (
+        mock.patch(
+            "mlflow.utils.plugins._get_entry_points",
+            side_effect=lambda group: [entrypoint] if group == "mlflow.job_store" else [],
+        ),
+        pytest.raises(MlflowException, match="does not support workspace-aware operations"),
+    ):
+        CliRunner().invoke(gc, ["--backend-store-uri", db_uri, "--jobs"], catch_exceptions=False)
+
+    assert job_store.get_job(job.job_id).job_id == job.job_id
 
 
 def test_mlflow_gc_specific_jobs_deleted_with_job_ids(sqlite_store_with_jobs):

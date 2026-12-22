@@ -21,7 +21,7 @@ RUN_DETAILS = f"""<details><summary>Run details</summary>
 
 | Run | Commit | Model | Effort | Turns | Cost | Duration |
 | --- | --- | --- | --- | --- | --- | --- |
-| [View]({RUN_URL}) | {REVIEWED} | Opus 5.5 | `high` | 13 | $0.47 | 1m 46s |
+| [View]({RUN_URL}) | {REVIEWED} | Opus 5.6 | `high` | 13 | $0.47 | 1m 46s |
 
 </details>"""
 
@@ -47,13 +47,13 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         ("/review -m sonnet -e high", "sonnet", "high"),
         ("/review --model=system.ai.claude-haiku-5-5", "system.ai.claude-haiku-5-5", ""),
         (
-            "/review -m system.ai.claude-sonnet-5-5 -e xhigh <!-- marker -->",
-            "system.ai.claude-sonnet-5-5",
+            "/review -m system.ai.claude-sonnet-5-6 -e xhigh <!-- marker -->",
+            "system.ai.claude-sonnet-5-6",
             "xhigh",
         ),
         (
-            '/review --effort max --model "system.ai.claude-opus-5-5"',
-            "system.ai.claude-opus-5-5",
+            '/review --effort max --model "system.ai.claude-opus-5-6"',
+            "system.ai.claude-opus-5-6",
             "max",
         ),
     ],
@@ -119,7 +119,7 @@ def test_collect_rejects_merge_conflicts(
         "-m",
         "-e high extra",
         '--effort ""',
-        '-m "system.ai.claude-opus-5-5\nallowed=true"',
+        '-m "system.ai.claude-opus-5-6\nallowed=true"',
         '-e "high\rmodel=other"',
     ],
 )
@@ -131,12 +131,14 @@ def test_collect_rejects_invalid_options(
     assert "/review: error:" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("alias", ["opus", "sonnet", "haiku"])
+@pytest.mark.parametrize(
+    ("alias", "version"), [("opus", "5-6"), ("sonnet", "5-6"), ("haiku", "5-5")]
+)
 @pytest.mark.parametrize("use_alias", [True, False])
-def test_resolve_review_model(tmp_path: Path, alias: str, use_alias: bool) -> None:
+def test_resolve_review_model(tmp_path: Path, alias: str, version: str, use_alias: bool) -> None:
     config = yaml.safe_load((ROOT / ".github/workflows/review.yml").read_text())
     step = next(s for s in config["jobs"]["review"]["steps"] if s.get("id") == "agent")
-    model = f"system.ai.claude-{alias}-5-5"
+    model = f"system.ai.claude-{alias}-{version}"
     output = tmp_path / "output"
     summary = tmp_path / "summary"
     subprocess.run(
@@ -185,7 +187,7 @@ def publish(
         pr_number="1",
         head_sha=REVIEWED,
         run_url=RUN_URL,
-        model="system.ai.claude-opus-5-5",
+        model="system.ai.claude-opus-5-6",
         effort="high",
         usage=json.dumps({"num_turns": 13, "total_cost_usd": 0.47496, "duration_ms": 106347}),
         payload_path=payload_path,
@@ -260,11 +262,11 @@ def test_run_details_usage(cli: ModuleType, usage: str, expected: str) -> None:
     args = argparse.Namespace(
         head_sha=REVIEWED,
         run_url=RUN_URL,
-        model="system.ai.claude-sonnet-5-5",
+        model="system.ai.claude-sonnet-5-6",
         effort="medium",
         usage=usage,
     )
-    assert f"| Sonnet 5.5 | `medium` | {expected} |" in cli.run_details(args)
+    assert f"| Sonnet 5.6 | `medium` | {expected} |" in cli.run_details(args)
 
 
 def test_publish_requires_review_payload() -> None:
