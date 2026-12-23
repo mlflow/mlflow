@@ -9,7 +9,7 @@ from mlflow.data.evaluation_dataset_source import EvaluationDatasetSource
 from mlflow.data.pyfunc_dataset_mixin import PyFuncConvertibleDatasetMixin
 from mlflow.entities._mlflow_object import _MlflowObject
 from mlflow.entities.dataset_record import DatasetRecord
-from mlflow.entities.dataset_record_source import DatasetRecordSourceType
+from mlflow.entities.dataset_record_source import DatasetRecordSource, DatasetRecordSourceType
 from mlflow.exceptions import MlflowException
 from mlflow.protos.datasets_pb2 import Dataset as ProtoDataset
 from mlflow.telemetry.events import DatasetToDataFrameEvent, MergeRecordsEvent
@@ -214,7 +214,11 @@ class EvaluationDataset(_MlflowObject, Dataset, PyFuncConvertibleDatasetMixin):
 
             return self._process_trace_records(traces)
         else:
-            return df.to_dict("records")
+            records = df.to_dict("records")
+            for record in records:
+                if isinstance(source := record.get("source"), DatasetRecordSource):
+                    record["source"] = source.to_dict()
+            return records
 
     @record_usage_event(MergeRecordsEvent)
     def merge_records(
