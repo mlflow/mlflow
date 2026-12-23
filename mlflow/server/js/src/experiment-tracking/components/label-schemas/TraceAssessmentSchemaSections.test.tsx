@@ -7,13 +7,8 @@ import { rest } from 'msw';
 import { IntlProvider } from 'react-intl';
 
 import { setupServer } from '../../../common/utils/setup-msw';
-import { useCanEditReviews } from '../../pages/experiment-review-queue/hooks/useCanManageReviews';
 import { TraceAssessmentSchemaSections } from './TraceAssessmentSchemaSections';
 import type { LabelSchema } from './types';
-
-jest.mock('../../pages/experiment-review-queue/hooks/useCanManageReviews', () => ({
-  useCanEditReviews: jest.fn(),
-}));
 
 const feedback: LabelSchema = {
   experiment_id: '1',
@@ -34,11 +29,15 @@ const expectation: LabelSchema = {
 describe('TraceAssessmentSchemaSections', () => {
   const server = setupServer();
 
-  function renderQuestions(canEdit: boolean) {
-    jest.mocked(useCanEditReviews).mockReturnValue(canEdit);
+  function renderQuestions(permission: 'EDIT' | 'MANAGE' | 'READ' | 'DENY') {
     const tags = new Map([['mlflow.traceAssessmentSchema.tracking', 'true']]);
     const write = jest.fn();
     server.use(
+      rest.get('*/ajax-api/3.0/mlflow/server-info', (_req, res, ctx) => res(ctx.json({ workspaces_enabled: false }))),
+      rest.get('*/ajax-api/2.0/mlflow/users/current', (_req, res, ctx) =>
+        res(ctx.json({ user: { username: 'reviewer', is_admin: false } })),
+      ),
+      rest.get('*/ajax-api/3.0/mlflow/users/permissions/get', (_req, res, ctx) => res(ctx.json({ permission }))),
       rest.get('*/ajax-api/3.0/mlflow/label-schemas/list', (req, res, ctx) =>
         res(
           ctx.json(
@@ -75,17 +74,16 @@ describe('TraceAssessmentSchemaSections', () => {
         </DesignSystemProvider>
       </IntlProvider>,
     );
-    return write;
+    return { write, client };
   }
 
   it('shows configured questions and makes questions from later pages selectable and removable', async () => {
-    const write = renderQuestions(true);
+    const { write } = renderQuestions('EDIT');
     const user = userEvent.setup();
     const expectations = await screen.findByRole('region', { name: 'Expectation questions' });
-    expect(within(expectations).getByText('Expected tracking link')).toBeVisible();
     expect(within(expectations).getByText('Link to the shipment details.')).toBeVisible();
 
-    const feedbackRegion = screen.getByRole('region', { name: 'Feedback questions' });
+    const feedbackRegion = await screen.findByRole('region', { name: 'Feedback questions' });
     await user.click(within(feedbackRegion).getByRole('combobox'));
     const option = await screen.findByRole('option', { name: 'Accurate answer' });
     await user.click(option);
@@ -102,14 +100,23 @@ describe('TraceAssessmentSchemaSections', () => {
       expect(within(feedbackRegion).queryByText('Check the answer against the order details.')).not.toBeInTheDocument(),
     );
     expect(write).toHaveBeenNthCalledWith(2, { experiment_id: '1', key: 'mlflow.traceAssessmentSchema.accurate' });
-    expect(within(expectations).getByText('Expected tracking link')).toBeVisible();
+    expect(within(expectations).getByText('Link to the shipment details.')).toBeVisible();
   });
 
-  it('shows selected questions without pickers for readers', async () => {
-    const write = renderQuestions(false);
+  it('shows the picker when the server resolves MANAGE', async () => {
+    renderQuestions('MANAGE');
+    const expectations = await screen.findByRole('region', { name: 'Expectation questions' });
+    expect(await within(expectations).findByRole('combobox')).toBeVisible();
+  });
+
+  it.each(['READ', 'DENY'] as const)('shows selected questions without pickers for %s', async (permission) => {
+    const { write, client } = renderQuestions(permission);
     const expectations = await screen.findByRole('region', { name: 'Expectation questions' });
     expect(within(expectations).getByText('Expected tracking link')).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Feedback questions' })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(client.getQueryData(['experiment-edit-permission', 'reviewer', null, '1'])).toEqual({ permission }),
+    );
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(write).not.toHaveBeenCalled();
   });

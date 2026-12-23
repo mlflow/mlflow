@@ -12,7 +12,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@databricks/web-shared/query-client';
 import { FormattedMessage, useIntl } from 'react-intl';
 
-import { useCanEditReviews } from '../../pages/experiment-review-queue/hooks/useCanManageReviews';
+import { useCanEditExperiment } from '../../hooks/useCanEditExperiment';
 import { MlflowService } from '../../sdk/MlflowService';
 import { useListLabelSchemasQuery } from './hooks/useListLabelSchemasQuery';
 import type { LabelSchema, LabelSchemaType } from './types';
@@ -28,7 +28,7 @@ export const TraceAssessmentSchemaSections = ({ experimentId }: { experimentId: 
     experimentId,
     fetchAll: true,
   });
-  const canEdit = useCanEditReviews(experimentId);
+  const canEdit = useCanEditExperiment(experimentId);
   const queryClient = useQueryClient();
   const selectionKey = ['trace-assessment-schema-selection', experimentId];
   const {
