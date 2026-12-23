@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from mlflow.entities.gateway_endpoint import GatewayModelLinkageType
+from mlflow.entities.gateway_guardrail import GuardrailStage
 from mlflow.environment_variables import (
     MLFLOW_ENABLE_AI_GATEWAY,
     MLFLOW_GATEWAY_MAX_DECOMPRESSED_REQUEST_SIZE,
@@ -1110,6 +1111,12 @@ async def chat_completions(request: Request):
     _set_gateway_telemetry_state(request, endpoint_config)
     _check_budget_limit(store, endpoint_config, request, workspace)
     guardrails, auth_headers = _get_guardrails_and_auth(store, endpoint_config, request)
+
+    if request.headers.get("prefer") == "mlflow-chat-streaming":
+        # Choose the response format using the same guardrails as the completion.
+        body["stream"] = provider.supports_chat_streaming and not any(
+            guardrail.stage == GuardrailStage.AFTER for guardrail in guardrails
+        )
 
     try:
         payload = chat.RequestPayload(**body)

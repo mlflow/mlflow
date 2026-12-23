@@ -271,6 +271,10 @@ class BaseProvider(ABC):
                 **(payload.get("stream_options") or {}),
             }
 
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return type(self)._chat_stream is not BaseProvider._chat_stream
+
     def _supports_cache_control(self) -> bool:
         """Whether the chat routes forward `cache_control` markers on content parts.
 
@@ -775,6 +779,10 @@ class TrafficRouteProvider(BaseProvider):
         self._indices = np.arange(len(self._providers))
         self._enable_tracing = enable_tracing
 
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return all(provider.supports_chat_streaming for provider in self._providers)
+
     def _get_provider(self):
         import numpy as np
 
@@ -853,6 +861,10 @@ class FallbackProvider(BaseProvider):
         max_attempts = max_attempts if max_attempts is not None else len(self._providers)
         self._max_attempts = min(max_attempts, len(self._providers))
         self._strategy = strategy
+
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return all(provider.supports_chat_streaming for provider in self._providers)
 
     async def _execute_with_fallback(self, method_name: str, *args, **kwargs):
         """
