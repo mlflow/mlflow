@@ -58,7 +58,9 @@ describe('review-queue mutations', () => {
       return { run: (params) => mutate({ ...params, assignees: ['alice'], operation: 'add' }) };
     });
     await waitFor(() => {
-      expect(spy).toHaveBeenCalledWith({ queryKey: [LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY, 'rq-1'] });
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: [LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY, 'rq-1'] }),
+      );
     });
   });
 
