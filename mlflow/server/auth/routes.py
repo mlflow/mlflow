@@ -88,6 +88,13 @@ AJAX_ONLINE_SCORING_CONFIG = _get_ajax_path("/mlflow/scorers/online-config", ver
 UPDATE_SCORER_TAGS = _get_rest_path("/mlflow/scorers/update-tags", version=3)
 AJAX_UPDATE_SCORER_TAGS = _get_ajax_path("/mlflow/scorers/update-tags", version=3)
 
+SET_REVIEW_QUEUE_ITEM_ASSIGNEES = _get_rest_path(
+    "/mlflow/review-queues/items/set-assignees", version=3
+)
+AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES = _get_ajax_path(
+    "/mlflow/review-queues/items/set-assignees", version=3
+)
+
 # Gateway AJAX-only routes
 GATEWAY_SUPPORTED_PROVIDERS = _get_ajax_path("/mlflow/gateway/supported-providers", version=3)
 GATEWAY_SUPPORTED_MODELS = _get_ajax_path("/mlflow/gateway/supported-models", version=3)

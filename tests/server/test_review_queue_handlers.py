@@ -42,10 +42,12 @@ from mlflow.server.handlers import (
     _list_review_queue_items,
     _list_review_queues,
     _remove_items_from_review_queue,
+    _set_review_queue_item_assignees,
     _set_review_queue_item_status,
     _update_review_queue,
 )
 from mlflow.store.entities.paged_list import PagedList
+from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
 _BASE_PATCH = "mlflow.server.handlers"
 
@@ -474,3 +476,54 @@ def test_set_status_rejects_unspecified_status():
         assert response.status_code == 400
         assert json.loads(response.get_data())["error_code"] == "INVALID_PARAMETER_VALUE"
         mock_store.return_value.set_review_queue_item_status.assert_not_called()
+
+
+@pytest.mark.parametrize("assignees", [["bob"], []])
+def test_set_item_assignees_allows_replace_and_clear(assignees):
+    with (
+        Flask(__name__).test_request_context(
+            method="POST", json={"queue_id": "rq-1", "item_id": "tr-1", "assignees": assignees}
+        ),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        writer = mock_store.return_value.set_review_queue_item_assignees
+        writer.return_value.assignees = assignees
+        response = _set_review_queue_item_assignees()
+
+    writer.assert_called_once_with("rq-1", item_id="tr-1", assignees=assignees)
+    assert response.get_json() == {"assignees": assignees}
+
+
+def test_set_item_assignees_requires_explicit_assignees():
+    with (
+        Flask(__name__).test_request_context(
+            method="POST", json={"queue_id": "rq-1", "item_id": "tr-1"}
+        ),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        response = _set_review_queue_item_assignees()
+
+    assert response.status_code == 400
+    mock_store.assert_not_called()
+
+
+def test_item_assignee_status_uses_authenticated_reviewer():
+    store = mock.Mock(spec=SqlAlchemyStore)
+    store.set_review_queue_item_status.return_value = _item_entity(
+        status=ReviewStatus.COMPLETE, completed_by="alice"
+    )
+    with (
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store", return_value=store),
+        mock.patch(f"{_BASE_PATCH}._get_request_username", return_value="alice"),
+        mock.patch(
+            f"{_BASE_PATCH}._get_request_message",
+            return_value=SetReviewQueueItemStatus(
+                queue_id="rq-1", item_id="tr-1", status=COMPLETE, completed_by="bob"
+            ),
+        ),
+    ):
+        _set_review_queue_item_status()
+
+    store.set_review_queue_item_status.assert_called_once_with(
+        "rq-1", item_id="tr-1", status=ReviewStatus.COMPLETE, completed_by="alice", reviewer="alice"
+    )

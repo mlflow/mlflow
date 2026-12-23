@@ -10,6 +10,7 @@ from mlflow.genai.label_schemas.label_schemas import InputPassFail
 from mlflow.genai.review_queues import ReviewItemType, ReviewQueueType, ReviewStatus
 from mlflow.protos.databricks_pb2 import (
     INVALID_PARAMETER_VALUE,
+    PERMISSION_DENIED,
     RESOURCE_ALREADY_EXISTS,
     RESOURCE_DOES_NOT_EXIST,
     ErrorCode,
@@ -1008,6 +1009,38 @@ def test_item_assignee_rejections(store, queue_type, item_id, assignees, message
     with pytest.raises(MlflowException, match=message) as exc:
         store.set_review_queue_item_assignees(queue.queue_id, item_id=item_id, assignees=assignees)
     _assert_error_code(exc, error_code)
+
+
+def test_item_assignee_status_requires_assignment(store):
+    exp_id = _create_experiments(store, "assignee_status")
+    queue = store.create_review_queue(exp_id, name="q", queue_type="custom", users=["amy", "bob"])
+    store.add_items_to_review_queue(queue.queue_id, item_ids=["tr-1"])
+    store.set_review_queue_item_assignees(queue.queue_id, item_id="tr-1", assignees=["amy"])
+
+    with pytest.raises(MlflowException, match="Only an assignee") as exc:
+        store.set_review_queue_item_status(
+            queue.queue_id, item_id="tr-1", status="complete", completed_by="bob", reviewer="bob"
+        )
+    _assert_error_code(exc, PERMISSION_DENIED)
+    assert store.list_review_queue_items(queue.queue_id)[0].status == ReviewStatus.PENDING
+
+    item = store.set_review_queue_item_status(
+        queue.queue_id, item_id="tr-1", status="complete", completed_by="amy", reviewer="Amy"
+    )
+    assert item.status == ReviewStatus.COMPLETE
+    assert item.assignees == ["amy"]
+
+    with pytest.raises(MlflowException, match="Only an assignee") as exc:
+        store.set_review_queue_item_status(
+            queue.queue_id, item_id="tr-1", status="pending", reviewer="bob"
+        )
+    _assert_error_code(exc, PERMISSION_DENIED)
+
+    store.set_review_queue_item_assignees(queue.queue_id, item_id="tr-1", assignees=[])
+    item = store.set_review_queue_item_status(
+        queue.queue_id, item_id="tr-1", status="pending", reviewer="bob"
+    )
+    assert item.status == ReviewStatus.PENDING
 
 
 def test_set_status_on_unattached_trace_raises(store):
