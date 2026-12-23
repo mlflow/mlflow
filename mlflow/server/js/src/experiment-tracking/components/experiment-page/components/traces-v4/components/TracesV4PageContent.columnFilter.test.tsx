@@ -1,5 +1,5 @@
 import { describe, expect, jest, test } from '@jest/globals';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { shouldEnableNewEvalRunsUi } from '@mlflow/mlflow/src/common/utils/FeatureUtils';
 import { makeFeedbackAssessment, makeSessionTrace, makeTrace } from '../test-utils/mockTraces';
@@ -64,23 +64,24 @@ describe('Traces V4 column filters', () => {
     const searches = state.searchCalls.length;
 
     await filterByColumn(user, 'quality');
+    const editor = within(await screen.findByRole('dialog'));
     await waitFor(() =>
-      expect(screen.getAllByRole('combobox', { name: 'Filter key' }).at(-1)).toHaveTextContent('quality'),
+      expect(editor.getAllByRole('combobox', { name: 'Filter key' }).at(-1)).toHaveTextContent('quality'),
     );
-    const values = await screen.findAllByRole('combobox', { name: 'Filter value' });
+    const values = await editor.findAllByRole('combobox', { name: 'Filter value' });
     await user.click(values[1]);
     await user.click(await screen.findByRole('option', { name: 'pass' }));
     await filterByColumn(user, 'Input');
     await waitFor(() =>
-      expect(screen.getAllByRole('combobox', { name: 'Filter field' }).map((field) => field.textContent)).toEqual([
+      expect(editor.getAllByRole('combobox', { name: 'Filter field' }).map((field) => field.textContent)).toEqual([
         'Tag',
         'Feedback',
         'Input',
       ]),
     );
-    await waitFor(() => expect(screen.getAllByRole('combobox', { name: 'Filter field' }).at(-1)).toHaveFocus());
+    await waitFor(() => expect(editor.getAllByRole('combobox', { name: 'Filter field' }).at(-1)).toHaveFocus());
     expect(state.searchCalls).toHaveLength(searches);
-    await user.click(screen.getByRole('button', { name: 'Apply filters' }));
+    await user.click(editor.getByRole('button', { name: 'Apply filters' }));
     await waitFor(() => expect(state.searchCalls.at(-1)?.filter).toContain("feedback.`quality` = 'pass'"));
     expect(state.searchCalls.at(-1)?.filter).toContain("tags.env = 'prod'");
   }, 20000);
