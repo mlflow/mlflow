@@ -28,17 +28,66 @@ const enrichErrorFromResponseBody = async (e: unknown): Promise<unknown> => {
   return e;
 };
 
+const postChatCompletion = async (request: ChatCompletionRequest, streaming?: { signal: AbortSignal }) => {
+  try {
+    return await fetchOrFail(getAjaxUrl('gateway/mlflow/v1/chat/completions'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(streaming && { Prefer: 'mlflow-chat-streaming' }) },
+      body: JSON.stringify(request),
+      signal: streaming?.signal,
+    });
+  } catch (e) {
+    throw await enrichErrorFromResponseBody(e);
+  }
+};
+
 export const PlaygroundApi = {
   chatCompletion: async (request: ChatCompletionRequest): Promise<ChatCompletionResponse> => {
+    const response = await postChatCompletion(request);
+    return (await response.json()) as ChatCompletionResponse;
+  },
+
+  chatCompletionContent: async (
+    request: ChatCompletionRequest,
+    onContent: (content: string) => void,
+    signal: AbortSignal,
+  ): Promise<string> => {
+    const response = await postChatCompletion(request, { signal });
+    if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      const completion = (await response.json()) as ChatCompletionResponse;
+      return completion.choices?.[0]?.message?.content ?? '';
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('Gateway returned an empty stream');
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let content = '';
     try {
-      const response = await fetchOrFail(getAjaxUrl('gateway/mlflow/v1/chat/completions'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(request),
-      });
-      return (await response.json()) as ChatCompletionResponse;
-    } catch (e) {
-      throw await enrichErrorFromResponseBody(e);
+      for (let part = await reader.read(); !part.done; part = await reader.read()) {
+        buffer += decoder.decode(part.value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const data = line.slice(6).trim();
+          if (data === '[DONE]') return content;
+          const chunk = JSON.parse(data) as {
+            error?: unknown;
+            choices?: { delta?: { content?: string } }[];
+          };
+          if (chunk.error) throw new Error('Gateway could not finish streaming the completion');
+          const delta = chunk.choices?.[0]?.delta?.content;
+          if (typeof delta === 'string' && delta) {
+            content += delta;
+            onContent(content);
+          }
+        }
+      }
+      throw new Error('Gateway stream ended before the completion');
+    } finally {
+      await reader.cancel().catch(() => undefined);
     }
   },
 };

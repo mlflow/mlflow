@@ -11791,6 +11791,10 @@
     "defaultMessage": "Parameters must be a JSON object",
     "description": "Inline error shown when tool parameters are valid JSON but not an object"
   },
+  "Wv1IV1": {
+    "defaultMessage": "Receiving analysis…",
+    "description": "Status shown while AI trace analysis is streaming"
+  },
   "WvHAEg": {
     "defaultMessage": "Input an artifact location (optional)",
     "description": "Input placeholder to enter artifact location for create experiment"

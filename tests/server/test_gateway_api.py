@@ -1741,7 +1741,8 @@ def test_create_provider_from_endpoint_name_no_models(store: SqlAlchemyStore):
 
 
 @pytest.mark.asyncio
-async def test_chat_completions_endpoint(store: SqlAlchemyStore):
+@pytest.mark.parametrize("streaming_preference", [None, "guarded", "unsupported"])
+async def test_chat_completions_endpoint(store: SqlAlchemyStore, streaming_preference: str | None):
     secret = store.create_gateway_secret(
         secret_name="openai-compat-key",
         secret_value={"api_key": "sk-test"},
@@ -1791,14 +1792,26 @@ async def test_chat_completions_endpoint(store: SqlAlchemyStore):
         }
     )
 
+    guardrails = []
+    if streaming_preference:
+        mock_request.headers = {"prefer": "mlflow-chat-streaming"}
+    if streaming_preference == "guarded":
+        guardrails = [
+            MagicMock(
+                stage=GuardrailStage.AFTER,
+                process_response=AsyncMock(return_value=mock_response.model_dump()),
+            )
+        ]
+
     # Patch the provider creation to return a mocked provider
     with (
         patch(
             "mlflow.server.gateway_api._create_provider_from_endpoint_name"
         ) as mock_create_provider,
-        patch("mlflow.server.gateway_api.load_guardrails", return_value=[]),
+        patch("mlflow.server.gateway_api.load_guardrails", return_value=guardrails),
     ):
         mock_provider = MagicMock()
+        mock_provider.supports_chat_streaming = streaming_preference != "unsupported"
         mock_provider.chat = AsyncMock(return_value=mock_response)
         mock_endpoint_config = GatewayEndpointConfig(
             endpoint_id="test-endpoint-id", endpoint_name="my-chat-endpoint", models=[]
@@ -1811,7 +1824,10 @@ async def test_chat_completions_endpoint(store: SqlAlchemyStore):
         # Verify
         assert response.id == "test-id"
         assert response.choices[0].message.content == "Hello from OpenAI!"
-        assert mock_provider.chat.called
+        mock_provider.chat.assert_awaited_once()
+        mock_provider.chat_stream.assert_not_called()
+        if guardrails:
+            guardrails[0].process_response.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -2186,7 +2202,8 @@ def test_response_timing_headers_error(store: SqlAlchemyStore):
 
 
 @pytest.mark.asyncio
-async def test_chat_completions_endpoint_streaming(store: SqlAlchemyStore):
+@pytest.mark.parametrize("prefer_streaming", [False, True])
+async def test_chat_completions_endpoint_streaming(store: SqlAlchemyStore, prefer_streaming: bool):
     secret = store.create_gateway_secret(
         secret_name="stream-key",
         secret_value={"api_key": "sk-test"},
@@ -2211,11 +2228,13 @@ async def test_chat_completions_endpoint_streaming(store: SqlAlchemyStore):
 
     # Create streaming request
     mock_request = create_mock_request()
+    if prefer_streaming:
+        mock_request.headers = {"prefer": "mlflow-chat-streaming"}
     mock_request.json = AsyncMock(
         return_value={
             "model": "stream-endpoint",
             "messages": [{"role": "user", "content": "Hi"}],
-            "stream": True,
+            "stream": not prefer_streaming,
         }
     )
 
@@ -2242,6 +2261,7 @@ async def test_chat_completions_endpoint_streaming(store: SqlAlchemyStore):
         patch("mlflow.server.gateway_api.load_guardrails", return_value=[]),
     ):
         mock_provider = MagicMock()
+        mock_provider.supports_chat_streaming = True
         mock_provider.chat_stream = MagicMock(return_value=mock_stream())
         mock_endpoint_config = GatewayEndpointConfig(
             endpoint_id="test-endpoint-id", endpoint_name="stream-endpoint", models=[]
