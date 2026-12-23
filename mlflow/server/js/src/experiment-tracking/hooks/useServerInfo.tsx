@@ -37,6 +37,7 @@ interface ServerInfoResponse {
  */
 export const SERVER_FEATURE_KEYS = {
   GATEWAY: 'gateway',
+  SPAN_REPLAY: 'span_replay',
   SCHEDULED_ISSUE_DETECTION: 'scheduled_issue_detection',
   TRACKING_MCP: 'tracking_mcp',
 } as const;

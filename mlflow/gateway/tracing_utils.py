@@ -32,6 +32,8 @@ _MLFLOW_CONTENT_ATTRIBUTE_KEYS = frozenset({
     SpanAttributeKey.OUTPUTS,
     SpanAttributeKey.CHAT_TOOLS,
     SpanAttributeKey.INTERMEDIATE_OUTPUTS,
+    SpanAttributeKey.MODEL_REQUEST,
+    SpanAttributeKey.MODEL_REQUEST_SPAN_IDS,
 })
 # Non-`mlflow.*` attributes known to be metadata: the gateway's own span attributes and the
 # user/session IDs copied onto root spans. Anything else (e.g. `gen_ai.input.messages`, which

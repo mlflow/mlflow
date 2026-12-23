@@ -45,6 +45,31 @@ _BEDROCK_STREAM_EXCEPTION_STATUS = {
 }
 
 
+def _convert_converse_blobs(value, shape, *, to_wire):
+    # A captured HTTP body already base64-encodes blobs. Decode only schema-declared
+    # blob fields before boto3 serializes them again; arbitrary JSON remains untouched.
+    if shape.type_name == "blob":
+        if to_wire and isinstance(value, bytes):
+            return base64.b64encode(value).decode("ascii")
+        if not to_wire and isinstance(value, str):
+            return base64.b64decode(value, validate=True)
+    if shape.type_name == "structure" and isinstance(value, dict):
+        return {
+            key: _convert_converse_blobs(item, shape.members[key], to_wire=to_wire)
+            if key in shape.members
+            else item
+            for key, item in value.items()
+        }
+    if shape.type_name == "list" and isinstance(value, list):
+        return [_convert_converse_blobs(item, shape.member, to_wire=to_wire) for item in value]
+    if shape.type_name == "map" and isinstance(value, dict):
+        return {
+            key: _convert_converse_blobs(item, shape.value, to_wire=to_wire)
+            for key, item in value.items()
+        }
+    return value
+
+
 async def _event_stream_to_anthropic_sse(stream: AsyncIterable[bytes]) -> AsyncIterable[bytes]:
     """Re-emit a Bedrock InvokeModelWithResponseStream body as Anthropic server-sent events.
 
@@ -276,6 +301,7 @@ class AmazonBedrockProvider(BaseProvider):
 
     PASSTHROUGH_PROVIDER_PATHS = {
         PassthroughAction.ANTHROPIC_MESSAGES: "model/{model}/invoke",
+        PassthroughAction.BEDROCK_CONVERSE: "model/{model}/converse",
     }
 
     def get_provider_name(self) -> str:
@@ -1014,6 +1040,17 @@ class AmazonBedrockProvider(BaseProvider):
     def _extract_passthrough_token_usage(
         self, action: PassthroughAction, result: dict[str, Any]
     ) -> dict[str, int] | None:
+        if action == PassthroughAction.BEDROCK_CONVERSE:
+            usage = self._build_chat_usage(result.get("usage", {}))
+            return {
+                key: value
+                for key, value in {
+                    "input_tokens": usage.prompt_tokens,
+                    "output_tokens": usage.completion_tokens,
+                    "total_tokens": usage.total_tokens,
+                }.items()
+                if value is not None
+            } or None
         return _extract_anthropic_passthrough_token_usage(result)
 
     def _extract_streaming_token_usage(self, chunk: bytes) -> dict[str, int]:
@@ -1022,13 +1059,10 @@ class AmazonBedrockProvider(BaseProvider):
     def _normalize_streaming_token_usage(self, token_usage: dict[str, int]) -> dict[str, int]:
         return _normalize_anthropic_input_tokens(token_usage)
 
-    async def _passthrough(
-        self,
-        action: PassthroughAction,
-        payload: dict[str, Any],
-        headers: dict[str, str] | None = None,
-    ) -> dict[str, Any] | AsyncIterable[Any]:
-        provider_path = self._validate_passthrough_action(action)
+    def _validate_replay_support(self, action):
+        super()._validate_replay_support(action)
+        if action != PassthroughAction.ANTHROPIC_MESSAGES:
+            return
         if self._underlying_provider != AmazonBedrockModelProvider.ANTHROPIC:
             raise AIGatewayException(
                 status_code=400,
@@ -1041,6 +1075,30 @@ class AmazonBedrockProvider(BaseProvider):
                 detail="The Anthropic Messages passthrough is only supported for Bedrock API key "
                 "(bearer token) auth.",
             )
+
+    async def _passthrough(
+        self,
+        action: PassthroughAction,
+        payload: dict[str, Any],
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any] | AsyncIterable[Any]:
+        provider_path = self._validate_passthrough_action(action)
+        if action == PassthroughAction.BEDROCK_CONVERSE:
+            if self._is_token_auth:
+                return await send_request(
+                    headers=self._get_token_auth_headers(),
+                    base_url=self._get_token_auth_base_url(),
+                    path=provider_path.format(model=quote(self.config.model.name, safe=":")),
+                    payload=payload,
+                )
+            client = self.get_bedrock_client()
+            operation = client.meta.service_model.operation_model("Converse")
+            kwargs = _convert_converse_blobs(payload, operation.input_shape, to_wire=False)
+            result = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: client.converse(modelId=self.config.model.name, **kwargs)
+            )
+            return _convert_converse_blobs(result, operation.output_shape, to_wire=True)
+        self._validate_replay_support(action)
 
         # Bedrock takes the model and the streaming mode from the URL rather than the body.
         # Build a new body instead of editing `payload`, which FallbackProvider hands to the

@@ -535,6 +535,16 @@ def test_server_info():
         assert data[SERVER_INFO_MODEL_ARTIFACT_PRESIGNED_DOWNLOADS_SUPPORTED] is True
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("gateway_enabled", [False, True])
+def test_server_info_advertises_span_replay(monkeypatch, enabled, gateway_enabled):
+    monkeypatch.setenv("MLFLOW_ENABLE_SPAN_REPLAY", str(enabled).lower())
+    monkeypatch.setenv("MLFLOW_ENABLE_AI_GATEWAY", str(gateway_enabled).lower())
+    with app.test_client() as client:
+        response = client.get("/api/3.0/mlflow/server-info")
+    assert response.get_json()["features_enabled"]["span_replay"] is (enabled and gateway_enabled)
+
+
 def test_server_info_advertises_configured_tracking_auth(monkeypatch):
     monkeypatch.delenv("MLFLOW_SERVER_INFO_TRACKING_AUTH", raising=False)
     monkeypatch.setenv("MLFLOW_TRACKING_AUTH", "server-outbound-provider")

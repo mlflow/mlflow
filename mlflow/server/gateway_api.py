@@ -6,10 +6,12 @@ rather than from a static YAML configuration file. It integrates the AI Gateway
 functionality directly into the MLflow tracking server.
 """
 
+import decimal
 import functools
 import io
 import json
 import logging
+import math
 import re
 import sys
 import time
@@ -22,6 +24,7 @@ from fastapi.responses import StreamingResponse
 from mlflow.entities.gateway_endpoint import GatewayModelLinkageType
 from mlflow.environment_variables import (
     MLFLOW_ENABLE_AI_GATEWAY,
+    MLFLOW_ENABLE_SPAN_REPLAY,
     MLFLOW_GATEWAY_MAX_DECOMPRESSED_REQUEST_SIZE,
 )
 from mlflow.exceptions import MlflowException
@@ -1176,6 +1179,127 @@ async def list_models(request: Request) -> models.ResponsePayload:
             for endpoint in endpoints
         ],
     )
+
+
+def _parse_replay_payload(text: str) -> dict[str, Any]:
+    def unique_fields(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f'Duplicate request field "{key}".')
+            result[key] = value
+        return result
+
+    def numbers(value, path="$"):
+        if isinstance(value, decimal.Decimal):
+            result = float(value)
+            if not math.isfinite(result) or decimal.Decimal(str(result)) != value:
+                raise ValueError(f"Unsupported numeric precision at {path}.")
+            return result
+        if isinstance(value, dict):
+            return {key: numbers(item, f"{path}.{key}") for key, item in value.items()}
+        if isinstance(value, list):
+            return [numbers(item, f"{path}[{index}]") for index, item in enumerate(value)]
+        return value
+
+    def invalid_constant(value):
+        raise ValueError(f"Invalid JSON number {value}.")
+
+    try:
+        value = json.loads(
+            text,
+            parse_float=decimal.Decimal,
+            parse_constant=invalid_constant,
+            object_pairs_hook=unique_fields,
+        )
+        if not isinstance(value, dict):
+            raise ValueError("The request body must be a JSON object.")
+        return numbers(value)
+    except (TypeError, ValueError, decimal.InvalidOperation) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@gateway_router.post("/replay", response_model=None)
+@translate_http_exception
+@_record_gateway_invocation(GatewayInvocationType.NATIVE_REPLAY)
+async def replay_model_request(request: Request):
+    if not MLFLOW_ENABLE_SPAN_REPLAY.get():
+        raise HTTPException(status_code=404, detail="Span replay is not enabled on this server.")
+    body = await _get_request_body(request)
+    endpoint_name = body.get("endpoint_name")
+    payload_json = body.get("payload_json")
+    if not isinstance(endpoint_name, str) or not endpoint_name or not isinstance(payload_json, str):
+        raise HTTPException(
+            status_code=400, detail="An endpoint and a native request payload are required."
+        )
+    payload = _parse_replay_payload(payload_json)
+    if "model" in payload and payload["model"] != body.get("source_model"):
+        raise HTTPException(
+            status_code=400, detail="Choose the target model through the endpoint selector."
+        )
+    payload.pop("model", None)
+    try:
+        action = PassthroughAction(body.get("protocol"))
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=400, detail="The recorded request protocol is not supported."
+        )
+    if action in (
+        PassthroughAction.OPENAI_EMBEDDINGS,
+        PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT,
+    ):
+        raise HTTPException(
+            status_code=400, detail="Replay requires a non-streaming model generation API."
+        )
+
+    store = _get_store()
+    workspace = get_request_workspace()
+    _validate_store(store)
+    provider, endpoint_config = _create_provider_from_endpoint_name(
+        store,
+        endpoint_name,
+        EndpointType.LLM_V1_CHAT,
+        system_one_route=action == PassthroughAction.TYPESAFE_SYSTEM_ONE,
+    )
+    # Validate every possible routed/fallback target before running guardrails or transport.
+    prepared = provider.prepare_replay(action, payload)
+    _set_gateway_telemetry_state(request, endpoint_config)
+    _check_budget_limit(store, endpoint_config, request, workspace)
+    guardrails, auth_headers = _get_guardrails_and_auth(store, endpoint_config, request)
+    headers = dict(request.headers)
+
+    async def invoke_native(payload):
+        payload = await run_pre_llm_guardrails(
+            guardrails,
+            payload,
+            auth_headers=auth_headers,
+            usage_tracking=endpoint_config.usage_tracking,
+        )
+        result = await provider.passthrough(action, payload, headers)
+        return await run_post_llm_guardrails_passthrough(
+            guardrails,
+            payload,
+            result,
+            auth_headers=auth_headers,
+            usage_tracking=endpoint_config.usage_tracking,
+        )
+
+    try:
+        return await maybe_traced_gateway_call(
+            invoke_native,
+            endpoint_config,
+            _get_user_metadata(request),
+            request_headers=headers,
+            request_type=GatewayRequestType.NATIVE_REPLAY,
+            on_complete=make_budget_on_complete(
+                store,
+                workspace,
+                endpoint_id=endpoint_config.endpoint_id,
+                username=_get_request_username(request),
+            ),
+        )(prepared)
+    except GuardrailViolation as error:
+        raise HTTPException(status_code=400, detail=str(error))
 
 
 @gateway_router.post(PASSTHROUGH_ROUTES[PassthroughAction.OPENAI_CHAT], response_model=None)

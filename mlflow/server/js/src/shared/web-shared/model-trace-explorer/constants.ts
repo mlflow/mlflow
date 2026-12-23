@@ -46,3 +46,6 @@ export const CHUNK_INDEX_KEY = 'chunk_index';
 export const MARKDOWN_RENDER_SIZE_LIMIT = 1_000_000;
 
 export const NOTES_ASSESSMENT_NAME = 'mlflow.notes';
+
+export const PLAYGROUND_REPLAY_TRACE_ID_QUERY_PARAM = 'replayTraceId';
+export const PLAYGROUND_REPLAY_SPAN_ID_QUERY_PARAM = 'replaySpanId';

@@ -8,7 +8,7 @@ import type { ChatCompletionRequest, ChatCompletionResponse } from './types';
 // translate_http_exception emits either `{detail: "<string>"}` (AIGatewayException)
 // or `{detail: {error_code, message}}` (MlflowException). Some upstream/proxy
 // paths use `{error: {message}}` or a top-level `{message}`.
-const enrichErrorFromResponseBody = async (e: unknown): Promise<unknown> => {
+export const enrichErrorFromResponseBody = async (e: unknown): Promise<unknown> => {
   const response = (e as { response?: Response }).response;
   if (!response || response.bodyUsed) return e;
   try {

@@ -52,19 +52,22 @@ type GeminiTextPart = {
   thought?: boolean | null;
 };
 
-type GeminiFunctionCallPart = {
-  function_call: {
-    name: string;
-    args: Record<string, unknown>;
-  };
+type GeminiFunctionCall = {
+  id?: string;
+  name: string;
+  args: Record<string, unknown>;
 };
 
-type GeminiFunctionResponsePart = {
-  function_response: {
-    name: string;
-    response: Record<string, unknown>;
-  };
+type GeminiFunctionCallPart = { function_call: GeminiFunctionCall } | { functionCall: GeminiFunctionCall };
+
+type GeminiFunctionResponse = {
+  name: string;
+  response: Record<string, unknown>;
 };
+
+type GeminiFunctionResponsePart =
+  | { function_response: GeminiFunctionResponse }
+  | { functionResponse: GeminiFunctionResponse };
 
 type GeminiInlineDataPart = {
   inline_data: {
@@ -92,11 +95,18 @@ const isGeminiTextPart = (obj: unknown): obj is GeminiTextPart => {
 };
 
 const isGeminiFunctionCallPart = (obj: unknown): obj is GeminiFunctionCallPart => {
-  return isObject(obj) && 'function_call' in obj && isObject((obj as any).function_call);
+  return (
+    isObject(obj) &&
+    (('function_call' in obj && isObject(obj.function_call)) || ('functionCall' in obj && isObject(obj.functionCall)))
+  );
 };
 
 const isGeminiFunctionResponsePart = (obj: unknown): obj is GeminiFunctionResponsePart => {
-  return isObject(obj) && 'function_response' in obj && isObject((obj as any).function_response);
+  return (
+    isObject(obj) &&
+    (('function_response' in obj && isObject(obj.function_response)) ||
+      ('functionResponse' in obj && isObject(obj.functionResponse)))
+  );
 };
 
 const isGeminiInlineDataPart = (obj: unknown): obj is GeminiInlineDataPart => {
@@ -229,17 +239,19 @@ const processGeminiContentParts = (
 
   for (const part of parts) {
     if (isGeminiFunctionCallPart(part)) {
+      const call = 'function_call' in part ? part.function_call : part.functionCall;
       toolCalls.push({
-        id: part.function_call.name,
+        id: call.id ?? call.name,
         function: {
-          name: part.function_call.name,
-          arguments: JSON.stringify(part.function_call.args),
+          name: call.name,
+          arguments: JSON.stringify(call.args),
         },
       });
     } else if (isGeminiFunctionResponsePart(part)) {
+      const response = 'function_response' in part ? part.function_response : part.functionResponse;
       functionResponses.push({
-        name: part.function_response.name,
-        response: part.function_response.response,
+        name: response.name,
+        response: response.response,
       });
     } else if (isGeminiTextPart(part)) {
       if (isThinkingPart(part)) {

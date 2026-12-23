@@ -1,3 +1,13 @@
+import { isSpanReplayEnabled } from '../../../common/utils/FeatureUtils';
+import { useQuery } from '../../../common/utils/reactQueryHooks';
+import { TracesServiceV3 } from '../../../shared/web-shared/model-trace-explorer/api';
+import {
+  PLAYGROUND_REPLAY_TRACE_ID_QUERY_PARAM,
+  PLAYGROUND_REPLAY_SPAN_ID_QUERY_PARAM,
+} from '../../../shared/web-shared/model-trace-explorer/constants';
+import type { ModelTrace } from '../../../shared/web-shared/model-trace-explorer/ModelTrace.types';
+import { buildSpanReplay, type SpanReplay } from './spanReplay';
+import { SpanReplayWorkspace } from './components/SpanReplayWorkspace';
 import {
   Alert,
   Button,
@@ -38,7 +48,7 @@ import { BLANK_JSON_SCHEMA, buildRequestMessages, getEmptyVariables, getToolPara
 
 const EMPTY_USER_MESSAGE: ConversationMessage = { role: 'user', content: '' };
 
-const PlaygroundPage = () => {
+const PlaygroundWorkspace = () => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const [searchParams] = useSearchParams();
@@ -529,6 +539,58 @@ const PlaygroundPage = () => {
       )}
     </div>
   );
+};
+
+const PlaygroundPage = () => {
+  const [searchParams] = useSearchParams();
+  const { experimentId = '' } = useParams<{ experimentId: string }>();
+  const traceId = searchParams.get(PLAYGROUND_REPLAY_TRACE_ID_QUERY_PARAM);
+  const spanId = searchParams.get(PLAYGROUND_REPLAY_SPAN_ID_QUERY_PARAM);
+  const replayRequested = traceId !== null || spanId !== null;
+  const enabled = isSpanReplayEnabled();
+  const { data, isLoading, error } = useQuery<SpanReplay, Error>({
+    queryKey: ['playground-span-replay', experimentId, traceId, spanId],
+    queryFn: async ({ signal }) => {
+      if (!traceId || !spanId) throw new Error('A trace and span are required for replay.');
+      return buildSpanReplay((await TracesServiceV3.getTraceV3(traceId, signal)) as ModelTrace, spanId, experimentId);
+    },
+    enabled: enabled && Boolean(traceId && spanId && experimentId),
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: Infinity,
+  });
+  if (!replayRequested) return <PlaygroundWorkspace />;
+  if (!enabled || !traceId || !spanId || !experimentId || error) {
+    return (
+      <Alert
+        type="error"
+        closable={false}
+        componentId="mlflow.span_replay.load_error"
+        message={
+          <FormattedMessage
+            defaultMessage="Unable to replay this span"
+            description="Title for a span replay loading or configuration error"
+          />
+        }
+        description={
+          error?.message ??
+          (!enabled ? (
+            <FormattedMessage
+              defaultMessage="Span replay is not enabled on this server."
+              description="Explains that the span replay feature is disabled"
+            />
+          ) : (
+            <FormattedMessage
+              defaultMessage="Open a recorded model span from an experiment to replay it."
+              description="Explains that trace, span, and experiment identifiers are required for replay"
+            />
+          ))
+        }
+      />
+    );
+  }
+  if (isLoading || !data) return <Spinner />;
+  return <SpanReplayWorkspace key={`${experimentId}:${traceId}:${spanId}`} replay={data} />;
 };
 
 export default withErrorBoundary(ErrorUtils.mlflowServices.EXPERIMENTS, PlaygroundPage);

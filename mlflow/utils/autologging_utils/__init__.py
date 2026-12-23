@@ -462,7 +462,12 @@ def autologging_integration(name):
             ):
                 _check_and_log_warning_for_unsupported_package_versions(name)
 
-                return _autolog(*args, **kwargs)
+                result = _autolog(*args, **kwargs)
+                if config_to_store.get("log_traces"):
+                    from mlflow.tracing.model_request import enable_capture
+
+                    enable_capture()
+                return result
 
         wrapped_autolog = update_wrapper_extended(autolog, _autolog)
         # Set the autologging integration name as a function attribute on the wrapped autologging

@@ -278,3 +278,5 @@ export const shouldShowEvalRunsIssuesPanel = () => {
 export const shouldSupportRunningDatabricksProviderJudgesFromUI = () => {
   return false;
 };
+
+export const isSpanReplayEnabled = () => getFeatureEnabledSync(SERVER_FEATURE_KEYS.SPAN_REPLAY, false);

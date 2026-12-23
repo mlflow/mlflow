@@ -1,3 +1,4 @@
+import { formatJsonPreservingNumbers } from './formatJsonPreservingNumbers';
 import { isNil, isObject, isString } from 'lodash';
 
 import type {
@@ -11,7 +12,7 @@ import type {
 export const prettyPrintToolCall = (toolCall: ModelTraceToolCall): ModelTraceToolCall => {
   let args = toolCall.function?.arguments;
   try {
-    args = JSON.stringify(JSON.parse(args), null, 2);
+    args = formatJsonPreservingNumbers(args);
   } catch (e) {
     // use original args
   }
