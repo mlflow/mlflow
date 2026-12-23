@@ -4628,6 +4628,44 @@ def test_log_spans_with_single_connection_pool(
         engine.dispose()
 
 
+@pytest.mark.parametrize(
+    "start_trace",
+    [
+        lambda store, experiment_id: _create_trace(store, "tr-single", experiment_id),
+        lambda store, experiment_id: store.deprecated_start_trace_v2(experiment_id, 0, {}, {}),
+    ],
+    ids=["start_trace", "deprecated_start_trace_v2"],
+)
+def test_start_trace_holds_single_connection(store: SqlAlchemyStore, start_trace):
+    experiment_id = store.create_experiment("single_connection_start_trace")
+    artifact_location = store.get_experiment(experiment_id).artifact_location
+    active_connections = 0
+    peak_connections = 0
+
+    def checkout(*_args):
+        nonlocal active_connections, peak_connections
+        active_connections += 1
+        peak_connections = max(peak_connections, active_connections)
+
+    def checkin(*_args):
+        nonlocal active_connections
+        active_connections -= 1
+
+    sqlalchemy.event.listen(store.engine, "checkout", checkout)
+    sqlalchemy.event.listen(store.engine, "checkin", checkin)
+    try:
+        trace_info = start_trace(store, experiment_id)
+    finally:
+        sqlalchemy.event.remove(store.engine, "checkout", checkout)
+        sqlalchemy.event.remove(store.engine, "checkin", checkin)
+
+    assert active_connections == 0
+    assert peak_connections == 1
+    assert trace_info.tags[MLFLOW_ARTIFACT_LOCATION] == append_to_uri_path(
+        artifact_location, "traces", trace_info.trace_id, "artifacts"
+    )
+
+
 def test_log_spans_multiple_traces(store: SqlAlchemyStore):
     experiment_id = store.create_experiment("test_multi_trace_experiment")
 
