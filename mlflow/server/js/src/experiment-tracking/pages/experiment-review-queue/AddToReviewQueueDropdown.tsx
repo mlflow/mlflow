@@ -12,6 +12,7 @@ import {
   PlusIcon,
   Popover,
   Spinner,
+  Tooltip,
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
@@ -46,6 +47,7 @@ const COLLAPSED_QUEUE_COUNT = 3;
 const MAX_USER_MATCHES = 20;
 const DROPDOWN_WIDTH = 320;
 const LIST_MAX_HEIGHT = 280;
+const MAX_ASSIGNMENT_ITEMS = 100;
 
 /**
  * Dropdown picker for routing one or more traces into review queues.
@@ -353,8 +355,7 @@ export const AddToReviewQueueDropdown = ({
       } else {
         const attached = await addItemsToReviewQueueAsync({ queue_id: queueId, item_ids: itemIds });
         const attachedIds = (attached?.items ?? []).map((item) => item.item_id);
-        // The bulk assignment write accepts at most 100 item IDs.
-        if (attachedIds.length > 0 && attachedIds.length <= 100) {
+        if (attachedIds.length > 0) {
           setAttachments((previous) => ({ ...previous, [queueId]: { selection, itemIds: attachedIds } }));
         }
         setAddedQueueIds((prev) => new Set(prev).add(queueId));
@@ -674,21 +675,40 @@ export const AddToReviewQueueDropdown = ({
                   </DialogComboboxOptionListSearch>
                 </DialogComboboxOptionList>
               </DialogCombobox>
-              {assignableAttachments.map((queue) => (
-                <Button
-                  key={queue.queue_id}
-                  type="tertiary"
-                  componentId="mlflow.experiment-review-queue.add-to-queue.assign-reviewers"
-                  disabled={busyIds.has(queue.queue_id)}
-                  onClick={() => setQueueToAssign(queue.queue_id)}
-                >
-                  <FormattedMessage
-                    defaultMessage="Assign reviewers in {queue}"
-                    description="Action to add reviewers to traces after attaching them to a review queue"
-                    values={{ queue: queue.name }}
-                  />
-                </Button>
-              ))}
+              {assignableAttachments.map((queue) => {
+                const overLimit = attachments[queue.queue_id].itemIds.length > MAX_ASSIGNMENT_ITEMS;
+                return (
+                  <Tooltip
+                    key={queue.queue_id}
+                    componentId="mlflow.experiment-review-queue.add-to-queue.assignment-limit"
+                    content={
+                      overLimit && (
+                        <FormattedMessage
+                          defaultMessage="Select up to 100 traces to edit assignees."
+                          description="Review queue selection limit for editing assignees"
+                        />
+                      )
+                    }
+                  >
+                    {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard access to the disabled action tooltip. */}
+                    <span tabIndex={overLimit ? 0 : undefined}>
+                      <Button
+                        type="tertiary"
+                        componentId="mlflow.experiment-review-queue.add-to-queue.assign-reviewers"
+                        disabled={overLimit || busyIds.has(queue.queue_id)}
+                        css={{ width: '100%', height: 'auto', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                        onClick={() => setQueueToAssign(queue.queue_id)}
+                      >
+                        <FormattedMessage
+                          defaultMessage="Assign reviewers in {queue}"
+                          description="Action to add reviewers to traces after attaching them to a review queue"
+                          values={{ queue: queue.name }}
+                        />
+                      </Button>
+                    </span>
+                  </Tooltip>
+                );
+              })}
             </>
           )}
         </Popover.Content>

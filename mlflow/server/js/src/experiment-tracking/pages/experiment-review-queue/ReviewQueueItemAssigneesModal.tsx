@@ -40,6 +40,7 @@ export const ReviewQueueItemAssigneesModal = ({
     <Modal
       componentId="mlflow.experiment-review-queue.item-assignees.modal"
       visible
+      zIndex={theme.options.zIndexBase + 10}
       title={title}
       okText={intl.formatMessage({
         defaultMessage: 'Save',
