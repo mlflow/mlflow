@@ -19,7 +19,8 @@ def autolog(
 ):
     """
     Enables (or disables) and configures autologging from Mistral AI to MLflow.
-    Synchronous, asynchronous, and streaming calls to the Chat Completion API are supported.
+    Synchronous, asynchronous, and streaming calls to the Chat Completion, Agents Completion, and
+    Fill-in-the-Middle (FIM) Completion APIs are supported.
 
     Args:
         log_traces: If ``True``, traces are logged for Mistral AI models.
@@ -28,38 +29,21 @@ def autolog(
         silent: If ``True``, suppress all event logs and warnings from MLflow during Mistral AI
             autologging. If ``False``, show all events and warnings.
     """
-    try:
-        from mistralai.client.chat import Chat  # mistralai >= 2.0
-    except ImportError:
-        from mistralai.chat import Chat  # mistralai < 2.0
+    try:  # mistralai >= 2.0
+        from mistralai.client.agents import Agents
+        from mistralai.client.chat import Chat
+        from mistralai.client.fim import Fim
+    except ImportError:  # mistralai < 2.0
+        from mistralai.agents import Agents
+        from mistralai.chat import Chat
+        from mistralai.fim import Fim
 
-    safe_patch(
-        FLAVOR_NAME,
-        Chat,
-        "complete",
-        patched_class_call,
-    )
+    for cls in (Chat, Agents, Fim):
+        safe_patch(FLAVOR_NAME, cls, "complete", patched_class_call)
+        safe_patch(FLAVOR_NAME, cls, "complete_async", async_patched_class_call)
+        safe_patch(FLAVOR_NAME, cls, "stream", patched_stream_call)
+        safe_patch(FLAVOR_NAME, cls, "stream_async", async_patched_stream_call)
 
-    safe_patch(
-        FLAVOR_NAME,
-        Chat,
-        "complete_async",
-        async_patched_class_call,
-    )
-
-    safe_patch(
-        FLAVOR_NAME,
-        Chat,
-        "stream",
-        patched_stream_call,
-    )
-
-    safe_patch(
-        FLAVOR_NAME,
-        Chat,
-        "stream_async",
-        async_patched_stream_call,
-    )
     _record_event(
         AutologgingEvent, {"flavor": FLAVOR_NAME, "log_traces": log_traces, "disable": disable}
     )
