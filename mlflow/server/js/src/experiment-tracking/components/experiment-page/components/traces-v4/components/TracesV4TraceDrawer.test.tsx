@@ -157,7 +157,7 @@ describe('TracesV4TraceDrawer', () => {
   });
 
   test('waits for fresh data when reopening an invalidated trace', async () => {
-    const root = {
+    const root: ModelTraceSpan = {
       name: 'cached root',
       context: { span_id: 'root', trace_id: ON_PAGE_TRACE.trace_id },
       parent_id: null,
