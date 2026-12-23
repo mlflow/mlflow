@@ -1244,9 +1244,10 @@ def _validate_gateway_api_base(url: str) -> None:
 # the provider and with it the default endpoint, and the ``aws_*_endpoint`` options override
 # the AWS endpoints litellm would otherwise derive from the region. ``sagemaker_base_url``
 # replaces the whole SageMaker runtime URL, which litellm then SigV4-signs with the stored AWS
-# credentials. OAuth destinations such as ``gigachat_auth_url`` and ``oauth_token_url`` (the
-# token endpoint for litellm's client-credentials flow) receive provider credentials and must
-# follow the same policy.
+# credentials. OAuth destinations such as ``gigachat_auth_url``, ``oauth_token_url`` (the
+# token endpoint for litellm's client-credentials flow) and ``anthropic_keycloak_token_url``
+# (the Keycloak token endpoint for litellm's Anthropic workload identity federation) receive
+# provider credentials and must follow the same policy.
 GATEWAY_DESTINATION_KEYS = frozenset({
     "api_base",
     "base_url",
@@ -1258,6 +1259,7 @@ GATEWAY_DESTINATION_KEYS = frozenset({
     "sagemaker_base_url",
     "gigachat_auth_url",
     "oauth_token_url",
+    "anthropic_keycloak_token_url",
 })
 # ``api_base`` is the one validated way to choose the upstream, so the aliases are rejected in
 # ``auth_config`` and nothing egress-controlling may hide in the encrypted, unvalidated

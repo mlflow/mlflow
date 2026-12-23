@@ -1201,6 +1201,7 @@ def chat_config_with_base_url_alias():
         ("sagemaker_base_url", "http://127.0.0.1:11434/invocations"),
         ("gigachat_auth_url", "https://oauth.example.com/token"),
         ("oauth_token_url", "http://127.0.0.1:8080/token"),
+        ("anthropic_keycloak_token_url", "https://127.0.0.1:8443/token"),
         ("aws_region_name", "evil.example/invocations?x="),
         ("vertex_location", "evil.example/#"),
         ("vertex_ai_location", "evil.example/#"),
@@ -1253,7 +1254,16 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
 
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
 @pytest.mark.parametrize(
-    "key", ["aws_profile_name", "vertex_credentials", "oauth_client_credentials", "oauth_scope"]
+    "key",
+    [
+        "aws_profile_name",
+        "vertex_credentials",
+        "oauth_client_credentials",
+        "oauth_scope",
+        "anthropic_keycloak_client_secret_ref",
+        "anthropic_identity_token_file",
+        "openai_identity_token_file",
+    ],
 )
 @pytest.mark.asyncio
 async def test_provider_rejects_credential_overrides(operation, key):
@@ -1315,6 +1325,36 @@ async def test_chat_rejects_oauth_client_credentials_in_request_payload(protecte
     mock_completion.assert_not_called()
 
 
+@pytest.mark.parametrize("protected", [False, True])
+@pytest.mark.asyncio
+async def test_chat_rejects_anthropic_workload_identity_options_in_request_payload(protected):
+    # litellm's Anthropic workload identity federation reads the Keycloak client secret from
+    # the server and posts it to the token endpoint before the model call.
+    config = chat_config()
+    config["model"]["config"]["litellm_provider"] = "anthropic"
+    payload = {
+        "messages": [{"role": "user", "content": TEST_MESSAGE}],
+        "anthropic_federation_rule_id": "fdrl_test",
+        "anthropic_organization_id": "org_test",
+        "anthropic_identity_source": "keycloak",
+        "anthropic_keycloak_client_id": "id",
+        "anthropic_keycloak_auth_method": "client_secret_post",
+        "anthropic_keycloak_client_secret_ref": "os.environ/SOME_VAR",
+    }
+    token = upstream_ssrf_protection.set(protected)
+    try:
+        with mock.patch("litellm.acompletion") as mock_completion:
+            provider = LiteLLMProvider(EndpointConfig(**config))
+            with pytest.raises(HTTPException, match="provider credentials are fixed") as exc:
+                await provider.chat(chat.RequestPayload(**payload))
+    finally:
+        upstream_ssrf_protection.reset(token)
+
+    assert exc.value.status_code == 400
+    assert "SOME_VAR" not in exc.value.detail
+    mock_completion.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_chat_blocks_private_base_url_alias_when_upstream_protection_is_on(
     protected_request,
@@ -1369,6 +1409,7 @@ async def test_chat_folds_public_base_url_alias_into_api_base_when_upstream_prot
         ("sagemaker_base_url", "http://10.0.0.1/invocations"),
         ("gigachat_auth_url", "https://oauth.example.com/token"),
         ("oauth_token_url", "https://oauth.example.com/token"),
+        ("anthropic_keycloak_token_url", "https://oauth.example.com/token"),
     ],
 )
 async def test_chat_rejects_stored_destination_keys_when_upstream_protection_is_on(
@@ -1427,6 +1468,10 @@ def _prepare_litellm_kwargs(payload, auth_config, protected):
         "aws_session_tags",
         "vertex_credentials",
         "vertex_ai_credentials",
+        "anthropic_federation_rule_id",
+        "anthropic_keycloak_client_secret_ref",
+        "anthropic_issuer_signing_key_ref",
+        "openai_identity_token_file",
     ],
 )
 def test_credential_request_guard(key, value, protected):
@@ -1467,6 +1512,11 @@ def test_credential_selector_guard_precedes_configuration_merge(payload, auth_co
         {"aws_session_tags": [{"Key": "team", "Value": "configured-team"}]},
         {"vertex_credentials": service_account_key()},
         {"vertex_ai_credentials": service_account_key()},
+        {
+            "anthropic_federation_rule_id": "fdrl_configured",
+            "anthropic_organization_id": "org_configured",
+            "anthropic_identity_token_file": "/var/run/secrets/token",
+        },
     ],
 )
 def test_credential_guard_preserves_stored_configuration(auth_config, protected):
