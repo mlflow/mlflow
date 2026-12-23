@@ -11,7 +11,7 @@ interface ListLabelSchemasResponse {
 }
 
 /**
- * Paginated list of label schemas for an experiment, ordered by
+ * List label schemas for an experiment, ordered by
  * `created_at desc` (server-side; see `SqlAlchemyStore.list_label_schemas`).
  *
  * `maxResults` defaults to the server-side default (100); the handler
@@ -22,14 +22,16 @@ export const useListLabelSchemasQuery = ({
   maxResults,
   pageToken,
   enabled = true,
+  fetchAll = false,
 }: {
   experimentId: string;
   maxResults?: number;
   pageToken?: string;
   enabled?: boolean;
+  fetchAll?: boolean;
 }) => {
   const { data, isLoading, isFetching, refetch, error } = useQuery<ListLabelSchemasResponse, Error>({
-    queryKey: [LIST_LABEL_SCHEMAS_QUERY_KEY, experimentId, maxResults, pageToken],
+    queryKey: [LIST_LABEL_SCHEMAS_QUERY_KEY, experimentId, maxResults, pageToken, fetchAll],
     queryFn: async () => {
       const params = new URLSearchParams({ experiment_id: experimentId });
       // Guard out 0/negative client-side; the handler enforces
@@ -38,12 +40,22 @@ export const useListLabelSchemasQuery = ({
       if (maxResults != null && maxResults > 0) {
         params.set('max_results', String(maxResults));
       }
-      if (pageToken) {
-        params.set('page_token', pageToken);
-      }
-      return (await fetchAPI(getAjaxUrl(`${LABEL_SCHEMAS_API_BASE}/list?${params.toString()}`), {
-        method: 'GET',
-      })) as ListLabelSchemasResponse;
+      let nextPageToken = pageToken;
+      const labelSchemas: LabelSchema[] = [];
+      do {
+        if (nextPageToken) {
+          params.set('page_token', nextPageToken);
+        }
+        const page = (await fetchAPI(getAjaxUrl(`${LABEL_SCHEMAS_API_BASE}/list?${params.toString()}`), {
+          method: 'GET',
+        })) as ListLabelSchemasResponse;
+        if (!fetchAll) {
+          return page;
+        }
+        labelSchemas.push(...(page.label_schemas ?? []));
+        nextPageToken = page.next_page_token;
+      } while (nextPageToken);
+      return { label_schemas: labelSchemas };
     },
     cacheTime: 0,
     refetchOnWindowFocus: false,

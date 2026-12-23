@@ -963,6 +963,10 @@
     "defaultMessage": "X-axis:",
     "description": "Label text for x-axis in scatter plot comparison in MLflow"
   },
+  "11b9Lh": {
+    "defaultMessage": "Could not update the trace question selection. Try again.",
+    "description": "Error saving the experiment's selected questions for trace assessments"
+  },
   "128VYg": {
     "defaultMessage": "User",
     "description": "Label for the user id section"
@@ -13227,6 +13231,10 @@
     "defaultMessage": "Observed range {min}–{max}",
     "description": "Hover summary of the smallest and largest observed values for a high-cardinality numeric scorer"
   },
+  "bPYtbk": {
+    "defaultMessage": "Could not load the trace question selection.",
+    "description": "Error loading the experiment's selected questions for trace assessments"
+  },
   "bQSJKh": {
     "defaultMessage": "Permission denied for {modelName} version {version}. Error: \"{errorMsg}\"",
     "description": "Permission denied error message on model version detail page"
@@ -16967,6 +16975,10 @@
     "defaultMessage": "e.g., 100.00",
     "description": "Budget amount placeholder"
   },
+  "lw+I57": {
+    "defaultMessage": "Expectation questions",
+    "description": "Section for schema-defined expectations on a trace"
+  },
   "lxGVDu": {
     "defaultMessage": "Percentage of traces evaluated by this judge.",
     "description": "Hint text for sample rate slider"
@@ -19854,6 +19866,10 @@
   "ugwpKL": {
     "defaultMessage": "Description",
     "description": "Run page > Overview > Description section > Section title"
+  },
+  "uiXJWm": {
+    "defaultMessage": "Feedback questions",
+    "description": "Section for schema-defined feedback on a trace"
   },
   "uj6yoA": {
     "defaultMessage": "Start monitoring (100%)",
