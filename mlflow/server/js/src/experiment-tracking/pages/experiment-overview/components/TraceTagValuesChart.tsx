@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { uniqueId } from 'lodash';
-import { ChartLineIcon, SimpleSelect, SimpleSelectOption } from '@databricks/design-system';
+import { truncate, uniqueId } from 'lodash';
+import { ChartLineIcon, SimpleSelect, SimpleSelectOption, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { Bar, BarChart, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
@@ -19,6 +19,7 @@ import {
   OverviewChartErrorState,
   OverviewChartHeader,
   OverviewChartLoadingState,
+  ScrollableTooltip,
   useChartXAxisProps,
   useChartYAxisProps,
   useScrollableLegendProps,
@@ -26,6 +27,12 @@ import {
 
 const MAX_POINTS = 1000;
 const MAX_VALUES = 20;
+const formatTagValue = (value: string) => truncate(value, { length: 24 });
+const renderTagValueLegend = (value: string) => (
+  <span title={value} css={{ color: 'var(--db-text-base)', fontSize: 'var(--db-font-size-sm)' }}>
+    {formatTagValue(value)}
+  </span>
+);
 
 export function buildTagValueSeries(points: MetricDataPoint[], timeBuckets: number[], intervalSeconds: number) {
   const buckets = timeBuckets.map((timestamp) => ({
@@ -48,6 +55,7 @@ export function TraceTagValuesChart() {
   const { experimentIds, timeSeriesStartTimeMs, endTimeMs, timeIntervalSeconds, timeBuckets, filters } =
     useOverviewChartContext();
   const intl = useIntl();
+  const { theme } = useDesignSystemTheme();
   const title = intl.formatMessage({
     defaultMessage: 'Traces by tag value',
     description: 'Title of the trace tag chart',
@@ -73,9 +81,10 @@ export function TraceTagValuesChart() {
     dimensions: ['tag_key'],
     enabled: timeSeriesStartTimeMs !== undefined && endTimeMs !== undefined,
   });
-  const tagKeys = keys.data?.data_points?.map((point) => point.dimensions['tag_key']) ?? [];
+  const keyPoints = keys.data?.data_points ?? [];
+  const tagKeys = keyPoints.map((point) => point.dimensions['tag_key']).filter(Boolean);
   const key = selectedKey && tagKeys.includes(selectedKey) ? selectedKey : tagKeys[0];
-  const keyLimitReached = tagKeys.length > MAX_POINTS;
+  const keyLimitReached = keyPoints.length > MAX_POINTS;
   const counts = useTraceMetricsQuery({
     ...query,
     dimensions: key ? [`tag_value:${key}`] : undefined,
@@ -120,11 +129,21 @@ export function TraceTagValuesChart() {
         <BarChart data={buckets} margin={{ top: 10, right: 20, left: 10, bottom: 0 }}>
           <XAxis dataKey="name" {...xAxisProps} />
           <YAxis {...yAxisProps} allowDecimals={false} />
-          <Tooltip />
-          <Legend {...legendProps} />
+          <Tooltip
+            content={
+              <ScrollableTooltip
+                formatter={(count, name) => [count, formatTagValue(name)]}
+                componentId="mlflow.overview.usage.traces.view_traces_link"
+              />
+            }
+            cursor={{ fill: theme.colors.actionTertiaryBackgroundHover }}
+            wrapperStyle={{ pointerEvents: 'auto', maxWidth: 'min(256px, 80%)', overflowWrap: 'anywhere' }}
+          />
+          <Legend {...legendProps} formatter={renderTagValueLegend} />
           {values.map((value, index) => (
             <Bar
               key={value}
+              stackId="tag-values"
               name={value || emptyValueLabel}
               dataKey={(bucket: (typeof buckets)[number]) => bucket.counts.get(value) ?? 0}
               fill={getChartColor(index)}

@@ -391,7 +391,7 @@ describe('ExperimentGenAIOverviewPage', () => {
         const body = JSON.parse(String(init?.body ?? '{}')) as QueryTraceMetricsRequest;
         const [dimension] = body.dimensions ?? [];
         const pointsByDimension = new Map<string, Record<string, string>[]>([
-          ['tag_key', [{ tag_key: 'region' }, { tag_key: 'tier' }]],
+          ['tag_key', [{ tag_key: '' }, { tag_key: 'region' }, { tag_key: 'tier' }]],
           ['tag_value:region', [{ tag_value: 'west' }]],
           ['tag_value:tier', [{ tag_value: 'production' }]],
         ]);
