@@ -65,6 +65,7 @@ export const ReviewQueueItemAssigneesModal = ({
             componentId="mlflow.experiment-review-queue.item-assignees.error"
             type="error"
             closable={false}
+            description={error.message}
             message={intl.formatMessage({
               defaultMessage: 'Could not save assignees. Try again.',
               description: 'Error saving review queue item assignees',

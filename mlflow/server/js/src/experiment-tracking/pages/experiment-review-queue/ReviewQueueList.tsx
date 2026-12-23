@@ -186,6 +186,7 @@ export const ReviewQueueList = ({
   onGoToTraces,
   queueReviewers,
   canAssignItems,
+  isAvailableForReview,
   getItemKey = (item) => item.item_id,
   getSourceLabel,
   sourceFilter,
@@ -223,6 +224,7 @@ export const ReviewQueueList = ({
   /** Present for custom queues that support item assignments. */
   queueReviewers?: string[];
   canAssignItems?: boolean;
+  isAvailableForReview?: (item: ReviewQueueItem) => boolean;
   /** Stable row key when the same trace appears in more than one source queue. */
   getItemKey?: (item: ReviewQueueItem) => string;
   getSourceLabel?: (item: ReviewQueueItem) => string | undefined;
@@ -292,6 +294,7 @@ export const ReviewQueueList = ({
   }, [items, statusFilter, sortKey, sortDir]);
 
   const toDo = useMemo(() => items.filter((i) => i.status === 'PENDING'), [items]);
+  const firstToReview = toDo.find((item) => isAvailableForReview?.(item) ?? true);
 
   const allSelected = filteredItems.length > 0 && filteredItems.every((i) => selected.has(i.item_id));
   const toggleSelect = (itemId: string, checked: boolean, selectRange: boolean) => {
@@ -433,36 +436,36 @@ export const ReviewQueueList = ({
           {formatAgo(item.creation_time_ms, nowMs, intl)}
         </TableCell>
         {queueReviewers && (
-          <TableCell
-            css={{ ...ASSIGNEES_COLUMN_STYLE, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
-          >
-            <Typography.Text ellipsis color="secondary" css={{ minWidth: 0 }}>
-              {item.assignees?.length ? (
-                item.assignees.join(', ')
-              ) : (
-                <FormattedMessage
-                  defaultMessage="Unassigned"
-                  description="Review queue item with no specific assignees"
+          <TableCell css={ASSIGNEES_COLUMN_STYLE}>
+            <div css={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+              <Typography.Text ellipsis color="secondary" css={{ minWidth: 0 }}>
+                {item.assignees?.length ? (
+                  item.assignees.join(', ')
+                ) : (
+                  <FormattedMessage
+                    defaultMessage="Unassigned"
+                    description="Review queue item with no specific assignees"
+                  />
+                )}
+              </Typography.Text>
+              {canAssignItems && queueReviewers.length > 0 && (
+                <Button
+                  componentId="mlflow.experiment-review-queue.list.edit-assignees"
+                  size="small"
+                  type="tertiary"
+                  icon={<PencilIcon />}
+                  css={{ flexShrink: 0 }}
+                  aria-label={intl.formatMessage({
+                    defaultMessage: 'Edit assignees',
+                    description: 'Review queue row action that opens the assignee editor',
+                  })}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setEditingAssignees(item);
+                  }}
                 />
               )}
-            </Typography.Text>
-            {canAssignItems && queueReviewers.length > 0 && (
-              <Button
-                componentId="mlflow.experiment-review-queue.list.edit-assignees"
-                size="small"
-                type="tertiary"
-                icon={<PencilIcon />}
-                css={{ flexShrink: 0 }}
-                aria-label={intl.formatMessage({
-                  defaultMessage: 'Edit assignees',
-                  description: 'Review queue row action that opens the assignee editor',
-                })}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setEditingAssignees(item);
-                }}
-              />
-            )}
+            </div>
           </TableCell>
         )}
         {getSourceLabel && (
@@ -528,8 +531,8 @@ export const ReviewQueueList = ({
           </div>
           {sourceFilter && <ReviewSourceFilter {...sourceFilter} />}
           <div css={{ flex: 1 }} />
-          {toDo.length > 0 && (
-            <Button componentId={`${CID}.start-review`} type="primary" onClick={() => onOpen(toDo[0])}>
+          {firstToReview && (
+            <Button componentId={`${CID}.start-review`} type="primary" onClick={() => onOpen(firstToReview)}>
               <FormattedMessage defaultMessage="Start review" description="Review queue: start-review button" />
             </Button>
           )}

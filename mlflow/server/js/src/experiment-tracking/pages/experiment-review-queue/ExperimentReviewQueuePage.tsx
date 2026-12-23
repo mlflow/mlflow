@@ -201,6 +201,11 @@ const ExperimentReviewQueuePage = () => {
   // isn't assigned gets a view-only pane with a self-assign affordance.
   const isAssignedToSelectedQueue = !!selectedQueue && (selectedQueue.users ?? []).some((u) => sameUser(u, reviewer));
   const canReviewSelectedQueue = !authAvailable || (canEdit && isAssignedToSelectedQueue);
+  const isAvailableForReview = useCallback(
+    (item: ReviewQueueItem) =>
+      !authAvailable || !item.assignees?.length || item.assignees.some((user) => sameUser(user, reviewer)),
+    [authAvailable, reviewer],
+  );
   const handleAssignSelf =
     authAvailable && canManageSelectedQueue && !canReviewSelectedQueue && selectedQueue
       ? async () => {
@@ -290,14 +295,23 @@ const ExperimentReviewQueuePage = () => {
   // the selected queue's items are in, jump to the first to-do trace (or stay
   // on the list when there's none) and drop the one-shot intent param.
   useEffect(() => {
-    if (!startReviewRequested || (!selectedQueue && !myReviewsSelected) || activeItemsLoading) {
+    if (!startReviewRequested || (!selectedQueue && !myReviewsSelected) || activeItemsLoading || !reviewerResolved) {
       return;
     }
-    const firstToDo = orderedTraces.find((t) => t.status === 'PENDING');
+    const firstToDo = orderedTraces.find((t) => t.status === 'PENDING' && isAvailableForReview(t));
     consumeStartReview(
       firstToDo ? (myReviewsSelected ? getPersonalReviewItemKey(firstToDo) : firstToDo.item_id) : null,
     );
-  }, [startReviewRequested, selectedQueue, myReviewsSelected, activeItemsLoading, orderedTraces, consumeStartReview]);
+  }, [
+    startReviewRequested,
+    selectedQueue,
+    myReviewsSelected,
+    activeItemsLoading,
+    reviewerResolved,
+    orderedTraces,
+    consumeStartReview,
+    isAvailableForReview,
+  ]);
 
   // A user queue inherits all of the experiment's schemas; a custom queue uses
   // its explicit subset.
@@ -458,7 +472,9 @@ const ExperimentReviewQueuePage = () => {
     const rows = personalReview.rows
       .filter((row) => isInPersonalReviewSource(row.item, source))
       .sort((a, b) => byTraceNewest(a.item, b.item));
-    const first = rows.find((row) => row.item.status === 'PENDING') ?? rows[0];
+    const first =
+      rows.find((row) => row.item.status === 'PENDING' && isAvailableForReview(row.item)) ??
+      rows.find((row) => row.item.status !== 'PENDING');
     setReviewSource(source, { openItemId: first?.key ?? null });
   };
   const personalSourceFilter: ReviewSourceFilterProps = {
@@ -478,9 +494,10 @@ const ExperimentReviewQueuePage = () => {
   const resolveNextPersonalItem = async (candidates: ReviewQueueItem[]) => {
     const latestRows = await personalReview.refetchRows();
     const latestByKey = new Map(latestRows.map((row) => [row.key, row.item]));
-    const next = candidates.find(
-      (candidate) => latestByKey.get(getPersonalReviewItemKey(candidate))?.status === 'PENDING',
-    );
+    const next = candidates.find((candidate) => {
+      const latest = latestByKey.get(getPersonalReviewItemKey(candidate));
+      return latest?.status === 'PENDING' && isAvailableForReview(latest);
+    });
     return { nextItemKey: next ? getPersonalReviewItemKey(next) : undefined };
   };
 
@@ -553,9 +570,7 @@ const ExperimentReviewQueuePage = () => {
       />
     );
   } else if (openItemId && openItem) {
-    const assignees = openItem.assignees ?? [];
-    const assignedToAnotherReviewer =
-      authAvailable && assignees.length > 0 && !assignees.some((user) => sameUser(user, reviewer));
+    const assignedToAnotherReviewer = !isAvailableForReview(openItem);
     const openCustomViewCreation =
       canEdit && experimentId
         ? () =>
@@ -585,6 +600,7 @@ const ExperimentReviewQueuePage = () => {
               !assignedToAnotherReviewer && (myReviewsSelected ? !authAvailable || canEdit : canReviewSelectedQueue)
             }
             assignedToAnotherReviewer={assignedToAnotherReviewer}
+            isAvailableForReview={isAvailableForReview}
             traceViewDisplayMode={traceViewDisplayMode}
             onTraceViewDisplayModeChange={setTraceViewDisplayMode}
             onCreateCustomView={openCustomViewCreation}
@@ -656,6 +672,7 @@ const ExperimentReviewQueuePage = () => {
           !myReviewsSelected && selectedQueue?.queue_type === 'CUSTOM' ? (selectedQueue.users ?? []) : undefined
         }
         canAssignItems={canManageSelectedQueue}
+        isAvailableForReview={isAvailableForReview}
         // Gear menu: "Manage queue" (settings) only for editable CUSTOM queues;
         // "Delete queue" is separate — a manager can delete a USER queue too.
         // Copying a share link is permission-free.

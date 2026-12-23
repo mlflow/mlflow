@@ -74,6 +74,7 @@ const renderFocused = (
   onSetStatus: (status: string) => Promise<void>,
   opts: {
     canReview?: boolean;
+    isAvailableForReview?: (item: ReviewQueueItem) => boolean;
     item?: ReviewQueueItem;
     items?: ReviewQueueItem[];
     onSelect?: () => void;
@@ -94,6 +95,7 @@ const renderFocused = (
             completedBy="tester"
             isSettingStatus={false}
             canReview={opts.canReview ?? true}
+            isAvailableForReview={opts.isAvailableForReview}
             onBack={opts.onBack ?? jest.fn()}
             onSelect={opts.onSelect ?? jest.fn()}
             onSetStatus={onSetStatus}
@@ -139,12 +141,20 @@ describe('FocusedReview single Pass/Fail auto-submit', () => {
     let finishStatusWrite!: () => void;
     const onSetStatus = jest.fn((_status: string) => new Promise<void>((resolve) => (finishStatusWrite = resolve)));
     const resolveNextPendingItem = jest.fn(async (_candidates: ReviewQueueItem[]) => ({}));
-    const nextItem = { ...pendingItem, item_id: 'tr-2' };
+    const assignedElsewhere = { ...pendingItem, item_id: 'tr-2', assignees: ['other'] };
+    const nextItem = { ...pendingItem, item_id: 'tr-3' };
+    const onSelect = jest.fn();
     renderFocused([passFailSchema()], onSetStatus, {
-      items: [pendingItem, nextItem],
+      items: [pendingItem, assignedElsewhere, nextItem],
+      isAvailableForReview: (item) => !item.assignees?.length,
       resolveNextPendingItem,
+      onSelect,
     });
 
+    fireEvent.click(screen.getByRole('button', { name: 'Next trace' }));
+    expect(onSelect).toHaveBeenLastCalledWith('tr-2');
+    fireEvent.click(screen.getByRole('button', { name: 'Next unreviewed' }));
+    expect(onSelect).toHaveBeenLastCalledWith('tr-3');
     fireEvent.click(screen.getByText('Pass'));
 
     await waitFor(() => expect(onSetStatus).toHaveBeenCalledWith('COMPLETE'));
