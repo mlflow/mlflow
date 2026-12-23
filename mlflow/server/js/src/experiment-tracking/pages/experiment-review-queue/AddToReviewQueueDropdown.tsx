@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Alert,
+  Button,
   DialogCombobox,
   DialogComboboxEmpty,
   DialogComboboxOptionList,
@@ -23,7 +24,8 @@ import { useCanEditReviews, useCanManageReviews } from './hooks/useCanManageRevi
 import { Link } from '../../../common/utils/RoutingUtils';
 import { CreateReviewQueueModal } from './CreateReviewQueueModal';
 import { getQueueAssignability } from './queueAssignability';
-import { canRemoveQueueItems, normalizeUser, sameUser } from './queuePermissions';
+import { canManageQueue, canRemoveQueueItems, normalizeUser, sameUser } from './queuePermissions';
+import { ReviewQueueItemAssigneesModal } from './ReviewQueueItemAssigneesModal';
 import { useAddItemsToReviewQueueMutation } from './hooks/useAddItemsToReviewQueueMutation';
 import { useAssignableUsersQuery } from './hooks/useAssignableUsersQuery';
 import { useGetOrCreateUserQueueMutation } from './hooks/useGetOrCreateUserQueueMutation';
@@ -115,6 +117,8 @@ export const AddToReviewQueueDropdown = ({
   const [addedQueueIds, setAddedQueueIds] = useState<Set<string>>(new Set());
   const [addedUsers, setAddedUsers] = useState<Set<string>>(new Set());
   const [createOpen, setCreateOpen] = useState(false);
+  const [attachments, setAttachments] = useState<Record<string, { selection: string; itemIds: string[] }>>({});
+  const [queueToAssign, setQueueToAssign] = useState<string>();
 
   const {
     reviewQueues,
@@ -140,6 +144,12 @@ export const AddToReviewQueueDropdown = ({
     () => selectedTraceInfos.map((info) => info.trace_id).filter((id): id is string => Boolean(id)),
     [selectedTraceInfos],
   );
+
+  const selection = JSON.stringify(itemIds);
+  useEffect(() => {
+    setAttachments({});
+    setQueueToAssign(undefined);
+  }, [selection]);
 
   // For a single trace, reflect the queues it is already a member of. The
   // checked set is seeded from those memberships on open so a queue the reviewer
@@ -189,6 +199,14 @@ export const AddToReviewQueueDropdown = ({
   // `default` user queue) is surfaced through the pinned option instead of the
   // list; other users' personal queues are reached through the "Users" section.
   const customQueues = useMemo(() => reviewQueues.filter((q) => q.queue_type === 'CUSTOM'), [reviewQueues]);
+  const assignableAttachments = customQueues.filter(
+    (queue) =>
+      addedQueueIds.has(queue.queue_id) &&
+      attachments[queue.queue_id]?.selection === selection &&
+      queue.users?.length &&
+      canManageQueue(queue, reviewer, canManage, canEdit),
+  );
+  const assignmentQueue = assignableAttachments.find((queue) => queue.queue_id === queueToAssign);
 
   // USER queues (including the `default` catch-all) present every experiment
   // schema, so they are assignable as soon as the experiment has a question.
@@ -247,6 +265,8 @@ export const AddToReviewQueueDropdown = ({
     setAddedQueueIds(new Set());
     setAddedUsers(new Set());
     setCreateOpen(false);
+    setAttachments({});
+    setQueueToAssign(undefined);
     setBusyIds(new Set());
     // Allow the next open to re-seed membership from the server.
     seededItemRef.current = null;
@@ -331,7 +351,12 @@ export const AddToReviewQueueDropdown = ({
           return next;
         });
       } else {
-        await addItemsToReviewQueueAsync({ queue_id: queueId, item_ids: itemIds });
+        const attached = await addItemsToReviewQueueAsync({ queue_id: queueId, item_ids: itemIds });
+        const attachedIds = (attached?.items ?? []).map((item) => item.item_id);
+        // The bulk assignment write accepts at most 100 item IDs.
+        if (attachedIds.length > 0 && attachedIds.length <= 100) {
+          setAttachments((previous) => ({ ...previous, [queueId]: { selection, itemIds: attachedIds } }));
+        }
         setAddedQueueIds((prev) => new Set(prev).add(queueId));
         showSuccessToast(queueId);
       }
@@ -411,7 +436,7 @@ export const AddToReviewQueueDropdown = ({
         // Hide while a child form (new queue / add question) is open rather than
         // stacking; it reopens when the child form closes (with the new queue
         // selected, in the create-queue case).
-        open={isOpen && !createOpen}
+        open={isOpen && !createOpen && !assignmentQueue}
         onOpenChange={(next) => {
           if (next) {
             setOpen(true);
@@ -649,11 +674,37 @@ export const AddToReviewQueueDropdown = ({
                   </DialogComboboxOptionListSearch>
                 </DialogComboboxOptionList>
               </DialogCombobox>
+              {assignableAttachments.map((queue) => (
+                <Button
+                  key={queue.queue_id}
+                  type="tertiary"
+                  componentId="mlflow.experiment-review-queue.add-to-queue.assign-reviewers"
+                  disabled={busyIds.has(queue.queue_id)}
+                  onClick={() => setQueueToAssign(queue.queue_id)}
+                >
+                  <FormattedMessage
+                    defaultMessage="Assign reviewers in {queue}"
+                    description="Action to add reviewers to traces after attaching them to a review queue"
+                    values={{ queue: queue.name }}
+                  />
+                </Button>
+              ))}
             </>
           )}
         </Popover.Content>
       </Popover.Root>
 
+      {assignmentQueue && (
+        <ReviewQueueItemAssigneesModal
+          target={{
+            queueId: assignmentQueue.queue_id,
+            itemIds: attachments[assignmentQueue.queue_id].itemIds,
+            operation: 'add',
+          }}
+          reviewers={assignmentQueue.users ?? []}
+          onClose={() => setQueueToAssign(undefined)}
+        />
+      )}
       {createOpen && (
         <CreateReviewQueueModal
           experimentId={experimentId}

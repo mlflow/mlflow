@@ -1209,6 +1209,7 @@ module.exports = {
   "mlflow.experiment-page.header.docs-link-button": "",
 
   // -- mlflow.experiment-review-queue --
+  "mlflow.experiment-review-queue.add-to-queue.assign-reviewers": "",
   "mlflow.experiment-review-queue.auto-assign.error": "",
   "mlflow.experiment-review-queue.auto-assign.modal": "",
   "mlflow.experiment-review-queue.auto-assign.preview": "",

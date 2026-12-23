@@ -15359,6 +15359,10 @@
     "defaultMessage": "Select owner",
     "description": "Review queue: owner dropdown label"
   },
+  "h+GQWU": {
+    "defaultMessage": "Assign reviewers in {queue}",
+    "description": "Action to add reviewers to traces after attaching them to a review queue"
+  },
   "h0XfC3": {
     "defaultMessage": "Tags",
     "description": "Section title for the editable tags section in the V2 dataset record side panel"

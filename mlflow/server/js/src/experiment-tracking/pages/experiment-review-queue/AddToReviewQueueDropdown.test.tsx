@@ -32,6 +32,10 @@ jest.mock('./hooks/useCanManageReviews', () => ({
   useCanEditReviews: () => mockCanEdit,
 }));
 jest.mock('./CreateReviewQueueModal', () => ({ CreateReviewQueueModal: () => null }));
+const mockAssignItems = jest.fn();
+jest.mock('./hooks/useSetReviewQueueItemAssigneesMutation', () => ({
+  useSetReviewQueueItemAssigneesMutation: () => ({ mutate: mockAssignItems }),
+}));
 
 const mockAddItems = jest.fn<(...args: any[]) => Promise<any>>();
 jest.mock('./hooks/useAddItemsToReviewQueueMutation', () => ({
@@ -267,6 +271,24 @@ describe('AddToReviewQueueDropdown', () => {
     await waitFor(() => expect(Utils.displayGlobalErrorNotification).toHaveBeenCalledTimes(1));
     expect(jest.mocked(Utils.displayGlobalErrorNotification).mock.calls[0][0]).toContain('Attach failed');
     expect(Utils.displayGlobalInfoNotification).not.toHaveBeenCalled();
+  });
+
+  it('offers assignment of the attached traces to members of a queue the reviewer manages', async () => {
+    mockListQueues = [{ ...mockListQueues[0], users: ['alex', 'sam'] }];
+    mockAddItems.mockResolvedValueOnce({ items: [{ item_id: 'tr-1' }] });
+    renderDropdown({ open: true });
+
+    expect(screen.queryByRole('button', { name: 'Assign reviewers in Relevance' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: 'Relevance' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Assign reviewers in Relevance' }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Select reviewers' }));
+    fireEvent.click(screen.getByRole('option', { name: 'alex' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(mockAssignItems).toHaveBeenCalledWith(
+      { queue_id: 'rq-custom', item_ids: ['tr-1'], assignees: ['alex'], operation: 'add' },
+      expect.objectContaining({ onSuccess: expect.any(Function) }),
+    );
   });
 
   it('un-checking a queue removes the traces from it', async () => {
