@@ -90,6 +90,21 @@ function getSpanSample(spans: AnalysisSpan[]) {
     }));
 }
 
+function parseResult(content: string, sampledSpanNames: Map<string, string>): TraceAnalysisResult | undefined {
+  const value: unknown = parseJSONSafe(content.replace(/^```(?:json)?\s*|\s*```$/gi, ''));
+  if (value === undefined) {
+    return { summary: content, findings: [] };
+  }
+  if (!value || typeof value !== 'object' || !('summary' in value) || typeof value.summary !== 'string') {
+    return undefined;
+  }
+
+  const summary = value.summary.trim();
+  if (!summary) return undefined;
+
+  return { summary, findings: readFindings('findings' in value ? value.findings : undefined, sampledSpanNames) };
+}
+
 function readFindings(value: unknown, spanNames: Map<string, string>): TraceFinding[] {
   const findings = new Map<string, TraceFinding>();
   if (Array.isArray(value)) {
@@ -116,22 +131,6 @@ function readFindings(value: unknown, spanNames: Map<string, string>): TraceFind
     }
   }
   return [...findings.values()];
-}
-
-function parseResult(content: string, spanNames: Map<string, string>): TraceAnalysisResult | undefined {
-  const value: unknown = parseJSONSafe(content.replace(/^```(?:json)?\s*|\s*```$/gi, ''));
-  if (value === undefined) {
-    return { summary: content, findings: [] };
-  }
-  if (!value || typeof value !== 'object' || !('summary' in value) || typeof value.summary !== 'string') {
-    return undefined;
-  }
-
-  const summary = value.summary.trim();
-  if (summary) {
-    return { summary, findings: readFindings('findings' in value ? value.findings : undefined, spanNames) };
-  }
-  return undefined;
 }
 
 function readSavedAnalysis(assessments: Assessment[] | undefined, spans: Record<string, AnalysisSpan>) {
