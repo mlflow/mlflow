@@ -7057,14 +7057,31 @@ class SqlAlchemyStore(
         return items
 
     def set_review_queue_item_assignees(self, queue_id, *, item_id, assignees):
+        from mlflow.genai.review_queues.validation import normalize_item_id
+
+        return self._modify_review_queue_item_assignees(
+            queue_id, [normalize_item_id(item_id)], assignees, "replace"
+        )[0]
+
+    def modify_review_queue_item_assignees(self, queue_id, *, item_ids, assignees, operation):
+        from mlflow.genai.review_queues.validation import validate_item_ids_for_attach
+
+        if operation not in ("add", "remove"):
+            raise MlflowException.invalid_parameter_value(
+                "Assignment operation must be add or remove."
+            )
+        item_ids = validate_item_ids_for_attach(item_ids)
+        if len(item_ids) > 100:
+            raise MlflowException.invalid_parameter_value("Select at most 100 items.")
+        return self._modify_review_queue_item_assignees(queue_id, item_ids, assignees, operation)
+
+    def _modify_review_queue_item_assignees(self, queue_id, item_ids, assignees, operation):
         from mlflow.genai.review_queues import ReviewQueueType
-        from mlflow.genai.review_queues.validation import normalize_item_id, normalize_users
+        from mlflow.genai.review_queues.validation import normalize_users
 
-        item_id = normalize_item_id(item_id)
-        assignees = sorted(normalize_users(assignees))
-        if len(assignees) > 5:
+        reviewers = set(normalize_users(assignees))
+        if operation != "remove" and len(reviewers) > 5:
             raise MlflowException.invalid_parameter_value("An item can have at most 5 assignees.")
-
         with self.ManagedSessionMaker(read_only=False) as session:
             queue = self._get_sql_review_queue(session, queue_id, for_update=True)
             if queue.queue_type != ReviewQueueType.CUSTOM.value:
@@ -7073,34 +7090,63 @@ class SqlAlchemyStore(
                 )
             queue_id = queue.queue_id
             members = self._load_users_by_queue(session, [queue_id])[queue_id]
-            if nonmembers := sorted(set(assignees).difference(members)):
+            if nonmembers := sorted(reviewers.difference(members)):
                 raise MlflowException.invalid_parameter_value(
                     f"Assignees must belong to the review queue: {nonmembers}."
                 )
-            row = (
+            rows = (
                 session
                 .query(SqlReviewQueueItem)
-                .filter_by(queue_id=queue_id, item_id=item_id)
+                .filter(
+                    SqlReviewQueueItem.queue_id == queue_id,
+                    SqlReviewQueueItem.item_id.in_(item_ids),
+                )
                 .with_hint(SqlReviewQueueItem, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql")
                 .with_for_update()
-                .one_or_none()
+                .all()
             )
-            if row is None:
+            by_id = {
+                item.item_id: item
+                for item in self._hydrate_review_queue_items(session, queue_id, rows)
+            }
+            if missing := [item_id for item_id in item_ids if item_id not in by_id]:
                 raise MlflowException(
-                    f"Item '{item_id}' is not attached to review queue '{queue_id}'.",
+                    f"Items are not attached to review queue '{queue_id}': {missing}.",
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
-            item_id = row.item_id
-            session.query(SqlReviewQueueItemAssignee).filter_by(
-                queue_id=queue_id, item_id=item_id
-            ).delete(synchronize_session=False)
-            session.add_all(
-                SqlReviewQueueItemAssignee(queue_id=queue_id, item_id=item_id, user_id=user)
-                for user in assignees
-            )
-            item = row.to_mlflow_entity()
-            item.assignees = assignees
-            return item
+
+            result = [by_id[item_id] for item_id in item_ids]
+            removed_users = set()
+            for item in result:
+                before = set(item.assignees)
+                if operation == "add":
+                    after = before | reviewers
+                elif operation == "remove":
+                    after = before - reviewers
+                else:
+                    after = reviewers
+                if len(after) > 5:
+                    raise MlflowException.invalid_parameter_value(
+                        "An item can have at most 5 assignees."
+                    )
+
+                removed_users.update(before - after)
+                session.add_all(
+                    SqlReviewQueueItemAssignee(
+                        queue_id=queue_id, item_id=item.item_id, user_id=user
+                    )
+                    for user in after - before
+                )
+                item.assignees = sorted(after)
+
+            # Bulk removal targets the same reviewers on every item. Replacement edits one item.
+            if removed_users:
+                session.query(SqlReviewQueueItemAssignee).filter(
+                    SqlReviewQueueItemAssignee.queue_id == queue_id,
+                    SqlReviewQueueItemAssignee.item_id.in_(item_ids),
+                    SqlReviewQueueItemAssignee.user_id.in_(removed_users),
+                ).delete(synchronize_session=False)
+            return result
 
     def auto_assign_review_queue_items(
         self,

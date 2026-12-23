@@ -5883,6 +5883,31 @@ def _set_review_queue_item_assignees():
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         raise MlflowException.invalid_parameter_value("Expected a JSON object.")
+    if "item_ids" in body:
+        if "item_id" in body:
+            raise MlflowException.invalid_parameter_value("Provide item_id or item_ids, not both.")
+        _validate_request_json_with_schema(
+            body,
+            {
+                "queue_id": [_assert_required, _assert_string],
+                "item_ids": [_assert_required, _assert_array, _assert_item_type_string],
+                "assignees": [_assert_required, _assert_array, _assert_item_type_string],
+                "operation": [_assert_required, _assert_string],
+            },
+            proto_parsing_succeeded=None,
+        )
+        items = _get_tracking_store().modify_review_queue_item_assignees(
+            body["queue_id"],
+            item_ids=body["item_ids"],
+            assignees=body["assignees"],
+            operation=body["operation"],
+        )
+        return jsonify({
+            "items": [{"item_id": item.item_id, "assignees": item.assignees} for item in items]
+        })
+
+    if "operation" in body:
+        raise MlflowException.invalid_parameter_value("operation requires item_ids.")
     _validate_request_json_with_schema(
         body,
         {

@@ -2,6 +2,7 @@ import time
 from unittest import mock
 
 import pytest
+from sqlalchemy import Delete, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1283,3 +1284,56 @@ def test_auto_assign_queue_wide_validates_targets_and_candidates(store):
         "tr-1": ["amy", "bob"],
         "tr-2": ["amy", "bob"],
     }
+
+
+def test_bulk_modify_review_queue_item_assignees_is_atomic_and_idempotent(store):
+    exp_id = _create_experiments(store, "bulk_assignment")
+    queue = store.create_review_queue(
+        exp_id, name="q", queue_type="custom", users=["amy", "bob", "cara", "dan", "el", "farah"]
+    )
+    item_ids = ["tr-1", "tr-2"]
+    store.add_items_to_review_queue(queue.queue_id, item_ids=item_ids)
+    store.set_review_queue_item_assignees(
+        queue.queue_id, item_id="tr-2", assignees=["amy", "cara", "dan", "el", "farah"]
+    )
+
+    with pytest.raises(MlflowException, match="at most 5 assignees"):
+        store.modify_review_queue_item_assignees(
+            queue.queue_id, item_ids=item_ids, assignees=["bob"], operation="add"
+        )
+    snapshot = {
+        item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)
+    }
+    assert snapshot == {"tr-1": [], "tr-2": ["amy", "cara", "dan", "el", "farah"]}
+
+    updated = store.modify_review_queue_item_assignees(
+        queue.queue_id, item_ids=item_ids, assignees=["amy"], operation="remove"
+    )
+    assert [item.assignees for item in updated] == [[], ["cara", "dan", "el", "farah"]]
+    for _ in range(2):
+        updated = store.modify_review_queue_item_assignees(
+            queue.queue_id, item_ids=item_ids, assignees=["bob"], operation="add"
+        )
+        assert [item.assignees for item in updated] == [
+            ["bob"],
+            ["bob", "cara", "dan", "el", "farah"],
+        ]
+
+    deletes = []
+
+    def capture_delete(_conn, statement, *_args):
+        if isinstance(statement, Delete):
+            deletes.append(statement)
+
+    event.listen(store.engine, "before_execute", capture_delete)
+    try:
+        store.modify_review_queue_item_assignees(
+            queue.queue_id, item_ids=item_ids, assignees=["bob"], operation="remove"
+        )
+    finally:
+        event.remove(store.engine, "before_execute", capture_delete)
+
+    assert len(deletes) == 1
+    assert {
+        item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)
+    } == {"tr-1": [], "tr-2": ["cara", "dan", "el", "farah"]}

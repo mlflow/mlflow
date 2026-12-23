@@ -1896,3 +1896,15 @@ class AbstractStore(
     ) -> list["ReviewQueueItem"]:
         """Assign pending, unassigned items or preview the same assignment without writing."""
         raise NotImplementedError(self.__class__.__name__)
+
+    @requires_sql_backend
+    def modify_review_queue_item_assignees(
+        self,
+        queue_id: str,
+        *,
+        item_ids: list[str],
+        assignees: list[str],
+        operation: Literal["add", "remove"],
+    ) -> list["ReviewQueueItem"]:
+        """Add or remove assignees on all the selected items in a single transaction."""
+        raise NotImplementedError(self.__class__.__name__)
