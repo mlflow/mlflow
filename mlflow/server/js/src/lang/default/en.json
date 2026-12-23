@@ -7731,6 +7731,10 @@
     "defaultMessage": "Open dataset",
     "description": "Text for the button that opens the dataset source URL in a new tab"
   },
+  "LDKzVt": {
+    "defaultMessage": "Span ID",
+    "description": "Gateway trace root span column"
+  },
   "LED2z5": {
     "defaultMessage": "To disable or enable this display, call {disableFunction} or {enableFunction} and re-run the cell",
     "description": "Content in an info popover that instructs the user on how to disable the display. The disable and enable functions are code snippets with the real function names"
@@ -11290,6 +11294,10 @@
   "Vcxqhk": {
     "defaultMessage": "No views match your search",
     "description": "Empty state shown in the saved views dropdown when the search matches nothing"
+  },
+  "VeQDHw": {
+    "defaultMessage": "Time",
+    "description": "Gateway trace request time column"
   },
   "VfGJFc": {
     "defaultMessage": "Deleted traces cannot be restored. Are you sure you want to proceed?",
@@ -17295,6 +17303,10 @@
     "defaultMessage": "Value",
     "description": "Field label for assessment value in a creation form"
   },
+  "msR0V1": {
+    "defaultMessage": "Execution time (ms)",
+    "description": "Filter label for execution time with the unit suffix"
+  },
   "msllnR": {
     "defaultMessage": "Datasets used",
     "description": "Label for the datasets used by a logged model on the logged model details page"
@@ -20131,6 +20143,10 @@
     "defaultMessage": "Inputs",
     "description": "Header of the input-messages preview in the playground add-to-dataset modal"
   },
+  "vZCEoF": {
+    "defaultMessage": "Principal",
+    "description": "Authenticated caller column for gateway traces"
+  },
   "vZJncW": {
     "defaultMessage": "This evaluation run did not produce any trace results.",
     "description": "Description for an evaluation run whose trace results are empty"
@@ -20590,6 +20606,10 @@
   "wtcucM": {
     "defaultMessage": "View rendered",
     "description": "Tooltip for button that shows rendered markdown"
+  },
+  "wtd5pZ": {
+    "defaultMessage": "Service",
+    "description": "Gateway trace service name column"
   },
   "wtiErq": {
     "defaultMessage": "Analyze trace {traceId}.",
