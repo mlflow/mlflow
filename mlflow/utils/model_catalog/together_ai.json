@@ -28,8 +28,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "ByteDance-Seed/Seedream-4.0": {
       "mode": "image_generation",
@@ -40,8 +40,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "ByteDance/Seedream-5.0-lite": {
       "mode": "image_generation",
@@ -52,8 +52,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "MiniMaxAI/MiniMax-M2.7": {
       "mode": "chat",
@@ -181,8 +181,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "Qwen/Qwen-Image-2.0": {
       "mode": "image_generation",
@@ -193,8 +193,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "Qwen/Qwen-Image-2.0-Pro": {
       "mode": "image_generation",
@@ -205,8 +205,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "Qwen/Qwen2-1.5B-Instruct": {
       "mode": "chat",
@@ -602,8 +602,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "Qwen/Qwen3.7-Max": {
       "mode": "chat",
@@ -623,8 +623,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "Qwen/Qwen3.7-Plus": {
       "mode": "chat",
@@ -643,8 +643,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "Qwen/Qwen3.8-2.4T-A95B": {
       "mode": "chat",
@@ -684,8 +684,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "Qwen/Qwen4-Max": {
       "mode": "chat",
@@ -705,8 +705,8 @@
         "prompt_caching": true,
         "response_schema": true
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "RunDiffusion/Juggernaut-pro-flux": {
       "mode": "image_generation",
@@ -717,8 +717,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "Rundiffusion/Juggernaut-Lightning-Flux": {
       "mode": "image_generation",
@@ -729,8 +729,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "Wan-AI/Wan2.6-image": {
       "mode": "image_generation",
@@ -741,8 +741,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "arcee-ai/trinity-mini": {
       "mode": "chat",
@@ -809,8 +809,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "black-forest-labs/FLUX.1-kontext-pro": {
       "mode": "image_generation",
@@ -821,8 +821,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "black-forest-labs/FLUX.1.1-pro": {
       "mode": "image_generation",
@@ -833,8 +833,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "black-forest-labs/FLUX.2-dev": {
       "mode": "image_generation",
@@ -845,8 +845,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "black-forest-labs/FLUX.2-flex": {
       "mode": "image_generation",
@@ -857,8 +857,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "black-forest-labs/FLUX.2-max": {
       "mode": "image_generation",
@@ -869,8 +869,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "black-forest-labs/FLUX.2-pro": {
       "mode": "image_generation",
@@ -881,8 +881,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "deepseek-ai/DeepSeek-R1": {
       "mode": "chat",
@@ -1301,8 +1301,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "google/flash-image-3.1": {
       "mode": "image_generation",
@@ -1313,8 +1313,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "google/flash-image-3.1-lite": {
       "mode": "image_generation",
@@ -1325,8 +1325,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "google/gemini-3-pro-image": {
       "mode": "image_generation",
@@ -1337,8 +1337,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "google/gemma-2-27b-it": {
       "mode": "chat",
@@ -1407,8 +1407,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "ideogram/ideogram-4.0": {
       "mode": "image_generation",
@@ -1419,8 +1419,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "intfloat/multilingual-e5-large-instruct": {
       "mode": "embedding",
@@ -2098,8 +2098,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "openai/gpt-image-2": {
       "mode": "image_generation",
@@ -2110,8 +2110,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "openai/gpt-oss-120b": {
       "mode": "chat",
@@ -2181,8 +2181,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "reflection/Beam-1.0-501B-A23B": {
       "mode": "chat",
@@ -2234,8 +2234,8 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "deprecation_date": "2026-12-18",
-      "last_updated_at": "2026-12-16"
+      "deprecation_date": "2027-01-04",
+      "last_updated_at": "2026-12-23"
     },
     "stepfun-ai/Step-5": {
       "mode": "chat",
