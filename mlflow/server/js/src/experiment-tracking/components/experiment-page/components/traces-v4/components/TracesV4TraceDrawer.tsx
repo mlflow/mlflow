@@ -13,6 +13,7 @@ import { defineMessages, FormattedMessage } from 'react-intl';
 import {
   AssessmentSchemaContextProvider,
   createTraceV4LongIdentifier,
+  getModelTraceId,
   isV3ModelTraceInfo,
   ModelTraceExplorer,
   ModelTraceExplorerDrawer,
@@ -275,6 +276,13 @@ export const TracesV4TraceDrawer = ({
     isLoading: isCounterpartLoading,
     error: counterpartError,
   } = useGetTrace(counterpartTraceId ?? '', undefined, counterpartInfo);
+  const invalidateDrawerTrace = (id?: string) => {
+    const writtenTraceId =
+      counterpartTraceData && getModelTraceId(counterpartTraceData) === id ? counterpartTraceId : traceId;
+    if (writtenTraceId) {
+      void queryClient.invalidateQueries({ queryKey: getDrawerTraceQueryKey(writtenTraceId), exact: true });
+    }
+  };
 
   useEffect(() => subscribeToTraceCachePruning(queryClient), [queryClient]);
   // Both useGetTrace observers have switched keys before this effect runs, so navigation targets stay active.
@@ -545,6 +553,7 @@ export const TracesV4TraceDrawer = ({
           <ModelTraceExplorerPreferencesProvider>
             <ModelTraceExplorerUpdateTraceContextProvider
               modelTraceInfo={traceForExplorer.info}
+              invalidateTraceQuery={invalidateDrawerTrace}
               // Surfaces the Edit/Add-tags button next to the header's Tags field. `showTagAssignmentModal`
               // takes `ModelTrace['info']`, so the header's own trace info flows straight to the modal —
               // the modal edits exactly the trace shown. Gate on the shown trace being editable V3 info

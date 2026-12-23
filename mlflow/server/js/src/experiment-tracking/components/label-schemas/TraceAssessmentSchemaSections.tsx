@@ -10,25 +10,39 @@ import {
   useDesignSystemTheme,
 } from '@databricks/design-system';
 import { useMutation, useQuery, useQueryClient } from '@databricks/web-shared/query-client';
+import { useMemo } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 
+import { NOTES_ASSESSMENT_NAME } from '@databricks/web-shared/model-trace-explorer/constants';
+import type { Assessment } from '@databricks/web-shared/model-trace-explorer/v2/ModelTrace.types';
+
+import { useCurrentUserQuery } from '../../../account/hooks';
 import { useCanEditExperiment } from '../../hooks/useCanEditExperiment';
+import { DEFAULT_REVIEWER } from '../../pages/experiment-review-queue/hooks/useReviewer';
 import { MlflowService } from '../../sdk/MlflowService';
 import { useListLabelSchemasQuery } from './hooks/useListLabelSchemasQuery';
 import type { LabelSchema, LabelSchemaType } from './types';
+import { TraceAssessmentSchemaAnswer } from './TraceAssessmentSchemaAnswer';
 
 const SCHEMA_TAG_PREFIX = 'mlflow.traceAssessmentSchema.';
 
-export const TraceAssessmentSchemaSections = ({ experimentId }: { experimentId: string }) => {
+export const useTraceAssessmentSchemas = (experimentId?: string) => {
   const {
-    labelSchemas,
+    labelSchemas: availableSchemas,
     isLoading: loadingSchemas,
     error: schemaError,
   } = useListLabelSchemasQuery({
-    experimentId,
+    experimentId: experimentId ?? '',
     fetchAll: true,
   });
-  const canEdit = useCanEditExperiment(experimentId);
+  const labelSchemas = useMemo(
+    () => availableSchemas.filter(({ name }) => name !== NOTES_ASSESSMENT_NAME),
+    [availableSchemas],
+  );
+  const canEdit = useCanEditExperiment(experimentId ?? '');
+  const user = useCurrentUserQuery();
+  const noAuth = !user.isSuccess && canEdit;
+  const sourceId = noAuth ? DEFAULT_REVIEWER : user.isSuccess ? user.data.user?.username : undefined;
   const queryClient = useQueryClient();
   const selectionKey = ['trace-assessment-schema-selection', experimentId];
   const {
@@ -37,7 +51,7 @@ export const TraceAssessmentSchemaSections = ({ experimentId }: { experimentId: 
     error: selectionError,
   } = useQuery({
     queryKey: selectionKey,
-    enabled: !loadingSchemas && !schemaError,
+    enabled: Boolean(experimentId) && !loadingSchemas && !schemaError,
     queryFn: async () => {
       const { experiment } = await MlflowService.getExperiment({ experiment_id: experimentId });
       return new Set(
@@ -59,11 +73,36 @@ export const TraceAssessmentSchemaSections = ({ experimentId }: { experimentId: 
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: selectionKey }),
   });
+  // Label schemas are only available on SQL tracking stores.
+  const hidden = !experimentId || loadingSchemas || loadingSelection || Boolean(schemaError);
+  const selected = useMemo(
+    () => (hidden || selectionError ? [] : labelSchemas.filter(({ schema_id }) => selectedIds?.has(schema_id))),
+    [hidden, selectionError, labelSchemas, selectedIds],
+  );
+  return { labelSchemas, selected, selectedIds, selectionError, toggleSelection, hidden, canEdit, sourceId, noAuth };
+};
+
+export const TraceAssessmentSchemaSections = ({
+  state: {
+    labelSchemas,
+    selected: selectedSchemas,
+    selectedIds,
+    selectionError,
+    toggleSelection,
+    hidden,
+    canEdit,
+    sourceId,
+  },
+  answers,
+  traceId,
+}: {
+  state: ReturnType<typeof useTraceAssessmentSchemas>;
+  answers: Map<string, Assessment>;
+  traceId: string;
+}) => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
-
-  // Label schemas are only available on SQL tracking stores.
-  if (loadingSchemas || loadingSelection || schemaError) {
+  if (hidden) {
     return null;
   }
   if (selectionError || !selectedIds) {
@@ -102,7 +141,7 @@ export const TraceAssessmentSchemaSections = ({ experimentId }: { experimentId: 
     <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm, marginBottom: theme.spacing.sm }}>
       {sections.map(({ type, title }) => {
         const schemas = labelSchemas.filter((schema) => schema.type === type);
-        const selected = schemas.filter(({ schema_id }) => selectedIds.has(schema_id));
+        const selected = selectedSchemas.filter((schema) => schema.type === type);
         if (canEdit ? schemas.length === 0 : selected.length === 0) {
           return null;
         }
@@ -141,20 +180,24 @@ export const TraceAssessmentSchemaSections = ({ experimentId }: { experimentId: 
             ) : (
               <Typography.Text bold>{title}</Typography.Text>
             )}
-            {selected.map((schema) => (
-              <div
-                key={schema.schema_id}
-                css={{
-                  padding: theme.spacing.sm,
-                  border: `1px solid ${theme.colors.border}`,
-                  borderRadius: theme.borders.borderRadiusSm,
-                  overflowWrap: 'anywhere',
-                }}
-              >
-                <Typography.Text bold>{schema.name}</Typography.Text>
-                {schema.instruction && <Typography.Paragraph>{schema.instruction}</Typography.Paragraph>}
-              </div>
-            ))}
+            {selected.map((schema) => {
+              const assessment = answers.get(schema.schema_id);
+              return (
+                <TraceAssessmentSchemaAnswer
+                  key={JSON.stringify([
+                    schema.schema_id,
+                    traceId,
+                    sourceId,
+                    assessment?.assessment_id,
+                    assessment?.last_update_time,
+                  ])}
+                  schema={schema}
+                  traceId={traceId}
+                  sourceId={sourceId}
+                  assessment={assessment}
+                />
+              );
+            })}
           </section>
         );
       })}

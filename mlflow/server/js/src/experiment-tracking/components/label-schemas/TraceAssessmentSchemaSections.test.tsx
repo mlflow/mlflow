@@ -7,7 +7,7 @@ import { rest } from 'msw';
 import { IntlProvider } from 'react-intl';
 
 import { setupServer } from '../../../common/utils/setup-msw';
-import { TraceAssessmentSchemaSections } from './TraceAssessmentSchemaSections';
+import { TraceAssessmentSchemaSections, useTraceAssessmentSchemas } from './TraceAssessmentSchemaSections';
 import type { LabelSchema } from './types';
 
 const feedback: LabelSchema = {
@@ -25,6 +25,10 @@ const expectation: LabelSchema = {
   type: 'EXPECTATION',
   instruction: 'Link to the shipment details.',
 };
+
+const Harness = () => (
+  <TraceAssessmentSchemaSections state={useTraceAssessmentSchemas('1')} answers={new Map()} traceId="trace-1" />
+);
 
 describe('TraceAssessmentSchemaSections', () => {
   const server = setupServer();
@@ -69,7 +73,7 @@ describe('TraceAssessmentSchemaSections', () => {
       <IntlProvider locale="en">
         <DesignSystemProvider>
           <QueryClientProvider client={client}>
-            <TraceAssessmentSchemaSections experimentId="1" />
+            <Harness />
           </QueryClientProvider>
         </DesignSystemProvider>
       </IntlProvider>,
