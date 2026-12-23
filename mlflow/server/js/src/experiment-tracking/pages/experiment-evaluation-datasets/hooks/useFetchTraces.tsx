@@ -15,9 +15,10 @@ export const fetchDatasetTraces = async (traceIds: string[]) => {
   return results;
 };
 
-export const useFetchTraces = ({ traceIds }: { traceIds: string[] }) => {
+export const useFetchTraces = ({ traceIds, enabled }: { traceIds: string[]; enabled: boolean }) => {
   return useQuery({
     queryKey: [FETCH_TRACES_QUERY_KEY, traceIds],
     queryFn: () => fetchDatasetTraces(traceIds),
+    enabled,
   });
 };

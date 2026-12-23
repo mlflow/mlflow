@@ -148,7 +148,7 @@ export const ModelTraceExplorerViewStateProvider = ({
   assessmentsPaneEnabled,
   initialAssessmentsPaneCollapsed,
   isTraceInitialLoading = false,
-  isSpanContentLoading = false,
+  isSpanContentLoading,
   children,
   readOnly = false,
   hideAssessments = false,
@@ -167,7 +167,7 @@ export const ModelTraceExplorerViewStateProvider = ({
   assessmentsPaneEnabled: boolean;
   initialAssessmentsPaneCollapsed?: boolean | 'force-open';
   isTraceInitialLoading?: boolean;
-  isSpanContentLoading?: boolean;
+  isSpanContentLoading?: (spanId: string) => boolean;
   readOnly?: boolean;
   hideAssessments?: boolean;
   initialShowTimelineTreeGantt?: boolean;
@@ -258,7 +258,8 @@ export const ModelTraceExplorerViewStateProvider = ({
   const defaultActiveTab = getDefaultActiveTab(selectedNode);
   const [activeTab, setActiveTab] = useState<ModelTraceExplorerTab>(evidenceTab ?? defaultActiveTab);
   const previousSelectionRef = useRef({ node: selectedNode, evidenceTab, request: selectedSpanRequestOnRender });
-  const pendingDefaultTabRef = useRef(isSpanContentLoading);
+  const selectedSpanContentLoading = isSpanContentLoading?.(String(selectedNode?.key ?? ''));
+  const pendingDefaultTabRef = useRef(selectedSpanContentLoading);
   const explicitTabNodeRef = useRef<ModelTraceSpanNode>();
   const setSelectedNodeAndTab = useCallback((node: ModelTraceSpanNode, tab: ModelTraceExplorerTab) => {
     explicitTabNodeRef.current = previousSelectionRef.current.node === node ? undefined : node;
@@ -343,7 +344,7 @@ export const ModelTraceExplorerViewStateProvider = ({
   }, []);
 
   useEffect(() => {
-    if (isSpanContentLoading) {
+    if (selectedSpanContentLoading) {
       pendingDefaultTabRef.current = true;
       return;
     }
@@ -385,7 +386,14 @@ export const ModelTraceExplorerViewStateProvider = ({
       }
       return tab === 'attributes' ? tab : defaultTab;
     });
-  }, [selectedNode, selectedComparisonNode, evidenceTab, selectedSpanRequestOnRender, isSpanContentLoading, nodeMap]);
+  }, [
+    selectedNode,
+    selectedComparisonNode,
+    evidenceTab,
+    selectedSpanRequestOnRender,
+    selectedSpanContentLoading,
+    nodeMap,
+  ]);
 
   const viewControls = useMemo(
     () => ({

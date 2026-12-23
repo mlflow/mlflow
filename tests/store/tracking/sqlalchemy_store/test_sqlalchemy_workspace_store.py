@@ -1259,8 +1259,11 @@ def test_get_trace_is_workspace_scoped(workspace_tracking_store):
         workspace_tracking_store.log_spans(exp_id, [span])
         trace = workspace_tracking_store.get_trace(trace_id)
         assert trace.info.trace_id == trace_id
+        content = workspace_tracking_store.get_trace_span_content(trace_id, [span.span_id])
+        assert [loaded.span_id for loaded in content.spans] == [span.span_id]
 
     with WorkspaceContext("team-b"):
+        assert not workspace_tracking_store.get_trace_span_content(trace_id, [span.span_id]).spans
         with pytest.raises(
             MlflowException, match=f"Trace with ID {trace_id} is not found."
         ) as excinfo:

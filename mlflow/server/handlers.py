@@ -5107,13 +5107,30 @@ def get_trace_artifact_handler() -> Response:
                 error_code=INTERNAL_ERROR,
             )
 
-    if request.args.get("span_projection") == "outline":
+    projection = request.args.get("span_projection")
+    if projection in {"outline", "content"}:
         from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
-        spans = (
-            store.get_trace_span_outline(request_id) if isinstance(store, SqlAlchemyStore) else []
-        )
-        return jsonify({"span_outline": spans})
+        if projection == "outline":
+            spans = (
+                store.get_trace_span_outline(request_id)
+                if isinstance(store, SqlAlchemyStore)
+                else []
+            )
+            return jsonify({"span_outline": spans})
+
+        span_ids = request.args.getlist("span_id")
+        if not 1 <= len(span_ids) <= 32 or any(
+            not re.fullmatch(r"[0-9a-f]{16}", span_id) for span_id in span_ids
+        ):
+            raise MlflowException(
+                "Content projection requires between 1 and 32 hexadecimal span IDs.",
+                error_code=INVALID_PARAMETER_VALUE,
+            )
+        if not isinstance(store, SqlAlchemyStore):
+            return jsonify({"spans": []})
+        data = store.get_trace_span_content(request_id, span_ids)
+        return Response(data.to_json_bytes(), mimetype="application/json")
 
     trace_data = _fetch_trace_data_from_store(store, request_id)
     if trace_data is None:

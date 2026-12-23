@@ -3039,24 +3039,30 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     return TraceState.OK.value
         return None
 
+    def _projected_trace_spans(self, session: Session, trace_id: str):
+        eligible_trace = (
+            self
+            ._trace_query(session)
+            .with_entities(SqlTraceInfo.request_id)
+            .join(SqlTraceTag, SqlTraceTag.request_id == SqlTraceInfo.request_id)
+            .filter(
+                SqlTraceInfo.request_id == trace_id,
+                SqlTraceInfo.status.in_([TraceState.OK.value, TraceState.ERROR.value]),
+                SqlTraceTag.key == TraceTagKey.SPANS_LOCATION,
+                SqlTraceTag.value == SpansLocation.TRACKING_STORE.value,
+            )
+        )
+        return session.query(SqlSpan).filter(
+            SqlSpan.trace_id.in_(eligible_trace), SqlSpan.content != ""
+        )
+
     def get_trace_span_outline(self, trace_id: str) -> list[dict[str, Any]]:
         """Read span structure without selecting the stored payloads."""
         with self._tracking_store.ManagedSessionMaker() as session:
-            eligible_trace = (
-                self
-                ._trace_query(session)
-                .with_entities(SqlTraceInfo.request_id)
-                .join(SqlTraceTag, SqlTraceTag.request_id == SqlTraceInfo.request_id)
-                .filter(
-                    SqlTraceInfo.request_id == trace_id,
-                    SqlTraceInfo.status.in_([TraceState.OK.value, TraceState.ERROR.value]),
-                    SqlTraceTag.key == TraceTagKey.SPANS_LOCATION,
-                    SqlTraceTag.value == SpansLocation.TRACKING_STORE.value,
-                )
-            )
             spans = (
-                session
-                .query(
+                self
+                ._projected_trace_spans(session, trace_id)
+                .with_entities(
                     SqlSpan.span_id,
                     SqlSpan.parent_span_id,
                     SqlSpan.name,
@@ -3065,7 +3071,6 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     SqlSpan.start_time_unix_nano,
                     SqlSpan.end_time_unix_nano,
                 )
-                .filter(SqlSpan.trace_id.in_(eligible_trace), SqlSpan.content != "")
                 .order_by(SqlSpan.start_time_unix_nano, SqlSpan.span_id)
                 .all()
             )
@@ -3087,6 +3092,17 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
             }
             for span in spans
         ]
+
+    def get_trace_span_content(self, trace_id: str, span_ids: list[str]) -> TraceData:
+        with self._tracking_store.ManagedSessionMaker() as session:
+            rows = (
+                self
+                ._projected_trace_spans(session, trace_id)
+                .with_entities(SqlSpan.content)
+                .filter(SqlSpan.span_id.in_(span_ids))
+                .all()
+            )
+        return TraceData(spans=[LazySpan.from_stored_content(content) for (content,) in rows])
 
     def get_trace(self, trace_id: str, *, allow_partial: bool = False) -> Trace:
         if not allow_partial:

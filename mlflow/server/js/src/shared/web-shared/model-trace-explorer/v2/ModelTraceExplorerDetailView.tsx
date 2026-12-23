@@ -99,7 +99,7 @@ export const ModelTraceExplorerDetailView = ({
   modelTraceInfo: ModelTrace['info'];
   className?: string;
   selectedSpanId?: string;
-  isSpanContentLoading?: boolean;
+  isSpanContentLoading?: (spanId: string) => boolean;
   onSelectSpan?: (selectedSpanId?: string) => void;
   /**
    * When `false`, the graph canvas and toggle button are suppressed entirely.
@@ -513,6 +513,7 @@ export const ModelTraceExplorerDetailView = ({
             >
               <TimelineTree
                 rootNodes={filteredTreeNodes}
+                isLoadingSpanContent={Boolean(isSpanContentLoading)}
                 selectedNode={selectedNode}
                 traceStartTime={traceStartTime}
                 traceEndTime={traceEndTime}
@@ -578,7 +579,7 @@ export const ModelTraceExplorerDetailView = ({
         }
         leftMinWidth={leftPaneMinWidth}
         rightChild={
-          isSpanContentLoading ? (
+          isSpanContentLoading?.(String(selectedNode?.key ?? '')) ? (
             <div css={{ padding: theme.spacing.md }}>
               <div role="status" css={{ color: theme.colors.textSecondary, marginBottom: theme.spacing.md }}>
                 <FormattedMessage
