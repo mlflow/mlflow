@@ -3,6 +3,7 @@ import { last } from 'lodash';
 import { render, screen, waitFor } from '@testing-library/react';
 import ArtifactPage from './ArtifactPage';
 import ShowArtifactPage from './artifact-view-components/ShowArtifactPage';
+import { CompareRunArtifactView } from './CompareRunArtifactView';
 import { RunViewArtifactTab } from './run-page/RunViewArtifactTab';
 import { QueryClient, QueryClientProvider } from '../../common/utils/reactQueryHooks';
 import * as FetchUtils from '../../common/utils/FetchUtils';
@@ -22,6 +23,7 @@ import { Provider } from 'react-redux';
 import promiseMiddleware from 'redux-promise-middleware';
 import { artifactsByRunUuid } from '../reducers/Reducers';
 import type { KeyValueEntity } from '../../common/types';
+import type { RunInfoEntity } from '../types';
 // eslint-disable-next-line import/no-nodejs-modules
 import { readFileSync } from 'fs';
 import { ErrorWrapper } from '../../common/utils/ErrorWrapper';
@@ -429,6 +431,36 @@ describe('Artifact page, artifact files rendering integration test', () => {
     expect(await screen.findByText('test_model_input')).toBeVisible();
     expect(screen.queryByText(/The code snippets below/)).not.toBeInTheDocument();
     expect(screen.queryByText('Validate the model before deployment')).not.toBeInTheDocument();
+  });
+
+  it('compares MLmodel signatures without an unverified registration prompt', async () => {
+    jest.mocked(MlflowService.listArtifacts).mockResolvedValue({
+      files: [{ path: 'MLmodel', is_dir: false, file_size: 1000 }],
+    });
+    mockArtifactRetrieval(loadLocalArtifactFixtureFile('models/MLmodel'));
+    const runUuids = ['first-run', 'second-run'];
+    const runInfos: RunInfoEntity[] = runUuids.map((runUuid) => ({
+      artifactUri: `file:///tmp/${runUuid}/artifacts`,
+      experimentId: 'test-experiment',
+      lifecycleStage: 'active',
+      runUuid,
+      runName: runUuid,
+      startTime: 0,
+      endTime: 1,
+      status: 'FINISHED',
+    }));
+
+    render(
+      <DesignSystemProvider>
+        <IntlProvider locale="en">
+          <CompareRunArtifactView runUuids={runUuids} runInfos={runInfos} colWidth={400} />
+        </IntlProvider>
+      </DesignSystemProvider>,
+    );
+
+    await userEvent.click(await screen.findByLabelText('MLmodel'));
+    await waitFor(() => expect(screen.getAllByText('test_model_input')).toHaveLength(2));
+    expect(screen.queryByRole('link', { name: /model registry/i })).not.toBeInTheDocument();
   });
 });
 

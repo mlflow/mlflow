@@ -415,6 +415,7 @@ mlflow.models.predict(
       const { isLoggedModelsMode, isMLmodelFile, path } = this.props;
       const isNestedLoggedModel = isLoggedModelsMode && isMLmodelFile && path.includes('/');
       const flavor = isNestedLoggedModel ? undefined : this.state.flavor;
+      const showRegistryText = !isLoggedModelsMode && (!isMLmodelFile || this.props.registeredModelLink);
       return (
         <div className="mlflow-ShowArtifactPage">
           <div className="mlflow-show-artifact-logged-model-view">
@@ -437,7 +438,7 @@ mlflow.models.predict(
                   description="Subtext heading explaining the below section of the model artifact view on how users can load the registered logged model"
                 />
               ) : null}{' '}
-              {!isLoggedModelsMode && this.renderModelRegistryText()}
+              {showRegistryText && this.renderModelRegistryText()}
             </div>
             <hr />
             <div
