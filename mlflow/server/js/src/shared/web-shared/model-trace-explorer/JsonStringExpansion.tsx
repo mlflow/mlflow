@@ -1,12 +1,12 @@
-import { Button, ChevronDownIcon, ChevronRightIcon } from '@databricks/design-system';
+import { Button, ChevronDownIcon, ChevronRightIcon, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from '@databricks/i18n';
-import { truncate } from 'lodash';
+import { size, truncate } from 'lodash';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 
 export const MAX_JSON_STRING_LENGTH = 1000;
 
 export const isLongJsonString = (value: unknown): value is string =>
-  typeof value === 'string' && value.length > MAX_JSON_STRING_LENGTH;
+  typeof value === 'string' && value.length > MAX_JSON_STRING_LENGTH && size(value) > MAX_JSON_STRING_LENGTH;
 
 export const JsonStringExpansionContext = createContext<{
   onExpand: () => void;
@@ -27,8 +27,9 @@ export function JsonStringToggle({
   chevron?: boolean;
 }) {
   const intl = useIntl();
+  const { theme } = useDesignSystemTheme();
   return (
-    <span data-trace-search-skip css={{ display: 'inline-flex', alignItems: 'baseline', gap: 'var(--db-space-1)' }}>
+    <span data-trace-search-skip css={{ display: 'inline-flex', alignItems: 'baseline', gap: theme.spacing.xs }}>
       {chevron ? (
         <Button
           componentId="shared.model-trace-explorer.json-field-chevron"
@@ -69,7 +70,7 @@ export function JsonStringToggle({
             )}
           </Button>
           {!expanded && length !== undefined && (
-            <span css={{ color: 'var(--db-text-subtle)' }}>
+            <span css={{ color: theme.colors.textSecondary }}>
               <FormattedMessage
                 defaultMessage="{count, number} characters"
                 description="Length of the full JSON string"
@@ -107,7 +108,7 @@ export function ExpandableJsonString({
       {!context?.disabled && <JsonStringToggle chevron expanded={expanded} onToggle={toggle} fieldName={fieldName} />}
       <span css={{ color }}>"{expanded ? value : truncate(value, { length: MAX_JSON_STRING_LENGTH })}"</span>
       {suffix}
-      {!context?.disabled && <JsonStringToggle expanded={expanded} onToggle={toggle} length={value.length} />}
+      {!context?.disabled && <JsonStringToggle expanded={expanded} onToggle={toggle} length={size(value)} />}
     </span>
   );
 }

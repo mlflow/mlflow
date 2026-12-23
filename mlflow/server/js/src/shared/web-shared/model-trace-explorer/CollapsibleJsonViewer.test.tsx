@@ -37,6 +37,14 @@ describe('CollapsibleJsonViewer', () => {
       expect(screen.getByText('null')).toBeInTheDocument();
     });
 
+    it('does not show a toggle when a string already fits by character count', () => {
+      const emoji = '🙂'.repeat(600);
+      renderWithProviders(<CollapsibleJsonViewer data={JSON.stringify({ message: emoji })} />);
+
+      expect(screen.getByText(new RegExp(emoji))).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'See more' })).not.toBeInTheDocument();
+    });
+
     it('expands and collapses a long primitive string', async () => {
       const user = userEvent.setup();
       const longString = 'a'.repeat(2000) + 'end of root string';
