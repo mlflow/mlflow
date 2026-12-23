@@ -1,5 +1,6 @@
 import { describe, jest, it, expect } from '@jest/globals';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import React from 'react';
 
 import { DesignSystemProvider } from '@databricks/design-system';
@@ -38,7 +39,7 @@ const item = (
 const NOW = 1_780_000_010_000;
 
 describe('ReviewQueueList', () => {
-  it('selects and clears an inclusive range from the last clicked row checkbox', () => {
+  it('selects and clears an inclusive range and moves focus to the clicked checkbox', async () => {
     const onOpen = jest.fn();
     renderWithProviders(
       <ReviewQueueList
@@ -49,18 +50,28 @@ describe('ReviewQueueList', () => {
       />,
     );
     const [, first, second, third, fourth] = screen.getAllByRole('checkbox');
+    first.focus();
     fireEvent.click(first);
-    fireEvent.click(fourth.closest('label') as HTMLLabelElement, { shiftKey: true });
+    const label = fourth.closest('label') as HTMLLabelElement;
+    fireEvent.mouseDown(label, { shiftKey: true });
+    fireEvent.click(label, { shiftKey: true });
+    expect(fourth).toHaveFocus();
     for (const checkbox of [first, second, third, fourth]) {
       expect(checkbox).toBeChecked();
     }
 
+    second.focus();
     fireEvent.click(second);
+    fireEvent.mouseDown(fourth, { shiftKey: true });
     fireEvent.click(fourth, { shiftKey: true });
+    expect(fourth).toHaveFocus();
     expect(first).toBeChecked();
     for (const checkbox of [second, third, fourth]) {
       expect(checkbox).not.toBeChecked();
     }
+    await userEvent.setup().keyboard(' ');
+    expect(fourth).toBeChecked();
+    expect(second).not.toBeChecked();
     expect(onOpen).not.toHaveBeenCalled();
   });
 

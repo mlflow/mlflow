@@ -370,7 +370,11 @@ export const ReviewQueueList = ({
             css={{ flex: '0 0 36px' }}
             onMouseDown={(event) => {
               if (event.shiftKey) {
+                // Suppressing text selection also suppresses native focus.
                 event.preventDefault();
+                if (event.target instanceof Element) {
+                  event.target.closest('label')?.control?.focus();
+                }
               }
             }}
             onClick={(event) => {
@@ -380,7 +384,6 @@ export const ReviewQueueList = ({
                 // The checkbox label forwards a click without its modifier keys.
                 if (control && control !== event.target) {
                   event.preventDefault();
-                  control.focus();
                   toggleSelect(item.item_id, !selected.has(item.item_id), true);
                 }
               }
@@ -480,15 +483,7 @@ export const ReviewQueueList = ({
               </Typography.Text>
             )}
           </div>
-          {sourceFilter && (
-            <ReviewSourceFilter
-              {...sourceFilter}
-              onChange={(value) => {
-                toggleAll(false);
-                sourceFilter.onChange(value);
-              }}
-            />
-          )}
+          {sourceFilter && <ReviewSourceFilter {...sourceFilter} />}
           <div css={{ flex: 1 }} />
           {toDo.length > 0 && (
             <Button componentId={`${CID}.start-review`} type="primary" onClick={() => onOpen(toDo[0])}>
