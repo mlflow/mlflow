@@ -247,7 +247,20 @@ export const QueueSettingsModal = ({
         )}
         onCancel={onClose}
         footer={
-          <div css={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <div css={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 'var(--db-space-2)' }}>
+            {authAvailable && removesReviewers && (
+              <Alert
+                componentId="mlflow.experiment-review-queue.queue-settings.removing-reviewers"
+                type="warning"
+                closable={false}
+                message={
+                  <FormattedMessage
+                    defaultMessage="Saving will unassign removed reviewers from their items."
+                    description="Queue settings warning before saving a reviewer removal"
+                  />
+                }
+              />
+            )}
             <Button
               componentId={`${CID}.save`}
               type="primary"
@@ -317,24 +330,11 @@ export const QueueSettingsModal = ({
                   onToggle={toggleReviewer}
                   triggerValue={reviewersTriggerValue}
                   dropdownZIndex={dropdownZIndex}
+                  dropdownSide="top"
                   isLoading={usersLoading}
                   error={usersError}
                   maxSelected={owner ? MAX_ASSIGNED_USERS - 1 : MAX_ASSIGNED_USERS}
                 />
-                {removesReviewers && (
-                  <Alert
-                    componentId="mlflow.experiment-review-queue.queue-settings.removing-reviewers"
-                    type="warning"
-                    closable={false}
-                    message={
-                      <FormattedMessage
-                        defaultMessage="Saving will unassign removed reviewers from their items."
-                        description="Queue settings warning before saving a reviewer removal"
-                      />
-                    }
-                    css={{ marginTop: 'var(--db-space-2)' }}
-                  />
-                )}
               </div>
             )}
 
