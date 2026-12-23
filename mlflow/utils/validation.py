@@ -1300,6 +1300,26 @@ def _validate_gateway_region_keys(
 GATEWAY_VERTEX_CREDENTIAL_KEYS = frozenset({"vertex_credentials", "vertex_ai_credentials"})
 
 
+# Keys that name a file LiteLLM reads from the server's filesystem, such as the OCI signing key.
+GATEWAY_CREDENTIAL_FILE_KEYS = frozenset({"oci_key_file"})
+
+
+def _validate_gateway_credential_file_keys(config: dict[str, Any] | None, source: str) -> None:
+    """Refuse credential file paths unless ``MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE`` is set.
+
+    As for API keys and Vertex AI service account keys, the server must not read files from its
+    own filesystem on a caller's behalf unless the deployment opted in.
+    """
+    if MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE.get():
+        return
+    if keys := sorted(k for k in GATEWAY_CREDENTIAL_FILE_KEYS & set(config or {}) if config[k]):
+        raise MlflowException.invalid_parameter_value(
+            f"{source} must not contain {', '.join(map(repr, keys))}: file paths are only read "
+            f"when {MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE.name} is 'true'. Provide the key "
+            "content itself instead, such as 'oci_key'."
+        )
+
+
 def _is_google_auth_url(value: Any) -> bool:
     if not isinstance(value, str):
         return False
@@ -1453,6 +1473,7 @@ def _validate_gateway_secret_auth_config(
             "key in secret_value."
         )
     _validate_gateway_region_keys(normalized, "auth_config")
+    _validate_gateway_credential_file_keys(normalized, "auth_config")
     if auth_url := normalized.get("auth_url"):
         _validate_gateway_api_base(auth_url)
     api_base = normalized.get("api_base")
@@ -1480,6 +1501,7 @@ def _validate_gateway_secret_value(secret_value: dict[str, Any] | None) -> None:
     # they sit next to secrets.
     _validate_gateway_region_keys(secret_value, "secret_value", show_value=False)
     _validate_gateway_vertex_credentials(secret_value, "secret_value")
+    _validate_gateway_credential_file_keys(secret_value, "secret_value")
 
 
 def _find_destination_keys(value: Any) -> set[str]:

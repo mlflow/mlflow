@@ -1253,7 +1253,14 @@ async def test_passthrough_rejects_destination_override_in_request_payload():
 
 @pytest.mark.parametrize("operation", ["chat", "chat_stream", "embeddings", "passthrough"])
 @pytest.mark.parametrize(
-    "key", ["aws_profile_name", "vertex_credentials", "oauth_client_credentials", "oauth_scope"]
+    "key",
+    [
+        "aws_profile_name",
+        "vertex_credentials",
+        "oauth_client_credentials",
+        "oauth_scope",
+        "oci_key_file",
+    ],
 )
 @pytest.mark.asyncio
 async def test_provider_rejects_credential_overrides(operation, key):
@@ -1427,6 +1434,13 @@ def _prepare_litellm_kwargs(payload, auth_config, protected):
         "aws_session_tags",
         "vertex_credentials",
         "vertex_ai_credentials",
+        "oci_user",
+        "oci_fingerprint",
+        "oci_tenancy",
+        "oci_key",
+        "oci_key_file",
+        "oci_compartment_id",
+        "oci_signer",
     ],
 )
 def test_credential_request_guard(key, value, protected):
@@ -1477,6 +1491,32 @@ def test_credential_guard_preserves_stored_configuration(auth_config, protected)
     payload = {"messages": [], "temperature": 0.5, "top_k": 2}
     assert _prepare_litellm_kwargs(payload, auth_config, protected) == payload | auth_config
     assert payload == {"messages": [], "temperature": 0.5, "top_k": 2}
+
+
+@pytest.mark.parametrize("protected", [False, True])
+def test_stored_credential_file_path_requires_opt_in(monkeypatch, protected):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    auth_config = {"oci_user": "user", "oci_key_file": "/path/to/key.pem"}
+    with pytest.raises(HTTPException, match="must not contain 'oci_key_file'") as exc:
+        _prepare_litellm_kwargs({"messages": []}, auth_config, protected)
+    assert exc.value.status_code == 502
+
+
+@pytest.mark.parametrize("protected", [False, True])
+def test_stored_credential_file_path_with_opt_in(monkeypatch, protected):
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    auth_config = {"oci_user": "user", "oci_key_file": "/path/to/key.pem"}
+    payload = {"messages": []}
+    assert _prepare_litellm_kwargs(payload, auth_config, protected) == payload | auth_config
+
+
+@pytest.mark.parametrize("protected", [False, True])
+def test_stored_inline_oci_key_is_preserved(monkeypatch, protected):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    auth_config = {"oci_user": "user", "oci_tenancy": "tenancy", "oci_key": "pem-content"}
+    _validate_gateway_secret_value(auth_config)
+    payload = {"messages": []}
+    assert _prepare_litellm_kwargs(payload, auth_config, protected) == payload | auth_config
 
 
 def test_credential_request_guard_with_private_upstream_opt_out(monkeypatch):

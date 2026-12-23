@@ -1106,6 +1106,31 @@ def test_validate_gateway_secret_value_rejects_api_base():
     assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
 
 
+def test_validate_gateway_secret_rejects_credential_file_path(monkeypatch):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    config = {"oci_key_file": "/path/to/key.pem"}
+    with pytest.raises(MlflowException, match="auth_config must not contain 'oci_key_file'") as exc:
+        _validate_gateway_secret_auth_config(config)
+    assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
+    with pytest.raises(MlflowException, match="secret_value must not contain 'oci_key_file'"):
+        _validate_gateway_secret_value(config)
+
+
+def test_validate_gateway_secret_accepts_credential_file_path_when_enabled(monkeypatch):
+    monkeypatch.setenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", "true")
+    config = {"oci_key_file": "/path/to/key.pem"}
+    assert _validate_gateway_secret_auth_config(config) == config
+    _validate_gateway_secret_value(config)
+
+
+@pytest.mark.parametrize(
+    "config", [{"oci_key": "-----BEGIN PRIVATE KEY-----"}, {"oci_key_file": ""}]
+)
+def test_validate_gateway_secret_accepts_inline_oci_key(monkeypatch, config):
+    monkeypatch.delenv("MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE", raising=False)
+    _validate_gateway_secret_value(config)
+
+
 @pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
 @pytest.mark.parametrize("value", ["", "us-east-1", "europe-west4", "us-isob-east-1"])
 def test_validate_gateway_secret_region_keys_accept_region_names(key, value):
