@@ -8,6 +8,7 @@
 import React, { Component } from 'react';
 import {
   getExtension,
+  getBasename,
   IMAGE_EXTENSIONS,
   TEXT_EXTENSIONS,
   MAP_EXTENSIONS,
@@ -19,9 +20,9 @@ import {
   MARKDOWN_EXTENSIONS,
 } from '../../../common/utils/FileUtils';
 import { getLoggedModelPathsFromTags, getLoggedTablesFromTags } from '../../../common/utils/TagUtils';
-import { ONE_MB } from '../../constants';
+import { MLMODEL_FILE_NAME, ONE_MB } from '../../constants';
 import ShowArtifactImageView from './ShowArtifactImageView';
-import ShowArtifactTextView from './ShowArtifactTextView';
+import ShowArtifactTextView, { VERY_LARGE_ARTIFACT_SIZE } from './ShowArtifactTextView';
 import { LazyShowArtifactMapView } from './LazyShowArtifactMapView';
 import ShowArtifactHtmlView from './ShowArtifactHtmlView';
 import { LazyShowArtifactPdfView } from './LazyShowArtifactPdfView';
@@ -64,13 +65,14 @@ class ShowArtifactPage extends Component<ShowArtifactPageProps> {
         runUuid,
       };
 
-      const normalizedExtension = getExtension(this.props.path);
+      const normalizedExtension = getExtension(path);
+      const isMLmodelFile = !this.props.isDirectory && getBasename(path) === MLMODEL_FILE_NAME;
+      const modelPath = isMLmodelFile ? path.split('/').slice(0, -1).join('/') : path;
+      const modelSourceSuffix = modelPath ? `/artifacts/${modelPath}` : '/artifacts';
       let registeredModelLink;
       const { modelVersions } = this.props;
       if (modelVersions) {
-        const [registeredModel] = modelVersions.filter((model) =>
-          model.source.endsWith(`artifacts/${normalizedExtension}`),
-        );
+        const registeredModel = modelVersions.find((model) => model.source.endsWith(modelSourceSuffix));
         if (registeredModel) {
           const { name: registeredModelName, version } = registeredModel;
           registeredModelLink = ModelRegistryRoutes.getModelVersionPageRoute(registeredModelName, version);
@@ -82,8 +84,6 @@ class ShowArtifactPage extends Component<ShowArtifactPageProps> {
       } else if (this.props.isDirectory) {
         if (this.props.runTags && getLoggedModelPathsFromTags(this.props.runTags).includes(this.props.path)) {
           return (
-            // getArtifact has a default in the component
-            // @ts-expect-error TS(2741): Property 'getArtifact' is missing
             <ShowArtifactLoggedModelView
               runUuid={this.props.runUuid}
               path={this.props.path}
@@ -92,6 +92,14 @@ class ShowArtifactPage extends Component<ShowArtifactPageProps> {
             />
           );
         }
+      } else if (isMLmodelFile && (this.props.size ?? 0) <= VERY_LARGE_ARTIFACT_SIZE) {
+        return (
+          <ShowArtifactLoggedModelView
+            {...commonArtifactProps}
+            isMLmodelFile
+            registeredModelLink={registeredModelLink}
+          />
+        );
       } else if (this.props.showArtifactLoggedTableView) {
         return <ShowArtifactLoggedTableView {...commonArtifactProps} />;
       } else if (normalizedExtension) {

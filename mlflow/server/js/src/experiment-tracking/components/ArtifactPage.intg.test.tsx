@@ -2,6 +2,8 @@ import { jest, describe, beforeEach, it, expect, afterEach, test } from '@jest/g
 import { last } from 'lodash';
 import { render, screen, waitFor } from '@testing-library/react';
 import ArtifactPage from './ArtifactPage';
+import ShowArtifactPage from './artifact-view-components/ShowArtifactPage';
+import { CompareRunArtifactView } from './CompareRunArtifactView';
 import { RunViewArtifactTab } from './run-page/RunViewArtifactTab';
 import { QueryClient, QueryClientProvider } from '../../common/utils/reactQueryHooks';
 import * as FetchUtils from '../../common/utils/FetchUtils';
@@ -21,6 +23,7 @@ import { Provider } from 'react-redux';
 import promiseMiddleware from 'redux-promise-middleware';
 import { artifactsByRunUuid } from '../reducers/Reducers';
 import type { KeyValueEntity } from '../../common/types';
+import type { RunInfoEntity } from '../types';
 // eslint-disable-next-line import/no-nodejs-modules
 import { readFileSync } from 'fs';
 import { ErrorWrapper } from '../../common/utils/ErrorWrapper';
@@ -324,7 +327,7 @@ describe('Artifact page, artifact files rendering integration test', () => {
     expect(await findTreeNode('model-notes.txt')).toBeVisible();
   });
 
-  it('renders model artifact', async () => {
+  it('renders the model signature from the legacy folder and the MLmodel file', async () => {
     const fileContents = loadLocalArtifactFixtureFile('models/MLmodel');
 
     const runTags = {
@@ -336,33 +339,23 @@ describe('Artifact page, artifact files rendering integration test', () => {
 
     mockArtifactRetrieval(fileContents);
 
+    const loggedModelFolder = new ArtifactNode(false, { path: 'logged_model', is_dir: true }, undefined);
+    loggedModelFolder.setChildren([{ path: 'logged_model/MLmodel', is_dir: false, file_size: 1000 }]);
+
     const testReduxStoreState: DeepPartial<ReduxState> = {
       apis: alwaysFulfilledResponseApiStub,
       entities: {
-        modelVersionsByModel: {},
+        modelVersionsByModel: {
+          Forecast: {
+            1: { name: 'Forecast', version: '1', source: 'dbfs:/some-path/artifacts/logged_model', status: 'READY' },
+          },
+        },
         artifactRootUriByRunUuid: {
-          'test-run-uuid': 'dbfs:/some-path/',
+          'test-run-uuid': 'dbfs:/some-path/artifacts',
         },
         artifactsByRunUuid: {
           'test-run-uuid': new ArtifactNode(true, undefined, {
-            logged_model: new ArtifactNode(
-              false,
-              {
-                path: 'logged_model',
-                is_dir: true,
-              },
-              {
-                MLmodel: new ArtifactNode(
-                  false,
-                  {
-                    is_dir: false,
-                    file_size: 1000,
-                    path: 'logged_model/MLmodel',
-                  },
-                  undefined,
-                ),
-              },
-            ),
+            logged_model: loggedModelFolder,
           }),
         },
       },
@@ -384,19 +377,90 @@ describe('Artifact page, artifact files rendering integration test', () => {
       ),
     });
 
-    // Wait for the artifact tree to be rendered
-    await waitFor(() => {
-      expect(screen.getByLabelText('logged_model')).toBeInTheDocument();
-    });
+    expect(await screen.findByText('test_model_input')).toBeVisible();
+    expect(screen.getByText('test_model_output')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'model registry' })).toBeVisible();
 
-    // Click on the artifact to open it
-    await userEvent.click(screen.getByLabelText('logged_model'));
+    await userEvent.click(await screen.findByLabelText('MLmodel'));
+    const showRawYaml = await screen.findByRole('button', { name: 'Show raw YAML' });
+    expect(screen.getByText('test_model_input')).toBeVisible();
+    expect(screen.getByText('test_model_output')).toBeVisible();
+    expect(screen.getByText('Model schema')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'model registry' })).toBeVisible();
+    await userEvent.click(showRawYaml);
+    expect(screen.queryByText('Model schema')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Show model details' }));
+    expect(screen.getByText('Model schema')).toBeVisible();
+  });
+  it.each(['[null]', '[{"type":"object","name":"broken"}]', '[{"type":"tensor"}]'])(
+    'falls back to raw YAML for malformed signature %s',
+    async (inputs) => {
+      const raw = `# Original model metadata\nflavors: {}\nsignature:\n  inputs: '${inputs}'\n`;
+      mockArtifactRetrieval(raw);
 
-    // Wait for the artifact to be loaded and rendered
-    await waitFor(() => {
-      expect(screen.getByText('test_model_input')).toBeInTheDocument();
-      expect(screen.getByText('test_model_output')).toBeInTheDocument();
+      render(
+        <DesignSystemProvider>
+          <IntlProvider locale="en">
+            <ShowArtifactPage runUuid="test-run-uuid" artifactRootUri="artifacts" path="MLmodel" />
+          </IntlProvider>
+        </DesignSystemProvider>,
+      );
+
+      expect(await screen.findByText('# Original model metadata')).toBeVisible();
+      expect(screen.queryByText('Model schema')).not.toBeInTheDocument();
+    },
+  );
+
+  it('shows the nested model signature without snippets for the enclosing logged model', async () => {
+    mockArtifactRetrieval(loadLocalArtifactFixtureFile('models/MLmodel'));
+
+    render(
+      <DesignSystemProvider>
+        <IntlProvider locale="en">
+          <ShowArtifactPage
+            runUuid="test-run-uuid"
+            artifactRootUri="artifacts"
+            path="inner/MLmodel"
+            loggedModelId="m-outer"
+            isLoggedModelsMode
+          />
+        </IntlProvider>
+      </DesignSystemProvider>,
+    );
+
+    expect(await screen.findByText('test_model_input')).toBeVisible();
+    expect(screen.queryByText(/The code snippets below/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Validate the model before deployment')).not.toBeInTheDocument();
+  });
+
+  it('compares MLmodel signatures without an unverified registration prompt', async () => {
+    jest.mocked(MlflowService.listArtifacts).mockResolvedValue({
+      files: [{ path: 'MLmodel', is_dir: false, file_size: 1000 }],
     });
+    mockArtifactRetrieval(loadLocalArtifactFixtureFile('models/MLmodel'));
+    const runUuids = ['first-run', 'second-run'];
+    const runInfos: RunInfoEntity[] = runUuids.map((runUuid) => ({
+      artifactUri: `file:///tmp/${runUuid}/artifacts`,
+      experimentId: 'test-experiment',
+      lifecycleStage: 'active',
+      runUuid,
+      runName: runUuid,
+      startTime: 0,
+      endTime: 1,
+      status: 'FINISHED',
+    }));
+
+    render(
+      <DesignSystemProvider>
+        <IntlProvider locale="en">
+          <CompareRunArtifactView runUuids={runUuids} runInfos={runInfos} colWidth={400} />
+        </IntlProvider>
+      </DesignSystemProvider>,
+    );
+
+    await userEvent.click(await screen.findByLabelText('MLmodel'));
+    await waitFor(() => expect(screen.getAllByText('test_model_input')).toHaveLength(2));
+    expect(screen.queryByRole('link', { name: /model registry/i })).not.toBeInTheDocument();
   });
 });
 
