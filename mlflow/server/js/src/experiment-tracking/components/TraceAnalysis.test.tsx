@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 
 import { renderWithIntl, screen } from '../../common/utils/TestUtils.react18';
 import { ModelSpanType } from '../../shared/web-shared/model-trace-explorer/v2/ModelTrace.types';
+import { normalizeNewSpanData } from '../../shared/web-shared/model-trace-explorer/v2/ModelTraceExplorer.utils';
 import { useFeatureEnabled } from '../hooks/useServerInfo';
 import { PlaygroundApi } from '../pages/playground/api';
 import { TraceAnalysis } from './TraceAnalysis';
@@ -25,24 +26,20 @@ jest.mock('./EndpointSelector', () => ({
 
 const invoke = jest.mocked(PlaygroundApi.chatCompletion);
 
-const mount = () =>
+const root = {
+  key: 'root',
+  title: 'Retrieval',
+  type: ModelSpanType.RETRIEVER,
+  start: 0,
+  end: 4000,
+  inputs: { query: 'summary' },
+  outputs: 'a'.repeat(1000),
+};
+
+const mount = (spans: React.ComponentProps<typeof TraceAnalysis>['spans'] = { root }) =>
   renderWithIntl(
     <DesignSystemProvider>
-      <TraceAnalysis
-        traceId="tr-test"
-        spans={{
-          root: {
-            key: 'root',
-            title: 'Retrieval',
-            type: ModelSpanType.RETRIEVER,
-            start: 0,
-            end: 4000,
-            inputs: { query: 'summary' },
-            outputs: 'a'.repeat(1000),
-          },
-        }}
-        renderAssessments={(analysis) => <>{analysis}</>}
-      />
+      <TraceAnalysis traceId="tr-test" spans={spans} renderAssessments={(analysis) => <>{analysis}</>} />
     </DesignSystemProvider>,
   );
 
@@ -83,6 +80,68 @@ test('asks for a configured endpoint before sending bounded trace data and displ
       },
     ],
   });
+});
+
+test('keeps late failures and slow spans in the bounded sample', async () => {
+  invoke.mockResolvedValue({ choices: [{ message: { role: 'assistant', content: 'Analysis ready.' } }] });
+  const user = userEvent.setup();
+  const shortSpans = Object.fromEntries(
+    Array.from({ length: 35 }, (_, index) => {
+      const key = `step-${index}`;
+      return [key, { key, parentId: 'root', start: 0, end: 1000 }];
+    }),
+  );
+  const exception = {
+    name: 'exception',
+    attributes: {
+      'exception.type': 'ConnectionError',
+      'exception.message': 'x'.repeat(500),
+      'exception.stacktrace': 'internal call frames',
+    },
+  };
+  const failed = normalizeNewSpanData(
+    {
+      trace_id: 'tr-test',
+      span_id: '0000000000000002',
+      parent_span_id: '0000000000000001',
+      trace_state: '',
+      name: 'Failed',
+      start_time_unix_nano: '0',
+      end_time_unix_nano: '100000',
+      status: { code: 'STATUS_CODE_ERROR', message: 'Unavailable' },
+      attributes: {},
+    },
+    0,
+    100000,
+    [],
+    {},
+    'tr-test',
+  );
+  mount({
+    root,
+    ...shortSpans,
+    slow: { key: 'slow', parentId: 'root', start: 1000, end: 1501000 },
+    exception: { key: 'exception', parentId: 'root', start: 0, end: 100, events: [exception, exception, exception] },
+    [failed.key]: failed,
+  });
+  await user.click(screen.getByRole('button', { name: 'Select test endpoint' }));
+  await user.click(screen.getByRole('button', { name: 'Analyze trace' }));
+  expect(await screen.findByText('Analysis ready.')).toBeVisible();
+
+  const payload = JSON.parse(invoke.mock.calls[0][0].messages[1].content ?? '');
+  expect(payload.total_spans).toBe(39);
+  expect(payload.span_sample).toHaveLength(30);
+  expect(payload.span_sample).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: 'root' }),
+      expect.objectContaining({ id: 'slow', duration_ms: 1500 }),
+      expect.objectContaining({ id: failed.key, status: 'ERROR', status_message: 'Unavailable' }),
+      expect.objectContaining({
+        id: 'exception',
+        exceptions: Array(2).fill({ type: 'ConnectionError', message: 'x'.repeat(200) }),
+      }),
+    ]),
+  );
 });
 
 test('shows how to enable analysis when Gateway is disabled', () => {

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Alert, Button, SparkleIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 
+import { getSpanExceptionEvents } from '../../shared/web-shared/model-trace-explorer/spanExceptionEvents';
 import { useActiveWorkspace } from '../../workspaces/utils/WorkspaceUtils';
 import type { ModelTraceSpanNode } from '../../shared/web-shared/model-trace-explorer/v2/ModelTrace.types';
 import { SERVER_FEATURE_KEYS, useFeatureEnabled } from '../hooks/useServerInfo';
@@ -10,7 +11,7 @@ import { EndpointSelector } from './EndpointSelector';
 
 type AnalysisSpan = Pick<
   ModelTraceSpanNode,
-  'key' | 'title' | 'parentId' | 'type' | 'start' | 'end' | 'inputs' | 'outputs'
+  'key' | 'title' | 'parentId' | 'type' | 'start' | 'end' | 'inputs' | 'outputs' | 'events' | 'error'
 >;
 
 interface TraceAnalysisProps {
@@ -21,9 +22,56 @@ interface TraceAnalysisProps {
 
 const MAX_SPANS = 30;
 const MAX_FIELD_LENGTH = 600;
+const MAX_EXCEPTIONS_PER_SPAN = 2;
+const MAX_ERROR_FIELD_LENGTH = 200;
 
 const excerpt = (value: unknown) =>
   (typeof value === 'string' ? value : JSON.stringify(value))?.slice(0, MAX_FIELD_LENGTH);
+
+const errorExcerpt = (value: unknown) =>
+  typeof value === 'string' ? value.slice(0, MAX_ERROR_FIELD_LENGTH) : undefined;
+
+function getSpanSample(spans: AnalysisSpan[]) {
+  const entries = spans.map((span, index) => {
+    const exceptions = getSpanExceptionEvents(span).slice(0, MAX_EXCEPTIONS_PER_SPAN);
+    return {
+      span,
+      index,
+      exceptions,
+      failed: Boolean(span.error || exceptions.length),
+      duration: span.end - span.start,
+    };
+  });
+  if (entries.length > MAX_SPANS) {
+    entries.sort(
+      (a, b) =>
+        Number(!b.span.parentId) - Number(!a.span.parentId) ||
+        Number(b.failed) - Number(a.failed) ||
+        b.duration - a.duration,
+    );
+  }
+
+  return entries
+    .slice(0, MAX_SPANS)
+    .sort((a, b) => a.index - b.index)
+    .map(({ span, duration, exceptions }) => ({
+      id: span.key,
+      parent_id: span.parentId,
+      name: typeof span.title === 'string' ? excerpt(span.title) : undefined,
+      type: span.type,
+      duration_ms: duration / 1000,
+      status: span.error ? 'ERROR' : undefined,
+      status_message: errorExcerpt(span.error?.message),
+      exceptions: exceptions.length
+        ? exceptions.map(({ attributes }) => ({
+            type: errorExcerpt(attributes?.['exception.type']),
+            message: errorExcerpt(attributes?.['exception.message']),
+          }))
+        : undefined,
+      input_excerpt: excerpt(span.inputs),
+      output_excerpt: excerpt(span.outputs),
+    }));
+}
 
 function GatewayTraceAnalysis({ traceId, spans, renderAssessments }: TraceAnalysisProps) {
   const { theme } = useDesignSystemTheme();
@@ -40,15 +88,7 @@ function GatewayTraceAnalysis({ traceId, spans, renderAssessments }: TraceAnalys
     setResult(undefined);
     try {
       const allSpans = Object.values(spans);
-      const sample = allSpans.slice(0, MAX_SPANS).map((span) => ({
-        id: span.key,
-        parent_id: span.parentId,
-        name: typeof span.title === 'string' ? excerpt(span.title) : undefined,
-        type: span.type,
-        duration_ms: (span.end - span.start) / 1000,
-        input_excerpt: excerpt(span.inputs),
-        output_excerpt: excerpt(span.outputs),
-      }));
+      const sample = getSpanSample(allSpans);
       const response = await PlaygroundApi.chatCompletion({
         model: endpoint,
         messages: [
@@ -86,7 +126,7 @@ function GatewayTraceAnalysis({ traceId, spans, renderAssessments }: TraceAnalys
       </Typography.Title>
       <Typography.Text color="secondary">
         <FormattedMessage
-          defaultMessage="Analyze trace timings and excerpts of span inputs and outputs with the selected AI Gateway endpoint."
+          defaultMessage="Analyze span timings and excerpts of inputs, outputs, and errors with the selected AI Gateway endpoint."
           description="Data sent to the configured endpoint when a user analyzes a trace"
         />
       </Typography.Text>

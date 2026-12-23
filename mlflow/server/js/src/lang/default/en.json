@@ -2919,10 +2919,6 @@
     "defaultMessage": "Illustration of traces being analyzed for issues",
     "description": "Alt text for the issue detection illustration"
   },
-  "7/XgF7": {
-    "defaultMessage": "Analyze trace timings and excerpts of span inputs and outputs with the selected AI Gateway endpoint.",
-    "description": "Data sent to the configured endpoint when a user analyzes a trace"
-  },
   "7/puMc": {
     "defaultMessage": "Let's improve your agent with MLflow",
     "description": "GenAI overview title"
@@ -8446,6 +8442,10 @@
   "NX60WQ": {
     "defaultMessage": "Override saved view",
     "description": "Experiment page > shared view banner > button that overwrites the user's own saved view with the shared view"
+  },
+  "NXIKY8": {
+    "defaultMessage": "Analyze span timings and excerpts of inputs, outputs, and errors with the selected AI Gateway endpoint.",
+    "description": "Data sent to the configured endpoint when a user analyzes a trace"
   },
   "NYkOOk": {
     "defaultMessage": "Official endpoints",
