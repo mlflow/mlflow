@@ -1200,6 +1200,7 @@ module.exports = {
   "mlflow.experiment-review-queue.empty-state-manage-questions": "",
   "mlflow.experiment-review-queue.empty-state-new-queue": "",
   "mlflow.experiment-review-queue.focused-review.custom-view-selector": "",
+  "mlflow.experiment-review-queue.sidebar.search": "",
 
   // -- mlflow.experiment-scorers --
   "mlflow.experiment-scorers.add-tag": "",
