@@ -5,23 +5,25 @@ import {
   DialogComboboxOptionList,
   DialogComboboxOptionListCheckboxItem,
   DialogComboboxOptionListSearch,
+  DialogComboboxOptionListSelectItem,
   DialogComboboxTrigger,
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
 import { useMutation, useQuery, useQueryClient } from '@databricks/web-shared/query-client';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
 
 import { NOTES_ASSESSMENT_NAME } from '@databricks/web-shared/model-trace-explorer/constants';
 import type { Assessment } from '@databricks/web-shared/model-trace-explorer/v2/ModelTrace.types';
 
 import { useCurrentUserQuery } from '../../../account/hooks';
-import { useCanEditExperiment } from '../../hooks/useCanEditExperiment';
+import { useExperimentPermission } from '../../hooks/useCanEditExperiment';
 import { DEFAULT_REVIEWER } from '../../pages/experiment-review-queue/hooks/useReviewer';
 import { MlflowService } from '../../sdk/MlflowService';
 import { useListLabelSchemasQuery } from './hooks/useListLabelSchemasQuery';
 import type { LabelSchema, LabelSchemaType } from './types';
+import { LabelSchemaFormModal } from './LabelSchemaFormModal';
 import { TraceAssessmentSchemaAnswer } from './TraceAssessmentSchemaAnswer';
 
 const SCHEMA_TAG_PREFIX = 'mlflow.traceAssessmentSchema.';
@@ -39,7 +41,9 @@ export const useTraceAssessmentSchemas = (experimentId?: string) => {
     () => availableSchemas.filter(({ name }) => name !== NOTES_ASSESSMENT_NAME),
     [availableSchemas],
   );
-  const canEdit = useCanEditExperiment(experimentId ?? '');
+  const permission = useExperimentPermission(experimentId ?? '');
+  const canManage = permission === 'MANAGE';
+  const canEdit = canManage || permission === 'EDIT';
   const user = useCurrentUserQuery();
   const noAuth = !user.isSuccess && canEdit;
   const sourceId = noAuth ? DEFAULT_REVIEWER : user.isSuccess ? user.data.user?.username : undefined;
@@ -79,11 +83,24 @@ export const useTraceAssessmentSchemas = (experimentId?: string) => {
     () => (hidden || selectionError ? [] : labelSchemas.filter(({ schema_id }) => selectedIds?.has(schema_id))),
     [hidden, selectionError, labelSchemas, selectedIds],
   );
-  return { labelSchemas, selected, selectedIds, selectionError, toggleSelection, hidden, canEdit, sourceId, noAuth };
+  return {
+    experimentId,
+    labelSchemas,
+    selected,
+    selectedIds,
+    selectionError,
+    toggleSelection,
+    hidden,
+    canEdit,
+    canManage,
+    sourceId,
+    noAuth,
+  };
 };
 
 export const TraceAssessmentSchemaSections = ({
   state: {
+    experimentId,
     labelSchemas,
     selected: selectedSchemas,
     selectedIds,
@@ -91,6 +108,7 @@ export const TraceAssessmentSchemaSections = ({
     toggleSelection,
     hidden,
     canEdit,
+    canManage,
     sourceId,
   },
   answers,
@@ -102,7 +120,9 @@ export const TraceAssessmentSchemaSections = ({
 }) => {
   const intl = useIntl();
   const { theme } = useDesignSystemTheme();
-  if (hidden) {
+  const [openPicker, setOpenPicker] = useState<LabelSchemaType>();
+  const [creationType, setCreationType] = useState<LabelSchemaType>();
+  if (hidden || !experimentId) {
     return null;
   }
   if (selectionError || !selectedIds) {
@@ -142,7 +162,7 @@ export const TraceAssessmentSchemaSections = ({
       {sections.map(({ type, title }) => {
         const schemas = labelSchemas.filter((schema) => schema.type === type);
         const selected = selectedSchemas.filter((schema) => schema.type === type);
-        if (canEdit ? schemas.length === 0 : selected.length === 0) {
+        if (canEdit ? !canManage && schemas.length === 0 : selected.length === 0) {
           return null;
         }
         return (
@@ -157,6 +177,10 @@ export const TraceAssessmentSchemaSections = ({
                 label={title}
                 value={selected.map(({ name }) => name)}
                 multiSelect
+                open={openPicker === type}
+                onOpenChange={(open) =>
+                  setOpenPicker((current) => (open ? type : current === type ? undefined : current))
+                }
               >
                 <DialogComboboxTrigger allowClear={false} disabled={toggleSelection.isLoading} maxWidth="100%" />
                 <DialogComboboxContent align="start" maxHeight={280}>
@@ -174,6 +198,20 @@ export const TraceAssessmentSchemaSections = ({
                         />
                       ))}
                     </DialogComboboxOptionListSearch>
+                    {canManage && (
+                      <DialogComboboxOptionListSelectItem
+                        value=""
+                        onChange={() => {
+                          setOpenPicker(undefined);
+                          setCreationType(type);
+                        }}
+                      >
+                        <FormattedMessage
+                          defaultMessage="Create question"
+                          description="Action in the trace assessment schema picker to create an experiment question"
+                        />
+                      </DialogComboboxOptionListSelectItem>
+                    )}
                   </DialogComboboxOptionList>
                 </DialogComboboxContent>
               </DialogCombobox>
@@ -201,6 +239,20 @@ export const TraceAssessmentSchemaSections = ({
           </section>
         );
       })}
+      {canManage && creationType && (
+        <div onKeyDown={(event) => event.stopPropagation()}>
+          <LabelSchemaFormModal
+            visible
+            experimentId={experimentId}
+            editingSchema={null}
+            traceQuestionType={creationType}
+            onClose={() => {
+              setOpenPicker(creationType);
+              setCreationType(undefined);
+            }}
+          />
+        </div>
+      )}
       {toggleSelection.isError && (
         <Alert
           componentId="mlflow.trace-assessment-schema.save-error"

@@ -11983,6 +11983,10 @@
     "defaultMessage": "Reset period",
     "description": "Budget reset period column header"
   },
+  "XKuQDU": {
+    "defaultMessage": "Create question",
+    "description": "Action in the trace assessment schema picker to create an experiment question"
+  },
   "XLIJ6w": {
     "defaultMessage": "Add expected response",
     "description": "Label of the checkbox that opts into storing an expected response on the playground add-to-dataset modal"
@@ -17558,6 +17562,10 @@
   "nNIors": {
     "defaultMessage": "Error when fetching related runs data: {error}",
     "description": "Error message displayed when logged model details page couldn't fetch related runs data"
+  },
+  "nNl23n": {
+    "defaultMessage": "This name is reserved for trace notes.",
+    "description": "Validation message for a trace assessment question that conflicts with the Notes section"
   },
   "nPHUYN": {
     "defaultMessage": "https://example.com/webhook",

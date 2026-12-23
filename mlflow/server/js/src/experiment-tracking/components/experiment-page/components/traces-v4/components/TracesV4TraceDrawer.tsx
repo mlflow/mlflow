@@ -130,6 +130,18 @@ const previewMessages = defineMessages({
 const idOf = (trace: ModelTraceInfoV3): string =>
   doesTraceSupportV4API(trace) ? createTraceV4LongIdentifier(trace) : trace.trace_id;
 
+const useWaitForInvalidatedTraceOnOpen = (traceId?: string) => {
+  const queryClient = useQueryClient();
+  const invalidated = Boolean(queryClient.getQueryState(getDrawerTraceQueryKey(traceId ?? ''))?.isInvalidated);
+  const [opening, setOpening] = useState(() => ({ traceId, invalidated }));
+  // Keep an already open drawer mounted during refresh, but do not reopen with stale assessments.
+  if (opening.traceId !== traceId || (opening.invalidated && !invalidated)) {
+    setOpening({ traceId, invalidated });
+    return invalidated;
+  }
+  return opening.invalidated;
+};
+
 /**
  * Detail drawer for the v4 Traces tab. Renders the shared `ModelTraceExplorerDrawer` (replacing the
  * bare `TraceModal`) so v4 gets next/back navigation, Share, "Add to dataset", "Flag for review",
@@ -174,8 +186,10 @@ export const TracesV4TraceDrawer = ({
   );
   const queryClient = useQueryClient();
   const cachedTrace = queryClient.getQueryData<ModelTrace>(getDrawerTraceQueryKey(traceId ?? ''));
+  const waitingForTraceOnOpen = useWaitForInvalidatedTraceOnOpen(traceId);
   const loadOutline =
     !cachedTrace &&
+    !waitingForTraceOnOpen &&
     !session &&
     !isComparisonMode &&
     shouldEnableRedesignedTraceExplorer() &&
@@ -208,7 +222,7 @@ export const TracesV4TraceDrawer = ({
       void queryClient.cancelQueries({ queryKey: getDrawerTraceQueryKey(traceId ?? ''), exact: true });
     }
   }, [fetchFullTrace, outlineSpans, queryClient, traceId]);
-  const isLoading = isFullTraceLoading || !fetchFullTrace;
+  const isLoading = isFullTraceLoading || !fetchFullTrace || (waitingForTraceOnOpen && !error);
   const traceInfo = traceData?.info;
   const assessments = useMemo(() => {
     if (!traceId) {
@@ -270,6 +284,7 @@ export const TracesV4TraceDrawer = ({
       : baselineTraceId
     : undefined;
   const counterpartInfo = traces.find((trace) => idOf(trace) === counterpartTraceId);
+  const waitingForCounterpartOnOpen = useWaitForInvalidatedTraceOnOpen(counterpartTraceId);
   // Disabled (no request) while `counterpartTraceId` is empty, i.e. outside comparison mode.
   const {
     data: counterpartTraceData,
@@ -482,6 +497,12 @@ export const TracesV4TraceDrawer = ({
     Boolean(currentInfo?.request_preview || currentInfo?.response_preview);
 
   const renderBody = () => {
+    if (error) {
+      return <TraceLoadError traceId={traceId} />;
+    }
+    if (isComparisonMode && counterpartError) {
+      return <TraceLoadError traceId={counterpartTraceId ?? ''} />;
+    }
     if (showLoadingPreview && currentInfo) {
       return (
         <ModelTraceExplorerSkeleton
@@ -513,11 +534,8 @@ export const TracesV4TraceDrawer = ({
         />
       );
     }
-    if (error) {
-      return <TraceLoadError traceId={traceId} />;
-    }
-    if (isComparisonMode && counterpartError) {
-      return <TraceLoadError traceId={counterpartTraceId ?? ''} />;
+    if (waitingForTraceOnOpen || waitingForCounterpartOnOpen) {
+      return <ModelTraceExplorerSkeleton />;
     }
     if (isPairwiseReviewMode && traceData && counterpartTraceData && baselineTraceId && candidateTraceId) {
       const baselineTrace = comparisonRole === 'baseline' ? traceData : counterpartTraceData;
@@ -652,7 +670,11 @@ export const TracesV4TraceDrawer = ({
         isPreviousAvailable={isPreviousAvailable}
         isNextAvailable={isNextAvailable}
         renderModalTitle={renderModalTitle}
-        isLoading={!outlineTrace && !showLoadingPreview && (isLoading || (isComparisonMode && isCounterpartLoading))}
+        isLoading={
+          !outlineTrace &&
+          !showLoadingPreview &&
+          (isLoading || isCounterpartLoading || (waitingForCounterpartOnOpen && !counterpartError))
+        }
         experimentId={experimentId}
         traceInfo={currentInfo}
         traceComparison={
