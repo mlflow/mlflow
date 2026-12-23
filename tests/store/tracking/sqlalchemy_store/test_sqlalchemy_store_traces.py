@@ -3093,6 +3093,7 @@ def test_search_traces_with_preview_filters(store: SqlAlchemyStore, field, expec
     previews = [
         ("request-match", "Order 42", "Pending"),
         ("response-match", "Pending", "Order 42"),
+        ("quoted", '"Order 72"', '"Order 72"'),
         ("lowercase", "order 42", "order 42"),
         ("trailing-text", "Order 42 pending", "Order 42 pending"),
         ("missing", None, None),
@@ -3112,8 +3113,8 @@ def test_search_traces_with_preview_filters(store: SqlAlchemyStore, field, expec
     traces, _ = store.search_traces([experiment_id], filter_string=f"{field} = 'Order 42'")
     assert {trace.request_id for trace in traces} == {expected_id}
 
-    regex_filter = f"{field} RLIKE '^Order [0-9]+$'"
-    if IS_MSSQL:
+    regex_filter = f"""{field} RLIKE '^"?Order [0-9]+"?$'"""
+    if store._get_dialect() == MSSQL:
         with pytest.raises(
             MlflowException, match="RLIKE operator is not supported for MSSQL"
         ) as exc:
@@ -3121,7 +3122,7 @@ def test_search_traces_with_preview_filters(store: SqlAlchemyStore, field, expec
         assert exc.value.error_code == ErrorCode.Name(INVALID_PARAMETER_VALUE)
     else:
         traces, _ = store.search_traces([experiment_id], filter_string=regex_filter)
-        assert {trace.request_id for trace in traces} == {expected_id}
+        assert {trace.request_id for trace in traces} == {expected_id, "quoted"}
 
         traces, _ = store.search_traces([experiment_id], filter_string=f"{field} RLIKE '.*'")
         assert {trace.request_id for trace in traces} == {case[0] for case in previews[:-1]}

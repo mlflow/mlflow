@@ -22,9 +22,15 @@ test.each([
   ['input', 'request'],
   ['output', 'response'],
 ])('offers and compiles preview filters for %s', (field, previewField) => {
-  const { result } = renderHook(() => useMlflowTraceFilterFields(), {
-    wrapper: ({ children }) => <IntlProvider locale="en">{children}</IntlProvider>,
-  });
+  const { result, rerender } = renderHook(
+    ({ supported }) => useMlflowTraceFilterFields(undefined, undefined, { previewRegexSupported: supported }),
+    {
+      initialProps: { supported: false },
+      wrapper: ({ children }) => <IntlProvider locale="en">{children}</IntlProvider>,
+    },
+  );
+  expect(result.current.find(({ id }) => id === field)?.operators).toEqual([FilterOp.CONTAINS, FilterOp.EQUALS]);
+  rerender({ supported: true });
   expect(result.current.find(({ id }) => id === field)?.operators).toEqual([
     FilterOp.CONTAINS,
     FilterOp.RLIKE,
