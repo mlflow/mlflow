@@ -4523,6 +4523,10 @@
     "defaultMessage": "Confirm new password",
     "description": "Placeholder for the confirm-password input"
   },
+  "BOLOFg": {
+    "defaultMessage": "Could not reopen this experiment. Try again.",
+    "description": "Error shown when restoring or reloading a deleted experiment fails"
+  },
   "BOm6XU": {
     "defaultMessage": "Input {input} · Output {output} tokens",
     "description": "Breakdown of session token usage into input (prompt) and output (completion) tokens"
@@ -5302,6 +5306,10 @@
   "DkO9C5": {
     "defaultMessage": "Use {identity}",
     "description": "Title for the Skill Registry use-skill modal"
+  },
+  "DksIyx": {
+    "defaultMessage": "Restore this experiment to open it again.",
+    "description": "Instructions for opening a deleted experiment"
   },
   "Dm4Ez0": {
     "defaultMessage": "Filter",
@@ -13495,6 +13503,10 @@
     "defaultMessage": "Availability searches time out",
     "description": "Experiment issues tab > Example issue found in traces"
   },
+  "cGaFc3": {
+    "defaultMessage": "Restore",
+    "description": "Action that restores a deleted MLflow experiment"
+  },
   "cHCKza": {
     "defaultMessage": "{minutes}m ago",
     "description": "Review queue table: date-added cell, minutes ago"
@@ -19714,6 +19726,10 @@
   "uNX7MF": {
     "defaultMessage": "<label>avg</label> <value>{average}</value>",
     "description": "Average metric value of a group of evaluation runs"
+  },
+  "uOgoWy": {
+    "defaultMessage": "Experiment in the trash",
+    "description": "Title shown when a detail page belongs to a deleted experiment"
   },
   "uPG7mJ": {
     "defaultMessage": "Guardrail: {name}",

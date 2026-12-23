@@ -233,27 +233,56 @@ describe('ExperimentLoggedModelListPage', () => {
     });
   });
 
-  test('should handle "not found" error', async () => {
-    jest.spyOn(console, 'error').mockImplementation(() => {});
-    server.use(
-      rest.get('/ajax-api/2.0/mlflow/logged-models/:modelId', (req, res, ctx) =>
-        res(
-          ctx.status(404),
-          ctx.json({
-            message: 'Not found',
-            code: 'RESOURCE_DOES_NOT_EXIST',
-          }),
+  test.each(['active', 'deleted'])(
+    'handles a model 404 before the experiment is known to be %s',
+    async (lifecycleStage) => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+      let resolveExperiment = () => {};
+      const experimentPending = new Promise<void>((resolve) => {
+        resolveExperiment = resolve;
+      });
+      server.use(
+        rest.get('/ajax-api/2.0/mlflow/logged-models/:modelId', (_req, res, ctx) =>
+          res(ctx.status(404), ctx.json({ message: 'Not found', code: 'RESOURCE_DOES_NOT_EXIST' })),
         ),
-      ),
-    );
+        graphql.query<MlflowGetExperimentQuery>('MlflowGetExperimentQuery', async (_req, res, ctx) => {
+          await experimentPending;
+          return res(
+            ctx.data({
+              mlflowGetExperiment: {
+                __typename: 'MlflowGetExperimentResponse',
+                apiError: null,
+                experiment: {
+                  __typename: 'MlflowExperiment',
+                  experimentId: 'test-experiment',
+                  name: testExperimentName,
+                  lifecycleStage,
+                  artifactLocation: null,
+                  creationTime: null,
+                  lastUpdateTime: null,
+                  tags: [],
+                },
+              },
+            }),
+          );
+        }),
+      );
 
-    renderTestComponent();
+      try {
+        renderTestComponent();
+        expect(await screen.findByText('Not found')).toBeInTheDocument();
+        resolveExperiment();
 
-    await waitFor(() => {
-      expect(screen.getByText(/not found/i)).toBeInTheDocument();
-    });
-    jest.restoreAllMocks();
-  });
+        if (lifecycleStage === 'deleted') {
+          expect(await screen.findByRole('button', { name: 'Restore' })).toBeEnabled();
+          expect(screen.queryByText('Not found')).not.toBeInTheDocument();
+        }
+      } finally {
+        resolveExperiment();
+        consoleError.mockRestore();
+      }
+    },
+  );
 
   test('should gracefully handle experiment load error', async () => {
     server.use(

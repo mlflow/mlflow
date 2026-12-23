@@ -1318,6 +1318,10 @@ module.exports = {
   "mlflow.experiment-tracking.runs-filters.toggle-sidepane": "",
   "mlflow.experiment-tracking.runs-group-selector.aggregation": "",
 
+  // -- mlflow.experiment-trash --
+  "mlflow.experiment-trash.restore": "",
+  "mlflow.experiment-trash.restore-error": "",
+
   // -- mlflow.experiment_list --
   "mlflow.experiment_list.demo_badge": "",
   "mlflow.experiment_list.demo_tooltip": "",
