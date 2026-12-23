@@ -1,12 +1,17 @@
 import base64
+import json
 from unittest import mock
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import BaseModel
 
+import mlflow
 from mlflow.entities.span import LiveSpan
+from mlflow.environment_variables import MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT
 from mlflow.tracing.attachments import Attachment
-from mlflow.tracing.constant import TraceMetadataKey
+from mlflow.tracing.constant import SpanAttributeKey, TraceMetadataKey
+from mlflow.tracing.provider import provider as tracer_provider
 from mlflow.tracing.trace_manager import InMemoryTraceManager
 
 from tests.tracing.helper import create_test_trace_info
@@ -483,6 +488,33 @@ def test_bedrock_document_with_invalid_base64():
 
     assert span.inputs["content"][0]["document"]["source"]["bytes"] == "!!!bad!!!"
     assert len(span._attachments) == 0
+
+
+def test_extracts_bedrock_document_passed_as_raw_bytes():
+    # boto3 takes raw bytes and base64-encodes them itself, so autolog records the bytes' repr.
+    span = _make_live_span()
+    span.set_inputs({
+        "content": [{"document": {"format": "pdf", "source": {"bytes": repr(PDF_BYTES)}}}]
+    })
+
+    assert span.inputs["content"][0]["document"]["source"]["bytes"].startswith(
+        "mlflow-attachment://"
+    )
+    (att,) = span._attachments.values()
+    assert att.content_type == "application/pdf"
+    assert att.content_bytes == PDF_BYTES
+
+
+def test_extracts_bedrock_image_passed_as_raw_bytes():
+    span = _make_live_span()
+    span.set_inputs({
+        "content": [{"image": {"format": "png", "source": {"bytes": repr(PNG_BYTES)}}}]
+    })
+
+    assert span.inputs["content"][0]["image"]["source"]["bytes"].startswith("mlflow-attachment://")
+    (att,) = span._attachments.values()
+    assert att.content_type == "image/png"
+    assert att.content_bytes == PNG_BYTES
 
 
 # --- Gemini inline_data pattern ---
@@ -965,6 +997,19 @@ def test_uc_trace_keeps_gemini_bytes_repr_that_fits():
 
 
 @pytest.mark.usefixtures("small_inline_budget")
+def test_uc_trace_charges_bedrock_raw_bytes_document_by_its_inline_size():
+    # 150 raw bytes would fit, but their repr is 4 characters per byte.
+    span = _make_live_span(trace_id=UC_TRACE_ID)
+    span.set_inputs({
+        "messages": [{"role": "user", "content": [_bedrock_pdf_block(repr(b"\x00" * 150))]}]
+    })
+
+    data = span.inputs["messages"][0]["content"][0]["document"]["source"]["bytes"]
+    assert data.startswith("[Attachment not stored: application/pdf")
+    assert len(span._attachments) == 0
+
+
+@pytest.mark.usefixtures("small_inline_budget")
 def test_uc_trace_explicit_attachment_warning_mentions_budget():
     span = _make_live_span(trace_id=UC_TRACE_ID)
     with mock.patch("mlflow.entities.span._logger.warning") as mock_warning:
@@ -1049,3 +1094,62 @@ def test_uc_trace_without_media_records_no_counts(uc_trace):
     metadata = _trace_metadata()
     assert TraceMetadataKey.INLINE_MEDIA_COUNT not in metadata
     assert TraceMetadataKey.INLINE_MEDIA_DROPPED_COUNT not in metadata
+
+
+# --- OTLP-only export ---
+
+
+@pytest.fixture
+def otlp_only_exporter(monkeypatch):
+    # Spans go only to an OTLP endpoint, so no MLflow processor runs to store attachments.
+    exporter = InMemorySpanExporter()
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://localhost:4317")
+    monkeypatch.delenv(MLFLOW_TRACE_ENABLE_OTLP_DUAL_EXPORT.name, raising=False)
+    with mock.patch("mlflow.tracing.provider.get_otlp_exporter", return_value=exporter):
+        mlflow.tracing.reset()
+        yield exporter
+    mlflow.tracing.reset()
+
+
+def _exported_attribute(exporter, key):
+    tracer_provider.get().force_flush()
+    (exported,) = exporter.get_finished_spans()
+    return json.loads(exported.attributes[key])
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param(
+            _anthropic_pdf_block(base64.b64encode(PDF_BYTES).decode()), id="anthropic-pdf"
+        ),
+        pytest.param(
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": base64.b64encode(PNG_BYTES).decode(),
+                },
+            },
+            id="anthropic-image",
+        ),
+        pytest.param(_bedrock_pdf_block(base64.b64encode(PDF_BYTES).decode()), id="bedrock-pdf"),
+        pytest.param(_bedrock_pdf_block(repr(PDF_BYTES)), id="bedrock-pdf-raw-bytes"),
+        pytest.param({"type": "image_url", "image_url": {"url": PNG_DATA_URI}}, id="openai-image"),
+    ],
+)
+def test_otlp_only_export_keeps_media_inline(otlp_only_exporter, block):
+    with mlflow.start_span("llm") as span:
+        span.set_inputs({"messages": [{"role": "user", "content": [block]}]})
+
+    inputs = _exported_attribute(otlp_only_exporter, SpanAttributeKey.INPUTS)
+    assert inputs["messages"][0]["content"][0] == block
+
+
+def test_otlp_only_export_inlines_explicit_attachment(otlp_only_exporter):
+    with mlflow.start_span("tool") as span:
+        span.set_outputs({"chart": Attachment(content_type="image/png", content_bytes=PNG_BYTES)})
+
+    outputs = _exported_attribute(otlp_only_exporter, SpanAttributeKey.OUTPUTS)
+    assert outputs["chart"] == PNG_DATA_URI
