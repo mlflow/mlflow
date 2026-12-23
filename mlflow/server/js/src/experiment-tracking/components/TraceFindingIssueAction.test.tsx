@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from '@jest/globals';
-import { act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { rest } from 'msw';
 
@@ -34,7 +33,7 @@ const mount = (assessments?: IssueReferenceAssessment[]) =>
     </QueryClientProvider>,
   );
 
-test('creates an issue only on click and retries a failed evidence write with the same IDs after remounting', async () => {
+test('reuses the Issue and evidence IDs if workspaces are enabled before retrying a failed write', async () => {
   const user = userEvent.setup();
   const issueRequests: { issue_id: string; experiment_id: string; name: string; description: string }[] = [];
   const assessmentRequests: IssueReferenceAssessment[] = [];
@@ -89,33 +88,4 @@ test('creates an issue only on click and retries a failed evidence write with th
   expect(await screen.findByRole('link', { name: 'View issue' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Track issue' })).not.toBeInTheDocument();
   expect(issueRequests).toHaveLength(2);
-});
-
-test('opens the original Issue from a workspace-dependent reference after enabling the default workspace', async () => {
-  const originalIssueId = 'iss-00000000000000000000000000000001';
-  const timestamp = '2026-12-20T00:00:00.000Z';
-  mount([
-    {
-      assessment_id: 'a-existing',
-      assessment_name: originalIssueId,
-      trace_id: 'tr-test',
-      span_id: 'span-test',
-      source: { source_type: 'CODE', source_id: 'mlflow.trace_analysis' },
-      issue: { issue_name: description },
-      rationale: description,
-      create_time: timestamp,
-      last_update_time: timestamp,
-    },
-  ]);
-
-  const link = await screen.findByRole('link', { name: 'View issue' });
-  expect(link).toHaveAttribute('href', expect.stringContaining(`selectedIssueId=${originalIssueId}`));
-
-  act(() => setActiveWorkspace('default'));
-
-  expect(screen.getByRole('link', { name: 'View issue' })).toHaveAttribute(
-    'href',
-    expect.stringContaining(`selectedIssueId=${originalIssueId}`),
-  );
-  expect(screen.queryByRole('button', { name: 'Track issue' })).not.toBeInTheDocument();
 });

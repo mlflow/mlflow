@@ -48,16 +48,12 @@ export function TraceFindingIssueAction({
   ).replace(/-/g, '');
   const issueId = `iss-${id}`;
   const assessmentId = `a-${id}`;
-  const trackedIssue = assessments?.find(
+  const tracked = assessments?.some(
     (assessment) =>
       assessment.valid !== false &&
       assessment.span_id === spanId &&
       isIssueReferenceAssessment(assessment) &&
-      (assessment.assessment_name === issueId ||
-        // Older references used the workspace in the ID. Keep opening the Issue they saved.
-        (assessment.source.source_type === 'CODE' &&
-          assessment.source.source_id === INTERNAL_ASSESSMENT_TRACE_ANALYSIS &&
-          assessment.rationale === description)),
+      assessment.assessment_name === issueId,
   );
   const name = Array.from(description).slice(0, 250).join('');
   const track = useMutation({
@@ -130,11 +126,8 @@ export function TraceFindingIssueAction({
   if (serverInfo?.store_type !== 'SqlStore') {
     return null;
   }
-  return trackedIssue || track.isSuccess ? (
-    <Link
-      componentId="mlflow.trace-analysis.view-issue"
-      to={getIssueDetailsHref(experimentId, { id: trackedIssue?.assessment_name ?? issueId, name })}
-    >
+  return tracked || track.isSuccess ? (
+    <Link componentId="mlflow.trace-analysis.view-issue" to={getIssueDetailsHref(experimentId, { id: issueId, name })}>
       <FormattedMessage defaultMessage="View issue" description="Link to an Issue tracked from an AI trace finding" />
     </Link>
   ) : (
