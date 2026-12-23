@@ -334,7 +334,7 @@ describe('Artifact page, artifact files rendering integration test', () => {
     const fetchModel = jest.spyOn(FetchUtils, 'fetchAPI').mockResolvedValue({
       model: { info: { model_id: modelId, name: 'Forecast model', experiment_id: 'test-experiment-id' } },
     });
-    const listModelArtifacts = jest.spyOn(MlflowService, 'listArtifactsLoggedModel').mockResolvedValue({});
+    const listModelArtifacts = jest.spyOn(MlflowService, 'listArtifactsLoggedModel').mockClear().mockResolvedValue({});
     const linkedPath = 'reports/model notes:%#.txt';
     const reports = new ArtifactNode(false, { path: 'reports', is_dir: true }, undefined);
     reports.setChildren([{ path: linkedPath, is_dir: false, file_size: 20 }]);
@@ -413,8 +413,9 @@ describe('Artifact page, artifact files rendering integration test', () => {
       );
     } else {
       expect(await screen.findByText('Select a file to preview')).toBeVisible();
+      const modelButton = await screen.findByRole('button', { name: 'Forecast model' });
       expect(listModelArtifacts).not.toHaveBeenCalled();
-      await userEvent.click(screen.getByRole('button', { name: 'Forecast model' }));
+      await userEvent.click(modelButton);
       await userEvent.click(await screen.findByLabelText('reports'));
       await userEvent.click(await screen.findByLabelText('model notes:%#.txt'));
       expect(await screen.findByTitle(linkedPath)).toBeVisible();
