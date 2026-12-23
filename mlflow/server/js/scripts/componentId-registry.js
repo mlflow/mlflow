@@ -2522,6 +2522,8 @@ module.exports = {
   // -- mlflow.trace-analysis --
   "mlflow.trace-analysis.analyze": "",
   "mlflow.trace-analysis.error": "",
+  "mlflow.trace-analysis.track-issue": "",
+  "mlflow.trace-analysis.view-issue": "",
   "mlflow.trace-analysis.view-span": "",
 
   // -- mlflow.trace-assessment-schema --

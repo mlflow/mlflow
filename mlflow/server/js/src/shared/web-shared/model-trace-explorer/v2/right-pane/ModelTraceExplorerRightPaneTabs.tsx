@@ -20,6 +20,7 @@ import {
   getSpanExceptionCount,
   getTraceLevelAssessments,
   hasSpanContent,
+  isV3ModelTraceInfo,
 } from '../ModelTraceExplorer.utils';
 import { ModelTraceExplorerBadge } from '../../ModelTraceExplorerBadge';
 import ModelTraceExplorerResizablePane from '../ModelTraceExplorerResizablePane';
@@ -337,12 +338,15 @@ function ModelTraceExplorerRightPaneTabsImpl({
       traceAnalysis={traceAnalysis}
     />
   );
+  const traceInfo = isV3ModelTraceInfo(modelTraceInfo) ? modelTraceInfo : undefined;
+  const location = traceInfo?.trace_location;
   const assessmentsPane =
     displayReadOnlyAssessments || selectedNodeComparisonRole ? (
       renderAssessments()
     ) : (
       <TraceAnalysis
         traceId={activeSpan.traceId}
+        experimentId={location?.type === 'MLFLOW_EXPERIMENT' ? location.mlflow_experiment.experiment_id : undefined}
         spans={nodeMap}
         assessments={traceAssessments}
         onSelectSpan={onSelectSpan}

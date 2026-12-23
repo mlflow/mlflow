@@ -12,14 +12,16 @@ import { getActiveWorkspace, useActiveWorkspace } from '../../workspaces/utils/W
 import { SERVER_FEATURE_KEYS, useFeatureEnabled } from '../hooks/useServerInfo';
 import { PlaygroundApi } from '../pages/playground/api';
 import { EndpointSelector } from './EndpointSelector';
+import { TraceFindingIssueAction } from './TraceFindingIssueAction';
 
 type AnalysisSpan = Pick<
   ModelTraceSpanNode,
   'key' | 'title' | 'parentId' | 'type' | 'start' | 'end' | 'inputs' | 'outputs' | 'events' | 'error'
->;
+> & { assessments?: Assessment[] };
 
 interface TraceAnalysisProps {
   traceId: string;
+  experimentId?: string;
   spans: Record<string, AnalysisSpan>;
   assessments?: Assessment[];
   onSelectSpan?: (spanId: string) => void;
@@ -170,6 +172,7 @@ const gatewayDisabledMessage = (
 
 function GatewayTraceAnalysis({
   traceId,
+  experimentId,
   spans,
   onSelectSpan,
   renderAssessments,
@@ -364,6 +367,15 @@ function GatewayTraceAnalysis({
                       />
                     </Button>
                   </div>
+                )}
+                {experimentId && result.saved && (
+                  <TraceFindingIssueAction
+                    experimentId={experimentId}
+                    traceId={traceId}
+                    spanId={spanId}
+                    description={description}
+                    assessments={spans[spanId]?.assessments}
+                  />
                 )}
               </li>
             ))}
