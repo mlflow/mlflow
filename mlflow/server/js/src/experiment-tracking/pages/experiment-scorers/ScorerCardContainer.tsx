@@ -144,7 +144,10 @@ const ScorerCardContainer: React.FC<ScorerCardContainerProps> = ({
                   description: 'Accessible name for the judge version selector',
                 })}
                 value={String(displayedScorer.version)}
-                onChange={({ target }) => setSelectedVersion(Number(target.value))}
+                onChange={({ target }) => {
+                  const version = Number(target.value);
+                  setSelectedVersion(version === currentVersion ? undefined : version);
+                }}
               >
                 <SimpleSelectOption value={String(currentVersion)}>
                   <FormattedMessage
