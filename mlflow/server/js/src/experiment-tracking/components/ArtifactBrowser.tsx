@@ -1,6 +1,7 @@
 import { useState, type ComponentProps, type ReactNode } from 'react';
 import { Button, ChevronDownIcon, ChevronRightIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import ArtifactPage from './ArtifactPage';
+import { useSelectedArtifactBySearchParam } from './run-page/hooks/useSelectedArtifactBySearchParam';
 
 export interface ArtifactBrowserSource {
   id: string;
@@ -8,26 +9,66 @@ export interface ArtifactBrowserSource {
   artifactPageProps: ComponentProps<typeof ArtifactPage>;
 }
 
-export const ArtifactBrowser = ({
-  sections,
-  defaultSourceId,
-  useAutoHeight,
-}: {
+export const SingleSourceArtifactBrowser = ({ id, ...props }: ComponentProps<typeof ArtifactPage> & { id: string }) => {
+  const [linkedArtifact, setSelectedArtifact, revision] = useSelectedArtifactBySearchParam();
+  const initialPath = linkedArtifact?.sourceId === id ? linkedArtifact.artifactPath : undefined;
+
+  return (
+    <ArtifactPage
+      key={revision}
+      {...props}
+      selectedArtifactPath={initialPath}
+      onArtifactSelect={(path) => setSelectedArtifact(id, path)}
+    />
+  );
+};
+
+type ArtifactBrowserProps = {
   sections: { id: string; heading: ReactNode; sources: ArtifactBrowserSource[] }[];
   defaultSourceId: string;
   useAutoHeight?: boolean;
+};
+
+export const ArtifactBrowser = (props: ArtifactBrowserProps) => {
+  const [linkedArtifact, setSelectedArtifact, revision] = useSelectedArtifactBySearchParam();
+  const initialArtifact = props.sections.some(({ sources }) =>
+    sources.some(({ id }) => id === linkedArtifact?.sourceId),
+  )
+    ? linkedArtifact
+    : undefined;
+  return (
+    <ArtifactBrowserContent
+      key={revision}
+      {...props}
+      initialArtifact={initialArtifact}
+      setSelectedArtifact={setSelectedArtifact}
+    />
+  );
+};
+
+const ArtifactBrowserContent = ({
+  sections,
+  defaultSourceId,
+  useAutoHeight,
+  initialArtifact,
+  setSelectedArtifact,
+}: ArtifactBrowserProps & {
+  initialArtifact?: { sourceId: string; artifactPath: string };
+  setSelectedArtifact: (sourceId: string, path: string) => void;
 }) => {
   const { theme } = useDesignSystemTheme();
+  const linkedSourceId = initialArtifact?.sourceId;
+  const defaultPreviewSourceId = linkedSourceId ?? defaultSourceId;
   const [previewContainer, setPreviewContainer] = useState<HTMLDivElement | null>(null);
   const [activeSourceId, setActiveSourceId] = useState<string>();
   // Keep a visited source mounted so closing its tree preserves its expansion and preview.
   const [openSources, setOpenSources] = useState<Partial<Record<string, boolean>>>({});
-  const isSourceOpen = (id: string) => openSources[id] ?? id === defaultSourceId;
+  const isSourceOpen = (id: string) => openSources[id] ?? (id === defaultSourceId || id === linkedSourceId);
 
   const toggleSource = (id: string) => {
     const open = isSourceOpen(id);
     setOpenSources((current) => ({ [defaultSourceId]: true, ...current, [id]: !open }));
-    setActiveSourceId((current) => current ?? defaultSourceId);
+    setActiveSourceId((current) => current ?? defaultPreviewSourceId);
   };
 
   return (
@@ -56,14 +97,18 @@ export const ArtifactBrowser = ({
                 >
                   <Typography.Text ellipsis>{name}</Typography.Text>
                 </Button>
-                {(id === defaultSourceId || id in openSources) && (
+                {(isSourceOpen(id) || id in openSources) && (
                   <div hidden={!isSourceOpen(id)} css={{ paddingLeft: theme.spacing.sm }}>
                     <ArtifactPage
                       {...artifactPageProps}
+                      selectedArtifactPath={id === initialArtifact?.sourceId ? initialArtifact.artifactPath : undefined}
+                      onArtifactSelect={(path) => {
+                        setActiveSourceId(id);
+                        setSelectedArtifact(id, path);
+                      }}
                       sourceView={{
-                        previewContainer: (activeSourceId ?? defaultSourceId) === id ? previewContainer : null,
-                        useRouteArtifactPath: id === defaultSourceId,
-                        onSelect: () => setActiveSourceId(id),
+                        previewContainer: (activeSourceId ?? defaultPreviewSourceId) === id ? previewContainer : null,
+                        useRouteArtifactPath: !initialArtifact && id === defaultSourceId,
                       }}
                     />
                   </div>

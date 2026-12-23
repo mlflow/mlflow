@@ -82,6 +82,7 @@ type ArtifactViewImplProps = DesignSystemHocProps & {
   entityTags?: Partial<KeyValueEntity>[];
   multipartDownloadsEnabled?: boolean;
   sourceView?: ArtifactBrowserSourceView;
+  onArtifactSelect?: (path: string) => void;
 
   /**
    * If true, the artifact browser will try to use all available height
@@ -395,7 +396,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
   ) => {
     const { id, loading } = dataNode;
 
-    this.props.sourceView?.onSelect(id);
+    this.props.onArtifactSelect?.(id);
     const usingLoggedModels = this.props.isLoggedModelsMode;
 
     const newRequestedNodeIds = new Set(this.state.requestedNodeIds);

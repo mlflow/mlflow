@@ -34,6 +34,8 @@ type ArtifactPageImplProps = {
   experimentId: string;
   runUuid?: string;
   initialSelectedArtifactPath?: string;
+  selectedArtifactPath?: string;
+  onArtifactSelect?: (path: string) => void;
   artifactRootUri?: string;
   apis: any;
   listArtifactsApi: (...args: any[]) => any;
@@ -279,7 +281,7 @@ const mapStateToProps = (state: any, ownProps: ArtifactPageOwnProps & WithRouter
     ownProps.artifactRootUri ?? (ownProps.isLoggedModelsMode ? undefined : getArtifactRootUri(runUuid, state));
 
   // Autoselect most recently created logged model
-  let selectedPath = initialSelectedArtifactPath;
+  let selectedPath = ownProps.selectedArtifactPath ?? initialSelectedArtifactPath;
   if (!selectedPath) {
     const loggedModelPaths = getLoggedModelPathsFromTags(ownProps.runTags ?? {});
     if (loggedModelPaths.length > 0) {

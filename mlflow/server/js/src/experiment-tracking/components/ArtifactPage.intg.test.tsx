@@ -14,6 +14,7 @@ import { IntlProvider } from 'react-intl';
 import userEvent from '@testing-library/user-event';
 import { getArtifactContent, getArtifactBytesContent } from '../../common/utils/ArtifactUtils';
 import { TestRouter, testRoute } from '../../common/utils/RoutingTestUtils';
+import { useLocation, useNavigate } from '../../common/utils/RoutingUtils';
 import { MLFLOW_LOGGED_ARTIFACTS_TAG } from '../constants';
 import Utils from '../../common/utils/Utils';
 import { Services } from '../../model-registry/services';
@@ -325,6 +326,113 @@ describe('Artifact page, artifact files rendering integration test', () => {
     await userEvent.click(screen.getByText('run-notes.txt'));
     expect(await screen.findByTitle('run-notes.txt')).toBeVisible();
     expect(await findTreeNode('model-notes.txt')).toBeVisible();
+  });
+
+  it.each(['unknown', 'm-test'])('browses run and model artifacts with linked source %s', async (linkedSource) => {
+    const runUuid = 'test-run-uuid';
+    const modelId = 'm-test';
+    const fetchModel = jest.spyOn(FetchUtils, 'fetchAPI').mockResolvedValue({
+      model: { info: { model_id: modelId, name: 'Forecast model', experiment_id: 'test-experiment-id' } },
+    });
+    const listModelArtifacts = jest.spyOn(MlflowService, 'listArtifactsLoggedModel').mockClear().mockResolvedValue({});
+    const linkedPath = 'reports/model notes:%#.txt';
+    const reports = new ArtifactNode(false, { path: 'reports', is_dir: true }, undefined);
+    reports.setChildren([{ path: linkedPath, is_dir: false, file_size: 20 }]);
+    const rootWithFile = (path: string) =>
+      new ArtifactNode(true, undefined, {
+        [path]: new ArtifactNode(false, { path, is_dir: false, file_size: 20 }, undefined),
+      });
+    const state: DeepPartial<ReduxState> = {
+      apis: alwaysFulfilledResponseApiStub,
+      entities: {
+        modelVersionsByModel: {},
+        artifactRootUriByRunUuid: {},
+        artifactsByRunUuid: {
+          [runUuid]: rootWithFile('run-notes.txt'),
+          [modelId]: new ArtifactNode(true, undefined, { reports }),
+        },
+      },
+    };
+    mockArtifactRetrieval('artifact content');
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { cacheTime: 0 } } });
+    const LocationSearch = () => {
+      const { search } = useLocation();
+      const navigate = useNavigate();
+      return (
+        <>
+          <output aria-label="Current search">{search}</output>
+          <button
+            type="button"
+            onClick={() =>
+              navigate(`/artifacts?${new URLSearchParams({ selectedArtifact: `${modelId}:${linkedPath}` })}`)
+            }
+          >
+            Open model artifact link
+          </button>
+        </>
+      );
+    };
+    const initialSearch = new URLSearchParams({ workspace: 'team-a' });
+    if (linkedSource) initialSearch.set('selectedArtifact', `${linkedSource}:${linkedPath}`);
+    render(
+      <RunViewArtifactTab
+        runUuid={runUuid}
+        experimentId="test-experiment-id"
+        runTags={{}}
+        runOutputs={{
+          __typename: 'MlflowRunOutputs',
+          modelOutputs: [{ __typename: 'MlflowModelOutput', modelId, step: '0' }],
+        }}
+      />,
+      {
+        wrapper: ({ children }) => (
+          <TestRouter
+            initialEntries={[`/artifacts?${initialSearch}`]}
+            routes={[
+              testRoute(
+                <DesignSystemProvider>
+                  <IntlProvider locale="en">
+                    <QueryClientProvider client={queryClient}>
+                      <MockedReduxStoreProvider state={state}>{children}</MockedReduxStoreProvider>
+                    </QueryClientProvider>
+                    <LocationSearch />
+                  </IntlProvider>
+                </DesignSystemProvider>,
+              ),
+            ]}
+          />
+        ),
+      },
+    );
+
+    if (linkedSource === modelId) {
+      expect(await screen.findByTitle(linkedPath)).toBeVisible();
+      expect(listModelArtifacts).toHaveBeenCalledWith(
+        expect.objectContaining({ loggedModelId: modelId, path: 'reports' }),
+      );
+    } else {
+      expect(await screen.findByText('Select a file to preview')).toBeVisible();
+      const modelButton = await screen.findByRole('button', { name: 'Forecast model' });
+      expect(listModelArtifacts).not.toHaveBeenCalled();
+      await userEvent.click(modelButton);
+      await userEvent.click(await screen.findByLabelText('reports'));
+      await userEvent.click(await screen.findByLabelText('model notes:%#.txt'));
+      expect(await screen.findByTitle(linkedPath)).toBeVisible();
+    }
+    expect(fetchModel).toHaveBeenCalledWith(expect.stringContaining(`/logged-models/${modelId}`));
+    expect(screen.queryByTitle('run-notes.txt')).not.toBeInTheDocument();
+    expect(listModelArtifacts).toHaveBeenCalledWith(expect.objectContaining({ loggedModelId: modelId }));
+
+    await userEvent.click(screen.getByLabelText('run-notes.txt'));
+    expect(await screen.findByTitle('run-notes.txt')).toBeVisible();
+    expect(screen.getByLabelText('model notes:%#.txt')).toBeVisible();
+    const currentSearch = new URLSearchParams(screen.getByLabelText('Current search').textContent ?? '');
+    expect(currentSearch.get('selectedArtifact')).toBe(`${runUuid}:run-notes.txt`);
+    expect(currentSearch.get('workspace')).toBe('team-a');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open model artifact link' }));
+    expect(await screen.findByTitle(linkedPath)).toBeVisible();
   });
 
   it('renders the model signature from the legacy folder and the MLmodel file', async () => {
