@@ -5900,6 +5900,37 @@ def _set_review_queue_item_assignees():
 
 @catch_mlflow_exception
 @_disable_if_artifacts_only
+def _auto_assign_review_queue_items():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise MlflowException.invalid_parameter_value("Expected a JSON object.")
+    _validate_request_json_with_schema(
+        body,
+        {
+            "queue_id": [_assert_required, _assert_string],
+            "strategy": [_assert_required, _assert_string],
+            "assignees_per_item": [_assert_required],
+            "candidates": [_assert_array, _assert_item_type_string],
+            "item_ids": [_assert_array, _assert_item_type_string],
+            "validate_only": [_assert_bool],
+        },
+        proto_parsing_succeeded=None,
+    )
+    items = _get_tracking_store().auto_assign_review_queue_items(
+        body["queue_id"],
+        strategy=body["strategy"],
+        assignees_per_item=body["assignees_per_item"],
+        candidates=body.get("candidates"),
+        item_ids=body.get("item_ids"),
+        validate_only=body.get("validate_only", False),
+    )
+    return jsonify({
+        "items": [{"item_id": item.item_id, "assignees": item.assignees} for item in items]
+    })
+
+
+@catch_mlflow_exception
+@_disable_if_artifacts_only
 def _set_review_queue_item_status():
     from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 
@@ -8887,6 +8918,10 @@ def get_endpoints(get_handler=get_handler):
         + [
             (path, _set_review_queue_item_assignees, ["POST"])
             for path in _get_paths("/mlflow/review-queues/items/set-assignees", version=3)
+        ]
+        + [
+            (path, _auto_assign_review_queue_items, ["POST"])
+            for path in _get_paths("/mlflow/review-queues/items/auto-assign", version=3)
         ]
         + get_service_endpoints(ModelRegistryService, get_handler)
         + get_service_endpoints(MlflowArtifactsService, get_handler)
