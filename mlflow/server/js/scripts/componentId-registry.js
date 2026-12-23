@@ -1210,6 +1210,11 @@ module.exports = {
   "mlflow.experiment-review-queue.empty-state-manage-questions": "",
   "mlflow.experiment-review-queue.empty-state-new-queue": "",
   "mlflow.experiment-review-queue.focused-review.custom-view-selector": "",
+  "mlflow.experiment-review-queue.item-assignees.error": "",
+  "mlflow.experiment-review-queue.item-assignees.modal": "",
+  "mlflow.experiment-review-queue.item-assignees.reviewers": "",
+  "mlflow.experiment-review-queue.list.assignees-header": "",
+  "mlflow.experiment-review-queue.list.edit-assignees": "",
   "mlflow.experiment-review-queue.sidebar.search": "",
 
   // -- mlflow.experiment-scorers --

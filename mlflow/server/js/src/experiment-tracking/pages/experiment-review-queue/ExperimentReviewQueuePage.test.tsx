@@ -38,6 +38,7 @@ const makeItem = (itemId: string, queueId = 'rq-1'): ReviewQueueItem => ({
   last_update_time_ms: 1,
 });
 
+let mockReviewItems: ReviewQueueItem[];
 let mockReviewQueues: ReviewQueue[] = [queue];
 let mockLabelSchemas: LabelSchema[] = [];
 let mockPersonalReview: {
@@ -50,7 +51,7 @@ jest.mock('./hooks/useListReviewQueuesQuery', () => ({
   useListReviewQueuesQuery: () => ({ reviewQueues: mockReviewQueues, isLoading: false }),
 }));
 jest.mock('./hooks/useListReviewQueueItemsQuery', () => ({
-  useListReviewQueueItemsQuery: () => ({ items: [makeItem('tr-1'), makeItem('tr-2')], isLoading: false }),
+  useListReviewQueueItemsQuery: () => ({ items: mockReviewItems, isLoading: false }),
 }));
 jest.mock('../../components/label-schemas', () => ({
   ...jest.requireActual<typeof import('../../components/label-schemas')>('../../components/label-schemas'),
@@ -161,6 +162,7 @@ describe('ExperimentReviewQueuePage', () => {
   beforeEach(() => {
     mockCanEdit = true;
     mockReviewQueues = [queue];
+    mockReviewItems = [makeItem('tr-1'), makeItem('tr-2')];
     mockLabelSchemas = [];
     mockPersonalReview = { sourceQueues: [], rows: [], isLoading: false, failedSourceNames: [] };
     windowOpen.mockClear();
@@ -185,6 +187,21 @@ describe('ExperimentReviewQueuePage', () => {
     // The provider (and the chosen saved view it holds) is not remounted by item navigation.
     expect(mockProviderMounts).toHaveBeenCalledTimes(1);
   });
+
+  it.each([false, true])(
+    'skips items assigned to another reviewer when starting review (deep link: %s)',
+    async (deepLink) => {
+      mockReviewItems = [
+        { ...makeItem('tr-1'), assignees: ['bob'] },
+        { ...makeItem('tr-2'), assignees: ['alice'] },
+      ];
+      renderPage(`?selectedQueueId=rq-1${deepLink ? '&startReview=true' : ''}`);
+      if (!deepLink) {
+        await userEvent.click(await screen.findByRole('button', { name: 'Start review' }));
+      }
+      expect(await screen.findByText('focused tr-2 in default mode')).toBeInTheDocument();
+    },
+  );
 
   it('does not load saved views for the queue list', async () => {
     renderPage('?selectedQueueId=rq-1');

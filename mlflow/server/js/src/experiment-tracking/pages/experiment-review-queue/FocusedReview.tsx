@@ -151,6 +151,8 @@ export const FocusedReview = ({
   completedBy,
   isSettingStatus,
   canReview,
+  assignedToAnotherReviewer,
+  isAvailableForReview,
   traceViewDisplayMode = 'default',
   onTraceViewDisplayModeChange,
   onCreateCustomView,
@@ -181,6 +183,8 @@ export const FocusedReview = ({
   onCreateCustomView?: () => void;
   /** Self-assign action; shown to a manager viewing a queue they aren't in. */
   onAssignSelf?: () => void;
+  assignedToAnotherReviewer?: boolean;
+  isAvailableForReview?: (item: ReviewQueueItem) => boolean;
   isAssigningSelf?: boolean;
   onBack: () => void;
   onSelect: (itemId: string) => void;
@@ -313,7 +317,12 @@ export const FocusedReview = ({
   const pendingCandidates = items
     .slice(currentIndex + 1)
     .concat(items.slice(0, Math.max(currentIndex, 0)))
-    .filter((candidate) => getItemKey(candidate) !== currentKey && candidate.status === 'PENDING');
+    .filter(
+      (candidate) =>
+        getItemKey(candidate) !== currentKey &&
+        candidate.status === 'PENDING' &&
+        (isAvailableForReview?.(candidate) ?? true),
+    );
   const nextPendingItemId = pendingCandidates[0] ? getItemKey(pendingCandidates[0]) : undefined;
 
   const showSubmitError = (e: unknown) =>
@@ -749,10 +758,17 @@ export const FocusedReview = ({
                   componentId={`${CID}.not-assigned`}
                   type="info"
                   closable={false}
-                  message={intl.formatMessage({
-                    defaultMessage: "You're not assigned to this queue, so you can't submit reviews here.",
-                    description: 'Review focused view: viewing a queue the reviewer is not assigned to',
-                  })}
+                  message={
+                    assignedToAnotherReviewer
+                      ? intl.formatMessage({
+                          defaultMessage: 'This item is assigned to another reviewer.',
+                          description: 'Review focused view: item is assigned to someone else',
+                        })
+                      : intl.formatMessage({
+                          defaultMessage: "You're not assigned to this queue, so you can't submit reviews here.",
+                          description: 'Review focused view: viewing a queue the reviewer is not assigned to',
+                        })
+                  }
                 />
                 {onAssignSelf && (
                   <Button
