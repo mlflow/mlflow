@@ -237,9 +237,11 @@ export const ReviewQueueList = ({
   const itemIds = new Set(items.map((item) => item.item_id));
   const selected = new Set([...selection].filter((id) => itemIds.has(id)));
   if (selected.size !== selection.size) setSelected(selected);
+  const overAssignmentLimit = selected.size > 100;
   const selectionAnchor = useRef<string>();
   const selectable = Boolean(onRemoveItems);
   const [editingAssignees, setEditingAssignees] = useState<ReviewQueueItem>();
+  const [bulkAssign, setBulkAssign] = useState<{ queueId: string; itemIds: string[]; operation: 'add' | 'remove' }>();
   const [autoAssign, setAutoAssign] = useState<{ queueId: string; itemIds?: string[] }>();
   const queueId = items[0]?.queue_id;
   const canAutoAssign = canAssignItems && Boolean(queueReviewers?.length) && items.length > 0;
@@ -586,10 +588,60 @@ export const ReviewQueueList = ({
             </DropdownMenu.Root>
           )}
           {canAutoAssign && queueId && selected.size > 0 && (
+            <DropdownMenu.Root>
+              <Tooltip
+                componentId="mlflow.experiment-review-queue.list.bulk-assign-limit"
+                content={
+                  overAssignmentLimit && (
+                    <FormattedMessage
+                      defaultMessage="Select up to 100 traces to edit assignees."
+                      description="Review queue selection limit for editing assignees"
+                    />
+                  )
+                }
+              >
+                {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard access to the disabled action tooltip. */}
+                <span tabIndex={overAssignmentLimit ? 0 : undefined}>
+                  <DropdownMenu.Trigger asChild>
+                    <Button
+                      componentId="mlflow.experiment-review-queue.list.bulk-assign"
+                      disabled={overAssignmentLimit}
+                    >
+                      <FormattedMessage
+                        defaultMessage="Edit selected assignees"
+                        description="Open the selected-item reviewer actions"
+                      />
+                    </Button>
+                  </DropdownMenu.Trigger>
+                </span>
+              </Tooltip>
+              <DropdownMenu.Content align="end">
+                <DropdownMenu.Item
+                  componentId="mlflow.experiment-review-queue.list.bulk-add-assignees"
+                  onClick={() => setBulkAssign({ queueId, itemIds: [...selected], operation: 'add' })}
+                >
+                  <FormattedMessage
+                    defaultMessage="Add assignees"
+                    description="Add reviewers to selected review queue items"
+                  />
+                </DropdownMenu.Item>
+                <DropdownMenu.Item
+                  componentId="mlflow.experiment-review-queue.list.bulk-remove-assignees"
+                  onClick={() => setBulkAssign({ queueId, itemIds: [...selected], operation: 'remove' })}
+                >
+                  <FormattedMessage
+                    defaultMessage="Remove assignees"
+                    description="Remove reviewers from selected review queue items"
+                  />
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+          )}
+          {canAutoAssign && queueId && selected.size > 0 && (
             <Tooltip
               componentId="mlflow.experiment-review-queue.list.auto-assign-limit"
               content={
-                selected.size > 100 && (
+                overAssignmentLimit && (
                   <FormattedMessage
                     defaultMessage="Select up to 100 traces, or choose Auto-assign items in queue settings to assign across the whole queue."
                     description="Review queue selection limit and alternative queue-wide action"
@@ -597,10 +649,11 @@ export const ReviewQueueList = ({
                 )
               }
             >
-              <span tabIndex={selected.size > 100 ? 0 : undefined}>
+              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard access to the disabled action tooltip. */}
+              <span tabIndex={overAssignmentLimit ? 0 : undefined}>
                 <Button
                   componentId="mlflow.experiment-review-queue.list.auto-assign-selected"
-                  disabled={selected.size > 100}
+                  disabled={overAssignmentLimit}
                   onClick={() => setAutoAssign({ queueId, itemIds: [...selected] })}
                 >
                   <FormattedMessage
@@ -778,9 +831,16 @@ export const ReviewQueueList = ({
       )}
       {editingAssignees && queueReviewers && (
         <ReviewQueueItemAssigneesModal
-          item={editingAssignees}
+          target={{ item: editingAssignees }}
           reviewers={queueReviewers}
           onClose={() => setEditingAssignees(undefined)}
+        />
+      )}
+      {bulkAssign && queueReviewers && (
+        <ReviewQueueItemAssigneesModal
+          target={{ ...bulkAssign, itemIds: bulkAssign.itemIds.filter((id) => itemIds.has(id)) }}
+          reviewers={queueReviewers}
+          onClose={() => setBulkAssign(undefined)}
         />
       )}
     </div>
