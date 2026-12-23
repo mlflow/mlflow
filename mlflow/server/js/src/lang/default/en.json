@@ -13283,6 +13283,10 @@
     "defaultMessage": "Local providers",
     "description": "Provider picker section label for assistant providers that run through a local CLI or local server"
   },
+  "c6X5nW": {
+    "defaultMessage": "Recorded LLM cost in USD, summed across traces for session rows",
+    "description": "Tooltip description for the Cost column in the traces table"
+  },
   "c78liw": {
     "defaultMessage": "YAML",
     "description": "Label for the YAML render mode dropdown item in the model trace explorer inputs/outputs section"
