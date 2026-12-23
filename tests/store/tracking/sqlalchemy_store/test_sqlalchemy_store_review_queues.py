@@ -2,6 +2,7 @@ import time
 from unittest import mock
 
 import pytest
+from sqlalchemy import Delete, event
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1317,3 +1318,22 @@ def test_bulk_modify_review_queue_item_assignees_is_atomic_and_idempotent(store)
             ["bob"],
             ["bob", "cara", "dan", "el", "farah"],
         ]
+
+    deletes = []
+
+    def capture_delete(_conn, statement, *_args):
+        if isinstance(statement, Delete):
+            deletes.append(statement)
+
+    event.listen(store.engine, "before_execute", capture_delete)
+    try:
+        store.modify_review_queue_item_assignees(
+            queue.queue_id, item_ids=item_ids, assignees=["bob"], operation="remove"
+        )
+    finally:
+        event.remove(store.engine, "before_execute", capture_delete)
+
+    assert len(deletes) == 1
+    assert {
+        item.item_id: item.assignees for item in store.list_review_queue_items(queue.queue_id)
+    } == {"tr-1": [], "tr-2": ["cara", "dan", "el", "farah"]}

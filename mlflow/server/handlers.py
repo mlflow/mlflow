@@ -5906,6 +5906,8 @@ def _set_review_queue_item_assignees():
             "items": [{"item_id": item.item_id, "assignees": item.assignees} for item in items]
         })
 
+    if "operation" in body:
+        raise MlflowException.invalid_parameter_value("operation requires item_ids.")
     _validate_request_json_with_schema(
         body,
         {

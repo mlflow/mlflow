@@ -495,6 +495,27 @@ def test_set_item_assignees_allows_replace_and_clear(assignees):
     assert response.get_json() == {"assignees": assignees}
 
 
+@pytest.mark.parametrize("operation", ["add", "remove", None])
+def test_set_item_assignees_rejects_operation_for_single_item(operation):
+    with (
+        Flask(__name__).test_request_context(
+            method="POST",
+            json={
+                "queue_id": "rq-1",
+                "item_id": "tr-1",
+                "assignees": ["bob"],
+                "operation": operation,
+            },
+        ),
+        mock.patch(f"{_BASE_PATCH}._get_tracking_store") as mock_store,
+    ):
+        response = _set_review_queue_item_assignees()
+
+    assert response.status_code == 400
+    assert response.get_json()["message"] == "operation requires item_ids."
+    mock_store.assert_not_called()
+
+
 def test_set_item_assignees_requires_explicit_assignees():
     with (
         Flask(__name__).test_request_context(

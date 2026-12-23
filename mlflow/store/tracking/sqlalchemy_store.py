@@ -7116,6 +7116,7 @@ class SqlAlchemyStore(
                 )
 
             result = [by_id[item_id] for item_id in item_ids]
+            removed_users = set()
             for item in result:
                 before = set(item.assignees)
                 if operation == "add":
@@ -7129,18 +7130,22 @@ class SqlAlchemyStore(
                         "An item can have at most 5 assignees."
                     )
 
-                item_id = item.item_id
-                if removed := before - after:
-                    session.query(SqlReviewQueueItemAssignee).filter(
-                        SqlReviewQueueItemAssignee.queue_id == queue_id,
-                        SqlReviewQueueItemAssignee.item_id == item_id,
-                        SqlReviewQueueItemAssignee.user_id.in_(removed),
-                    ).delete(synchronize_session=False)
+                removed_users.update(before - after)
                 session.add_all(
-                    SqlReviewQueueItemAssignee(queue_id=queue_id, item_id=item_id, user_id=user)
+                    SqlReviewQueueItemAssignee(
+                        queue_id=queue_id, item_id=item.item_id, user_id=user
+                    )
                     for user in after - before
                 )
                 item.assignees = sorted(after)
+
+            # Bulk removal targets the same reviewers on every item. Replacement edits one item.
+            if removed_users:
+                session.query(SqlReviewQueueItemAssignee).filter(
+                    SqlReviewQueueItemAssignee.queue_id == queue_id,
+                    SqlReviewQueueItemAssignee.item_id.in_(item_ids),
+                    SqlReviewQueueItemAssignee.user_id.in_(removed_users),
+                ).delete(synchronize_session=False)
             return result
 
     def auto_assign_review_queue_items(

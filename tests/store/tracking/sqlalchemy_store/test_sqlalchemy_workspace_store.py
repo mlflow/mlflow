@@ -3792,6 +3792,15 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
             workspace_tracking_store.set_review_queue_item_assignees(
                 queue_a.queue_id, item_id="tr-a", assignees=[]
             )
+        for operation in ("add", "remove"):
+            with pytest.raises(MlflowException, match="not found") as exc:
+                workspace_tracking_store.modify_review_queue_item_assignees(
+                    queue_a.queue_id,
+                    item_ids=["tr-a", "tr-pending"],
+                    assignees=["alice"],
+                    operation=operation,
+                )
+            assert exc.value.error_code == "RESOURCE_DOES_NOT_EXIST"
         for validate_only in (True, False):
             with pytest.raises(MlflowException, match="not found") as exc:
                 workspace_tracking_store.auto_assign_review_queue_items(
