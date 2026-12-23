@@ -485,7 +485,7 @@ async def make_streaming_response(resp):
 
     if isinstance(resp, AsyncGenerator):
         return StreamingResponse(
-            to_sse_stream(resp),
+            safe_stream(to_sse_stream(resp)),
             media_type="text/event-stream",
         )
     else:

@@ -534,7 +534,7 @@ async def test_fallback_does_not_retry_refused_request_fields(key, operation, st
         else MockAsyncResponse(chat_response())
     )
     with (
-        mock.patch("aiohttp.ClientSession", return_value=mock_client),
+        mock.patch("aiohttp.ClientSession", return_value=mock_client) as mock_session,
         mock.patch("litellm.acompletion") as mock_completion,
     ):
         with pytest.raises(
@@ -544,4 +544,5 @@ async def test_fallback_does_not_retry_refused_request_fields(key, operation, st
 
     assert exc.value.status_code == 400
     mock_completion.assert_not_called()
+    mock_session.assert_not_called()
     mock_client.post.assert_not_called()

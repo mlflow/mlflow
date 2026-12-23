@@ -1,3 +1,4 @@
+import json
 from unittest import mock
 
 import pytest
@@ -13,6 +14,7 @@ from mlflow.gateway.constants import (
     MLFLOW_GATEWAY_CRUD_ROUTE_V3_BASE,
     MLFLOW_GATEWAY_ROUTE_BASE,
 )
+from mlflow.gateway.exceptions import AIGatewayException
 
 from tests.gateway.tools import MockAsyncResponse
 
@@ -297,6 +299,81 @@ def test_dynamic_route():
             }
 
             mock_post.reset_mock()
+
+
+@pytest.fixture
+def litellm_client() -> TestClient:
+    model = {
+        "provider": "litellm",
+        "name": "meta.llama-3.3-70b-instruct",
+        "config": {"litellm_provider": "oci", "litellm_auth_config": {"oci_user": "user"}},
+    }
+    config = GatewayConfig(**{
+        "endpoints": [
+            {"name": "chat", "endpoint_type": "llm/v1/chat", "model": model},
+            {"name": "embeddings", "endpoint_type": "llm/v1/embeddings", "model": model},
+        ]
+    })
+    return TestClient(create_app_from_config(config))
+
+
+@pytest.mark.parametrize("key", ["oci_key_file", "oci_region"])
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        (
+            "/v1/chat/completions",
+            {"model": "chat", "messages": [{"role": "user", "content": "Hi"}]},
+        ),
+        ("/gateway/chat/invocations", {"messages": [{"role": "user", "content": "Hi"}]}),
+        ("/v1/embeddings", {"model": "embeddings", "input": "Hi"}),
+        ("/gateway/embeddings/invocations", {"input": "Hi"}),
+    ],
+)
+def test_refused_request_field_returns_400(litellm_client: TestClient, path, body, key):
+    with (
+        mock.patch("litellm.acompletion") as mock_completion,
+        mock.patch("litellm.aembedding") as mock_embedding,
+    ):
+        resp = litellm_client.post(path, json=body | {key: "caller-value"})
+
+    assert resp.status_code == 400
+    assert resp.json()["detail"].startswith(f"The request must not set '{key}'")
+    mock_completion.assert_not_called()
+    mock_embedding.assert_not_called()
+
+
+@pytest.mark.parametrize("key", ["oci_key_file", "oci_region"])
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("/v1/chat/completions", {"model": "chat"}), ("/gateway/chat/invocations", {})],
+)
+def test_refused_request_field_streams_error_event(litellm_client: TestClient, path, body, key):
+    body = body | {
+        "messages": [{"role": "user", "content": "Hi"}],
+        "stream": True,
+        key: "caller-value",
+    }
+    with mock.patch("litellm.acompletion") as mock_completion:
+        resp = litellm_client.post(path, json=body)
+
+    assert resp.status_code == 200
+    error = json.loads(resp.text.removeprefix("data: "))["error"]
+    assert error["type"] == "AIGatewayRequestRefusedException"
+    assert error["message"].startswith(f"The request must not set '{key}'")
+    mock_completion.assert_not_called()
+
+
+def test_openai_completions_translates_gateway_exception(client: TestClient):
+    with mock.patch(
+        "mlflow.gateway.providers.openai.OpenAIProvider.completions",
+        side_effect=AIGatewayException(status_code=422, detail="Unsupported"),
+    ) as mock_completions:
+        resp = client.post("/v1/completions", json={"model": "completions-gpt4", "prompt": "Hi"})
+
+    assert resp.status_code == 422
+    assert resp.json() == {"detail": "Unsupported"}
+    mock_completions.assert_called_once()
 
 
 def test_create_app_from_env_fails_if_MLFLOW_GATEWAY_CONFIG_is_not_set(monkeypatch):
