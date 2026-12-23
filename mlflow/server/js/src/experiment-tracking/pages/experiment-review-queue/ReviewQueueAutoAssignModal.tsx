@@ -176,7 +176,7 @@ export const ReviewQueueAutoAssignModal = ({
         <ReviewerChecklistCombobox
           componentId="mlflow.experiment-review-queue.auto-assign.reviewers"
           usernames={reviewers}
-          checkedUsers={candidates}
+          checkedUsers={new Set(eligible)}
           triggerValue={eligible}
           disabled={isLoading}
           dropdownZIndex={theme.options.zIndexBase + 100}
