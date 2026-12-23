@@ -291,6 +291,37 @@ def test_query_trace_metrics_by_gateway_caller_is_workspace_scoped(workspace_tra
             ]
 
 
+def test_query_trace_metrics_by_tags_is_workspace_scoped(workspace_tracking_store):
+    regions = {"team-tags-a": "west", "team-tags-b": "east"}
+    experiment_ids = []
+    for workspace, region in regions.items():
+        with WorkspaceContext(workspace):
+            experiment_id = workspace_tracking_store.create_experiment(workspace)
+            experiment_ids.append(experiment_id)
+            _create_trace(
+                workspace_tracking_store,
+                f"trace-{workspace}",
+                experiment_id,
+                tags={"region": region, workspace: "present"},
+            )
+
+    for workspace, region in regions.items():
+        with WorkspaceContext(workspace):
+            for dimension, name, values in (
+                ("tag_key", "tag_key", {"region", workspace}),
+                ("tag_value:region", "tag_value", {region}),
+            ):
+                points = workspace_tracking_store.query_trace_metrics(
+                    experiment_ids=experiment_ids,
+                    view_type=MetricViewType.TRACES,
+                    metric_name=TraceMetricKey.TRACE_COUNT,
+                    aggregations=[MetricAggregation(AggregationType.COUNT)],
+                    dimensions=[dimension],
+                )
+                assert {point.dimensions[name] for point in points} == values
+                assert all(point.values == {"COUNT": 1} for point in points)
+
+
 def test_query_trace_metrics_serves_rollups_only_for_active_workspace(
     workspace_tracking_store, monkeypatch
 ):

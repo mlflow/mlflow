@@ -883,6 +883,10 @@
     "defaultMessage": "Copy link to trace",
     "description": "Tooltip for the share trace button"
   },
+  "0qDO4P": {
+    "defaultMessage": "Tag key",
+    "description": "Trace tag chart key selector"
+  },
   "0qz3z0": {
     "defaultMessage": "Total cost",
     "description": "USD cost row in evaluation run configuration comparison"
@@ -2522,6 +2526,10 @@
   "5m5Oqw": {
     "defaultMessage": "The model stops generating when it produces any of these strings.",
     "description": "Help text under the stop-sequences textarea on the playground parameters panel"
+  },
+  "5pcYaH": {
+    "defaultMessage": "Traces by tag value",
+    "description": "Title of the trace tag chart"
   },
   "5q8DNk": {
     "defaultMessage": "Run sidebar",
@@ -7006,6 +7014,10 @@
   "JGQ5B2": {
     "defaultMessage": "Add",
     "description": "Model registry > model version table > metadata column > 'add' button label"
+  },
+  "JHr/u1": {
+    "defaultMessage": "Too many tag values or time buckets to chart. Narrow the time range or choose a different tag.",
+    "description": "Message shown when the trace tag value chart would be too large"
   },
   "JIHfM/": {
     "defaultMessage": "The prompt changed after the last run, so its reply is not pre-filled. Run the prompt again to pre-fill it.",
@@ -17438,6 +17450,10 @@
   "nYSJgH": {
     "defaultMessage": "Show all parent spans",
     "description": "Checkbox label for a setting that enables showing all parent spans in the trace explorer regardless of filter conditions."
+  },
+  "nYTSPt": {
+    "defaultMessage": "(empty)",
+    "description": "Label for an empty trace tag value in the chart legend"
   },
   "nZeAS6": {
     "defaultMessage": "Add ({count})",
