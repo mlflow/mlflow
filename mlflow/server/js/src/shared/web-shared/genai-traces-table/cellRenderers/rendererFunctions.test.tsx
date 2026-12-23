@@ -41,7 +41,7 @@ test('renders recorded cost, zero, and missing cost in comparison rows', async (
 test('sums recorded session costs independently in grouped comparisons', async () => {
   await renderWithProviders(
     <SessionHeaderCell
-      column={{ id: COST_COLUMN_ID, label: 'Cost', type: TracesTableColumnType.INFO }}
+      column={{ id: COST_COLUMN_ID, label: 'Cost', type: TracesTableColumnType.TRACE_INFO }}
       sessionId="session"
       traces={[makeTrace('turn-1'), makeTrace('turn-2'), makeTrace('missing', { trace_metadata: {} })]}
       otherTraces={[makeTrace('other')]}
