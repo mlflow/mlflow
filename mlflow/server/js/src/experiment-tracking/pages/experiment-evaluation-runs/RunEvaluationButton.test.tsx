@@ -3,7 +3,7 @@ import React from 'react';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { QueryClient, QueryClientProvider } from '@databricks/web-shared/query-client';
 import { renderWithIntl, screen } from '@mlflow/mlflow/src/common/utils/TestUtils.react18';
-import { waitFor } from '@testing-library/react';
+import { fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from '../../../common/utils/RoutingUtils';
 
@@ -142,7 +142,7 @@ describe('RunEvaluationButton', () => {
     expect(await screen.findByRole('dialog', { name: 'Set up an evaluation' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Use code' }));
     await screen.findByRole('dialog', { name: 'Run evaluation with Python' });
-    await user.keyboard('{Escape}');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Done' }), { key: 'Escape', keyCode: 27 });
     expect(screen.queryByRole('dialog', { name: 'Run evaluation with Python' })).not.toBeInTheDocument();
     expect(launcher).toHaveFocus();
   });
