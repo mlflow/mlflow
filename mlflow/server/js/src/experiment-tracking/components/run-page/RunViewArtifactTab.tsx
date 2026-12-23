@@ -8,7 +8,7 @@ import type { KeyValueEntity } from '../../../common/types';
 import ArtifactPage from '../ArtifactPage';
 import { ArtifactBrowser, type ArtifactBrowserSource } from '../ArtifactBrowser';
 import { useMediaQuery } from '@databricks/web-shared/hooks';
-import { compact, uniq } from 'lodash';
+import { compact, countBy, uniq } from 'lodash';
 import { useQueries } from '../../../common/utils/reactQueryHooks';
 import { getLoggedModelQueryOptions } from '../../hooks/logged-models/useGetLoggedModelQuery';
 import type { UseGetRunQueryResponseInputs, UseGetRunQueryResponseOutputs } from './hooks/useGetRunQuery';
@@ -63,6 +63,17 @@ export const RunViewArtifactTab = ({
     ];
   });
 
+  const steps = new Map(runOutputs?.modelOutputs?.map(({ modelId, step }) => [modelId, step]));
+  const names = countBy(modelSources, 'name');
+  const checkpoints = countBy(modelSources, ({ id, name }) => JSON.stringify([name, steps.get(id)]));
+  const labeledModelSources = modelSources.map((source) => {
+    const { id, name } = source;
+    if (names[name] < 2) return source;
+    const step = steps.get(id);
+    const label = step != null && checkpoints[JSON.stringify([name, step])] === 1 ? `#${step}` : id;
+    return { ...source, name: `${label} · ${name}` };
+  });
+
   const rootArtifact = useSelector((state: ReduxState) => getArtifacts(runUuid, state));
   const firstOutputId = runOutputs?.modelOutputs?.[0]?.modelId;
   const defaultModelSource =
@@ -95,7 +106,7 @@ export const RunViewArtifactTab = ({
                         description="Artifact browser section for models related to a run"
                       />
                     ),
-                    sources: modelSources,
+                    sources: labeledModelSources,
                   },
                 ]
               : []),
