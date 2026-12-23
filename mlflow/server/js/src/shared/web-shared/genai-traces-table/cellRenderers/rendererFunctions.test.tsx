@@ -5,8 +5,9 @@ import { useDesignSystemTheme } from '@databricks/design-system';
 import { useIntl } from '@databricks/i18n';
 
 import { traceInfoCellRenderer } from './rendererFunctions';
+import { SessionHeaderCell } from './SessionHeaderCellRenderers';
 import { COST_COLUMN_ID } from '../hooks/useTableColumns';
-import type { EvalTraceComparisonEntry } from '../types';
+import { TracesTableColumnType, type EvalTraceComparisonEntry } from '../types';
 import { convertTraceInfoV3ToRunEvalEntry } from '../utils/TraceUtils';
 import { makeTrace } from '../../traces-table/test-utils/mockTraces';
 import { renderWithProviders } from '../../traces-table/test-utils/renderWithProviders';
@@ -35,4 +36,19 @@ test('renders recorded cost, zero, and missing cost in comparison rows', async (
   expect(screen.getByText(/\$0\.00$/)).toBeVisible();
   expect(screen.getByText('-')).toBeVisible();
   expect(screen.getByText('null')).toBeVisible();
+});
+
+test('sums recorded session costs independently in grouped comparisons', async () => {
+  await renderWithProviders(
+    <SessionHeaderCell
+      column={{ id: COST_COLUMN_ID, label: 'Cost', type: TracesTableColumnType.INFO }}
+      sessionId="session"
+      traces={[makeTrace('turn-1'), makeTrace('turn-2'), makeTrace('missing', { trace_metadata: {} })]}
+      otherTraces={[makeTrace('other')]}
+      isComparing
+    />,
+  );
+
+  expect(screen.getByText('$0.006')).toBeVisible();
+  expect(screen.getByText('$0.003')).toBeVisible();
 });
