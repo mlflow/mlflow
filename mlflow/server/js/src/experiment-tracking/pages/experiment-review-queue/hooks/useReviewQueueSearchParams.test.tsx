@@ -31,9 +31,12 @@ describe('getReviewQueuePageRoute', () => {
 
 describe('useReviewQueueSearchParams', () => {
   let mockSearchParams = new URLSearchParams();
-  const mockSetSearchParams = jest.fn((setter) => {
-    // @ts-expect-error 'setter' is of type 'unknown'
-    mockSearchParams = setter(mockSearchParams);
+  const mockSetSearchParams = jest.fn<ReturnType<typeof useSearchParams>[1]>((next) => {
+    const params = typeof next === 'function' ? next(mockSearchParams) : next;
+    if (!(params instanceof URLSearchParams)) {
+      throw new Error('Expected URLSearchParams from the review queue hook');
+    }
+    mockSearchParams = params;
   });
 
   const mockParams = (init?: Record<string, string>) => {
@@ -66,7 +69,7 @@ describe('useReviewQueueSearchParams', () => {
 
     act(() => result.current.setQueueSearch('queue one'));
     expect(mockSearchParams.get('queueSearch')).toBe('queue one');
-    expect(mockSetSearchParams.mock.lastCall).toEqual([expect.any(Function), { replace: true }]);
+    expect(mockSetSearchParams).toHaveBeenLastCalledWith(expect.any(Function), { replace: true });
 
     act(() => result.current.setQueueSearch(''));
     expect(mockSearchParams.get('queueSearch')).toBeNull();
