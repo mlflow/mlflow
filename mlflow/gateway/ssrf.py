@@ -8,8 +8,9 @@ them, ``assert_public_upstream_url`` covers IP literals (which aiohttp never res
 ``_aiohttp_post`` never follows redirects.
 
 Enforcement is per request via ``upstream_ssrf_protection`` (set in
-``mlflow.server.gateway_api._enable_upstream_ssrf_protection``) and is skipped entirely
-when ``MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS`` is true.
+``mlflow.server.gateway_api._enable_upstream_ssrf_protection``). The address checks are
+skipped when ``MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS`` is true;
+``assert_allowed_upstream_scheme`` is not.
 """
 
 import asyncio
@@ -24,12 +25,15 @@ import aiohttp
 from aiohttp.abc import AbstractResolver
 from aiohttp.resolver import DefaultResolver
 
-from mlflow.environment_variables import MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS
+from mlflow.environment_variables import (
+    MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS,
+    MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES,
+)
 from mlflow.utils.validation import _is_ip_literal_like, _is_public_ip
 
 
 class GatewaySSRFProtectionError(Exception):
-    """Raised when an upstream connection would target a non-public IP address.
+    """Raised when an upstream connection would violate the ``api_base`` address or scheme policy.
 
     Not an ``OSError`` subclass, so aiohttp propagates it unchanged instead of wrapping it.
     """
@@ -70,6 +74,20 @@ def _parse_upstream_hostname(url: str) -> str:
     if not hostname:
         raise GatewaySSRFProtectionError(f"Gateway upstream URL must include a hostname: {url!r}")
     return hostname
+
+
+def assert_allowed_upstream_scheme(url: str) -> None:
+    """Apply the write-time scheme policy to a URL that an upstream returned at request time."""
+    if not upstream_ssrf_protection.get():
+        return
+    scheme = urlparse(url).scheme
+    allowed_schemes = {s.lower() for s in MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES.get()}
+    if scheme not in allowed_schemes:
+        raise GatewaySSRFProtectionError(
+            f"Gateway upstream connection blocked: {_parse_upstream_hostname(url)!r} uses scheme "
+            f"{scheme!r}, which is not in MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES "
+            f"({', '.join(sorted(allowed_schemes))})."
+        )
 
 
 def assert_public_upstream_url(url: str) -> None:

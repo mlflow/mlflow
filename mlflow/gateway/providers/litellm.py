@@ -54,9 +54,11 @@ def _sap_service_key_urls(service_key: str | None) -> list[Any]:
             return []
 
 
-async def _assert_public_request(request: httpx.Request) -> None:
-    from mlflow.gateway.ssrf import assert_public_upstream_host
+async def _check_completion_request(request: httpx.Request) -> None:
+    from mlflow.gateway.ssrf import assert_allowed_upstream_scheme, assert_public_upstream_host
 
+    # The AI API chooses this URL, so its scheme was never validated on write
+    assert_allowed_upstream_scheme(str(request.url))
     await assert_public_upstream_host(str(request.url))
 
 
@@ -71,7 +73,8 @@ async def _guard_sap_clients() -> AsyncHTTPHandler:
 
     LiteLLM offers no way to pass in the clients that fetch the token and the deployment list,
     so the check is added to the shared clients it uses. It does nothing for requests made
-    while upstream protection is off. Returns the client that sends completions.
+    while upstream protection is off. Only the completion client, which no other provider uses,
+    also checks the URL's scheme. Returns the client that sends completions.
     """
     import litellm
     from litellm.llms.custom_httpx.http_handler import (
@@ -96,7 +99,7 @@ async def _guard_sap_clients() -> AsyncHTTPHandler:
     # `generateContent` bridge does. The handler needs the hooks too: it builds a new client
     # from them when it retries a failed connection.
     completion_handler = get_async_httpx_client("sap", params={"ssl_verify": None})
-    completion_handler.event_hooks = {"request": [_assert_public_request]}
+    completion_handler.event_hooks = {"request": [_check_completion_request]}
     completion_handler.client.event_hooks = completion_handler.event_hooks
     return completion_handler
 
@@ -248,7 +251,8 @@ class LiteLLMProvider(BaseProvider):
           API URL inside the JSON service key passed as ``api_key``, so both are checked too.
         - SAP completions are posted to the ``deploymentUrl`` that the AI API returns, which is
           only known inside LiteLLM, and any SAP host can redirect. ``_guard_sap_clients``
-          therefore checks each request's URL before it is sent.
+          therefore checks each request's URL before it is sent. The scheme of completion URLs
+          is checked even when private addresses are allowed.
         """
         from fastapi import HTTPException
 
@@ -256,6 +260,7 @@ class LiteLLMProvider(BaseProvider):
             GatewaySSRFProtectionError,
             assert_public_upstream_host,
             upstream_protection_enabled,
+            upstream_ssrf_protection,
         )
 
         if caller_keys := sorted((GATEWAY_DESTINATION_KEYS | GATEWAY_REGION_KEYS) & set(payload)):
@@ -271,6 +276,8 @@ class LiteLLMProvider(BaseProvider):
                 "provider credentials are fixed by the endpoint configuration.",
             )
         kwargs = self._build_litellm_kwargs(payload)
+        if self.litellm_config.litellm_provider == "sap" and upstream_ssrf_protection.get():
+            kwargs["client"] = await _guard_sap_clients()
         if not upstream_protection_enabled():
             return kwargs
         if base_url := kwargs.pop("base_url", None):
@@ -289,8 +296,6 @@ class LiteLLMProvider(BaseProvider):
                 await assert_public_upstream_host(url)
             except GatewaySSRFProtectionError as e:
                 raise HTTPException(status_code=502, detail=str(e)) from e
-        if self.litellm_config.litellm_provider == "sap":
-            kwargs["client"] = await _guard_sap_clients()
         return kwargs
 
     async def _chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:

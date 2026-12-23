@@ -1347,13 +1347,22 @@ _GEMINI_ACTIONS = {
 
 
 @pytest.fixture
+def allow_http(monkeypatch):
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES", "http,https")
+
+
+@pytest.fixture
 def hostnames_are_public():
     """Treat `localhost` as public, so that only the IP literal `127.0.0.1` is refused."""
     with (
-        mock.patch("mlflow.gateway.ssrf._getaddrinfo", _resolve_by_host(None)),
-        mock.patch("mlflow.gateway.ssrf._getaddrinfo_sync", return_value=_addrinfo("8.8.8.8")),
+        mock.patch("mlflow.gateway.ssrf._getaddrinfo", _resolve_by_host(None)) as mock_resolve,
+        mock.patch(
+            "mlflow.gateway.ssrf._getaddrinfo_sync", return_value=_addrinfo("8.8.8.8")
+        ) as mock_resolve_sync,
     ):
         yield
+    mock_resolve.assert_any_await("localhost")
+    mock_resolve_sync.assert_any_call("localhost")
 
 
 async def _call_sap(provider, action, stream):
@@ -1393,7 +1402,7 @@ async def _call_sap(provider, action, stream):
 )
 @pytest.mark.asyncio
 async def test_sap_checks_deployment_url_returned_by_ai_api(
-    protected_request, hostnames_are_public, sap_server, action, stream
+    protected_request, allow_http, hostnames_are_public, sap_server, action, stream
 ):
     port = sap_server.server_port
     base_url = f"http://localhost:{port}"
@@ -1409,13 +1418,56 @@ async def test_sap_checks_deployment_url_returned_by_ai_api(
     assert sap_server.completions == ["/deployment/v2/completion"]
 
 
+@pytest.mark.parametrize(
+    ("action", "stream"),
+    [
+        (None, False),
+        (None, True),
+        (PassthroughAction.GEMINI_GENERATE_CONTENT, False),
+        (PassthroughAction.GEMINI_STREAM_GENERATE_CONTENT, True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_sap_refuses_http_deployment_url_by_default(
+    protected_request, hostnames_are_public, sap_server, action, stream
+):
+    base_url = f"http://localhost:{sap_server.server_port}"
+    provider = LiteLLMProvider(EndpointConfig(**sap_chat_config(base_url, f"{base_url}/v2")))
+    sap_server.deployment_url = f"{base_url}/deployment"
+
+    with pytest.raises(HTTPException, match="MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES") as exc:
+        await _call_sap(provider, action, stream)
+
+    assert exc.value.status_code == 502
+    assert sap_server.requests[0] == "/oauth/token"
+    assert sap_server.completions == []
+
+
+@pytest.mark.asyncio
+async def test_sap_checks_deployment_url_scheme_when_private_ips_allowed(
+    protected_request, sap_server, monkeypatch
+):
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS", "true")
+    base_url = f"http://127.0.0.1:{sap_server.server_port}"
+    provider = LiteLLMProvider(EndpointConfig(**sap_chat_config(base_url, f"{base_url}/v2")))
+    sap_server.deployment_url = f"{base_url}/deployment"
+
+    with pytest.raises(HTTPException, match="MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES"):
+        await _call_sap(provider, None, stream=False)
+    assert sap_server.completions == []
+
+    monkeypatch.setenv("MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES", "http,https")
+    await _call_sap(provider, None, stream=False)
+    assert sap_server.completions == ["/deployment/v2/completion"]
+
+
 @pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize(
     "path", ["/oauth/token", "/v2/lm/deployments", "/deployment/v2/completion"]
 )
 @pytest.mark.asyncio
 async def test_sap_refuses_redirect_to_private_host(
-    protected_request, hostnames_are_public, sap_server, path, stream
+    protected_request, allow_http, hostnames_are_public, sap_server, path, stream
 ):
     port = sap_server.server_port
     base_url = f"http://localhost:{port}"
@@ -1432,7 +1484,7 @@ async def test_sap_refuses_redirect_to_private_host(
 
 @pytest.mark.asyncio
 async def test_sap_refuses_redirect_when_litellm_retries_with_a_new_client(
-    protected_request, hostnames_are_public, sap_server
+    protected_request, allow_http, hostnames_are_public, sap_server
 ):
     port = sap_server.server_port
     base_url = f"http://localhost:{port}"
