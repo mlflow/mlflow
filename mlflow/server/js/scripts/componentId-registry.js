@@ -2487,6 +2487,10 @@ module.exports = {
   // -- mlflow.telemetry --
   "mlflow.telemetry.info_alert.documentation_link": "",
 
+  // -- mlflow.trace-analysis --
+  "mlflow.trace-analysis.analyze": "",
+  "mlflow.trace-analysis.error": "",
+
   // -- mlflow.trace-comparison --
   "mlflow.trace-comparison.review": "",
   "mlflow.trace-comparison.review-tooltip": "",
