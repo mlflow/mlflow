@@ -487,7 +487,7 @@ export const ReviewQueueList = ({
   return (
     <div css={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 'var(--db-space-2)' }}>
       {(title || selectable || onCopyLink || onManageQueue || onDeleteQueue) && (
-        <div css={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--db-space-2)' }}>
+        <div css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 'var(--db-space-2)' }}>
           <div css={{ minWidth: 0 }}>
             <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs / 2, minWidth: 0 }}>
               <Typography.Title level={3} withoutMargins ellipsis css={{ minWidth: 0 }}>

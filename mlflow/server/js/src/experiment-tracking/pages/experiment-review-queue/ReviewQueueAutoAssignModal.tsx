@@ -81,7 +81,6 @@ export const ReviewQueueAutoAssignModal = ({
       else setPreview(plan);
     },
   });
-
   const clearPreview = () => {
     setPreview(undefined);
     reset();
