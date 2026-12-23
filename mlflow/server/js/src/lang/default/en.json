@@ -5771,6 +5771,10 @@
     "defaultMessage": "Edit version status",
     "description": "Aria label for edit MCP server version status button"
   },
+  "FYEo6M": {
+    "defaultMessage": "Run artifacts",
+    "description": "Artifact browser section for the run"
+  },
   "FYxQgz": {
     "defaultMessage": "Key",
     "description": "Add new key-value tag modal > Key input label"
@@ -7058,6 +7062,10 @@
   "JE+Ubm": {
     "defaultMessage": "Trace archival settings",
     "description": "Accordion title for trace archival workspace settings"
+  },
+  "JEd+mi": {
+    "defaultMessage": "No artifacts",
+    "description": "Empty source in the artifact browser tree"
   },
   "JGQ5B2": {
     "defaultMessage": "Add",
@@ -19466,6 +19474,10 @@
   "tOxLeG": {
     "defaultMessage": "Edit",
     "description": "Label for the button that edits a trace's tags"
+  },
+  "tP5GPr": {
+    "defaultMessage": "Logged model artifacts",
+    "description": "Artifact browser section for models related to a run"
   },
   "tPUQUF": {
     "defaultMessage": "An API key with this name already exists. Please choose a different name.",

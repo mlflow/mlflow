@@ -7,6 +7,7 @@
 
 import { first, isEmpty, isUndefined } from 'lodash';
 import React, { Component } from 'react';
+import { createPortal } from 'react-dom';
 import { FormattedMessage } from 'react-intl';
 import type { WithRouterNextProps } from '../../common/utils/withRouterNext';
 import { withRouterNext } from '../../common/utils/withRouterNext';
@@ -21,10 +22,13 @@ import RequestStateWrapper from '../../common/components/RequestStateWrapper';
 import Utils from '../../common/utils/Utils';
 import { getUUID } from '../../common/utils/ActionUtils';
 import { getLoggedModelPathsFromTags } from '../../common/utils/TagUtils';
-import { ArtifactViewBrowserSkeleton } from './artifact-view-components/ArtifactViewSkeleton';
+import { ArtifactViewBrowserSkeleton, ArtifactViewSkeleton } from './artifact-view-components/ArtifactViewSkeleton';
 import { DangerIcon, Empty } from '@databricks/design-system';
 import { ArtifactViewErrorState } from './artifact-view-components/ArtifactViewErrorState';
-import type { LoggedModelArtifactViewerProps } from './artifact-view-components/ArtifactViewComponents.types';
+import type {
+  ArtifactBrowserSourceView,
+  LoggedModelArtifactViewerProps,
+} from './artifact-view-components/ArtifactViewComponents.types';
 import { ErrorWrapper } from '../../common/utils/ErrorWrapper';
 import type { UseGetRunQueryResponseOutputs } from './run-page/hooks/useGetRunQuery';
 import type { ReduxState } from '../../redux-types';
@@ -42,6 +46,7 @@ type ArtifactPageImplProps = {
   searchModelVersionsApi: (...args: any[]) => any;
   runTags?: any;
   runOutputs?: UseGetRunQueryResponseOutputs;
+  sourceView?: ArtifactBrowserSourceView;
   entityTags?: Partial<KeyValueEntity>[];
 
   /**
@@ -220,9 +225,9 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
     return shouldRenderError;
   };
 
-  renderArtifactView = (isLoading: any, shouldRenderError: any, requests: any) => {
+  renderArtifactView(isLoading: boolean, shouldRenderError: boolean, requests: any[]) {
     if (isLoading && !shouldRenderError) {
-      return <ArtifactViewBrowserSkeleton />;
+      return this.props.sourceView ? <ArtifactViewSkeleton /> : <ArtifactViewBrowserSkeleton />;
     }
     if (this.renderErrorCondition(shouldRenderError)) {
       const failedReq = requests[0];
@@ -237,7 +242,7 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
 
         return this.getFailedtoListArtifactsMsg();
       })();
-      return (
+      const errorView = (
         <ArtifactViewErrorState
           css={{ flex: this.props.useAutoHeight ? 1 : 'unset', height: this.props.useAutoHeight ? 'auto' : undefined }}
           data-testid="artifact-view-error"
@@ -245,6 +250,8 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
           description={errorDescription}
         />
       );
+      const preview = this.props.sourceView?.previewContainer;
+      return preview ? createPortal(errorView, preview) : errorView;
     }
     return (
       <ArtifactView
@@ -261,7 +268,7 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
         useAutoHeight={this.props.useAutoHeight}
       />
     );
-  };
+  }
 
   render() {
     return (
@@ -269,7 +276,7 @@ export class ArtifactPageImpl extends Component<ArtifactPageImplProps, ArtifactP
         // prettier-ignore
         requestIds={this.listArtifactRequestIds}
       >
-        {this.renderArtifactView}
+        {(isLoading, shouldRenderError, requests) => this.renderArtifactView(isLoading, shouldRenderError, requests)}
       </RequestStateWrapper>
     );
   }
@@ -326,7 +333,10 @@ const mapStateToProps = (state: any, ownProps: ArtifactPageOwnProps & WithRouter
   const { runUuid, location, runOutputs } = ownProps;
   const currentPathname = location?.pathname || '';
 
-  const initialSelectedArtifactPathMatch = currentPathname.match(/\/(?:artifactPath|artifacts)\/(.+)/);
+  const initialSelectedArtifactPathMatch =
+    ownProps.sourceView && !ownProps.sourceView.useRouteArtifactPath
+      ? null
+      : currentPathname.match(/\/(?:artifactPath|artifacts)\/(.+)/);
 
   // Check the conditions to fallback to logged model artifacts
   const { isFallbackToLoggedModelArtifacts, fallbackLoggedModelId } = shouldFallbackToLoggedModelArtifacts(
