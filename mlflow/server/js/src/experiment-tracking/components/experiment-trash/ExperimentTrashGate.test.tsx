@@ -12,7 +12,7 @@ import { ExperimentTrashGate } from './ExperimentTrashGate';
 const server = setupServer();
 
 const mockExperiment = (lifecycleStage: 'active' | 'deleted' | null) =>
-  graphql.query('MlflowGetExperimentQuery', (_request, response, ctx) =>
+  graphql.query('MlflowGetExperimentQuery', (request, response, ctx) =>
     response(
       ctx.data({
         mlflowGetExperiment: {
@@ -20,7 +20,7 @@ const mockExperiment = (lifecycleStage: 'active' | 'deleted' | null) =>
           experiment: lifecycleStage
             ? {
                 __typename: 'MlflowExperiment',
-                experimentId: '42',
+                experimentId: request.variables['input'].experimentId,
                 lifecycleStage,
                 name: 'Demand forecast archive',
                 artifactLocation: null,
@@ -35,20 +35,26 @@ const mockExperiment = (lifecycleStage: 'active' | 'deleted' | null) =>
     ),
   );
 
-const renderGate = () =>
-  render(
-    <IntlProvider locale="en">
-      <DesignSystemProvider>
-        <QueryClientProvider client={new QueryClient()}>
-          <TestApolloProvider>
-            <ExperimentTrashGate experimentId="42">
-              <p>Experiment details</p>
-            </ExperimentTrashGate>
-          </TestApolloProvider>
-        </QueryClientProvider>
-      </DesignSystemProvider>
-    </IntlProvider>,
+const renderGate = (initialExperimentId = '42') => {
+  const client = new QueryClient();
+  const gate = (experimentId: string) => (
+    <ExperimentTrashGate experimentId={experimentId}>
+      <p>Experiment details</p>
+    </ExperimentTrashGate>
   );
+  const { rerender } = render(gate(initialExperimentId), {
+    wrapper: ({ children }) => (
+      <IntlProvider locale="en">
+        <DesignSystemProvider>
+          <QueryClientProvider client={client}>
+            <TestApolloProvider>{children}</TestApolloProvider>
+          </QueryClientProvider>
+        </DesignSystemProvider>
+      </IntlProvider>
+    ),
+  });
+  return (experimentId: string) => rerender(gate(experimentId));
+};
 
 describe('ExperimentTrashGate', () => {
   it.each(['active', null] as const)('preserves the existing page for lifecycle stage %s', async (stage) => {
@@ -108,5 +114,27 @@ describe('ExperimentTrashGate', () => {
     expect(await screen.findByText('Permission denied')).toBeInTheDocument();
     expect(screen.getByText('Experiment in the trash')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restore' })).toBeEnabled();
+  });
+
+  it('clears the restore error when switching to a cached deleted experiment', async () => {
+    let attemptedExperimentId: string | undefined;
+    server.use(
+      mockExperiment('deleted'),
+      rest.post('/ajax-api/2.0/mlflow/experiments/restore', async (request, response, ctx) => {
+        attemptedExperimentId = (await request.json()).experiment_id;
+        return response(ctx.status(403), ctx.json({ error_code: 'PERMISSION_DENIED', message: 'Permission denied' }));
+      }),
+    );
+    const switchExperiment = renderGate('43');
+    await screen.findByRole('button', { name: 'Restore' });
+
+    switchExperiment('42');
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    expect(await screen.findByText('Permission denied')).toBeInTheDocument();
+    expect(attemptedExperimentId).toBe('42');
+
+    switchExperiment('43');
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeEnabled();
+    expect(screen.queryByText('Permission denied')).not.toBeInTheDocument();
   });
 });
