@@ -5107,6 +5107,14 @@ def get_trace_artifact_handler() -> Response:
                 error_code=INTERNAL_ERROR,
             )
 
+    if request.args.get("span_projection") == "outline":
+        from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
+
+        spans = (
+            store.get_trace_span_outline(request_id) if isinstance(store, SqlAlchemyStore) else []
+        )
+        return jsonify({"span_outline": spans})
+
     trace_data = _fetch_trace_data_from_store(store, request_id)
     if trace_data is None:
         trace_info = store.get_trace_info(request_id)

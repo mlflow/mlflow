@@ -5675,6 +5675,10 @@
     "defaultMessage": "Used by {custom} and {user}:",
     "description": "Manage review questions: heading above the affected-queue list when the experiment also has user queues (which inherit every question)"
   },
+  "FPNylo": {
+    "defaultMessage": "Loading span details…",
+    "description": "Trace explorer status while the selected span's details are loading"
+  },
   "FR/e/Z": {
     "defaultMessage": "Tag value",
     "description": "Value input for a judge tag"

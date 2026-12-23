@@ -25,6 +25,7 @@ export const ModelTraceExplorerImpl = ({
   onSelectSpan,
   collapseAssessmentPane,
   showLoadingState,
+  isSpanContentLoading = false,
   // Seeds the initial tree-vs-timeline toggle; the AI Gateway opts into timeline (true).
   initialShowTimelineTreeGantt,
   enableGraphView = true,
@@ -45,6 +46,7 @@ export const ModelTraceExplorerImpl = ({
    */
   collapseAssessmentPane?: boolean | 'force-open';
   showLoadingState?: boolean;
+  isSpanContentLoading?: boolean;
   initialShowTimelineTreeGantt?: boolean;
   /**
    * When `false`, the graph view canvas and its toggle button are hidden entirely.
@@ -61,6 +63,12 @@ export const ModelTraceExplorerImpl = ({
   initialActiveView?: 'summary' | 'detail';
 }): JSX.Element => {
   const [modelTrace, setModelTrace] = useState(initialModelTrace);
+  const [wasSpanContentLoading, setWasSpanContentLoading] = useState(isSpanContentLoading);
+  if (wasSpanContentLoading !== isSpanContentLoading) {
+    // The outline and the complete trace can have the same number of spans.
+    setWasSpanContentLoading(isSpanContentLoading);
+    setModelTrace(initialModelTrace);
+  }
   const [forceDisplay, setForceDisplay] = useState(false);
   const traceId = getModelTraceId(initialModelTrace);
   // older traces don't have a size, so we default to 0 to always display them
@@ -75,7 +83,7 @@ export const ModelTraceExplorerImpl = ({
     traceId,
     setModelTrace,
     setAssessmentsPaneEnabled,
-    enabled: isDisplayable,
+    enabled: isDisplayable && !isSpanContentLoading,
   });
 
   const isTraceInitialLoading = isMountingTrace && isFetching;
@@ -113,6 +121,7 @@ export const ModelTraceExplorerImpl = ({
         assessmentsPaneEnabled={assessmentsPaneEnabled}
         initialAssessmentsPaneCollapsed={collapseAssessmentPane}
         isTraceInitialLoading={isTraceInitialLoading}
+        isSpanContentLoading={isSpanContentLoading}
         initialShowTimelineTreeGantt={initialShowTimelineTreeGantt}
         refreshTrace={refreshTrace}
         isRefreshingTrace={isRefreshingTrace}
@@ -127,6 +136,7 @@ export const ModelTraceExplorerImpl = ({
             modelTraceInfo={modelTrace.info}
             className={className}
             selectedSpanId={selectedSpanId}
+            isSpanContentLoading={isSpanContentLoading}
             onSelectSpan={onSelectSpan}
             enableGraphView={enableGraphView}
             showSpanTree={showSpanTree}
