@@ -336,6 +336,9 @@ describe('Artifact page, artifact files rendering integration test', () => {
 
     mockArtifactRetrieval(fileContents);
 
+    const loggedModelFolder = new ArtifactNode(false, { path: 'logged_model', is_dir: true }, undefined);
+    loggedModelFolder.setChildren([{ path: 'logged_model/MLmodel', is_dir: false, file_size: 1000 }]);
+
     const testReduxStoreState: DeepPartial<ReduxState> = {
       apis: alwaysFulfilledResponseApiStub,
       entities: {
@@ -345,24 +348,7 @@ describe('Artifact page, artifact files rendering integration test', () => {
         },
         artifactsByRunUuid: {
           'test-run-uuid': new ArtifactNode(true, undefined, {
-            logged_model: new ArtifactNode(
-              false,
-              {
-                path: 'logged_model',
-                is_dir: true,
-              },
-              {
-                MLmodel: new ArtifactNode(
-                  false,
-                  {
-                    is_dir: false,
-                    file_size: 1000,
-                    path: 'logged_model/MLmodel',
-                  },
-                  undefined,
-                ),
-              },
-            ),
+            logged_model: loggedModelFolder,
           }),
         },
       },
@@ -384,24 +370,16 @@ describe('Artifact page, artifact files rendering integration test', () => {
       ),
     });
 
-    // Wait for the artifact tree to be rendered
-    await waitFor(() => {
-      expect(screen.getByLabelText('logged_model')).toBeInTheDocument();
-    });
+    await userEvent.click(await screen.findByLabelText('logged_model'));
+    expect(await screen.findByText('test_model_input')).toBeVisible();
+    expect(screen.getByText('test_model_output')).toBeVisible();
 
-    // Click on the artifact to open it
-    await userEvent.click(screen.getByLabelText('logged_model'));
-
-    // Wait for the artifact to be loaded and rendered
-    await waitFor(() => {
-      expect(screen.getByText('test_model_input')).toBeInTheDocument();
-      expect(screen.getByText('test_model_output')).toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByLabelText('MLmodel'));
-    expect(await screen.findByText('test_model_output')).toBeVisible();
+    await userEvent.click(await screen.findByLabelText('MLmodel'));
+    const showRawYaml = await screen.findByRole('button', { name: 'Show raw YAML' });
+    expect(screen.getByText('test_model_input')).toBeVisible();
+    expect(screen.getByText('test_model_output')).toBeVisible();
     expect(screen.getByText('Model schema')).toBeVisible();
-    await userEvent.click(screen.getByRole('button', { name: 'Show raw YAML' }));
+    await userEvent.click(showRawYaml);
     expect(screen.queryByText('Model schema')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Show model details' }));
     expect(screen.getByText('Model schema')).toBeVisible();
