@@ -356,6 +356,8 @@ export interface TracesTableProps {
   renderRunName?: (trace: ModelTraceInfoV3) => React.ReactNode;
   /** Hides the column with the given id — wired to the per-header menu's "Hide column" item. */
   onHideColumn: (columnId: string) => void;
+  /** Returns the action to open a filter for the column, when available. */
+  getColumnFilterAction?: (columnId: string) => (() => void) | undefined;
   /** Per-column extra header-menu actions (e.g. "Expand tag columns"), keyed by column id. */
   columnHeaderActions?: Readonly<Partial<Record<string, TraceColumnHeaderAction>>>;
   /** Groups traces with a session id into collapsible session rows. Standalone traces remain rows. */
@@ -450,6 +452,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
     onFilterByTag,
     renderRunName,
     onHideColumn,
+    getColumnFilterAction,
     columnHeaderActions,
     isGroupedBySession = false,
     getSessionTreePath,
@@ -1157,6 +1160,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                 ? undefined
                 : () => onHideColumn(columnId)
             }
+            onFilter={getColumnFilterAction?.(columnId)}
             action={columnHeaderActions?.[columnId]}
             menuContent={columnDef.headerMenuContent}
             headerVariant={getTraceColumnHeaderVariant(columnDef)}
@@ -1888,6 +1892,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                           sortable={isSortableTraceColumn(columnId)}
                           sortDirection={sort === columnId ? dir : 'none'}
                           onHide={() => onHideColumn(columnId)}
+                          onFilter={getColumnFilterAction?.(columnId)}
                           action={columnHeaderActions?.[columnId]}
                           headerVariant={getTraceColumnHeaderVariant(columnDef)}
                           {...sortHandlers}
@@ -2102,6 +2107,7 @@ export const TracesTable: React.MemoExoticComponent<(props: TracesTableProps) =>
                       sortable={isSortableTraceColumn(columnId)}
                       sortDirection={sort === columnId ? dir : 'none'}
                       onHide={() => onHideColumn(columnId)}
+                      onFilter={getColumnFilterAction?.(columnId)}
                       action={columnHeaderActions?.[columnId]}
                       headerVariant={getTraceColumnHeaderVariant(columnDef)}
                       {...sortHandlers}
