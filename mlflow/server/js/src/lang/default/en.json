@@ -239,6 +239,10 @@
     "defaultMessage": "None",
     "description": "A short label for experiments with no experiment kind"
   },
+  "+kjzLo": {
+    "defaultMessage": "Could not track this issue. Try again.",
+    "description": "Error saving an AI trace finding as an Issue"
+  },
   "+knlxS": {
     "defaultMessage": "Enter an HTTPS repository URL from GitHub or GitLab.",
     "description": "Error for a repository URL that cannot open the code host pull request form"
@@ -1942,6 +1946,10 @@
   "43FXJM": {
     "defaultMessage": "Updating Assistant settings is not allowed for a remote MLflow server. Contact your server admin to update the settings.",
     "description": "Tooltip explaining that Assistant settings cannot be changed from a remote client"
+  },
+  "43okqJ": {
+    "defaultMessage": "Track issue",
+    "description": "Create an Issue from an AI trace finding"
   },
   "44CqAo": {
     "defaultMessage": "Claude Code",
@@ -17046,6 +17054,10 @@
   "lzW28v": {
     "defaultMessage": "Metadata",
     "description": "Section label for metadata columns in the traces table column selector"
+  },
+  "lzcUrH": {
+    "defaultMessage": "View issue",
+    "description": "Link to an Issue tracked from an AI trace finding"
   },
   "lzsFry": {
     "defaultMessage": "Dataset digest",
