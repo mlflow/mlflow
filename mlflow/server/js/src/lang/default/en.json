@@ -127,6 +127,10 @@
     "defaultMessage": "Deleting \"{name}\" removes it from every review queue in this experiment. This cannot be undone.",
     "description": "Manage review questions: delete confirmation body"
   },
+  "+O8TfZ": {
+    "defaultMessage": "Preview assignments",
+    "description": "Preview review queue auto-assignment without changing any items"
+  },
   "+Pzzlu": {
     "defaultMessage": "Last updated",
     "description": "Header for the dataset last-updated column"
@@ -1158,6 +1162,10 @@
   "1btee7": {
     "defaultMessage": "Remove custom category {category}",
     "description": "Issue detection settings modal > Remove custom category button label"
+  },
+  "1crxxk": {
+    "defaultMessage": "Round robin",
+    "description": "Distribute review items evenly across reviewers"
   },
   "1dpbMP": {
     "defaultMessage": "Delete {count, plural, one {# Endpoint} other {# Endpoints}}",
@@ -3971,6 +3979,10 @@
     "defaultMessage": "Issue detection run history",
     "description": "Experiment issues tab > Run history > Page title"
   },
+  "9hj3yH": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel review queue auto-assignment"
+  },
   "9i4YFp": {
     "defaultMessage": "No assertions recorded for this test.",
     "description": "Empty assertions state in the regression-test detail"
@@ -5223,6 +5235,10 @@
     "defaultMessage": "Safe",
     "description": "Evaluation results > safety assessment > positive value label. Displayed if evaluation result is considered as safe."
   },
+  "DOBoj9": {
+    "defaultMessage": "{count, plural, =0 {No items to assign} one {# item to assign} other {# items to assign}}",
+    "description": "Number of eligible items in the review queue auto-assignment preview"
+  },
   "DOC1AW": {
     "defaultMessage": "Use {example} to create reusable variables. Values entered below replace the placeholders on submit, while your templates stay unchanged for reuse with different inputs.",
     "description": "Intro paragraph at the top of the playground variables drawer"
@@ -5895,6 +5911,10 @@
     "defaultMessage": "{count, plural, one {# user queue} other {# user queues}}",
     "description": "Manage review questions: count of user queues affected by deleting the question"
   },
+  "FlbmWj": {
+    "defaultMessage": "Strategy",
+    "description": "Review queue auto-assignment strategy field"
+  },
   "Fm3kcN": {
     "defaultMessage": "Failed to add traces to datasets.",
     "description": "Error toast when adding traces to evaluation datasets fails"
@@ -6346,6 +6366,10 @@
   "H2UIIZ": {
     "defaultMessage": "null",
     "description": "Null value in the evaluations table."
+  },
+  "H3LzW4": {
+    "defaultMessage": "The queue changed. Review the updated assignments before applying.",
+    "description": "Review queue assignment preview became stale"
   },
   "H3W2Hz": {
     "defaultMessage": "URL Variables",
@@ -7975,6 +7999,10 @@
     "defaultMessage": "{count, plural, one {# question} other {# questions}}",
     "description": "Review queue header: number of questions the queue asks"
   },
+  "Lygvw0": {
+    "defaultMessage": "Auto-assign selected",
+    "description": "Review queue action to auto-assign only selected items"
+  },
   "M+4vVj": {
     "defaultMessage": "Loading spans…",
     "description": "Status shown above trace previews while the drawer loads spans"
@@ -8194,6 +8222,10 @@
   "MX4ypf": {
     "defaultMessage": "Save",
     "description": "Save button for the edit model config modal"
+  },
+  "MXVdxE": {
+    "defaultMessage": "{scope, select, selected {Assign unassigned pending items in the selection.} other {Assign all unassigned pending items in this queue.}}",
+    "description": "Review queue auto-assignment scope"
   },
   "MXhKKt": {
     "defaultMessage": "avg per trace",
@@ -9043,6 +9075,10 @@
     "defaultMessage": "Add Tag",
     "description": "Modal title for adding a new tag"
   },
+  "OvuNL8": {
+    "defaultMessage": "Least assigned",
+    "description": "Assign review items to the reviewers with the fewest pending items"
+  },
   "OwYY8W": {
     "defaultMessage": "Create",
     "description": "MCP registry create access endpoint modal create button"
@@ -9610,6 +9646,10 @@
   "QWcxD+": {
     "defaultMessage": "State",
     "description": "Gateway usage overview > metrics filter > state column option label"
+  },
+  "QX0NGP": {
+    "defaultMessage": "{user}: {count, plural, one {# item} other {# items}}",
+    "description": "Assignment count for a reviewer in the auto-assignment preview"
   },
   "QXLV8h": {
     "defaultMessage": "Error",
@@ -12639,6 +12679,10 @@
     "defaultMessage": "Session comparison {sessionId}",
     "description": "Parent row for a matched group of run sessions"
   },
+  "ZTJSR/": {
+    "defaultMessage": "Auto-assign items",
+    "description": "Review queue auto-assignment modal title"
+  },
   "ZTnd0L": {
     "defaultMessage": "Filter value",
     "description": "Experiment issues tab > Schedule modal aria label for the trace filter value input"
@@ -14226,6 +14270,10 @@
   "eCleLG": {
     "defaultMessage": "Failed to load API keys. Please check your connection and try again.",
     "description": "Gateway > API keys list > Error loading API keys"
+  },
+  "eCmzDU": {
+    "defaultMessage": "Reviewers per item",
+    "description": "Review queue automatic assignee count per item"
   },
   "eD56/9": {
     "defaultMessage": "Not logged in",
@@ -17274,6 +17322,10 @@
   "mgWd3Q": {
     "defaultMessage": "Minimum log level",
     "description": "Section label for the minimum span log level filter in the trace explorer."
+  },
+  "mh/JZY": {
+    "defaultMessage": "Assign items",
+    "description": "Confirm review queue auto-assignment"
   },
   "mhdwlO": {
     "defaultMessage": "Metric",
@@ -20547,6 +20599,10 @@
     "defaultMessage": "Found {newCount, plural, =0 {no new issues} one {1 new issue} other {# new issues}} and refreshed {refreshedCount, plural, one {1 existing issue} other {# existing issues}} across {traceCount, plural, one {1 trace} other {# traces}}.",
     "description": "Notification body shown when an issue detection job both filed new issues and re-found issues the experiment already carried"
   },
+  "wQSRoE": {
+    "defaultMessage": "Auto-assign items",
+    "description": "Review queue settings action to automatically assign queue items"
+  },
   "wQvMnu": {
     "defaultMessage": "Hide column",
     "description": "Menu option to hide a column in the evaluation runs table header"
@@ -21262,6 +21318,10 @@
   "yQkV88": {
     "defaultMessage": "No endpoints are using this key",
     "description": "Gateway > Endpoints using key drawer > Empty state"
+  },
+  "yR5Uo1": {
+    "defaultMessage": "Select up to 100 traces, or choose Auto-assign items in queue settings to assign across the whole queue.",
+    "description": "Review queue selection limit and alternative queue-wide action"
   },
   "yR7sGk": {
     "defaultMessage": "2. Analyze",

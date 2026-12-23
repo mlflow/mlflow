@@ -26,6 +26,7 @@ import { useGetTracesById } from '@databricks/web-shared/model-trace-explorer';
 import { FormattedMessage, useIntl, type IntlShape } from 'react-intl';
 
 import { displayUser } from './hooks/useReviewer';
+import { ReviewQueueAutoAssignModal } from './ReviewQueueAutoAssignModal';
 import { ReviewQueueEmptyState } from './ReviewQueueEmptyState';
 import { ReviewQueueItemAssigneesModal } from './ReviewQueueItemAssigneesModal';
 import type { ReviewQueueItem, ReviewStatus } from './types';
@@ -232,10 +233,16 @@ export const ReviewQueueList = ({
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selection, setSelected] = useState<Set<string>>(new Set());
+  const itemIds = new Set(items.map((item) => item.item_id));
+  const selected = new Set([...selection].filter((id) => itemIds.has(id)));
+  if (selected.size !== selection.size) setSelected(selected);
   const selectionAnchor = useRef<string>();
   const selectable = Boolean(onRemoveItems);
   const [editingAssignees, setEditingAssignees] = useState<ReviewQueueItem>();
+  const [autoAssign, setAutoAssign] = useState<{ queueId: string; itemIds?: string[] }>();
+  const queueId = items[0]?.queue_id;
+  const canAutoAssign = canAssignItems && Boolean(queueReviewers?.length) && items.length > 0;
 
   const [sortKey, setSortKey] = useState<ColumnKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDirection>('none');
@@ -480,7 +487,7 @@ export const ReviewQueueList = ({
   return (
     <div css={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: 'var(--db-space-2)' }}>
       {(title || selectable || onCopyLink || onManageQueue || onDeleteQueue) && (
-        <div css={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--db-space-2)' }}>
+        <div css={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 'var(--db-space-2)' }}>
           <div css={{ minWidth: 0 }}>
             <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.xs / 2, minWidth: 0 }}>
               <Typography.Title level={3} withoutMargins ellipsis css={{ minWidth: 0 }}>
@@ -504,6 +511,17 @@ export const ReviewQueueList = ({
                         <FormattedMessage
                           defaultMessage="Manage queue"
                           description="Review queue header: manage-queue menu item"
+                        />
+                      </DropdownMenu.Item>
+                    )}
+                    {canAutoAssign && queueId && (
+                      <DropdownMenu.Item
+                        componentId="mlflow.experiment-review-queue.list.auto-assign"
+                        onClick={() => setAutoAssign({ queueId })}
+                      >
+                        <FormattedMessage
+                          defaultMessage="Auto-assign items"
+                          description="Review queue settings action to automatically assign queue items"
                         />
                       </DropdownMenu.Item>
                     )}
@@ -566,6 +584,32 @@ export const ReviewQueueList = ({
                 </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Root>
+          )}
+          {canAutoAssign && queueId && selected.size > 0 && (
+            <Tooltip
+              componentId="mlflow.experiment-review-queue.list.auto-assign-limit"
+              content={
+                selected.size > 100 && (
+                  <FormattedMessage
+                    defaultMessage="Select up to 100 traces, or choose Auto-assign items in queue settings to assign across the whole queue."
+                    description="Review queue selection limit and alternative queue-wide action"
+                  />
+                )
+              }
+            >
+              <span tabIndex={selected.size > 100 ? 0 : undefined}>
+                <Button
+                  componentId="mlflow.experiment-review-queue.list.auto-assign-selected"
+                  disabled={selected.size > 100}
+                  onClick={() => setAutoAssign({ queueId, itemIds: [...selected] })}
+                >
+                  <FormattedMessage
+                    defaultMessage="Auto-assign selected"
+                    description="Review queue action to auto-assign only selected items"
+                  />
+                </Button>
+              </span>
+            </Tooltip>
           )}
           {selectable && selected.size > 0 && (
             <Tooltip
@@ -723,6 +767,14 @@ export const ReviewQueueList = ({
             </Table>
           </div>
         </>
+      )}
+      {autoAssign && queueReviewers && (
+        <ReviewQueueAutoAssignModal
+          queueId={autoAssign.queueId}
+          reviewers={queueReviewers}
+          itemIds={autoAssign.itemIds?.filter((id) => itemIds.has(id))}
+          onClose={() => setAutoAssign(undefined)}
+        />
       )}
       {editingAssignees && queueReviewers && (
         <ReviewQueueItemAssigneesModal

@@ -96,6 +96,7 @@ from mlflow.genai.scorers.scorer_utils import (
     validate_scorer_name,
 )
 from mlflow.protos.databricks_pb2 import (
+    ABORTED,
     INTERNAL_ERROR,
     INVALID_PARAMETER_VALUE,
     INVALID_STATE,
@@ -7110,6 +7111,7 @@ class SqlAlchemyStore(
         candidates=None,
         item_ids=None,
         validate_only=False,
+        expected_assignments=None,
     ):
         from mlflow.genai.review_queues import ReviewQueueType, ReviewStatus
         from mlflow.genai.review_queues.validation import (
@@ -7141,7 +7143,7 @@ class SqlAlchemyStore(
             queue_id = queue.queue_id
             members = self._load_users_by_queue(session, [queue_id])[queue_id]
             candidates = members if candidates is None else normalize_users(candidates)
-            if set(candidates).difference(members):
+            if expected_assignments is None and set(candidates).difference(members):
                 raise MlflowException.invalid_parameter_value(
                     "Candidates must belong to the review queue."
                 )
@@ -7149,6 +7151,7 @@ class SqlAlchemyStore(
                 raise MlflowException.invalid_parameter_value(
                     "There are too few eligible reviewers."
                 )
+            candidates = sorted(set(candidates).intersection(members))
 
             item = SqlReviewQueueItem
             assignee = SqlReviewQueueItemAssignee
@@ -7157,7 +7160,8 @@ class SqlAlchemyStore(
             if item_ids is not None:
                 rows = in_queue.filter(item.item_id.in_(item_ids)).all()
                 by_id = {row.item_id: row for row in rows}
-                if missing := [item_id for item_id in item_ids if item_id not in by_id]:
+                missing = [item_id for item_id in item_ids if item_id not in by_id]
+                if missing and expected_assignments is None:
                     raise MlflowException(
                         f"Items are not attached to this review queue: {missing}.",
                         error_code=RESOURCE_DOES_NOT_EXIST,
@@ -7165,7 +7169,9 @@ class SqlAlchemyStore(
                 items = [
                     row
                     for row in self._hydrate_review_queue_items(
-                        session, queue_id, [by_id[item_id] for item_id in item_ids]
+                        session,
+                        queue_id,
+                        [by_id[item_id] for item_id in item_ids if item_id in by_id],
                     )
                     if row.status == ReviewStatus.PENDING and not row.assignees
                 ]
@@ -7190,6 +7196,8 @@ class SqlAlchemyStore(
                 .group_by(assignee.user_id)
                 .all()
             )
+            if len(candidates) < assignees_per_item:
+                items = []
             ordered = sorted(candidates, key=lambda user: (load.get(user, 0), user))
             for index, target in enumerate(items):
                 if strategy == "round_robin":
@@ -7202,11 +7210,22 @@ class SqlAlchemyStore(
                     for user in picked:
                         load[user] = load.get(user, 0) + 1
                 target.assignees = sorted(picked)
-                if not validate_only:
-                    session.add_all(
-                        assignee(queue_id=queue_id, item_id=target.item_id, user_id=user)
-                        for user in picked
+            if expected_assignments is not None:
+                plan = [
+                    {"item_id": target.item_id, "assignees": target.assignees} for target in items
+                ]
+                if expected_assignments != plan:
+                    raise MlflowException(
+                        "The queue changed. Review the updated assignments before applying.",
+                        error_code=ABORTED,
+                        items=plan,
                     )
+            if not validate_only:
+                session.add_all(
+                    assignee(queue_id=queue_id, item_id=target.item_id, user_id=user)
+                    for target in items
+                    for user in target.assignees
+                )
             return items
 
     def remove_items_from_review_queue(self, queue_id, *, item_ids):
@@ -7293,9 +7312,7 @@ class SqlAlchemyStore(
             )
 
         with self.ManagedSessionMaker(read_only=False) as session:
-            sql_queue = self._get_sql_review_queue(
-                session, queue_id, for_update=reviewer is not None
-            )
+            sql_queue = self._get_sql_review_queue(session, queue_id, for_update=True)
             row = (
                 session
                 .query(SqlReviewQueueItem)

@@ -553,6 +553,7 @@ def test_auto_assign_review_queue_items_passes_preview_to_store():
         strategy="least_assigned",
         assignees_per_item=2,
         validate_only=True,
+        expected_assignments=None,
         candidates=["amy", "bob"],
         item_ids=["tr-1"],
     )

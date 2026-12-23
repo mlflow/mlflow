@@ -5913,6 +5913,7 @@ def _auto_assign_review_queue_items():
             "candidates": [_assert_array, _assert_item_type_string],
             "item_ids": [_assert_array, _assert_item_type_string],
             "validate_only": [_assert_bool],
+            "expected_assignments": [_assert_array],
         },
         proto_parsing_succeeded=None,
     )
@@ -5923,6 +5924,7 @@ def _auto_assign_review_queue_items():
         candidates=body.get("candidates"),
         item_ids=body.get("item_ids"),
         validate_only=body.get("validate_only", False),
+        expected_assignments=body.get("expected_assignments"),
     )
     return jsonify({
         "items": [{"item_id": item.item_id, "assignees": item.assignees} for item in items]
