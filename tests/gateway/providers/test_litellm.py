@@ -124,13 +124,17 @@ def mock_litellm_embeddings_response():
     return response
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize(
+    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
+)
 def test_litellm_config_accepts_region_names(key):
     config = LiteLLMConfig(litellm_provider="sagemaker", litellm_auth_config={key: "us-east-1"})
     assert config.litellm_auth_config[key] == "us-east-1"
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize(
+    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
+)
 @pytest.mark.parametrize("value", ["evil.example", "evil.example/#", "US-EAST-1", 1, 0, False, []])
 def test_litellm_config_rejects_non_region_names(key, value):
     with pytest.raises(ValidationError, match=f"{key} must contain only") as exc:
@@ -143,7 +147,9 @@ def test_litellm_config_rejects_non_region_names(key, value):
         assert value not in str(exc.value)
 
 
-@pytest.mark.parametrize("key", ["aws_region_name", "vertex_location", "vertex_ai_location"])
+@pytest.mark.parametrize(
+    "key", ["aws_region_name", "vertex_location", "vertex_ai_location", "oci_region"]
+)
 def test_endpoint_config_hides_litellm_secrets_in_region_errors(key):
     config = {
         "name": "chat",
@@ -1205,6 +1211,7 @@ def chat_config_with_base_url_alias():
         ("vertex_location", "evil.example/#"),
         ("vertex_ai_location", "evil.example/#"),
         ("aws_region_name", "us-east-1"),
+        ("oci_region", "eu-frankfurt-1"),
     ],
 )
 @pytest.mark.asyncio

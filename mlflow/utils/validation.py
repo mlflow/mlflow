@@ -1270,7 +1270,12 @@ _GATEWAY_SECRET_VALUE_RESERVED_KEYS = GATEWAY_DESTINATION_KEYS
 # ``bedrock-runtime.{aws_region_name}.amazonaws.com``. The native providers and LiteLLM both build
 # hosts this way, so each value must be a bare region name.
 # ``vertex_ai_location`` is litellm's alias for ``vertex_location``.
-GATEWAY_REGION_KEYS = frozenset({"aws_region_name", "vertex_location", "vertex_ai_location"})
+GATEWAY_REGION_KEYS = frozenset({
+    "aws_region_name",
+    "vertex_location",
+    "vertex_ai_location",
+    "oci_region",
+})
 
 
 def _validate_region_name(value: Any, field_name: str, *, show_value: bool = True) -> Any:
@@ -1315,8 +1320,8 @@ def _validate_gateway_credential_file_keys(config: dict[str, Any] | None, source
     if keys := sorted(k for k in GATEWAY_CREDENTIAL_FILE_KEYS & set(config or {}) if config[k]):
         raise MlflowException.invalid_parameter_value(
             f"{source} must not contain {', '.join(map(repr, keys))}: file paths are only read "
-            f"when {MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE.name} is 'true'. Provide the key "
-            "content itself instead, such as 'oci_key'."
+            f"when {MLFLOW_GATEWAY_RESOLVE_API_KEY_FROM_FILE.name} is 'true'. Put the key "
+            "content itself in a gateway secret's secret_value instead, such as 'oci_key'."
         )
 
 
@@ -1574,7 +1579,8 @@ def _validate_third_party_scorer_data(
     gateway destination keys are rejected here at any nesting depth (``completion_kwargs``,
     ``model_kwargs``, ...) and inside any wrapping scorer. Providers build request hosts from
     the region keys, so those must be bare region names at any nesting depth too, and Vertex AI
-    service account keys must pass ``_load_gateway_vertex_credentials``.
+    service account keys must pass ``_load_gateway_vertex_credentials``. Credential file paths
+    need the same opt-in as in gateway secrets.
     ``show_value=False`` leaves a rejected region value out of the error message.
     """
     for data in _iter_third_party_scorer_data(serialized_scorer):
@@ -1599,12 +1605,15 @@ def _validate_third_party_scorer_data(
                 )
             except ValueError as e:
                 raise MlflowException.invalid_parameter_value(str(e)) from None
-        # The kwargs reach the scorer's LLM client as stored, so a path is never accepted here.
+        # The kwargs reach the scorer's LLM client as stored, so a Vertex AI key path is never
+        # accepted here.
         for key, value in _iter_key_values(kwargs, GATEWAY_VERTEX_CREDENTIAL_KEYS):
             if value:
                 _load_gateway_vertex_credentials(
                     value, f"third_party_scorer_data.kwargs {key!r}", allow_file=False
                 )
+        for key, value in _iter_key_values(kwargs, GATEWAY_CREDENTIAL_FILE_KEYS):
+            _validate_gateway_credential_file_keys({key: value}, "third_party_scorer_data.kwargs")
 
 
 # Serialized judges whose data carries ``inference_params``: ``InstructionsJudge`` (``make_judge``)
@@ -1640,8 +1649,8 @@ def _validate_judge_inference_params(
     third-party scorer kwargs are rejected here too, at any nesting depth and inside any
     wrapping scorer. Providers build request hosts from the region keys, so those must be bare
     region names, and Vertex AI service account keys must pass
-    ``_load_gateway_vertex_credentials``. ``show_value=False`` leaves a rejected region value
-    out of the error message.
+    ``_load_gateway_vertex_credentials``. Credential file paths need the same opt-in as in
+    gateway secrets. ``show_value=False`` leaves a rejected region value out of the error message.
     """
     for field, data in _iter_judge_pydantic_data(serialized_scorer):
         params = data.get("inference_params")
@@ -1659,8 +1668,10 @@ def _validate_judge_inference_params(
                 "endpoint ('gateway:/<name>') or the provider's environment variables."
             )
         _validate_gateway_region_keys(params, f"{field}.inference_params", show_value=show_value)
-        # Like third-party scorer kwargs, these are used as stored, so a path is never accepted.
+        # Like third-party scorer kwargs, these are used as stored, so a Vertex AI key path is
+        # never accepted.
         _validate_gateway_vertex_credentials(params, f"{field}.inference_params", allow_file=False)
+        _validate_gateway_credential_file_keys(params, f"{field}.inference_params")
 
 
 def _validate_scorer_destination_options(
