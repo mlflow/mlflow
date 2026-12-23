@@ -1,7 +1,8 @@
 """Executor interface and supporting types for the job execution framework."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -58,8 +59,44 @@ class JobRecoveryResult:
     error_message: str | None = None
 
 
-# Set only while the runner submits a managed built-in workload.
-_execution_attempt_id: ContextVar[str | None] = ContextVar("execution_attempt_id", default=None)
+@dataclass
+class _ManagedSubmission:
+    attempt_id: str
+    guard_launch: Callable[[], AbstractContextManager[bool]]
+
+
+_managed_submission: ContextVar[_ManagedSubmission | None] = ContextVar(
+    "managed_submission", default=None
+)
+
+
+class _UnsubmittedJobError(Exception):
+    """The built-in backend can prove that no workload is running."""
+
+
+class _JobLaunchRejected(_UnsubmittedJobError):
+    """The framework no longer authorizes a launch for this attempt."""
+
+
+@contextmanager
+def _guard_managed_launch() -> Iterator[None]:
+    submission = _managed_submission.get()
+    if submission is None:
+        yield
+        return
+
+    with submission.guard_launch() as authorized:
+        if authorized:
+            try:
+                yield
+            except Exception as exc:
+                error = exc
+            else:
+                return
+        else:
+            error = _JobLaunchRejected()
+    # The session wrapper translates exceptions that escape its body into store errors.
+    raise error
 
 
 @dataclass

@@ -441,6 +441,23 @@ class SqlAlchemyJobStore(AbstractJobStore):
         query.one_or_none()
 
     @contextmanager
+    def guard_executor_launch(self, job_id: str, claim_id: str) -> Iterator[bool]:
+        # Serialize just the launch request, not preparation or monitoring, with takeover.
+        with self.ManagedSessionMaker(read_only=False) as session:
+            self._lock_job_before_clock_check(session, job_id)
+            now = get_current_time_millis_expression(self.db_type, wall_clock=True)
+            yield (
+                self._conditional_status_update(
+                    session,
+                    job_id,
+                    (JobStatus.RUNNING,),
+                    {SqlJob.claim_id: claim_id},
+                    (*self._executor_owner(claim_id), SqlJob.hard_timeout_at > now),
+                )
+                == JobUpdateStatus.APPLIED
+            )
+
+    @contextmanager
     def guard_executor_recovery(
         self, job_id: str, claim_id: str, lease_duration: float
     ) -> Iterator[bool]:

@@ -20,8 +20,11 @@ from mlflow.server.jobs.executor import (
     JobExecutorConfig,
     JobRecoveryResult,
     JobResult,
-    _execution_attempt_id,
+    _guard_managed_launch,
+    _JobLaunchRejected,
+    _managed_submission,
     _StoppedJob,
+    _UnsubmittedJobError,
 )
 from mlflow.server.jobs.utils import (
     _kill_process,
@@ -42,6 +45,20 @@ class _LocalJobSubmissionCanceled(Exception):
 
 class _LocalJobSubmissionTimedOut(Exception):
     """Raised internally when the hard deadline elapses during environment setup."""
+
+
+def _verify_process_group_stopped(process: subprocess.Popen, *, wait: bool = False) -> None:
+    # A reaped leader is not proof its children exited. Probe, but never signal a group
+    # by its old numeric ID after reaping: it may have been reused.
+    deadline = time.monotonic() + (1 if wait else 0)
+    while True:
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            return
+        if time.monotonic() >= deadline:
+            raise MlflowException(f"Could not verify local process group {process.pid} stopped")
+        time.sleep(0.01)
 
 
 _STDERR_TAIL_MAX_CHARS = 4000
@@ -378,7 +395,7 @@ class LocalJobExecutor(AbstractJobExecutor):
         record: _LocalJobProcess,
         setup_command: _PreparedJobSetupCommand,
     ) -> None:
-        with self._state_lock:
+        with _guard_managed_launch(), self._state_lock:
             if self._processes.get(job_id) is not record or record.cancel_requested:
                 raise _LocalJobSubmissionCanceled
             if time.monotonic() >= record.deadline:
@@ -404,11 +421,16 @@ class LocalJobExecutor(AbstractJobExecutor):
             with self._state_lock:
                 record.timed_out = True
                 _kill_process(process)
+            process.wait(timeout=5)
+            if record.attempt_id is not None:
+                _verify_process_group_stopped(process, wait=True)
+            with self._state_lock:
                 if record.active_process is process:
                     record.active_process = None
-            _reap_process(process)
             raise _LocalJobSubmissionTimedOut
 
+        if record.attempt_id is not None:
+            _verify_process_group_stopped(process, wait=record.cancel_requested)
         with self._state_lock:
             if record.active_process is process:
                 record.active_process = None
@@ -437,17 +459,24 @@ class LocalJobExecutor(AbstractJobExecutor):
                 f"Job ID mismatch: context.job_id={context.job_id!r} does not match {job_id!r}"
             )
 
+        submission = _managed_submission.get()
         effective_timeout = self._effective_timeout(timeout)
+        try:
+            workdir = tempfile.TemporaryDirectory()
+        except OSError as exc:
+            if submission is not None:
+                raise _UnsubmittedJobError from exc
+            raise
         record = _LocalJobProcess(
             active_process=None,
-            temporary_directory=tempfile.TemporaryDirectory(),
+            temporary_directory=workdir,
             result_path="",
             function_fullname=fn_fullname,
             timeout=effective_timeout,
             # Arm the hard deadline before any setup work so the timeout covers
             # environment setup in addition to job execution.
             deadline=time.monotonic() + effective_timeout,
-            attempt_id=_execution_attempt_id.get(),
+            attempt_id=submission.attempt_id if submission is not None else None,
         )
         with self._state_lock:
             if self._stopped:
@@ -502,7 +531,7 @@ class LocalJobExecutor(AbstractJobExecutor):
             for setup_command in prepared_subprocess.setup_commands:
                 self._run_setup_command(job_id, record, setup_command)
 
-            with self._state_lock:
+            with _guard_managed_launch(), self._state_lock:
                 if self._processes.get(job_id) is not record or record.cancel_requested:
                     raise _LocalJobSubmissionCanceled
                 if time.monotonic() >= record.deadline:
@@ -530,9 +559,11 @@ class LocalJobExecutor(AbstractJobExecutor):
             # The record is intentionally left in place (with timed_out=True) so
             # wait_for_job can report a TIMEOUT result to the caller.
             return
-        except Exception:
+        except Exception as exc:
             if record.active_process is None:
                 self._finalize_record(job_id, record)
+                if submission is not None and not isinstance(exc, _JobLaunchRejected):
+                    raise _UnsubmittedJobError from exc
             raise
 
     def wait_for_job(self, job_id: str) -> JobResult:
@@ -556,6 +587,8 @@ class LocalJobExecutor(AbstractJobExecutor):
 
         result = self._wait(job_id, record)
         with self._state_lock:
+            if record.recovering and record.result is None and record.attempt_id is not None:
+                raise MlflowException(f"Local job {job_id!r} is being stopped for recovery")
             if not record.recovering:
                 record.result = result
         return _StoppedJob(result, lambda: self._finalize_record(job_id, record))
@@ -598,7 +631,9 @@ class LocalJobExecutor(AbstractJobExecutor):
                 cancel_requested = record.cancel_requested
                 _kill_process(process)
             status = JobStatus.CANCELED if cancel_requested else JobStatus.TIMEOUT
-            _reap_process(process)
+            process.wait(timeout=5)
+            if record.attempt_id is not None:
+                _verify_process_group_stopped(process, wait=True)
             return JobResult(
                 status=status,
                 error_message=(
@@ -611,6 +646,8 @@ class LocalJobExecutor(AbstractJobExecutor):
                 ),
             )
 
+        if record.attempt_id is not None:
+            _verify_process_group_stopped(process, wait=record.cancel_requested)
         with self._state_lock:
             if record.result is not None:
                 return record.result
@@ -725,6 +762,7 @@ class LocalJobExecutor(AbstractJobExecutor):
                     and not record.recovering
                 )
                 if exited:
+                    _verify_process_group_stopped(process)
                     # poll() proves exit, not that it happened before the deadline.
                     if timed_out or time.monotonic() >= record.deadline:
                         record.result = JobResult(JobStatus.TIMEOUT)
@@ -744,6 +782,7 @@ class LocalJobExecutor(AbstractJobExecutor):
                 return _StoppedJob(self._finish_result(record, process), acknowledge)
             if process is not None:
                 process.wait(timeout=5)
+                _verify_process_group_stopped(process, wait=True)
             with self._state_lock:
                 record.recovery_stopped = True
             return _StoppedJob(None, acknowledge)

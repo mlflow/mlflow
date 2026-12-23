@@ -3,6 +3,7 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
 
@@ -16,7 +17,12 @@ from mlflow.genai.scorers.job import ONLINE_SESSION_SCORER_JOB_NAME, ONLINE_TRAC
 from mlflow.server.jobs import docker_executor as de
 from mlflow.server.jobs import job
 from mlflow.server.jobs import job_container as jc
-from mlflow.server.jobs.executor import JobExecutionContext, JobExecutorConfig
+from mlflow.server.jobs.executor import (
+    JobExecutionContext,
+    JobExecutorConfig,
+    _managed_submission,
+    _ManagedSubmission,
+)
 from mlflow.server.jobs.utils import (
     MLFLOW_SERVER_JOB_FUNCTION_FULLNAME_ENV_VAR,
     MLFLOW_SERVER_JOB_ID_ENV_VAR,
@@ -492,6 +498,24 @@ def test_container_that_fails_to_start_is_removed(executor, client):
 
     assert [c.removed for c in client.leftovers] == [True]
     assert executor._jobs == {}
+
+
+def test_managed_start_error_cleans_only_its_attempt(executor, client):
+    labels = jc._container_labels("job-1", "fake_docker_job")
+    labels[jc._LABEL_EXECUTION_ATTEMPT] = "other-attempt"
+    other = FakeContainer(client, {"labels": labels})
+    client.leftovers.append(other)
+    client.start_error = RuntimeError("start reply lost")
+    token = _managed_submission.set(_ManagedSubmission("original", lambda: nullcontext(True)))
+    try:
+        with pytest.raises(RuntimeError, match="start reply lost"):
+            _submit(executor)
+    finally:
+        _managed_submission.reset(token)
+
+    assert [container.removed for container in client.leftovers] == [False, True]
+    assert executor._jobs["job-1"].attempt_id == "original"
+    assert executor._bind_recovery("job-1", attempt_id="original")().action == "fail"
 
 
 def test_planner_error_fails_submission_and_cleans_up(executor, client, monkeypatch):

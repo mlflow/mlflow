@@ -43,8 +43,11 @@ from mlflow.server.jobs.executor import (
     AbstractJobExecutor,
     JobExecutionContext,
     JobResult,
-    _execution_attempt_id,
+    _JobLaunchRejected,
+    _managed_submission,
+    _ManagedSubmission,
     _StoppedJob,
+    _UnsubmittedJobError,
 )
 from mlflow.server.jobs.executor_registry import (
     _get_configured_backend_names,
@@ -250,7 +253,13 @@ def _execute_claimed_job(
             _job_backend(job),
         )
         on_submitting()
-        token = _execution_attempt_id.set(claim_id if workload_bound else None)
+        token = _managed_submission.set(
+            _ManagedSubmission(
+                claim_id, lambda: job_store.guard_executor_launch(job.job_id, claim_id)
+            )
+            if workload_bound
+            else None
+        )
         try:
             executor.submit_job(
                 job_id=job.job_id,
@@ -261,9 +270,28 @@ def _execute_claimed_job(
                 python_env=python_env,
                 timeout=job.timeout,
             )
+        except _JobLaunchRejected:
+            if job_store.executor_job_timed_out(job.job_id, claim_id):
+                _finish_stopped_job(job_store, job.job_id, claim_id, JobStatus.TIMEOUT)
+            elif job_store.owns_executor_job(job.job_id, claim_id, JobStatus.CANCELED):
+                _finish_stopped_job(job_store, job.job_id, claim_id, JobStatus.CANCELED)
+            return
+        except _UnsubmittedJobError as exc:
+            _finish_stopped_job(
+                job_store, job.job_id, claim_id, JobStatus.FAILED, repr(exc.__cause__)
+            )
+            return
         finally:
-            _execution_attempt_id.reset(token)
+            _managed_submission.reset(token)
         on_submitted()
+        if type(executor) is DockerJobExecutor and not any(
+            job_store.owns_executor_job(job.job_id, claim_id, status)
+            for status in (JobStatus.RUNNING, JobStatus.CANCELED)
+        ):
+            # A reserved request may return after takeover. Stop only that attempt and leave
+            # its evidence for the recovery owner; the old claim cannot finalize it.
+            executor._bind_recovery(job.job_id, attempt_id=claim_id)()
+            return
         if workload_bound:
             stopped = executor._wait_for_managed_job(job.job_id)
             assert stopped.result is not None
@@ -345,6 +373,7 @@ class _InFlightJob:
     # forwarded at most once (AbstractJobExecutor.cancel_job is not required to be idempotent).
     cancel_forwarded: bool = False
     submitting: bool = False
+    stopping_for_shutdown: bool = False
     capacity_released: bool = False
 
 
@@ -820,6 +849,9 @@ class _JobScheduler:
                     )
             except Exception as exc:
                 _logger.exception("Executor monitoring failed for job %s", job_id)
+                if handle.stopping_for_shutdown:
+                    # The shutdown path owns stop confirmation and the fallback to recovery.
+                    return
                 if adopted or handle.submitting:
                     # A submit exception can mean the backend accepted the request.
                     try:
@@ -1073,30 +1105,60 @@ class _JobScheduler:
             thread.join(remaining)
 
     def mark_orphans_for_recovery(self) -> None:
-        """Flag any still-in-flight jobs as needing recovery on shutdown.
-
-        Workers are daemon threads: if any are still running when the process exits, their
-        ``finally`` blocks may not run. Marking those rows NEEDS_RECOVERY lets a runner consult
-        the original backend rather than assume that the workload exited with its monitor.
-
-        Shutdown does not release a managed exclusive lock: recovery must confirm backend stop.
-        """
+        """Record verified built-in stops and flag unresolved jobs for recovery on shutdown."""
+        start_deadline = time.monotonic() + _SHUTDOWN_JOIN_TIMEOUT
         with self._in_flight_lock:
             orphans = list(self._in_flight.items())
-        if not orphans:
-            return
-        _logger.warning(
-            "Shutdown cut off %d still-running job(s) before completion; marking them for "
-            "recovery: %s",
-            len(orphans),
-            ", ".join(job_id for job_id, _ in orphans),
-        )
         for job_id, handle in orphans:
-            try:
-                with ServerWorkspaceContext(handle.workspace):
+            with ServerWorkspaceContext(handle.workspace):
+                try:
+                    if self._finish_shutdown_job(job_id, handle, start_deadline):
+                        continue
+                except Exception:
+                    _logger.exception("Could not finalize job %s during shutdown", job_id)
+                try:
                     self._job_store.mark_job_needs_recovery(job_id, claim_id=handle.claim_id)
-            except Exception:
-                _logger.exception("Failed to mark orphaned job %s for recovery", job_id)
+                except Exception:
+                    _logger.exception("Failed to mark orphaned job %s for recovery", job_id)
+
+    def _finish_shutdown_job(
+        self, job_id: str, handle: _InFlightJob, start_deadline: float
+    ) -> bool:
+        executor = handle.executor
+        if type(executor) not in (LocalJobExecutor, DockerJobExecutor):
+            return False
+        store = self._job_store
+        claim_id = handle.claim_id
+        attempt_id = store.get_executor_job_attempt_id(job_id, claim_id)
+        if attempt_id is None:
+            return False
+        timed_out = store.executor_job_timed_out(job_id, claim_id)
+        recover = (
+            executor._bind_recovery(job_id, attempt_id=attempt_id, timed_out=timed_out)
+            if type(executor) is LocalJobExecutor
+            else executor._bind_recovery(
+                job_id, attempt_id=attempt_id, start_deadline=start_deadline
+            )
+        )
+        handle.stopping_for_shutdown = True
+        if not any(
+            store.owns_executor_job(job_id, claim_id, status)
+            for status in (JobStatus.RUNNING, JobStatus.CANCELED)
+        ):
+            return False
+        stopped = recover()
+        if not isinstance(stopped, _StoppedJob):
+            return False
+        if stopped.result is not None:
+            applied = _finish_monitored_job(store, job_id, claim_id, stopped.result)
+        else:
+            timed_out = store.executor_job_timed_out(job_id, claim_id)
+            applied = _finish_stopped_job(
+                store, job_id, claim_id, JobStatus.TIMEOUT if timed_out else JobStatus.PENDING
+            )
+        if applied:
+            stopped.acknowledge()
+        return applied
 
 
 def run_executor_loop(
@@ -1134,8 +1196,7 @@ def run_executor_loop(
     finally:
         scheduler._stop_recovery.set()
         scheduler.join(timeout=_SHUTDOWN_JOIN_TIMEOUT)
-        # Any worker still in flight after the join budget won't get to finalize its row on a
-        # daemon-thread exit; flag it for backend inspection.
+        # Daemon workers may not get to finalize when the process exits.
         scheduler.mark_orphans_for_recovery()
 
 

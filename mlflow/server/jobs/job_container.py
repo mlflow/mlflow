@@ -50,6 +50,7 @@ _logger = logging.getLogger(__name__)
 
 LABEL_JOB_ID = "mlflow.job_id"
 LABEL_JOB_NAME = "mlflow.job_name"
+_LABEL_EXECUTION_ATTEMPT = "mlflow.execution_attempt_id"
 # Identifies the MLflow server (by its backend store) that started a job container, so servers that
 # share a Docker daemon never clean up each other's containers.
 LABEL_BACKEND_STORE = "mlflow.backend_store"
@@ -340,15 +341,20 @@ def run_job_container(
     environment: dict[str, str],
     memory: int,
     nano_cpus: int,
+    *,
+    attempt_id: str | None = None,
 ):
     """Create and start a hardened job container with no network access, and return it."""
     import docker.types
 
+    labels = _container_labels(job_id, job_name)
+    if attempt_id is not None:
+        labels[_LABEL_EXECUTION_ATTEMPT] = attempt_id
     return client.containers.run(
         image,
         command=["python", "-m", _JOB_ENTRY_MODULE],
         detach=True,
-        labels=_container_labels(job_id, job_name),
+        labels=labels,
         network_mode="none",
         mem_limit=memory,
         memswap_limit=memory,
@@ -372,13 +378,18 @@ def run_job_container(
     )
 
 
-def remove_job_containers(client, job_id: str) -> None:
+def remove_job_containers(client, job_id: str, *, attempt_id: str | None = None) -> None:
     """Remove this server's containers labeled with ``job_id``, for example one that failed to
     start.
 
     So a job must run at most one container at a time.
     """
-    _remove_labeled_containers(client, f"{LABEL_JOB_ID}={job_id}")
+    label = (
+        f"{LABEL_JOB_ID}={job_id}"
+        if attempt_id is None
+        else f"{_LABEL_EXECUTION_ATTEMPT}={attempt_id}"
+    )
+    _remove_labeled_containers(client, label)
 
 
 def _remove_labeled_containers(client, label: str) -> None:

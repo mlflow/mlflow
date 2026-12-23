@@ -1,7 +1,9 @@
+import errno
 import json
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -21,6 +23,7 @@ from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE
 from mlflow.server.constants import PERIODIC_TASKS_LEASE_KEY
 from mlflow.server.jobs import _ALLOWED_JOB_NAME_LIST, _SUPPORTED_JOB_FUNCTION_LIST, job, submit_job
 from mlflow.server.jobs import _executor_runner as runner
+from mlflow.server.jobs import docker_executor as de
 from mlflow.server.jobs.executor import (
     EXECUTOR_JOB_RUNNER_FATAL_EXIT_CODE,
     JobExecutorConfig,
@@ -45,6 +48,7 @@ from mlflow.store.jobs.sqlalchemy_workspace_store import WorkspaceAwareSqlAlchem
 from mlflow.store.tracking.dbmodels.models import SqlJob
 from mlflow.utils.workspace_context import WorkspaceContext, get_request_workspace
 
+from tests.server.jobs.docker_fakes import FakeClient
 from tests.server.jobs.helpers import RecordingHuey
 
 pytestmark = [
@@ -1725,6 +1729,311 @@ def test_scheduler_marks_in_flight_jobs_for_recovery_on_shutdown(registered_jobs
     assert job_store.get_job(created.job_id).status == JobStatus.NEEDS_RECOVERY
     ex.release()
     scheduler.join(timeout=30.0)
+
+
+def _planner_error(**kwargs):
+    raise ValueError("Missing traces")
+
+
+@pytest.mark.parametrize("backend", ["local", "docker"])
+@pytest.mark.parametrize("takeover", [True, False])
+def test_stale_worker_does_not_launch(
+    registered_jobs, db_uri, executor, tmp_path, monkeypatch, backend, takeover
+):
+    store = SqlAlchemyJobStore(db_uri)
+    marker = tmp_path / "attempts"
+    created = store.create_job(
+        "executor_engine_flaky", json.dumps({"marker_path": str(marker)}), executor_backend=backend
+    )
+    client = FakeClient()
+    if backend == "docker":
+        executor = de.DockerJobExecutor(JobExecutorConfig())
+        executor._client = client
+        monkeypatch.setitem(
+            de._JOB_PLANNERS,
+            created.job_name,
+            "tests.server.jobs.test_docker_executor._fake_planner",
+        )
+    scheduler = runner._JobScheduler(store, executor, 60, {backend: executor})
+    ready = threading.Event()
+    release = threading.Event()
+    submit = executor.submit_job
+
+    def delayed_submit(**kwargs):
+        ready.set()
+        assert release.wait(10)
+        return submit(**kwargs)
+
+    with mock.patch.object(executor, "submit_job", side_effect=delayed_submit) as mocked:
+        try:
+            assert scheduler._schedule_pending() == 1
+            assert ready.wait(10)
+            if takeover:
+                handle = scheduler._in_flight[created.job_id]
+                assert store.mark_job_needs_recovery(created.job_id, claim_id=handle.claim_id) == (
+                    JobUpdateStatus.APPLIED
+                )
+                scheduler._recover_job(created, None, handle.claim_id)
+            else:
+                _expire_job_claim(store, created.job_id, hard_timeout=True)
+        finally:
+            release.set()
+            scheduler.join(timeout=10)
+        mocked.assert_called_once()
+    expected = JobStatus.FAILED if takeover else JobStatus.TIMEOUT
+    assert store.get_job(created.job_id).status == expected
+    assert not marker.exists()
+    assert client.started == []
+
+
+@pytest.mark.parametrize("planner_fails", [True, False])
+def test_docker_submission_failure_preserves_stop_guarantees(
+    registered_jobs, db_uri, monkeypatch, planner_fails
+):
+    store = SqlAlchemyJobStore(db_uri)
+    created = store.create_job("executor_engine_add", '{"x":1,"y":2}', executor_backend="docker")
+    executor = de.DockerJobExecutor(JobExecutorConfig())
+    executor._client = FakeClient()
+    planner = (
+        f"{__name__}._planner_error"
+        if planner_fails
+        else "tests.server.jobs.test_docker_executor._fake_planner"
+    )
+    monkeypatch.setitem(de._JOB_PLANNERS, created.job_name, planner)
+    scheduler = runner._JobScheduler(store, executor, 60, {"docker": executor})
+    with (
+        mock.patch.object(scheduler, "_exclusive_lock_key", return_value="key") as key,
+        mock.patch.object(
+            de, "run_job_container", side_effect=RuntimeError("Lost daemon reply")
+        ) as run,
+    ):
+        assert scheduler._schedule_pending() == 1
+        scheduler.join(timeout=10)
+        key.assert_called_once()
+    finished = store.get_job(created.job_id)
+    if planner_fails:
+        run.assert_not_called()
+        assert finished.status == JobStatus.FAILED
+        assert finished.result == "ValueError('Missing traces')"
+    else:
+        run.assert_called_once()
+        assert finished.status == JobStatus.NEEDS_RECOVERY
+    contender = store.create_job(created.job_name, "{}")
+    assert store.claim_executor_job(contender.job_id, "next", 60, 60) == JobUpdateStatus.APPLIED
+    lock = JobLockManager(store).acquire_exclusive_lock("key", contender.job_id, claim_id="next")
+    assert (lock is not None) == planner_fails
+
+
+@pytest.mark.parametrize("backend", ["local", "docker"])
+def test_executor_allocation_failure_finishes_without_recovery(
+    registered_jobs, db_uri, monkeypatch, backend
+):
+    store = SqlAlchemyJobStore(db_uri)
+    created = store.create_job("executor_engine_add", "{}", executor_backend=backend)
+    cls = runner.LocalJobExecutor if backend == "local" else de.DockerJobExecutor
+    executor = cls(JobExecutorConfig())
+    if backend == "docker":
+        monkeypatch.setitem(de._JOB_PLANNERS, created.job_name, "unused")
+    scheduler = runner._JobScheduler(store, executor, 60, {backend: executor})
+    with (
+        mock.patch.object(scheduler, "_exclusive_lock_key", return_value="key") as key,
+        mock.patch(
+            "tempfile.TemporaryDirectory", side_effect=OSError(errno.ENOSPC, "No space left")
+        ) as allocate,
+    ):
+        assert scheduler._schedule_pending() == 1
+        scheduler.join(timeout=10)
+        key.assert_called_once()
+        allocate.assert_called_once()
+    finished = store.get_job(created.job_id)
+    assert finished.status == JobStatus.FAILED
+    assert "No space left" in finished.result
+    contender = store.create_job(created.job_name, "{}")
+    assert store.claim_executor_job(contender.job_id, "next", 60, 60) == JobUpdateStatus.APPLIED
+    assert JobLockManager(store).acquire_exclusive_lock("key", contender.job_id, claim_id="next")
+
+
+def test_stalled_docker_launch_does_not_block_store_or_allow_requeue(
+    registered_jobs, db_uri, monkeypatch
+):
+    store = SqlAlchemyJobStore(db_uri)
+    other_store = SqlAlchemyJobStore(db_uri)
+    created = store.create_job("executor_engine_add", '{"x":1,"y":2}', executor_backend="docker")
+    monkeypatch.setitem(
+        de._JOB_PLANNERS, created.job_name, "tests.server.jobs.test_docker_executor._fake_planner"
+    )
+    executor = de.DockerJobExecutor(JobExecutorConfig())
+    other_executor = de.DockerJobExecutor(executor.config)
+    client = executor._client = other_executor._client = FakeClient()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def start():
+        entered.set()
+        assert release.wait(10)
+
+    client.on_run = start
+    scheduler = runner._JobScheduler(store, executor, 60, {"docker": executor})
+    successor = runner._JobScheduler(other_store, other_executor, 60, {"docker": other_executor})
+    with (
+        mock.patch.object(scheduler, "_exclusive_lock_key", return_value="key") as key,
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="stalled-docker-store") as pool,
+    ):
+        try:
+            assert scheduler._schedule_pending() == 1
+            assert entered.wait(10)
+            key.assert_called_once()
+            contender = pool.submit(other_store.create_job, "unrelated", "{}", None).result(
+                timeout=3
+            )
+            original_claim = scheduler._in_flight[created.job_id].claim_id
+
+            def sweep():
+                lease = JobLockManager(other_store).acquire_scheduler_lease("probe", ttl_seconds=60)
+                _expire_job_claim(other_store, created.job_id, hard_timeout=True)
+                owner = SchedulerLeaseOwner(lease.lease_key, lease.owner_token)
+                return other_store.mark_stale_executor_jobs(owner)
+
+            assert pool.submit(sweep).result(timeout=3) == 1
+            successor._recover_job(created, None, original_claim)
+            assert store.get_job(created.job_id).status == JobStatus.FAILED
+        finally:
+            release.set()
+            scheduler.join(timeout=10)
+    assert client.started[0].removed
+    assert store.get_job(created.job_id).status == JobStatus.FAILED
+    assert store.claim_executor_job(contender.job_id, "next", 60, 60) == JobUpdateStatus.APPLIED
+    assert (
+        JobLockManager(store).acquire_exclusive_lock("key", contender.job_id, claim_id="next")
+        is None
+    )
+
+
+def test_shutdown_records_verified_local_stop(registered_jobs, db_uri, executor):
+    store = SqlAlchemyJobStore(db_uri)
+    created = store.create_job("executor_engine_sleep", '{"sleep_secs":60}')
+    scheduler = runner._JobScheduler(store, executor, 60)
+    with mock.patch.object(scheduler, "_exclusive_lock_key", return_value="key") as key:
+        assert scheduler._schedule_pending() == 1
+        _wait_submitted(scheduler, created.job_id)
+        key.assert_called_once()
+    process = executor._processes[created.job_id].active_process
+
+    scheduler.mark_orphans_for_recovery()
+    scheduler.join(timeout=10)
+
+    assert process.poll() is not None
+    assert store.get_job(created.job_id).status == JobStatus.PENDING
+    with store.ManagedSessionMaker() as session:
+        row = session.get(SqlJob, created.job_id)
+        assert row.claim_id is None
+        assert row.execution_attempt_id is None
+        assert row.retry_count == 0
+    contender = store.create_job(created.job_name, "{}")
+    assert store.claim_executor_job(contender.job_id, "next", 60, 60) == JobUpdateStatus.APPLIED
+    assert JobLockManager(store).acquire_exclusive_lock("key", contender.job_id, claim_id="next")
+
+
+@pytest.mark.parametrize("start_finishes", [True, False])
+def test_shutdown_waits_for_docker_start_evidence(
+    registered_jobs, db_uri, monkeypatch, start_finishes
+):
+    store = SqlAlchemyJobStore(db_uri)
+    created = store.create_job("executor_engine_add", '{"x":1,"y":2}', executor_backend="docker")
+    monkeypatch.setitem(
+        de._JOB_PLANNERS, created.job_name, "tests.server.jobs.test_docker_executor._fake_planner"
+    )
+    executor = de.DockerJobExecutor(JobExecutorConfig())
+    entered = threading.Event()
+    release = threading.Event()
+    client = executor._client = FakeClient()
+
+    def start():
+        entered.set()
+        assert release.wait(10)
+
+    client.on_run = start
+    scheduler = runner._JobScheduler(store, executor, 60, {"docker": executor})
+    if not start_finishes:
+        monkeypatch.setattr(runner, "_SHUTDOWN_JOIN_TIMEOUT", 0)
+    with (
+        mock.patch.object(scheduler, "_exclusive_lock_key", return_value="key") as key,
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="docker-shutdown") as pool,
+    ):
+        try:
+            assert scheduler._schedule_pending() == 1
+            assert entered.wait(10)
+            record = executor._jobs[created.job_id]
+            shutdown = pool.submit(scheduler.mark_orphans_for_recovery)
+            if start_finishes:
+                _wait_until(lambda: record.recovering)
+                assert not shutdown.done()
+                release.set()
+            shutdown.result(timeout=10)
+            key.assert_called_once()
+            if start_finishes:
+                assert client.started[0].removed
+            expected = JobStatus.PENDING if start_finishes else JobStatus.NEEDS_RECOVERY
+            assert store.get_job(created.job_id).status == expected
+            contender = store.create_job(created.job_name, "{}")
+            claimed = store.claim_executor_job(contender.job_id, "next", 60, 60)
+            assert claimed == JobUpdateStatus.APPLIED
+            locks = JobLockManager(store)
+            acquired = locks.acquire_exclusive_lock("key", contender.job_id, claim_id="next")
+            assert (acquired is not None) == start_finishes
+        finally:
+            release.set()
+            scheduler.join(timeout=10)
+            executor.stop_executor()
+
+
+@pytest.mark.parametrize("daemon_available", [True, False])
+def test_shutdown_records_only_verified_docker_stop(
+    registered_jobs, db_uri, monkeypatch, daemon_available
+):
+    store = SqlAlchemyJobStore(db_uri)
+    created = store.create_job("executor_engine_add", '{"x":1,"y":2}', executor_backend="docker")
+    monkeypatch.setitem(
+        de._JOB_PLANNERS, created.job_name, "tests.server.jobs.test_docker_executor._fake_planner"
+    )
+    executor = de.DockerJobExecutor(JobExecutorConfig())
+    ready = threading.Event()
+    release = threading.Event()
+
+    def wait(container):
+        ready.set()
+        assert release.wait(10)
+        return {"StatusCode": 137}
+
+    client = FakeClient(on_wait=wait)
+    executor._client = client
+    scheduler = runner._JobScheduler(store, executor, 60, {"docker": executor})
+    try:
+        with mock.patch.object(scheduler, "_exclusive_lock_key", return_value="key") as key:
+            assert scheduler._schedule_pending() == 1
+            assert ready.wait(10)
+            key.assert_called_once()
+        if not daemon_available:
+            client.get_error = RuntimeError("Daemon unavailable")
+        scheduler.mark_orphans_for_recovery()
+        assert client.started[0].removed == daemon_available
+        expected = JobStatus.PENDING if daemon_available else JobStatus.NEEDS_RECOVERY
+        assert store.get_job(created.job_id).status == expected
+        with store.ManagedSessionMaker() as session:
+            row = session.get(SqlJob, created.job_id)
+            assert (row.execution_attempt_id is None) == daemon_available
+            assert row.retry_count == 0
+        contender = store.create_job(created.job_name, "{}")
+        assert store.claim_executor_job(contender.job_id, "next", 60, 60) == JobUpdateStatus.APPLIED
+        lock = JobLockManager(store).acquire_exclusive_lock(
+            "key", contender.job_id, claim_id="next"
+        )
+        assert (lock is not None) == daemon_available
+    finally:
+        release.set()
+        scheduler.join(timeout=10)
+        client.get_error = None
+        executor.stop_executor()
 
 
 @pytest.mark.parametrize(

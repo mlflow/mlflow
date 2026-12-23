@@ -421,6 +421,35 @@ def test_local_executor_cancel_kills_descendant_after_job_process_exits(
     assert result.status == JobStatus.CANCELED
 
 
+def test_local_recovery_does_not_confirm_stop_with_surviving_child(executor, tmp_path):
+    job_id = str(uuid4())
+    child_pid_path = tmp_path / "child.pid"
+    executor.submit_job(
+        job_id=job_id,
+        job_name="local_executor_spawn_child_and_return",
+        fn_fullname=f"{__name__}.local_executor_spawn_child_and_return",
+        params={"sleep_secs": 30, "child_pid_path": str(child_pid_path)},
+        context=_make_context(job_id),
+    )
+    record = executor._processes[job_id]
+    _wait_for_file(child_pid_path)
+    child_pid = int(child_pid_path.read_text())
+    try:
+        assert record.active_process.wait(timeout=_READINESS_TIMEOUT) == 0
+        assert os.getpgid(child_pid) == record.active_process.pid
+        with pytest.raises(MlflowException, match="Could not verify local process group"):
+            executor.recover_jobs([job_id])
+        assert executor._processes[job_id] is record
+        assert record.result is None
+        assert not record.recovery_stopped
+    finally:
+        try:
+            os.kill(child_pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        wait_for_process_exit(child_pid)
+
+
 def test_local_executor_cancel_loses_race_to_completed_job(
     monkeypatch,
     executor,
