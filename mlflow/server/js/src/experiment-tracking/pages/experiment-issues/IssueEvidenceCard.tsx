@@ -30,7 +30,7 @@ export interface IssueEvidenceCardProps {
   legacyDetail?: IssueEvidenceDetail;
   legacySpanId?: string;
   isLoadingDetail?: boolean;
-  onViewTrace: (spanId?: string) => void;
+  onViewTrace: (spanId?: string, step?: IssueEvidenceStep) => void;
   isExpanded: boolean;
   onToggleExpanded: () => void;
 }
@@ -173,16 +173,10 @@ const HighlightedText = ({
   const { theme } = useDesignSystemTheme();
   const highlightBackgroundColor =
     highlightTone === 'error'
-      ? theme.isDarkMode
-        ? theme.colors.red800
-        : theme.colors.red200
+      ? theme.colors.backgroundDanger
       : highlightTone === 'success'
-        ? theme.isDarkMode
-          ? theme.colors.green800
-          : theme.colors.green200
-        : theme.isDarkMode
-          ? theme.colors.yellow800
-          : theme.colors.yellow200;
+        ? theme.colors.backgroundSuccess
+        : theme.colors.backgroundWarning;
   const matches: Array<[number, number]> = [];
   for (const highlight of highlights) {
     if (!highlight) {
@@ -293,7 +287,7 @@ const IssueEvidenceStep = ({
 }: {
   step: IssueEvidenceStep;
   spans: SpanIdentity[];
-  onViewTrace: (spanId?: string) => void;
+  onViewTrace: (spanId?: string, step?: IssueEvidenceStep) => void;
 }) => {
   const { theme } = useDesignSystemTheme();
   const spanId = step.spanId;
@@ -372,7 +366,7 @@ const IssueEvidenceStep = ({
                 height: theme.typography.fontSizeSm,
               },
             }}
-            onClick={() => onViewTrace(spanId)}
+            onClick={() => onViewTrace(spanId, step)}
           >
             <FormattedMessage
               defaultMessage="View span"
@@ -389,7 +383,7 @@ const IssueEvidenceStep = ({
           ...(mono
             ? {
                 backgroundColor: theme.colors.backgroundSecondary,
-                borderRadius: theme.borders.borderRadiusSm + theme.spacing.xs / 2,
+                borderRadius: theme.borders.borderRadiusSm,
                 padding: `${theme.spacing.sm}px ${theme.spacing.sm + theme.spacing.xs / 2}px`,
               }
             : {}),
@@ -412,7 +406,7 @@ const IssueEvidenceNarrative = ({
   summary?: string;
   steps: IssueEvidenceStep[];
   spans: SpanIdentity[];
-  onViewTrace: (spanId?: string) => void;
+  onViewTrace: (spanId?: string, step?: IssueEvidenceStep) => void;
 }) => {
   const { theme } = useDesignSystemTheme();
 
@@ -517,11 +511,11 @@ export const IssueEvidenceCard = ({
       css={{
         display: 'flex',
         flexDirection: 'column',
-        gap: theme.spacing.sm,
+        gap: 'var(--db-space-2)',
         minWidth: 0,
         padding: theme.spacing.sm + theme.spacing.xs / 2,
-        backgroundColor: theme.colors.backgroundSecondary,
-        borderRadius: theme.borders.borderRadiusMd + theme.spacing.xs / 2,
+        backgroundColor: 'var(--db-surface-subtle)',
+        borderRadius: theme.borders.borderRadiusMd,
         // "Open trace" appears while the card is hovered, or while something in it holds a visible
         // focus ring so a keyboard reader can reach the button. Gated on `:focus-visible` rather
         // than `:focus-within`: expanding a card leaves the pointer's focus on its chevron, which
@@ -537,7 +531,7 @@ export const IssueEvidenceCard = ({
         css={{
           display: 'flex',
           alignItems: 'center',
-          gap: theme.spacing.sm,
+          gap: 'var(--db-space-2)',
           minWidth: 0,
           paddingLeft: theme.spacing.xs / 2,
           paddingRight: theme.spacing.xs / 2,
@@ -549,9 +543,9 @@ export const IssueEvidenceCard = ({
           size="small"
           icon={
             isExpanded ? (
-              <ChevronDownIcon css={{ color: theme.colors.textSecondary }} />
+              <ChevronDownIcon css={{ color: 'var(--db-text-subtle)' }} />
             ) : (
-              <ChevronRightIcon css={{ color: theme.colors.textSecondary }} />
+              <ChevronRightIcon css={{ color: 'var(--db-text-subtle)' }} />
             )
           }
           css={{
@@ -623,7 +617,7 @@ export const IssueEvidenceCard = ({
             summary={issueReference?.rationale}
             steps={[legacyStep]}
             spans={spans}
-            onViewTrace={onViewTrace}
+            onViewTrace={(spanId) => onViewTrace(spanId)}
           />
         ) : issueReference?.rationale ? (
           // A reference that named no span explains itself with its rationale alone.

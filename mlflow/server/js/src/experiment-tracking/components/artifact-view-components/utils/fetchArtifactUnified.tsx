@@ -33,7 +33,8 @@ export function fetchArtifactUnified<T>(
   params: FetchArtifactParams,
   getArtifactDataFn: GetArtifactContentFn<T>,
 ): Promise<T>;
-export function fetchArtifactUnified(
+// Async so an invalid logged model ID rejects the returned promise instead of throwing.
+export async function fetchArtifactUnified(
   params: FetchArtifactParams,
   getArtifactDataFn: GetArtifactContentFn = getArtifactContent,
 ): Promise<unknown> {

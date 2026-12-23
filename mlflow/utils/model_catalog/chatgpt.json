@@ -194,7 +194,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2026-12-23",
+      "last_updated_at": "2026-12-04"
     },
     "gpt-5.6-terra": {
       "mode": "responses",
@@ -209,7 +210,8 @@
         "prompt_caching": false,
         "response_schema": true
       },
-      "last_updated_at": "2026-11-18"
+      "deprecation_date": "2026-12-23",
+      "last_updated_at": "2026-12-04"
     },
     "gpt-6-astra": {
       "mode": "responses",
@@ -360,6 +362,36 @@
         "response_schema": true
       },
       "last_updated_at": "2026-11-17"
+    },
+    "gpt-6.3-astra": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-12"
+    },
+    "gpt-6.3-astra-law": {
+      "mode": "responses",
+      "context_window": {
+        "max_input": 922000,
+        "max_output": 128000
+      },
+      "capabilities": {
+        "function_calling": true,
+        "vision": true,
+        "reasoning": true,
+        "prompt_caching": false,
+        "response_schema": true
+      },
+      "last_updated_at": "2026-12-22"
     },
     "gpt-rosalind-discovery": {
       "mode": "responses",

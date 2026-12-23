@@ -33,6 +33,8 @@ const Probe = () => {
     <div>
       <span data-testid="in-flight">{String(Boolean(detection.run))}</span>
       <span data-testid="stalled">{String(detection.submissionStalled)}</span>
+      <span data-testid="job-status">{detection.status}</span>
+      <span data-testid="job-error">{detection.job.error?.message}</span>
     </div>
   );
 };
@@ -51,12 +53,12 @@ beforeEach(() => {
   runStartedAtMs = Date.now();
 });
 
-describe('useLatestIssueDetection, when job submission failed', () => {
+describe('useLatestIssueDetection, when a running run has no job ID', () => {
   test('a RUNNING run that never got a job ID stops counting as a detection in flight', async () => {
-    // Reported in review: the invoke endpoint creates the run and then tags it with the job
-    // ID. If submission fails in between, the run stays RUNNING with no job, and every
-    // surface derives "in flight" from the run alone -- so Detect was disabled forever with
-    // nothing to cancel, recoverable only by editing the database.
+    // Reported in review: a run can stay RUNNING with no job ID, when the ID couldn't be
+    // recorded on it or when the former invoke endpoint's submission failed. Every surface
+    // derives "in flight" from the run alone -- so Detect was disabled forever with nothing to
+    // cancel, recoverable only by editing the database.
     runTags = [];
     runStartedAtMs = Date.now() - 10 * 60 * 1000;
 
@@ -87,4 +89,24 @@ describe('useLatestIssueDetection, when job submission failed', () => {
     await waitFor(() => expect(screen.getByTestId('in-flight')).toHaveTextContent('true'));
     expect(screen.getByTestId('stalled')).toHaveTextContent('false');
   });
+});
+
+test.each([
+  ['running', 'RUNNING'],
+  ['failed', 'FAILED'],
+])('uses the accessible %s run status without a generic job error', async (status, jobStatus) => {
+  runTags = [{ key: MLFLOW_ISSUE_DETECTION_JOB_ID_TAG, value: 'job-1' }];
+  server.use(
+    rest.get('*/ajax-api/3.0/mlflow/jobs/job-1', (_req, res, ctx) =>
+      res(ctx.status(403), ctx.json({ message: 'Permission denied' })),
+    ),
+    rest.get('*/ajax-api/3.0/mlflow/issues/detection-runs/run-1', (_req, res, ctx) =>
+      res(ctx.json({ issue_detection_run: { status } })),
+    ),
+  );
+
+  render();
+
+  await waitFor(() => expect(screen.getByTestId('job-status')).toHaveTextContent(jobStatus));
+  expect(screen.getByTestId('job-error')).toBeEmptyDOMElement();
 });

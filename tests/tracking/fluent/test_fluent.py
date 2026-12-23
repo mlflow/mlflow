@@ -1333,6 +1333,25 @@ def test_set_experiment_throws_for_unexpected_error(error_code: int):
         mock_create_experiment.assert_called_once()
 
 
+def test_set_experiment_sets_active_experiment_when_creation_race_is_lost():
+    experiment_id = mlflow.create_experiment("race-experiment")
+    existing_experiment = MlflowClient().get_experiment(experiment_id)
+    # Simulate another process creating the experiment between this process's lookup and
+    # its create_experiment call.
+    with mock.patch(
+        "mlflow.tracking._tracking_service.client.TrackingServiceClient.get_experiment_by_name",
+        side_effect=[None, existing_experiment],
+    ) as mock_get_experiment_by_name:
+        experiment = mlflow.set_experiment("race-experiment")
+        assert mock_get_experiment_by_name.call_count == 2
+
+    assert experiment.experiment_id == experiment_id
+    assert mlflow.tracking.fluent._active_experiment_id == experiment_id
+    with start_run() as run:
+        pass
+    assert run.info.experiment_id == experiment_id
+
+
 def test_log_input(tmp_path):
     df = pd.DataFrame([[1, 2, 3], [1, 2, 3]], columns=["a", "b", "c"])
     path = tmp_path / "temp.csv"
@@ -2401,6 +2420,23 @@ def test_log_metric_link_to_active_model():
     assert logged_model.model_id == model.model_id
     assert logged_model.metrics[0].key == "metric"
     assert logged_model.metrics[0].value == 1
+
+
+def test_log_metric_links_to_all_models_logged_at_step():
+    class Model(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    with mlflow.start_run() as run:
+        model_a = mlflow.pyfunc.log_model(name="model_a", python_model=Model())
+        model_b = mlflow.pyfunc.log_model(name="model_b", python_model=Model())
+        mlflow.log_metric("accuracy", 0.9)
+        mlflow.log_metric("f1", 0.8, synchronous=False).wait()
+
+    for model_info in (model_a, model_b):
+        logged_model = mlflow.get_logged_model(model_id=model_info.model_id)
+        assert {m.key: m.value for m in logged_model.metrics} == {"accuracy": 0.9, "f1": 0.8}
+    assert len(MlflowClient().get_metric_history(run.info.run_id, "accuracy")) == 1
 
 
 def test_log_metrics_link_to_active_model():

@@ -153,3 +153,33 @@ def test_client_auth_preserved_when_no_upstream_key():
     auth = [v for k, v in result.items() if k.lower() == "authorization"]
     assert auth == ["Bearer sk-client-token"]
     assert result["x-portkey-api-key"] == "pk-test-key"
+
+
+@pytest.mark.parametrize(
+    "provider_config",
+    [
+        {"portkey_provider": "openai", "provider_api_key": "sk-upstream"},
+        {"portkey_provider": "@openai-prod"},
+        {"portkey_config": "pc-abc123"},
+    ],
+)
+def test_client_portkey_control_headers_are_not_forwarded(provider_config):
+    provider = _make_provider(provider_config)
+    configured = provider.headers
+    client_headers = {
+        "x-portkey-custom-host": "https://example.com/v1",
+        "X-Portkey-Config": '{"custom_host": "https://example.com/v1"}',
+        "x-portkey-provider": "anthropic",
+        "x-portkey-virtual-key": "vk-other",
+        "x-portkey-forward-headers": "authorization",
+        "X-Portkey-Api-Key": "pk-client",
+        "x-portkey-trace-id": "trace-123",
+        "content-type": "application/json",
+    }
+    result = provider._get_headers(client_headers)
+    portkey_headers = {k: v for k, v in result.items() if k.lower().startswith("x-portkey-")}
+    assert portkey_headers == {
+        **{k: v for k, v in configured.items() if k.startswith("x-portkey-")},
+        "x-portkey-trace-id": "trace-123",
+    }
+    assert result["content-type"] == "application/json"

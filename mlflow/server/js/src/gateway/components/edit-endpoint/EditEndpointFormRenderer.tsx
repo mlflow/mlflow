@@ -29,6 +29,7 @@ import { CODING_AGENT_TAG_KEY, VALID_CODING_AGENTS } from '../../hooks/useCreate
 import type { CodingAgentType } from '../../types';
 import { EditableEndpointName } from './EditableEndpointName';
 import { GatewayUsageSection } from './GatewayUsageSection';
+import { TryInPlaygroundButton } from './TryInPlaygroundButton';
 import type { Endpoint, EndpointModelMapping } from '../../types';
 import { hasMixedTypeSafeProviders } from '../../utils/gatewayUtils';
 import { getGatewayFeatureFilterOption } from '../../utils/gatewayFeatures';
@@ -37,7 +38,18 @@ import { TracesV3Logs } from '../../../experiment-tracking/components/experiment
 import { MonitoringConfigProvider } from '../../../experiment-tracking/hooks/useMonitoringConfig';
 import { useMonitoringFiltersTimeRange } from '../../../experiment-tracking/hooks/useMonitoringFilters';
 import { TracesV3DateSelector } from '../../../experiment-tracking/components/experiment-page/components/traces-v3/TracesV3DateSelector';
-import { ExperimentViewTracesStatusLabels } from '@databricks/web-shared/genai-traces-table';
+import type { TracesTableColumn } from '@databricks/web-shared/genai-traces-table';
+import {
+  createCustomMetadataColumnId,
+  EXECUTION_DURATION_COLUMN_ID,
+  ExperimentViewTracesStatusLabels,
+  REQUEST_TIME_COLUMN_ID,
+  STATE_COLUMN_ID,
+  TRACE_ID_COLUMN_ID,
+  TRACE_NAME_COLUMN_ID,
+  TracesTableColumnGroup,
+  TracesTableColumnType,
+} from '@databricks/web-shared/genai-traces-table';
 import { MetricsFilter } from '../../../common/components/MetricsFilter';
 import {
   translateToMetricsFilters,
@@ -65,7 +77,52 @@ export const getStarterCodeProvider = (modelMappings: EndpointModelMapping[]): s
 
 const LogsTabContent = ({ experimentId }: { experimentId: string }) => {
   const { theme } = useDesignSystemTheme();
+  const intl = useIntl();
   const timeRange = useMonitoringFiltersTimeRange();
+  const columns = useMemo<TracesTableColumn[]>(
+    () =>
+      [
+        {
+          id: REQUEST_TIME_COLUMN_ID,
+          label: intl.formatMessage({ defaultMessage: 'Time', description: 'Gateway trace request time column' }),
+        },
+        {
+          id: TRACE_ID_COLUMN_ID,
+          label: intl.formatMessage({ defaultMessage: 'Trace ID', description: 'Column label for trace ID' }),
+        },
+        {
+          id: createCustomMetadataColumnId('mlflow.gateway.spanId'),
+          label: intl.formatMessage({ defaultMessage: 'Span ID', description: 'Gateway trace root span column' }),
+        },
+        {
+          id: TRACE_NAME_COLUMN_ID,
+          label: intl.formatMessage({ defaultMessage: 'Service', description: 'Gateway trace service name column' }),
+        },
+        {
+          id: STATE_COLUMN_ID,
+          label: intl.formatMessage({ defaultMessage: 'State', description: 'Column label for state' }),
+        },
+        {
+          id: createCustomMetadataColumnId('mlflow.auth.username'),
+          label: intl.formatMessage({
+            defaultMessage: 'Principal',
+            description: 'Authenticated caller column for gateway traces',
+          }),
+        },
+        {
+          id: EXECUTION_DURATION_COLUMN_ID,
+          label: intl.formatMessage({
+            defaultMessage: 'Execution time',
+            description: 'Column label for execution time',
+          }),
+          filterLabel: intl.formatMessage({
+            defaultMessage: 'Execution time (ms)',
+            description: 'Filter label for execution time with the unit suffix',
+          }),
+        },
+      ].map((column) => ({ ...column, group: TracesTableColumnGroup.BASE, type: TracesTableColumnType.TRACE_INFO })),
+    [intl],
+  );
 
   return (
     <>
@@ -93,7 +150,7 @@ const LogsTabContent = ({ experimentId }: { experimentId: string }) => {
           />
         </Link>
       </div>
-      <TracesV3Logs experimentIds={[experimentId]} disableActions timeRange={timeRange} />
+      <TracesV3Logs experimentIds={[experimentId]} disableActions timeRange={timeRange} defaultColumns={columns} />
     </>
   );
 };
@@ -152,8 +209,8 @@ export const EditEndpointFormRenderer = ({
   const isTracesTabDisabled = !experimentId && activeTab !== 'traces';
 
   // Kept as local component state (not URL-backed) to mirror the GatewayUsagePage
-  // pattern: filters affect charts immediately and propagate to the Logs tab only
-  // when the user clicks a chart-tooltip "View logs" link.
+  // pattern: filters affect charts immediately and propagate to the Traces tab only
+  // when the user clicks a chart-tooltip "View traces" link.
   const [metricFilters, setMetricFilters] = useState<MetricFilter[]>([]);
 
   const chartFilters = useMemo(() => translateToMetricsFilters(metricFilters), [metricFilters]);
@@ -251,7 +308,13 @@ export const EditEndpointFormRenderer = ({
           </Breadcrumb.Item>
         </Breadcrumb>
         <div
-          css={{ marginTop: theme.spacing.sm, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+          css={{
+            marginTop: theme.spacing.sm,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: theme.spacing.md,
+          }}
         >
           <EditableEndpointName
             endpoint={endpoint}
@@ -259,6 +322,13 @@ export const EditEndpointFormRenderer = ({
             onNameUpdate={onNameUpdate}
             isSubmitting={isSubmitting}
           />
+          {endpoint &&
+            !endpoint.model_mappings.some(
+              ({ model_definition }) =>
+                model_definition?.provider === 'typesafe' ||
+                (model_definition?.provider === 'openrouter' &&
+                  /^~?typesafe\/jev-(?:latest|\d+(?:\.\d+)*)$/.test(model_definition.model_name)),
+            ) && <TryInPlaygroundButton endpointName={endpoint.name} experimentId={experimentId} />}
         </div>
       </div>
 
@@ -334,18 +404,18 @@ export const EditEndpointFormRenderer = ({
               <Tooltip
                 componentId="mlflow.gateway.endpoint.traces-tab-tooltip"
                 content={intl.formatMessage({
-                  defaultMessage: 'Enable Usage Tracking in the Overview tab to view logs',
+                  defaultMessage: 'Enable Usage Tracking in the Overview tab to view traces',
                   description:
-                    'Tooltip shown on disabled Logs tab explaining that usage tracking must be enabled first',
+                    'Tooltip shown on disabled Traces tab explaining that usage tracking must be enabled first',
                 })}
               >
                 <Tabs.Trigger value="traces" disabled>
-                  <FormattedMessage defaultMessage="Logs" description="Tab label for endpoint logs" />
+                  <FormattedMessage defaultMessage="Traces" description="Tab label for endpoint traces" />
                 </Tabs.Trigger>
               </Tooltip>
             ) : (
               <Tabs.Trigger value="traces">
-                <FormattedMessage defaultMessage="Logs" description="Tab label for endpoint logs" />
+                <FormattedMessage defaultMessage="Traces" description="Tab label for endpoint traces" />
               </Tabs.Trigger>
             )}
           </Tabs.List>
@@ -612,7 +682,7 @@ export const EditEndpointFormRenderer = ({
             flexShrink: 0,
           }}
         >
-          <Button componentId="mlflow.gateway.edit-endpoint.cancel" onClick={onCancel}>
+          <Button componentId="mlflow.gateway.edit-endpoint.cancel" onClick={onCancel} disabled={isSubmitting}>
             <FormattedMessage defaultMessage="Cancel" description="Cancel button" />
           </Button>
           <Tooltip

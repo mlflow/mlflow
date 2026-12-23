@@ -2,6 +2,7 @@ import functools
 import json
 import logging
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import quote
 
 from mlflow.entities.model_registry.prompt_version import PromptVersion
 
@@ -9,6 +10,8 @@ if TYPE_CHECKING:
     from mlflow.entities import DatasetRecord, EvaluationDataset
     from mlflow.genai.scorers.online.entities import OnlineScoringConfig
 
+from google.protobuf.empty_pb2 import Empty
+from google.protobuf.struct_pb2 import Value
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from packaging.version import Version
 
@@ -16,6 +19,7 @@ from mlflow.entities import (
     DatasetInput,
     Experiment,
     Issue,
+    IssueDetectionRun,
     LoggedModel,
     LoggedModelInput,
     LoggedModelOutput,
@@ -53,8 +57,11 @@ from mlflow.exceptions import MlflowException
 from mlflow.protos import databricks_pb2
 from mlflow.protos.databricks_pb2 import INTERNAL_ERROR
 from mlflow.protos.issues_pb2 import (
+    CancelIssueDetectionRun,
     CreateIssue,
+    DetectIssues,
     GetIssue,
+    GetIssueDetectionRun,
     SearchIssues,
     UpdateIssue,
 )
@@ -159,6 +166,10 @@ from mlflow.store.tracking import MAX_RESULTS_QUERY_TRACE_METRICS, SEARCH_TRACES
 from mlflow.store.tracking.abstract_store import AbstractStore
 from mlflow.store.tracking.gateway.rest_mixin import RestGatewayStoreMixin
 from mlflow.store.tracking.mcp_server_registry.rest_mixin import RestMCPServerRegistryMixin
+from mlflow.store.tracking.scorer_list_scope import (
+    ScorerListScope,
+    reject_unsupported_scorer_scope,
+)
 from mlflow.store.tracking.skill_registry.rest_mixin import RestSkillRegistryMixin
 from mlflow.store.workspace_rest_store_mixin import WorkspaceRestStoreMixin
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
@@ -169,7 +180,7 @@ from mlflow.tracing.utils.otlp import (
     resource_to_otel_proto,
 )
 from mlflow.utils.databricks_utils import databricks_api_disabled
-from mlflow.utils.proto_json_utils import message_to_json
+from mlflow.utils.proto_json_utils import message_to_dict, message_to_json, parse_dict
 from mlflow.utils.rest_utils import (
     _REST_API_PATH_PREFIX,
     _V3_ISSUES_REST_API_PATH_PREFIX,
@@ -185,9 +196,13 @@ from mlflow.utils.rest_utils import (
     get_single_trace_endpoint,
     get_trace_tag_endpoint,
     http_request,
+    http_request_safe,
     verify_rest_response,
 )
-from mlflow.utils.validation import _resolve_experiment_ids_and_locations
+from mlflow.utils.validation import (
+    _resolve_experiment_ids_and_locations,
+    validate_delete_traces_parameters,
+)
 
 _logger = logging.getLogger(__name__)
 
@@ -483,13 +498,14 @@ class RestStore(
         )
         return trace_info_v2.to_v3()
 
-    def _delete_traces(
+    def delete_traces(
         self,
         experiment_id: str,
         max_timestamp_millis: int | None = None,
         max_traces: int | None = None,
         trace_ids: list[str] | None = None,
     ) -> int:
+        validate_delete_traces_parameters(max_timestamp_millis, max_traces, trace_ids)
         # If deleting by trace_ids, split into batches to avoid hitting the
         # Databricks server limit
         if trace_ids:
@@ -861,7 +877,7 @@ class RestStore(
             name: The updated name of the assessment.
             expectation: The updated expectation value of the assessment.
             feedback: The updated feedback value of the assessment.
-            rationale: The updated rationale of the feedback. Not applicable for expectations.
+            rationale: The updated rationale of the assessment.
             metadata: Additional metadata for the assessment.
         """
         if expectation is not None and feedback is not None:
@@ -1113,6 +1129,87 @@ class RestStore(
             if response_proto.HasField("total_count")
             else None,
         )
+
+    def detect_issues(
+        self,
+        experiment_id: str,
+        *,
+        filter_string: str | None = None,
+        model: str | None = None,
+        trace_ids: list[str] | None = None,
+        idempotency_token: str | None = None,
+    ) -> IssueDetectionRun:
+        """
+        Start an issue detection run over an experiment's traces.
+
+        Args:
+            experiment_id: The experiment whose traces to analyze.
+            filter_string: Restricts the run to traces matching this ``search_traces`` filter.
+            model: The model to analyze traces with, as ``"<provider>:/<model>"`` or
+                ``"gateway:/<endpoint>"``. Required.
+            trace_ids: The IDs of the traces to analyze. Cannot be combined with
+                ``filter_string``.
+            idempotency_token: Makes the request safe to retry: a request with the same token
+                as the caller's earlier one returns the run that request started.
+
+        Returns:
+            The run, which has just started.
+        """
+        # The server refuses a request without a model too. Refusing it here says what to pass.
+        if not model:
+            raise MlflowException.invalid_parameter_value(
+                "`model` is required to detect issues on an MLflow tracking server. Pass it as "
+                "'<provider>:/<model>' or 'gateway:/<endpoint>'."
+            )
+        req_body = message_to_json(
+            DetectIssues(
+                experiment_id=experiment_id,
+                filter_string=filter_string,
+                model=model,
+                trace_ids=trace_ids or [],
+                idempotency_token=idempotency_token,
+            )
+        )
+        response_proto = self._call_endpoint(
+            DetectIssues, req_body, endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detect"
+        )
+        return IssueDetectionRun.from_proto(response_proto.issue_detection_run)
+
+    def get_issue_detection_run(self, run_id: str) -> IssueDetectionRun:
+        """
+        Get an issue detection run.
+
+        Args:
+            run_id: ID of the run.
+
+        Returns:
+            The run.
+        """
+        req_body = message_to_json(GetIssueDetectionRun(run_id=run_id))
+        response_proto = self._call_endpoint(
+            GetIssueDetectionRun,
+            req_body,
+            endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detection-runs/{run_id}",
+        )
+        return IssueDetectionRun.from_proto(response_proto.issue_detection_run)
+
+    def cancel_issue_detection_run(self, run_id: str) -> IssueDetectionRun:
+        """
+        Cancel an issue detection run. Canceling a run that has ended returns it unchanged.
+
+        Args:
+            run_id: ID of the run.
+
+        Returns:
+            The run.
+        """
+        req_body = message_to_json(CancelIssueDetectionRun(run_id=run_id))
+        response_proto = self._call_endpoint(
+            CancelIssueDetectionRun,
+            req_body,
+            endpoint=f"{_V3_ISSUES_REST_API_PATH_PREFIX}/detection-runs/{run_id}/cancel",
+        )
+        return IssueDetectionRun.from_proto(response_proto.issue_detection_run)
 
     # ----- Label schemas (tracking-store CRUD) -----
 
@@ -1378,12 +1475,21 @@ class RestStore(
             req.max_results = max_results
         if page_token is not None:
             req.page_token = page_token
-        response_proto = self._call_endpoint(
-            ListReviewQueueItems,
-            message_to_json(req),
+        self._validate_workspace_support_if_specified()
+        # Assignees are an opt-in JSON extension of the protobuf response.
+        response = http_request_safe(
+            host_creds=self.get_host_creds(),
             endpoint=f"{_V3_REVIEW_QUEUES_REST_API_PATH_PREFIX}/items/list",
+            method="GET",
+            params={**message_to_dict(req), "include_assignees": "true"},
+            raise_on_status=False,
         )
-        items = [ReviewQueueItem.from_proto(i) for i in response_proto.items]
+        body = response.json()
+        response_proto = ListReviewQueueItems.Response()
+        parse_dict(body, response_proto)
+        items = [ReviewQueueItem.from_proto(item) for item in response_proto.items]
+        for item, entry in zip(items, body.get("items") or [], strict=True):
+            item.assignees = entry.get("assignees")
         return PagedList(items, response_proto.next_page_token or None)
 
     def set_review_queue_item_status(self, queue_id, *, item_id, status, completed_by=None):
@@ -1884,24 +1990,32 @@ class RestStore(
             scorer_id=response_proto.scorer_id,
         )
 
-    def list_scorers(self, experiment_id: str) -> list[ScorerVersion]:
+    def _read_scorer_response(self, route, request) -> dict[str, Any]:
+        # Preserve REST-only tags before converting to the generated scorer proto.
+        response = self._call_endpoint(
+            type(request),
+            message_to_json(request),
+            endpoint=f"/api/3.0/mlflow/scorers/{route}",
+            response_proto=Value(),
+        )
+        return message_to_dict(response)
+
+    def list_scorers(
+        self, experiment_id: str, *, scorer_scope: ScorerListScope | None = None
+    ) -> list[ScorerVersion]:
         """
         List all scorers for an experiment (latest version for each scorer name).
 
         Args:
             experiment_id: String ID of the experiment.
+            scorer_scope: Private authorization scope; unsupported concrete values reject.
 
         Returns:
             List of Scorer entities.
         """
-        req_body = message_to_json(ListScorers(experiment_id=experiment_id))
-        # Scorer APIs are v3.0 endpoints
-        response_proto = self._call_endpoint(
-            ListScorers,
-            req_body,
-            endpoint="/api/3.0/mlflow/scorers/list",
-        )
-        return [ScorerVersion.from_proto(scorer) for scorer in response_proto.scorers]
+        reject_unsupported_scorer_scope(scorer_scope)
+        response = self._read_scorer_response("list", ListScorers(experiment_id=experiment_id))
+        return [ScorerVersion._from_json(scorer) for scorer in response.get("scorers", [])]
 
     def list_scorer_versions(self, experiment_id: str, name: str) -> list[ScorerVersion]:
         """
@@ -1914,14 +2028,10 @@ class RestStore(
         Returns:
             List of Scorer entities for all versions.
         """
-        req_body = message_to_json(ListScorerVersions(experiment_id=experiment_id, name=name))
-        # Scorer APIs are v3.0 endpoints
-        response_proto = self._call_endpoint(
-            ListScorerVersions,
-            req_body,
-            endpoint="/api/3.0/mlflow/scorers/versions",
+        response = self._read_scorer_response(
+            "versions", ListScorerVersions(experiment_id=experiment_id, name=name)
         )
-        return [ScorerVersion.from_proto(scorer) for scorer in response_proto.scorers]
+        return [ScorerVersion._from_json(scorer) for scorer in response.get("scorers", [])]
 
     def get_scorer(
         self, experiment_id: str, name: str, version: int | None = None
@@ -1938,16 +2048,27 @@ class RestStore(
         Returns:
             A ScorerVersion entity object.
         """
-        req_body = message_to_json(
-            GetScorer(experiment_id=experiment_id, name=name, version=version)
+        response = self._read_scorer_response(
+            "get", GetScorer(experiment_id=experiment_id, name=name, version=version)
         )
-        # Scorer APIs are v3.0 endpoints
-        response_proto = self._call_endpoint(
-            GetScorer,
-            req_body,
-            endpoint="/api/3.0/mlflow/scorers/get",
+        return ScorerVersion._from_json(response.get("scorer", {}))
+
+    def update_scorer_tags(
+        self, experiment_id: str, name: str, tags: dict[str, str], delete_keys: list[str]
+    ) -> None:
+        self._validate_workspace_support_if_specified()
+        call_endpoint(
+            self.get_host_creds(),
+            "/api/3.0/mlflow/scorers/update-tags",
+            "POST",
+            json.dumps({
+                "experiment_id": experiment_id,
+                "name": name,
+                "tags": tags,
+                "delete_keys": delete_keys,
+            }),
+            Empty(),
         )
-        return ScorerVersion.from_proto(response_proto.scorer)
 
     def delete_scorer(self, experiment_id: str, name: str, version: int | None = None) -> None:
         """
@@ -2395,9 +2516,15 @@ class RestStore(
             dataset_id: The ID of the dataset.
             key: The tag key to delete.
         """
-        self._call_endpoint(
-            DeleteDatasetTag, None, endpoint=f"/api/3.0/mlflow/datasets/{dataset_id}/tags/{key}"
-        )
+        endpoint = f"/api/3.0/mlflow/datasets/{dataset_id}/tags"
+        if key and "/" not in key and key not in (".", ".."):
+            self._call_endpoint(
+                DeleteDatasetTag, None, endpoint=f"{endpoint}/{quote(key, safe='')}"
+            )
+            return
+
+        req_body = message_to_json(DeleteDatasetTag(key=key))
+        self._call_endpoint(DeleteDatasetTag, req_body, endpoint=endpoint)
 
     @databricks_api_disabled(_DATABRICKS_DATASET_API_NAME, _DATABRICKS_DATASET_ALTERNATIVE)
     def get_dataset_experiment_ids(self, dataset_id: str) -> list[str]:

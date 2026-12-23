@@ -18,6 +18,7 @@ import {
 } from '@databricks/design-system';
 import type { RowSelectionState } from '@tanstack/react-table';
 import { FormattedMessage, useIntl } from 'react-intl';
+import { RunsAiFilterButton } from '../../components/experiment-page/components/runs/RunsAiFilterButton';
 import { RunsSearchAutoComplete } from '../../components/experiment-page/components/runs/RunsSearchAutoComplete';
 import type { RunEntity } from '../../types';
 import type { ExperimentRunsSelectorResult } from '../../components/experiment-page/utils/experimentRuns.selector';
@@ -200,6 +201,7 @@ export const ExperimentEvaluationRunsTableControls = ({
           onClear={() => setSearchFilter('')}
           requestError={searchRunsError}
         />
+        <RunsAiFilterButton onApply={setSearchFilter} />
         <Tooltip
           componentId="mlflow.eval-runs.table-refresh-button.tooltip"
           content={intl.formatMessage({

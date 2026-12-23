@@ -3,6 +3,7 @@ import React, { lazy, useMemo, useState } from 'react';
 import {
   Alert,
   Button,
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseSmallIcon,
@@ -12,9 +13,9 @@ import {
   Empty,
   Input,
   TableSkeleton,
+  Tooltip,
   Typography,
   useDesignSystemEventComponentCallbacks,
-  useDesignSystemTheme,
 } from '@databricks/design-system';
 import {
   ModelTraceExplorer,
@@ -63,28 +64,27 @@ const tryParseJson = (raw: string): { text: string; isJson: boolean } => {
  * 3. Everything else → markdown via GenAIMarkdownRenderer
  */
 const TraceContentBubble = ({ content, variant }: { content: string; variant: 'input' | 'output' }) => {
-  const { theme } = useDesignSystemTheme();
   const { text, isJson } = tryParseJson(content);
 
   const isInput = variant === 'input';
   const wrapperCss = isInput
     ? {
         maxWidth: '50%',
-        padding: theme.spacing.sm,
-        backgroundColor: theme.isDarkMode ? theme.colors.blue800 : theme.colors.blue200,
-        borderRadius: theme.borders.borderRadiusMd,
-        fontSize: theme.typography.fontSizeSm,
+        padding: 'var(--db-space-2)',
+        backgroundColor: 'var(--db-accent-surface-subtle)',
+        borderRadius: 'var(--db-shape-container-small)',
+        fontSize: 'var(--db-font-size-sm)',
         wordBreak: 'break-word' as const,
-        '& pre[class*="prism"]': { padding: `${theme.spacing.sm}px ${theme.spacing.md}px` },
+        '& pre[class*="prism"]': { padding: 'var(--db-space-2) var(--db-space-4)' },
       }
     : {
-        padding: theme.spacing.md,
-        backgroundColor: theme.isDarkMode ? theme.colors.backgroundSecondary : theme.colors.white,
-        borderRadius: theme.borders.borderRadiusMd,
-        fontSize: theme.typography.fontSizeSm,
+        padding: 'var(--db-space-4)',
+        backgroundColor: 'var(--db-surface-base)',
+        borderRadius: 'var(--db-shape-container-small)',
+        fontSize: 'var(--db-font-size-sm)',
         lineHeight: 1.6,
         wordBreak: 'break-word' as const,
-        '& pre[class*="prism"]': { padding: `${theme.spacing.sm}px ${theme.spacing.md}px` },
+        '& pre[class*="prism"]': { padding: 'var(--db-space-2) var(--db-space-4)' },
       };
 
   const body = (() => {
@@ -97,7 +97,7 @@ const TraceContentBubble = ({ content, variant }: { content: string; variant: 'i
             wordBreak: 'break-all',
             maxHeight: 400,
             overflow: 'auto',
-            fontSize: theme.typography.fontSizeSm,
+            fontSize: 'var(--db-font-size-sm)',
           }}
         >
           {text.slice(0, 10_000)}
@@ -111,8 +111,8 @@ const TraceContentBubble = ({ content, variant }: { content: string; variant: 'i
             margin: 0,
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
-            fontSize: theme.typography.fontSizeSm,
-            fontFamily: 'monospace',
+            fontSize: 'var(--db-font-size-sm)',
+            fontFamily: 'var(--db-mono-font-family)',
           }}
         >
           {text}
@@ -151,6 +151,8 @@ export const FocusedReview = ({
   completedBy,
   isSettingStatus,
   canReview,
+  assignedToAnotherReviewer,
+  isAvailableForReview,
   traceViewDisplayMode = 'default',
   onTraceViewDisplayModeChange,
   onCreateCustomView,
@@ -159,6 +161,10 @@ export const FocusedReview = ({
   onBack,
   onSelect,
   onSetStatus,
+  getItemKey = (value) => value.item_id,
+  headerAccessory,
+  allReviewedMessage,
+  resolveNextPendingItem,
 }: {
   item: ReviewQueueItem;
   items: ReviewQueueItem[];
@@ -177,12 +183,21 @@ export const FocusedReview = ({
   onCreateCustomView?: () => void;
   /** Self-assign action; shown to a manager viewing a queue they aren't in. */
   onAssignSelf?: () => void;
+  assignedToAnotherReviewer?: boolean;
+  isAvailableForReview?: (item: ReviewQueueItem) => boolean;
   isAssigningSelf?: boolean;
   onBack: () => void;
   onSelect: (itemId: string) => void;
   onSetStatus: (status: ReviewStatus) => Promise<void>;
+  /** Stable navigation key; personal review uses queue + trace because a trace can be in multiple queues. */
+  getItemKey?: (item: ReviewQueueItem) => string;
+  /** Optional control shown beside Exit review, such as the personal source picker. */
+  headerAccessory?: React.ReactNode;
+  /** Personal aggregate completion message; single queues keep the default. */
+  allReviewedMessage?: string;
+  /** Re-check pending rows before advancing after a shared-queue status write. */
+  resolveNextPendingItem?: (candidates: ReviewQueueItem[]) => Promise<{ nextItemKey?: string }>;
 }) => {
-  const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const { createReviewAssessmentAsync, isCreatingAssessment } = useCreateReviewAssessmentMutation();
 
@@ -277,32 +292,38 @@ export const FocusedReview = ({
   );
 
   // Position in the queue + adjacent traces for prev/next navigation.
-  const currentIndex = items.findIndex((i) => i.item_id === item.item_id);
-  const prevItemId = currentIndex > 0 ? items[currentIndex - 1].item_id : undefined;
+  const currentKey = getItemKey(item);
+  const currentIndex = items.findIndex((candidate) => getItemKey(candidate) === currentKey);
+  const prevItemId = currentIndex > 0 ? getItemKey(items[currentIndex - 1]) : undefined;
   const nextItemId =
-    currentIndex !== -1 && currentIndex < items.length - 1 ? items[currentIndex + 1].item_id : undefined;
+    currentIndex !== -1 && currentIndex < items.length - 1 ? getItemKey(items[currentIndex + 1]) : undefined;
 
   // Progress across the queue: terminal (complete/declined) traces are reviewed.
   const reviewedCount = items.filter((i) => i.status === 'COMPLETE' || i.status === 'DECLINED').length;
   const totalCount = items.length;
   const percentage = totalCount > 0 ? Math.round((reviewedCount / totalCount) * 100) : 0;
-  // One segment per trace (capped at 100, then proportional), filled blue up to
-  // the reviewed count — ported from the universe review app's progress bar.
-  const filledColor = theme.colors.blue600;
-  const remainingColor = theme.isDarkMode ? theme.colors.blue800 : theme.colors.blue200;
-  const maxSegments = 100;
-  const segmentCount = Math.min(totalCount, maxSegments);
-  const progressBarItems = Array.from({ length: segmentCount }, (_, index) => {
-    const filled =
-      totalCount <= maxSegments ? index < reviewedCount : Math.round((index / maxSegments) * 100) < percentage;
-    return { color: filled ? filledColor : remainingColor };
-  });
+  // Preserve one segment per trace while it stays readable, then switch to a continuous bar.
+  const filledColor = 'var(--db-accent-surface)';
+  const remainingColor = 'var(--db-accent-surface-subtle)';
+  const maxSegments = 20;
+  const progressBarItems =
+    totalCount > maxSegments
+      ? [{ color: filledColor }, { color: remainingColor }]
+      : Array.from({ length: totalCount }, (_, index) => ({
+          color: index < reviewedCount ? filledColor : remainingColor,
+        }));
 
   // The next still-pending trace after the current one, wrapping around.
-  const nextPendingItemId = items
+  const pendingCandidates = items
     .slice(currentIndex + 1)
     .concat(items.slice(0, Math.max(currentIndex, 0)))
-    .find((i) => i.item_id !== item.item_id && i.status === 'PENDING')?.item_id;
+    .filter(
+      (candidate) =>
+        getItemKey(candidate) !== currentKey &&
+        candidate.status === 'PENDING' &&
+        (isAvailableForReview?.(candidate) ?? true),
+    );
+  const nextPendingItemId = pendingCandidates[0] ? getItemKey(pendingCandidates[0]) : undefined;
 
   const showSubmitError = (e: unknown) =>
     Utils.displayGlobalErrorNotification(
@@ -382,16 +403,19 @@ export const FocusedReview = ({
         return;
       }
       await onSetStatus('COMPLETE');
+      const checked = await resolveNextPendingItem?.(pendingCandidates).catch(() => undefined);
       // Keep the reviewer moving: jump to the next still-pending trace, or
       // return to the queue list once everything has been reviewed.
-      if (nextPendingItemId) {
-        onSelect(nextPendingItemId);
+      const nextItemKey = checked ? checked.nextItemKey : nextPendingItemId;
+      if (nextItemKey) {
+        onSelect(nextItemKey);
       } else {
         Utils.displayGlobalInfoNotification(
-          intl.formatMessage({
-            defaultMessage: 'All items in this queue have been reviewed!',
-            description: 'Review focused view: toast shown when all queue items are reviewed',
-          }),
+          allReviewedMessage ??
+            intl.formatMessage({
+              defaultMessage: 'All items in this queue have been reviewed!',
+              description: 'Review focused view: toast shown when all queue items are reviewed',
+            }),
         );
         onBack();
       }
@@ -409,53 +433,93 @@ export const FocusedReview = ({
   };
 
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md, height: '100%' }}>
-      <div css={{ display: 'flex', alignItems: 'center', gap: theme.spacing.sm }}>
-        <Button componentId={`${CID}.back`} type="tertiary" icon={<CloseSmallIcon />} onClick={onBack}>
-          <FormattedMessage defaultMessage="Exit review" description="Review focused view: exit review button" />
-        </Button>
-        <div css={{ flex: 1 }} />
+    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-4)', height: '100%' }}>
+      <div
+        css={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          gap: 'var(--db-space-2)',
+        }}
+      >
+        {headerAccessory}
         <StatusTag status={item.status} />
-        {/* Progress across the queue's traces: count/percentage + segmented bar. */}
-        <Typography.Text bold css={{ flexShrink: 0 }}>
-          <FormattedMessage
-            defaultMessage="{reviewed} of {total} reviewed ({percentage}%)"
-            description="Review focused view: queue progress summary"
-            values={{ reviewed: reviewedCount, total: totalCount, percentage }}
-          />
-        </Typography.Text>
-        <SegmentedProgressBar items={progressBarItems} css={{ width: 240, height: theme.typography.fontSizeSm }} />
-        <Button
-          componentId={`${CID}.prev`}
-          icon={<ChevronLeftIcon />}
-          disabled={!prevItemId}
-          aria-label={intl.formatMessage({
-            defaultMessage: 'Previous trace',
-            description: 'Review focused view: previous-trace button',
-          })}
-          onClick={() => prevItemId && onSelect(prevItemId)}
-        />
-        <Button
-          componentId={`${CID}.next`}
-          icon={<ChevronRightIcon />}
-          disabled={!nextItemId}
-          aria-label={intl.formatMessage({
-            defaultMessage: 'Next trace',
-            description: 'Review focused view: next-trace button',
-          })}
-          onClick={() => nextItemId && onSelect(nextItemId)}
-        />
-        <Button
-          componentId={`${CID}.next-unreviewed`}
-          disabled={!nextPendingItemId}
-          onClick={() => nextPendingItemId && onSelect(nextPendingItemId)}
-          endIcon={<ChevronRightIcon />}
+        <div
+          css={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            gap: 'var(--db-space-2)',
+            marginLeft: 'auto',
+          }}
         >
-          <FormattedMessage
-            defaultMessage="Next unreviewed"
-            description="Review focused view: jump to the next pending trace"
-          />
-        </Button>
+          <div css={{ display: 'flex', alignItems: 'center', gap: 'var(--db-space-2)' }}>
+            <Typography.Text bold css={{ flexShrink: 0 }}>
+              <FormattedMessage
+                defaultMessage="{reviewed} of {total} reviewed ({percentage}%)"
+                description="Review focused view: queue progress summary"
+                values={{ reviewed: reviewedCount, total: totalCount, percentage }}
+              />
+            </Typography.Text>
+            <SegmentedProgressBar
+              items={progressBarItems}
+              percentage={totalCount > maxSegments ? percentage : undefined}
+              css={{ width: 240, height: 'var(--db-size-3)' }}
+            />
+          </div>
+          <div css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
+            <Button
+              componentId={`${CID}.prev`}
+              icon={<ChevronLeftIcon />}
+              disabled={!prevItemId}
+              aria-label={intl.formatMessage({
+                defaultMessage: 'Previous trace',
+                description: 'Review focused view: previous-trace button',
+              })}
+              onClick={() => prevItemId && onSelect(prevItemId)}
+            />
+            <Button
+              componentId={`${CID}.next`}
+              icon={<ChevronRightIcon />}
+              disabled={!nextItemId}
+              aria-label={intl.formatMessage({
+                defaultMessage: 'Next trace',
+                description: 'Review focused view: next-trace button',
+              })}
+              onClick={() => nextItemId && onSelect(nextItemId)}
+            />
+            <Button
+              componentId={`${CID}.next-unreviewed`}
+              disabled={!nextPendingItemId}
+              onClick={() => nextPendingItemId && onSelect(nextPendingItemId)}
+              endIcon={<ChevronRightIcon />}
+            >
+              <FormattedMessage
+                defaultMessage="Next unreviewed"
+                description="Review focused view: jump to the next pending trace"
+              />
+            </Button>
+            <Tooltip
+              componentId={`${CID}.exit-tooltip`}
+              content={intl.formatMessage({
+                defaultMessage: 'Exit review',
+                description: 'Review focused view: exit review button',
+              })}
+            >
+              <Button
+                componentId={`${CID}.back`}
+                type="tertiary"
+                icon={<CloseSmallIcon />}
+                aria-label={intl.formatMessage({
+                  defaultMessage: 'Exit review',
+                  description: 'Review focused view: exit review button',
+                })}
+                onClick={onBack}
+              />
+            </Tooltip>
+          </div>
+        </div>
       </div>
 
       <div css={{ display: 'flex', gap: 48, flex: 1, minHeight: 0 }}>
@@ -464,8 +528,8 @@ export const FocusedReview = ({
           css={{
             flex: 1,
             minWidth: 0,
-            backgroundColor: theme.colors.backgroundSecondary,
-            borderRadius: theme.borders.borderRadiusMd,
+            backgroundColor: 'var(--db-surface-subtle)',
+            borderRadius: 'var(--db-shape-container-small)',
             overflow: 'hidden',
             display: 'flex',
             flexDirection: 'column',
@@ -473,11 +537,11 @@ export const FocusedReview = ({
         >
           <div
             css={{
-              padding: `${theme.spacing.sm}px ${theme.spacing.md}px 0`,
+              padding: 'var(--db-space-2) var(--db-space-4) 0',
               flexShrink: 0,
               display: 'flex',
               alignItems: 'center',
-              gap: theme.spacing.sm,
+              gap: 'var(--db-space-2)',
             }}
           >
             {onTraceViewDisplayModeChange && (
@@ -509,10 +573,10 @@ export const FocusedReview = ({
               flex: 1,
               minHeight: 0,
               overflow: isCustomViewRendered ? 'hidden' : 'auto',
-              padding: isCustomViewRendered ? 0 : theme.spacing.md,
+              padding: isCustomViewRendered ? 0 : 'var(--db-space-4)',
               display: 'flex',
               flexDirection: 'column',
-              gap: theme.spacing.md,
+              gap: 'var(--db-space-4)',
             }}
           >
             {traceLoading ? (
@@ -564,11 +628,11 @@ export const FocusedReview = ({
             maxHeight: '100%',
             display: 'flex',
             flexDirection: 'column',
-            padding: theme.spacing.lg,
-            backgroundColor: theme.colors.backgroundPrimary,
-            border: `1px solid ${theme.colors.border}`,
-            borderRadius: theme.borders.borderRadiusMd,
-            boxShadow: theme.shadows.lg,
+            padding: 'var(--db-space-6)',
+            backgroundColor: 'var(--db-surface-base)',
+            border: '1px solid var(--db-border-base)',
+            borderRadius: 'var(--db-shape-container-small)',
+            boxShadow: 'var(--db-elevation-low)',
             overflow: 'hidden',
           }}
         >
@@ -583,7 +647,7 @@ export const FocusedReview = ({
               overflowY: 'auto',
               display: 'flex',
               flexDirection: 'column',
-              gap: theme.spacing.lg,
+              gap: 'var(--db-space-6)',
             }}
           >
             {schemas.length === 0 ? (
@@ -596,26 +660,44 @@ export const FocusedReview = ({
             ) : (
               schemas.map((schema) => {
                 const v = valueFor(schema.name);
-                const answered = v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0);
+                const answered = isAnswered(v);
+                const unansweredColor = priorAnswersFetching ? 'var(--db-border-base)' : 'var(--db-caution-text)';
                 return (
-                  <div key={schema.schema_id} css={{ display: 'flex', gap: theme.spacing.sm }}>
+                  <div key={schema.schema_id} css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
                     <span
+                      aria-hidden="true"
+                      data-testid={`${CID}.question-status-${answered ? 'check' : 'dot'}.${schema.schema_id}`}
+                      style={{ width: 16, height: 16 }}
                       css={{
-                        display: 'inline-block',
-                        width: 8,
-                        height: 8,
-                        borderRadius: '50%',
-                        backgroundColor: answered ? theme.colors.green600 : theme.colors.yellow600,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: 'var(--db-positive-text)',
                         flexShrink: 0,
-                        marginTop: 6,
+                        marginTop: 2,
                       }}
-                    />
+                    >
+                      {answered ? (
+                        <CheckIcon css={{ fontSize: 16 }} />
+                      ) : (
+                        <span
+                          css={{
+                            width: 'var(--db-size-2)',
+                            height: 'var(--db-size-2)',
+                            borderRadius: '50%',
+                            backgroundColor: unansweredColor,
+                          }}
+                        />
+                      )}
+                    </span>
                     <div
-                      css={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: theme.spacing.xs }}
+                      css={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--db-space-1)' }}
                     >
                       <Typography.Text bold>{schema.name}</Typography.Text>
                       {schema.instruction && !schema.input.text && (
-                        <Typography.Hint css={{ marginBottom: theme.spacing.xs }}>{schema.instruction}</Typography.Hint>
+                        <Typography.Hint css={{ marginBottom: 'var(--db-space-1)' }}>
+                          {schema.instruction}
+                        </Typography.Hint>
                       )}
                       <LabelSchemaInputRenderer
                         input={schema.input}
@@ -664,22 +746,29 @@ export const FocusedReview = ({
               flexShrink: 0,
               display: 'flex',
               flexDirection: 'column',
-              gap: theme.spacing.sm,
-              marginTop: theme.spacing.lg,
-              paddingTop: theme.spacing.md,
-              borderTop: `1px solid ${theme.colors.border}`,
+              gap: 'var(--db-space-2)',
+              marginTop: 'var(--db-space-6)',
+              paddingTop: 'var(--db-space-4)',
+              borderTop: '1px solid var(--db-border-base)',
             }}
           >
             {!canReview && (
-              <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
+              <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
                 <Alert
                   componentId={`${CID}.not-assigned`}
                   type="info"
                   closable={false}
-                  message={intl.formatMessage({
-                    defaultMessage: "You're not assigned to this queue, so you can't submit reviews here.",
-                    description: 'Review focused view: viewing a queue the reviewer is not assigned to',
-                  })}
+                  message={
+                    assignedToAnotherReviewer
+                      ? intl.formatMessage({
+                          defaultMessage: 'This item is assigned to another reviewer.',
+                          description: 'Review focused view: item is assigned to someone else',
+                        })
+                      : intl.formatMessage({
+                          defaultMessage: "You're not assigned to this queue, so you can't submit reviews here.",
+                          description: 'Review focused view: viewing a queue the reviewer is not assigned to',
+                        })
+                  }
                 />
                 {onAssignSelf && (
                   <Button
@@ -698,7 +787,7 @@ export const FocusedReview = ({
             )}
             {hasClearedPriorAnswer && !isDeclined && canReview && (
               <Typography.Hint
-                css={{ textAlign: 'right', color: theme.colors.textValidationDanger }}
+                css={{ textAlign: 'right', color: 'var(--db-negative-text)' }}
                 data-testid={`${CID}.cleared-answer-hint`}
               >
                 <FormattedMessage
@@ -707,7 +796,7 @@ export const FocusedReview = ({
                 />
               </Typography.Hint>
             )}
-            <div css={{ display: 'flex', gap: theme.spacing.sm, justifyContent: 'flex-end' }}>
+            <div css={{ display: 'flex', gap: 'var(--db-space-2)', justifyContent: 'flex-end' }}>
               {/* A terminal trace can be sent back to the to-do list. Declining is
                   no longer offered in the UI (the API still supports it); a pending
                   trace's only action is Submit. */}

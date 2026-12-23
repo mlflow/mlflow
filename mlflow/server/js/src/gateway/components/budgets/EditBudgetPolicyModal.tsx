@@ -26,6 +26,7 @@ import {
   useBudgetScopeField,
   type BudgetScopeFormValue,
 } from './BudgetScopeField';
+import { budgetActionOptionMessages } from './budgetFormatUtils';
 
 interface EditBudgetPolicyModalProps {
   open: boolean;
@@ -227,8 +228,12 @@ export const EditBudgetPolicyModal = ({ open, policy, onClose, onSuccess }: Edit
             value={formData.budgetAction}
             onChange={({ target }) => handleFormChange({ budgetAction: target.value as BudgetAction })}
           >
-            <SimpleSelectOption value="ALERT">Alert</SimpleSelectOption>
-            <SimpleSelectOption value="REJECT">Reject requests</SimpleSelectOption>
+            <SimpleSelectOption value="ALERT">
+              {intl.formatMessage(budgetActionOptionMessages.ALERT)}
+            </SimpleSelectOption>
+            <SimpleSelectOption value="REJECT">
+              {intl.formatMessage(budgetActionOptionMessages.REJECT)}
+            </SimpleSelectOption>
           </SimpleSelect>
         </div>
       </div>

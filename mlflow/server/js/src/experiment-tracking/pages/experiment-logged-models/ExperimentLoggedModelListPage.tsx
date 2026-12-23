@@ -75,6 +75,9 @@ const ExperimentLoggedModelListPageImpl = () => {
         orderByDatasetDigest: parsedMetricOrderByColumn.datasetDigest,
       };
     }
+    if (parsedMetricOrderByColumn.metricKey !== orderByColumn) {
+      return { orderByField: `metrics.${parsedMetricOrderByColumn.metricKey}` };
+    }
     return { orderByField: orderByColumn };
   };
 

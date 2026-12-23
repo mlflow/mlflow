@@ -288,9 +288,12 @@ describe('CreateDatasetButton permissions', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Create dataset' }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Dataset name' }), 'Work in progress');
     permissionStatus = 500;
+    const permissionKey = ['experiment-edit-permission', 'dataset-user', null, 'exp-1'];
     await act(async () => {
-      await queryClient.refetchQueries({ queryKey: ['dataset-create-permission'] });
+      await queryClient.refetchQueries({ queryKey: permissionKey, exact: true });
     });
+    expect(permissionRequests).toEqual(['exp-1', 'exp-1']);
+    expect(queryClient.getQueryState(permissionKey)?.status).toBe('error');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Dataset name' })).toHaveValue('Work in progress');
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -305,6 +308,18 @@ describe('CreateDatasetButton permissions', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'Dataset name' }), 'New dataset');
     await userEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  test('reports the created dataset through the legacy picker control', async () => {
+    const onCreated = jest.fn();
+    const { rerender } = renderButton();
+    rerender(<CreateEvaluationDatasetButton experimentId="exp-1" onCreated={onCreated} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create dataset' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Create dataset' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Dataset name' }), 'New dataset');
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(createdDataset));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   test('a rejected create leaves the modal open and cancellable', async () => {

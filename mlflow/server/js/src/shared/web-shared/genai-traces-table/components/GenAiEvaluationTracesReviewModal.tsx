@@ -21,6 +21,7 @@ import { ModelTraceExplorerSkeleton } from '../../model-trace-explorer/ModelTrac
 import { shouldUseModelTraceExplorerDrawerUI } from '../../model-trace-explorer/FeatureUtils';
 import { useModelTraceExplorerContext } from '../../model-trace-explorer/ModelTraceExplorerContext';
 import type { ModelTrace } from '../../model-trace-explorer/ModelTrace.types';
+import type { SelectedSpanRequest } from '../../model-trace-explorer/v2/ModelTraceExplorerViewStateContext';
 
 import { EvaluationsReviewDetailsHeader } from './EvaluationsReviewDetails';
 import { GenAiEvaluationTracesReview } from './GenAiEvaluationTracesReview';
@@ -62,6 +63,7 @@ export const GenAiEvaluationTracesReviewModal = React.memo(
     getTrace,
     saveAssessmentsQuery,
     selectedSpanId,
+    selectedSpanRequest,
   }: {
     experimentId: string;
     runUuid?: string;
@@ -76,6 +78,8 @@ export const GenAiEvaluationTracesReviewModal = React.memo(
     saveAssessmentsQuery?: SaveAssessmentsQuery;
     /** Opens the single-trace view on this span, for a caller that knows which span it means. */
     selectedSpanId?: string;
+    /** The latest request to open that span, with evidence excerpts to highlight. */
+    selectedSpanRequest?: SelectedSpanRequest;
   }) => {
     const { theme } = useDesignSystemTheme();
     const [showAddToEvaluationDatasetModal, setShowAddToEvaluationDatasetModal] = useState(false);
@@ -237,6 +241,7 @@ export const GenAiEvaluationTracesReviewModal = React.memo(
               <ModelTraceExplorerModalBody
                 traceData={currentTraceQueryResult.data}
                 selectedSpanId={selectedSpanId}
+                selectedSpanRequest={selectedSpanRequest}
               />
             </div>
           ) : (
@@ -499,9 +504,11 @@ const ModalWrapper = ({
 const ModelTraceExplorerModalBody = ({
   traceData,
   selectedSpanId,
+  selectedSpanRequest,
 }: {
   traceData: ModelTrace;
   selectedSpanId?: string;
+  selectedSpanRequest?: SelectedSpanRequest;
 }) => {
   // The explorer picks its selected node up from `selectedSpanId` on mount only, so stepping to
   // another trace would otherwise land on that trace's root while the URL names a span. Remount
@@ -514,6 +521,7 @@ const ModelTraceExplorerModalBody = ({
       key={spanSelectionKey}
       modelTrace={traceData}
       selectedSpanId={selectedSpanId}
+      selectedSpanRequest={selectedSpanRequest}
     />
   );
 };

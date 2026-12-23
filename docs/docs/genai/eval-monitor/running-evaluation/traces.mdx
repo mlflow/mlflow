@@ -26,7 +26,7 @@ Evaluating traces is also a useful trick for offline evaluation. Instead of runn
     {
       icon: Search,
       title: "Search and retrieve traces",
-      description: "Find and collect traces from your MLflow tracking server using filters for time range, experiment, or trace status."
+      description: "Find and collect traces from your MLflow server using filters for time range, experiment, or trace status."
     },
     {
       icon: Target,
@@ -51,7 +51,7 @@ First, install the required packages by running the following command:
 pip install --upgrade 'mlflow>=3.3' openai
 ```
 
-MLflow stores evaluation results in a tracking server. Connect your local environment to the tracking server by one of the following methods.
+MLflow stores evaluation results in an MLflow server. Connect your local environment to the MLflow server by one of the following methods.
 
 <ServerSetup />
 
@@ -207,7 +207,7 @@ In this example, we use three different types of scorers:
 - <APILink fn="mlflow.genai.scorers.RelevanceToQuery">RelevanceToQuery</APILink>: Built-in scorer checks if the output is relevant to the user's request.
 - <APILink fn="mlflow.genai.scorers.Guidelines">Guidelines</APILink>: Built-in scorer that allows you to judge the output against custom guidelines using LLMs.
 
-These scorers uses LLM for judging the criteria. The default model is `openai:/gpt-4.1-mini`. You can also specify a different model by passing the `model` parameter to the scorer constructor.
+These scorers uses LLM for judging the criteria. The default model is `openai:/gpt-6-luna`. You can also specify a different model by passing the `model` parameter to the scorer constructor.
 
 ```python
 email_scorers = [

@@ -53,7 +53,7 @@ First, install the required packages by running the following command:
 pip install --upgrade 'mlflow>=3.3' openai
 ```
 
-MLflow stores evaluation results in a tracking server. Connect your local environment to the tracking server by one of the following methods.
+MLflow stores evaluation results in an MLflow server. Connect your local environment to the MLflow server by one of the following methods.
 
 <ServerSetup />
 
@@ -165,7 +165,7 @@ def concept_coverage(outputs: str, expectations: dict) -> Feedback:
 
 :::tip
 
-LLM scorers use OpenAI's GPT 4.1-mini by default. You can use different models by passing the `model` parameter to the scorer constructor.
+LLM scorers use `openai:/gpt-6-luna` by default. You can use different models by passing the `model` parameter to the scorer constructor.
 
 :::
 

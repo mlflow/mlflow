@@ -8,35 +8,47 @@ import {
   useDesignSystemTheme,
   DangerIcon,
 } from '@databricks/design-system';
-import { useEffect, useMemo, useState } from 'react';
-import { FormattedMessage } from 'react-intl';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { defineMessages, FormattedMessage } from 'react-intl';
 import {
+  AssessmentSchemaContextProvider,
   createTraceV4LongIdentifier,
   isV3ModelTraceInfo,
   ModelTraceExplorer,
   ModelTraceExplorerDrawer,
   ModelTraceExplorerPreferencesProvider,
+  ModelTraceExplorerSkeleton,
   ModelTraceExplorerRunJudgesContextProvider,
   ModelTraceExplorerUpdateTraceContextProvider,
   shouldEnableModelTraceComparisonV2,
   useUnifiedTraceTagsModal,
+  type ModelTrace,
   type ModelTraceInfoV3,
 } from '@databricks/web-shared/model-trace-explorer';
+import { shouldEnableRedesignedTraceExplorer } from '@databricks/web-shared/model-trace-explorer/shouldEnableRedesignedTraceExplorer';
 import { useQueryClient } from '@databricks/web-shared/query-client';
 import {
   convertTraceInfoV3ToRunEvalEntry,
-  createTraceLocationForExperiment,
   doesTraceSupportV4API,
   getTraceV4QueryKey,
+  getSpansLocation,
+  TRACKING_STORE_SPANS_LOCATION,
   invalidateMlflowSearchTracesCache,
-  useSearchMlflowTraces,
 } from '@databricks/web-shared/genai-traces-table';
 import { useRegisterAssistantContext } from '@mlflow/mlflow/src/assistant';
-import { getChatSessionsFilter } from '@mlflow/mlflow/src/experiment-tracking/pages/experiment-chat-sessions/utils';
 // Not re-exported from the genai-traces-table barrel in OSS — import from its module.
 import { EvaluationsReviewDetailsHeader } from '@databricks/web-shared/genai-traces-table/components/EvaluationsReviewDetails';
 import { useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
-import { pruneTraceCache, subscribeToTraceCachePruning, useGetTrace } from '../hooks/useGetTrace';
+import {
+  DRAWER_TRACE_OUTLINE_QUERY_KEY,
+  getDrawerTraceQueryKey,
+  pruneTraceCache,
+  subscribeToTraceCachePruning,
+  useGetTrace,
+  useGetTraceOutline,
+} from '../hooks/useGetTrace';
+import { useProgressiveTrace } from '../hooks/useProgressiveTrace';
+import { useTracesV4SessionTurns } from '../hooks/useTracesV4SessionTurns';
 import type { TracesV4TraceActions } from '../hooks/useTracesV4TraceActions';
 import {
   BASELINE_TRACE_ID_PARAM,
@@ -44,12 +56,14 @@ import {
   PAIRWISE_REVIEW_MODE_PARAM,
   TRACE_ID_PARAM,
 } from '../hooks/useTracesV4UrlState';
+import type { SessionHierarchyGroup } from '../utils/sessionHierarchy';
 import { TracesV4PairwiseReviewContent } from './TracesV4PairwiseReviewContent';
 import { TracesV4SessionDrawerBody } from './TracesV4SessionDrawerContent';
 
 /** A session opened in the drawer: its conversation, or one of its traces with a way back. */
 export interface TracesV4TraceDrawerSession {
   sessionId: string;
+  hierarchyGroup?: SessionHierarchyGroup;
   viewMode: 'trace' | 'session';
   /** Shows one of the session's traces (by its URL id) in the drawer. */
   onViewTrace: (traceId: string) => void;
@@ -84,6 +98,8 @@ export interface TracesV4TraceDrawerProps {
   traces: ModelTraceInfoV3[];
   /** Writes the newly-selected trace's id to the URL (as a long id — see {@link idOf}). */
   onSelectTrace: (traceId: string) => void;
+  /** Optional span-selection navigation owned by the embedding page. */
+  onSelectSpan?: (spanId?: string) => void;
   /** Optional in-explorer run-judges config (enables "Run judge" from within a span's assessments). */
   runJudgeConfiguration?: NonNullable<TracesV4TraceActions['runJudges']>['runJudgeConfiguration'];
   /** Opens the drawer on a session instead of a single trace. Omit for trace-only drawers. */
@@ -95,6 +111,19 @@ export interface TracesV4TraceDrawerProps {
 }
 
 const SESSION_ID_PREVIEW_LENGTH = 8;
+const LOADING_PREVIEW_MAX_LENGTH = 1000;
+const MIN_OUTLINE_TRACE_BYTES = 1024 * 1024;
+
+const previewMessages = defineMessages({
+  request_preview: {
+    defaultMessage: 'Input preview',
+    description: 'Trace input preview label in the drawer while spans are loading',
+  },
+  response_preview: {
+    defaultMessage: 'Output preview',
+    description: 'Trace output preview label in the drawer while spans are loading',
+  },
+});
 
 /** The id the URL uses for a trace: the V4 long id for UC-backed traces, the bare id otherwise. */
 const idOf = (trace: ModelTraceInfoV3): string =>
@@ -116,24 +145,20 @@ export const TracesV4TraceDrawer = ({
   experimentId,
   traces,
   onSelectTrace,
+  onSelectSpan,
   runJudgeConfiguration,
   session,
   comparisonRunOptions,
   comparisonNavigation,
 }: TracesV4TraceDrawerProps) => {
   const { theme } = useDesignSystemTheme();
-  // A session's turns in order (URL ids), reported by `SessionTurnsLoader` while one of its traces is open.
-  const [sessionTurnIds, setSessionTurnIds] = useState<string[]>();
+  const pendingTurnPage = useRef<symbol>();
 
   // Depends only on props (`traces`, `traceId`), so it's safe to compute before the hooks below and
   // feed the clicked row's timing into `useGetTrace` for time-hint derivation. `undefined` for a
   // deep-link whose row isn't on the current page.
   const currentIndex = traces.findIndex((trace) => idOf(trace) === traceId);
   const currentInfo = currentIndex >= 0 ? traces[currentIndex] : undefined;
-
-  // `useGetTrace` parses the `trace:/…` long id itself, so it also serves deep-links where the row
-  // isn't on the current page. Passing the row's info lets it derive BatchGetTraces time hints.
-  const { data: traceData, isLoading, error } = useGetTrace(traceId ?? '', undefined, currentInfo);
 
   // With the new eval runs UI, `baselineTraceId` + `candidateTraceId` in the URL open the drawer as a
   // comparison of the two traces; the open trace is one side and its counterpart is loaded alongside it.
@@ -145,6 +170,95 @@ export const TracesV4TraceDrawer = ({
     baselineTraceId &&
     candidateTraceId &&
     (traceId === baselineTraceId || traceId === candidateTraceId),
+  );
+  const queryClient = useQueryClient();
+  const cachedTrace = queryClient.getQueryData<ModelTrace>(getDrawerTraceQueryKey(traceId ?? ''));
+  const loadOutline =
+    !cachedTrace &&
+    !session &&
+    !isComparisonMode &&
+    shouldEnableRedesignedTraceExplorer() &&
+    (currentInfo?.state === 'OK' || currentInfo?.state === 'ERROR') &&
+    getSpansLocation(currentInfo) === TRACKING_STORE_SPANS_LOCATION &&
+    Number(currentInfo.trace_metadata?.['mlflow.trace.sizeBytes']) >= MIN_OUTLINE_TRACE_BYTES;
+  const { spans: outlineSpans, failed: outlineFailed } = useGetTraceOutline(currentInfo?.trace_id, loadOutline);
+  const {
+    spans: progressiveSpans,
+    hasSpanContent,
+    prioritizeSpan,
+    failed: contentFailed,
+  } = useProgressiveTrace(
+    traceId ?? '',
+    currentInfo,
+    loadOutline ? outlineSpans : undefined,
+    searchParams.get('spanId') ?? undefined,
+  );
+  const fetchFullTrace = !loadOutline || outlineFailed || outlineSpans?.length === 0 || contentFailed;
+  // `useGetTrace` parses the `trace:/…` long id itself, so it also serves deep-links where the row
+  // isn't on the current page. Passing the row's info lets it derive BatchGetTraces time hints.
+  const {
+    data: traceData,
+    isLoading: isFullTraceLoading,
+    error,
+  } = useGetTrace(traceId ?? '', undefined, currentInfo, fetchFullTrace);
+  useEffect(() => {
+    // A deep link can start the full request before its row becomes available.
+    if (!fetchFullTrace && outlineSpans?.length) {
+      void queryClient.cancelQueries({ queryKey: getDrawerTraceQueryKey(traceId ?? ''), exact: true });
+    }
+  }, [fetchFullTrace, outlineSpans, queryClient, traceId]);
+  const isLoading = isFullTraceLoading || !fetchFullTrace;
+  const traceInfo = traceData?.info;
+  const assessments = useMemo(() => {
+    if (!traceId) {
+      return [];
+    }
+    const otherAssessments = traces.flatMap((trace) => (idOf(trace) === traceId ? [] : (trace.assessments ?? [])));
+    const selectedInfo = traceInfo && isV3ModelTraceInfo(traceInfo) ? traceInfo : currentInfo;
+    return [...(selectedInfo?.assessments ?? []), ...otherAssessments];
+  }, [currentInfo, traceId, traceInfo, traces]);
+  const traceTime = currentInfo?.request_time ?? (isV3ModelTraceInfo(traceInfo) ? traceInfo.request_time : undefined);
+  const sessionLabel = session?.hierarchyGroup?.path.join(' › ');
+  const sessionKey = session?.hierarchyGroup
+    ? `group:${JSON.stringify(session.hierarchyGroup.path)}`
+    : session && `session:${session.sessionId}`;
+  const [sessionAnchor, setSessionAnchor] = useState({ sessionKey, time: traceTime });
+  // Keep the loaded pages when moving between the conversation and its individual traces.
+  if (sessionAnchor.sessionKey !== sessionKey || (!sessionAnchor.time && traceTime)) {
+    setSessionAnchor({ sessionKey, time: traceTime });
+  }
+  const sessionAnchorTime = sessionAnchor.sessionKey === sessionKey ? (sessionAnchor.time ?? traceTime) : traceTime;
+
+  const outlineTrace = useMemo(
+    () =>
+      loadOutline && currentInfo && progressiveSpans?.length
+        ? { info: currentInfo, data: { spans: progressiveSpans } }
+        : undefined,
+    [currentInfo, loadOutline, progressiveSpans],
+  );
+  const traceForExplorer = traceData ?? outlineTrace;
+  const handleSelectSpan = (spanId?: string) => {
+    prioritizeSpan(spanId);
+    onSelectSpan?.(spanId);
+  };
+  const navigationSession =
+    sessionAnchorTime && !isComparisonMode && session?.viewMode === 'trace' ? session : undefined;
+  const {
+    traces: sessionTurns,
+    older,
+    newer,
+  } = useTracesV4SessionTurns(
+    experimentId,
+    navigationSession?.sessionId,
+    sessionAnchorTime,
+    navigationSession?.hierarchyGroup,
+  );
+  // Ignore a page that arrives after the drawer changes.
+  useLayoutEffect(
+    () => () => {
+      pendingTurnPage.current = undefined;
+    },
+    [experimentId, navigationSession?.sessionId, sessionKey, sessionAnchorTime, traceId],
   );
   const comparisonRole = isComparisonMode && traceId === baselineTraceId ? 'baseline' : 'candidate';
   // Pairwise review shows both compared traces side by side; it only exists inside comparison mode.
@@ -162,7 +276,6 @@ export const TracesV4TraceDrawer = ({
     error: counterpartError,
   } = useGetTrace(counterpartTraceId ?? '', undefined, counterpartInfo);
 
-  const queryClient = useQueryClient();
   useEffect(() => subscribeToTraceCachePruning(queryClient), [queryClient]);
   // Both useGetTrace observers have switched keys before this effect runs, so navigation targets stay active.
   useEffect(() => pruneTraceCache(queryClient), [queryClient, traceId, counterpartTraceId]);
@@ -185,6 +298,7 @@ export const TracesV4TraceDrawer = ({
       }
       // Matches `useGetTrace`'s query key so the drawer's own view reflects the edit.
       queryClient.invalidateQueries({ queryKey: ['getTrace'] });
+      queryClient.invalidateQueries({ queryKey: [DRAWER_TRACE_OUTLINE_QUERY_KEY, currentInfo?.trace_id] });
     },
   });
 
@@ -196,12 +310,16 @@ export const TracesV4TraceDrawer = ({
         selectNextEval={session.onNextSession ?? (() => {})}
         isPreviousAvailable={Boolean(session.onPreviousSession)}
         isNextAvailable={Boolean(session.onNextSession)}
-        renderModalTitle={() => <Typography.Text bold>{session.sessionId}</Typography.Text>}
-        headerTitle={<SessionDrawerTitle sessionId={session.sessionId} />}
+        renderModalTitle={() => <Typography.Text bold>{sessionLabel ?? session.sessionId}</Typography.Text>}
+        headerTitle={<SessionDrawerTitle sessionId={sessionLabel ?? session.sessionId} />}
         isLoading={false}
         experimentId={experimentId}
       >
         <TracesV4SessionDrawerBody
+          key={sessionKey}
+          anchorTime={sessionAnchorTime}
+          isWaitingForAnchor={!sessionAnchorTime && isLoading}
+          hierarchyGroup={session.hierarchyGroup}
           experimentId={experimentId}
           sessionId={session.sessionId}
           selectedTraceId={traceId}
@@ -218,17 +336,49 @@ export const TracesV4TraceDrawer = ({
 
   // A trace opened from a session moves between the session's turns, as on the session page.
   // Comparison mode moves between matched comparison rows when the caller provides them.
-  const turnIndex = session && sessionTurnIds ? sessionTurnIds.indexOf(traceId) : -1;
+  const previousTraceInfo = currentIndex > 0 ? traces[currentIndex - 1] : undefined;
+  const nextTraceInfo =
+    currentIndex >= 0 ? traces.slice(currentIndex + 1).find((trace) => idOf(trace) !== traceId) : undefined;
+  const turnIndex = sessionTurns.findIndex((turn) => idOf(turn) === traceId);
+  const sessionHasNeighbor = (step: -1 | 1) => {
+    const page = step === -1 ? older : newer;
+    return turnIndex >= 0 && Boolean(sessionTurns[turnIndex + step] || (page.hasNextPage && !page.isFetching));
+  };
+  const selectSessionTurn = async (step: -1 | 1) => {
+    pendingTurnPage.current = undefined;
+    if (!session) {
+      return;
+    }
+    const neighbor = sessionTurns[turnIndex + step];
+    if (neighbor) {
+      session.onViewTrace(idOf(neighbor));
+      return;
+    }
+    const page = step === -1 ? older : newer;
+    const request = Symbol();
+    pendingTurnPage.current = request;
+    const isCurrent = () => pendingTurnPage.current === request;
+    const result = await page.fetchNextTurnPage(isCurrent);
+    if (!isCurrent()) {
+      return;
+    }
+    pendingTurnPage.current = undefined;
+    const loaded = new Set(sessionTurns.map((turn) => turn.trace_id));
+    const next = result.data?.pages.at(-1)?.traces.find((turn) => !loaded.has(turn.trace_id));
+    if (next) {
+      session.onViewTrace(idOf(next));
+    }
+  };
   const isPreviousAvailable = isComparisonMode
     ? Boolean(comparisonNavigation?.onPrevious)
     : session
-      ? turnIndex > 0
-      : currentIndex > 0;
+      ? sessionHasNeighbor(-1)
+      : Boolean(previousTraceInfo);
   const isNextAvailable = isComparisonMode
     ? Boolean(comparisonNavigation?.onNext)
     : session
-      ? turnIndex >= 0 && sessionTurnIds !== undefined && turnIndex < sessionTurnIds.length - 1
-      : currentIndex >= 0 && currentIndex < traces.length - 1;
+      ? sessionHasNeighbor(1)
+      : Boolean(nextTraceInfo);
   const selectPreviousEval = () => {
     if (!isPreviousAvailable) {
       return;
@@ -237,10 +387,10 @@ export const TracesV4TraceDrawer = ({
       comparisonNavigation?.onPrevious?.();
       return;
     }
-    if (session && sessionTurnIds) {
-      session.onViewTrace(sessionTurnIds[turnIndex - 1]);
-    } else {
-      onSelectTrace(idOf(traces[currentIndex - 1]));
+    if (session) {
+      void selectSessionTurn(-1);
+    } else if (previousTraceInfo) {
+      onSelectTrace(idOf(previousTraceInfo));
     }
   };
   const selectNextEval = () => {
@@ -251,10 +401,10 @@ export const TracesV4TraceDrawer = ({
       comparisonNavigation?.onNext?.();
       return;
     }
-    if (session && sessionTurnIds) {
-      session.onViewTrace(sessionTurnIds[turnIndex + 1]);
-    } else {
-      onSelectTrace(idOf(traces[currentIndex + 1]));
+    if (session) {
+      void selectSessionTurn(1);
+    } else if (nextTraceInfo) {
+      onSelectTrace(idOf(nextTraceInfo));
     }
   };
 
@@ -316,8 +466,45 @@ export const TracesV4TraceDrawer = ({
     });
   };
 
-  // The drawer renders its own skeleton while `isLoading`, so this only covers the settled states.
+  const showLoadingPreview =
+    isLoading &&
+    !outlineTrace &&
+    !session &&
+    !isComparisonMode &&
+    Boolean(currentInfo?.request_preview || currentInfo?.response_preview);
+
   const renderBody = () => {
+    if (showLoadingPreview && currentInfo) {
+      return (
+        <ModelTraceExplorerSkeleton
+          preview={
+            <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.md }}>
+              <div role="status" css={{ color: theme.colors.textSecondary }}>
+                <FormattedMessage
+                  defaultMessage="Loading spans…"
+                  description="Status shown above trace previews while the drawer loads spans"
+                />
+              </div>
+              {(['request_preview', 'response_preview'] as const).map((field) => {
+                const value = currentInfo[field];
+                return value ? (
+                  <div key={field}>
+                    <Typography.Text bold>
+                      <FormattedMessage {...previewMessages[field]} />
+                    </Typography.Text>
+                    <div css={{ marginTop: theme.spacing.xs, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                      {value.length > LOADING_PREVIEW_MAX_LENGTH
+                        ? `${value.slice(0, LOADING_PREVIEW_MAX_LENGTH)}…`
+                        : value}
+                    </div>
+                  </div>
+                ) : null;
+              })}
+            </div>
+          }
+        />
+      );
+    }
     if (error) {
       return <TraceLoadError traceId={traceId} />;
     }
@@ -352,22 +539,24 @@ export const TracesV4TraceDrawer = ({
         </div>
       );
     }
-    if (traceData && (!isComparisonMode || counterpartTraceData)) {
+    if (traceForExplorer && (!isComparisonMode || counterpartTraceData)) {
       const explorer = (
         <div css={{ height: '100%', marginLeft: -theme.spacing.lg, marginRight: -theme.spacing.lg }}>
           <ModelTraceExplorerPreferencesProvider>
             <ModelTraceExplorerUpdateTraceContextProvider
-              modelTraceInfo={traceData.info}
+              modelTraceInfo={traceForExplorer.info}
               // Surfaces the Edit/Add-tags button next to the header's Tags field. `showTagAssignmentModal`
               // takes `ModelTrace['info']`, so the header's own trace info flows straight to the modal —
               // the modal edits exactly the trace shown. Gate on the shown trace being editable V3 info
               // (has a trace identity); a resolved-but-unidentifiable trace (no location) offers no edit.
-              onEditTags={isV3ModelTraceInfo(traceData.info) ? showTagAssignmentModal : undefined}
+              onEditTags={isV3ModelTraceInfo(traceForExplorer.info) ? showTagAssignmentModal : undefined}
             >
               {/* A session's trace opens with its assessments showing, as on the session page. */}
               <ModelTraceExplorer
-                modelTrace={traceData}
+                modelTrace={traceForExplorer}
+                isSpanContentLoading={outlineTrace ? (spanId) => !hasSpanContent(spanId) : undefined}
                 selectedSpanId={searchParams.get('spanId') ?? undefined}
+                onSelectSpan={outlineTrace ? handleSelectSpan : onSelectSpan}
                 {...(session ? { collapseAssessmentPane: 'force-open' as const } : {})}
                 comparisonModelTrace={isComparisonMode ? counterpartTraceData : undefined}
                 comparisonRole={isComparisonMode ? comparisonRole : undefined}
@@ -381,13 +570,12 @@ export const TracesV4TraceDrawer = ({
       }
       return (
         <div css={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-          <SessionTurnsLoader
-            experimentId={experimentId}
+          <SessionTraceBanner
             sessionId={session.sessionId}
+            sessionLabel={sessionLabel}
             traceId={traceId}
-            onTurnsLoaded={setSessionTurnIds}
+            onBackToSession={session.onBackToSession}
           />
-          <SessionTraceBanner sessionId={session.sessionId} onBackToSession={session.onBackToSession} />
           <div css={{ flex: 1, minHeight: 0 }}>{explorer}</div>
         </div>
       );
@@ -395,12 +583,17 @@ export const TracesV4TraceDrawer = ({
     return <TraceNoData traceId={isComparisonMode ? (counterpartTraceId ?? '') : traceId} />;
   };
 
+  const explorerBody = (
+    <AssessmentSchemaContextProvider assessments={assessments} experimentId={experimentId}>
+      {renderBody()}
+    </AssessmentSchemaContextProvider>
+  );
   const body = runJudgeConfiguration ? (
     <ModelTraceExplorerRunJudgesContextProvider {...runJudgeConfiguration}>
-      {renderBody()}
+      {explorerBody}
     </ModelTraceExplorerRunJudgesContextProvider>
   ) : (
-    renderBody()
+    explorerBody
   );
 
   // Header title mirrors v3: the trace's input preview (falling back to the id) rather than the raw
@@ -450,7 +643,7 @@ export const TracesV4TraceDrawer = ({
         isPreviousAvailable={isPreviousAvailable}
         isNextAvailable={isNextAvailable}
         renderModalTitle={renderModalTitle}
-        isLoading={isLoading || (isComparisonMode && isCounterpartLoading)}
+        isLoading={!outlineTrace && !showLoadingPreview && (isLoading || (isComparisonMode && isCounterpartLoading))}
         experimentId={experimentId}
         traceInfo={currentInfo}
         traceComparison={
@@ -514,38 +707,20 @@ const SessionDrawerTitle = ({ sessionId }: { sessionId: string }) => (
   </>
 );
 
-/**
- * Loads the turns of the session a trace was opened from, so the drawer's previous/next buttons move between
- * them, and tells the assistant which session and trace are open. Renders nothing.
- */
-const SessionTurnsLoader = ({
-  experimentId,
-  sessionId,
-  traceId,
-  onTurnsLoaded,
-}: {
-  experimentId: string;
-  sessionId: string;
-  traceId: string;
-  onTurnsLoaded: (turnIds: string[]) => void;
-}) => {
-  const locations = useMemo(() => [createTraceLocationForExperiment(experimentId)], [experimentId]);
-  const filters = useMemo(() => getChatSessionsFilter({ sessionId }), [sessionId]);
-  const { data: traceInfos } = useSearchMlflowTraces({ locations, filters });
-  useEffect(() => {
-    if (traceInfos) {
-      onTurnsLoaded(
-        [...traceInfos].sort((left, right) => Date.parse(left.request_time) - Date.parse(right.request_time)).map(idOf),
-      );
-    }
-  }, [traceInfos, onTurnsLoaded]);
-  useRegisterAssistantContext('sessionId', sessionId);
-  useRegisterAssistantContext('traceId', traceId);
-  return null;
-};
-
 /** Context shown above a trace opened from a session's conversation, with a way back to it. */
-const SessionTraceBanner = ({ sessionId, onBackToSession }: { sessionId: string; onBackToSession: () => void }) => {
+const SessionTraceBanner = ({
+  sessionId,
+  sessionLabel,
+  traceId,
+  onBackToSession,
+}: {
+  sessionId: string;
+  sessionLabel?: string;
+  traceId: string;
+  onBackToSession: () => void;
+}) => {
+  useRegisterAssistantContext('sessionId', sessionLabel === undefined ? sessionId : undefined);
+  useRegisterAssistantContext('traceId', traceId);
   const { theme } = useDesignSystemTheme();
   return (
     <div
@@ -564,10 +739,10 @@ const SessionTraceBanner = ({ sessionId, onBackToSession }: { sessionId: string;
           description="Context shown above a trace opened from a session conversation"
         />
       </Typography.Text>
-      <Tooltip componentId="mlflow.traces-v4.trace-context.session-id-tooltip" content={sessionId}>
+      <Tooltip componentId="mlflow.traces-v4.trace-context.session-id-tooltip" content={sessionLabel ?? sessionId}>
         <Tag componentId="mlflow.traces-v4.trace-context.session-id" color="default" css={{ margin: 0, maxWidth: 96 }}>
-          <Typography.Text size="sm" color="secondary" css={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-            {sessionId.slice(0, SESSION_ID_PREVIEW_LENGTH)}
+          <Typography.Text size="sm" color="secondary" ellipsis css={{ fontFamily: 'monospace' }}>
+            {sessionLabel ?? sessionId.slice(0, SESSION_ID_PREVIEW_LENGTH)}
           </Typography.Text>
         </Tag>
       </Tooltip>

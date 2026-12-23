@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 import uuid
 from typing import Any
 from unittest import mock
@@ -9,10 +10,11 @@ import pytest
 from packaging.version import Version
 
 import mlflow
-from mlflow.entities import SpanType
+from mlflow.entities import SpanStatusCode, SpanType
 from mlflow.entities.assessment import Feedback
 from mlflow.entities.gateway_guardrail import GuardrailAction, GuardrailStage
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.budget import _compute_cost_from_child_spans
 from mlflow.gateway.guardrails import (
     GuardrailViolation,
     JudgeGuardrail,
@@ -21,7 +23,13 @@ from mlflow.gateway.guardrails import (
 from mlflow.genai.judges import ModelAPI, make_judge
 from mlflow.genai.utils.gateway_utils import _resolve_gateway_uri
 from mlflow.tracing.client import TracingClient
+from mlflow.tracing.constant import CostKey, SpanAttributeKey
 from mlflow.types.chat import ChatCompletionResponse
+from mlflow.utils.workspace_context import (
+    clear_server_request_workspace,
+    set_server_request_workspace,
+)
+from mlflow.utils.workspace_utils import WORKSPACE_HEADER_NAME
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -227,6 +235,29 @@ async def test_sanitization_sends_host_and_tls_server_hostname(
     assert kwargs["base_url"] == action_llm_url
     assert kwargs["server_hostname"] == expected_server_hostname
     assert kwargs["headers"].get("Host") == host_header
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("workspace", ["team-a", None])
+async def test_sanitization_sends_request_workspace(workspace):
+    scorer = _SimpleScorer(_feedback(value=False, rationale="contains PII"))
+    guard = JudgeGuardrail(
+        scorer,
+        GuardrailStage.BEFORE,
+        GuardrailAction.SANITIZATION,
+        "test",
+        action_llm_url="http://127.0.0.1:5000",
+        action_endpoint_name="ep-sanitizer",
+    )
+    send = _send_request_returning(_make_request("cleaned"))
+    set_server_request_workspace(workspace)
+    try:
+        with mock.patch("mlflow.gateway.guardrails.send_request", send):
+            await guard.process_request(_make_request("raw"))
+    finally:
+        clear_server_request_workspace()
+
+    assert send.call_args.kwargs["headers"].get(WORKSPACE_HEADER_NAME) == workspace
 
 
 @pytest.mark.asyncio
@@ -787,6 +818,46 @@ def _get_span_map(experiment_id):
     traces = TracingClient().search_traces(locations=[experiment_id])
     assert len(traces) == 1, f"Expected 1 trace, got {len(traces)}"
     return {s.name: s for s in traces[0].data.spans}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", [GuardrailStage.BEFORE, GuardrailStage.AFTER])
+@pytest.mark.parametrize("late_error", [False, True])
+async def test_cancelled_judge_records_usage_before_ending_spans(
+    tracing_experiment, stage, late_error
+):
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    finish = threading.Event()
+
+    def score(**kwargs):
+        with mlflow.start_span("judge-model", span_type=SpanType.LLM) as span:
+            loop.call_soon_threadsafe(started.set)
+            assert finish.wait(timeout=5)
+            span.set_attribute(SpanAttributeKey.LLM_COST, {CostKey.TOTAL_COST: 1.8})
+        if late_error:
+            raise RuntimeError("Judge failed after disconnect")
+        return True
+
+    guard = JudgeGuardrail(score, stage, GuardrailAction.VALIDATION, "safety")
+    with mlflow.start_span("gateway") as root:
+        if stage == GuardrailStage.BEFORE:
+            call = guard.process_request(_make_request(), usage_tracking=True)
+        else:
+            call = guard.process_response(_make_request(), _make_response(), usage_tracking=True)
+        task = asyncio.create_task(call)
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel("client disconnected")
+        loop.call_soon(finish.set)
+        with pytest.raises(asyncio.CancelledError, match="client disconnected"):
+            await asyncio.wait_for(task, timeout=5)
+
+        assert _compute_cost_from_child_spans(root.trace_id) == 1.8
+
+    spans = _get_span_map(tracing_experiment)
+    assert spans["guardrail/safety"].status.status_code == SpanStatusCode.ERROR
+    assert spans["judge"].status.status_code == SpanStatusCode.ERROR
+    assert spans["judge-model"].end_time_ns <= spans["judge"].end_time_ns
 
 
 @pytest.mark.asyncio

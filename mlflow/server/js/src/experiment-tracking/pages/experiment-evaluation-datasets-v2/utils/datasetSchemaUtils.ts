@@ -31,7 +31,7 @@ export function getDefaultRecord(
  * Throws an error if validation fails.
  */
 export function validateSchemaConsistency(
-  records: DatasetRecord[],
+  records: Pick<DatasetRecord, 'dataset_record_id' | 'inputs'>[],
   editedRows: Record<string, Partial<DatasetRecord>> = {},
 ) {
   if (records.length === 0) return;
@@ -69,7 +69,7 @@ export function validateSchemaConsistency(
  * If any record has a 'goal' field in inputs, it's multiturn.
  * Returns 'singleturn' as default for empty datasets.
  */
-function detectDatasetSchema(
+export function detectDatasetSchema(
   records: DatasetRecord[],
   editedRows: Record<string, Partial<DatasetRecord>> = {},
 ): DatasetSchemaType {
@@ -84,7 +84,10 @@ function detectDatasetSchema(
  * Validates that multiturn records only contain allowed input fields (goal, persona, context, simulation_guidelines).
  * Throws an error if invalid fields are found.
  */
-function validateMultiturnFields(records: DatasetRecord[], editedRows: Record<string, Partial<DatasetRecord>>) {
+function validateMultiturnFields(
+  records: Pick<DatasetRecord, 'dataset_record_id' | 'inputs'>[],
+  editedRows: Record<string, Partial<DatasetRecord>>,
+) {
   for (const record of records) {
     const inputs = editedRows[record.dataset_record_id]?.inputs ?? record.inputs;
     const invalidFields = Object.keys(inputs || {}).filter((field) => !ALLOWED_MULTITURN_INPUT_FIELDS.has(field));

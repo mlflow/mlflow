@@ -245,7 +245,7 @@ export const getMatchesFromEvent = (span: ModelTraceSpanNode, searchFilter: stri
       }
 
       // event values can be arbitrary JSON
-      const value = JSON.stringify(attributes[attribute]).toLowerCase();
+      const value = (JSON.stringify(attributes[attribute]) ?? '').toLowerCase();
       const numValueMatches = value.split(searchFilter).length - 1;
       for (let i = 0; i < numValueMatches; i++) {
         matches.push({
@@ -284,7 +284,7 @@ const getMatchesFromLinks = (span: ModelTraceSpanNode, searchFilter: string): Se
         matches.push({ span, section: 'links', key, isKeyMatch: true, matchIndex: 0 });
       }
 
-      const value = JSON.stringify(attrValue, null, 2).toLowerCase();
+      const value = (JSON.stringify(attrValue, null, 2) ?? '').toLowerCase();
       const numValueMatches = value.split(searchFilter).length - 1;
       for (let i = 0; i < numValueMatches; i++) {
         matches.push({ span, section: 'links', key, isKeyMatch: false, matchIndex: i });
@@ -367,6 +367,7 @@ export function searchTree(
   rootNode: ModelTraceSpanNode,
   searchFilter: string,
   spanFilterState: SpanFilterState,
+  getSpanMatches = getMatchesFromSpan,
 ): {
   filteredTreeNodes: ModelTraceSpanNode[];
   matches: SearchMatch[];
@@ -432,7 +433,7 @@ export function searchTree(
     }
 
     const spanName = typeof node.title === 'string' ? node.title.toLowerCase() : '';
-    const spanMatches = getMatchesFromSpan(node, searchFilterLowercased);
+    const spanMatches = getSpanMatches(node, searchFilterLowercased);
 
     // check if the span passes the text, type, and log-level filters
     const nodeMatchesSearch = spanMatches.length > 0 || spanName.includes(searchFilterLowercased);
@@ -1671,7 +1672,7 @@ export const parseTraceV4SerializedLocation = (locationString: string): ModelTra
   return { type: 'MLFLOW_EXPERIMENT', mlflow_experiment: { experiment_id: locationString } };
 };
 
-export const createTraceV4LongIdentifier = (modelTraceInfo: ModelTraceInfoV3) => {
+export const createTraceV4LongIdentifier = (modelTraceInfo: Pick<ModelTraceInfoV3, 'trace_id' | 'trace_location'>) => {
   if (!modelTraceInfo.trace_location) {
     return modelTraceInfo.trace_id;
   }

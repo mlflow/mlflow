@@ -88,7 +88,7 @@ def _set_span_attributes(span: LiveSpan, instance):
                     span.set_attribute(key, str(value) if isinstance(value, list) else value)
 
     except Exception as e:
-        _logger.warn("An exception happens when saving span attributes. Exception: %s", e)
+        _logger.warning("An exception happens when saving span attributes. Exception: %s", e)
 
 
 def _get_agent_attributes(instance):
@@ -140,6 +140,15 @@ def _get_model_attributes(instance):
 
 def _parse_usage(output: Any) -> dict[str, int] | None:
     try:
+        # smolagents models report usage in `ChatMessage.token_usage`. `raw` holds the
+        # provider response, which only some models expose as an object with `usage`.
+        if isinstance(output, dict) and (token_usage := output.get("token_usage")):
+            return {
+                TokenUsageKey.INPUT_TOKENS: token_usage.input_tokens,
+                TokenUsageKey.OUTPUT_TOKENS: token_usage.output_tokens,
+                TokenUsageKey.TOTAL_TOKENS: token_usage.total_tokens,
+            }
+
         if isinstance(output, dict) and "raw" in output:
             output = output["raw"]
 

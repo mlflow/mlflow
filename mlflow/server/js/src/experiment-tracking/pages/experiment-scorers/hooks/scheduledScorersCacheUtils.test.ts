@@ -97,6 +97,31 @@ describe('scheduledScorersCacheUtils', () => {
       });
     });
 
+    it('keeps registered tags when a new version replaces the cached judge', () => {
+      const key = ['mlflow', 'scheduled-scorers', experimentId];
+      const tags = { team: 'support' };
+      queryClient.setQueryData<ScheduledScorersResponse>(key, {
+        experimentId,
+        scheduledScorers: [{ name: 'judge', type: 'llm', llmTemplate: 'Correctness', version: 1, tags }],
+      });
+      updateScheduledScorersCache(
+        queryClient,
+        {
+          experiment_id: experimentId,
+          scheduled_scorers: {
+            scorers: [{ name: 'judge', serialized_scorer: '{}', scorer_version: 2 }],
+          },
+        },
+        experimentId,
+        true,
+      );
+      expect(queryClient.getQueryData<ScheduledScorersResponse>(key)?.scheduledScorers[0]).toMatchObject({
+        name: 'judge',
+        version: 2,
+        tags,
+      });
+    });
+
     it('should update cache when no existing data and response is valid', () => {
       // Arrange - No existing cache data
       const initialCache = queryClient.getQueryData(['mlflow', 'scheduled-scorers', experimentId]);

@@ -7,6 +7,7 @@ from ragas.embeddings.base import BaseRagasEmbedding
 import mlflow
 from mlflow.entities.assessment import Feedback
 from mlflow.entities.assessment_source import AssessmentSourceType
+from mlflow.entities.span import SpanType
 from mlflow.exceptions import MlflowException
 from mlflow.genai.judges.utils import CategoricalRating
 from mlflow.genai.scorers import FRAMEWORK_METADATA_KEY
@@ -101,8 +102,7 @@ def test_deterministic_metric_does_not_require_model():
 
 
 def test_ragas_scorer_with_threshold_returns_categorical():
-    judge = get_scorer("ExactMatch")
-    judge._metric.threshold = 0.5
+    judge = get_scorer("ExactMatch", threshold=0.5)
 
     with patch.object(judge._metric, "ascore", make_mock_ascore(0.8)):
         result = judge(
@@ -116,8 +116,7 @@ def test_ragas_scorer_with_threshold_returns_categorical():
 
 
 def test_ragas_scorer_with_threshold_returns_no_when_below():
-    judge = get_scorer("ExactMatch")
-    judge._metric.threshold = 0.5
+    judge = get_scorer("ExactMatch", threshold=0.5)
 
     with patch.object(judge._metric, "ascore", make_mock_ascore(0.0)):
         result = judge(
@@ -172,6 +171,85 @@ def test_missing_reference_parameter_returns_mlflow_error():
     assert result.error is not None
     assert "ContextPrecision" in result.error.error_message  # metric name
     assert "trace with retrieval spans" in result.error.error_message  # mlflow error message
+
+
+@pytest.fixture
+def retrieval_trace():
+    with mlflow.start_span(name="retrieve", span_type=SpanType.RETRIEVER) as span:
+        span.set_outputs([
+            {"page_content": "The Eiffel Tower is in Paris.", "metadata": {"doc_uri": "doc://a"}},
+            {"page_content": "Bananas are rich in potassium.", "metadata": {"doc_uri": "doc://b"}},
+        ])
+    return mlflow.get_trace(span.trace_id)
+
+
+@pytest.mark.parametrize(
+    "scorer_name", ["NonLLMContextRecall", "NonLLMContextPrecisionWithReference"]
+)
+@pytest.mark.parametrize(
+    ("expected_context", "expected_score"),
+    [
+        ("MLflow is an open-source platform for the ML lifecycle.", 0.0),
+        ("The Eiffel Tower is in Paris.", 1.0),
+    ],
+)
+def test_non_llm_context_scorers_use_expected_retrieved_context(
+    retrieval_trace, scorer_name, expected_context, expected_score
+):
+    pytest.importorskip("rapidfuzz")
+    result = get_scorer(scorer_name)(
+        trace=retrieval_trace,
+        expectations={"expected_retrieved_context": [{"content": expected_context}]},
+    )
+
+    assert result.error is None
+    assert result.value == pytest.approx(expected_score)
+    assert "threshold" not in result.metadata
+
+
+def test_non_llm_context_recall_returns_partial_score(retrieval_trace):
+    pytest.importorskip("rapidfuzz")
+    result = get_scorer("NonLLMContextRecall")(
+        trace=retrieval_trace,
+        expectations={
+            "expected_retrieved_context": [
+                {"content": "The Eiffel Tower is in Paris."},
+                {"content": "MLflow is an open-source platform for the ML lifecycle."},
+            ]
+        },
+    )
+
+    assert result.error is None
+    assert result.value == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(
+    "scorer_name", ["NonLLMContextRecall", "NonLLMContextPrecisionWithReference"]
+)
+def test_non_llm_context_scorers_with_threshold_return_categorical(retrieval_trace, scorer_name):
+    pytest.importorskip("rapidfuzz")
+    result = get_scorer(scorer_name, threshold=0.5)(
+        trace=retrieval_trace,
+        expectations={"expected_retrieved_context": [{"content": "The Eiffel Tower is in Paris."}]},
+    )
+
+    assert result.error is None
+    assert result.value == CategoricalRating.YES
+    assert result.metadata["threshold"] == 0.5
+    assert result.metadata["score"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    "scorer_name", ["NonLLMContextRecall", "NonLLMContextPrecisionWithReference"]
+)
+def test_non_llm_context_scorers_require_expected_retrieved_context(retrieval_trace, scorer_name):
+    pytest.importorskip("rapidfuzz")
+    result = get_scorer(scorer_name)(trace=retrieval_trace)
+
+    assert result.value is None
+    assert result.error is not None
+    assert scorer_name in result.error.error_message
+    assert "expectations['expected_retrieved_context']" in result.error.error_message
 
 
 @pytest.mark.parametrize(
@@ -514,7 +592,6 @@ def test_high_level_scorer_call_chain():
     Faithfulness(model=...) → scorer(inputs=..., outputs=..., expectations=...)
     """
     scorer = Faithfulness(model="openai:/gpt-4", threshold=0.7)
-    scorer._metric.threshold = 0.7
 
     with patch.object(scorer._metric, "ascore", make_mock_ascore(0.9)):
         feedback = scorer(

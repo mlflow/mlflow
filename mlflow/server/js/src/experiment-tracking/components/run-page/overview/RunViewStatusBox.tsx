@@ -22,13 +22,13 @@ export const RunViewStatusBox = ({
   const { theme } = useDesignSystemTheme();
   const getTagColor = () => {
     if (status === 'FINISHED') {
-      return theme.isDarkMode ? theme.colors.green800 : theme.colors.green100;
+      return theme.colors.backgroundSuccess;
     }
     if (status === 'KILLED' || status === 'FAILED') {
-      return theme.isDarkMode ? theme.colors.red800 : theme.colors.red100;
+      return theme.colors.backgroundDanger;
     }
     if (status === 'SCHEDULED' || status === 'RUNNING') {
-      return theme.isDarkMode ? theme.colors.blue800 : theme.colors.blue100;
+      return theme.colors.actionTertiaryBackgroundHover;
     }
 
     return undefined;

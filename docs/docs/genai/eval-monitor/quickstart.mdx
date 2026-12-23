@@ -33,9 +33,9 @@ The code examples in this guide use the OpenAI SDK; however, MLflow's evaluation
 
 ## Step 1: Set up your environment
 
-MLflow stores evaluation results in a [MLflow Tracking Server](/self-hosting/architecture/tracking-server/).
+MLflow stores evaluation results in an [MLflow Tracking Server](/self-hosting/architecture/tracking-server/).
 
-Start a local MLflow Tracking Server by executing one of the following methods.
+Start a local MLflow server by executing one of the following methods.
 
 <ServerSetup />
 
@@ -148,7 +148,7 @@ The Scorer interface allows you to define various types of quality metrics for y
 
 :::tip
 
-The default model used for LLM-as-a-Judge scorers such as Correctness and Guidelines is OpenAI `gpt-4o-mini`. MLflow supports all major LLM providers, such as Anthropic, Bedrock, Google, xAI, and more through the built-in adapters.
+The default model used for LLM-as-a-Judge scorers such as Correctness and Guidelines is OpenAI `gpt-6-luna`. MLflow supports all major LLM providers, such as Anthropic, Bedrock, Google, xAI, and more through the built-in adapters.
 
 <details>
 <summary>Example of using different model providers for the judge model</summary>

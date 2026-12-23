@@ -7,7 +7,7 @@ from click.testing import CliRunner
 
 import mlflow
 from mlflow.entities import FileInfo
-from mlflow.store.artifact.cli import _file_infos_to_json, download_artifacts
+from mlflow.store.artifact.cli import _file_infos_to_json, download_artifacts, list_artifacts
 from mlflow.tracking.artifact_utils import _download_artifact_from_uri
 
 
@@ -137,3 +137,76 @@ def test_download_artifacts_with_dst_path(run_with_artifact, tmp_path, dst_subdi
     dst_path = tmp_path / dst_subdir_path if dst_subdir_path else tmp_path
     downloaded_file_path = _run_download_artifact_command(["-u", artifact_uri, "-d", str(dst_path)])
     assert str(downloaded_file_path).startswith(str(dst_path))
+
+
+def _run_list_artifacts_command(args) -> list[str]:
+    resp = CliRunner().invoke(list_artifacts, args=args, catch_exceptions=False)
+    assert resp.exit_code == 0
+    return [f["path"] for f in json.loads(resp.stdout)]
+
+
+@pytest.mark.parametrize(
+    ("extra_args", "expected"),
+    [
+        ([], ["test"]),
+        (["--artifact-path", "test"], ["test/file.txt"]),
+    ],
+)
+def test_list_artifacts_with_run_id(run_with_artifact, extra_args, expected):
+    run, _, _ = run_with_artifact
+    assert _run_list_artifacts_command(["--run-id", run.info.run_id, *extra_args]) == expected
+
+
+@pytest.mark.parametrize(
+    ("option", "path", "expected"),
+    [
+        ("-u", "", ["test"]),
+        ("--artifact-uri", "test", ["test/file.txt"]),
+        ("-u", "test/", ["file.txt"]),
+    ],
+)
+def test_list_artifacts_with_artifact_uri(run_with_artifact, option, path, expected):
+    run, _, _ = run_with_artifact
+    uri = f"runs:/{run.info.run_id}/{path}"
+    assert _run_list_artifacts_command([option, uri]) == expected
+
+
+def test_list_artifacts_with_storage_artifact_uri(run_with_artifact):
+    run, _, _ = run_with_artifact
+    uri = f"{run.info.artifact_uri}/test"
+    assert _run_list_artifacts_command(["-u", uri]) == ["test/file.txt"]
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ([], "Specify exactly one of --run-id or --artifact-uri"),
+        (
+            ["-r", "run-id", "-u", "runs:/run-id/"],
+            "Specify exactly one of --run-id or --artifact-uri",
+        ),
+        (["--run-id", ""], "--run-id cannot be empty"),
+        (["--artifact-uri", ""], "--artifact-uri cannot be empty"),
+        (
+            ["-u", "runs:/run-id/", "-a", "test"],
+            "--artifact-path cannot be used with --artifact-uri",
+        ),
+        (["-u", "runs:/run-id/", "-a", ""], "--artifact-path cannot be used with --artifact-uri"),
+    ],
+)
+def test_list_artifacts_invalid_options(args, message):
+    resp = CliRunner().invoke(list_artifacts, args=args)
+    assert resp.exit_code == 2
+    assert message in resp.output
+
+
+def test_list_artifacts_includes_logged_model_artifacts():
+    class Echo(mlflow.pyfunc.PythonModel):
+        def predict(self, context, model_input):
+            return model_input
+
+    with mlflow.start_run() as run:
+        mlflow.pyfunc.log_model(name="model", python_model=Echo())
+
+    paths = _run_list_artifacts_command(["--run-id", run.info.run_id, "-a", "model"])
+    assert "model/MLmodel" in paths

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+[[ "${GITHUB_ACTIONS:-}" == "true" ]] || exit 0
+
 jq '
   select(.stop_hook_active != true)
   | (.background_tasks // [])

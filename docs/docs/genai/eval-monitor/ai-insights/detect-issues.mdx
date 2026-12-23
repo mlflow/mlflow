@@ -61,7 +61,7 @@ Issue detection uses a multi-stage AI analysis pipeline:
 ## Requirements
 
 - An MLflow experiment with [recorded traces](/genai/tracing/quickstart).
-- An MLflow tracking server on Linux or macOS with a SQL database backend, such as SQLite or PostgreSQL, and background job execution enabled. See [Self-hosting MLflow](/self-hosting).
+- An MLflow server on Linux or macOS with a SQL database backend, such as SQLite or PostgreSQL, and background job execution enabled. See [Self-hosting MLflow](/self-hosting).
 - Access to a supported model through a provider API key or an [MLflow AI Gateway](/genai/governance/ai-gateway) endpoint.
 
 ## Start issue detection
@@ -105,11 +105,24 @@ Use the status dropdown in the upper-right corner of the issue details to change
 Each issue includes a fix prompt with the context and representative trace IDs a coding agent needs to investigate the problem.
 
 1. Install the [MLflow skills](https://github.com/mlflow/skills#installation) in your coding agent.
-2. Configure the agent's environment to connect to the same MLflow tracking server, including any required authentication and workspace selection.
+2. Configure the agent's environment to connect to the same MLflow server, including any required authentication and workspace selection.
 3. In **Fix this issue**, click **Show more** to review the full prompt, then **Copy**.
 4. Paste the prompt into a coding agent running in your application repository. The agent can inspect the traces and code, propose a focused change, and validate the fix.
 
 Review the proposed change before deployment. [Evaluate the updated agent](/genai/eval-monitor/regression-testing) against representative cases to confirm the fix and check for regressions, then mark the issue as **Resolved**.
+
+### Resolve issues when a fix merges
+
+After pushing the fix branch, open the code host form from **Fix this issue**. Submit the change on GitHub or GitLab, then use **Link pull request** to save the submitted change URL on the issue.
+
+To resolve linked issues automatically, configure an MLflow server using the default ASGI server and a SQL tracking store:
+
+- Set `MLFLOW_ISSUE_MERGE_WEBHOOK_REPOSITORY` to the repository's HTTPS URL and `MLFLOW_ISSUE_MERGE_WEBHOOK_EXPERIMENT_ID` to the target experiment ID.
+- Set `MLFLOW_ISSUE_MERGE_WEBHOOK_WORKSPACE` to the experiment's workspace when using a workspace other than the default.
+- Supply `MLFLOW_ISSUE_MERGE_WEBHOOK_SECRET` from the deployment's secret manager. Configure the same secret on the repository webhook.
+- Configure the HTTPS webhook URL to end in `/api/3.0/mlflow/issues/merge-webhook`. Select JSON pull request events on GitHub or merge request events on GitLab.
+
+A confirmed merge resolves open issues linked to that exact change in the configured experiment. Closing a change without merging leaves the issue open.
 
 ## Schedule detection
 
@@ -128,6 +141,12 @@ Schedule issue detection to analyze new traces regularly:
 />
 
 Scheduled runs require the server's periodic tasks and background job execution to be enabled. If **Schedule detection** is unavailable, check the server configuration. Each scheduled run incurs model usage costs.
+
+When [authentication](/self-hosting/security/basic-http-auth) is enabled for the MLflow server, saving a schedule requires `USE` permission on the AI Gateway endpoint or the saved credential it uses, in addition to `EDIT` on the experiment. Turning a schedule off requires only `EDIT` on the experiment.
+
+Scheduled runs call an AI Gateway endpoint as the user who chose it for the schedule, with that user's current permissions. If that user is removed or loses `USE` on the endpoint, the runs fail until someone who can use the endpoint saves the schedule again, and from then on the runs are made as them. A schedule on an AI Gateway endpoint that was saved on MLflow 3.18.1 or earlier has no such user recorded, so save it again after upgrading.
+
+Choosing an endpoint for a schedule shares it with the experiment's editors. Anyone with `EDIT` on the experiment can change the detection settings and trace filters, and log the traces that scheduled runs analyze, so they decide what is sent to the endpoint each time the schedule runs. They cannot point the schedule at a different endpoint, turn it back on, or make it run more often without `USE` on the endpoint.
 
 ## Customize detection criteria
 

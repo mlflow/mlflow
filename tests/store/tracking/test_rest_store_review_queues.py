@@ -6,6 +6,7 @@ import pytest
 from mlflow.exceptions import MlflowException
 from mlflow.protos import review_queues_pb2 as pb
 from mlflow.store.tracking.rest_store import RestStore
+from mlflow.utils.proto_json_utils import message_to_dict
 from mlflow.utils.rest_utils import MlflowHostCreds
 
 _CALL = "mlflow.store.tracking.rest_store.call_endpoint"
@@ -123,7 +124,8 @@ def test_add_items_sends_item_type_and_ids():
     assert items[0].item_id == "tr-1"
 
 
-def test_list_review_queue_items_status_filter_and_pagination():
+@pytest.mark.parametrize("assignees", [None, [], ["bob"]])
+def test_list_review_queue_items_status_filter_and_pagination(assignees):
     resp = pb.ListReviewQueueItems.Response(
         items=[
             pb.ReviewQueueItem(
@@ -132,14 +134,26 @@ def test_list_review_queue_items_status_filter_and_pagination():
         ],
         next_page_token="tok",
     )
-    patcher, captured = _capture(resp)
-    with patcher:
-        page = _store().list_review_queue_items("rq-1", status="complete", max_results=5)
-    assert captured["endpoint"] == "/api/3.0/mlflow/review-queues/items/list"
-    assert captured["body"]["status"] == "COMPLETE"
-    assert captured["body"]["max_results"] == 5
+    body = message_to_dict(resp)
+    if assignees is not None:
+        body["items"][0]["assignees"] = assignees
+    with mock.patch("mlflow.store.tracking.rest_store.http_request_safe") as request:
+        request.return_value.json.return_value = body
+        page = _store().list_review_queue_items(
+            "rq-1", status="complete", max_results=5, page_token="previous"
+        )
+    assert request.call_args.kwargs["endpoint"] == "/api/3.0/mlflow/review-queues/items/list"
+    assert request.call_args.kwargs["method"] == "GET"
+    assert request.call_args.kwargs["params"] == {
+        "queue_id": "rq-1",
+        "status": "COMPLETE",
+        "max_results": 5,
+        "page_token": "previous",
+        "include_assignees": "true",
+    }
     assert page.token == "tok"
     assert page[0].item_id == "tr-1"
+    assert page[0].assignees == assignees
 
 
 def test_set_status_sends_completed_by():

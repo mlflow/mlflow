@@ -546,6 +546,16 @@ const getCostFromSpan = (costAttributeValue: any): SpanCostInfo | undefined => {
   return undefined;
 };
 
+const getModelTraceSpanError = (span: ModelTraceSpan): ModelTraceSpanNode['error'] => {
+  if (isV3ModelTraceSpan(span) || isV4ModelTraceSpan(span)) {
+    return span.status?.code === 'STATUS_CODE_ERROR' ? { message: span.status.message } : undefined;
+  }
+  if (span.status_code === 'ERROR' || span.status?.description === 'ERROR') {
+    return { message: span.status_message ?? undefined };
+  }
+  return undefined;
+};
+
 export const normalizeNewSpanData = (
   span: ModelTraceSpan,
   rootStartTime: number,
@@ -619,6 +629,7 @@ export const normalizeNewSpanData = (
       return attributes();
     },
     events,
+    error: getModelTraceSpanError(span),
     links,
     chatMessageFormat: messageFormat,
     get chatMessages() {
@@ -818,6 +829,7 @@ export function parseModelTraceToTreeWithMultipleRoots(trace: ModelTrace): Model
       outputs: span.outputs,
       attributes: span.attributes,
       events: span.events,
+      error: getModelTraceSpanError(span),
       parentId: span.parent_id ?? span.parent_span_id,
       assessments: [],
       traceId,
@@ -1454,6 +1466,25 @@ export const normalizeConversation = (input: any, messageFormat?: string): Model
 
 export { prettyPrintChatMessage, prettyPrintToolCall };
 
+export const hasSpanContent = (selectedNode: ModelTraceSpanNode | undefined): boolean => {
+  if (isNil(selectedNode)) {
+    return false;
+  }
+
+  const hasPayload = (payload: unknown): boolean => {
+    if (isNil(payload)) return false;
+    if (typeof payload === 'string' || Array.isArray(payload)) return payload.length > 0;
+    if (typeof payload === 'object') return Object.keys(payload).length > 0;
+    return true;
+  };
+  return (
+    hasPayload(selectedNode.inputs) ||
+    hasPayload(selectedNode.outputs) ||
+    (selectedNode.chatMessages?.length ?? 0) > 0 ||
+    (selectedNode.chatTools?.length ?? 0) > 0
+  );
+};
+
 export const getDefaultActiveTab = (selectedNode: ModelTraceSpanNode | undefined): ModelTraceExplorerTab => {
   if (isNil(selectedNode)) {
     return 'content';
@@ -1464,22 +1495,7 @@ export const getDefaultActiveTab = (selectedNode: ModelTraceSpanNode | undefined
     return 'events';
   }
 
-  const hasPayload = (payload: unknown): boolean => {
-    if (isNil(payload)) return false;
-    if (typeof payload === 'string' || Array.isArray(payload)) return payload.length > 0;
-    if (typeof payload === 'object') return Object.keys(payload).length > 0;
-    return true;
-  };
-  const hasContent =
-    hasPayload(selectedNode.inputs) ||
-    hasPayload(selectedNode.outputs) ||
-    (selectedNode.chatMessages?.length ?? 0) > 0 ||
-    (selectedNode.chatTools?.length ?? 0) > 0;
-  if (hasContent) {
-    return 'content';
-  }
-
-  return 'attributes';
+  return hasSpanContent(selectedNode) ? 'content' : 'attributes';
 };
 
 /**

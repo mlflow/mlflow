@@ -6,6 +6,7 @@
  */
 
 import React, { Component } from 'react';
+import { createPortal } from 'react-dom';
 import { connect } from 'react-redux';
 import type { IntlShape } from 'react-intl';
 import { injectIntl, FormattedMessage, useIntl } from 'react-intl';
@@ -14,7 +15,7 @@ import { getBasename } from '../../common/utils/FileUtils';
 import { ArtifactNode as ArtifactUtils, ArtifactNode } from '../utils/ArtifactUtils';
 // @ts-expect-error TS(7016): Could not find a declaration file for module 'byte... Remove this comment to see the full error message
 import bytes from 'bytes';
-import { RegisterModel } from '../../model-registry/components/RegisterModel';
+import { LazyRegisterModel } from '../../model-registry/components/LazyRegisterModel';
 import ShowArtifactPage from './artifact-view-components/ShowArtifactPage';
 import {
   ModelVersionStatus,
@@ -31,6 +32,7 @@ import {
   Empty,
   InfoTooltip,
   LayerIcon,
+  NewWindowIcon,
   Tooltip,
   Typography,
   WithDesignSystemThemeHoc,
@@ -41,7 +43,6 @@ import { getArtifactRootUri, getArtifacts } from '../reducers/Reducers';
 import { getAllModelVersions } from '../../model-registry/reducers';
 import { listArtifactsApi, listArtifactsLoggedModelApi } from '../actions';
 import { MLMODEL_FILE_NAME } from '../constants';
-import { FallbackToLoggedModelArtifactsInfo } from './artifact-view-components/FallbackToLoggedModelArtifactsInfo';
 import {
   getArtifactDownloadBlob,
   getArtifactLocationUrl,
@@ -55,7 +56,10 @@ import { DownloadIcon } from '@databricks/design-system';
 import { Checkbox } from '@databricks/design-system';
 import { getLoggedTablesFromTags } from '@mlflow/mlflow/src/common/utils/TagUtils';
 import { CopyButton } from '../../shared/building_blocks/CopyButton';
-import type { LoggedModelArtifactViewerProps } from './artifact-view-components/ArtifactViewComponents.types';
+import type {
+  ArtifactBrowserSourceView,
+  LoggedModelArtifactViewerProps,
+} from './artifact-view-components/ArtifactViewComponents.types';
 import type { KeyValueEntity } from '../../common/types';
 import { fetchArtifactPreferPresigned, resolveArtifactDownload } from '../utils/PresignedArtifactUtils';
 
@@ -77,6 +81,7 @@ type ArtifactViewImplProps = DesignSystemHocProps & {
   getCredentialsForArtifactReadApi: (...args: any[]) => any;
   entityTags?: Partial<KeyValueEntity>[];
   multipartDownloadsEnabled?: boolean;
+  sourceView?: ArtifactBrowserSourceView;
 
   /**
    * If true, the artifact browser will try to use all available height
@@ -105,7 +110,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
     const { activeNodeId } = this.state;
     const activeNodeRealPath = this.getActiveNodeRealPath();
     return (
-      <RegisterModel
+      <LazyRegisterModel
         runUuid={runUuid}
         modelPath={activeNodeRealPath}
         modelRelativePath={String(activeNodeId)}
@@ -248,11 +253,8 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
     runUuid: any,
     artifactPath: any,
     loggedModelId?: string,
-    isFallbackToLoggedModelArtifacts?: boolean,
   ) {
-    const isLoggedModelsMode = Boolean(
-      this.props.isLoggedModelsMode || isFallbackToLoggedModelArtifacts || (!runUuid && loggedModelId),
-    );
+    const isLoggedModelsMode = Boolean(this.props.isLoggedModelsMode || (!runUuid && loggedModelId));
     try {
       const params = {
         runUuid,
@@ -301,7 +303,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
   }
 
   renderControls() {
-    const { runUuid, loggedModelId, isFallbackToLoggedModelArtifacts } = this.props;
+    const { runUuid, loggedModelId } = this.props;
     const { activeNodeId } = this.state;
     return (
       <div style={{ display: 'flex', alignItems: 'flex-start' }}>
@@ -334,9 +336,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
             <Button
               componentId="codegen_mlflow_app_src_experiment-tracking_components_artifactview.tsx_337"
               icon={<DownloadIcon />}
-              onClick={() =>
-                this.onDownloadClick(runUuid, activeNodeId, loggedModelId, isFallbackToLoggedModelArtifacts)
-              }
+              onClick={() => this.onDownloadClick(runUuid, activeNodeId, loggedModelId)}
             />
           </Tooltip>
         </div>
@@ -395,6 +395,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
   ) => {
     const { id, loading } = dataNode;
 
+    this.props.sourceView?.onSelect(id);
     const usingLoggedModels = this.props.isLoggedModelsMode;
 
     const newRequestedNodeIds = new Set(this.state.requestedNodeIds);
@@ -456,7 +457,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
       children = Object.values(artifactNode.children).map((c) => this.getTreebeardData(c));
     }
 
-    if (this.state.activeNodeId === id) {
+    if (this.state.activeNodeId === id && (!this.props.sourceView || this.props.sourceView.previewContainer)) {
       active = true;
     }
 
@@ -555,23 +556,61 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
     );
   }
 
+  renderPreview() {
+    const { loggedModelId, isLoggedModelsMode } = this.props;
+    return (
+      <>
+        {this.state.activeNodeId ? this.renderArtifactInfo() : null}
+        <ShowArtifactPage
+          runUuid={this.props.runUuid}
+          path={this.state.activeNodeId}
+          isDirectory={this.activeNodeIsDirectory()}
+          size={this.getActiveNodeSize()}
+          runTags={this.props.runTags}
+          artifactRootUri={this.props.artifactRootUri}
+          modelVersions={this.props.modelVersions}
+          showArtifactLoggedTableView={this.state.viewAsTable && this.shouldShowViewAsTableCheckbox}
+          loggedModelId={loggedModelId}
+          isLoggedModelsMode={isLoggedModelsMode}
+        />
+      </>
+    );
+  }
+
   render() {
-    if (!this.props.artifactNode || ArtifactUtils.isEmpty(this.props.artifactNode)) {
-      return <NoArtifactView useAutoHeight={this.props.useAutoHeight} />;
+    const { artifactNode, sourceView, useAutoHeight } = this.props;
+    if (!artifactNode || ArtifactUtils.isEmpty(artifactNode)) {
+      if (!sourceView) return <NoArtifactView useAutoHeight={useAutoHeight} />;
+      return (
+        <>
+          <Typography.Hint>
+            <FormattedMessage defaultMessage="No artifacts" description="Empty source in the artifact browser tree" />
+          </Typography.Hint>
+          {sourceView.previewContainer && createPortal(<NoArtifactView useAutoHeight />, sourceView.previewContainer)}
+        </>
+      );
     }
     const { theme } = this.props.designSystemThemeApi;
+    const tree = (
+      <ArtifactViewTree data={this.getTreebeardData(artifactNode)} onToggleTreebeard={this.onToggleTreebeard} />
+    );
 
-    const { loggedModelId, isLoggedModelsMode } = this.props;
+    if (sourceView) {
+      return (
+        <>
+          <div css={{ whiteSpace: 'nowrap' }}>{tree}</div>
+          {sourceView.previewContainer && createPortal(this.renderPreview(), sourceView.previewContainer)}
+        </>
+      );
+    }
 
     return (
       <div
         className="mlflow-artifact-view"
         css={{
-          flex: this.props.useAutoHeight ? 1 : 'unset',
-          height: this.props.useAutoHeight ? 'auto' : undefined,
-          [theme.responsive.mediaQueries.xs]: {
-            overflowX: 'auto',
-          },
+          flex: useAutoHeight ? 1 : 'unset',
+          height: useAutoHeight ? 'auto' : undefined,
+          [theme.responsive.mediaQueries.xs]: { overflowX: 'auto' },
         }}
       >
         <div
@@ -583,29 +622,9 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
             borderRight: `1px solid ${theme.colors.borderDecorative}`,
           }}
         >
-          <ArtifactViewTree
-            data={this.getTreebeardData(this.props.artifactNode)}
-            onToggleTreebeard={this.onToggleTreebeard}
-          />
+          {tree}
         </div>
-        <div className="mlflow-artifact-right">
-          {this.props.isFallbackToLoggedModelArtifacts && this.props.loggedModelId && (
-            <FallbackToLoggedModelArtifactsInfo loggedModelId={this.props.loggedModelId} />
-          )}
-          {this.state.activeNodeId ? this.renderArtifactInfo() : null}
-          <ShowArtifactPage
-            runUuid={this.props.runUuid}
-            path={this.state.activeNodeId}
-            isDirectory={this.activeNodeIsDirectory()}
-            size={this.getActiveNodeSize()}
-            runTags={this.props.runTags}
-            artifactRootUri={this.props.artifactRootUri}
-            modelVersions={this.props.modelVersions}
-            showArtifactLoggedTableView={this.state.viewAsTable && this.shouldShowViewAsTableCheckbox}
-            loggedModelId={loggedModelId}
-            isLoggedModelsMode={isLoggedModelsMode}
-          />
-        </div>
+        <div className="mlflow-artifact-right">{this.renderPreview()}</div>
       </div>
     );
   }
@@ -617,8 +636,7 @@ const mapStateToProps = (state: any, ownProps: any) => {
   const artifactNode =
     isLoggedModelsMode && loggedModelId ? getArtifacts(loggedModelId, state) : getArtifacts(runUuid, state);
   const artifactRootUri =
-    ownProps?.artifactRootUri ??
-    (isLoggedModelsMode || ownProps?.isFallbackToLoggedModelArtifacts ? undefined : getArtifactRootUri(runUuid, state));
+    ownProps?.artifactRootUri ?? (isLoggedModelsMode ? undefined : getArtifactRootUri(runUuid, state));
   const modelVersions = getAllModelVersions(state);
   const modelVersionsWithNormalizedSource = flatMap(modelVersions, (version) => {
     // @ts-expect-error TS(2698): Spread types may only be created from object types... Remove this comment to see the full error message
@@ -661,7 +679,7 @@ function ModelVersionInfoSection(props: ModelVersionInfoSectionProps) {
         >
           <span className="model-name">{name}</span>
           <span>,&nbsp;v{version}&nbsp;</span>
-          <i className="fa fa-external-link-o" />
+          <NewWindowIcon />
         </Link>
       </span>
     </Tooltip>
