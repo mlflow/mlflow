@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { Modal } from '@databricks/design-system';
-import { ModelTraceExplorerResizablePane } from '@databricks/web-shared/model-trace-explorer';
+import ModelTraceExplorerResizablePane from '@databricks/web-shared/model-trace-explorer/ModelTraceExplorerResizablePane';
 import { NOTES_ASSESSMENT_NAME } from '@databricks/web-shared/model-trace-explorer/constants';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { useForm, useWatch } from 'react-hook-form';

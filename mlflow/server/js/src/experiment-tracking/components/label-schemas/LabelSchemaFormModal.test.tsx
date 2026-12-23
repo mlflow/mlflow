@@ -31,8 +31,9 @@ jest.mock('./hooks/useUpdateLabelSchemaMutation', () => ({
 // button. The form value comes from `editingSchema` via react-hook-form defaults.
 jest.mock('./LabelSchemaFormRenderer', () => ({ LabelSchemaFormRenderer: () => null }));
 jest.mock('./LabelSchemaPreview', () => ({ LabelSchemaPreview: () => null }));
-jest.mock('@databricks/web-shared/model-trace-explorer', () => ({
-  ModelTraceExplorerResizablePane: () => null,
+jest.mock('@databricks/web-shared/model-trace-explorer/ModelTraceExplorerResizablePane', () => ({
+  __esModule: true,
+  default: () => null,
 }));
 
 // The form fields are stubbed out (above), so we can't type valid values; bypass

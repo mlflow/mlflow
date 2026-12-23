@@ -240,16 +240,18 @@ export const TraceAssessmentSchemaSections = ({
         );
       })}
       {canManage && creationType && (
-        <LabelSchemaFormModal
-          visible
-          experimentId={experimentId}
-          editingSchema={null}
-          traceQuestionType={creationType}
-          onClose={() => {
-            setOpenPicker(creationType);
-            setCreationType(undefined);
-          }}
-        />
+        <div onKeyDown={(event) => event.stopPropagation()}>
+          <LabelSchemaFormModal
+            visible
+            experimentId={experimentId}
+            editingSchema={null}
+            traceQuestionType={creationType}
+            onClose={() => {
+              setOpenPicker(creationType);
+              setCreationType(undefined);
+            }}
+          />
+        </div>
       )}
       {toggleSelection.isError && (
         <Alert

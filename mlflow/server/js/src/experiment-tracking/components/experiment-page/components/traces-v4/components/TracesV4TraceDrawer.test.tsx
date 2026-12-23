@@ -6,6 +6,8 @@ import { setupServer } from '@mlflow/mlflow/src/common/utils/setup-msw';
 import { setupTestRouter } from '@mlflow/mlflow/src/common/utils/RoutingTestUtils';
 import type { ModelTraceSpan, ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { TracesV4TraceDrawer } from './TracesV4TraceDrawer';
+import { getDrawerTraceQueryKey } from '../hooks/useGetTrace';
+import type { QueryClient } from '@mlflow/mlflow/src/common/utils/reactQueryHooks';
 import { renderTracesV4Page } from '../test-utils/renderTracesV4Page';
 import { makeTaggedTrace, makeTrace } from '../test-utils/mockTraces';
 
@@ -75,13 +77,16 @@ const renderDrawer = ({
   traceId,
   initialUrl = URL,
   trace = ON_PAGE_TRACE,
+  queryClient,
 }: {
   traceId?: string;
   initialUrl?: string;
   trace?: ModelTraceInfoV3;
+  queryClient?: QueryClient;
 }) =>
   renderTracesV4Page({
     initialUrl,
+    queryClient,
     routes: [
       {
         path: PATH,
@@ -150,6 +155,50 @@ describe('TracesV4TraceDrawer', () => {
     expect(await drawer.findByTestId('timeline-tree-node-root')).toBeVisible();
     expect(drawer.queryByText('Output preview')).not.toBeInTheDocument();
   });
+
+  test('waits for fresh data when reopening an invalidated trace', async () => {
+    const root = {
+      name: 'cached root',
+      context: { span_id: 'root', trace_id: ON_PAGE_TRACE.trace_id },
+      parent_id: null,
+      start_time: 0,
+      end_time: 10_000_000,
+      status: { status_code: 1, description: 'OK' },
+      attributes: {},
+      events: [],
+    };
+    state.spans = [root];
+    const { queryClient, unmount } = renderDrawer({ traceId: ON_PAGE_LONG_ID });
+    expect(await within(await findDrawer()).findByTestId('timeline-tree-node-root')).toBeVisible();
+
+    let releaseTrace = noop;
+    const pendingTrace = new Promise<void>((resolve) => {
+      releaseTrace = resolve;
+    });
+    server.use(
+      rest.get(TRACE_INFO_V3_ENDPOINT, async (_req, res, ctx) => {
+        await pendingTrace;
+        return res(ctx.json({ trace: { trace_info: state.trace, spans: [{ ...root, name: 'fresh root' }] } }));
+      }),
+    );
+    const queryKey = getDrawerTraceQueryKey(ON_PAGE_LONG_ID);
+    void queryClient.invalidateQueries({ queryKey, exact: true });
+    unmount();
+
+    renderDrawer({ traceId: ON_PAGE_LONG_ID, queryClient });
+    const drawer = within(await findDrawer());
+    try {
+      expect(drawer.getByText('Input preview')).toBeVisible();
+      expect(drawer.queryByTestId('timeline-tree-node-root')).not.toBeInTheDocument();
+    } finally {
+      releaseTrace();
+    }
+    const span = await drawer.findByTestId('timeline-tree-node-root', {}, { timeout: 10000 });
+    expect(span).toHaveTextContent('fresh root');
+
+    await queryClient.invalidateQueries({ queryKey, exact: true, refetchType: 'none' });
+    expect(drawer.getByTestId('timeline-tree-node-root')).toBeVisible();
+  }, 30000);
 
   async function expectPrioritizedSpan(validLink: boolean) {
     const rootSpan = {
