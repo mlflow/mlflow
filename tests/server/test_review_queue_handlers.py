@@ -384,12 +384,14 @@ def test_remove_items_routes():
     assert response.status_code == 200
 
 
-@pytest.mark.parametrize("include_assignees", [False, True])
+@pytest.mark.parametrize("include_assignees", [None, "false", "true", "True", "TRUE"])
 def test_list_review_queue_items_filters_status(include_assignees):
-    item = _item_entity("tr-1", ReviewStatus.COMPLETE, "bob")
-    item.assignees = ["bob"]
-    paged = PagedList([item, _item_entity("tr-2", ReviewStatus.COMPLETE, "alice")], token="next")
-    query = {"include_assignees": "true"} if include_assignees else {}
+    assigned = _item_entity("tr-1", ReviewStatus.COMPLETE, "bob")
+    assigned.assignees = ["bob"]
+    unassigned = _item_entity("tr-2", ReviewStatus.COMPLETE, "alice")
+    unassigned.assignees = []
+    paged = PagedList([assigned, unassigned], token="next")
+    query = {"include_assignees": include_assignees} if include_assignees is not None else {}
     with Flask(__name__).test_request_context(query_string=query):
         store, response = _run_handler(
             _list_review_queue_items,
@@ -402,10 +404,17 @@ def test_list_review_queue_items_filters_status(include_assignees):
     assert body["next_page_token"] == "next"
     assert body["items"][0]["status"] == "COMPLETE"
     assert body["items"][0]["completed_by"] == "bob"
-    if include_assignees:
+    if include_assignees and include_assignees.lower() == "true":
         assert [result["assignees"] for result in body["items"]] == [["bob"], []]
     else:
         assert all("assignees" not in result for result in body["items"])
+
+
+def test_list_review_queue_items_rejects_invalid_include_assignees():
+    with Flask(__name__).test_request_context(query_string={"include_assignees": "1"}):
+        response = _list_review_queue_items()
+    assert response.status_code == 400
+    assert response.get_json()["error_code"] == "INVALID_PARAMETER_VALUE"
 
 
 def test_list_review_queue_items_no_status_filter():

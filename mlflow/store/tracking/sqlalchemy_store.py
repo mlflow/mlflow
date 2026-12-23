@@ -7030,11 +7030,11 @@ class SqlAlchemyStore(
 
     def _hydrate_review_queue_items(self, session, queue_id, rows):
         items = [row.to_mlflow_entity() for row in rows]
-        items_by_id = {item.item_id: item for item in items}
-        for item_ids in chunk_list(list(items_by_id), self._ID_CHUNK_SIZE):
+        assignees = defaultdict(list)
+        for item_ids in chunk_list([item.item_id for item in items], self._ID_CHUNK_SIZE):
             assignments = (
-                session
-                .query(SqlReviewQueueItemAssignee)
+                self
+                ._get_query(session, SqlReviewQueueItemAssignee)
                 .filter(
                     SqlReviewQueueItemAssignee.queue_id == queue_id,
                     SqlReviewQueueItemAssignee.item_id.in_(item_ids),
@@ -7042,7 +7042,9 @@ class SqlAlchemyStore(
                 .order_by(SqlReviewQueueItemAssignee.user_id)
             )
             for assignment in assignments:
-                items_by_id[assignment.item_id].assignees.append(assignment.user_id)
+                assignees[assignment.item_id].append(assignment.user_id)
+        for item in items:
+            item.assignees = assignees[item.item_id]
         return items
 
     def set_review_queue_item_assignees(self, queue_id, *, item_id, assignees):
