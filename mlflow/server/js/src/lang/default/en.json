@@ -4007,10 +4007,6 @@
     "defaultMessage": "Input",
     "description": "Trace filter field: request/input"
   },
-  "9myjcU": {
-    "defaultMessage": "Assign unassigned pending items in the selection.",
-    "description": "Review queue auto-assignment scope when opening from selected items"
-  },
   "9o+sG8": {
     "defaultMessage": "Last scored {date}",
     "description": "Date of the latest online monitoring score"
@@ -6367,6 +6363,10 @@
     "defaultMessage": "null",
     "description": "Null value in the evaluations table."
   },
+  "H3LzW4": {
+    "defaultMessage": "The queue changed. Review the updated assignments before applying.",
+    "description": "Review queue assignment preview became stale"
+  },
   "H3W2Hz": {
     "defaultMessage": "URL Variables",
     "description": "MCP server remote URL variables heading"
@@ -8214,6 +8214,10 @@
   "MX4ypf": {
     "defaultMessage": "Save",
     "description": "Save button for the edit model config modal"
+  },
+  "MXVdxE": {
+    "defaultMessage": "{scope, select, selected {Assign unassigned pending items in the selection.} other {Assign all unassigned pending items in this queue.}}",
+    "description": "Review queue auto-assignment scope"
   },
   "MXhKKt": {
     "defaultMessage": "avg per trace",
@@ -15327,10 +15331,6 @@
     "defaultMessage": "Metrics",
     "description": "Label for the metrics column group in the logged model column selector"
   },
-  "h3T5HO": {
-    "defaultMessage": "Assign all unassigned pending items in this queue.",
-    "description": "Review queue auto-assignment scope when opening from queue settings"
-  },
   "h3vlVA": {
     "defaultMessage": "Aliases:",
     "description": "A label for the aliases list in the prompt details page"
@@ -21278,6 +21278,10 @@
   "yQkV88": {
     "defaultMessage": "No endpoints are using this key",
     "description": "Gateway > Endpoints using key drawer > Empty state"
+  },
+  "yR5Uo1": {
+    "defaultMessage": "Select up to 100 traces, or choose Auto-assign items in queue settings to assign across the whole queue.",
+    "description": "Review queue selection limit and alternative queue-wide action"
   },
   "yR7sGk": {
     "defaultMessage": "2. Analyze",

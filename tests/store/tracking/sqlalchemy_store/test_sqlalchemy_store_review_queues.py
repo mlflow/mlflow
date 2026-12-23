@@ -1220,13 +1220,26 @@ def test_auto_assign_preview_matches_write_and_skips_ineligible_items(store, str
     assert [(item.item_id, item.assignees) for item in preview] == list(
         zip(selected, [[assignee] for assignee in expected], strict=True)
     )
+    approved = [{"item_id": item.item_id, "assignees": item.assignees} for item in preview]
+    store.remove_items_from_review_queue(queue.queue_id, item_ids=["tr-3"])
+    with pytest.raises(MlflowException, match="The queue changed") as exc:
+        store.auto_assign_review_queue_items(
+            queue.queue_id, **kwargs, expected_assignments=approved
+        )
+    assert exc.value.get_http_status_code() == 409
+    fresh = exc.value.json_kwargs["items"]
+    assert [item["item_id"] for item in fresh] == ["tr-2", "tr-1"]
     assert all(
         not item.assignees
         for item in store.list_review_queue_items(queue.queue_id)
         if item.item_id in selected
     )
 
-    assert store.auto_assign_review_queue_items(queue.queue_id, **kwargs) == preview
+    kwargs["item_ids"].remove("tr-3")
+    applied = store.auto_assign_review_queue_items(
+        queue.queue_id, **kwargs, expected_assignments=fresh
+    )
+    assert [{"item_id": item.item_id, "assignees": item.assignees} for item in applied] == fresh
     assert store.auto_assign_review_queue_items(queue.queue_id, **kwargs) == []
     assert (
         store.auto_assign_review_queue_items(

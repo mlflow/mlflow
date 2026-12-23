@@ -9,15 +9,17 @@ import {
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
+import { NetworkRequestError } from '@databricks/web-shared/errors';
 import { useMutation, useQueryClient } from '@databricks/web-shared/query-client';
 import { FormattedMessage, useIntl } from 'react-intl';
 
-import { fetchAPI, getAjaxUrl } from '../../../common/utils/FetchUtils';
+import { fetchOrFail, getAjaxUrl } from '../../../common/utils/FetchUtils';
 import { REVIEW_QUEUES_API_BASE } from './hooks/constants';
 import { LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY } from './hooks/useListReviewQueueItemsQuery';
+import { LIST_REVIEW_QUEUES_QUERY_KEY } from './hooks/useListReviewQueuesQuery';
 import { ReviewerChecklistCombobox } from './ReviewerChecklistCombobox';
 
-type Assignment = { item_id: string; assignees: string[] };
+type AssignmentPlan = { items: { item_id: string; assignees: string[] }[]; stale?: boolean };
 
 export const ReviewQueueAutoAssignModal = ({
   queueId,
@@ -44,26 +46,38 @@ export const ReviewQueueAutoAssignModal = ({
   const [strategy, setStrategy] = useState('round_robin');
   const [perItem, setPerItem] = useState(1);
   const [candidates, setCandidates] = useState(() => new Set(reviewers));
-  const [preview, setPreview] = useState<Assignment[]>();
-  const { mutate, isLoading, error, reset } = useMutation<{ items: Assignment[] }, Error, boolean>({
-    mutationFn: (validateOnly) =>
-      fetchAPI(getAjaxUrl(`${REVIEW_QUEUES_API_BASE}/items/auto-assign`), {
-        method: 'POST',
-        body: {
-          queue_id: queueId,
-          ...(itemIds === undefined ? {} : { item_ids: itemIds }),
-          strategy,
-          assignees_per_item: perItem,
-          candidates: [...candidates],
-          validate_only: validateOnly,
-        },
-      }),
-    onSuccess: async ({ items }, validateOnly) => {
-      if (validateOnly) {
-        setPreview(items);
-      } else {
+  const [preview, setPreview] = useState<AssignmentPlan>();
+  const eligible = reviewers.filter((user) => candidates.has(user));
+  const { mutate, isLoading, error, reset } = useMutation<AssignmentPlan, Error, boolean>({
+    mutationFn: async (validateOnly) => {
+      try {
+        const response = await fetchOrFail(getAjaxUrl(`${REVIEW_QUEUES_API_BASE}/items/auto-assign`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            queue_id: queueId,
+            item_ids: itemIds,
+            strategy,
+            assignees_per_item: perItem,
+            candidates: eligible,
+            validate_only: validateOnly,
+            expected_assignments: validateOnly ? undefined : preview?.items,
+          }),
+        });
+        return response.json();
+      } catch (error) {
+        if (!(error instanceof NetworkRequestError)) throw error;
+        const body = await error.response?.json().catch(() => undefined);
+        if (error.status === 409 && Array.isArray(body?.items)) return { items: body.items, stale: true };
+        throw new Error(body?.message ?? error.message);
+      }
+    },
+    onSuccess: async (plan, validateOnly) => {
+      if (validateOnly || plan.stale) setPreview(plan);
+      if (!validateOnly) {
         await queryClient.invalidateQueries({ queryKey: [LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY, queueId] });
-        onClose();
+        if (plan.stale) await queryClient.invalidateQueries({ queryKey: [LIST_REVIEW_QUEUES_QUERY_KEY] });
+        else onClose();
       }
     },
   });
@@ -72,8 +86,10 @@ export const ReviewQueueAutoAssignModal = ({
     setPreview(undefined);
     reset();
   };
+  const currentPreview = itemIds?.length === 0 ? [] : preview?.items;
+  const canApply = Boolean(currentPreview?.length) && eligible.length >= perItem && !isLoading;
   const counts = new Map<string, number>();
-  for (const assignment of preview ?? []) {
+  for (const assignment of currentPreview ?? []) {
     for (const assignee of assignment.assignees) {
       counts.set(assignee, (counts.get(assignee) ?? 0) + 1);
     }
@@ -92,23 +108,18 @@ export const ReviewQueueAutoAssignModal = ({
         defaultMessage: 'Assign items',
         description: 'Confirm review queue auto-assignment',
       })}
-      okButtonProps={{ disabled: !preview?.length || isLoading }}
-      onCancel={onClose}
-      onOk={() => mutate(false)}
+      okButtonProps={{ disabled: !canApply }}
+      cancelButtonProps={{ disabled: isLoading }}
+      onCancel={isLoading ? undefined : onClose}
+      onOk={canApply ? () => mutate(false) : undefined}
     >
       <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.sm }}>
         <Typography.Text>
-          {itemIds !== undefined ? (
-            <FormattedMessage
-              defaultMessage="Assign unassigned pending items in the selection."
-              description="Review queue auto-assignment scope when opening from selected items"
-            />
-          ) : (
-            <FormattedMessage
-              defaultMessage="Assign all unassigned pending items in this queue."
-              description="Review queue auto-assignment scope when opening from queue settings"
-            />
-          )}
+          <FormattedMessage
+            defaultMessage="{scope, select, selected {Assign unassigned pending items in the selection.} other {Assign all unassigned pending items in this queue.}}"
+            description="Review queue auto-assignment scope"
+            values={{ scope: itemIds === undefined ? 'queue' : 'selected' }}
+          />
         </Typography.Text>
         <div
           css={{
@@ -155,21 +166,18 @@ export const ReviewQueueAutoAssignModal = ({
               clearPreview();
             }}
           >
-            {Array.from({ length: Math.min(5, reviewers.length) }, (_, index) => {
-              const count = String(index + 1);
-              return (
-                <SimpleSelectOption key={count} value={count}>
-                  {count}
-                </SimpleSelectOption>
-              );
-            })}
+            {Array.from({ length: Math.min(5, reviewers.length) }, (_, index) => (
+              <SimpleSelectOption key={index + 1} value={String(index + 1)}>
+                {index + 1}
+              </SimpleSelectOption>
+            ))}
           </SimpleSelect>
         </div>
         <ReviewerChecklistCombobox
           componentId="mlflow.experiment-review-queue.auto-assign.reviewers"
           usernames={reviewers}
           checkedUsers={candidates}
-          triggerValue={[...candidates]}
+          triggerValue={eligible}
           disabled={isLoading}
           dropdownZIndex={theme.options.zIndexBase + 100}
           onToggle={(user) => {
@@ -183,25 +191,24 @@ export const ReviewQueueAutoAssignModal = ({
             clearPreview();
           }}
         />
-        <div>
-          <Button
-            componentId="mlflow.experiment-review-queue.auto-assign.preview"
-            disabled={candidates.size < perItem || isLoading}
-            onClick={() => mutate(true)}
-          >
-            <FormattedMessage
-              defaultMessage="Preview assignments"
-              description="Preview review queue auto-assignment without changing any items"
-            />
-          </Button>
-        </div>
-        {preview && (
+        <Button
+          css={{ alignSelf: 'flex-start' }}
+          componentId="mlflow.experiment-review-queue.auto-assign.preview"
+          disabled={eligible.length < perItem || itemIds?.length === 0 || isLoading}
+          onClick={() => mutate(true)}
+        >
+          <FormattedMessage
+            defaultMessage="Preview assignments"
+            description="Preview review queue auto-assignment without changing any items"
+          />
+        </Button>
+        {currentPreview && (
           <div aria-live="polite">
             <Typography.Text>
               <FormattedMessage
                 defaultMessage="{count, plural, =0 {No items to assign} one {# item to assign} other {# items to assign}}"
                 description="Number of eligible items in the review queue auto-assignment preview"
-                values={{ count: preview.length }}
+                values={{ count: currentPreview.length }}
               />
             </Typography.Text>
             {counts.size > 0 && (
@@ -219,12 +226,19 @@ export const ReviewQueueAutoAssignModal = ({
             )}
           </div>
         )}
-        {error && (
+        {(error || preview?.stale) && (
           <Alert
             componentId="mlflow.experiment-review-queue.auto-assign.error"
-            type="error"
+            type={error ? 'error' : 'warning'}
             closable={false}
-            message={error.message}
+            message={
+              error?.message ?? (
+                <FormattedMessage
+                  defaultMessage="The queue changed. Review the updated assignments before applying."
+                  description="Review queue assignment preview became stale"
+                />
+              )
+            }
           />
         )}
       </div>

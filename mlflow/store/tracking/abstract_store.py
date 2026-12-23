@@ -1892,6 +1892,7 @@ class AbstractStore(
         candidates: list[str] | None = None,
         item_ids: list[str] | None = None,
         validate_only: bool = False,
+        expected_assignments: list[dict[str, Any]] | None = None,
     ) -> list["ReviewQueueItem"]:
         """Assign pending, unassigned items or preview the same assignment without writing."""
         raise NotImplementedError(self.__class__.__name__)

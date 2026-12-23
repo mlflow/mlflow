@@ -233,11 +233,15 @@ export const ReviewQueueList = ({
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selection, setSelected] = useState<Set<string>>(new Set());
+  const itemIds = new Set(items.map((item) => item.item_id));
+  const selected = new Set([...selection].filter((id) => itemIds.has(id)));
+  if (selected.size !== selection.size) setSelected(selected);
   const selectionAnchor = useRef<string>();
   const selectable = Boolean(onRemoveItems);
   const [editingAssignees, setEditingAssignees] = useState<ReviewQueueItem>();
-  const [autoAssign, setAutoAssign] = useState<{ itemIds?: string[] }>();
+  const [autoAssign, setAutoAssign] = useState<{ queueId: string; itemIds?: string[] }>();
+  const queueId = items[0]?.queue_id;
   const canAutoAssign = canAssignItems && Boolean(queueReviewers?.length) && items.length > 0;
 
   const [sortKey, setSortKey] = useState<ColumnKey | null>(null);
@@ -510,10 +514,10 @@ export const ReviewQueueList = ({
                         />
                       </DropdownMenu.Item>
                     )}
-                    {canAutoAssign && (
+                    {canAutoAssign && queueId && (
                       <DropdownMenu.Item
                         componentId="mlflow.experiment-review-queue.list.auto-assign"
-                        onClick={() => setAutoAssign({})}
+                        onClick={() => setAutoAssign({ queueId })}
                       >
                         <FormattedMessage
                           defaultMessage="Auto-assign items"
@@ -581,17 +585,31 @@ export const ReviewQueueList = ({
               </DropdownMenu.Content>
             </DropdownMenu.Root>
           )}
-          {canAutoAssign && selected.size > 0 && (
-            <Button
-              componentId="mlflow.experiment-review-queue.list.auto-assign-selected"
-              disabled={selected.size > 100}
-              onClick={() => setAutoAssign({ itemIds: [...selected] })}
+          {canAutoAssign && queueId && selected.size > 0 && (
+            <Tooltip
+              componentId="mlflow.experiment-review-queue.list.auto-assign-limit"
+              content={
+                selected.size > 100 && (
+                  <FormattedMessage
+                    defaultMessage="Select up to 100 traces, or choose Auto-assign items in queue settings to assign across the whole queue."
+                    description="Review queue selection limit and alternative queue-wide action"
+                  />
+                )
+              }
             >
-              <FormattedMessage
-                defaultMessage="Auto-assign selected"
-                description="Review queue action to auto-assign only selected items"
-              />
-            </Button>
+              <span tabIndex={selected.size > 100 ? 0 : undefined}>
+                <Button
+                  componentId="mlflow.experiment-review-queue.list.auto-assign-selected"
+                  disabled={selected.size > 100}
+                  onClick={() => setAutoAssign({ queueId, itemIds: [...selected] })}
+                >
+                  <FormattedMessage
+                    defaultMessage="Auto-assign selected"
+                    description="Review queue action to auto-assign only selected items"
+                  />
+                </Button>
+              </span>
+            </Tooltip>
           )}
           {selectable && selected.size > 0 && (
             <Tooltip
@@ -750,11 +768,11 @@ export const ReviewQueueList = ({
           </div>
         </>
       )}
-      {autoAssign && queueReviewers && items[0] && (
+      {autoAssign && queueReviewers && (
         <ReviewQueueAutoAssignModal
-          queueId={items[0].queue_id}
+          queueId={autoAssign.queueId}
           reviewers={queueReviewers}
-          itemIds={autoAssign.itemIds}
+          itemIds={autoAssign.itemIds?.filter((id) => itemIds.has(id))}
           onClose={() => setAutoAssign(undefined)}
         />
       )}
