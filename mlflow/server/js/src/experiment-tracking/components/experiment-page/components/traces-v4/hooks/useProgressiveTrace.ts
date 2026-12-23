@@ -45,6 +45,7 @@ export function useProgressiveTrace(
   }, []);
 
   useEffect(() => {
+    setProgress(undefined);
     if (!outline?.length || !infoRef.current) return;
     const triggerInfo = infoRef.current;
     const controller = new AbortController();
