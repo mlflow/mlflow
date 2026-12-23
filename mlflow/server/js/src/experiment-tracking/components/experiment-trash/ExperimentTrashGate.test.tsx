@@ -20,7 +20,7 @@ const mockExperiment = (lifecycleStage: 'active' | 'deleted' | null) =>
           experiment: lifecycleStage
             ? {
                 __typename: 'MlflowExperiment',
-                experimentId: request.variables.input.experimentId,
+                experimentId: request.variables['input'].experimentId,
                 lifecycleStage,
                 name: 'Demand forecast archive',
                 artifactLocation: null,
