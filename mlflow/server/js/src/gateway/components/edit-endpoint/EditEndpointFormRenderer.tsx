@@ -150,14 +150,7 @@ const LogsTabContent = ({ experimentId }: { experimentId: string }) => {
           />
         </Link>
       </div>
-      <TracesV3Logs
-        experimentIds={[experimentId]}
-        disableActions
-        enableRowSelection={false}
-        timeRange={timeRange}
-        columnsOverride={columns}
-        columnStorageKeyPrefix="gateway-endpoint"
-      />
+      <TracesV3Logs experimentIds={[experimentId]} disableActions timeRange={timeRange} defaultColumns={columns} />
     </>
   );
 };

@@ -20,11 +20,11 @@ jest.mock('../../../common/components/long-form/LongFormSummary', () => ({
   LongFormSummary: ({ children }: any) => children,
 }));
 jest.mock('../../../experiment-tracking/components/experiment-page/components/traces-v3/TracesV3Logs', () => ({
-  TracesV3Logs: ({ columnsOverride }: { columnsOverride: TracesTableColumn[] }) => (
+  TracesV3Logs: ({ defaultColumns }: { defaultColumns: TracesTableColumn[] }) => (
     <table>
       <thead>
         <tr>
-          {columnsOverride.map(({ id, label }) => (
+          {defaultColumns.map(({ id, label }) => (
             <th key={id}>{label}</th>
           ))}
         </tr>
@@ -148,7 +148,7 @@ describe('EditEndpointFormRenderer', () => {
     expect(screen.getByTestId('current-location')).toHaveTextContent(url);
   });
 
-  test('passes the seven gateway columns to the shared traces table in display order', () => {
+  test('passes the seven gateway defaults to the shared traces table in display order', () => {
     renderWithDesignSystem(<TestHarness experimentId="1" initialEntry="/?tab=traces" />);
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
       'Time',
