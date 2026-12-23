@@ -2730,6 +2730,8 @@ class SqlJob(Base):
     # A non-null claim keeps an exclusive lock protected until backend stop is confirmed.
     claim_id = Column(String(36), nullable=True)
     hard_timeout_at = Column(BigInteger(), nullable=True)
+    # The initial execution claim, unchanged by recovery takeovers.
+    execution_attempt_id = Column(String(36), nullable=True)
 
     status_message = Column(Text, nullable=True)
     """

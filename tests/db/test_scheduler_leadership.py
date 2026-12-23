@@ -160,6 +160,8 @@ def test_concurrent_recovery_claims_have_one_winner(scheduler_stores):
     assert set(results.values()) == {JobUpdateStatus.APPLIED, JobUpdateStatus.WRONG_STATE}
     with ServerWorkspaceContext(job.workspace):
         for claim_id, outcome in results.items():
+            expected_attempt = "original" if outcome == JobUpdateStatus.APPLIED else None
+            assert follower.get_executor_job_attempt_id(job.job_id, claim_id) == expected_attempt
             with follower.guard_executor_recovery(job.job_id, claim_id, 60) as owns_recovery:
                 assert owns_recovery == (outcome == JobUpdateStatus.APPLIED)
             assert (
@@ -167,6 +169,10 @@ def test_concurrent_recovery_claims_have_one_winner(scheduler_stores):
                 == outcome
             )
         assert follower.get_job(job.job_id).status == JobStatus.PENDING
+        with follower.ManagedSessionMaker() as session:
+            assert session.get(SqlJob, job.job_id).execution_attempt_id is None
+        assert follower.claim_executor_job(job.job_id, "retry", 60, 60) == JobUpdateStatus.APPLIED
+        assert leader.get_executor_job_attempt_id(job.job_id, "retry") == "retry"
 
 
 def test_slow_builtin_recovery_allows_cancel_and_takeover(scheduler_stores):
@@ -215,7 +221,7 @@ def test_slow_builtin_recovery_allows_cancel_and_takeover(scheduler_stores):
             finally:
                 resume.set()
             recovery.result(timeout=10)
-        bind.assert_called_once_with(job_id)
+        bind.assert_called_once_with(job_id, attempt_id="original", timed_out=False)
     with ServerWorkspaceContext(job.workspace):
         assert follower.owns_executor_job(job_id, "successor", JobStatus.CANCELED)
 

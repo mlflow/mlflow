@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 import requests
+from docker.errors import NotFound
 
 from mlflow.entities._job_status import JobStatus
 from mlflow.exceptions import MlflowException
@@ -334,11 +335,128 @@ def test_deadline_used_up_before_the_container_runs_reports_timeout(executor, cl
 
 def test_lost_container_requires_recovery(executor, client):
     _submit(executor)
-    client.get_error = RuntimeError("No such container")
+    record = executor._jobs["job-1"]
+    client.get_error = RuntimeError("Docker unavailable")
 
     with pytest.raises(MlflowException, match="Lost track of the container"):
         executor.wait_for_job("job-1")
+    with pytest.raises(RuntimeError, match="Docker unavailable"):
+        executor.recover_jobs(["job-1"])
+    assert executor._jobs["job-1"] is record
+
+    client.get_error = None
+    [result] = executor.recover_jobs(["job-1"])
+    assert result.action == "requeue"
+    assert client.started[0].removed
     assert executor._jobs == {}
+    assert not Path(record.workdir.name).exists()
+
+
+@pytest.mark.parametrize("missing_on", ["get", "remove"])
+def test_recovery_confirms_missing_container(executor, client, missing_on):
+    _submit(executor)
+    record = executor._jobs["job-1"]
+    target = client.containers if missing_on == "get" else client.started[0]
+    with mock.patch.object(target, missing_on, side_effect=NotFound("gone")) as missing:
+        stopped = executor._bind_recovery("job-1")()
+    if missing_on == "get":
+        missing.assert_called_once_with(record.container_id)
+    else:
+        missing.assert_called_once_with(force=True)
+    assert stopped.result is None
+    assert executor._jobs["job-1"] is record
+    client.get_error = RuntimeError("Docker unavailable again")
+    [retry] = executor.recover_jobs(["job-1"])
+    assert retry.action == "requeue"
+    assert executor._jobs == {}
+    assert not Path(record.workdir.name).exists()
+
+
+def test_recovery_keeps_result_from_finalizing_container(executor, client):
+    _submit(executor)
+    finalize = de.job_result_from_container
+
+    def finish(*args):
+        with pytest.raises(MlflowException, match="still finalizing"):
+            executor._bind_recovery("job-1")()
+        return finalize(*args)
+
+    with mock.patch.object(de, "job_result_from_container", side_effect=finish) as finalize_job:
+        monitored = executor._wait_for_managed_job("job-1")
+        recovered = executor._bind_recovery("job-1")()
+    finalize_job.assert_called_once()
+    assert recovered.result == monitored.result
+    assert recovered.result.status == JobStatus.SUCCEEDED
+    assert not client.started[0].killed
+    recovered.acknowledge()
+    assert executor._jobs == {}
+    assert client.started[0].removed
+
+
+@pytest.mark.parametrize("lookup_fails", [True, False])
+def test_recovery_lookup_does_not_discard_success(executor, client, lookup_fails):
+    write_result = succeed_with({"score": 1})
+
+    def wait(container):
+        outcome = write_result(container)
+        if lookup_fails:
+            with mock.patch.object(
+                client.containers, "get", side_effect=RuntimeError("Docker unavailable")
+            ) as lookup:
+                with pytest.raises(RuntimeError, match="Docker unavailable"):
+                    executor._bind_recovery("job-1")()
+            lookup.assert_called_once_with(container.id)
+        return outcome
+
+    client.on_wait = wait
+    _submit(executor)
+    [container] = client.started
+    if lookup_fails:
+        monitored = executor._wait_for_managed_job("job-1")
+        recovered = executor._bind_recovery("job-1")()
+    else:
+        # Complete the wait while recovery is between selecting the record and acting on it.
+        get_container = client.containers.get
+        monitored = None
+
+        def lookup_and_wait(container_id):
+            nonlocal monitored
+            if lookup.call_count == 1:
+                monitored = executor._wait_for_managed_job("job-1")
+            return get_container(container_id)
+
+        with mock.patch.object(client.containers, "get", side_effect=lookup_and_wait) as lookup:
+            recovered = executor._bind_recovery("job-1")()
+        assert lookup.call_args_list == [mock.call(container.id), mock.call(container.id)]
+
+    assert recovered.result is not None
+    assert recovered.result.status == JobStatus.SUCCEEDED
+    assert json.loads(recovered.result.result) == {"finalized": {"score": 1}}
+    assert monitored is not None
+    assert recovered.result == monitored.result
+    assert not container.killed
+    recovered.acknowledge()
+    assert container.removed
+
+
+@pytest.mark.parametrize("has_result", [False, True])
+def test_recovery_rejects_evidence_from_another_execution(executor, client, has_result):
+    _submit(executor)
+    record = executor._jobs["job-1"]
+    record.attempt_id = "original"
+    stopped = (
+        executor._wait_for_managed_job("job-1")
+        if has_result
+        else executor._bind_recovery("job-1", attempt_id="original")()
+    )
+
+    with mock.patch.object(client.containers, "get", wraps=client.containers.get) as lookup:
+        assert executor._bind_recovery("job-1", attempt_id="retry")().action == "fail"
+        original = executor._bind_recovery("job-1", attempt_id="original")()
+        lookup.assert_not_called()
+    assert executor._jobs["job-1"] is record
+    assert original.result is stopped.result
+    original.acknowledge()
 
 
 def test_cancel_kills_the_container_and_reports_canceled(executor, client):

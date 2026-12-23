@@ -104,6 +104,7 @@ CREATE TABLE jobs (
 	next_attempt_at BIGINT,
 	claim_id VARCHAR(36) COLLATE "SQL_Latin1_General_CP1_CI_AS",
 	hard_timeout_at BIGINT,
+	execution_attempt_id VARCHAR(36) COLLATE "SQL_Latin1_General_CP1_CI_AS",
 	CONSTRAINT jobs_pk PRIMARY KEY (id)
 )
 

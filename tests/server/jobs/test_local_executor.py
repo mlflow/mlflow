@@ -235,6 +235,26 @@ def test_local_executor_submit_and_wait_succeeds(executor):
     assert executor._processes == {}
 
 
+def test_local_executor_rejects_completion_first_observed_after_deadline(executor):
+    job_id = str(uuid4())
+    executor.submit_job(
+        job_id=job_id,
+        job_name="local_executor_add",
+        fn_fullname="tests.server.jobs.test_local_executor.local_executor_add",
+        params={"x": 1, "y": 2},
+        context=_make_context(job_id),
+    )
+    record = executor._processes[job_id]
+    record.deadline = 0
+    assert record.active_process.wait(timeout=10) == 0
+
+    monitored = executor._wait_for_managed_job(job_id)
+    recovered = executor._bind_recovery(job_id)()
+    assert monitored.result.status == JobStatus.TIMEOUT
+    assert recovered.result == monitored.result
+    recovered.acknowledge()
+
+
 def test_local_executor_job_exception_returns_failed(executor):
     job_id = str(uuid4())
     context = _make_context(job_id)

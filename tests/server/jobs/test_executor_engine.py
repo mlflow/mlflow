@@ -12,6 +12,7 @@ from mlflow.entities._job import Job
 from mlflow.entities._job_status import JobStatus
 from mlflow.environment_variables import (
     MLFLOW_ENABLE_WORKSPACES,
+    MLFLOW_SERVER_JOB_TRANSIENT_ERROR_MAX_RETRIES,
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_BASE_DELAY,
     MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_MAX_DELAY,
 )
@@ -228,7 +229,10 @@ def test_live_recovery_adopts_and_cancels_without_resubmitting(db_uri, registere
             == JobUpdateStatus.WRONG_STATE
         )
         with store.ManagedSessionMaker() as session:
-            assert session.get(SqlJob, job.job_id).token_hash == "token"
+            row = session.get(SqlJob, job.job_id)
+            assert row.token_hash == "token"
+            assert row.claim_id != "old"
+            assert row.execution_attempt_id == "old"
         assert scheduler._schedule_pending() == 0
         assert store.get_job(pending.job_id).status == JobStatus.PENDING
 
@@ -239,13 +243,17 @@ def test_live_recovery_adopts_and_cancels_without_resubmitting(db_uri, registere
         initial_expiration = lease_expiration()
         _wait_until(lambda: lease_expiration() > initial_expiration)
         store.cancel_job(job.job_id)
+        with store.ManagedSessionMaker() as session:
+            assert session.get(SqlJob, job.job_id).execution_attempt_id == "old"
         scheduler._forward_cancellations()
         scheduler.join(timeout=10)
         assert executor.submitted == []
         assert executor.canceled == [job.job_id]
         assert store.get_job(job.job_id).status == JobStatus.CANCELED
         with store.ManagedSessionMaker() as session:
-            assert session.get(SqlJob, job.job_id).claim_id is None
+            row = session.get(SqlJob, job.job_id)
+            assert row.claim_id is None
+            assert row.execution_attempt_id is None
 
 
 @pytest.mark.parametrize("stop_status", [JobStatus.CANCELED, JobStatus.TIMEOUT])
@@ -606,7 +614,7 @@ def test_periodic_sweep_recovers_wedged_local_worker(
     _, sweep = huey.tasks["mark_stale_executor_jobs"]
     job = store.create_job("executor_engine_sleep", '{"sleep_secs": 60}')
     scheduler = runner._JobScheduler(store, executor, 60)
-    original_wait = executor.wait_for_job
+    original_wait = executor._wait_for_managed_job
     wait_entered = threading.Event()
     next_wait_entered = threading.Event()
     unwedge = threading.Event()
@@ -621,7 +629,7 @@ def test_periodic_sweep_recovers_wedged_local_worker(
             assert finish_next.wait(15)
         return original_wait(job_id)
 
-    with mock.patch.object(executor, "wait_for_job", side_effect=wedged_wait) as wait:
+    with mock.patch.object(executor, "_wait_for_managed_job", side_effect=wedged_wait) as wait:
         try:
             assert scheduler._schedule_pending() == 1
             assert wait_entered.wait(10)
@@ -646,6 +654,223 @@ def test_periodic_sweep_recovers_wedged_local_worker(
             unwedge.set()
             finish_next.set()
             scheduler.join(timeout=10)
+
+
+@pytest.mark.parametrize("mode", ["retry", "recover", "expired", "takeover"])
+def test_local_completion_survives_failed_finalization(job_store, executor, registered_jobs, mode):
+    store = job_store
+    job = store.create_job("executor_engine_add", '{"x": 1, "y": 2}')
+    scheduler = runner._JobScheduler(store, executor, 60)
+    locks = JobLockManager(store)
+    finish = store.finish_executor_job
+    calls = []
+
+    def finish_job(job_id, claim_id, status, *args, **kwargs):
+        calls.append(claim_id)
+        if len(calls) == 1:
+            assert locks.acquire_exclusive_lock("key", job_id, claim_id=claim_id)
+            if mode in {"expired", "takeover"}:
+                _expire_job_claim(store, job_id)
+                if mode == "takeover":
+                    assert store.mark_stale_executor_jobs(None) == 1
+                    scheduler._recover_job(job, None, claim_id)
+                outcome = finish(job_id, claim_id, status, *args, **kwargs)
+                assert outcome == JobUpdateStatus.WRONG_STATE
+                return outcome
+        if len(calls) <= (2 if mode == "recover" else 1):
+            raise MlflowException("temporary failure", error_code=TEMPORARILY_UNAVAILABLE)
+        return finish(job_id, claim_id, status, *args, **kwargs)
+
+    with mock.patch.object(store, "finish_executor_job", side_effect=finish_job) as mocked:
+        assert scheduler._schedule_pending() == 1
+        scheduler.join(timeout=10)
+        if mode == "expired":
+            assert store.mark_stale_executor_jobs(None) == 1
+        if mode in {"recover", "expired"}:
+            assert store.get_job(job.job_id).status == JobStatus.NEEDS_RECOVERY
+            assert executor._processes[job.job_id].result.status == JobStatus.SUCCEEDED
+            scheduler._recover_job(job, None, calls[0])
+        assert (calls[-1] == calls[0]) == (mode == "retry")
+        assert mocked.call_count == (3 if mode == "recover" else 2)
+
+    completed = store.get_job(job.job_id)
+    assert completed.status == JobStatus.SUCCEEDED
+    assert json.loads(completed.result) == 3
+    assert job.job_id not in executor._processes
+    with store.ManagedSessionMaker() as session:
+        assert session.get(SqlJob, job.job_id).claim_id is None
+    contender = store.create_job(job.job_name, "{}")
+    assert store.claim_executor_job(contender.job_id, "next", 60, 60) == JobUpdateStatus.APPLIED
+    assert locks.acquire_exclusive_lock("key", contender.job_id, claim_id="next")
+
+
+@pytest.mark.parametrize("mode", ["monitor", "recovery", "read_unavailable"])
+def test_local_retry_after_lost_commit_reply(
+    job_store, executor, registered_jobs, tmp_path, monkeypatch, mode
+):
+    monkeypatch.setenv(MLFLOW_SERVER_JOB_TRANSIENT_ERROR_MAX_RETRIES.name, "1")
+    monkeypatch.setenv(MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_BASE_DELAY.name, "0")
+    store = job_store
+    marker = tmp_path / "attempts"
+    job = store.create_job("executor_engine_flaky", json.dumps({"marker_path": str(marker)}))
+    scheduler = runner._JobScheduler(store, executor, 60)
+    finish = store.finish_executor_job
+    outcomes = []
+    during_recovery = mode == "recovery"
+
+    def finish_job(*args, **kwargs):
+        if during_recovery and len(outcomes) < 2:
+            outcomes.append(None)
+            raise MlflowException("write unavailable", error_code=TEMPORARILY_UNAVAILABLE)
+        outcome = finish(*args, **kwargs)
+        outcomes.append(outcome)
+        if len(outcomes) == (3 if during_recovery else 1):
+            raise MlflowException("commit reply lost", error_code=TEMPORARILY_UNAVAILABLE)
+        return outcome
+
+    def claim_cleared(job_id):
+        if mode == "read_unavailable":
+            raise MlflowException("read unavailable", error_code=TEMPORARILY_UNAVAILABLE)
+        return read_claim(job_id)
+
+    read_claim = store.executor_job_claim_cleared
+    with (
+        mock.patch.object(store, "finish_executor_job", side_effect=finish_job) as mocked,
+        mock.patch.object(store, "executor_job_claim_cleared", side_effect=claim_cleared) as read,
+    ):
+        assert scheduler._schedule_pending() == 1
+        scheduler.join(timeout=10)
+        if during_recovery:
+            assert store.get_job(job.job_id).status == JobStatus.NEEDS_RECOVERY
+            scheduler._recover_jobs()
+        assert mocked.call_count == (4 if during_recovery else 2)
+        assert read.call_args_list == [mock.call(job.job_id)] * (2 if during_recovery else 1)
+
+    assert outcomes[-2:] == [JobUpdateStatus.APPLIED, JobUpdateStatus.WRONG_STATE]
+    assert store.get_job(job.job_id).status == JobStatus.PENDING
+    with store.ManagedSessionMaker() as session:
+        assert session.get(SqlJob, job.job_id).execution_attempt_id is None
+    assert (job.job_id in executor._processes) == (mode == "read_unavailable")
+    assert marker.read_text() == "1"
+    assert scheduler._schedule_pending() == 1
+    scheduler.join(timeout=10)
+    assert store.get_job(job.job_id).status == JobStatus.SUCCEEDED
+    assert marker.read_text() == "2"
+    assert job.job_id not in executor._processes
+    with store.ManagedSessionMaker() as session:
+        assert session.get(SqlJob, job.job_id).execution_attempt_id is None
+
+
+def test_recovery_does_not_replay_stopped_attempt_from_another_execution(
+    db_uri, executor, registered_jobs, tmp_path, monkeypatch
+):
+    monkeypatch.setenv(MLFLOW_SERVER_JOB_TRANSIENT_ERROR_MAX_RETRIES.name, "1")
+    monkeypatch.setenv(MLFLOW_SERVER_JOB_TRANSIENT_ERROR_RETRY_BASE_DELAY.name, "0")
+    first_store = SqlAlchemyJobStore(db_uri)
+    retry_store = SqlAlchemyJobStore(db_uri)
+    marker = tmp_path / "attempts"
+    job = first_store.create_job("executor_engine_flaky", json.dumps({"marker_path": str(marker)}))
+    first = runner._JobScheduler(first_store, executor, 60)
+    retry_executor = LocalJobExecutor(executor.config)
+    retry = runner._JobScheduler(retry_store, retry_executor, 60)
+    finish = first_store.finish_executor_job
+    error = MlflowException("reply unavailable", error_code=TEMPORARILY_UNAVAILABLE)
+
+    def finish_job(*args, **kwargs):
+        outcome = finish(*args, **kwargs)
+        if outcome == JobUpdateStatus.APPLIED:
+            raise error
+        return outcome
+
+    with (
+        mock.patch.object(first_store, "finish_executor_job", side_effect=finish_job) as write,
+        mock.patch.object(first_store, "executor_job_claim_cleared", side_effect=error) as read,
+    ):
+        assert first._schedule_pending() == 1
+        first.join(timeout=10)
+        assert write.call_count == 2
+        read.assert_called_once_with(job.job_id)
+
+    assert first_store.get_job(job.job_id).status == JobStatus.PENDING
+    assert executor._processes[job.job_id].result.is_transient_error
+    waiting = threading.Event()
+    release = threading.Event()
+    original_wait = retry_executor._wait_for_managed_job
+
+    def wait(job_id):
+        waiting.set()
+        assert release.wait(10)
+        return original_wait(job_id)
+
+    try:
+        with mock.patch.object(
+            retry_executor, "_wait_for_managed_job", side_effect=wait
+        ) as monitor:
+            assert retry._schedule_pending() == 1
+            assert waiting.wait(10)
+            _wait_until(lambda: marker.read_text() == "2")
+            handle = retry._in_flight[job.job_id]
+            locks = JobLockManager(retry_store)
+            assert locks.acquire_exclusive_lock("key", job.job_id, claim_id=handle.claim_id)
+            assert retry_store.mark_job_needs_recovery(job.job_id, claim_id=handle.claim_id) == (
+                JobUpdateStatus.APPLIED
+            )
+            first._recover_jobs()
+            with first_store.ManagedSessionMaker() as session:
+                row = session.get(SqlJob, job.job_id)
+                assert row.claim_id not in (None, handle.claim_id)
+                assert row.execution_attempt_id == handle.claim_id
+                assert row.retry_count == 1
+            finished = first_store.get_job(job.job_id)
+            assert finished.status == JobStatus.FAILED
+            assert "original local process could not be inspected" in finished.result
+            contender = retry_store.create_job(job.job_name, "{}")
+            assert retry_store.claim_executor_job(contender.job_id, "next", 60, 60) == (
+                JobUpdateStatus.APPLIED
+            )
+            assert locks.acquire_exclusive_lock("key", contender.job_id, claim_id="next") is None
+            monitor.assert_called_once_with(job.job_id)
+    finally:
+        release.set()
+        retry.join(timeout=10)
+        retry_executor.stop_executor()
+
+
+@pytest.mark.parametrize("observed_before_expiry", [False, True])
+def test_local_recovery_respects_hard_deadline(
+    job_store, executor, registered_jobs, observed_before_expiry
+):
+    store = job_store
+    job = store.create_job("executor_engine_add", '{"x": 1, "y": 2}')
+    scheduler = runner._JobScheduler(store, executor, 60)
+    ready = threading.Event()
+    release = threading.Event()
+    original_wait = executor._wait_for_managed_job
+
+    def wait(job_id):
+        stopped = original_wait(job_id) if observed_before_expiry else None
+        ready.set()
+        assert release.wait(10)
+        return stopped if stopped is not None else original_wait(job_id)
+
+    with mock.patch.object(executor, "_wait_for_managed_job", side_effect=wait) as mocked:
+        try:
+            assert scheduler._schedule_pending() == 1
+            assert ready.wait(10)
+            monitor = scheduler._in_flight[job.job_id].thread
+            _expire_job_claim(store, job.job_id, hard_timeout=True)
+            assert executor._processes[job.job_id].active_process.wait(timeout=10) == 0
+            assert store.mark_stale_executor_jobs(None) == 1
+            scheduler._recover_jobs()
+        finally:
+            release.set()
+            scheduler.join(timeout=10)
+        monitor.join(timeout=10)
+        mocked.assert_called_once_with(job.job_id)
+
+    expected = JobStatus.SUCCEEDED if observed_before_expiry else JobStatus.TIMEOUT
+    assert store.get_job(job.job_id).status == expected
+    assert job.job_id not in executor._processes
 
 
 def test_recovery_unavailable_backend_does_not_reroute(db_uri, registered_jobs):

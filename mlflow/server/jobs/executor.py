@@ -1,6 +1,8 @@
 """Executor interface and supporting types for the job execution framework."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -54,6 +56,18 @@ class JobRecoveryResult:
     job_id: str
     action: Literal["reattach", "requeue", "fail"]
     error_message: str | None = None
+
+
+# Set only while the runner submits a managed built-in workload.
+_execution_attempt_id: ContextVar[str | None] = ContextVar("execution_attempt_id", default=None)
+
+
+@dataclass
+class _StoppedJob:
+    # No result means recovery stopped the workload and may requeue it.
+    result: JobResult | None
+    # The runner calls this only after the claim-fenced transition commits.
+    acknowledge: Callable[[], None]
 
 
 @experimental(version="3.17.0")

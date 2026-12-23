@@ -332,6 +332,7 @@ class SqlAlchemyJobStore(AbstractJobStore):
         claim_values = {
             SqlJob.claim_id: claim_id,
             SqlJob.hard_timeout_at: self._lease_expiration_time(timeout * 1.15),
+            SqlJob.execution_attempt_id: claim_id,
         }
         if executor_backend is not None:
             claim_values[SqlJob.executor_backend] = sqlalchemy.func.coalesce(
@@ -497,6 +498,27 @@ class SqlAlchemyJobStore(AbstractJobStore):
                 is not None
             )
 
+    def get_executor_job_attempt_id(self, job_id: str, claim_id: str) -> str | None:
+        with self.ManagedSessionMaker() as session:
+            return (
+                self
+                ._get_query(session, SqlJob)
+                .filter(SqlJob.id == job_id, *self._executor_owner(claim_id))
+                .with_entities(SqlJob.execution_attempt_id)
+                .scalar()
+            )
+
+    def executor_job_claim_cleared(self, job_id: str) -> bool:
+        with self.ManagedSessionMaker() as session:
+            return (
+                self
+                ._get_query(session, SqlJob)
+                .filter(SqlJob.id == job_id, SqlJob.claim_id.is_(None))
+                .with_entities(SqlJob.id)
+                .first()
+                is not None
+            )
+
     def executor_job_timed_out(self, job_id: str, claim_id: str) -> bool:
         now = get_current_time_millis_expression(self.db_type, wall_clock=True)
         with self.ManagedSessionMaker() as session:
@@ -552,7 +574,11 @@ class SqlAlchemyJobStore(AbstractJobStore):
             else:
                 values = self._terminal_update_values(status, payload, now)
             if stopped:
-                values.update({SqlJob.claim_id: None, SqlJob.hard_timeout_at: None})
+                values.update({
+                    SqlJob.claim_id: None,
+                    SqlJob.hard_timeout_at: None,
+                    SqlJob.execution_attempt_id: None,
+                })
             outcome = self._conditional_status_update(
                 session, job_id, (current_status,), values, self._executor_owner(claim_id)
             )
@@ -570,6 +596,7 @@ class SqlAlchemyJobStore(AbstractJobStore):
                         **self._terminal_update_values(JobStatus.CANCELED, None, now),
                         SqlJob.claim_id: None,
                         SqlJob.hard_timeout_at: None,
+                        SqlJob.execution_attempt_id: None,
                     },
                     self._executor_owner(claim_id),
                 )
