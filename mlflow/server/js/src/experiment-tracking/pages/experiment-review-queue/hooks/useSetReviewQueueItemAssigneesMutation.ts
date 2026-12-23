@@ -14,7 +14,7 @@ export const useSetReviewQueueItemAssigneesMutation = () => {
   return useMutation<unknown, Error, SetReviewQueueItemAssigneesParams>({
     mutationFn: (params: SetReviewQueueItemAssigneesParams) =>
       fetchAPI(getAjaxUrl(`${REVIEW_QUEUES_API_BASE}/items/set-assignees`), { method: 'POST', body: params }),
-    onSuccess: (_, { queue_id }) =>
+    onSettled: (_data, _error, { queue_id }) =>
       queryClient.invalidateQueries({ queryKey: [LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY, queue_id] }),
   });
 };

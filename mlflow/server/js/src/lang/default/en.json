@@ -7095,6 +7095,10 @@
     "defaultMessage": "Filters{numFilters}",
     "description": "Evaluation review > evaluations list > filter dropdown button"
   },
+  "J9LPWU": {
+    "defaultMessage": "Select up to 100 traces to edit assignees.",
+    "description": "Review queue selection limit for editing assignees"
+  },
   "JA+Gce": {
     "defaultMessage": "The location where run artifacts are stored.",
     "description": "Description for the experiment artifact location setting"

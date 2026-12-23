@@ -21,11 +21,13 @@ jest.mock('@databricks/web-shared/model-trace-explorer', () => ({
 }));
 
 const renderWithProviders = (ui: React.ReactElement) =>
-  render(
-    <IntlProvider locale="en">
-      <DesignSystemProvider>{ui}</DesignSystemProvider>
-    </IntlProvider>,
-  );
+  render(ui, {
+    wrapper: ({ children }) => (
+      <IntlProvider locale="en">
+        <DesignSystemProvider>{children}</DesignSystemProvider>
+      </IntlProvider>
+    ),
+  });
 
 const item = (
   itemId: string,
@@ -153,6 +155,43 @@ describe('ReviewQueueList', () => {
       { queue_id: 'rq-1', item_ids: ['tr-1', 'tr-2'], operation: 'add', assignees: ['bob'] },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
+  });
+
+  it('retries bulk assignment on remaining traces and disables Save when they are all detached', async () => {
+    const user = userEvent.setup();
+    const items = [item('tr-1', 'PENDING'), item('tr-2', 'PENDING')];
+    const props = {
+      onOpen: jest.fn(),
+      onRemoveItems: jest.fn<(ids: string[]) => Promise<void>>(),
+      queueReviewers: ['alice', 'bob'],
+      canAssignItems: true,
+      nowMs: NOW,
+    };
+    const { rerender } = renderWithProviders(<ReviewQueueList {...props} items={items} />);
+
+    await user.click(screen.getAllByRole('checkbox')[0]);
+    await user.click(screen.getByRole('button', { name: 'Edit selected assignees' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Add assignees' }));
+    const save = screen.getByRole('button', { name: 'Save' });
+    const picker = screen.getByRole('combobox');
+    await user.click(picker);
+    await user.click(screen.getByRole('option', { name: 'bob' }));
+    await user.click(picker);
+    await user.click(save);
+    expect(mockSetAssignees).toHaveBeenLastCalledWith(
+      { queue_id: 'rq-1', item_ids: ['tr-1', 'tr-2'], operation: 'add', assignees: ['bob'] },
+      expect.anything(),
+    );
+
+    rerender(<ReviewQueueList {...props} items={items.slice(1)} />);
+    await user.click(save);
+    expect(mockSetAssignees).toHaveBeenLastCalledWith(
+      { queue_id: 'rq-1', item_ids: ['tr-2'], operation: 'add', assignees: ['bob'] },
+      expect.anything(),
+    );
+
+    rerender(<ReviewQueueList {...props} items={[]} />);
+    expect(save).toBeDisabled();
   });
 
   it('shows minute/second-fidelity relative time for the date added', () => {

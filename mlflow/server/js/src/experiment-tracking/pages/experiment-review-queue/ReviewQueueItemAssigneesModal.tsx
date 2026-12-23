@@ -47,7 +47,7 @@ export const ReviewQueueItemAssigneesModal = ({
       })}
       confirmLoading={isLoading}
       onCancel={onClose}
-      okButtonProps={{ disabled: bulk && assignees.size === 0 }}
+      okButtonProps={{ disabled: bulk && (assignees.size === 0 || target.itemIds.length === 0) }}
       onOk={() => {
         const params = bulk
           ? { queue_id: target.queueId, item_ids: target.itemIds, operation: target.operation }

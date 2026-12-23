@@ -1228,6 +1228,7 @@ module.exports = {
   "mlflow.experiment-review-queue.list.auto-assign-selected": "",
   "mlflow.experiment-review-queue.list.bulk-add-assignees": "",
   "mlflow.experiment-review-queue.list.bulk-assign": "",
+  "mlflow.experiment-review-queue.list.bulk-assign-limit": "",
   "mlflow.experiment-review-queue.list.bulk-remove-assignees": "",
   "mlflow.experiment-review-queue.list.edit-assignees": "",
   "mlflow.experiment-review-queue.sidebar.search": "",
