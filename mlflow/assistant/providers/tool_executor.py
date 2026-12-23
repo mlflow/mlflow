@@ -292,10 +292,10 @@ def _is_tracking_data_mlflow_command(args: list[str]) -> bool:
     match args:
         case ["--help" | "--version"]:
             return True
-        # Help never runs the command. A global option is excluded because it would take "--help" as
-        # its value (``mlflow --env-file --help``).
-        case [name, "--help"]:
-            return not name.startswith("-")
+        # Help for a command or subcommand never runs it. Any option before "--help" is excluded
+        # because it could take "--help" as its value (``mlflow models serve --host --help``).
+        case [_, *_, "--help"] if not any(word.startswith("-") for word in args[:-1]):
+            return True
         # Listing registered scorers can execute the stored code of a custom scorer, so only the
         # built-in ones are allowed. The flag must come first: later, it could be the value of
         # another option (``-x --builtin -x 1``).

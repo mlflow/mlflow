@@ -289,6 +289,9 @@ _MLFLOW_COMMAND_NEEDS_PROJECT = (
         "mlflow scorers list -x --builtin -x 1",
         # Here --help is the value of --env-file.
         "mlflow --env-file --help",
+        # Here --help is the value of --host, so this starts a server.
+        "mlflow models serve -m models:/m/1 --host --help",
+        "mlflow run -- --help",
         "mlflow",
     ],
 )
@@ -308,6 +311,10 @@ def test_bash_mlflow_command_needs_project_without_cwd(command):
         "mlflow traces --help",
         "mlflow models --help",
         "mlflow run --help",
+        "mlflow run ./project --help",
+        "mlflow traces evaluate --help",
+        "mlflow models serve --help",
+        "mlflow skills register git --help",
         "mlflow traces search --experiment-id 1 --output json",
         "mlflow traces get --trace-id t1",
         "mlflow traces log-feedback --trace-id t1 --name quality --value 0.8",
