@@ -2952,8 +2952,9 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                     for key, value in resource.attributes.items():
                         # Skip OTel SDK internal metadata and the reserved mlflow.*
                         # namespace so a client cannot clobber bookkeeping tags
-                        # (e.g. SPANS_LOCATION) via resource attributes.
-                        if key.startswith(("telemetry.sdk.", "mlflow.")):
+                        # (e.g. SPANS_LOCATION) via resource attributes. Compare casefolded
+                        # keys because case-insensitive collations match letter-case variants.
+                        if key.casefold().startswith(("telemetry.sdk.", "mlflow.")):
                             continue
                         str_value = value if isinstance(value, str) else json.dumps(value)
                         try:
