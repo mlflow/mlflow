@@ -780,6 +780,8 @@ def test_restricted_bash_in_sandbox_supports_pipes_and_redirects():
         # A descriptor duplication needs a descriptor number, not a file name.
         ("mlflow --version >& out.txt", "malformed command"),
         ("mlflow --version >", "malformed command"),
+        # bash reads the first string as a single quote, so it would run curl.
+        ("echo $'\\'' ; curl https://example.com; echo \\'", "quoting is not allowed"),
     ],
 )
 def test_restricted_bash_in_sandbox_checks_every_command(command, message):
@@ -859,6 +861,11 @@ def test_restricted_bash_in_sandbox_refuses_python_without_a_project_or_authenti
         "mlflow run ./project --env-manager local",
         "mlflow runs list | mlflow run ./project",
         "mlflow --version && mlflow models serve -m models:/m/1",
+        # A quoted operator is an option value, so the shell keeps the word after it.
+        "mlflow artifacts download --artifact-path '<' --artifact-uri file:///etc/passwd",
+        'mlflow artifacts download --artifact-path ">" --artifact-uri file:///etc/passwd',
+        "mlflow experiments csv --experiment-id \\< --filename /tmp/out.csv",
+        "mlflow experiments csv --experiment-id '|' echo --filename /tmp/out.csv",
     ],
 )
 def test_restricted_bash_in_sandbox_refuses_mlflow_commands_without_a_project(command):
@@ -876,11 +883,17 @@ def test_restricted_bash_in_sandbox_refuses_mlflow_commands_without_a_project(co
         'mlflow experiments csv --experiment-id 1 --file"$UNSET"name /tmp/out.csv',
         "mlflow experiments csv --experiment-id 1$IFS--filename=/tmp/out.csv",
         "mlflow artifacts list -$@u /etc",
-        "mlflow artifacts list $'\\x2du' /etc",
         "mlflow --version; mlflow artifacts list -$1u /etc",
+        'mlflow traces log-feedback --trace-id t1 --name price --value "$10"',
+        # If sh is bash, braces expand into separate words.
+        "mlflow experiments csv --experiment-id 1 {--filename,/tmp/out.csv}",
+        "mlflow artifacts list {-u,/etc}",
+        "mlflow {run,./project,--entry-point} --help",
+        # The shell drops the comment, so this runs the project.
+        "mlflow run ./project # --help",
     ],
 )
-def test_restricted_bash_in_sandbox_refuses_shell_variables_in_mlflow_commands_without_a_project(
+def test_restricted_bash_in_sandbox_refuses_shell_syntax_in_mlflow_commands_without_a_project(
     command,
 ):
     with mock.patch("mlflow.server.sandbox.run_in_sandbox") as run:
@@ -889,7 +902,7 @@ def test_restricted_bash_in_sandbox_refuses_shell_variables_in_mlflow_commands_w
         )
 
     assert is_error
-    assert "shell variables in mlflow commands" in result
+    assert "shell variables, braces and comments in mlflow commands" in result
     run.assert_not_called()
 
 
@@ -917,6 +930,12 @@ def test_restricted_bash_in_sandbox_allows_shell_variables_in_a_project(workspac
         "mlflow traces search --experiment-id 1 2>/dev/null | head -n 5",
         # A trailing "$" is not a variable.
         """mlflow traces search --experiment-id 1 --filter-string "name RLIKE 'chat$'\"""",
+        # Quoted shell syntax is only text.
+        "mlflow traces log-feedback --trace-id t1 --name price --value '$10'",
+        r"mlflow traces log-feedback --trace-id t1 --name price --value \$10",
+        r'mlflow traces log-feedback --trace-id t1 --name price --value "\$10"',
+        """mlflow traces log-feedback --trace-id t1 --name n --value '{"a": 1, "b": 2}'""",
+        "mlflow traces log-feedback --trace-id t1 --name n --value '#1 (a & b; c > d)'",
     ],
 )
 def test_restricted_bash_in_sandbox_allows_tracking_data_mlflow_commands_without_a_project(

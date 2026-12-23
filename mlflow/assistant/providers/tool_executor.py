@@ -166,9 +166,14 @@ _FILE_DESCRIPTOR = re.compile(r"\d+")
 # substitution, ``${...}`` expansions (which can assign variables such as PATH), and newlines
 # (which separate commands like ``;``).
 _UNCHECKED_SHELL_SYNTAX = re.compile(r"`|\$\(|\$\{|[<>]\(|\n")
-# A ``$NAME`` or special parameter (``$@``, ``$1``) that the shell may expand, or bash's
-# ``$'\x2d'`` quoting, in a word whose quotes shlex already removed.
-_SHELL_VARIABLE = re.compile(r"\$[\w@*#?$!\\-]")
+# A single-quoted string, a double-quoted string or an escaped character.
+_SHELL_QUOTING = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.""")
+# Stands in for a quoted character that would be shell syntax if it were not quoted.
+_QUOTED_SYNTAX = "\ue000"
+# Syntax that makes the shell pass different words to the command than the ones in its text: a
+# ``$NAME`` or special parameter (``$@``, ``$1``), a brace expansion (``{a,b}``, if sh is bash) or a
+# comment. Matched against words from ``_mask_quoted_shell_syntax``, so quoted text does not count.
+_SHELL_WORD_CHANGE = re.compile(r"\$[\w@*#?$!-]|\{|^#")
 
 # Tools executed on the CLIENT (browser), not the server: the assistant loop pauses the turn and
 # waits for a client-submitted result instead of routing the call through execute_tool/the static
@@ -308,6 +313,25 @@ def _is_tracking_data_mlflow_command(args: list[str]) -> bool:
             return False
 
 
+def _mask_quoted_shell_syntax(command: str) -> str:
+    """Replace the quoted characters in ``command`` that are only text to the shell, but that would
+    look like shell syntax once shlex removes the quotes. ``$`` still expands in double quotes, so
+    it is kept there.
+    """
+
+    def mask(match: re.Match[str]) -> str:
+        quoted = match[0]
+        if quoted.startswith("'"):
+            return re.sub(r"[()<>|&;{#$]", _QUOTED_SYNTAX, quoted)
+        return re.sub(r"\\.|[()<>|&;{#']", mask_character, quoted)
+
+    def mask_character(match: re.Match[str]) -> str:
+        # Any other escaped character is kept as is, for shlex to unescape.
+        return _QUOTED_SYNTAX if match[0][-1] in "()<>|&;{#$'" else match[0]
+
+    return _SHELL_QUOTING.sub(mask, command)
+
+
 def _sandbox_shell_permission_error(
     command: str, perms: PermissionsConfig, cwd: Path | None
 ) -> str | None:
@@ -325,8 +349,14 @@ def _sandbox_shell_permission_error(
     allowed = sorted(_ALLOWED_BASH_COMMANDS | _SANDBOX_TEXT_COMMANDS)
     if _UNCHECKED_SHELL_SYNTAX.search(command):
         return "Permission denied: command substitution and multi-line commands are not allowed"
+    command = _mask_quoted_shell_syntax(command)
+    # bash ends ``$'...'`` at a different quote than shlex and dash do, which could hide a command.
+    if "$'" in command:
+        return "Permission denied: $'...' quoting is not allowed"
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    # shlex also splits words at a carriage return, which the shell does not.
+    lexer.whitespace = " \t"
     # shlex would treat a '#' inside a word as the start of a comment and drop the rest of the
     # line, while the shell does not, so it would miss any command after it.
     lexer.commenters = ""
@@ -376,17 +406,18 @@ def _sandbox_shell_permission_error(
         if name not in _ALLOWED_BASH_COMMANDS and name not in _SANDBOX_TEXT_COMMANDS:
             return f"Permission denied: only {', '.join(allowed)} commands are allowed"
         error = _command_permission_error(words, cwd)
-        # The mlflow check reads the words before the shell expands them, so a variable could hide
-        # an option from it: ``--file"$UNSET"name`` becomes ``--filename``.
+        # The mlflow check reads the words before the shell processes them, so shell syntax could
+        # hide an option from it: ``--file"$UNSET"name`` becomes ``--filename``, ``{-u,/etc}``
+        # becomes ``-u /etc``, and ``mlflow run . # --help`` runs without ``--help``.
         if (
             error is None
             and cwd is None
             and name == "mlflow"
-            and any(_SHELL_VARIABLE.search(word) for word in words)
+            and any(_SHELL_WORD_CHANGE.search(word) for word in words)
         ):
             error = (
-                "Permission denied: shell variables in mlflow commands require a configured "
-                "project directory"
+                "Permission denied: shell variables, braces and comments in mlflow commands "
+                "require a configured project directory, unless they are in single quotes"
             )
         if error and not (get_config_user() and is_remote_caller()):
             return error
