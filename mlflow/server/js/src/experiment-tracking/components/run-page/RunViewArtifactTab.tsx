@@ -44,19 +44,20 @@ export const RunViewArtifactTab = ({
     experimentId,
     entityTags: Object.values(runTags),
   };
-  const modelSources: ArtifactBrowserSource[] = modelQueries.flatMap(({ data }) => {
+  const modelSources: ArtifactBrowserSource[] = modelQueries.flatMap(({ data, isError }, index) => {
     const info = data?.model?.info;
-    if (!info?.model_id) return [];
+    if (!info?.model_id && !isError) return [];
+    const id = modelIds[index];
     return [
       {
-        id: info.model_id,
-        name: info.name || info.model_id,
+        id,
+        name: info?.name || id,
         artifactPageProps: {
           isLoggedModelsMode: true,
-          loggedModelId: info.model_id,
-          experimentId: info.experiment_id ?? experimentId,
-          artifactRootUri: info.artifact_uri ?? undefined,
-          entityTags: info.tags,
+          loggedModelId: id,
+          experimentId: info?.experiment_id ?? experimentId,
+          artifactRootUri: info?.artifact_uri ?? undefined,
+          entityTags: info?.tags,
         },
       },
     ];
@@ -101,7 +102,7 @@ export const RunViewArtifactTab = ({
           ]}
         />
       ) : (
-        <ArtifactPage {...runPageProps} runOutputs={runOutputs} useAutoHeight={useAutoHeight} />
+        <ArtifactPage {...runPageProps} useAutoHeight={useAutoHeight} />
       )}
     </div>
   );

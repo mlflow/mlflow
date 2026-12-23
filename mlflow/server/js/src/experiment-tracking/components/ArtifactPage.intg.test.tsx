@@ -208,7 +208,7 @@ describe('Artifact page, artifact files rendering integration test', () => {
 
   it.each([
     { scenario: 'run and model trees', modelOnly: false, artifactPath: '' },
-    { scenario: 'model-only run', modelOnly: true, artifactPath: '' },
+    { scenario: 'model-only run without model metadata', modelOnly: true, artifactPath: '' },
     { scenario: 'model-only run deep link', modelOnly: true, artifactPath: '/artifacts/model-notes.txt' },
   ])('browses $scenario with one preview', async ({ modelOnly, artifactPath }) => {
     const runUuid = 'test-run-uuid';
@@ -226,6 +226,8 @@ describe('Artifact page, artifact files rendering integration test', () => {
             resolveModel = () => resolve(modelResponse);
           }),
     );
+    const cannotLoadModel = modelOnly && !artifactPath;
+    if (cannotLoadModel) fetchModel.mockRejectedValue(new Error('Model lookup failed'));
     const listModelArtifacts = jest.spyOn(MlflowService, 'listArtifactsLoggedModel').mockResolvedValue({});
     const rootWithFile = (path: string) =>
       new ArtifactNode(true, undefined, {
@@ -286,24 +288,21 @@ describe('Artifact page, artifact files rendering integration test', () => {
     );
 
     if (modelOnly) {
+      const modelName = cannotLoadModel ? modelId : 'Forecast model';
       expect(await findTreeNode('model-notes.txt')).toBeVisible();
-      expect(screen.getByRole('button', { name: 'Forecast model' })).toHaveAttribute('aria-expanded', 'true');
-      if (artifactPath) {
-        expect(await screen.findByTitle('model-notes.txt')).toBeVisible();
-      } else {
-        await userEvent.click(await findTreeNode('model-notes.txt'));
-        expect(await screen.findByTitle('model-notes.txt')).toBeVisible();
-        const listRunArtifacts = jest.mocked(MlflowService.listArtifacts);
-        listRunArtifacts.mockClear().mockResolvedValue({
-          files: [{ path: 'first-run-file.txt', is_dir: false, file_size: 20 }],
-        });
-        const runSource = screen.getByRole('button', { name: runUuid, expanded: false });
-        await userEvent.click(runSource);
-        expect(await findTreeNode('first-run-file.txt')).toBeVisible();
-        expect(listRunArtifacts).toHaveBeenCalledWith({ run_uuid: runUuid });
-        expect(screen.getByRole('button', { name: 'Forecast model' })).toHaveAttribute('aria-expanded', 'true');
-        expect(screen.getByTitle('model-notes.txt')).toBeVisible();
-      }
+      expect(listModelArtifacts).toHaveBeenCalledWith(expect.objectContaining({ loggedModelId: modelId }));
+      if (!artifactPath) await userEvent.click(await findTreeNode('model-notes.txt'));
+      expect(await screen.findByTitle('model-notes.txt')).toBeVisible();
+
+      const listRunArtifacts = jest.mocked(MlflowService.listArtifacts);
+      listRunArtifacts.mockClear().mockResolvedValue({
+        files: [{ path: 'first-run-file.txt', is_dir: false, file_size: 20 }],
+      });
+      await userEvent.click(screen.getByRole('button', { name: runUuid, expanded: false }));
+      expect(await findTreeNode('first-run-file.txt')).toBeVisible();
+      expect(listRunArtifacts).toHaveBeenCalledWith({ run_uuid: runUuid });
+      expect(screen.getByRole('button', { name: modelName, expanded: true })).toBeVisible();
+      expect(screen.getByTitle('model-notes.txt')).toBeVisible();
       return;
     }
 

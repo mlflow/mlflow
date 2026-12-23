@@ -27,6 +27,7 @@ export const ArtifactBrowser = ({
   const toggleSource = (id: string) => {
     const open = isSourceOpen(id);
     setOpenSources((current) => ({ [defaultSourceId]: true, ...current, [id]: !open }));
+    setActiveSourceId((current) => current ?? defaultSourceId);
   };
 
   return (
@@ -50,7 +51,8 @@ export const ArtifactBrowser = ({
                   aria-expanded={isSourceOpen(id)}
                   icon={isSourceOpen(id) ? <ChevronDownIcon /> : <ChevronRightIcon />}
                   onClick={() => toggleSource(id)}
-                  css={{ maxWidth: '100%', justifyContent: 'flex-start' }}
+                  title={name}
+                  css={{ maxWidth: '100%', '& > span:last-child': { minWidth: 0 } }}
                 >
                   <Typography.Text ellipsis>{name}</Typography.Text>
                 </Button>
