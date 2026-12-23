@@ -1,4 +1,4 @@
-import { Alert, Button, Empty, LegacySkeleton, PageWrapper, TrashIcon } from '@databricks/design-system';
+import { Alert, Button, Empty, TrashIcon } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 import { useMutation } from '../../../common/utils/reactQueryHooks';
 import { ErrorWrapper } from '../../../common/utils/ErrorWrapper';
@@ -80,18 +80,10 @@ const ExperimentTrashedState = ({
 
 export const ExperimentTrashGate = ({ experimentId, children }: React.PropsWithChildren<{ experimentId?: string }>) => {
   // A prior visit may have cached the experiment before it was deleted.
-  const { data, loading, refetch } = useGetExperimentQuery({
+  const { data, refetch } = useGetExperimentQuery({
     experimentId,
     options: { fetchPolicy: 'cache-and-network' },
   });
-
-  if (experimentId && loading && !data) {
-    return (
-      <PageWrapper>
-        <LegacySkeleton />
-      </PageWrapper>
-    );
-  }
 
   if (experimentId && data?.lifecycleStage === 'deleted') {
     return <ExperimentTrashedState experimentId={experimentId} refetch={refetch} />;
