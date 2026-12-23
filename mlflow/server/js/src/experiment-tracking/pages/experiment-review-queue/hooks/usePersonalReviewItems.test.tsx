@@ -13,7 +13,7 @@ const queue: ReviewQueue = {
   creation_time_ms: 0,
   last_update_time_ms: 0,
 };
-const mine: ReviewQueueItem = {
+const mockMine: ReviewQueueItem = {
   queue_id: 'rq-1',
   item_id: 'mine',
   item_type: 'TRACE',
@@ -22,13 +22,13 @@ const mine: ReviewQueueItem = {
   creation_time_ms: 0,
   last_update_time_ms: 0,
 };
-const unassigned = { ...mine, item_id: 'unassigned', assignees: [] };
-const other = { ...mine, item_id: 'other', assignees: ['bob'] };
+const mockUnassigned = { ...mockMine, item_id: 'unassigned', assignees: [] };
+const mockOther = { ...mockMine, item_id: 'other', assignees: ['bob'] };
 jest.mock('@databricks/web-shared/query-client', () => ({
   useQueries: () => [
     {
-      data: { items: [mine, unassigned, other] },
-      refetch: async () => ({ data: { items: [{ ...mine, assignees: ['bob'] }, unassigned, other] } }),
+      data: { items: [mockMine, mockUnassigned, mockOther] },
+      refetch: async () => ({ data: { items: [{ ...mockMine, assignees: ['bob'] }, mockUnassigned, mockOther] } }),
     },
   ],
 }));
