@@ -619,12 +619,18 @@ def test_otlp_drops_system_managed_trace_tag_attributes(monkeypatch):
             TraceTagKey.SPANS_LOCATION,
             TraceTagKey.ARCHIVE_LOCATION,
             TraceTagKey.ARCHIVAL_FAILURE,
+            MLFLOW_ARTIFACT_LOCATION.upper(),
+            "Mlflow.Trace.SpansLocation",
         ]
     }
     response = _make_test_client().post(
         OTLP_TRACES_PATH,
         content=_build_otlp_payload(
-            span_attrs={**blocked_attrs, "mlflow.traceTag.user_tag": "kept"}
+            span_attrs={
+                **blocked_attrs,
+                "mlflow.traceTag.user_tag": "kept",
+                "mlflow.traceTag.User.Tag": "kept",
+            }
         ),
         headers={
             "Content-Type": "application/x-protobuf",
@@ -639,7 +645,10 @@ def test_otlp_drops_system_managed_trace_tag_attributes(monkeypatch):
         for key, value in span._span.attributes.items()
         if key.startswith("mlflow.traceTag.")
     }
-    assert trace_tag_attrs == {"mlflow.traceTag.user_tag": json.dumps("kept")}
+    assert trace_tag_attrs == {
+        "mlflow.traceTag.user_tag": json.dumps("kept"),
+        "mlflow.traceTag.User.Tag": json.dumps("kept"),
+    }
 
 
 @pytest.mark.parametrize(

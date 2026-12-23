@@ -2967,17 +2967,30 @@ _HANDLER_BLOCKED_TRACE_TAGS = frozenset({
     MLFLOW_TRACE_ARCHIVAL_FAILURE,
 })
 _HANDLER_TRACE_TAGS_MUTABLE_ON_DELETE = frozenset({MLFLOW_TRACE_ARCHIVAL_FAILURE})
+_HANDLER_BLOCKED_TRACE_TAGS_CASEFOLDED = frozenset(
+    k.casefold() for k in _HANDLER_BLOCKED_TRACE_TAGS
+)
+_HANDLER_TRACE_TAGS_MUTABLE_ON_DELETE_CASEFOLDED = frozenset(
+    k.casefold() for k in _HANDLER_TRACE_TAGS_MUTABLE_ON_DELETE
+)
+
+
+def _is_blocked_trace_tag(key: str) -> bool:
+    # Compare case-insensitively: stores on case-insensitive file systems or collations
+    # resolve a key that differs only in letter case to the same stored tag.
+    return key.casefold() in _HANDLER_BLOCKED_TRACE_TAGS_CASEFOLDED
 
 
 def _drop_blocked_trace_tags(tags: dict[str, str]) -> dict[str, str]:
-    return {key: value for key, value in tags.items() if key not in _HANDLER_BLOCKED_TRACE_TAGS}
+    return {key: value for key, value in tags.items() if not _is_blocked_trace_tag(key)}
 
 
 def _validate_trace_tag_handler_mutation(key: str, operation: str) -> None:
     # `mlflow.trace.archivalFailure` is system-managed for writes, but deleting it is the
     # supported way to clear a terminal archival failure and allow a later retry.
-    if key in _HANDLER_BLOCKED_TRACE_TAGS and not (
-        operation == "deleted" and key in _HANDLER_TRACE_TAGS_MUTABLE_ON_DELETE
+    if _is_blocked_trace_tag(key) and not (
+        operation == "deleted"
+        and key.casefold() in _HANDLER_TRACE_TAGS_MUTABLE_ON_DELETE_CASEFOLDED
     ):
         raise MlflowException.invalid_parameter_value(
             f"Tag '{key}' is immutable and cannot be {operation} on a trace."
