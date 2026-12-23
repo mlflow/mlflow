@@ -144,24 +144,23 @@ const ExperimentLoggedModelDetailsPageImpl = () => {
 
 const ExperimentLoggedModelDetailsPage = () => {
   const { experimentId } = useParams();
-  const { theme } = useDesignSystemTheme();
   return (
-    <ExperimentLoggedModelPageWrapper>
-      <PageWrapper
-        css={{
-          display: 'flex',
-          overflow: 'hidden',
-          height: '100%',
-          flexDirection: 'column',
-        }}
-      >
-        <Spacer shrinks={false} />
-        <ExperimentTrashGate experimentId={experimentId}>
+    <PageWrapper
+      css={{
+        display: 'flex',
+        overflow: 'hidden',
+        height: '100%',
+        flexDirection: 'column',
+      }}
+    >
+      <Spacer shrinks={false} />
+      <ExperimentTrashGate experimentId={experimentId}>
+        <ExperimentLoggedModelPageWrapper>
           <ExperimentLoggedModelDetailsPageImpl />
-        </ExperimentTrashGate>
-        <Spacer shrinks={false} />
-      </PageWrapper>
-    </ExperimentLoggedModelPageWrapper>
+        </ExperimentLoggedModelPageWrapper>
+      </ExperimentTrashGate>
+      <Spacer shrinks={false} />
+    </PageWrapper>
   );
 };
 
