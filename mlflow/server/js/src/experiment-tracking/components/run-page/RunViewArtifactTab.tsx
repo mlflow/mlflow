@@ -4,10 +4,11 @@ import { useSelector } from 'react-redux';
 import type { ReduxState } from '../../../redux-types';
 import { getArtifacts } from '../../reducers/Reducers';
 import { ArtifactNode } from '../../utils/ArtifactUtils';
+import type { LoggedModelProto } from '../../types';
 import type { KeyValueEntity } from '../../../common/types';
 import { ArtifactBrowser, SingleSourceArtifactBrowser, type ArtifactBrowserSource } from '../ArtifactBrowser';
 import { useMediaQuery } from '@databricks/web-shared/hooks';
-import { compact, countBy, uniq } from 'lodash';
+import { compact, countBy, keyBy, uniq } from 'lodash';
 import { useQueries } from '../../../common/utils/reactQueryHooks';
 import { getLoggedModelQueryOptions } from '../../hooks/logged-models/useGetLoggedModelQuery';
 import type { UseGetRunQueryResponseInputs, UseGetRunQueryResponseOutputs } from './hooks/useGetRunQuery';
@@ -21,6 +22,9 @@ export const RunViewArtifactTab = ({
   runOutputs,
   artifactUri,
   runUuid,
+  getArtifactLink,
+  loggedModels,
+  isLoadingLoggedModels,
 }: {
   runUuid: string;
   runName?: string | null;
@@ -29,13 +33,19 @@ export const RunViewArtifactTab = ({
   runInputs?: UseGetRunQueryResponseInputs;
   runOutputs?: UseGetRunQueryResponseOutputs;
   runTags: Record<string, KeyValueEntity>;
+  getArtifactLink?: (sourceId: string, path: string) => string;
+  loggedModels?: LoggedModelProto[];
+  isLoadingLoggedModels?: boolean;
 }) => {
   const { theme } = useDesignSystemTheme();
   const useAutoHeight = useMediaQuery(`(min-width: ${theme.responsive.breakpoints.sm}px)`);
   const modelIds = uniq(
     compact([...(runInputs?.modelInputs ?? []), ...(runOutputs?.modelOutputs ?? [])].map(({ modelId }) => modelId)),
   );
-  const modelQueries = useQueries({ queries: modelIds.map(getLoggedModelQueryOptions) });
+  const modelsById = keyBy(loggedModels, ({ info }) => info?.model_id ?? '');
+  const missingModelIds = isLoadingLoggedModels ? [] : modelIds.filter((id) => !modelsById[id]);
+  const modelQueries = useQueries({ queries: missingModelIds.map(getLoggedModelQueryOptions) });
+  const queriesById = new Map(missingModelIds.map((id, index) => [id, modelQueries[index]]));
   const runPageProps = {
     runUuid,
     runTags,
@@ -43,10 +53,10 @@ export const RunViewArtifactTab = ({
     experimentId,
     entityTags: Object.values(runTags),
   };
-  const modelSources: ArtifactBrowserSource[] = modelQueries.flatMap(({ data, isError }, index) => {
-    const info = data?.model?.info;
-    if (!info?.model_id && !isError) return [];
-    const id = modelIds[index];
+  const modelSources: ArtifactBrowserSource[] = modelIds.flatMap((id) => {
+    const query = queriesById.get(id);
+    const info = modelsById[id]?.info ?? query?.data?.model?.info;
+    if (!info?.model_id && !query?.isError) return [];
     return [
       {
         id,
@@ -82,11 +92,12 @@ export const RunViewArtifactTab = ({
 
   return (
     <div css={{ flex: 1, overflow: 'hidden', display: 'flex', paddingBottom: theme.spacing.md, position: 'relative' }}>
-      {modelIds.length > 0 ? (
+      {modelIds.length > 0 || getArtifactLink ? (
         <ArtifactBrowser
           key={runUuid}
           defaultSourceId={defaultModelSource?.id ?? runUuid}
           useAutoHeight={useAutoHeight}
+          getArtifactLink={getArtifactLink}
           sections={[
             {
               id: 'run',

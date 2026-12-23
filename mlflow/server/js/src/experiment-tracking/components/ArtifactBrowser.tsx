@@ -27,18 +27,19 @@ type ArtifactBrowserProps = {
   sections: { id: string; heading: ReactNode; sources: ArtifactBrowserSource[] }[];
   defaultSourceId: string;
   useAutoHeight?: boolean;
+  getArtifactLink?: (sourceId: string, path: string) => string;
 };
 
 export const ArtifactBrowser = (props: ArtifactBrowserProps) => {
   const [linkedArtifact, setSelectedArtifact, revision] = useSelectedArtifactBySearchParam();
-  const initialArtifact = props.sections.some(({ sources }) =>
-    sources.some(({ id }) => id === linkedArtifact?.sourceId),
-  )
-    ? linkedArtifact
-    : undefined;
+  const initialArtifact =
+    !props.getArtifactLink &&
+    props.sections.some(({ sources }) => sources.some(({ id }) => id === linkedArtifact?.sourceId))
+      ? linkedArtifact
+      : undefined;
   return (
     <ArtifactBrowserContent
-      key={revision}
+      key={props.getArtifactLink ? undefined : revision}
       {...props}
       initialArtifact={initialArtifact}
       setSelectedArtifact={setSelectedArtifact}
@@ -50,6 +51,7 @@ const ArtifactBrowserContent = ({
   sections,
   defaultSourceId,
   useAutoHeight,
+  getArtifactLink,
   initialArtifact,
   setSelectedArtifact,
 }: ArtifactBrowserProps & {
@@ -80,7 +82,14 @@ const ArtifactBrowserContent = ({
         width: '100%',
       }}
     >
-      <div css={{ width: 260, flexShrink: 0, overflow: 'auto', borderRight: `1px solid ${theme.colors.border}` }}>
+      <div
+        css={{
+          width: getArtifactLink ? '100%' : 260,
+          flexShrink: 0,
+          overflow: 'auto',
+          borderRight: getArtifactLink ? undefined : `1px solid ${theme.colors.border}`,
+        }}
+      >
         {sections.map(({ id: sectionId, heading, sources }) => (
           <div key={sectionId} css={{ padding: theme.spacing.sm }}>
             <Typography.Text bold>{heading}</Typography.Text>
@@ -102,13 +111,18 @@ const ArtifactBrowserContent = ({
                     <ArtifactPage
                       {...artifactPageProps}
                       selectedArtifactPath={id === initialArtifact?.sourceId ? initialArtifact.artifactPath : undefined}
-                      onArtifactSelect={(path) => {
-                        setActiveSourceId(id);
-                        setSelectedArtifact(id, path);
-                      }}
+                      onArtifactSelect={
+                        getArtifactLink
+                          ? undefined
+                          : (path) => {
+                              setActiveSourceId(id);
+                              setSelectedArtifact(id, path);
+                            }
+                      }
                       sourceView={{
                         previewContainer: (activeSourceId ?? defaultPreviewSourceId) === id ? previewContainer : null,
-                        useRouteArtifactPath: !initialArtifact && id === defaultSourceId,
+                        useRouteArtifactPath: !getArtifactLink && !initialArtifact && id === defaultSourceId,
+                        getArtifactLink: getArtifactLink && ((path) => getArtifactLink(id, path)),
                       }}
                     />
                   </div>
@@ -118,10 +132,12 @@ const ArtifactBrowserContent = ({
           </div>
         ))}
       </div>
-      <div
-        ref={setPreviewContainer}
-        css={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 400, overflow: 'hidden' }}
-      />
+      {!getArtifactLink && (
+        <div
+          ref={setPreviewContainer}
+          css={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 400, overflow: 'hidden' }}
+        />
+      )}
     </div>
   );
 };

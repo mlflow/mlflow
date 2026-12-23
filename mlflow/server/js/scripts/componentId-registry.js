@@ -555,6 +555,7 @@ module.exports = {
   "mlflow.ai-filter.request": "",
 
   // -- mlflow.artifact-browser --
+  "mlflow.artifact-browser.file-link": "",
   "mlflow.artifact-browser.source": "",
 
   // -- mlflow.artifact-logged-model --
@@ -2346,6 +2347,7 @@ module.exports = {
   "mlflow.run_page.overview.registered_model_link": "",
   "mlflow.run_page.overview.registered_prompt_link": "",
   "mlflow.run_page.overview.user_link": "",
+  "mlflow.run_page.overview.view_all_artifacts": "",
 
   // -- mlflow.runs_chart --
   "mlflow.runs_chart.tooltip.hide_run": "",

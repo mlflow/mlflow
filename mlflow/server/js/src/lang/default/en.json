@@ -5851,6 +5851,10 @@
     "defaultMessage": "Error",
     "description": "Title for error fallback component in Trace V3 page"
   },
+  "FbEE2F": {
+    "defaultMessage": "View all artifacts",
+    "description": "Link from the run overview to its artifacts tab"
+  },
   "FbFEvH": {
     "defaultMessage": "Comparing {count} traces",
     "description": "Comparing traces title"
@@ -13266,6 +13270,10 @@
   "bDtS96": {
     "defaultMessage": "Created:",
     "description": "Endpoint expanded created label"
+  },
+  "bEZt6n": {
+    "defaultMessage": "Artifacts",
+    "description": "Run page > Overview > Artifacts section title"
   },
   "bFkH7V": {
     "defaultMessage": "Cancel",

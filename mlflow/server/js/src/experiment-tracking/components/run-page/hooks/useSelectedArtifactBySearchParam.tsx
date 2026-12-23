@@ -3,6 +3,9 @@ import { useSearchParams } from '@mlflow/mlflow/src/common/utils/RoutingUtils';
 
 const QUERY_PARAM_KEY = 'selectedArtifact';
 
+export const getSelectedArtifactSearch = (sourceId: string, artifactPath: string) =>
+  `?${new URLSearchParams({ [QUERY_PARAM_KEY]: `${sourceId}:${artifactPath}` })}`;
+
 /**
  * Query param-powered hook that returns the selected artifact information.
  * Used to persist artifact selection in the URL for the artifacts tab.

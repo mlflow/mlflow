@@ -467,6 +467,7 @@ export class ArtifactViewImpl extends Component<ArtifactViewImplProps, ArtifactV
     return {
       id,
       name,
+      link: id && !children ? this.props.sourceView?.getArtifactLink?.(id) : undefined,
       toggled,
       children,
       active,
