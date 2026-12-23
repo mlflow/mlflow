@@ -5,6 +5,7 @@ import {
   DragIcon,
   FormUI,
   Input,
+  type InputRef,
   PlusIcon,
   Radio,
   Tag,
@@ -427,7 +428,17 @@ const CategoricalOptionsEditor = ({ value, onChange }: { value: string[]; onChan
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const [draft, setDraft] = useState('');
+  const inputRef = useRef<InputRef>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const atMax = value.length >= MAX_CATEGORICAL_OPTIONS;
+
+  const focusOptionEditor = (inputDisabled: boolean) => {
+    if (inputDisabled) {
+      editorRef.current?.focus();
+    } else {
+      inputRef.current?.focus();
+    }
+  };
 
   // Reorder on drop: drop the dragged option before/after the target chip
   // (per the hovered edge). Remove first, then insert relative to the target's
@@ -450,17 +461,21 @@ const CategoricalOptionsEditor = ({ value, onChange }: { value: string[]; onChan
     if (trimmed === '' || atMax) {
       return;
     }
-    setDraft('');
+    // Move focus before the Add button or the option input becomes disabled.
     // Skip duplicates silently; normalizeCategoricalOptions would drop them anyway.
-    if (!value.includes(trimmed)) {
+    const isNewOption = !value.includes(trimmed);
+    focusOptionEditor(isNewOption && value.length + 1 === MAX_CATEGORICAL_OPTIONS);
+    setDraft('');
+    if (isNewOption) {
       onChange([...value, trimmed]);
     }
   };
 
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
+    <div ref={editorRef} tabIndex={-1} css={{ display: 'flex', flexDirection: 'column', gap: 'var(--db-space-2)' }}>
       <div css={{ display: 'flex', gap: 'var(--db-space-2)' }}>
         <Input
+          ref={inputRef}
           componentId={`${COMPONENT_PREFIX}.categorical.new-option`}
           id={`${COMPONENT_PREFIX}.categorical.new-option`}
           value={draft}
@@ -519,7 +534,10 @@ const CategoricalOptionsEditor = ({ value, onChange }: { value: string[]; onChan
                 option={option}
                 index={index}
                 onReorder={reorderOption}
-                onRemove={() => onChange(value.filter((o) => o !== option))}
+                onRemove={() => {
+                  focusOptionEditor(atMax);
+                  onChange(value.filter((o) => o !== option));
+                }}
               />
             ))}
           </div>
