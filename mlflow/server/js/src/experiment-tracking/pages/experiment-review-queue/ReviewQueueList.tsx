@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Button,
@@ -250,6 +250,17 @@ export const ReviewQueueList = ({
   const [sortDir, setSortDir] = useState<SortDirection>('none');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [assigneeFilter, setAssigneeFilter] = useState('all');
+  const changeAssigneeFilter = useCallback((value: string) => {
+    setAssigneeFilter(value);
+    selectionAnchor.current = undefined;
+    setSelected(new Set());
+  }, []);
+
+  useLayoutEffect(() => {
+    if (assigneeFilter.startsWith('user:') && !queueReviewers?.includes(assigneeFilter.slice('user:'.length))) {
+      changeAssigneeFilter('all');
+    }
+  }, [assigneeFilter, changeAssigneeFilter, queueReviewers]);
 
   const toggleSort = useCallback(
     (key: ColumnKey) => {
@@ -281,18 +292,24 @@ export const ReviewQueueList = ({
     return map;
   }, [traces]);
 
+  const assigneeItems = useMemo(() => {
+    if (assigneeFilter === 'unassigned') {
+      return items.filter((item) => !item.assignees?.length);
+    }
+    if (assigneeFilter.startsWith('user:')) {
+      const username = assigneeFilter.slice('user:'.length);
+      return items.filter((item) => item.assignees?.some((assignee) => sameUser(assignee, username)));
+    }
+    return items;
+  }, [items, assigneeFilter]);
+  const pendingCount = assigneeItems.filter((item) => item.status === 'PENDING').length;
+
   const filteredItems = useMemo(() => {
-    let result = items;
+    let result = assigneeItems;
     if (statusFilter === 'PENDING') {
       result = result.filter((i) => i.status === 'PENDING');
     } else if (statusFilter === 'completed') {
       result = result.filter((i) => i.status !== 'PENDING');
-    }
-    if (assigneeFilter === 'unassigned') {
-      result = result.filter((item) => !item.assignees?.length);
-    } else if (assigneeFilter.startsWith('user:')) {
-      const username = assigneeFilter.slice('user:'.length);
-      result = result.filter((item) => item.assignees?.some((assignee) => sameUser(assignee, username)));
     }
     if (sortKey && sortDir !== 'none') {
       const dir = sortDir === 'asc' ? 1 : -1;
@@ -307,10 +324,9 @@ export const ReviewQueueList = ({
       });
     }
     return result;
-  }, [items, statusFilter, assigneeFilter, sortKey, sortDir]);
+  }, [assigneeItems, statusFilter, sortKey, sortDir]);
 
-  const toDo = useMemo(() => items.filter((i) => i.status === 'PENDING'), [items]);
-  const firstToReview = toDo.find((item) => isAvailableForReview?.(item) ?? true);
+  const firstToReview = items.find((item) => item.status === 'PENDING' && (isAvailableForReview?.(item) ?? true));
 
   const visibleItemIds = new Set(filteredItems.map((item) => item.item_id));
   const selected = new Set([...selection].filter((id) => visibleItemIds.has(id)));
@@ -569,10 +585,7 @@ export const ReviewQueueList = ({
                 description: 'Review queue assignee filter',
               })}
               value={assigneeFilter}
-              onChange={(event) => {
-                setAssigneeFilter(event.target.value);
-                toggleAll(false);
-              }}
+              onChange={(event) => changeAssigneeFilter(event.target.value)}
             >
               <SimpleSelectOption value="all">
                 <FormattedMessage
@@ -790,21 +803,21 @@ export const ReviewQueueList = ({
               <FormattedMessage
                 defaultMessage="All ({count})"
                 description="Review queue status filter: all"
-                values={{ count: items.length }}
+                values={{ count: assigneeItems.length }}
               />
             </SegmentedControlButton>
             <SegmentedControlButton value="PENDING">
               <FormattedMessage
                 defaultMessage="Needs review ({count})"
                 description="Review queue status filter: needs review"
-                values={{ count: toDo.length }}
+                values={{ count: pendingCount }}
               />
             </SegmentedControlButton>
             <SegmentedControlButton value="completed">
               <FormattedMessage
                 defaultMessage="Completed ({count})"
                 description="Review queue status filter: completed"
-                values={{ count: items.length - toDo.length }}
+                values={{ count: assigneeItems.length - pendingCount }}
               />
             </SegmentedControlButton>
           </SegmentedControlGroup>
