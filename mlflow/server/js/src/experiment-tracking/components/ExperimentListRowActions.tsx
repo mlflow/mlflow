@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, DropdownMenu, FormUI, Input, Modal, OverflowIcon } from '@databricks/design-system';
+import type { InputRef, TextAreaRef } from '@databricks/design-system';
 import { defineMessages, FormattedMessage, useIntl } from 'react-intl';
 
 import { ErrorWrapper } from '../../common/utils/ErrorWrapper';
@@ -34,9 +35,10 @@ export const ExperimentListRowActions = ({
   onAction,
 }: {
   experiment: ExperimentEntity;
-  onAction: (action: ExperimentRowAction) => void;
+  onAction: (action: ExperimentRowAction, trigger: HTMLButtonElement | null) => void;
 }) => {
   const intl = useIntl();
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const canEditDescription = canModifyExperiment(experiment);
   const canRename = canRenameExperiment(experiment);
   const canDelete = canDeleteExperiment(experiment);
@@ -46,6 +48,7 @@ export const ExperimentListRowActions = ({
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <Button
+          ref={triggerRef}
           componentId="mlflow.experiment_list_view.row_actions"
           size="small"
           type="tertiary"
@@ -63,7 +66,7 @@ export const ExperimentListRowActions = ({
         {canEditDescription && (
           <DropdownMenu.Item
             componentId="mlflow.experiment_list_view.row_actions.description"
-            onSelect={() => onAction('description')}
+            onSelect={() => onAction('description', triggerRef.current)}
           >
             <FormattedMessage {...actionLabels.description} />
           </DropdownMenu.Item>
@@ -71,7 +74,7 @@ export const ExperimentListRowActions = ({
         {canRename && (
           <DropdownMenu.Item
             componentId="mlflow.experiment_list_view.row_actions.rename"
-            onSelect={() => onAction('rename')}
+            onSelect={() => onAction('rename', triggerRef.current)}
           >
             <FormattedMessage {...actionLabels.rename} />
           </DropdownMenu.Item>
@@ -79,7 +82,7 @@ export const ExperimentListRowActions = ({
         {canDelete && (
           <DropdownMenu.Item
             componentId="mlflow.experiment_list_view.row_actions.delete"
-            onSelect={() => onAction('delete')}
+            onSelect={() => onAction('delete', triggerRef.current)}
           >
             <FormattedMessage {...actionLabels.delete} />
           </DropdownMenu.Item>
@@ -105,11 +108,18 @@ export const ExperimentListEditDialog = ({
   const originalValue = isRename
     ? experiment.name
     : (experiment.tags?.find(({ key }) => key === NOTE_CONTENT_TAG)?.value ?? '');
+  const nameRef = useRef<InputRef>(null);
+  const descriptionRef = useRef<TextAreaRef>(null);
+  const [visible, setVisible] = useState(true);
   const [value, setValue] = useState(originalValue);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const updatedValue = isRename ? value.trim() : value;
   const canSave = updatedValue !== originalValue && (!isRename || Boolean(updatedValue));
+
+  useEffect(() => {
+    (nameRef.current ?? descriptionRef.current)?.focus();
+  }, []);
 
   const save = async () => {
     if (saving || !canSave) return;
@@ -126,6 +136,7 @@ export const ExperimentListEditDialog = ({
         });
       }
       onSaved();
+      setVisible(false);
     } catch (error) {
       const message =
         error instanceof ErrorWrapper ? error.getMessageField() : error instanceof Error ? error.message : undefined;
@@ -149,7 +160,8 @@ export const ExperimentListEditDialog = ({
   return (
     <Modal
       componentId="mlflow.experiment_list_view.edit_experiment"
-      visible
+      visible={visible}
+      afterClose={onClose}
       title={
         isRename ? (
           <FormattedMessage defaultMessage="Rename experiment" description="Title of the experiment rename dialog" />
@@ -161,7 +173,7 @@ export const ExperimentListEditDialog = ({
       okButtonProps={{ disabled: !canSave, loading: saving }}
       onOk={save}
       onCancel={() => {
-        if (!saving) onClose();
+        if (!saving) setVisible(false);
       }}
     >
       {error && (
@@ -183,20 +195,20 @@ export const ExperimentListEditDialog = ({
         <Input
           id="experiment-list-edit-value"
           componentId="mlflow.experiment_list_view.edit_name"
+          ref={nameRef}
           value={value}
           onChange={changeValue}
           disabled={saving}
-          autoFocus
         />
       ) : (
         <Input.TextArea
           id="experiment-list-edit-value"
           componentId="mlflow.experiment_list_view.edit_description"
+          ref={descriptionRef}
           value={value}
           onChange={changeValue}
           disabled={saving}
           rows={5}
-          autoFocus
         />
       )}
     </Modal>

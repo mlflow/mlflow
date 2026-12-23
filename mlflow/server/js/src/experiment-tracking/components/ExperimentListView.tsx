@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { Interpolation, Theme } from '@emotion/react';
 import {
   BeakerIcon,
@@ -63,10 +63,24 @@ export const ExperimentListView = () => {
   });
 
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
-  const [rowAction, setRowAction] = useState<{ experiment: ExperimentEntity; action: ExperimentRowAction }>();
+  const [rowAction, setRowAction] = useState<{
+    experiment: ExperimentEntity;
+    action: ExperimentRowAction;
+    trigger: HTMLButtonElement | null;
+  }>();
   const [searchInput, setSearchInput] = useState('');
   const [showCreateExperimentModal, setShowCreateExperimentModal] = useState(false);
   const [showBulkDeleteExperimentModal, setShowBulkDeleteExperimentModal] = useState(false);
+
+  const renderActions = useCallback(
+    (experiment: ExperimentEntity) => (
+      <ExperimentListRowActions
+        experiment={experiment}
+        onAction={(action, trigger) => setRowAction({ experiment, action, trigger })}
+      />
+    ),
+    [],
+  );
 
   const handleSearchInputChange: React.ChangeEventHandler<HTMLInputElement> = (event) => {
     setSearchInput(event.target.value);
@@ -240,12 +254,7 @@ export const ExperimentListView = () => {
           sortingProps={{ sorting, setSorting }}
           onEditTags={showEditExperimentTagsModal}
           onCreateExperiment={handleCreateExperiment}
-          renderActions={(experiment) => (
-            <ExperimentListRowActions
-              experiment={experiment}
-              onAction={(action) => setRowAction({ experiment, action })}
-            />
-          )}
+          renderActions={renderActions}
         />
       </div>
       <CreateExperimentModal
@@ -282,11 +291,11 @@ export const ExperimentListView = () => {
           <ExperimentListEditDialog
             experiment={rowAction.experiment}
             action={rowAction.action}
-            onClose={() => setRowAction(undefined)}
-            onSaved={() => {
-              invalidateExperimentList();
+            onClose={() => {
+              rowAction.trigger?.focus();
               setRowAction(undefined);
             }}
+            onSaved={invalidateExperimentList}
           />
         )
       )}

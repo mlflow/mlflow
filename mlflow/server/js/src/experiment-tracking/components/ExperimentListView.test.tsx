@@ -1,7 +1,7 @@
 import { afterEach, jest, test, expect } from '@jest/globals';
 import userEvent from '@testing-library/user-event';
 import { screen, renderWithIntl, waitFor, within } from '../../common/utils/TestUtils.react18';
-import { BrowserRouter } from '../../common/utils/RoutingUtils';
+import { MemoryRouter } from '../../common/utils/RoutingUtils';
 import { Provider } from 'react-redux';
 import thunk from 'redux-thunk';
 import configureStore from 'redux-mock-store';
@@ -82,9 +82,9 @@ const mountComponent = (props: { experiments: any[]; tagsFilter?: any[]; filterB
           },
         })}
       >
-        <BrowserRouter>
+        <MemoryRouter>
           <ExperimentListView />
-        </BrowserRouter>
+        </MemoryRouter>
       </Provider>
     </DesignSystemProvider>,
   );
@@ -169,6 +169,23 @@ test('Delete button is disabled when checked experiments are hidden by the searc
   expect(screen.getByTestId('delete-experiments-button')).toBeDisabled();
 });
 
+test('Select all keeps keyboard focus when toggled', async () => {
+  const user = userEvent.setup();
+  mountComponent({
+    experiments: [Fixtures.createExperiment({ experimentId: '1', name: 'Training' })],
+    filterBySearch: true,
+  });
+  const [selectAll] = screen.getAllByRole('checkbox');
+
+  selectAll.focus();
+  await user.keyboard('[Space]');
+  expect(selectAll).toHaveFocus();
+  expect(selectAll).toBeChecked();
+  await user.keyboard('[Space]');
+  expect(selectAll).toHaveFocus();
+  expect(selectAll).not.toBeChecked();
+});
+
 test('renames the selected row and keeps the dialog open if the server rejects the name', async () => {
   const user = userEvent.setup();
   const updateExperiment = jest
@@ -187,6 +204,7 @@ test('renames the selected row and keeps the dialog open if the server rejects t
   await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Rename experiment' }));
   const input = dialog.getByRole('textbox', { name: 'Experiment name' });
+  await waitFor(() => expect(input).toHaveFocus());
   await user.clear(input);
   expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
   await user.type(input, 'Renamed Training');
@@ -210,12 +228,15 @@ test('edits the row description and invalidates the experiment list', async () =
     filterBySearch: true,
   });
 
-  await user.click(screen.getByRole('button', { name: 'Actions for Training' }));
+  const trigger = screen.getByRole('button', { name: 'Actions for Training' });
+  await user.click(trigger);
   await user.click(await screen.findByRole('menuitem', { name: 'Edit description' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Edit description' }));
-  await user.type(dialog.getByRole('textbox', { name: 'Description' }), 'Training results');
+  await waitFor(() => expect(dialog.getByRole('textbox', { name: 'Description' })).toHaveFocus());
+  await user.keyboard('Training results');
   await user.click(dialog.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(invalidateExperimentList).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(trigger).toHaveFocus());
   expect(setExperimentTag).toHaveBeenCalledWith({
     experiment_id: '1',
     key: NOTE_CONTENT_TAG,
