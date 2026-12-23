@@ -221,20 +221,16 @@ test('links findings to spans in the request and ignores unsupported evidence', 
   expect(screen.queryByText('Malformed evidence.')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'View span: Retrieval' }));
   expect(selectSpan).toHaveBeenCalledWith('root');
-  expect(saveAnalysis).toHaveBeenCalledWith(
-    {
-      assessment: {
-        assessment_name: 'mlflow.trace_analysis',
-        trace_id: 'tr-test',
-        source: { source_type: 'LLM_JUDGE', source_id: 'trace-review' },
-        feedback: { value: 'Reviewed the retrieval.' },
-        metadata: {
-          'mlflow.trace_analysis.findings': '[{"span_id":"root","description":"The result was unusually long."}]',
-        },
-      },
+  const expectedAssessment: Omit<FeedbackAssessment, 'assessment_id' | 'create_time' | 'last_update_time'> = {
+    assessment_name: 'mlflow.trace_analysis',
+    trace_id: 'tr-test',
+    source: { source_type: 'LLM_JUDGE', source_id: 'trace-review' },
+    feedback: { value: 'Reviewed the retrieval.' },
+    metadata: {
+      'mlflow.trace_analysis.findings': '[{"span_id":"root","description":"The result was unusually long."}]',
     },
-    expect.any(Object),
-  );
+  };
+  expect(saveAnalysis).toHaveBeenCalledWith({ assessment: expectedAssessment }, expect.any(Object));
 });
 
 test('restores saved analysis and span links with Gateway disabled', async () => {
