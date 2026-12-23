@@ -722,7 +722,7 @@ def test_compare_evaluations_counts_noise_in_per_trace_means_as_ties():
     assert comparison.p_value == pytest.approx(2 / 2**4)
 
 
-def test_compare_evaluations_excludes_feedback_of_other_runs_on_the_same_traces():
+def test_compare_evaluations_excludes_unrelated_feedback_on_the_same_traces():
     trace_ids = []
     for i in range(10):
         with mlflow.start_span(f"request_{i}") as span:
@@ -741,9 +741,11 @@ def test_compare_evaluations_excludes_feedback_of_other_runs_on_the_same_traces(
 
     baseline_run_id = _evaluate(traces, scorers=[baseline_passes])
     candidate_run_id = _evaluate(traces, scorers=[candidate_passes])
+    mlflow.log_feedback(trace_id=trace_ids[0], name="mlflow.trace_analysis", value="Saved analysis")
 
     result = mlflow.genai.compare_evaluations(candidate_run_id, baseline_run_id, log_results=False)
 
+    assert list(result.scorers) == ["passes"]
     comparison = result.scorers["passes"]
     assert comparison.n_paired == 10
     assert comparison.method == "mcnemar_exact"
