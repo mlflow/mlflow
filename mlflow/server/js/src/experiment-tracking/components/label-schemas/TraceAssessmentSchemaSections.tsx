@@ -1,11 +1,11 @@
 import {
   Alert,
+  Button,
   DialogCombobox,
   DialogComboboxContent,
   DialogComboboxOptionList,
   DialogComboboxOptionListCheckboxItem,
   DialogComboboxOptionListSearch,
-  DialogComboboxOptionListSelectItem,
   DialogComboboxTrigger,
   Typography,
   useDesignSystemTheme,
@@ -183,9 +183,30 @@ export const TraceAssessmentSchemaSections = ({
                 }
               >
                 <DialogComboboxTrigger allowClear={false} disabled={toggleSelection.isLoading} maxWidth="100%" />
-                <DialogComboboxContent align="start" maxHeight={280}>
+                <DialogComboboxContent align="start" maxHeight={280} maxWidth={240}>
                   <DialogComboboxOptionList>
-                    <DialogComboboxOptionListSearch>
+                    <DialogComboboxOptionListSearch
+                      style={{ flex: 1, minWidth: 0, width: 0 }}
+                      rightSearchControls={
+                        canManage && (
+                          <Button
+                            componentId="mlflow.trace-assessment-schema.create-question"
+                            type="tertiary"
+                            size="small"
+                            css={{ flexShrink: 0 }}
+                            onClick={() => {
+                              setOpenPicker(undefined);
+                              setCreationType(type);
+                            }}
+                          >
+                            <FormattedMessage
+                              defaultMessage="Create question"
+                              description="Action in the trace assessment schema picker to create an experiment question"
+                            />
+                          </Button>
+                        )
+                      }
+                    >
                       {schemas.map((schema) => (
                         <DialogComboboxOptionListCheckboxItem
                           key={schema.schema_id}
@@ -198,20 +219,6 @@ export const TraceAssessmentSchemaSections = ({
                         />
                       ))}
                     </DialogComboboxOptionListSearch>
-                    {canManage && (
-                      <DialogComboboxOptionListSelectItem
-                        value=""
-                        onChange={() => {
-                          setOpenPicker(undefined);
-                          setCreationType(type);
-                        }}
-                      >
-                        <FormattedMessage
-                          defaultMessage="Create question"
-                          description="Action in the trace assessment schema picker to create an experiment question"
-                        />
-                      </DialogComboboxOptionListSelectItem>
-                    )}
                   </DialogComboboxOptionList>
                 </DialogComboboxContent>
               </DialogCombobox>
