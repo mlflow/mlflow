@@ -128,6 +128,7 @@ const JsonRowView = React.memo(function JsonRowView({
       const last = !expanded || row.end === row.value.length;
       const value = row.value;
       const length = !expanded && isLongJsonString(value) ? size(value) : undefined;
+      const showToggle = expanded || length !== undefined;
       const toggle = () => onToggleString(row.line);
       return (
         <div css={styles.line}>
@@ -138,10 +139,16 @@ const JsonRowView = React.memo(function JsonRowView({
               {'\u00A0'}
             </span>
           )}
-          <div css={styles.primitive} style={indent}>
+          <div
+            css={[
+              styles.primitive,
+              showToggle && { display: 'block', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' },
+            ]}
+            style={indent}
+          >
             {first && <JsonRowKey nodeKey={row.nodeKey} styles={styles} />}
-            {expanded || length !== undefined ? (
-              <span css={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+            {showToggle ? (
+              <>
                 {first && <JsonStringToggle chevron expanded={expanded} onToggle={toggle} fieldName={row.nodeKey} />}
                 {expanded ? (
                   <span css={{ color: styles.colors.string }}>
@@ -154,7 +161,7 @@ const JsonRowView = React.memo(function JsonRowView({
                 )}
                 {last && !row.isLast && <span css={styles.punctuation}>,</span>}
                 {last && <JsonStringToggle expanded={expanded} onToggle={toggle} length={length} />}
-              </span>
+              </>
             ) : (
               <>
                 {renderPrimitiveValue(value, styles.colors)}
