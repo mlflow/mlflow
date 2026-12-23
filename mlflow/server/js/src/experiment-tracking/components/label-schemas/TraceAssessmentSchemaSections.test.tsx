@@ -7,14 +7,20 @@ import { rest } from 'msw';
 import { IntlProvider } from 'react-intl';
 
 import { setupServer } from '../../../common/utils/setup-msw';
+import { useCanEditReviews } from '../../pages/experiment-review-queue/hooks/useCanManageReviews';
 import { TraceAssessmentSchemaSections } from './TraceAssessmentSchemaSections';
 import type { LabelSchema } from './types';
+
+jest.mock('../../pages/experiment-review-queue/hooks/useCanManageReviews', () => ({
+  useCanEditReviews: jest.fn(),
+}));
 
 const feedback: LabelSchema = {
   experiment_id: '1',
   schema_id: 'accurate',
   name: 'Accurate answer',
   type: 'FEEDBACK',
+  instruction: 'Check the answer against the order details.',
   input: { text: {} },
 };
 const expectation: LabelSchema = {
@@ -28,7 +34,8 @@ const expectation: LabelSchema = {
 describe('TraceAssessmentSchemaSections', () => {
   const server = setupServer();
 
-  it('shows configured questions, and makes questions from later pages selectable and removable', async () => {
+  function renderQuestions(canEdit: boolean) {
+    jest.mocked(useCanEditReviews).mockReturnValue(canEdit);
     const tags = new Map([['mlflow.traceAssessmentSchema.tracking', 'true']]);
     const write = jest.fn();
     server.use(
@@ -68,6 +75,11 @@ describe('TraceAssessmentSchemaSections', () => {
         </DesignSystemProvider>
       </IntlProvider>,
     );
+    return write;
+  }
+
+  it('shows configured questions and makes questions from later pages selectable and removable', async () => {
+    const write = renderQuestions(true);
     const user = userEvent.setup();
     const expectations = await screen.findByRole('region', { name: 'Expectation questions' });
     expect(within(expectations).getByText('Expected tracking link')).toBeVisible();
@@ -75,9 +87,10 @@ describe('TraceAssessmentSchemaSections', () => {
 
     const feedbackRegion = screen.getByRole('region', { name: 'Feedback questions' });
     await user.click(within(feedbackRegion).getByRole('combobox'));
-    const option = await screen.findByText('Accurate answer');
+    const option = await screen.findByRole('option', { name: 'Accurate answer' });
     await user.click(option);
-    expect(await within(feedbackRegion).findByText('Accurate answer')).toBeVisible();
+    expect(await within(feedbackRegion).findByText('Check the answer against the order details.')).toBeVisible();
+    expect(within(feedbackRegion).getByRole('combobox', { name: /1 options selected: Accurate answer/ })).toBeVisible();
     expect(write).toHaveBeenNthCalledWith(1, {
       experiment_id: '1',
       key: 'mlflow.traceAssessmentSchema.accurate',
@@ -85,8 +98,19 @@ describe('TraceAssessmentSchemaSections', () => {
     });
 
     await user.click(screen.getByRole('option', { name: 'Accurate answer' }));
-    await waitFor(() => expect(within(feedbackRegion).queryByText('Accurate answer')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(within(feedbackRegion).queryByText('Check the answer against the order details.')).not.toBeInTheDocument(),
+    );
     expect(write).toHaveBeenNthCalledWith(2, { experiment_id: '1', key: 'mlflow.traceAssessmentSchema.accurate' });
     expect(within(expectations).getByText('Expected tracking link')).toBeVisible();
+  });
+
+  it('shows selected questions without pickers for readers', async () => {
+    const write = renderQuestions(false);
+    const expectations = await screen.findByRole('region', { name: 'Expectation questions' });
+    expect(within(expectations).getByText('Expected tracking link')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Feedback questions' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(write).not.toHaveBeenCalled();
   });
 });

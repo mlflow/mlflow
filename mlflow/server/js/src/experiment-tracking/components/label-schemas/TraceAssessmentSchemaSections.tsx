@@ -12,6 +12,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@databricks/web-shared/query-client';
 import { FormattedMessage, useIntl } from 'react-intl';
 
+import { useCanEditReviews } from '../../pages/experiment-review-queue/hooks/useCanManageReviews';
 import { MlflowService } from '../../sdk/MlflowService';
 import { useListLabelSchemasQuery } from './hooks/useListLabelSchemasQuery';
 import type { LabelSchema, LabelSchemaType } from './types';
@@ -27,6 +28,7 @@ export const TraceAssessmentSchemaSections = ({ experimentId }: { experimentId: 
     experimentId,
     fetchAll: true,
   });
+  const canEdit = useCanEditReviews(experimentId);
   const queryClient = useQueryClient();
   const selectionKey = ['trace-assessment-schema-selection', experimentId];
   const {
@@ -101,29 +103,44 @@ export const TraceAssessmentSchemaSections = ({ experimentId }: { experimentId: 
       {sections.map(({ type, title }) => {
         const schemas = labelSchemas.filter((schema) => schema.type === type);
         const selected = schemas.filter(({ schema_id }) => selectedIds.has(schema_id));
-        if (schemas.length === 0) {
+        if (canEdit ? schemas.length === 0 : selected.length === 0) {
           return null;
         }
         return (
-          <section key={type} aria-label={title} css={{ display: 'grid', gap: theme.spacing.sm }}>
-            <DialogCombobox componentId="mlflow.trace-assessment-schema.picker" label={title} value={[]} multiSelect>
-              <DialogComboboxTrigger allowClear={false} disabled={toggleSelection.isLoading} />
-              <DialogComboboxContent align="start" maxHeight={280}>
-                <DialogComboboxOptionList>
-                  <DialogComboboxOptionListSearch>
-                    {schemas.map((schema) => (
-                      <DialogComboboxOptionListCheckboxItem
-                        key={schema.schema_id}
-                        value={schema.name}
-                        checked={selectedIds.has(schema.schema_id)}
-                        disabled={toggleSelection.isLoading}
-                        onChange={() => toggleSelection.mutate({ schema, checked: !selectedIds.has(schema.schema_id) })}
-                      />
-                    ))}
-                  </DialogComboboxOptionListSearch>
-                </DialogComboboxOptionList>
-              </DialogComboboxContent>
-            </DialogCombobox>
+          <section
+            key={type}
+            aria-label={title}
+            css={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: theme.spacing.sm }}
+          >
+            {canEdit ? (
+              <DialogCombobox
+                componentId="mlflow.trace-assessment-schema.picker"
+                label={title}
+                value={selected.map(({ name }) => name)}
+                multiSelect
+              >
+                <DialogComboboxTrigger allowClear={false} disabled={toggleSelection.isLoading} maxWidth="100%" />
+                <DialogComboboxContent align="start" maxHeight={280}>
+                  <DialogComboboxOptionList>
+                    <DialogComboboxOptionListSearch>
+                      {schemas.map((schema) => (
+                        <DialogComboboxOptionListCheckboxItem
+                          key={schema.schema_id}
+                          value={schema.name}
+                          checked={selectedIds.has(schema.schema_id)}
+                          disabled={toggleSelection.isLoading}
+                          onChange={() =>
+                            toggleSelection.mutate({ schema, checked: !selectedIds.has(schema.schema_id) })
+                          }
+                        />
+                      ))}
+                    </DialogComboboxOptionListSearch>
+                  </DialogComboboxOptionList>
+                </DialogComboboxContent>
+              </DialogCombobox>
+            ) : (
+              <Typography.Text bold>{title}</Typography.Text>
+            )}
             {selected.map((schema) => (
               <div
                 key={schema.schema_id}
