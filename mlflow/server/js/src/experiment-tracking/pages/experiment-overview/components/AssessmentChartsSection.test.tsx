@@ -335,10 +335,11 @@ describe('AssessmentChartsSection', () => {
       });
     });
 
-    it('should hide internal issue discovery judge from quality charts', async () => {
+    it('should hide internal assessments from quality charts', async () => {
       setupTraceMetricsHandler(
         [
           createDistributionDataPoint(INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE, '1', 99),
+          createDistributionDataPoint('mlflow.trace_analysis', 'A saved summary', 1),
           createDistributionDataPoint('UserJudge', '1', 10),
         ],
         [createTimeSeriesDataPoint('UserJudge', '2025-12-22T10:00:00Z', 0.5)],
@@ -348,6 +349,7 @@ describe('AssessmentChartsSection', () => {
 
       await waitFor(() => {
         expect(screen.getByTestId('assessment-chart-UserJudge')).toBeInTheDocument();
+        expect(screen.queryByTestId('assessment-chart-mlflow.trace_analysis')).not.toBeInTheDocument();
         expect(
           screen.queryByTestId(`assessment-chart-${INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE}`),
         ).not.toBeInTheDocument();

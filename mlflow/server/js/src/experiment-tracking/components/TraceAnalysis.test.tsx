@@ -3,6 +3,8 @@ import { DesignSystemProvider } from '@databricks/design-system';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithIntl, screen } from '../../common/utils/TestUtils.react18';
+import type { FeedbackAssessment } from '../../shared/web-shared/model-trace-explorer/ModelTrace.types';
+import { useCreateAssessment } from '../../shared/web-shared/model-trace-explorer/hooks/useCreateAssessment';
 import { ModelSpanType } from '../../shared/web-shared/model-trace-explorer/v2/ModelTrace.types';
 import { normalizeNewSpanData } from '../../shared/web-shared/model-trace-explorer/v2/ModelTraceExplorer.utils';
 import { useFeatureEnabled } from '../hooks/useServerInfo';
@@ -18,6 +20,10 @@ jest.mock('../pages/playground/api', () => ({
   PlaygroundApi: { chatCompletion: jest.fn() },
 }));
 
+jest.mock('../../shared/web-shared/model-trace-explorer/hooks/useCreateAssessment', () => ({
+  useCreateAssessment: jest.fn(),
+}));
+
 jest.mock('./EndpointSelector', () => ({
   EndpointSelector: ({ onEndpointSelect }: { onEndpointSelect: (endpoint: string) => void }) => (
     <button onClick={() => onEndpointSelect('trace-review')}>Select test endpoint</button>
@@ -27,6 +33,7 @@ jest.mock('./EndpointSelector', () => ({
 const invoke = jest.mocked(PlaygroundApi.chatCompletion);
 
 const selectSpan = jest.fn();
+const saveAnalysis = jest.fn<ReturnType<typeof useCreateAssessment>['createAssessmentMutation']>();
 
 const root = {
   key: 'root',
@@ -38,12 +45,16 @@ const root = {
   outputs: 'a'.repeat(1000),
 };
 
-const mount = (spans: React.ComponentProps<typeof TraceAnalysis>['spans'] = { root }) =>
+const mount = (
+  spans: React.ComponentProps<typeof TraceAnalysis>['spans'] = { root },
+  assessments?: FeedbackAssessment[],
+) =>
   renderWithIntl(
     <DesignSystemProvider>
       <TraceAnalysis
         traceId="tr-test"
         spans={spans}
+        assessments={assessments}
         onSelectSpan={selectSpan}
         renderAssessments={(analysis) => <>{analysis}</>}
       />
@@ -52,6 +63,9 @@ const mount = (spans: React.ComponentProps<typeof TraceAnalysis>['spans'] = { ro
 
 beforeEach(() => {
   invoke.mockReset();
+  saveAnalysis.mockReset();
+  selectSpan.mockClear();
+  jest.mocked(useCreateAssessment).mockReturnValue({ createAssessmentMutation: saveAnalysis, isLoading: false });
   jest.mocked(useFeatureEnabled).mockReturnValue(true);
 });
 
@@ -207,4 +221,42 @@ test('links findings to spans in the request and ignores unsupported evidence', 
   expect(screen.queryByText('Malformed evidence.')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'View span: Retrieval' }));
   expect(selectSpan).toHaveBeenCalledWith('root');
+  const expectedAssessment: Omit<FeedbackAssessment, 'assessment_id' | 'create_time' | 'last_update_time'> = {
+    assessment_name: 'mlflow.trace_analysis',
+    trace_id: 'tr-test',
+    source: { source_type: 'LLM_JUDGE', source_id: 'trace-review' },
+    feedback: { value: 'Reviewed the retrieval.' },
+    metadata: {
+      'mlflow.trace_analysis.findings': '[{"span_id":"root","description":"The result was unusually long."}]',
+    },
+  };
+  expect(saveAnalysis).toHaveBeenCalledWith({ assessment: expectedAssessment }, expect.any(Object));
+});
+
+test('restores saved analysis and span links with Gateway disabled', async () => {
+  jest.mocked(useFeatureEnabled).mockReturnValue(false);
+  mount(undefined, [
+    {
+      assessment_id: 'a-test',
+      assessment_name: 'mlflow.trace_analysis',
+      trace_id: 'tr-test',
+      source: { source_type: 'LLM_JUDGE', source_id: 'trace-review' },
+      feedback: { value: 'A saved summary.' },
+      create_time: '2026-01-01T00:00:00Z',
+      last_update_time: '2026-01-01T00:00:00Z',
+      metadata: {
+        'mlflow.trace_analysis.findings': JSON.stringify([
+          { span_id: 'root', description: 'Evidence from the trace.' },
+          { span_id: 'deleted', description: 'Evidence from an unavailable span.' },
+        ]),
+      },
+    },
+  ]);
+
+  expect(screen.getByText('A saved summary.')).toBeVisible();
+  expect(screen.getByText('Saved to this trace')).toBeVisible();
+  expect(screen.queryByText('Evidence from an unavailable span.')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'View span: Retrieval' }));
+  expect(selectSpan).toHaveBeenCalledWith('root');
+  expect(invoke).not.toHaveBeenCalled();
 });

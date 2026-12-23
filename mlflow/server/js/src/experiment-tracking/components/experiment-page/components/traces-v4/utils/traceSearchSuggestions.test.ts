@@ -87,6 +87,7 @@ describe('buildTraceSearchFields', () => {
         assessments: [
           makeFeedbackAssessment('quality', false),
           makeFeedbackAssessment('score', 0),
+          makeFeedbackAssessment('mlflow.trace_analysis', 'Saved summary'),
           {
             assessment_id: 'expected-1',
             assessment_name: 'expected',
@@ -152,7 +153,11 @@ describe('buildTraceSearchFields', () => {
     expect(
       fields.some(
         (field) =>
-          field.key === 'expected' || field.key === 'invalid' || field.key === 'error' || field.key === 'issue-iss-1',
+          field.key === 'expected' ||
+          field.key === 'invalid' ||
+          field.key === 'error' ||
+          field.key === 'issue-iss-1' ||
+          field.key === 'mlflow.trace_analysis',
       ),
     ).toBe(false);
   });

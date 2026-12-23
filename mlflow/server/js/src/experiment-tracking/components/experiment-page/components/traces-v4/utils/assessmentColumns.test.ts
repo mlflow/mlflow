@@ -80,6 +80,16 @@ describe('computeAssessmentColumns', () => {
     });
   });
 
+  test('keeps saved analysis out of discovered, seeded, and opted-in assessment columns', () => {
+    const name = 'mlflow.trace_analysis';
+    const traces = [traceWith('t1', [makeFeedbackAssessment(name, 'A saved summary')])];
+
+    expect(computeAssessmentColumns(traces, { [name]: true }, { seededNames: [name] })).toEqual({
+      candidateNames: [],
+      visibleNames: [],
+    });
+  });
+
   test('excludes issue-reference assessments (they render in the dedicated Issues column)', () => {
     const traces = [
       traceWith('t1', [makeFeedbackAssessment('relevance', 'yes'), makeIssueAssessment('hallucination')]),
