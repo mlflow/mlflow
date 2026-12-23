@@ -12,6 +12,7 @@ from mlflow.gateway.ssrf import (
     GatewaySSRFProtectionError,
     SSRFGuardedResolver,
     assert_public_upstream_host,
+    assert_public_upstream_host_sync,
     assert_public_upstream_url,
     build_ssrf_guarded_connector,
     upstream_ssrf_protection,
@@ -262,6 +263,19 @@ async def test_assert_public_upstream_host_rejects_hostname_resolving_to_private
     ):
         with pytest.raises(GatewaySSRFProtectionError, match="169.254.169.254"):
             await assert_public_upstream_host("https://metadata.example/latest")
+
+
+@pytest.mark.parametrize(
+    ("lookup", "match"),
+    [
+        ({"return_value": _addrinfo("8.8.8.8", "169.254.169.254")}, "169.254.169.254"),
+        ({"side_effect": socket.gaierror("Name or service not known")}, "Cannot resolve"),
+    ],
+)
+def test_assert_public_upstream_host_sync_rejects_hostname(lookup, match):
+    with mock.patch("mlflow.gateway.ssrf._getaddrinfo_sync", **lookup):
+        with pytest.raises(GatewaySSRFProtectionError, match=match):
+            assert_public_upstream_host_sync("https://metadata.example/latest")
 
 
 @pytest.mark.asyncio

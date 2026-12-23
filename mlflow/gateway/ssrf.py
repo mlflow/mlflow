@@ -4,7 +4,7 @@ Write-time validation of a secret's ``api_base`` cannot stop DNS rebinding, redi
 internal hosts, or rows stored before it existed. This module enforces the same policy at
 the egress point: ``SSRFGuardedResolver`` rejects non-public addresses before aiohttp dials
 them, ``assert_public_upstream_url`` covers IP literals (which aiohttp never resolves), and
-``assert_public_upstream_host`` is the pre-call check for LiteLLM's own HTTP client.
+``assert_public_upstream_host`` and its sync version check URLs for LiteLLM's own HTTP clients.
 ``_aiohttp_post`` never follows redirects.
 
 Enforcement is per request via ``upstream_ssrf_protection`` (set in
@@ -15,8 +15,9 @@ when ``MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS`` is true.
 import asyncio
 import ipaddress
 import socket
+from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import urlparse
 
 import aiohttp
@@ -96,26 +97,49 @@ async def _getaddrinfo(hostname: str) -> list[Any]:
     return await asyncio.get_running_loop().getaddrinfo(hostname, None)
 
 
+def _getaddrinfo_sync(hostname: str) -> list[Any]:
+    return socket.getaddrinfo(hostname, None)
+
+
+def _hostname_to_resolve(url: str) -> str | None:
+    """Return the hostname that needs a lookup, or ``None`` if ``url`` needs no further check."""
+    if not upstream_protection_enabled():
+        return None
+    assert_public_upstream_url(url)
+    hostname = _parse_upstream_hostname(url)
+    return None if _is_ip_literal_like(hostname) else hostname
+
+
+@contextmanager
+def _reject_unresolvable(hostname: str) -> Iterator[None]:
+    try:
+        yield
+    except (OSError, UnicodeError, ValueError) as e:
+        raise GatewaySSRFProtectionError(
+            f"Cannot resolve gateway upstream host {hostname!r}: {e}"
+        ) from e
+
+
 async def assert_public_upstream_host(url: str) -> None:
     """Resolve an upstream URL's host and reject it unless every address is public.
 
     For clients that bypass ``_aiohttp_post`` (LiteLLM). The lookup is separate from the
     client's own, so a DNS-rebinding window remains between the two.
     """
-    if not upstream_protection_enabled():
-        return
-    assert_public_upstream_url(url)
-    hostname = _parse_upstream_hostname(url)
-    if _is_ip_literal_like(hostname):
-        return
-    try:
-        addr_infos = await _getaddrinfo(hostname)
-    except (OSError, UnicodeError, ValueError) as e:
-        raise GatewaySSRFProtectionError(
-            f"Cannot resolve gateway upstream host {hostname!r}: {e}"
-        ) from e
-    for addr_info in addr_infos:
-        _assert_public_ip(addr_info[4][0], hostname)
+    if hostname := _hostname_to_resolve(url):
+        with _reject_unresolvable(hostname):
+            addr_infos = await _getaddrinfo(hostname)
+        for addr_info in addr_infos:
+            _assert_public_ip(addr_info[4][0], hostname)
+
+
+def assert_public_upstream_host_sync(url: str) -> None:
+    """Blocking version of ``assert_public_upstream_host`` for LiteLLM's sync HTTP clients."""
+    if hostname := _hostname_to_resolve(url):
+        with _reject_unresolvable(hostname):
+            addr_infos = _getaddrinfo_sync(hostname)
+        for addr_info in addr_infos:
+            _assert_public_ip(addr_info[4][0], hostname)
 
 
 class SSRFGuardedResolver(AbstractResolver):

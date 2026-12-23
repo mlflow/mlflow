@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 from typing import TYPE_CHECKING, Any, AsyncIterable, Awaitable, Callable
@@ -15,6 +16,7 @@ from mlflow.utils.validation import GATEWAY_DESTINATION_KEYS, GATEWAY_REGION_KEY
 
 if TYPE_CHECKING:
     import httpx
+    from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 
 # Credential selectors can take precedence over configured keys or select credentials from
 # the server's filesystem. They belong to endpoint configuration, never inference payloads.
@@ -58,8 +60,49 @@ async def _assert_public_request(request: httpx.Request) -> None:
     await assert_public_upstream_host(str(request.url))
 
 
+def _assert_public_request_sync(request: httpx.Request) -> None:
+    from mlflow.gateway.ssrf import assert_public_upstream_host_sync
+
+    assert_public_upstream_host_sync(str(request.url))
+
+
+async def _guard_sap_clients() -> AsyncHTTPHandler:
+    """Check every URL, redirects included, that LiteLLM's SAP provider sends a request to.
+
+    LiteLLM offers no way to pass in the clients that fetch the token and the deployment list,
+    so the check is added to the shared clients it uses. It does nothing for requests made
+    while upstream protection is off. Returns the client that sends completions.
+    """
+    import litellm
+    from litellm.llms.custom_httpx.http_handler import (
+        _get_httpx_client,
+        get_async_httpx_client,
+    )
+
+    sync_handlers = (
+        # Fetches the token. Older LiteLLM versions cache this client per event loop, and the
+        # worker threads that LiteLLM runs SAP calls in have none, so look it up in both places.
+        _get_httpx_client(),
+        await asyncio.to_thread(_get_httpx_client),
+        # Fetches the deployment list
+        litellm.module_level_client,
+    )
+    for handler in sync_handlers:
+        request_hooks = handler.client.event_hooks["request"]
+        if _assert_public_request_sync not in request_hooks:
+            request_hooks.append(_assert_public_request_sync)
+
+    # These params match the client LiteLLM looks up when its caller passes none, as its Gemini
+    # `generateContent` bridge does. The handler needs the hooks too: it builds a new client
+    # from them when it retries a failed connection.
+    completion_handler = get_async_httpx_client("sap", params={"ssl_verify": None})
+    completion_handler.event_hooks = {"request": [_assert_public_request]}
+    completion_handler.client.event_hooks = completion_handler.event_hooks
+    return completion_handler
+
+
 async def _call_litellm(func: Callable[..., Awaitable[Any]], /, **kwargs: Any) -> Any:
-    """Call LiteLLM, returning a 502 if ``_assert_public_request`` blocked the request.
+    """Call LiteLLM, returning a 502 if a ``_guard_sap_clients`` hook blocked the request.
 
     LiteLLM wraps errors raised by its HTTP client's hooks in its own exception types, so the
     original error has to be looked up in the exception chain.
@@ -204,9 +247,8 @@ class LiteLLMProvider(BaseProvider):
           only ``api_base`` is validated on write. SAP endpoints carry their token URL and AI
           API URL inside the JSON service key passed as ``api_key``, so both are checked too.
         - SAP completions are posted to the ``deploymentUrl`` that the AI API returns, which is
-          only known inside LiteLLM. SAP calls therefore get a client that checks each request's
-          URL before sending it. Known gap: LiteLLM's Gemini ``generateContent`` bridge drops
-          ``client``, so ``deploymentUrl`` is not checked on the Gemini passthrough routes.
+          only known inside LiteLLM, and any SAP host can redirect. ``_guard_sap_clients``
+          therefore checks each request's URL before it is sent.
         """
         from fastapi import HTTPException
 
@@ -248,12 +290,7 @@ class LiteLLMProvider(BaseProvider):
             except GatewaySSRFProtectionError as e:
                 raise HTTPException(status_code=502, detail=str(e)) from e
         if self.litellm_config.litellm_provider == "sap":
-            from litellm.llms.custom_httpx.http_handler import get_async_httpx_client
-
-            # LiteLLM caches the client by provider and params, so it is reused across requests
-            kwargs["client"] = get_async_httpx_client(
-                "sap", params={"event_hooks": {"request": [_assert_public_request]}}
-            )
+            kwargs["client"] = await _guard_sap_clients()
         return kwargs
 
     async def _chat(self, payload: chat.RequestPayload) -> chat.ResponsePayload:
@@ -664,7 +701,7 @@ class LiteLLMProvider(BaseProvider):
         """Passthrough for Gemini generateContent API."""
         from litellm.google_genai import agenerate_content
 
-        response = await agenerate_content(**kwargs)
+        response = await _call_litellm(agenerate_content, **kwargs)
         return self._response_to_dict(response)
 
     def _passthrough_gemini_stream_generate_content(
@@ -675,7 +712,7 @@ class LiteLLMProvider(BaseProvider):
         async def stream_generator():
             from litellm.google_genai import agenerate_content
 
-            response = await agenerate_content(**kwargs, stream=True)
+            response = await _call_litellm(agenerate_content, **kwargs, stream=True)
             async for chunk in response:
                 yield chunk
 
