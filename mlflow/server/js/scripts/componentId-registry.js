@@ -2518,6 +2518,7 @@ module.exports = {
   // -- mlflow.trace-assessment-schema --
   "mlflow.trace-assessment-schema.answer": "",
   "mlflow.trace-assessment-schema.comment": "",
+  "mlflow.trace-assessment-schema.create-question": "",
   "mlflow.trace-assessment-schema.load-error": "",
   "mlflow.trace-assessment-schema.picker": "",
   "mlflow.trace-assessment-schema.reset": "",
