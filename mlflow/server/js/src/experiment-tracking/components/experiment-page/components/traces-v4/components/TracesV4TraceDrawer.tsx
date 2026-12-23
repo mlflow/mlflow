@@ -276,7 +276,7 @@ export const TracesV4TraceDrawer = ({
     isLoading: isCounterpartLoading,
     error: counterpartError,
   } = useGetTrace(counterpartTraceId ?? '', undefined, counterpartInfo);
-  const invalidateComparedTrace = (id?: string) => {
+  const invalidateDrawerTrace = (id?: string) => {
     const writtenTraceId =
       counterpartTraceData && getModelTraceId(counterpartTraceData) === id ? counterpartTraceId : traceId;
     if (writtenTraceId) {
@@ -553,7 +553,7 @@ export const TracesV4TraceDrawer = ({
           <ModelTraceExplorerPreferencesProvider>
             <ModelTraceExplorerUpdateTraceContextProvider
               modelTraceInfo={traceForExplorer.info}
-              invalidateTraceQuery={isComparisonMode ? invalidateComparedTrace : undefined}
+              invalidateTraceQuery={invalidateDrawerTrace}
               // Surfaces the Edit/Add-tags button next to the header's Tags field. `showTagAssignmentModal`
               // takes `ModelTrace['info']`, so the header's own trace info flows straight to the modal —
               // the modal edits exactly the trace shown. Gate on the shown trace being editable V3 info
