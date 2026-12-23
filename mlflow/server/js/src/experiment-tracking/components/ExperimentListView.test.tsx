@@ -176,7 +176,9 @@ test('renames the selected row and keeps the dialog open if the server rejects t
     .mockRejectedValueOnce(new Error('This name is already taken'))
     .mockResolvedValue({});
   mountComponent({
-    experiments: [Fixtures.createExperiment({ experimentId: '1', name: 'Training', allowedActions: ['RENAME'] })],
+    experiments: [
+      { ...Fixtures.createExperiment({ experimentId: '1', name: 'Training' }), allowedActions: ['RENAME'] },
+    ],
     filterBySearch: true,
   });
 
@@ -203,7 +205,7 @@ test('edits the row description and invalidates the experiment list', async () =
   const setExperimentTag = jest.spyOn(MlflowService, 'setExperimentTag').mockResolvedValue({});
   mountComponent({
     experiments: [
-      Fixtures.createExperiment({ experimentId: '1', name: 'Training', allowedActions: ['MODIFIY_PERMISSION'] }),
+      { ...Fixtures.createExperiment({ experimentId: '1', name: 'Training' }), allowedActions: ['MODIFIY_PERMISSION'] },
     ],
     filterBySearch: true,
   });
@@ -224,7 +226,9 @@ test('edits the row description and invalidates the experiment list', async () =
 test('opens the existing delete confirmation for the row', async () => {
   const user = userEvent.setup();
   mountComponent({
-    experiments: [Fixtures.createExperiment({ experimentId: '1', name: 'Training', allowedActions: ['DELETE'] })],
+    experiments: [
+      { ...Fixtures.createExperiment({ experimentId: '1', name: 'Training' }), allowedActions: ['DELETE'] },
+    ],
     filterBySearch: true,
   });
 
