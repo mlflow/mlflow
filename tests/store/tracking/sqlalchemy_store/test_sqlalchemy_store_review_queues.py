@@ -1250,6 +1250,19 @@ def test_auto_assign_queue_wide_validates_targets_and_candidates(store):
     with pytest.raises(MlflowException, match="must belong"):
         store.auto_assign_review_queue_items(queue.queue_id, **kwargs, candidates=["amy", "zoe"])
 
+    for validate_only in (True, False):
+        with pytest.raises(MlflowException, match="item_ids.*non-empty") as exc:
+            store.auto_assign_review_queue_items(
+                queue.queue_id, **kwargs, item_ids=[], validate_only=validate_only
+            )
+        _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+        with pytest.raises(MlflowException, match="too few eligible reviewers") as exc:
+            store.auto_assign_review_queue_items(
+                queue.queue_id, **kwargs, candidates=[], validate_only=validate_only
+            )
+        _assert_error_code(exc, INVALID_PARAMETER_VALUE)
+
+    assert all(not item.assignees for item in store.list_review_queue_items(queue.queue_id))
     items = store.auto_assign_review_queue_items(
         queue.queue_id, **kwargs, candidates=["Bob", "amy"]
     )

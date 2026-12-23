@@ -3722,7 +3722,9 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
         queue_a = workspace_tracking_store.create_review_queue(
             exp_a_id, name="triage", queue_type="custom", users=["alice"]
         )
-        workspace_tracking_store.add_items_to_review_queue(queue_a.queue_id, item_ids=["tr-a"])
+        workspace_tracking_store.add_items_to_review_queue(
+            queue_a.queue_id, item_ids=["tr-a", "tr-pending"]
+        )
         workspace_tracking_store.set_review_queue_item_assignees(
             queue_a.queue_id, item_id="tr-a", assignees=["alice"]
         )
@@ -3754,6 +3756,15 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
             workspace_tracking_store.set_review_queue_item_assignees(
                 queue_a.queue_id, item_id="tr-a", assignees=[]
             )
+        for validate_only in (True, False):
+            with pytest.raises(MlflowException, match="not found") as exc:
+                workspace_tracking_store.auto_assign_review_queue_items(
+                    queue_a.queue_id,
+                    strategy="round_robin",
+                    assignees_per_item=1,
+                    validate_only=validate_only,
+                )
+            assert exc.value.error_code == "RESOURCE_DOES_NOT_EXIST"
         with workspace_tracking_store.ManagedSessionMaker() as session:
             assignments = workspace_tracking_store._get_query(session, SqlReviewQueueItemAssignee)
             assert not assignments.all()
@@ -3767,7 +3778,10 @@ def test_review_queues_are_workspace_scoped(workspace_tracking_store):
         assert intact.queue_id == queue_a.queue_id
         assert intact.users == ["alice"]
         items = workspace_tracking_store.list_review_queue_items(queue_a.queue_id)
-        assert {item.item_id: item.assignees for item in items} == {"tr-a": ["alice"]}
+        assert {item.item_id: item.assignees for item in items} == {
+            "tr-a": ["alice"],
+            "tr-pending": [],
+        }
 
         # Within-workspace list resolves queue A via the experiment join only.
         listed = workspace_tracking_store.list_review_queues(exp_a_id)

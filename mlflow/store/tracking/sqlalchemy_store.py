@@ -7127,7 +7127,7 @@ class SqlAlchemyStore(
             or not 1 <= assignees_per_item <= 5
         ):
             raise MlflowException.invalid_parameter_value("Assignees per item must be from 1 to 5.")
-        if item_ids is not None and item_ids != []:
+        if item_ids is not None:
             item_ids = validate_item_ids_for_attach(item_ids)
             if len(item_ids) > 100:
                 raise MlflowException.invalid_parameter_value("Select at most 100 items.")
@@ -7140,7 +7140,7 @@ class SqlAlchemyStore(
                 )
             queue_id = queue.queue_id
             members = self._load_users_by_queue(session, [queue_id])[queue_id]
-            candidates = normalize_users(candidates) or members
+            candidates = members if candidates is None else normalize_users(candidates)
             if set(candidates).difference(members):
                 raise MlflowException.invalid_parameter_value(
                     "Candidates must belong to the review queue."
@@ -7154,7 +7154,7 @@ class SqlAlchemyStore(
             assignee = SqlReviewQueueItemAssignee
             pending = str(ReviewStatus.PENDING)
             in_queue = session.query(item).filter(item.queue_id == queue_id)
-            if item_ids:
+            if item_ids is not None:
                 rows = in_queue.filter(item.item_id.in_(item_ids)).all()
                 by_id = {row.item_id: row for row in rows}
                 if missing := [item_id for item_id in item_ids if item_id not in by_id]:
