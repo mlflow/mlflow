@@ -174,7 +174,7 @@ describe('ExperimentLoggedModelDetailsArtifacts integration test', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Training run' }));
     expect(await screen.findByText('training.log')).toBeVisible();
-    expect(screen.getByText('requirements.txt')).toBeVisible();
+    expect(screen.getByText('this is text file content of requirements.txt')).toBeVisible();
     expect(listRun).toHaveBeenCalledWith(expect.objectContaining({ run_uuid: 'source-run' }));
   });
 
