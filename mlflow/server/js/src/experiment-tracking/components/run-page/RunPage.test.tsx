@@ -315,9 +315,7 @@ describe('RunPage (GraphQL API)', () => {
   test('Properly fetch and display basic data', async () => {
     mountComponent();
 
-    await waitFor(() => {
-      expect(screen.getByText('test run')).toBeInTheDocument();
-    });
+    expect(await screen.findByRole('heading', { name: 'test run' })).toBeInTheDocument();
 
     // Tags:
     expect(screen.getByText('test-tag-a')).toBeInTheDocument();
@@ -390,9 +388,7 @@ describe('RunPage (GraphQL API)', () => {
 
     mountComponent();
 
-    await waitFor(() => {
-      expect(screen.getByText('test run')).toBeInTheDocument();
-    });
+    expect(await screen.findByRole('heading', { name: 'test run' })).toBeInTheDocument();
 
     // For ongoing runs, duration row should be present but empty
     const durationRow = screen.getByTestId('key-value-Duration');
