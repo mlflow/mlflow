@@ -1,13 +1,18 @@
+import asyncio
 import re
+import threading
 import time
-from contextlib import asynccontextmanager
+from collections.abc import Callable
+from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
-from typing import Any, AsyncGenerator
+from typing import Any, AsyncGenerator, TypeVar
 from urllib.parse import unquote, urlparse, urlunparse
 
 from mlflow.environment_variables import MLFLOW_GATEWAY_ROUTE_TIMEOUT_SECONDS
 from mlflow.gateway.constants import MLFLOW_GATEWAY_AUTH_HEADER
 from mlflow.utils.uri import append_to_uri_path
+
+_T = TypeVar("_T")
 
 # data:<mime>;base64,<payload> — the only image_url form the judge image tool emits.
 _DATA_URL_RE = re.compile(r"^data:(?P<mime>[^;]+);base64,(?P<data>.*)$", re.DOTALL)
@@ -38,6 +43,41 @@ provider_call_duration_ms: ContextVar[float] = ContextVar("provider_call_duratio
 # Request gzip/deflate only so upstream never sends Brotli; aiohttp fails to decode
 # Content-Encoding: br without the optional brotli package.
 SUPPORTED_ACCEPT_ENCODING = "gzip, deflate, identity"
+
+
+async def run_tracked_call_in_thread(
+    call: Callable[[], _T], *, on_cancel: Callable[[_T | None], None] | None = None
+) -> _T:
+    """Skip queued calls on cancellation, but let running calls finish recording usage."""
+    lock = threading.Lock()
+    started = False
+    cancelled = False
+
+    def run():
+        nonlocal started
+        # The executor may have dequeued this job before cancellation reaches the worker.
+        with lock:
+            if cancelled:
+                raise asyncio.CancelledError
+            started = True
+        return call()
+
+    task = asyncio.create_task(asyncio.to_thread(run))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        with lock:
+            cancelled = True
+        result = None
+        if started:
+            # A late worker failure must not replace cancellation or trigger a fallback.
+            with suppress(Exception):
+                result = await task
+        else:
+            task.cancel()
+        if on_cancel is not None:
+            on_cancel(result)
+        raise
 
 
 @asynccontextmanager
