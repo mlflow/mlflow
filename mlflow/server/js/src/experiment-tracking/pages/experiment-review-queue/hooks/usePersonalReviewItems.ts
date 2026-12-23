@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 
 import { useQueries } from '@databricks/web-shared/query-client';
 
-import { isQueueMember } from '../queuePermissions';
+import { isQueueMember, isReviewItemAvailable } from '../queuePermissions';
 import type { ReviewQueue, ReviewQueueItem } from '../types';
 import { buildReviewQueueItemsQuery } from './useListReviewQueueItemsQuery';
 
@@ -18,10 +18,12 @@ export const getPersonalReviewItemKey = (item: ReviewQueueItem) => `${item.queue
 export const usePersonalReviewItems = ({
   queues,
   reviewer,
+  authAvailable,
   enabled,
 }: {
   queues: ReviewQueue[];
   reviewer: string;
+  authAvailable: boolean;
   enabled: boolean;
 }) => {
   const sourceQueues = useMemo(
@@ -31,27 +33,23 @@ export const usePersonalReviewItems = ({
   const queries = useQueries({
     queries: sourceQueues.map((queue) => buildReviewQueueItemsQuery({ queueId: queue.queue_id })),
   });
+  const toRows = useCallback(
+    (queue: ReviewQueue, items: ReviewQueueItem[]) =>
+      items
+        .filter((item) => isReviewItemAvailable(item, reviewer, authAvailable))
+        .map((item) => ({ key: getPersonalReviewItemKey(item), item, queue })),
+    [reviewer, authAvailable],
+  );
   const rows = useMemo(
-    () =>
-      sourceQueues.flatMap((queue, index) =>
-        (queries[index]?.data?.items ?? []).map((item) => ({
-          key: getPersonalReviewItemKey(item),
-          item,
-          queue,
-        })),
-      ),
-    [queries, sourceQueues],
+    () => sourceQueues.flatMap((queue, index) => toRows(queue, queries[index]?.data?.items ?? [])),
+    [queries, sourceQueues, toRows],
   );
   const refetchRows = useCallback(async () => {
     const results = await Promise.all(queries.map((query) => query.refetch()));
     return sourceQueues.flatMap((queue, index) =>
-      (results[index]?.data?.items ?? queries[index]?.data?.items ?? []).map((item) => ({
-        key: getPersonalReviewItemKey(item),
-        item,
-        queue,
-      })),
+      toRows(queue, results[index]?.data?.items ?? queries[index]?.data?.items ?? []),
     );
-  }, [queries, sourceQueues]);
+  }, [queries, sourceQueues, toRows]);
 
   return {
     sourceQueues,

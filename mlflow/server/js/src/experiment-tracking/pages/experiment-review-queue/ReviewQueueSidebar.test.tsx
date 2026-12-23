@@ -6,16 +6,15 @@ import { DesignSystemProvider } from '@databricks/design-system';
 import { IntlProvider } from '@databricks/i18n';
 
 import { ReviewQueueSidebar } from './ReviewQueueSidebar';
-import type { ReviewQueue } from './types';
+import type { ReviewQueue, ReviewQueueItem } from './types';
 
 let mockAuthAvailable = true;
 jest.mock('../../../account/hooks', () => ({
   useIsAuthAvailable: () => mockAuthAvailable,
 }));
-// The pending-count fetch is irrelevant to visibility/sorting/greying; return no
-// results so every count renders blank.
+let mockGammaItems: Pick<ReviewQueueItem, 'status' | 'assignees'>[] = [];
 jest.mock('@databricks/web-shared/query-client', () => ({
-  useQueries: () => [],
+  useQueries: () => [undefined, undefined, { data: { items: mockGammaItems } }],
 }));
 
 const queue = (overrides: Partial<ReviewQueue>): ReviewQueue => ({
@@ -66,6 +65,24 @@ describe('ReviewQueueSidebar', () => {
     const beta = screen.getByText('Beta').closest('div');
     expect(beta?.getAttribute('aria-disabled')).toBe('true');
     expect(beta?.getAttribute('role')).toBeNull();
+  });
+
+  it.each([true, false])('counts only available pending items in My reviews (auth: %s)', (authAvailable) => {
+    mockAuthAvailable = authAvailable;
+    mockGammaItems = [
+      { status: 'COMPLETE', assignees: ['alice'] },
+      { status: 'PENDING', assignees: ['bob'] },
+    ];
+    try {
+      renderSidebar();
+      expect(screen.getByRole('button', { name: /Gamma/ })).toHaveTextContent('1');
+      expect(screen.getByRole('button', { name: /^alice/ })).toHaveTextContent(
+        authAvailable ? /^alice\s*alice$/ : /1$/,
+      );
+    } finally {
+      mockAuthAvailable = true;
+      mockGammaItems = [];
+    }
   });
 
   it('shows the owner column and the My-queues filter on an auth server', () => {

@@ -37,7 +37,14 @@ import { useUpdateReviewQueueMutation } from './hooks/useUpdateReviewQueueMutati
 import { useRemoveItemsFromReviewQueueMutation } from './hooks/useRemoveItemsFromReviewQueueMutation';
 import { DEFAULT_REVIEWER, displayUser, useIsReviewerResolved, useReviewer } from './hooks/useReviewer';
 import { useSetReviewQueueItemStatusMutation } from './hooks/useSetReviewQueueItemStatusMutation';
-import { canDeleteQueue, canManageQueue, canRemoveQueueItems, isQueueMember, sameUser } from './queuePermissions';
+import {
+  canDeleteQueue,
+  canManageQueue,
+  canRemoveQueueItems,
+  isQueueMember,
+  isReviewItemAvailable,
+  sameUser,
+} from './queuePermissions';
 import { getReviewQueueCreateCustomViewUrl } from './reviewQueueCustomViewNavigation';
 import { useHeaderVisibility } from '../experiment-page-tabs/ExperimentPageHeaderVisibilityContext';
 import type { ReviewQueueItem, ReviewStatus } from './types';
@@ -166,6 +173,7 @@ const ExperimentReviewQueuePage = () => {
   const personalReview = usePersonalReviewItems({
     queues: personalQueues,
     reviewer,
+    authAvailable,
     enabled: myReviewsSelected,
   });
   useEffect(() => {
@@ -202,8 +210,7 @@ const ExperimentReviewQueuePage = () => {
   const isAssignedToSelectedQueue = !!selectedQueue && (selectedQueue.users ?? []).some((u) => sameUser(u, reviewer));
   const canReviewSelectedQueue = !authAvailable || (canEdit && isAssignedToSelectedQueue);
   const isAvailableForReview = useCallback(
-    (item: ReviewQueueItem) =>
-      !authAvailable || !item.assignees?.length || item.assignees.some((user) => sameUser(user, reviewer)),
+    (item: ReviewQueueItem) => isReviewItemAvailable(item, reviewer, authAvailable),
     [authAvailable, reviewer],
   );
   const handleAssignSelf =
@@ -472,9 +479,7 @@ const ExperimentReviewQueuePage = () => {
     const rows = personalReview.rows
       .filter((row) => isInPersonalReviewSource(row.item, source))
       .sort((a, b) => byTraceNewest(a.item, b.item));
-    const first =
-      rows.find((row) => row.item.status === 'PENDING' && isAvailableForReview(row.item)) ??
-      rows.find((row) => row.item.status !== 'PENDING');
+    const first = rows.find((row) => row.item.status === 'PENDING') ?? rows[0];
     setReviewSource(source, { openItemId: first?.key ?? null });
   };
   const personalSourceFilter: ReviewSourceFilterProps = {
@@ -494,10 +499,9 @@ const ExperimentReviewQueuePage = () => {
   const resolveNextPersonalItem = async (candidates: ReviewQueueItem[]) => {
     const latestRows = await personalReview.refetchRows();
     const latestByKey = new Map(latestRows.map((row) => [row.key, row.item]));
-    const next = candidates.find((candidate) => {
-      const latest = latestByKey.get(getPersonalReviewItemKey(candidate));
-      return latest?.status === 'PENDING' && isAvailableForReview(latest);
-    });
+    const next = candidates.find(
+      (candidate) => latestByKey.get(getPersonalReviewItemKey(candidate))?.status === 'PENDING',
+    );
     return { nextItemKey: next ? getPersonalReviewItemKey(next) : undefined };
   };
 
