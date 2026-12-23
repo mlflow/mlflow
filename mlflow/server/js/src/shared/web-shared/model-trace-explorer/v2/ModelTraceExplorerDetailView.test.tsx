@@ -25,6 +25,8 @@ jest.mock('../graph-view/GraphViewWorkflowCanvas', () => ({
   ),
 }));
 
+HTMLElement.prototype.scrollIntoView = jest.fn();
+
 const renderExplorer = (
   enableGraphView = true,
   traceProps: Pick<
