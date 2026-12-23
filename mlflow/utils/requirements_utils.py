@@ -547,14 +547,12 @@ def _strip_local_version_label(version):
     Args:
         version: A version string to strip.
     """
-
-    class IgnoreLocal(Version):
-        @property
-        def local(self):
-            return None
-
     try:
-        return str(IgnoreLocal(version))
+        # NB: Use `Version.public` rather than overriding the `local` property on a `Version`
+        # subclass. `Version.__str__` reads the private `_local` attribute, not the public
+        # property, so an override is silently ignored on packaging >= 26 and the local version
+        # label survives.
+        return Version(version).public
     except InvalidVersion:
         return version
 
