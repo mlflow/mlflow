@@ -199,7 +199,7 @@ export const FocusedReview = ({
   resolveNextPendingItem?: (candidates: ReviewQueueItem[]) => Promise<{ nextItemKey?: string }>;
 }) => {
   const intl = useIntl();
-  const { createReviewAssessmentAsync, isCreatingAssessment } = useCreateReviewAssessmentMutation();
+  const { createReviewAssessmentAsync } = useCreateReviewAssessmentMutation();
 
   // Telemetry: count reviews (feedback) submitted from the UI. Fired after the
   // assessment writes succeed, so failed submits don't inflate the metric.
@@ -215,6 +215,8 @@ export const FocusedReview = ({
   const { data: traceData, isLoading: traceLoading } = useGetTracesById([item.item_id]);
   const trace = traceData[0];
   const [showFullTrace, setShowFullTrace] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitInFlight = useRef(false);
   const hasLeftReview = useRef(false);
   useLayoutEffect(() => {
     hasLeftReview.current = false;
@@ -357,7 +359,7 @@ export const FocusedReview = ({
     // against a still-refetching snapshot (e.g. reopen-and-resubmit before the
     // post-write refetch lands) could miss the prior and leave two live
     // assessments for one question. Wait for the query to settle first.
-    if (priorAnswersFetching) {
+    if (priorAnswersFetching || submitInFlight.current) {
       return;
     }
     // Auto-submit passes the just-picked value directly, since the answer state
@@ -384,10 +386,11 @@ export const FocusedReview = ({
     if (answered.length === 0) {
       return;
     }
+    submitInFlight.current = true;
+    setIsSubmitting(true);
     try {
-      // Write the answers, then mark complete. Status is advanced only if every
-      // write succeeds, so a partial failure leaves the trace pending for retry.
-      await Promise.all(
+      // Keep the review locked until every write settles, including on partial failure.
+      const results = await Promise.allSettled(
         answered.map((s) =>
           createReviewAssessmentAsync({
             traceId: item.item_id,
@@ -400,6 +403,10 @@ export const FocusedReview = ({
           }),
         ),
       );
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure?.status === 'rejected') {
+        throw failure.reason;
+      }
       // Telemetry: a review (feedback) was submitted from the UI. Covers the
       // explicit Submit, the single Pass/Fail auto-submit, and the edit-in-place
       // re-save — all of which land here after the writes succeed.
@@ -440,6 +447,9 @@ export const FocusedReview = ({
       }
     } catch (e) {
       showSubmitError(e);
+    } finally {
+      submitInFlight.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -727,13 +737,12 @@ export const FocusedReview = ({
                             canReview &&
                             autoSubmitSchema?.schema_id === schema.schema_id &&
                             !isTerminal &&
-                            !isCreatingAssessment &&
                             !isSettingStatus
                           ) {
                             submitAnswersAndComplete({ [schema.name]: value });
                           }
                         }}
-                        disabled={isDeclined || !canReview}
+                        disabled={isDeclined || !canReview || isSubmitting}
                         componentId={`${CID}.question`}
                         label={schema.name}
                         instruction={schema.instruction}
@@ -744,7 +753,7 @@ export const FocusedReview = ({
                           rows={2}
                           value={rationaleFor(schema.name)}
                           onChange={(e) => setRationale(schema.name, e.target.value)}
-                          disabled={isDeclined || !canReview}
+                          disabled={isDeclined || !canReview || isSubmitting}
                           placeholder={intl.formatMessage({
                             defaultMessage: 'Rationale (optional)',
                             description: 'Review focused view: free-form rationale placeholder',
@@ -822,7 +831,7 @@ export const FocusedReview = ({
               {isTerminal && (
                 <Button
                   componentId={`${CID}.reopen`}
-                  disabled={isSettingStatus || !canReview}
+                  disabled={isSubmitting || isSettingStatus || !canReview}
                   onClick={() => handleSetStatus('PENDING')}
                 >
                   <FormattedMessage
@@ -836,7 +845,7 @@ export const FocusedReview = ({
                   componentId={`${CID}.complete`}
                   type="primary"
                   disabled={
-                    isCreatingAssessment ||
+                    isSubmitting ||
                     isSettingStatus ||
                     !canReview ||
                     answeredCount === 0 ||
@@ -844,7 +853,7 @@ export const FocusedReview = ({
                     hasClearedPriorAnswer ||
                     (isComplete && !hasEdits)
                   }
-                  loading={isCreatingAssessment || isSettingStatus}
+                  loading={isSubmitting || isSettingStatus}
                   onClick={() => submitAnswersAndComplete()}
                 >
                   {isComplete ? (

@@ -257,6 +257,7 @@ export const ModelTraceExplorerDrawer = ({
   const { openAssistant: openCustomViewAssistant } = useCustomViewAssistantConnector();
   const customViewDefinition = useOptionalCustomViewDefinition();
   const [showDatasetModal, setShowDatasetModal] = useState(false);
+  const [isReviewQueueDialogOpen, setIsReviewQueueDialogOpen] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(true);
   const [isSearchVisible, setSearchVisible] = useState(false);
   const [isFlagForReviewDropdownOpen, setIsFlagForReviewDropdownOpen] = useState(false);
@@ -571,6 +572,9 @@ export const ModelTraceExplorerDrawer = ({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
+      if (isReviewQueueDialogOpen) {
+        return;
+      }
       if (isNewEvalRunsUi && (!isDrawerOpen || isClosingRef.current)) {
         return;
       }
@@ -620,6 +624,7 @@ export const ModelTraceExplorerDrawer = ({
       }
     },
     [
+      isReviewQueueDialogOpen,
       isPreviousAvailable,
       isNextAvailable,
       selectPreviousEval,
@@ -743,6 +748,7 @@ export const ModelTraceExplorerDrawer = ({
             selectedTraceInfos: [traceInfo],
             experimentId,
             open: isFlagForReviewDropdownOpen,
+            onDialogOpenChange: setIsReviewQueueDialogOpen,
             onOpenChange: (open) => {
               setIsFlagForReviewDropdownOpen(open);
               setIsFlagForReviewTooltipOpen(false);

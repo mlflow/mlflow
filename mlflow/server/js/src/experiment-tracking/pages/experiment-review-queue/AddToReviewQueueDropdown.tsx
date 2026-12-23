@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Alert,
@@ -74,6 +74,7 @@ export const AddToReviewQueueDropdown = ({
   children,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
+  onDialogOpenChange,
   popoverAlign = 'end',
   notify = undefined,
 }: {
@@ -82,6 +83,7 @@ export const AddToReviewQueueDropdown = ({
   children: React.ReactNode;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onDialogOpenChange?: (open: boolean) => void;
   popoverAlign?: 'start' | 'end';
   notify?: TracesV4NotifyApi;
 }) => {
@@ -209,6 +211,14 @@ export const AddToReviewQueueDropdown = ({
       canManageQueue(queue, reviewer, canManage, canEdit),
   );
   const assignmentQueue = assignableAttachments.find((queue) => queue.queue_id === queueToAssign);
+  const isDialogOpen = Boolean(assignmentQueue) || createOpen;
+  useLayoutEffect(() => {
+    if (isDialogOpen && onDialogOpenChange) {
+      onDialogOpenChange(true);
+      return () => onDialogOpenChange(false);
+    }
+    return undefined;
+  }, [isDialogOpen, onDialogOpenChange]);
 
   // USER queues (including the `default` catch-all) present every experiment
   // schema, so they are assignable as soon as the experiment has a question.
