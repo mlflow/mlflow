@@ -57,6 +57,7 @@ export const RunEvaluationButton = ({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { displayMap, templateOptions } = useTemplateOptions(ScorerEvaluationScope.TRACES);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [showSetup, setShowSetup] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [selectedTraceIds, setSelectedTraceIds] = useState<string[]>([]);
@@ -197,6 +198,7 @@ export const RunEvaluationButton = ({
   return (
     <>
       <Button
+        ref={triggerRef}
         componentId="mlflow.eval-runs.start-run-button"
         {...(isPageAction ? {} : { icon: <ChartLineIcon /> })}
         type="primary"
@@ -217,7 +219,10 @@ export const RunEvaluationButton = ({
       {showSetup && (
         <EvaluationSetupDialog
           experimentId={experimentId}
-          onClose={() => setShowSetup(false)}
+          onClose={() => {
+            setShowSetup(false);
+            triggerRef.current?.focus();
+          }}
           onEvaluateTraces={() => {
             setShowSetup(false);
             setIsOpen(true);

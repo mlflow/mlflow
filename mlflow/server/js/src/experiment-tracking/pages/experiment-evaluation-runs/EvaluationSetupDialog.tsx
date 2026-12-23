@@ -3,6 +3,7 @@ import { CopyButton } from '@mlflow/mlflow/src/shared/building_blocks/CopyButton
 import { CodeSnippet } from '@mlflow/mlflow/src/shared/web-shared/snippet';
 import { useState } from 'react';
 import { FormattedMessage } from 'react-intl';
+import { useTrackingSnippetConnection } from '../../../common/utils/trackingSnippetConnection';
 import { getDatasetCodeSnippet } from './evaluationCodeSnippets';
 
 export const EvaluationSetupDialog = ({
@@ -16,7 +17,8 @@ export const EvaluationSetupDialog = ({
 }) => {
   const { theme } = useDesignSystemTheme();
   const [showCode, setShowCode] = useState(false);
-  const code = showCode ? getDatasetCodeSnippet(experimentId) : '';
+  const connection = useTrackingSnippetConnection();
+  const code = showCode ? getDatasetCodeSnippet(experimentId, undefined, connection) : '';
 
   return (
     <Modal

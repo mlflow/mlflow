@@ -123,20 +123,28 @@ describe('RunEvaluationButton', () => {
 
   it('shows copyable Python for the current experiment and resets the chooser on close', async () => {
     renderButton('exp-7', true);
-    await user.click(screen.getByRole('button', { name: 'Run evaluation' }));
+    const launcher = screen.getByRole('button', { name: 'Run evaluation' });
+    await user.click(launcher);
     await user.click(screen.getByRole('button', { name: 'Use code' }));
 
     const codeDialog = await screen.findByRole('dialog', { name: 'Run evaluation with Python' });
     expect(codeDialog).toHaveTextContent('mlflow.set_experiment(experiment_id="exp-7")');
     await user.click(screen.getByRole('button', { name: 'Copy' }));
-    expect(await navigator.clipboard.readText()).toContain('mlflow.set_experiment(experiment_id="exp-7")');
+    const copied = await navigator.clipboard.readText();
+    expect(copied).toContain(`mlflow.set_tracking_uri("${window.location.origin}")`);
+    expect(copied).toContain('mlflow.set_experiment(experiment_id="exp-7")');
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('dialog', { name: 'Run evaluation with Python' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Run evaluation' }));
+    expect(launcher).toHaveFocus();
+
+    await user.click(launcher);
     expect(await screen.findByRole('dialog', { name: 'Set up an evaluation' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('dialog', { name: 'Set up an evaluation' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Use code' }));
+    await screen.findByRole('dialog', { name: 'Run evaluation with Python' });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Run evaluation with Python' })).not.toBeInTheDocument();
+    expect(launcher).toHaveFocus();
   });
 
   it('opens straight into the trace eval flow (no tabs, no code-snippet content)', async () => {
