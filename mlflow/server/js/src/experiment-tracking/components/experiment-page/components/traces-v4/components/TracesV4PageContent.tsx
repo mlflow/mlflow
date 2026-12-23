@@ -64,7 +64,8 @@ import { useSlashFocusSearch } from '@mlflow/mlflow/src/experiment-tracking/page
 import { isAssessmentColumnId } from '../utils/assessmentColumns';
 import { parseSessionHierarchyLevels, parseSessionPath } from '../utils/sessionHierarchy';
 import { isCustomTraceColumnId } from '../utils/customColumns';
-import { validateMetadataFilters } from '../utils/filterModel';
+import { useServerInfo } from '@mlflow/mlflow/src/experiment-tracking/hooks/useServerInfo';
+import { useMlflowTraceFilterFields, validateMetadataFilters } from '../utils/filterModel';
 import { useTracesV4Controller } from '../hooks/useTracesV4Controller';
 import { useTracesV4Density } from '../hooks/useTracesV4Density';
 import { useTracesV4Notifications } from '../hooks/useTracesV4Notifications';
@@ -427,8 +428,11 @@ const TracesV4PageContentBody = ({
   // Saved views (dirty model): the hook reads/writes view tags, restores a view's columns + order into
   // the user's own store on open, and reports whether the live table has diverged (dirty) so the Views
   // menu can offer Overwrite / Reset. No read-only preview — the table always renders the real columns.
+  const { data: serverInfo } = useServerInfo();
+  const previewRegexSupported = serverInfo?.trace_search_regex_supported ?? false;
   const savedViews = useTracesV4SavedViews({
     experimentId,
+    previewRegexSupported,
     visibleColumns: effectiveVisibleColumns,
     filterModel,
     setColumns: columns.setColumns,
@@ -761,6 +765,7 @@ const TracesV4PageContentBody = ({
   // The new evaluation runs UI replaces the search box and the Filters button with one search that
   // shows the applied filters as pills and turns typed queries into filters.
   const unifiedSearchEnabled = shouldEnableNewEvalRunsUi();
+  const filterFields = useMlflowTraceFilterFields(assessments.candidateNames, page.traces, { previewRegexSupported });
   const unifiedSearch = useTracesV4UnifiedSearch({
     filterModel,
     setFilterModel: controller.setFilterModel,
@@ -793,6 +798,7 @@ const TracesV4PageContentBody = ({
     onResetColumns: resetColumns,
     columnOrder: columnOrder.columnOrder,
     onReorderColumn: columnOrder.reorderColumn,
+    filterFields,
     assessmentColumns: assessments,
     customColumns,
     sort: url.sort,
@@ -912,6 +918,7 @@ const TracesV4PageContentBody = ({
           expandSearch: true,
           searchMinimumWidth: unifiedSearch.searchMinimumWidth,
           searchControl: unifiedSearch.renderSearchControl({
+            filterFields,
             renderFilterEditor: toolbarSlots.renderFilterEditor,
             traces: page.traces,
             inputRef: searchInputRef,

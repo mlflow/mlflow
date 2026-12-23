@@ -1774,7 +1774,10 @@ class SearchTraceUtils(SearchUtils):
     Utility class for searching traces.
     """
 
+    TRACE_PREVIEW_ATTRIBUTES = {"request": "request_preview", "response": "response_preview"}
+
     VALID_SEARCH_ATTRIBUTE_KEYS = {
+        *TRACE_PREVIEW_ATTRIBUTES,
         "request_id",
         "timestamp",
         "timestamp_ms",
@@ -1920,6 +1923,15 @@ class SearchTraceUtils(SearchUtils):
         if not filter_string:
             return traces
         parsed = cls.parse_search_filter_for_search_traces(filter_string)
+        if any(
+            clause["type"] == cls._ATTRIBUTE_IDENTIFIER
+            and clause["key"] in cls.TRACE_PREVIEW_ATTRIBUTES.values()
+            and clause["comparator"].upper() == "RLIKE"
+            for clause in parsed
+        ):
+            raise MlflowException.invalid_parameter_value(
+                "RLIKE filters on trace request and response require a SQL-backed tracking store."
+            )
 
         def trace_matches(trace):
             return all(cls._does_trace_match_clause(trace, s) for s in parsed)
@@ -2019,6 +2031,8 @@ class SearchTraceUtils(SearchUtils):
         elif key in cls.SEARCH_KEY_TO_SPAN:
             parsed["type"] = cls._SPAN_IDENTIFIER
             parsed["key"] = cls.SEARCH_KEY_TO_SPAN[key]
+        elif key in cls.TRACE_PREVIEW_ATTRIBUTES and parsed["type"] == cls._ATTRIBUTE_IDENTIFIER:
+            parsed["key"] = cls.TRACE_PREVIEW_ATTRIBUTES[key]
         elif key in cls.SEARCH_KEY_TO_ATTRIBUTE:
             parsed["key"] = cls.SEARCH_KEY_TO_ATTRIBUTE[key]
         return parsed
@@ -2298,7 +2312,7 @@ class SearchTraceUtils(SearchUtils):
         elif identifier_type == cls._ATTRIBUTE_IDENTIFIER:
             is_trace_name = cls.SEARCH_KEY_TO_TAG.get(key.lower()) == TraceTagKey.TRACE_NAME
             if token.ttype in cls.STRING_VALUE_TYPES or isinstance(token, Identifier):
-                if is_trace_name:
+                if is_trace_name or key in cls.TRACE_PREVIEW_ATTRIBUTES:
                     return cls._parse_trace_filter_literal(token.value)
                 return cls._strip_quotes(token.value, expect_quoted_value=True)
             elif isinstance(token, Parenthesis):

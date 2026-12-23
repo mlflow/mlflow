@@ -139,7 +139,7 @@ export const useMlflowTraceFilterFields = (
   assessmentNames: string[] = [],
   /** Rows on the current page, used for value suggestions with the new evaluation runs UI. */
   traces?: ModelTraceInfoV3[],
-  includeScorerRationale = false,
+  { includeScorerRationale = false, previewRegexSupported = false } = {},
 ): FilterFieldDef[] => {
   const intl = useIntl();
   const enhanced = shouldEnableNewEvalRunsUi();
@@ -161,6 +161,9 @@ export const useMlflowTraceFilterFields = (
     [assessmentNames, traceSuggestions],
   );
   return useMemo(() => {
+    const previewOperators = previewRegexSupported
+      ? [FilterOp.CONTAINS, FilterOp.RLIKE, FilterOp.EQUALS]
+      : [FilterOp.CONTAINS, FilterOp.EQUALS];
     const scalarValueInput = (field: keyof TraceFilterSuggestions['values']) =>
       enhanced
         ? { valueInput: 'combobox' as const, options: traceSuggestions?.values[field] ?? [] }
@@ -268,14 +271,14 @@ export const useMlflowTraceFilterFields = (
         id: 'input',
         group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Input', description: 'Trace filter field: request/input' }),
-        operators: [FilterOp.CONTAINS],
+        operators: previewOperators,
         ...scalarValueInput('input'),
       },
       {
         id: 'output',
         group: traceGroup,
         label: intl.formatMessage({ defaultMessage: 'Output', description: 'Trace filter field: response/output' }),
-        operators: [FilterOp.CONTAINS],
+        operators: previewOperators,
         ...scalarValueInput('output'),
       },
       {
@@ -395,7 +398,15 @@ export const useMlflowTraceFilterFields = (
           IN_OPERATOR_COLUMNS.has(field.id) ? { ...field, operators: [...field.operators, FilterOp.IN] } : field,
         )
       : fields;
-  }, [intl, assessmentNames, enhanced, traceSuggestions, availableAssessmentNames, includeScorerRationale]);
+  }, [
+    intl,
+    assessmentNames,
+    enhanced,
+    traceSuggestions,
+    availableAssessmentNames,
+    includeScorerRationale,
+    previewRegexSupported,
+  ]);
 };
 
 /**
@@ -568,9 +579,11 @@ const compileClause = (
     case 'source':
       return compileSourceClause(operator, value, sourceRegexSupported);
     case 'input':
-      return `span.content ILIKE '%${v}%'`;
-    case 'output':
-      return `span.content ILIKE '%${v}%'`;
+    case 'output': {
+      if (operator === FilterOp.CONTAINS) return `span.content ILIKE '%${v}%'`;
+      const previewField = field === 'input' ? 'request' : 'response';
+      return `${previewField} ${operator} '${v}'`;
+    }
     case 'span_name':
       return compileSpanTextClause('span.name', operator, value);
     case 'span_type':

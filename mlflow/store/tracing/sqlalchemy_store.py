@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Iterable, TypeVar
 
 import sqlalchemy
 from sqlalchemy import and_, case, exists, func, or_, select, sql
+from sqlalchemy.dialects import mysql
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Query, Session, aliased, joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
@@ -4741,9 +4742,18 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
                 )
             else:
                 attribute = getattr(SqlTraceInfo, key_name)
-            attr_filter = SearchTraceUtils.get_sql_comparison_func(comparator, dialect)(
-                attribute, value
-            )
+            if (
+                dialect == MYSQL
+                and comparator == "RLIKE"
+                and key_name in SearchTraceUtils.TRACE_PREVIEW_ATTRIBUTES.values()
+            ):
+                # MySQL 8 ICU needs text operands with a case-sensitive collation.
+                text_preview = sqlalchemy.cast(attribute, mysql.CHAR(charset="utf8mb4"))
+                attr_filter = text_preview.collate("utf8mb4_bin").regexp_match(value)
+            else:
+                attr_filter = SearchTraceUtils.get_sql_comparison_func(comparator, dialect)(
+                    attribute, value
+                )
             attribute_filters.append(attr_filter)
         else:
             if SearchTraceUtils.is_tag(key_type, comparator) and key_name == TraceTagKey.TRACE_NAME:

@@ -39,6 +39,6 @@ export const useEvalRunComparisonFilterFields = (
       ),
     [runs, recordedInputs],
   );
-  const fields = useMlflowTraceFilterFields(undefined, suggestionTraces);
+  const fields = useMlflowTraceFilterFields(undefined, suggestionTraces, { previewRegexSupported: true });
   return useMemo(() => fields.filter(({ id }) => COMPARISON_FILTER_FIELDS.has(id)), [fields]);
 };

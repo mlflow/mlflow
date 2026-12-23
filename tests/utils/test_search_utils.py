@@ -1390,3 +1390,16 @@ def test_json_pattern_comparison_decodes_strings_with_openjson_on_mssql(comparat
     assert "COLLATE" in sql
     # The OPENJSON subquery is correlated with the outer assessments table
     assert sql.count("FROM assessments") == 1
+
+
+def test_trace_preview_alias_does_not_replace_tag_or_metadata_keys():
+    parsed = SearchTraceUtils.parse_search_filter_for_search_traces(
+        "request RLIKE 'input' AND tag.request = 'tag' AND metadata.response = 'metadata'"
+    )
+    assert [clause["key"] for clause in parsed] == ["request_preview", "request", "response"]
+
+
+@pytest.mark.parametrize("field", ["request", "response"])
+def test_trace_preview_regex_requires_sql_store(field):
+    with pytest.raises(MlflowException, match="require a SQL-backed tracking store"):
+        SearchTraceUtils.filter([], f"{field} RLIKE 'pattern'")

@@ -18,6 +18,32 @@ jest.mock('@mlflow/mlflow/src/common/utils/FeatureUtils', () => ({
   shouldEnableNewEvalRunsUi: jest.fn(() => false),
 }));
 
+test.each([
+  ['input', 'request'],
+  ['output', 'response'],
+])('offers and compiles preview filters for %s', (field, previewField) => {
+  const { result, rerender } = renderHook(
+    ({ supported }) => useMlflowTraceFilterFields(undefined, undefined, { previewRegexSupported: supported }),
+    {
+      initialProps: { supported: false },
+      wrapper: ({ children }) => <IntlProvider locale="en">{children}</IntlProvider>,
+    },
+  );
+  expect(result.current.find(({ id }) => id === field)?.operators).toEqual([FilterOp.CONTAINS, FilterOp.EQUALS]);
+  rerender({ supported: true });
+  expect(result.current.find(({ id }) => id === field)?.operators).toEqual([
+    FilterOp.CONTAINS,
+    FilterOp.RLIKE,
+    FilterOp.EQUALS,
+  ]);
+  expect(compileFilterModel([{ field, operator: FilterOp.RLIKE, value: "^O'Reilly[0-9]+$" }])).toEqual([
+    `${previewField} RLIKE '^O''Reilly[0-9]+$'`,
+  ]);
+  expect(compileFilterModel([{ field, operator: FilterOp.EQUALS, value: 'Order 42' }])).toEqual([
+    `${previewField} = 'Order 42'`,
+  ]);
+});
+
 describe('compileFilterModel', () => {
   test('the empty model compiles to no clauses', () => {
     expect(compileFilterModel([])).toEqual([]);
