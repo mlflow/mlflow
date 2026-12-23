@@ -47,8 +47,8 @@ export const GatewayUsageSection = ({
         tooltipLinkText={
           tooltipLinkUrlBuilder ? (
             <FormattedMessage
-              defaultMessage="View logs for this period"
-              description="Link text to navigate to gateway endpoint logs tab"
+              defaultMessage="View traces for this period"
+              description="Link text to navigate to gateway endpoint traces tab"
             />
           ) : undefined
         }

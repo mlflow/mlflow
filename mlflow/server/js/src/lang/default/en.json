@@ -3571,10 +3571,6 @@
     "defaultMessage": "Set icons or override icons from server.json. Use 'light' or 'dark' for theme-specific icons, or 'any' for one that works in both.",
     "description": "Help text for icons in create MCP server modal"
   },
-  "8mP5Mz": {
-    "defaultMessage": "Enable Usage Tracking in the Overview tab to view logs",
-    "description": "Tooltip shown on disabled Logs tab explaining that usage tracking must be enabled first"
-  },
   "8mbtdp": {
     "defaultMessage": "Search judge templates",
     "description": "Search label for the judge creation picker"
@@ -4126,6 +4122,10 @@
   "AGn2fU": {
     "defaultMessage": "Expand assessment charts",
     "description": "Accessible label for expanding the score charts in the evaluation run table headers"
+  },
+  "AGoTvM": {
+    "defaultMessage": "View traces for this period",
+    "description": "Link text to navigate to gateway endpoint traces tab"
   },
   "AHaom4": {
     "defaultMessage": "No assessments available",
@@ -12943,6 +12943,10 @@
     "defaultMessage": "Remove filter",
     "description": "Aria label for the remove-filter button in the eval-runs filter"
   },
+  "b+YRfL": {
+    "defaultMessage": "Traces",
+    "description": "Tab label for endpoint traces"
+  },
   "b+qDMK": {
     "defaultMessage": "Find failure patterns hiding in your traces, automatically.",
     "description": "Headline for the issue detection modal"
@@ -18535,6 +18539,10 @@
     "defaultMessage": "Cancel judge",
     "description": "Button text for canceling judge evaluation"
   },
+  "r6zwI/": {
+    "defaultMessage": "Enable Usage Tracking in the Overview tab to view traces",
+    "description": "Tooltip shown on disabled Traces tab explaining that usage tracking must be enabled first"
+  },
   "r7THIr": {
     "defaultMessage": "Copy failed — clipboard unavailable.",
     "description": "Error toast shown when copying a saved traces view share link fails"
@@ -19162,10 +19170,6 @@
   "t+aG6y": {
     "defaultMessage": "User",
     "description": "Display text for the 'user' role in a GenAI chat message."
-  },
-  "t/59XU": {
-    "defaultMessage": "Logs",
-    "description": "Tab label for endpoint logs"
   },
   "t/acBz": {
     "defaultMessage": "Allow rationale",
