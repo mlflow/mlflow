@@ -3,6 +3,7 @@ import { Alert, Button, SparkleIcon, Typography, useDesignSystemTheme } from '@d
 import { FormattedMessage } from 'react-intl';
 
 import { parseJSONSafe } from '../../common/utils/TagUtils';
+import { INTERNAL_ASSESSMENT_TRACE_ANALYSIS } from '../../shared/web-shared/model-trace-explorer/constants';
 import { useCreateAssessment } from '../../shared/web-shared/model-trace-explorer/hooks/useCreateAssessment';
 import type { Assessment, FeedbackAssessment } from '../../shared/web-shared/model-trace-explorer/ModelTrace.types';
 import { getSpanExceptionEvents } from '../../shared/web-shared/model-trace-explorer/spanExceptionEvents';
@@ -28,11 +29,10 @@ interface TraceAnalysisProps {
 type TraceFinding = { spanId: string; spanName: string; description: string };
 type TraceAnalysisResult = { summary: string; findings: TraceFinding[]; saved?: boolean };
 
-const TRACE_ANALYSIS_NAME = 'mlflow.trace_analysis';
 const TRACE_ANALYSIS_FINDINGS_KEY = 'mlflow.trace_analysis.findings';
 
-export const isTraceAnalysisAssessment = (assessment: Assessment): assessment is FeedbackAssessment =>
-  assessment.assessment_name === TRACE_ANALYSIS_NAME &&
+const isTraceAnalysisAssessment = (assessment: Assessment): assessment is FeedbackAssessment =>
+  assessment.assessment_name === INTERNAL_ASSESSMENT_TRACE_ANALYSIS &&
   assessment.source.source_type === 'LLM_JUDGE' &&
   'feedback' in assessment &&
   typeof assessment.feedback.value === 'string';
@@ -212,7 +212,7 @@ function GatewayTraceAnalysis({
       setLatestResult(analysis);
       if (getActiveWorkspace() === workspace) {
         const assessment = {
-          assessment_name: TRACE_ANALYSIS_NAME,
+          assessment_name: INTERNAL_ASSESSMENT_TRACE_ANALYSIS,
           trace_id: traceId,
           source: { source_type: 'LLM_JUDGE' as const, source_id: endpoint },
           feedback: { value: analysis.summary },

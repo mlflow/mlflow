@@ -15,7 +15,12 @@ import { ModelTraceExplorerRightPaneHeader } from './ModelTraceExplorerRightPane
 import { ModelTraceExplorerPayloadCacheProvider } from './ModelTraceExplorerPayloadCache';
 import { SimplifiedAssessmentView } from './SimplifiedAssessmentView';
 import type { ModelTrace, ModelTraceExplorerTab, ModelTraceSpanNode, SearchMatch } from '../ModelTrace.types';
-import { getSpanExceptionCount, getTraceLevelAssessments, hasSpanContent } from '../ModelTraceExplorer.utils';
+import {
+  getAssessmentMap,
+  getSpanExceptionCount,
+  getTraceLevelAssessments,
+  hasSpanContent,
+} from '../ModelTraceExplorer.utils';
 import { ModelTraceExplorerBadge } from '../../ModelTraceExplorerBadge';
 import ModelTraceExplorerResizablePane from '../ModelTraceExplorerResizablePane';
 import { useModelTraceExplorerViewState } from '../ModelTraceExplorerViewStateContext';
@@ -115,6 +120,10 @@ function ModelTraceExplorerRightPaneTabsImpl({
   const displayedAssessments = useMemo(
     () => getTraceLevelAssessments(activeSpan?.assessments),
     [activeSpan?.assessments],
+  );
+  const traceAssessments = useMemo(
+    () => getTraceLevelAssessments(modelTraceInfo ? getAssessmentMap(modelTraceInfo)[''] : undefined),
+    [modelTraceInfo],
   );
 
   const onSizeRatioChange = useCallback(
@@ -335,7 +344,7 @@ function ModelTraceExplorerRightPaneTabsImpl({
       <TraceAnalysis
         traceId={activeSpan.traceId}
         spans={nodeMap}
-        assessments={displayedAssessments}
+        assessments={traceAssessments}
         onSelectSpan={onSelectSpan}
         renderAssessments={renderAssessments}
       />

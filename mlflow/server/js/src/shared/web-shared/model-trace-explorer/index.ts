@@ -44,6 +44,7 @@ export {
   SPAN_ATTRIBUTE_MODEL_KEY,
   SPAN_ATTRIBUTE_COST_KEY,
   INTERNAL_ASSESSMENT_ISSUE_DISCOVERY_JUDGE,
+  isInternalAssessmentName,
 } from './constants';
 export {
   shouldEnableTracesTabLabelingSchemas,
