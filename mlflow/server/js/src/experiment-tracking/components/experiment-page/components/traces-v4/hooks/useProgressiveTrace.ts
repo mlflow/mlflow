@@ -48,7 +48,7 @@ export function useProgressiveTrace(
     if (!outline?.length || !infoRef.current) return;
     const triggerInfo = infoRef.current;
     const controller = new AbortController();
-    const load = { outline, spans: new Map<string, ModelTraceSpan>() };
+    const load: Load = { outline, spans: new Map() };
     active.current = load;
     const outlineIds = new Set(outline.map((span) => span.span_id));
     const pending = new Set(outlineIds);
@@ -89,7 +89,10 @@ export function useProgressiveTrace(
       });
     };
     void hydrate().catch(() => {
-      if (!controller.signal.aborted) setProgress({ ...load, failed: true });
+      if (!controller.signal.aborted) {
+        load.failed = true;
+        setProgress({ ...load });
+      }
     });
     return () => {
       active.current = undefined;
