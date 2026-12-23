@@ -75,6 +75,10 @@ async def _guard_sap_clients() -> AsyncHTTPHandler:
     so the check is added to the shared clients it uses. It does nothing for requests made
     while upstream protection is off. Only the completion client, which no other provider uses,
     also checks the URL's scheme. Returns the client that sends completions.
+
+    Known gap: LiteLLM's Gemini bridge drops the returned client and looks it up again after
+    fetching the deployment list. If the cached client expires (after 1 hour) during that
+    fetch, the completion is sent by a new client without the check.
     """
     import litellm
     from litellm.llms.custom_httpx.http_handler import (
