@@ -72,13 +72,13 @@ export const ReviewQueueAutoAssignModal = ({
         throw new Error(body?.message ?? error.message);
       }
     },
-    onSuccess: async (plan, validateOnly) => {
-      if (validateOnly || plan.stale) setPreview(plan);
-      if (!validateOnly) {
+    onSettled: async (plan, error, validateOnly) => {
+      if (error || !validateOnly) {
         await queryClient.invalidateQueries({ queryKey: [LIST_REVIEW_QUEUE_ITEMS_QUERY_KEY, queueId] });
-        if (plan.stale) await queryClient.invalidateQueries({ queryKey: [LIST_REVIEW_QUEUES_QUERY_KEY] });
-        else onClose();
+        if (error || plan?.stale) await queryClient.invalidateQueries({ queryKey: [LIST_REVIEW_QUEUES_QUERY_KEY] });
       }
+      if (plan && !validateOnly && !plan.stale) onClose();
+      else setPreview(plan);
     },
   });
 

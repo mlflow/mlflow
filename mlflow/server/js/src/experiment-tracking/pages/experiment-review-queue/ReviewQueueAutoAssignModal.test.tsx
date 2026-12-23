@@ -52,9 +52,9 @@ it.each([
     expect(onClose).not.toHaveBeenCalled();
     await waitFor(() => expect(confirm).toBeEnabled());
     fireEvent.click(confirm);
-    expect(JSON.parse(api.mock.calls[2][1]?.body as string).expected_assignments).toEqual(updated);
   }
   await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  if (!itemIds) expect(JSON.parse(api.mock.calls[2][1]?.body as string).expected_assignments).toEqual(updated);
 
   const body = {
     queue_id: 'rq-1',
