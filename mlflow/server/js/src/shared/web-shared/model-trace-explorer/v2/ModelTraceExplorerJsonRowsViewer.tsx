@@ -329,7 +329,12 @@ export function ModelTraceExplorerJsonRowsViewer({
     const chevron = scrollRef.current?.querySelector<HTMLButtonElement>(
       `[data-index="${index}"] [data-component-id="shared.model-trace-explorer.json-field-chevron"]`,
     );
-    virtualizer.scrollToIndex(index, { align: chevron ? 'auto' : 'start' });
+    const item = virtualItems.find((virtualItem) => virtualItem.index === index);
+    const offset = virtualizer.scrollOffset ?? 0;
+    const viewportEnd = offset + (virtualizer.scrollRect?.height ?? 0);
+    if (!chevron || !item || item.start < offset || item.start >= viewportEnd) {
+      virtualizer.scrollToIndex(index, { align: 'start' });
+    }
     // Collapsing from the last chunk can put the first row outside the mounted range.
     if (chevron) {
       pendingFocusLine.current = undefined;
