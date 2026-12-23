@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import {
   Button,
   ChevronDownIcon,
@@ -540,11 +540,19 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
 
   const editorRef = useRef<HTMLDivElement>(null);
   const focusAppendedField = useRef(false);
-  useEffect(() => {
-    if (!open || !focusAppendedField.current) return;
+  const focusAppended = useCallback(() => {
+    if (!focusAppendedField.current) return false;
+    const field = editorRef.current?.querySelector<HTMLElement>(
+      `[id="${COMPONENT_ID}-filter-field-${draft.length - 1}"]`,
+    );
+    if (!field) return false;
     focusAppendedField.current = false;
-    editorRef.current?.querySelector<HTMLElement>(`[id="${COMPONENT_ID}-filter-field-${draft.length - 1}"]`)?.focus();
-  }, [open, draft.length]);
+    field.focus();
+    return true;
+  }, [draft.length]);
+  useEffect(() => {
+    if (open) focusAppended();
+  }, [open, focusAppended]);
 
   useImperativeHandle(filterButtonRef, () => ({
     openForField: (fieldId, key) => {
@@ -731,6 +739,9 @@ export const TraceFilterButton: React.FC<TraceFilterButtonProps> = ({
       </Popover.Anchor>
       <Popover.Content
         ref={editorRef}
+        onOpenAutoFocus={(event) => {
+          if (focusAppended()) event.preventDefault();
+        }}
         align={renderTrigger ? 'start' : 'end'}
         css={{ padding: theme.spacing.md }}
         // Clicks on the anchor pill (the toggle buttons) must not trigger Radix's outside-close, or the

@@ -65,6 +65,7 @@ describe('Traces V4 column filters', () => {
 
     await filterByColumn(user, 'quality');
     const editor = within(await screen.findByRole('dialog'));
+    await waitFor(() => expect(editor.getAllByRole('combobox', { name: 'Filter field' }).at(-1)).toHaveFocus());
     await waitFor(() =>
       expect(editor.getAllByRole('combobox', { name: 'Filter key' }).at(-1)).toHaveTextContent('quality'),
     );
