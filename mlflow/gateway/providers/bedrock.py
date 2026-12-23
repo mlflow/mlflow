@@ -310,6 +310,10 @@ class AmazonBedrockProvider(BaseProvider):
     def _is_token_auth(self) -> bool:
         return isinstance(self.bedrock_config.aws_config, AWSBearerToken)
 
+    @property
+    def supports_chat_streaming(self) -> bool:
+        return not self._is_token_auth
+
     def _client_expired(self):
         if not isinstance(self.bedrock_config.aws_config, AWSRole):
             return False

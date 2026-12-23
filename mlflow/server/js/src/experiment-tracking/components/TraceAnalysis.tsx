@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Alert, Button, SparkleIcon, Typography, useDesignSystemTheme } from '@databricks/design-system';
 import { FormattedMessage } from 'react-intl';
 
@@ -181,8 +181,6 @@ function GatewayTraceAnalysis({
   const [latestResult, setLatestResult] = useState<TraceAnalysisResult>();
   const [partialResult, setPartialResult] = useState<TraceAnalysisResult>();
   const result = partialResult ?? latestResult ?? savedAnalysis;
-  const requestRef = useRef<AbortController>();
-  useEffect(() => () => requestRef.current?.abort(), []);
   const { createAssessmentMutation, isLoading: saving } = useCreateAssessment({ traceId });
   const [error, setError] = useState(false);
   const [pending, setPending] = useState(false);
@@ -191,8 +189,6 @@ function GatewayTraceAnalysis({
   const analyze = async () => {
     if (!endpoint || pending || saving || !hasSpans) return;
     const workspace = getActiveWorkspace();
-    const controller = new AbortController();
-    requestRef.current = controller;
     setPending(true);
     setError(false);
     try {
@@ -225,9 +221,7 @@ function GatewayTraceAnalysis({
             setPartialResult(parseResult(partialContent.slice(0, lineEnd), spanNames, false));
           }
         },
-        controller.signal,
       );
-      if (controller.signal.aborted) return;
       const analysis = content.trim() && parseResult(content.trim(), spanNames);
       if (!analysis) {
         setError(true);
@@ -254,7 +248,7 @@ function GatewayTraceAnalysis({
         );
       }
     } catch {
-      if (!controller.signal.aborted) setError(true);
+      setError(true);
     } finally {
       setPartialResult(undefined);
       setPending(false);

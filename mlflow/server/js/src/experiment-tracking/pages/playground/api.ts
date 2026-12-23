@@ -28,13 +28,12 @@ const enrichErrorFromResponseBody = async (e: unknown): Promise<unknown> => {
   return e;
 };
 
-const postChatCompletion = async (request: ChatCompletionRequest, streaming?: { signal: AbortSignal }) => {
+const postChatCompletion = async (request: ChatCompletionRequest, preferStreaming = false) => {
   try {
     return await fetchOrFail(getAjaxUrl('gateway/mlflow/v1/chat/completions'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(streaming && { Prefer: 'mlflow-chat-streaming' }) },
+      headers: { 'Content-Type': 'application/json', ...(preferStreaming && { Prefer: 'mlflow-chat-streaming' }) },
       body: JSON.stringify(request),
-      signal: streaming?.signal,
     });
   } catch (e) {
     throw await enrichErrorFromResponseBody(e);
@@ -50,9 +49,8 @@ export const PlaygroundApi = {
   chatCompletionContent: async (
     request: ChatCompletionRequest,
     onContent: (content: string) => void,
-    signal: AbortSignal,
   ): Promise<string> => {
-    const response = await postChatCompletion(request, { signal });
+    const response = await postChatCompletion(request, true);
     if (!response.headers.get('content-type')?.startsWith('text/event-stream')) {
       const completion = (await response.json()) as ChatCompletionResponse;
       return completion.choices?.[0]?.message?.content ?? '';
