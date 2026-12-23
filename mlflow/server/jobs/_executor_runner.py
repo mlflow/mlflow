@@ -6,10 +6,9 @@ job store and runs each in its own worker thread through the ``AbstractJobExecut
 job was assigned at submission (``LocalJobExecutor`` by default; custom scorer jobs can be routed
 to a separate backend), then records the terminal state back to the store.
 
-Concurrency is bounded per job function by a semaphore sized to that function's ``max_workers``,
-so one job type cannot starve another and the scheduler thread never blocks on a running job.
-Each tick forwards store-side cancellations and schedules recovery of jobs marked stale by
-periodic maintenance.
+Each runner admits new work up to ``max_workers`` per job type, counting adopted workloads
+toward that limit. The scheduler thread does not block on running jobs. Each tick forwards
+store-side cancellations and schedules recovery of jobs marked stale by periodic maintenance.
 
 Only job execution moves to the executor framework here. Periodic tasks (e.g. the online scoring
 scheduler) still run on Huey, independently of the job claim loop.
@@ -288,17 +287,15 @@ class _InFlightJob:
     cancel_forwarded: bool = False
     submitting: bool = False
     capacity_released: bool = False
-    slot: threading.Semaphore | None = None
 
 
 class _JobScheduler:
     """Non-blocking scheduler for the executor engine.
 
     Each ``tick()`` forwards cancellations, starts a recovery pass if needed, and claims PENDING
-    jobs it has capacity to run in worker threads. A per-``job_name``
-    semaphore sized to that function's ``max_workers`` bounds how many jobs of a given type run at
-    once (a process-wide budget per job type, matching the Huey engine's per-function pool), so the
-    scheduler thread never blocks on a running job.
+    jobs it has capacity to run in worker threads. New submissions are limited by the function's
+    ``max_workers``. Recovered workloads also count toward this per-job-type budget, even if they
+    are already running and put it over the limit.
 
     Worker threads re-enter the job's workspace with ``ServerWorkspaceContext``, which binds only
     the thread-local request ContextVar. ``WorkspaceContext`` must not be used here: it also mutates
@@ -333,28 +330,40 @@ class _JobScheduler:
         self._stop_recovery = threading.Event()
         self._recovery_thread: threading.Thread | None = None
         self._next_recovery = 0.0
-        self._adopted_without_slot: dict[str, int] = {}
         # Coordinates exclusive-job locks (job_locks table) so that, across replicas, only one
         # job per exclusive key runs at a time.
         self._lock_manager = JobLockManager(job_store)
-        # One semaphore per job_name (value = that function's max_workers).
-        self._slots: dict[str, threading.Semaphore] = {}
-        self._slots_lock = threading.Lock()
+        self._worker_limits: dict[str, int] = {}
+        self._active_workers: dict[str, int] = {}
         # job_id -> _InFlightJob, for the cancel sweep and shutdown join. Guarded by
         # _in_flight_lock.
         self._in_flight: dict[str, _InFlightJob] = {}
         self._in_flight_lock = threading.Lock()
 
-    def _slot_for(self, job_name: str) -> threading.Semaphore:
-        with self._slots_lock:
-            sem = self._slots.get(job_name)
-        if sem is not None:
-            return sem
-        # Resolve max_workers (which may import the job module) before taking the lock, so the
-        # import runs outside the lock's critical section when scheduling or adopting jobs.
-        max_workers = _max_workers_for(job_name)
-        with self._slots_lock:
-            return self._slots.setdefault(job_name, threading.Semaphore(max_workers))
+    def _try_reserve_worker(self, job_name: str) -> bool:
+        # Only the pending scheduler resolves the limit; adoption does not import the job function.
+        if job_name not in self._worker_limits:
+            self._worker_limits[job_name] = _max_workers_for(job_name)
+        with self._in_flight_lock:
+            if self._active_workers.get(job_name, 0) >= self._worker_limits[job_name]:
+                return False
+            self._reserve_worker(job_name)
+            return True
+
+    def _reserve_worker(self, job_name: str) -> None:
+        # Called under _in_flight_lock.
+        self._active_workers[job_name] = self._active_workers.get(job_name, 0) + 1
+
+    def _release_worker(self, job_name: str) -> None:
+        # Called under _in_flight_lock.
+        if self._active_workers[job_name] == 1:
+            del self._active_workers[job_name]
+        else:
+            self._active_workers[job_name] -= 1
+
+    def _release_reservation(self, job_name: str) -> None:
+        with self._in_flight_lock:
+            self._release_worker(job_name)
 
     def _exclusive_lock_key(self, job: Job, workspace: str | None) -> str | None:
         """Return the exclusive lock key for a job, or None if the job is not exclusive.
@@ -451,7 +460,7 @@ class _JobScheduler:
                         # that worker still holds it.
                         continue
                     try:
-                        sem = self._slot_for(job.job_name)
+                        admitted = self._try_reserve_worker(job.job_name)
                     except Exception as exc:
                         # The function backing this job cannot be resolved (e.g. it was renamed or
                         # removed across an upgrade). Fail it, matching the old serial path, so it
@@ -459,10 +468,6 @@ class _JobScheduler:
                         # every tick.
                         self._fail_unschedulable_job(job, workspace, exc)
                         continue
-                    with self._in_flight_lock:
-                        admitted = not self._adopted_without_slot.get(
-                            job.job_name, 0
-                        ) and sem.acquire(blocking=False)
                     if not admitted:
                         # This job type is already at max_workers; leave it PENDING for a
                         # later tick, once a slot frees.
@@ -473,9 +478,12 @@ class _JobScheduler:
                     try:
                         lock_key = self._exclusive_lock_key(job, workspace)
                     except _UnschedulableJob as exc:
-                        sem.release()
+                        self._release_reservation(job.job_name)
                         self._fail_unschedulable_job(job, workspace, exc)
                         continue
+                    except Exception:
+                        self._release_reservation(job.job_name)
+                        raise
                     try:
                         backend = _job_backend(job)
                         job_executor = self._executors.get(backend)
@@ -487,35 +495,40 @@ class _JobScheduler:
                                 job_executor or next(iter(self._executors.values()))
                             ).config.default_timeout
                         )
-                        if not math.isfinite(timeout):
-                            sem.release()
-                            self._fail_unschedulable_job(
-                                job, workspace, MlflowException(f"Invalid job timeout: {timeout}")
-                            )
-                            continue
+                        finite_timeout = math.isfinite(timeout)
                         claimed = (
-                            self._job_store.claim_executor_job(
-                                job.job_id,
-                                claim_id,
-                                self._lease_duration,
-                                # A nonpositive timeout is finalized below without submitting.
-                                self._lease_duration if timeout <= 0 else timeout,
-                                executor_backend=backend,
+                            finite_timeout
+                            and (
+                                self._job_store.claim_executor_job(
+                                    job.job_id,
+                                    claim_id,
+                                    self._lease_duration,
+                                    # A nonpositive timeout is finalized below without submitting.
+                                    self._lease_duration if timeout <= 0 else timeout,
+                                    executor_backend=backend,
+                                )
                             )
-                        ) == JobUpdateStatus.APPLIED
+                            == JobUpdateStatus.APPLIED
+                        )
                     except Exception:
-                        sem.release()
+                        self._release_reservation(job.job_name)
                         _logger.exception("Failed to claim job %s", job.job_id)
+                        continue
+                    if not finite_timeout:
+                        self._release_reservation(job.job_name)
+                        self._fail_unschedulable_job(
+                            job, workspace, MlflowException(f"Invalid job timeout: {timeout}")
+                        )
                         continue
                     if not claimed:
                         # A concurrent worker claimed it first, or its status changed.
-                        sem.release()
+                        self._release_reservation(job.job_name)
                         continue
                     if job_executor is None:
                         # Fail closed rather than run the job on a backend it was not assigned to
                         # (e.g. the backends were reconfigured after it was submitted). It is failed
                         # before any backend work is submitted, so there is nothing to cancel.
-                        sem.release()
+                        self._release_reservation(job.job_name)
                         self._finish_unsubmitted_job(
                             job.job_id,
                             workspace,
@@ -539,7 +552,7 @@ class _JobScheduler:
                             # Do not fail the job on an infrastructure error (a store hiccup, or a
                             # leftover same-job lock from a crashed prior attempt that is not yet
                             # stale). Leave the lease to expire so recovery can inspect the job.
-                            sem.release()
+                            self._release_reservation(job.job_name)
                             _logger.exception(
                                 "Could not acquire exclusive lock for job %s; leaving it for "
                                 "recovery",
@@ -550,7 +563,7 @@ class _JobScheduler:
                             # Another running job holds this exclusivity key. Cancel this claimed
                             # job without submitting backend work; if the work is still needed, the
                             # next scheduler discovery cycle creates a fresh PENDING job.
-                            sem.release()
+                            self._release_reservation(job.job_name)
                             try:
                                 self._job_store.finish_executor_job(
                                     job.job_id, claim_id, JobStatus.CANCELED, stopped=True
@@ -562,7 +575,7 @@ class _JobScheduler:
                             continue
                     if timeout <= 0:
                         # The executor previously reported an immediate timeout without launching.
-                        sem.release()
+                        self._release_reservation(job.job_name)
                         self._finish_unsubmitted_job(
                             job.job_id, workspace, None, claim_id=claim_id, status=JobStatus.TIMEOUT
                         )
@@ -571,13 +584,12 @@ class _JobScheduler:
                         started = self._start_worker(
                             job,
                             workspace,
-                            sem,
                             job_executor,
                             claim_id=claim_id,
                         )
                     except Exception:
                         # Return capacity; the unused claim and any lock are left for recovery.
-                        sem.release()
+                        self._release_reservation(job.job_name)
                         _logger.exception("Failed to start worker for job %s", job.job_id)
                         continue
                     if started:
@@ -647,7 +659,6 @@ class _JobScheduler:
         self,
         job: Job,
         workspace: str | None,
-        sem: threading.Semaphore,
         executor: AbstractJobExecutor,
         *,
         claim_id: str,
@@ -672,7 +683,6 @@ class _JobScheduler:
             thread=thread,
             executor=executor,
             claim_id=claim_id,
-            slot=sem,
         )
         with self._in_flight_lock:
             self._in_flight[job.job_id] = handle
@@ -765,12 +775,12 @@ class _JobScheduler:
         # Called under _in_flight_lock by recovery or the original monitor, whichever exits first.
         if self._in_flight.get(job.job_id) is handle:
             self._in_flight.pop(job.job_id)
+        self._release_monitor_capacity(job, handle)
+
+    def _release_monitor_capacity(self, job: Job, handle: _InFlightJob) -> None:
         if not handle.capacity_released:
             handle.capacity_released = True
-            if handle.slot is None:
-                self._adopted_without_slot[job.job_name] -= 1
-            else:
-                handle.slot.release()
+            self._release_worker(job.job_name)
 
     def _schedule_recovery(self) -> None:
         if time.monotonic() < self._next_recovery or (
@@ -857,9 +867,14 @@ class _JobScheduler:
                     JobStatus.TIMEOUT if timed_out else JobStatus.PENDING,
                     stopped=True,
                 )
-                if workload_bound and outcome == JobUpdateStatus.APPLIED and old_handle is not None:
+                if outcome == JobUpdateStatus.APPLIED and old_handle is not None:
                     with self._in_flight_lock:
-                        self._retire_monitor(job, old_handle)
+                        if workload_bound:
+                            self._retire_monitor(job, old_handle)
+                        else:
+                            # The workload stopped, but a job-ID-only waiter may still touch a
+                            # replacement. Let other jobs run without forgetting this waiter.
+                            self._release_monitor_capacity(job, old_handle)
             elif result.action == "fail":
                 self._fail_recovery(
                     job_id,
@@ -901,61 +916,44 @@ class _JobScheduler:
     ) -> None:
         store = self._job_store
         job_id = job.job_id
-        sem = self._slot_for(job.job_name)
-        with self._in_flight_lock:
-            if not sem.acquire(blocking=False):
-                sem = None
-                self._adopted_without_slot[job.job_name] = (
-                    self._adopted_without_slot.get(job.job_name, 0) + 1
-                )
         stop_status = JobStatus.TIMEOUT if timed_out else None
-        started = False
-        handle = None
-        try:
-            if store.owns_executor_job(job_id, claim_id, JobStatus.CANCELED):
-                stop_status = JobStatus.CANCELED
-            elif stop_status is None:
-                if store.reattach_job(job_id, self._lease_duration, claim_id=claim_id) != (
-                    JobUpdateStatus.APPLIED
-                ):
-                    if not store.owns_executor_job(job_id, claim_id, JobStatus.CANCELED):
-                        return
-                    stop_status = JobStatus.CANCELED
-            elif not store.owns_executor_job(job_id, claim_id, JobStatus.NEEDS_RECOVERY):
-                return
-
-            def wait_for_adopted_job():
-                self._run_managed_worker(job, handle, adopted=True, stop_status=stop_status)
-
-            thread = threading.Thread(
-                target=wait_for_adopted_job,
-                name=f"mlflow-adopted-job-{job_id}",
-                daemon=True,
-            )
-            handle = _InFlightJob(
-                workspace=workspace,
-                thread=thread,
-                executor=executor,
-                claim_id=claim_id,
-                submitted=True,
-                cancel_forwarded=stop_status is not None,
-                slot=sem,
-            )
-            with self._in_flight_lock:
-                if self._stop_recovery.is_set():
+        if store.owns_executor_job(job_id, claim_id, JobStatus.CANCELED):
+            stop_status = JobStatus.CANCELED
+        elif stop_status is None:
+            if store.reattach_job(job_id, self._lease_duration, claim_id=claim_id) != (
+                JobUpdateStatus.APPLIED
+            ):
+                if not store.owns_executor_job(job_id, claim_id, JobStatus.CANCELED):
                     return
-                self._in_flight[job_id] = handle
-                thread.start()
-            started = True
-        finally:
-            if not started:
-                with self._in_flight_lock:
-                    if handle is not None and self._in_flight.get(job_id) is handle:
-                        self._in_flight.pop(job_id)
-                    if sem is None:
-                        self._adopted_without_slot[job.job_name] -= 1
-                if sem is not None:
-                    sem.release()
+                stop_status = JobStatus.CANCELED
+        elif not store.owns_executor_job(job_id, claim_id, JobStatus.NEEDS_RECOVERY):
+            return
+
+        def wait_for_adopted_job():
+            self._run_managed_worker(job, handle, adopted=True, stop_status=stop_status)
+
+        thread = threading.Thread(
+            target=wait_for_adopted_job,
+            name=f"mlflow-adopted-job-{job_id}",
+            daemon=True,
+        )
+        handle = _InFlightJob(
+            workspace=workspace,
+            thread=thread,
+            executor=executor,
+            claim_id=claim_id,
+            submitted=True,
+            cancel_forwarded=stop_status is not None,
+        )
+        with self._in_flight_lock:
+            if self._stop_recovery.is_set():
+                return
+            # The worker cannot retire before its handle is published under this lock.
+            thread.start()
+            if (old_handle := self._in_flight.get(job_id)) is not None:
+                self._retire_monitor(job, old_handle)
+            self._reserve_worker(job.job_name)
+            self._in_flight[job_id] = handle
 
     def join(self, timeout: float | None = None) -> None:
         """Best-effort wait for in-flight workers to finish.

@@ -93,11 +93,11 @@ class AbstractJobExecutor(ABC):
     ) -> None:
         """Submit a job for execution.
 
-        Every successful ``submit_job`` call must be paired with exactly one
-        ``wait_for_job`` call for the same ``job_id``: executors may retain
-        per-job resources (subprocesses, temporary directories, in-memory
-        records) until ``wait_for_job`` observes the terminal state and releases
-        them. ``stop_executor``/``recover_jobs`` reclaim any that are left behind.
+        In normal execution, each successful ``submit_job`` call is paired with one
+        ``wait_for_job`` call for the same ``job_id``. Executors may retain per-job
+        resources (subprocesses, temporary directories, in-memory records) until
+        ``wait_for_job`` observes the terminal state and releases them.
+        ``stop_executor``/``recover_jobs`` reclaim any that are left behind.
 
         Args:
             job_id: Unique job identifier.
@@ -115,6 +115,10 @@ class AbstractJobExecutor(ABC):
     def wait_for_job(self, job_id: str) -> JobResult:
         """Block until the job reaches a terminal state.
 
+        For remote execution, wait for the backend workload to terminate, then read
+        its persisted result without consuming it. A terminated workload with no
+        reported result is a backend failure.
+
         Returns:
             A ``JobResult`` with a terminal status.
         """
@@ -125,17 +129,20 @@ class AbstractJobExecutor(ABC):
 
     @abstractmethod
     def recover_jobs(self, unfinished_job_ids: list[str]) -> list[JobRecoveryResult]:
-        """Determine recovery action for jobs whose monitoring loop disappeared.
+        """Determine recovery action for jobs whose monitor lost ownership.
 
         Return ``reattach`` only after binding ``wait_for_job`` and ``cancel_job`` to the
-        existing backend workload. Return ``requeue`` only after confirming that the prior
-        workload has exited and cannot still start from an in-progress submission. Backend
-        lookup or cleanup errors are not evidence of stop. Do not mutate the job store from
-        this method; the framework owns recovery transitions.
+        existing backend workload. The previous monitor may still be waiting: its wait or
+        cleanup must not prevent the adopted monitor from observing that workload's result
+        or affect a later attempt with the same job ID.
+
+        Return ``requeue`` only after confirming that the prior workload has exited and
+        cannot still start from an in-progress submission. Backend lookup or cleanup errors
+        are not evidence of stop. Do not mutate the job store from this method; the framework
+        owns recovery transitions.
 
         Args:
-            unfinished_job_ids: Job IDs that were in-flight when the previous
-                monitoring loop stopped.
+            unfinished_job_ids: Job IDs whose previous monitor no longer owns them.
 
         Returns:
             One ``JobRecoveryResult`` per job indicating whether to reattach,

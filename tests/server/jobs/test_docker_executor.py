@@ -399,6 +399,38 @@ def test_recover_removes_known_container_and_requeues(executor, client):
     assert leftover.removed
 
 
+def test_wait_after_requeue_observes_original_container(executor, client):
+    submitted = threading.Event()
+    resume_wait = threading.Event()
+    client.on_wait = lambda container: {"StatusCode": 137}
+
+    def submit_and_wait():
+        _submit(executor)
+        submitted.set()
+        assert resume_wait.wait(10)
+        return executor.wait_for_job("job-1")
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="docker-original-wait") as pool:
+        original_wait = pool.submit(submit_and_wait)
+        try:
+            assert submitted.wait(10)
+            [recovery] = executor.recover_jobs(["job-1"])
+            assert recovery.action == "requeue"
+            assert client.started[0].removed
+            client.on_wait = succeed_with({"score": 2})
+            _submit(executor)
+            replacement = executor._jobs["job-1"]
+        finally:
+            resume_wait.set()
+        assert original_wait.result(timeout=10).status == JobStatus.CANCELED
+
+    assert executor._jobs.get("job-1") is replacement
+    assert not client.started[1].removed
+    result = executor.wait_for_job("job-1")
+    assert result.status == JobStatus.SUCCEEDED
+    assert json.loads(result.result) == {"finalized": {"score": 2}}
+
+
 def test_recover_does_not_remove_container_without_original_runner(executor, client):
     leftover = FakeContainer(client, {"volumes": {}, "labels": {jc.LABEL_JOB_ID: "job-1"}})
     client.leftovers = [leftover]

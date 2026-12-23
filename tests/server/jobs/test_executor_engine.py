@@ -268,6 +268,255 @@ def test_hard_timeout_takes_precedence_over_a_healthy_lease(db_uri, registered_j
     assert store.get_job(job.job_id).status == JobStatus.TIMEOUT
 
 
+def test_adoption_does_not_require_the_job_function(db_uri):
+    store = SqlAlchemyJobStore(db_uri)
+    job = store.create_job("removed_job_function", "{}")
+    assert store.claim_executor_job(job.job_id, "old", 60, 60) == JobUpdateStatus.APPLIED
+    _expire_job_claim(store, job.job_id)
+    assert store.mark_stale_executor_jobs(None) == 1
+    executor = _BlockingExecutor()
+    scheduler = runner._JobScheduler(store, executor, 60)
+
+    with mock.patch.object(
+        executor, "recover_jobs", return_value=[JobRecoveryResult(job.job_id, "reattach")]
+    ) as recover:
+        try:
+            scheduler._recover_job(job, None, "old")
+            recover.assert_called_once_with([job.job_id])
+            assert store.get_job(job.job_id).status == JobStatus.RUNNING
+            store.cancel_job(job.job_id)
+            scheduler._forward_cancellations()
+            assert executor.canceled == [job.job_id]
+        finally:
+            executor._release.set()
+            scheduler.join(timeout=10)
+
+    assert executor.submitted == []
+    assert store.get_job(job.job_id).status == JobStatus.CANCELED
+    with store.ManagedSessionMaker() as session:
+        assert session.get(SqlJob, job.job_id).claim_id is None
+
+
+def test_adoption_counts_as_one_worker_above_capacity(db_uri, registered_jobs):
+    store = SqlAlchemyJobStore(db_uri)
+    jobs = [store.create_job("executor_engine_parallel", '{"x": 1}') for _ in range(3)]
+    adopted = jobs[2]
+    assert store.claim_executor_job(adopted.job_id, "old", 60, 60) == JobUpdateStatus.APPLIED
+    _expire_job_claim(store, adopted.job_id)
+    assert store.mark_stale_executor_jobs(None) == 1
+    release = {job.job_id: threading.Event() for job in jobs}
+    executor = _BlockingExecutor()
+    scheduler = runner._JobScheduler(store, executor, 60)
+
+    def wait(job_id):
+        assert release[job_id].wait(15)
+        return JobResult(JobStatus.SUCCEEDED)
+
+    with (
+        mock.patch.object(executor, "wait_for_job", side_effect=wait),
+        mock.patch.object(
+            executor, "recover_jobs", return_value=[JobRecoveryResult(adopted.job_id, "reattach")]
+        ) as recover,
+    ):
+        try:
+            assert scheduler._schedule_pending() == 2
+            pending = store.create_job(adopted.job_name, adopted.params)
+            release[pending.job_id] = threading.Event()
+            scheduler._recover_job(adopted, None, "old")
+            recover.assert_called_once_with([adopted.job_id])
+            assert store.get_job(adopted.job_id).status == JobStatus.RUNNING
+
+            for initial, expected in zip(jobs[:2], [0, 1], strict=True):
+                monitor = scheduler._in_flight[initial.job_id].thread
+                release[initial.job_id].set()
+                monitor.join(timeout=10)
+                assert not monitor.is_alive()
+                assert scheduler._schedule_pending() == expected
+            assert store.get_job(pending.job_id).status == JobStatus.RUNNING
+            assert store.get_job(adopted.job_id).status == JobStatus.RUNNING
+        finally:
+            for event in release.values():
+                event.set()
+            scheduler.join(timeout=10)
+
+    assert set(executor.submitted) == {jobs[0].job_id, jobs[1].job_id, pending.job_id}
+
+
+@pytest.mark.parametrize("original_finishes_first", [True, False])
+def test_same_runner_reattachment_reuses_capacity_and_result(
+    db_uri, registered_jobs, tmp_path, original_finishes_first
+):
+    store = SqlAlchemyJobStore(db_uri)
+    job = store.create_job("executor_engine_add", '{"x": 1, "y": 2}')
+    executor = _BlockingExecutor()
+    scheduler = runner._JobScheduler(store, executor, 60)
+    original_waiting = threading.Event()
+    adopted_waiting = threading.Event()
+    release_original = threading.Event()
+    release_adopted = threading.Event()
+    result_path = tmp_path / "backend-result.json"
+    payload = '{"score": 3}'
+    old = adopted = None
+
+    def wait(job_id):
+        if job_id != job.job_id:
+            return JobResult(JobStatus.SUCCEEDED)
+        if not original_waiting.is_set():
+            original_waiting.set()
+            assert release_original.wait(15)
+        else:
+            adopted_waiting.set()
+            assert release_adopted.wait(15)
+        return JobResult(JobStatus.SUCCEEDED, result=result_path.read_text())
+
+    with (
+        mock.patch.object(executor, "wait_for_job", side_effect=wait) as wait_for_job,
+        mock.patch.object(
+            executor, "recover_jobs", return_value=[JobRecoveryResult(job.job_id, "reattach")]
+        ) as recover,
+    ):
+        try:
+            assert scheduler._schedule_pending() == 1
+            old = scheduler._in_flight[job.job_id]
+            assert original_waiting.wait(10)
+            _expire_job_claim(store, job.job_id)
+            assert store.mark_stale_executor_jobs(None) == 1
+            scheduler._recover_job(job, None, old.claim_id)
+            recover.assert_called_once_with([job.job_id])
+            adopted = scheduler._in_flight[job.job_id]
+            assert adopted is not old
+            assert adopted_waiting.wait(10)
+            result_path.write_text(payload)
+            assert scheduler._active_workers == {job.job_name: 1}
+            pending = store.create_job(job.job_name, job.params)
+            assert scheduler._schedule_pending() == 0
+
+            if original_finishes_first:
+                release_original.set()
+                old.thread.join(timeout=10)
+                assert not old.thread.is_alive()
+                assert scheduler._in_flight[job.job_id] is adopted
+                assert store.owns_executor_job(job.job_id, adopted.claim_id, JobStatus.RUNNING)
+                assert store.get_job(job.job_id).result is None
+                assert scheduler._schedule_pending() == 0
+
+            release_adopted.set()
+            adopted.thread.join(timeout=10)
+            assert not adopted.thread.is_alive()
+            assert old.thread.is_alive() is not original_finishes_first
+            finished = store.get_job(job.job_id)
+            assert finished.status == JobStatus.SUCCEEDED
+            assert finished.result == payload
+            assert job.job_id not in scheduler._in_flight
+            assert scheduler._schedule_pending() == 1
+            scheduler.join(timeout=10)
+            assert store.get_job(pending.job_id).status == JobStatus.SUCCEEDED
+        finally:
+            release_original.set()
+            release_adopted.set()
+            for handle in (old, adopted):
+                if handle is not None:
+                    handle.thread.join(timeout=10)
+            scheduler.join(timeout=10)
+
+        assert wait_for_job.call_args_list == [
+            mock.call(job.job_id),
+            mock.call(job.job_id),
+            mock.call(pending.job_id),
+        ]
+    assert not old.thread.is_alive()
+    assert scheduler._active_workers == {}
+    assert executor.submitted == [job.job_id, pending.job_id]
+
+
+def test_failed_adopted_monitor_start_preserves_original_monitor(db_uri, registered_jobs):
+    store = SqlAlchemyJobStore(db_uri)
+    job = store.create_job("executor_engine_add", '{"x": 1, "y": 2}')
+    executor = _BlockingExecutor()
+    scheduler = runner._JobScheduler(store, executor, 60)
+    assert scheduler._schedule_pending() == 1
+    old = scheduler._in_flight[job.job_id]
+    try:
+        _wait_submitted(scheduler, job.job_id)
+        _expire_job_claim(store, job.job_id)
+        assert store.mark_stale_executor_jobs(None) == 1
+        assert store.claim_executor_recovery(job.job_id, old.claim_id, "new", 60) == (
+            JobUpdateStatus.APPLIED
+        )
+
+        with (
+            mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("no threads")),
+            pytest.raises(RuntimeError, match="no threads"),
+        ):
+            scheduler._adopt_job(job, None, executor, "new", timed_out=False)
+
+        assert scheduler._in_flight[job.job_id] is old
+        assert not scheduler._try_reserve_worker(job.job_name)
+    finally:
+        executor._release.set()
+        old.thread.join(timeout=10)
+
+    assert not old.thread.is_alive()
+    assert scheduler._try_reserve_worker(job.job_name)
+
+
+def test_plugin_requeue_releases_capacity_but_keeps_same_id_guard(db_uri, registered_jobs):
+    store = SqlAlchemyJobStore(db_uri)
+    job = store.create_job("executor_engine_add", '{"x": 1, "y": 2}')
+    executor = _BlockingExecutor()
+    scheduler = runner._JobScheduler(store, executor, 60)
+    release = threading.Event()
+    release_other = threading.Event()
+    waiting = threading.Event()
+
+    def wait(job_id):
+        if job_id == job.job_id:
+            waiting.set()
+            assert release.wait(15)
+        else:
+            assert release_other.wait(15)
+        return JobResult(JobStatus.SUCCEEDED)
+
+    with (
+        mock.patch.object(executor, "wait_for_job", side_effect=wait),
+        mock.patch.object(
+            executor, "recover_jobs", return_value=[JobRecoveryResult(job.job_id, "requeue")]
+        ) as recover,
+    ):
+        try:
+            assert scheduler._schedule_pending() == 1
+            assert waiting.wait(10)
+            old = scheduler._in_flight[job.job_id]
+            _expire_job_claim(store, job.job_id)
+            assert store.mark_stale_executor_jobs(None) == 1
+            scheduler._recover_job(job, None, old.claim_id)
+            recover.assert_called_once_with([job.job_id])
+            assert store.get_job(job.job_id).status == JobStatus.PENDING
+            assert scheduler._schedule_pending() == 0
+
+            other = store.create_job(job.job_name, job.params)
+            assert scheduler._schedule_pending() == 1
+            _wait_submitted(scheduler, other.job_id)
+            assert executor.submitted == [job.job_id, other.job_id]
+            assert old.thread.is_alive()
+
+            release.set()
+            old.thread.join(timeout=10)
+            assert not old.thread.is_alive()
+            assert store.get_job(job.job_id).status == JobStatus.PENDING
+            assert scheduler._schedule_pending() == 0
+        finally:
+            release.set()
+            release_other.set()
+            scheduler.join(timeout=10)
+
+        assert store.get_job(job.job_id).status == JobStatus.PENDING
+        assert scheduler._schedule_pending() == 1
+        scheduler.join(timeout=10)
+    assert executor.submitted == [job.job_id, other.job_id, job.job_id]
+    assert store.get_job(job.job_id).status == JobStatus.SUCCEEDED
+
+
 def test_recovery_claim_has_one_winner_and_can_be_reclaimed_after_expiry(db_uri):
     store = SqlAlchemyJobStore(db_uri)
     another_runner = SqlAlchemyJobStore(db_uri)
@@ -958,9 +1207,8 @@ def test_scheduler_skips_submission_for_job_canceled_before_submit(registered_jo
     job_store.cancel_job(created.job_id)
     ex = _BlockingExecutor()
     scheduler = runner._JobScheduler(job_store, ex, 60)
-    sem = scheduler._slot_for(created.job_name)
-    assert sem.acquire(blocking=False)
-    assert scheduler._start_worker(created, None, sem, ex, claim_id="claim")
+    assert scheduler._try_reserve_worker(created.job_name)
+    assert scheduler._start_worker(created, None, ex, claim_id="claim")
     scheduler.join(timeout=10)
     assert ex.submitted == []
     assert job_store.get_job(created.job_id).status == JobStatus.CANCELED
@@ -1121,7 +1369,7 @@ def test_schedule_pending_releases_slot_if_start_worker_raises(registered_jobs, 
         assert scheduler._schedule_pending() == 0
 
     # The slot (max_workers=1 for executor_engine_add) was released, so it can be acquired again.
-    assert scheduler._slot_for("executor_engine_add").acquire(blocking=False)
+    assert scheduler._try_reserve_worker("executor_engine_add")
 
 
 def test_finish_unsubmitted_job_does_not_retry_invalid_transition(registered_jobs):
