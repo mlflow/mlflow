@@ -6987,6 +6987,10 @@
     "defaultMessage": "Edit version status",
     "description": "Aria label for the skill version status pencil"
   },
+  "Ikzsiv": {
+    "defaultMessage": "All assignees",
+    "description": "Show review queue items regardless of assignment"
+  },
   "IlYdrX": {
     "defaultMessage": "Tokens per Trace",
     "description": "Title for the token stats chart"
@@ -7786,6 +7790,10 @@
   "L5OVKv": {
     "defaultMessage": "Transport type",
     "description": "Remote transport type label"
+  },
+  "L6/Mb4": {
+    "defaultMessage": "Filter by assignee",
+    "description": "Review queue assignee filter"
   },
   "L71uzj": {
     "defaultMessage": "Provider",
@@ -20262,6 +20270,10 @@
   "vO6fuZ": {
     "defaultMessage": "Question preview",
     "description": "Queue settings: question preview section label"
+  },
+  "vP/GmW": {
+    "defaultMessage": "Unassigned",
+    "description": "Filter the review queue to items with no assignee"
   },
   "vP4H93": {
     "defaultMessage": "Unlocks with your first trace",

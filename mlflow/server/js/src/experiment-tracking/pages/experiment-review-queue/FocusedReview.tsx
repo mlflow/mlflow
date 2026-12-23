@@ -1,4 +1,4 @@
-import React, { lazy, useMemo, useState } from 'react';
+import React, { lazy, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   Alert,
@@ -215,6 +215,22 @@ export const FocusedReview = ({
   const { data: traceData, isLoading: traceLoading } = useGetTracesById([item.item_id]);
   const trace = traceData[0];
   const [showFullTrace, setShowFullTrace] = useState(false);
+  const hasLeftReview = useRef(false);
+  useLayoutEffect(() => {
+    hasLeftReview.current = false;
+    return () => {
+      hasLeftReview.current = true;
+    };
+  }, []);
+
+  const navigateFromReview = (itemKey?: string) => {
+    hasLeftReview.current = true;
+    if (itemKey) {
+      onSelect(itemKey);
+    } else {
+      onBack();
+    }
+  };
   const requestPreview = trace?.info?.request_preview;
   const responsePreview = trace?.info?.response_preview;
   const hasIO = Boolean(requestPreview || responsePreview);
@@ -404,6 +420,9 @@ export const FocusedReview = ({
       }
       await onSetStatus('COMPLETE');
       const checked = await resolveNextPendingItem?.(pendingCandidates).catch(() => undefined);
+      if (hasLeftReview.current) {
+        return;
+      }
       // Keep the reviewer moving: jump to the next still-pending trace, or
       // return to the queue list once everything has been reviewed.
       const nextItemKey = checked ? checked.nextItemKey : nextPendingItemId;
@@ -477,7 +496,7 @@ export const FocusedReview = ({
                 defaultMessage: 'Previous trace',
                 description: 'Review focused view: previous-trace button',
               })}
-              onClick={() => prevItemId && onSelect(prevItemId)}
+              onClick={() => prevItemId && navigateFromReview(prevItemId)}
             />
             <Button
               componentId={`${CID}.next`}
@@ -487,12 +506,12 @@ export const FocusedReview = ({
                 defaultMessage: 'Next trace',
                 description: 'Review focused view: next-trace button',
               })}
-              onClick={() => nextItemId && onSelect(nextItemId)}
+              onClick={() => nextItemId && navigateFromReview(nextItemId)}
             />
             <Button
               componentId={`${CID}.next-unreviewed`}
               disabled={!nextPendingItemId}
-              onClick={() => nextPendingItemId && onSelect(nextPendingItemId)}
+              onClick={() => nextPendingItemId && navigateFromReview(nextPendingItemId)}
               endIcon={<ChevronRightIcon />}
             >
               <FormattedMessage
@@ -515,7 +534,7 @@ export const FocusedReview = ({
                   defaultMessage: 'Exit review',
                   description: 'Review focused view: exit review button',
                 })}
-                onClick={onBack}
+                onClick={() => navigateFromReview()}
               />
             </Tooltip>
           </div>
