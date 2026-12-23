@@ -79,6 +79,21 @@ describe('ExperimentTrashGate', () => {
     expect(restoredId).toBe('42');
   });
 
+  it('opens the detail when another user has already restored the experiment', async () => {
+    server.use(
+      mockExperiment('deleted'),
+      rest.post('/ajax-api/2.0/mlflow/experiments/restore', (_request, response, ctx) => {
+        server.use(mockExperiment('active'));
+        return response(ctx.status(404), ctx.json({ error_code: 'RESOURCE_DOES_NOT_EXIST' }));
+      }),
+    );
+    renderGate();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+
+    expect(await screen.findByText('Experiment details')).toBeInTheDocument();
+  });
+
   it('keeps the deleted state and allows another attempt when restore fails', async () => {
     server.use(
       mockExperiment('deleted'),

@@ -21,9 +21,13 @@ const ExperimentTrashedState = ({
     error,
   } = useMutation({
     mutationFn: async () => {
-      await MlflowService.restoreExperiment({ experiment_id: experimentId });
-      invalidateExperimentList();
-      await refetch();
+      try {
+        await MlflowService.restoreExperiment({ experiment_id: experimentId });
+      } finally {
+        // Another user may have restored this experiment while the trash view was open.
+        invalidateExperimentList();
+        await refetch();
+      }
     },
   });
 
@@ -78,10 +82,10 @@ export const ExperimentTrashGate = ({ experimentId, children }: React.PropsWithC
   // A prior visit may have cached the experiment before it was deleted.
   const { data, loading, refetch } = useGetExperimentQuery({
     experimentId,
-    options: { fetchPolicy: 'network-only' },
+    options: { fetchPolicy: 'cache-and-network' },
   });
 
-  if (experimentId && loading) {
+  if (experimentId && loading && !data) {
     return (
       <PageWrapper>
         <LegacySkeleton />
