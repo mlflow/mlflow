@@ -223,6 +223,10 @@ def _get_search_traces_timeout_seconds() -> float | None:
     return timeout_seconds
 
 
+# Incremental budget refreshes read at most an hour at a time. Longer ranges are full reads.
+_GATEWAY_COST_EXISTS_MAX_RANGE_MS = 60 * 60 * 1000
+
+
 class SqlAlchemyTraceStore(AbstractTraceStore):
     _tracking_store: SqlAlchemyStore
     ARTIFACTS_FOLDER_NAME = "artifacts"
@@ -4471,22 +4475,27 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         username: str | None = None,
     ) -> float:
         with self._tracking_store.ManagedSessionMaker() as session:
-            query = (
-                session
-                .query(func.coalesce(func.sum(SqlTraceInfo.total_cost), 0.0))
-                .join(
-                    SqlTraceMetadata,
-                    SqlTraceMetadata.request_id == SqlTraceInfo.request_id,
-                )
-                .filter(
-                    SqlTraceMetadata.key == TraceMetadataKey.GATEWAY_ENDPOINT_ID,
-                    SqlTraceInfo.timestamp_ms >= start_time_ms,
-                    SqlTraceInfo.timestamp_ms < end_time_ms,
-                )
+            query = session.query(func.coalesce(func.sum(SqlTraceInfo.total_cost), 0.0)).filter(
+                SqlTraceInfo.timestamp_ms >= start_time_ms,
+                SqlTraceInfo.timestamp_ms < end_time_ms,
             )
 
-            if endpoint_id is not None:
-                query = query.filter(SqlTraceMetadata.value == endpoint_id)
+            # SQLite has no table statistics to choose a plan with. A join starts from the
+            # metadata, visiting every gateway marker even for a narrow range. EXISTS starts
+            # from the time index, visiting every trace in the range even if few are gateway
+            # traces.
+            use_exists = end_time_ms - start_time_ms <= _GATEWAY_COST_EXISTS_MAX_RANGE_MS
+
+            def filter_by_metadata(query, key, value):
+                metadata = aliased(SqlTraceMetadata)
+                conditions = [metadata.request_id == SqlTraceInfo.request_id, metadata.key == key]
+                if value is not None:
+                    conditions.append(metadata.value == value)
+                if use_exists:
+                    return query.filter(select(1).where(*conditions).exists())
+                return query.join(metadata, and_(*conditions))
+
+            query = filter_by_metadata(query, TraceMetadataKey.GATEWAY_ENDPOINT_ID, endpoint_id)
 
             if workspace is not None:
                 query = query.join(
@@ -4495,17 +4504,7 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
                 ).filter(SqlExperiment.workspace == workspace)
 
             if username is not None:
-                # Filter to traces whose recorded auth username matches the username.
-                # Uses a separate aliased join because SqlTraceMetadata is already
-                # joined above for the gateway-endpoint marker.
-                user_metadata = aliased(SqlTraceMetadata)
-                query = query.join(
-                    user_metadata,
-                    user_metadata.request_id == SqlTraceInfo.request_id,
-                ).filter(
-                    user_metadata.key == TraceMetadataKey.AUTH_USERNAME,
-                    user_metadata.value == username,
-                )
+                query = filter_by_metadata(query, TraceMetadataKey.AUTH_USERNAME, username)
 
             return float(query.scalar())
 

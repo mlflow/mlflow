@@ -4,14 +4,19 @@ This module provides budget-related functions for recording costs, refreshing po
 firing exceeded-budget webhooks, and creating on_complete callbacks for budget recording.
 """
 
-import dataclasses
 import logging
+from datetime import datetime
+from functools import partial
 
 from fastapi import HTTPException
 
 import mlflow
 from mlflow.entities import SpanType
-from mlflow.entities.gateway_budget_policy import BudgetAction, BudgetTargetScope
+from mlflow.entities.gateway_budget_policy import (
+    BudgetAction,
+    BudgetTargetScope,
+    GatewayBudgetPolicy,
+)
 from mlflow.entities.trace_location import MlflowExperimentLocation
 from mlflow.entities.webhook import WebhookAction, WebhookEntity, WebhookEvent
 from mlflow.gateway.budget_tracker import BudgetWindow, get_budget_tracker
@@ -33,6 +38,19 @@ from mlflow.webhooks.types import BudgetPolicyExceededPayload
 _logger = logging.getLogger(__name__)
 
 
+def _sum_trace_cost(
+    store: SqlAlchemyStore, policy: GatewayBudgetPolicy, start: datetime, end: datetime
+) -> float:
+    scope = policy.target_scope
+    return store.sum_gateway_trace_cost(
+        start_time_ms=int(start.timestamp() * 1000),
+        end_time_ms=int(end.timestamp() * 1000),
+        workspace=policy.workspace if scope == BudgetTargetScope.WORKSPACE else None,
+        endpoint_id=policy.target_value if scope == BudgetTargetScope.ENDPOINT else None,
+        username=policy.target_value if scope == BudgetTargetScope.USER else None,
+    )
+
+
 def calculate_existing_cost_for_windows(
     store: SqlAlchemyStore, windows: list[BudgetWindow]
 ) -> dict[str, float]:
@@ -45,38 +63,9 @@ def calculate_existing_cost_for_windows(
         Dict mapping budget_policy_id to historical spend amount.
     """
     result: dict[str, float] = {}
-    if not windows:
-        return result
-
     for window in windows:
         try:
-            start_ms = int(window.window_start.timestamp() * 1000)
-            end_ms = int(window.window_end.timestamp() * 1000)
-            workspace = (
-                window.policy.workspace
-                if window.policy.target_scope == BudgetTargetScope.WORKSPACE
-                else None
-            )
-            # The policy's target_value is interpreted per scope: it filters trace
-            # history by gateway endpoint for ENDPOINT policies and by recorded auth
-            # username for USER policies.
-            endpoint_id = (
-                window.policy.target_value
-                if window.policy.target_scope == BudgetTargetScope.ENDPOINT
-                else None
-            )
-            username = (
-                window.policy.target_value
-                if window.policy.target_scope == BudgetTargetScope.USER
-                else None
-            )
-            spend = store.sum_gateway_trace_cost(
-                start_time_ms=start_ms,
-                end_time_ms=end_ms,
-                workspace=workspace,
-                endpoint_id=endpoint_id,
-                username=username,
-            )
+            spend = window.calculate_spend(partial(_sum_trace_cost, store, window.policy))
             if spend > 0:
                 result[window.policy.budget_policy_id] = spend
         except Exception:
@@ -110,9 +99,7 @@ def maybe_refresh_budget_policies(store: SqlAlchemyStore) -> None:
     if tracker.needs_refresh():
         try:
             policies = store.list_budget_policies_across_workspaces()
-            # Copies, so they keep the bounds the spend is calculated for even if a request
-            # rolls a tracked window in place in the meantime.
-            windows = [dataclasses.replace(w) for w in tracker.refresh_policies(policies)]
+            windows = tracker.refresh_policies(policies)
             existing_spend = calculate_existing_cost_for_windows(store, windows)
             if newly_exceeded := tracker.backfill_spend(existing_spend, windows):
                 # The flag is committed by the time we get here, so delivery is
