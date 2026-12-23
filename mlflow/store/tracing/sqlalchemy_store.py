@@ -475,7 +475,10 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
     def _start_trace_once(self, trace_info: "TraceInfo") -> TraceInfo:
         trace_name = validate_trace_name(trace_info.tags.get(TraceTagKey.TRACE_NAME))
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
-            experiment = self._tracking_store.get_experiment(trace_info.experiment_id)
+            # Reuse the write session instead of waiting for a second pooled connection.
+            experiment = self._tracking_store._get_experiment(
+                session, trace_info.experiment_id, ViewType.ALL
+            )
             self._tracking_store._check_experiment_is_active(experiment)
 
             # Use the provided trace_id
@@ -4295,7 +4298,8 @@ class SqlAlchemyTraceStore(AbstractTraceStore):
         """
         trace_name = validate_trace_name(tags.get(TraceTagKey.TRACE_NAME))
         with self._tracking_store.ManagedSessionMaker(read_only=False) as session:
-            experiment = self._tracking_store.get_experiment(experiment_id)
+            # Reuse the write session instead of waiting for a second pooled connection.
+            experiment = self._tracking_store._get_experiment(session, experiment_id, ViewType.ALL)
             self._tracking_store._check_experiment_is_active(experiment)
 
             request_id = generate_request_id_v2()
