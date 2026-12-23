@@ -66,7 +66,7 @@ describe('useReviewQueueSearchParams', () => {
 
     act(() => result.current.setQueueSearch('queue one'));
     expect(mockSearchParams.get('queueSearch')).toBe('queue one');
-    expect(mockSetSearchParams).toHaveBeenLastCalledWith(expect.any(Function), { replace: true });
+    expect(mockSetSearchParams.mock.lastCall).toEqual([expect.any(Function), { replace: true }]);
 
     act(() => result.current.setQueueSearch(''));
     expect(mockSearchParams.get('queueSearch')).toBeNull();
