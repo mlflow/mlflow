@@ -102,6 +102,8 @@ CREATE TABLE jobs (
 	token_hash VARCHAR(64) COLLATE "SQL_Latin1_General_CP1_CI_AS",
 	scoped_permissions NVARCHAR COLLATE "SQL_Latin1_General_CP1_CI_AS",
 	next_attempt_at BIGINT,
+	claim_id VARCHAR(36) COLLATE "SQL_Latin1_General_CP1_CI_AS",
+	hard_timeout_at BIGINT,
 	CONSTRAINT jobs_pk PRIMARY KEY (id)
 )
 

@@ -697,7 +697,9 @@ class _JobScheduler:
         stop_status: JobStatus | None = None,
     ) -> None:
         job_id = job.job_id
-        claim_id, executor, workspace = handle.claim_id, handle.executor, handle.workspace
+        claim_id = handle.claim_id
+        executor = handle.executor
+        workspace = handle.workspace
 
         def mark_submitting():
             handle.submitting = True
@@ -776,7 +778,9 @@ class _JobScheduler:
         ):
             return
         self._next_recovery = time.monotonic() + _POLL_INTERVAL
-        self._recovery_thread = threading.Thread(target=self._recover_jobs, daemon=True)
+        self._recovery_thread = threading.Thread(
+            target=self._recover_jobs, name="mlflow-executor-recovery", daemon=True
+        )
         self._recovery_thread.start()
 
     def _recover_jobs(self) -> None:

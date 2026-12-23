@@ -518,7 +518,8 @@ class SqlAlchemyJobStore(AbstractJobStore):
             if current_status == JobStatus.CANCELED:
                 if not stopped:
                     return JobUpdateStatus.WRONG_STATE
-                status, payload = JobStatus.CANCELED, None
+                status = JobStatus.CANCELED
+                payload = None
             elif transient and retry_count <= MLFLOW_SERVER_JOB_TRANSIENT_ERROR_MAX_RETRIES.get():
                 status = JobStatus.PENDING
 

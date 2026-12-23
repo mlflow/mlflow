@@ -458,7 +458,7 @@ class JobLockManager:
                 )
 
             # Refresh a same-job lock, including one retained by a legacy requeue. Managed
-            # recovery keeps the lock during reattachment and releases it before requeueing.
+            # recovery keeps the lock during reattachment and releases it before requeuing.
             if existing_lock.job_id == job_id:
                 session.execute(
                     update(SqlJobLock)

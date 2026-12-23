@@ -152,7 +152,7 @@ def test_concurrent_recovery_claims_have_one_winner(scheduler_stores):
             barrier.wait(timeout=10)
             return store.claim_executor_recovery(job.job_id, "original", claim_id, 60)
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="recovery-claim") as pool:
         first = pool.submit(claim, leader, "first")
         second = pool.submit(claim, follower, "second")
         results = {"first": first.result(timeout=15), "second": second.result(timeout=15)}
@@ -207,7 +207,7 @@ def test_slow_builtin_recovery_allows_cancel_and_takeover(scheduler_stores):
             )
 
     with mock.patch.object(executor, "_bind_recovery", return_value=recover) as bind:
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="recovery-takeover") as pool:
             recovery = pool.submit(run_recovery)
             try:
                 assert entered.wait(10)

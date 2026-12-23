@@ -431,7 +431,7 @@ def test_recovery_waits_for_start_error_cleanup_across_executors(executor, clien
         cleanup(job_id)
 
     with mock.patch.object(executor, "_remove_job_containers", side_effect=delayed_cleanup):
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="docker-start-cleanup") as pool:
             submission = pool.submit(_submit, executor)
             try:
                 assert cleanup_entered.wait(10)
@@ -468,7 +468,7 @@ def test_delayed_recovery_cannot_stop_replacement_in_another_executor(executor, 
         return get_container(container_id)
 
     with mock.patch.object(client.containers, "get", side_effect=get) as lookup:
-        with ThreadPoolExecutor(max_workers=1) as pool:
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="docker-stale-recovery") as pool:
             stale_recovery = pool.submit(executor.recover_jobs, ["job-1"])
             try:
                 assert lookup_entered.wait(10)
