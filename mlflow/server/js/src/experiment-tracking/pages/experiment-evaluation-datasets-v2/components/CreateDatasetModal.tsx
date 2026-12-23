@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { CreateEvaluationDatasetModal } from '../../experiment-evaluation-datasets/components/CreateEvaluationDatasetModal';
 import type { EvaluationDataset } from '../../experiment-evaluation-datasets/types';
 import type { Dataset } from '../hooks/useDatasetsQueries';
-import { useCanCreateDataset } from '../hooks/useCanCreateDataset';
+import { useCanEditExperiment } from '../../../hooks/useCanEditExperiment';
 
 /**
  * Trigger + modal for "Create dataset" on the v2 datasets list page. Wraps OSS's existing
@@ -29,7 +29,7 @@ export const CreateDatasetButton = ({
   buttonProps = {},
 }: CreateDatasetButtonProps) => {
   const [open, setOpen] = useState(false);
-  const canCreate = useCanCreateDataset(experimentId);
+  const canCreate = useCanEditExperiment(experimentId);
   const createButton = (
     <Button
       componentId="mlflow.eval-datasets-v2.create-dataset.button"

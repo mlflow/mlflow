@@ -1,11 +1,16 @@
+import asyncio
 import contextlib
+import io
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import numpy as np
 import pytest
 import zstandard
 from databricks.sdk.oauth import OidcEndpoints
@@ -23,6 +28,7 @@ from mlflow.entities import (
     GatewayEndpointModelConfig,
     GatewayModelLinkageType,
     RoutingStrategy,
+    SpanStatusCode,
     SpanType,
 )
 from mlflow.entities.gateway_guardrail import GuardrailAction, GuardrailStage
@@ -32,6 +38,7 @@ from mlflow.environment_variables import (
     MLFLOW_GATEWAY_MAX_DECOMPRESSED_REQUEST_SIZE,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.gateway.budget_tracker import get_budget_tracker
 from mlflow.gateway.config import (
     EndpointType,
     GatewayRequestType,
@@ -51,6 +58,7 @@ from mlflow.gateway.providers.base import (
     FallbackProvider,
     TrafficRouteProvider,
 )
+from mlflow.gateway.providers.bedrock import AmazonBedrockProvider
 from mlflow.gateway.providers.databricks import DatabricksConfig, DatabricksProvider
 from mlflow.gateway.providers.gemini import GeminiProvider
 from mlflow.gateway.providers.litellm import LiteLLMProvider
@@ -84,6 +92,7 @@ from mlflow.store.tracking.gateway.entities import GatewayEndpointConfig, Gatewa
 from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore
 from mlflow.tracing.client import TracingClient
 from mlflow.tracing.constant import (
+    CostKey,
     SpanAttributeKey,
     TokenUsageKey,
     TraceMetadataKey,
@@ -117,6 +126,7 @@ def create_mock_request(
 ) -> MagicMock:
     """Create a mock request with proper state attributes for gateway tests."""
     mock_request = MagicMock()
+    mock_request.receive = asyncio.Queue().get
     mock_request.state.cached_body = cached_body
     mock_request.state.username = username
     mock_request.state.user_id = user_id
@@ -1804,6 +1814,201 @@ async def test_chat_completions_endpoint(store: SqlAlchemyStore):
         assert mock_provider.chat.called
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("usage_tracking", [True, False], ids=["tracked", "untracked"])
+@pytest.mark.parametrize(
+    ("path", "provider", "payload"),
+    [
+        (
+            "mlflow/v1/chat/completions",
+            "openai",
+            {"model": "test", "messages": [{"role": "user", "content": "Hi"}]},
+        ),
+        ("test/mlflow/invocations", "openai", {"messages": [{"role": "user", "content": "Hi"}]}),
+        ("test/mlflow/invocations", "openai", {"input": "Hi"}),
+        ("openai/v1/chat/completions", "openai", {"model": "test"}),
+        ("openai/v1/embeddings", "openai", {"model": "test", "input": "Hi"}),
+        ("openai/v1/responses", "openai", {"model": "test", "input": "Hi"}),
+        ("openai/v1/responses/compact", "openai", {"model": "test", "input": "Hi"}),
+        ("anthropic/v1/messages", "anthropic", {"model": "test"}),
+        ("gemini/v1beta/models/test:generateContent", "gemini", {}),
+        ("typesafe/v1/systemone", "typesafe", {"model": "test"}),
+        ("proxy/test/chat/completions", "openai", {"model": "gpt-4o"}),
+    ],
+)
+async def test_gateway_cancels_provider_on_disconnect(
+    store: SqlAlchemyStore, path, provider, payload, usage_tracking
+):
+    endpoint = _create_endpoint(store, "test", provider)
+    if not usage_tracking:
+        store.update_gateway_endpoint(endpoint.endpoint_id, usage_tracking=False)
+    app = FastAPI()
+    app.include_router(gateway_router)
+    add_gateway_timing_middleware(app)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": f"/gateway/{path}",
+        "headers": [],
+        "query_string": b"",
+    }
+    messages = asyncio.Queue()
+    messages.put_nowait({"type": "http.request", "body": json.dumps(payload).encode()})
+    send = AsyncMock()
+    upstream = asyncio.get_running_loop().create_future()
+
+    @contextlib.asynccontextmanager
+    async def slow_provider(*args, **kwargs):
+        messages.put_nowait({"type": "http.disconnect"})
+        yield await upstream
+
+    with (
+        patch("mlflow.gateway.providers.utils._aiohttp_post", new=slow_provider),
+        patch("mlflow.server.gateway_api.make_budget_on_complete") as budget,
+    ):
+        await asyncio.wait_for(app(scope, messages.get, send), timeout=5)
+
+    assert upstream.cancelled()
+    assert send.await_args_list[0].args[0]["status"] == 499
+    if not usage_tracking:
+        budget.return_value.assert_not_called()
+        locations = [exp.experiment_id for exp in store.search_experiments()]
+        assert not TracingClient().search_traces(locations=locations)
+        return
+
+    budget.return_value.assert_called_once_with()
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.ERROR
+    [provider_span] = trace.search_spans(span_type=SpanType.LLM)
+    assert provider_span.status.status_code == SpanStatusCode.ERROR
+    assert provider_span.attributes[SpanAttributeKey.MODEL_PROVIDER] == provider
+    assert provider_span.attributes[SpanAttributeKey.MODEL] == "m"
+    assert TraceMetadataKey.TOKEN_USAGE not in trace.info.trace_metadata
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "expected_calls", "late_error", "total_tokens"),
+    [
+        ({"messages": [{"role": "user", "content": "Hi"}]}, 1, False, 30),
+        ({"input": ["first", "second", "third"]}, 2, False, 10),
+        ({"input": ["first", "second", "third"]}, 2, True, 5),
+    ],
+    ids=["chat", "embeddings", "embeddings-late-error"],
+)
+async def test_bedrock_records_usage_after_disconnect(
+    store: SqlAlchemyStore, payload, expected_calls, late_error, total_tokens
+):
+    endpoint = _create_endpoint(
+        store,
+        "bedrock",
+        "bedrock",
+        auth_config={"auth_mode": "default_chain", "aws_region_name": "us-east-1"},
+        secret_value={},
+    )
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    finish = threading.Event()
+
+    def respond(**kwargs):
+        # Disconnect during the second embedding so the third should never be sent.
+        if invoke.call_count == expected_calls:
+            loop.call_soon_threadsafe(started.set)
+            assert finish.wait(timeout=5)
+            if late_error:
+                raise RuntimeError("Bedrock call failed after disconnect")
+        if "messages" in kwargs:
+            return {
+                "output": {"message": {"content": [{"text": "Hi"}]}},
+                "usage": {"inputTokens": 10, "outputTokens": 20},
+            }
+        return {"body": io.BytesIO(b'{"embedding": [0.1], "inputTextTokenCount": 5}')}
+
+    async def receive():
+        await started.wait()
+        loop.call_soon(finish.set)
+        return {"type": "http.disconnect"}
+
+    request = create_mock_request(cached_body=payload)
+    request.receive = receive
+    invoke = mock.Mock(side_effect=respond)
+    client = SimpleNamespace(converse=invoke, invoke_model=invoke)
+    with (
+        patch.object(AmazonBedrockProvider, "get_bedrock_client", return_value=client) as factory,
+        patch(
+            "mlflow.gateway.budget.calculate_cost_by_model_and_token_usage",
+            return_value={CostKey.TOTAL_COST: 1.8},
+        ) as calculate_cost,
+        patch.object(get_budget_tracker(), "record_cost", return_value=[]) as record_cost,
+        pytest.raises(HTTPException, match="Client disconnected") as exc,
+    ):
+        await asyncio.wait_for(invocations(endpoint.name, request), timeout=5)
+
+    assert exc.value.status_code == 499
+    factory.assert_called()
+    assert invoke.call_count == expected_calls
+    calculate_cost.assert_called_once()
+    assert calculate_cost.call_args.args[1][TokenUsageKey.TOTAL_TOKENS] == total_tokens
+    record_cost.assert_called_once_with(
+        1.8, workspace=None, endpoint_id=endpoint.endpoint_id, username=None
+    )
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.ERROR
+    usage = json.loads(trace.info.trace_metadata[TraceMetadataKey.TOKEN_USAGE])
+    assert usage[TokenUsageKey.TOTAL_TOKENS] == total_tokens
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_judge", [False, True], ids=["bedrock", "judge"])
+async def test_disconnect_skips_queued_calls(store: SqlAlchemyStore, use_judge):
+    endpoint = _create_endpoint(
+        store,
+        "bedrock",
+        "bedrock",
+        auth_config={"auth_mode": "default_chain", "aws_region_name": "us-east-1"},
+        secret_value={},
+    )
+    guard = _make_guardrail_judge("BEFORE")
+    request = create_mock_request(cached_body={"messages": [{"role": "user", "content": "Hi"}]})
+    messages = asyncio.Queue()
+    request.receive = messages.get
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    run_in_executor = loop.run_in_executor
+
+    def submit(executor, func, *args):
+        future = run_in_executor(pool, func, *args)
+        messages.put_nowait({"type": "http.disconnect"})
+        return future
+
+    with (
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="gateway-test") as pool,
+        patch.object(loop, "run_in_executor", new=submit),
+        patch(
+            "mlflow.server.gateway_api.load_guardrails", return_value=[guard] if use_judge else []
+        ),
+        patch.object(AmazonBedrockProvider, "get_bedrock_client") as client,
+    ):
+        # The gateway must handle the disconnect while the only worker is still busy.
+        pool.submit(release.wait)
+        task = asyncio.create_task(invocations(endpoint.name, request))
+        try:
+            done, _ = await asyncio.wait({task}, timeout=5)
+        finally:
+            release.set()
+        with pytest.raises(HTTPException, match="Client disconnected") as exc:
+            await task
+
+    assert task in done
+    assert exc.value.status_code == 499
+    client.assert_not_called()
+    assert guard.scorer.call_count == 0
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    [queued] = trace.search_spans(span_type=SpanType.EVALUATOR if use_judge else SpanType.LLM)
+    assert queued.status.status_code == SpanStatusCode.ERROR
+
+
 def test_response_timing_headers(store: SqlAlchemyStore):
     app = FastAPI()
     app.include_router(gateway_router)
@@ -1910,6 +2115,33 @@ def test_response_timing_headers_streaming(store: SqlAlchemyStore):
     assert int(response.headers[MLFLOW_GATEWAY_DURATION_HEADER]) >= 0
     # Overhead header is omitted for streaming since provider_call_duration_ms is not set.
     assert MLFLOW_GATEWAY_OVERHEAD_HEADER not in response.headers
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit", [True, False])
+async def test_gateway_preserves_provider_error_chain(store: SqlAlchemyStore, explicit):
+    endpoint = _create_endpoint(store, "test", "openai")
+    request = create_mock_request(cached_body={"messages": [{"role": "user", "content": "Hi"}]})
+    cause = ConnectionRefusedError("Connection refused")
+
+    async def fail(payload):
+        try:
+            raise cause
+        except ConnectionRefusedError:
+            if explicit:
+                raise RuntimeError("Provider unavailable") from cause
+            raise RuntimeError("Provider unavailable")
+
+    with (
+        patch.object(OpenAIProvider, "chat", side_effect=fail) as chat_call,
+        pytest.raises(RuntimeError, match="Provider unavailable") as exc,
+    ):
+        await invocations(endpoint.name, request)
+
+    chat_call.assert_awaited_once()
+    assert exc.value.__context__ is cause
+    assert exc.value.__cause__ is (cause if explicit else None)
+    assert exc.value.__suppress_context__ is explicit
 
 
 def test_response_timing_headers_error(store: SqlAlchemyStore):
@@ -2424,6 +2656,74 @@ async def test_openai_passthrough_responses_compact_rejects_stream():
 
     assert exc_info.value.status_code == 400
     assert not mock_send.called
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "handler", "target"),
+    [
+        ("openai", openai_passthrough_chat, "mlflow.gateway.providers.openai.send_stream_request"),
+        (
+            "groq",
+            openai_passthrough_chat,
+            "mlflow.gateway.providers.openai_compatible.send_stream_request",
+        ),
+        ("hosted_vllm", chat_completions, "litellm.acompletion"),
+        ("hosted_vllm", openai_passthrough_chat, "litellm.acompletion"),
+        ("hosted_vllm", openai_passthrough_responses, "litellm.aresponses"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (None, {"include_usage": True}),
+        ({"include_usage": False}, {"include_usage": False}),
+        ({"include_obfuscation": False}, {"include_obfuscation": False, "include_usage": True}),
+    ],
+)
+async def test_stream_usage_without_tracking(store, provider, handler, target, options, expected):
+    endpoint = _create_endpoint(store, "untracked", provider)
+    store.update_gateway_endpoint(endpoint.endpoint_id, usage_tracking=False)
+    body = {"model": endpoint.name, "stream": True}
+    if handler is openai_passthrough_responses:
+        body["input"] = "hello"
+    else:
+        body["messages"] = [{"role": "user", "content": "hello"}]
+    if options is not None:
+        body["stream_options"] = options
+
+    async def stream(**kwargs):
+        payload = kwargs.get("payload", kwargs)
+        if not payload.get("stream_options", {}).get("include_usage"):
+            return
+        if handler is chat_completions:
+            yield SimpleNamespace(
+                id="chunk",
+                object="chat.completion.chunk",
+                created=123,
+                model="m",
+                choices=[],
+                usage=SimpleNamespace(prompt_tokens=1, completion_tokens=2, total_tokens=3),
+            )
+        else:
+            yield b'data: {"usage":{"total_tokens":3}}\n\n'
+
+    with mock.patch(target, side_effect=stream) as send:
+        response = await handler(create_mock_request(cached_body=body))
+        chunks = [
+            json.loads(chunk[len("data: ") :])
+            async for chunk in response.body_iterator
+            if chunk not in ("data: [DONE]\n\n", b"data: [DONE]\n\n")
+        ]
+
+    send.assert_called_once()
+    kwargs = send.call_args.kwargs
+    assert kwargs.get("payload", kwargs)["stream_options"] == expected
+    assert [chunk["usage"]["total_tokens"] for chunk in chunks] == (
+        [3] if expected["include_usage"] else []
+    )
+    locations = [exp.experiment_id for exp in store.search_experiments()]
+    assert not TracingClient().search_traces(locations=locations)
 
 
 @pytest.mark.asyncio
@@ -4205,10 +4505,7 @@ def _make_guardrail_chat_response(content: str = "Hello!") -> chat.ResponsePaylo
 
 
 def _make_guardrail_mock_request(body: dict[str, Any], headers: dict[str, str] | None = None):
-    req = MagicMock()
-    req.state.cached_body = None
-    req.state.username = None
-    req.state.user_id = None
+    req = create_mock_request()
     req.json = AsyncMock(return_value=body)
     req.headers = headers or {}
     req.scope = {"server": ("127.0.0.1", 5000)}
@@ -4674,6 +4971,48 @@ async def test_guardrails_run_in_execution_order(store: SqlAlchemyStore):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["BEFORE", "AFTER"])
+async def test_raw_proxy_cancels_sanitization_on_disconnect(store: SqlAlchemyStore, stage):
+    endpoint = _create_endpoint(store, "test", "openai")
+    guardrail = JudgeGuardrail(
+        scorer=_SimpleScorer(passing=False),
+        stage=GuardrailStage(stage),
+        action=GuardrailAction.SANITIZATION,
+        name="sanitize",
+        action_llm_url="http://localhost:5000",
+        action_endpoint_name="sanitizer",
+    )
+    request = create_mock_request(cached_body={"model": "gpt-4o"})
+    request.url.query = ""
+    messages = asyncio.Queue()
+    request.receive = messages.get
+    upstream = asyncio.get_running_loop().create_future()
+
+    async def sanitize(**kwargs):
+        messages.put_nowait({"type": "http.disconnect"})
+        return await upstream
+
+    with (
+        patch("mlflow.server.gateway_api.load_guardrails", return_value=[guardrail]),
+        patch.object(OpenAIProvider, "proxy", return_value={"choices": []}) as proxy,
+        patch("mlflow.gateway.guardrails.send_request", side_effect=sanitize) as send,
+        pytest.raises(HTTPException, match="Client disconnected") as exc,
+    ):
+        await asyncio.wait_for(raw_proxy(endpoint.name, "chat/completions", request), timeout=5)
+
+    assert exc.value.status_code == 499
+    send.assert_awaited_once()
+    assert upstream.cancelled()
+    assert proxy.await_count == (0 if stage == "BEFORE" else 1)
+    [trace] = TracingClient().search_traces(locations=[endpoint.experiment_id])
+    assert trace.info.state == TraceState.ERROR
+    spans = {span.name: span for span in trace.data.spans}
+    assert spans["guardrail/sanitize"].status.status_code == SpanStatusCode.ERROR
+    assert spans["sanitization"].status.status_code == SpanStatusCode.ERROR
+    assert spans["judge"].status.status_code == SpanStatusCode.OK
+
+
+@pytest.mark.asyncio
 async def test_guardrail_spans_created_when_usage_tracking_on(store: SqlAlchemyStore):
     endpoint_name = "ep-guardrail-tracing"
     experiment_id = store.create_experiment(f"gateway/{endpoint_name}")
@@ -4939,3 +5278,49 @@ def test_invocations_passes_caller_and_trace_metadata_to_budget_enforcement(
     check_kwargs = mock_check.call_args.kwargs
     assert check_kwargs["request_headers"]["x-mlflow-gateway-caller"] == "judge"
     assert check_kwargs["metadata"][TraceMetadataKey.AUTH_USERNAME] == "alice@example.com"
+
+
+@pytest.mark.parametrize(
+    ("weights", "expected"),
+    [
+        ([0.995, 0.005], [0.995, 0.005]),
+        ([0.001, 0.003], [0.25, 0.75]),
+        ([1, 3], [0.25, 0.75]),
+        ([1e308, 1e308], [0.5, 0.5]),
+        ([1e-300, 3e-300], [0.25, 0.75]),
+        ([1e-50, 1], [1e-50, 1]),
+        ([0, 1], [0, 1]),
+    ],
+)
+def test_create_provider_preserves_traffic_weights(weights, expected):
+    models = [_make_model_config(model_name=f"model-{i}") for i in range(len(weights))]
+    for model, weight in zip(models, weights):
+        model.weight = weight
+    config = GatewayEndpointConfig(
+        endpoint_id="test",
+        endpoint_name="traffic-split",
+        models=models,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+    provider = _create_provider(config, EndpointType.LLM_V1_CHAT)
+    np.testing.assert_allclose(provider._weights, expected, rtol=1e-14, atol=0)
+    assert provider._get_provider() in provider._providers
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [[0, 0], [-1, 2], [float("inf"), 1], [-float("inf"), 1], [float("nan"), 1]],
+)
+def test_create_provider_rejects_invalid_traffic_weights(weights):
+    models = [_make_model_config(model_name=f"model-{i}") for i in range(len(weights))]
+    for model, weight in zip(models, weights):
+        model.weight = weight
+    config = GatewayEndpointConfig(
+        endpoint_id="test",
+        endpoint_name="traffic-split",
+        models=models,
+        routing_strategy=RoutingStrategy.REQUEST_BASED_TRAFFIC_SPLIT,
+    )
+    with pytest.raises(MlflowException, match="finite, non-negative.*positive total") as exc:
+        _create_provider(config, EndpointType.LLM_V1_CHAT)
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import time
 from typing import Any, AsyncIterable
 from urllib.parse import parse_qsl, urlparse, urlunparse
@@ -15,6 +16,7 @@ from mlflow.gateway.providers.base import (
 )
 from mlflow.gateway.providers.utils import (
     _error_detail,
+    clamp_reasoning_effort,
     parse_base64_data_url,
     proxy_root_url,
     rename_payload_keys,
@@ -129,6 +131,56 @@ _CONTENT_FILTER_FINISH_REASONS = frozenset({
     "IMAGE_RECITATION",
     "ESCALATION",
 })
+
+
+# Mirror Google's OpenAI compatibility layer: https://ai.google.dev/gemini-api/docs/openai
+_GEMINI_2_5_THINKING_BUDGETS = {
+    "none": 0,
+    "minimal": 1024,
+    "low": 1024,
+    "medium": 8192,
+    "high": 24576,
+    "xhigh": 24576,
+    "max": 24576,
+}
+
+
+# Every Gemini 3+ model supports low, medium, and high. Models missing from these patterns,
+# including new ones, are limited to those levels so that the request is not rejected.
+# https://ai.google.dev/gemini-api/docs/thinking
+_GEMINI_MINIMAL_THINKING_REGEX = re.compile(
+    r"gemini-3([-.][156])?-flash|gemini-helium|gemini-robotics-er-2"
+)
+_GEMINI_XHIGH_THINKING_REGEX = re.compile(r"gemini-4-(hydrogen|neon)|gemini-helium")
+
+
+def _get_supported_thinking_levels(model_name: str) -> tuple[str, ...]:
+    levels = ("low", "medium", "high")
+    if _GEMINI_MINIMAL_THINKING_REGEX.search(model_name):
+        levels = ("minimal", *levels)
+    if _GEMINI_XHIGH_THINKING_REGEX.search(model_name):
+        levels = (*levels, "xhigh")
+    return levels
+
+
+def _reasoning_effort_to_thinking_config(
+    reasoning_effort: str, model_name: str
+) -> dict[str, Any] | None:
+    model_name = model_name.lower()
+    # Gemini 2.5 models take `thinkingBudget` instead of `thinkingLevel`.
+    if "gemini-2.5" in model_name:
+        budget = _GEMINI_2_5_THINKING_BUDGETS.get(reasoning_effort)
+        if budget is None:
+            return None
+        # Gemini 2.5 Pro cannot disable thinking; 128 is its minimum budget.
+        if budget == 0 and "pro" in model_name:
+            budget = 128
+        return {"thinkingBudget": budget}
+    # Gemini 1.x and 2.0 models do not support thinking.
+    if re.search(r"gemini-(1\.|2\.0)", model_name):
+        return None
+    level = clamp_reasoning_effort(reasoning_effort, _get_supported_thinking_levels(model_name))
+    return {"thinkingLevel": level}
 
 
 class GeminiAdapter(ProviderAdapter):
@@ -278,6 +330,14 @@ class GeminiAdapter(ProviderAdapter):
 
         if generation_config := {k: v for k, v in payload.items() if k in GENERATION_CONFIGS}:
             gemini_payload["generationConfig"] = generation_config
+
+        if (reasoning_effort := payload.pop("reasoning_effort", None)) is not None and (
+            thinking_config := _reasoning_effort_to_thinking_config(
+                reasoning_effort, config.model.name or ""
+            )
+        ):
+            generation_config = gemini_payload.setdefault("generationConfig", {})
+            generation_config["thinkingConfig"] = thinking_config
 
         # Transform response_format for Gemini structured outputs
         if response_format := payload.pop("response_format", None):

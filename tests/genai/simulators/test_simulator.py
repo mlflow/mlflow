@@ -1,8 +1,10 @@
+import json
 import re
 from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
+import requests
 
 import mlflow
 from mlflow.exceptions import MlflowException
@@ -260,6 +262,65 @@ def test_check_goal_achieved_temperature_in_provider_request(
 
 
 @pytest.mark.parametrize(
+    ("user_model", "goal_check_result", "expected_turns"),
+    [
+        (None, "yes", 1),
+        (None, "no", 3),
+        ("openai:/gpt-6.2-sol", "yes", 1),
+        ("openai:/gpt-6-luna", "yes", 1),
+    ],
+)
+def test_conversation_simulator_gpt6_goal_check_stopping(
+    monkeypatch, simple_test_case, mock_predict_fn, user_model, goal_check_result, expected_turns
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    goal_check_response = json.dumps({"rationale": "Checked", "result": goal_check_result})
+
+    # Sol rejects any explicit temperature other than 1, and Luna does unless reasoning is
+    # disabled. The simulator treats a failed goal check as an unmet goal, so only the number of
+    # turns shows whether the check worked.
+    def post(url, json, **kwargs):
+        response = Mock(spec=requests.Response, status_code=200, text="")
+        reasoning_disabled = (
+            json["model"] == "gpt-6-luna" and json.get("reasoning_effort") == "none"
+        )
+        if json.get("temperature", 1) != 1 and not reasoning_disabled:
+            response.status_code = 400
+            response.text = "Unsupported value: 'temperature' does not support 0.0"
+            response.raise_for_status.side_effect = requests.HTTPError(response=response)
+        content = goal_check_response if "response_format" in json else "Test message"
+        response.json.return_value = {
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "created": 0,
+            "model": json["model"],
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop",
+                }
+            ],
+        }
+        return response
+
+    simulator = ConversationSimulator(
+        test_cases=[simple_test_case], max_turns=3, user_model=user_model
+    )
+    with (
+        patch("requests.post", side_effect=post) as mock_post,
+        patch("mlflow.genai.scorers.llm_backend.time") as mock_time,
+    ):
+        all_traces = simulator.simulate(mock_predict_fn)
+
+    assert len(all_traces[0]) == expected_turns
+    assert mock_post.call_count == 2 * expected_turns
+    mock_time.sleep.assert_not_called()
+    expected_model = (user_model or "openai:/gpt-6.2-sol").removeprefix("openai:/")
+    assert {call.kwargs["json"]["model"] for call in mock_post.call_args_list} == {expected_model}
+
+
+@pytest.mark.parametrize(
     ("goal_check_result", "expected_turns"),
     [("yes", 1), ("no", 2)],
 )
@@ -468,6 +529,87 @@ def test_conversation_simulator_rejects_invalid_context_types(test_cases, expect
         )
 
 
+@pytest.mark.parametrize("missing_value", [float("nan"), None, pd.NA, pd.NaT])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("persona", "A curious user"),
+        ("context", {"user_id": "U001"}),
+        ("expectations", {"expected_topic": "tracking"}),
+        ("simulation_guidelines", ["Ask a short question"]),
+    ],
+)
+def test_conversation_simulator_sparse_dataframe_optional_fields(
+    field, value, missing_value, mock_predict_fn
+):
+    test_cases = pd.DataFrame([
+        {"goal": "Learn about tracking", field: value},
+        {"goal": "Learn about registry", field: missing_value},
+    ])
+    simulator = ConversationSimulator(test_cases=test_cases, max_turns=1)
+
+    # Replace external model inference; conversation execution and tracing remain real.
+    with patch(
+        "mlflow.genai.simulators.simulator.invoke_model_without_tracing",
+        return_value='{"rationale": "Answered", "result": "yes"}',
+    ) as mock_invoke:
+        conversations = simulator.simulate(mock_predict_fn)
+
+    assert mock_invoke.call_count == 4
+    assert len(conversations) == 2
+    assert all(len(conversation) == 1 for conversation in conversations)
+    assert simulator.test_cases[0][field] == value
+    assert simulator.test_cases[1][field] is None
+    trace_by_goal = {
+        conversation[0].info.trace_metadata["mlflow.simulation.goal"]: conversation[0]
+        for conversation in conversations
+    }
+    missing_trace = trace_by_goal["Learn about registry"]
+    assert missing_trace.info.trace_metadata["mlflow.simulation.persona"] == DEFAULT_PERSONA
+    assert "mlflow.simulation.simulation_guidelines" not in missing_trace.info.trace_metadata
+    assert not missing_trace.info.assessments
+    if field == "expectations":
+        assessments = trace_by_goal["Learn about tracking"].info.assessments
+        assert [(assessment.name, assessment.value) for assessment in assessments] == [
+            ("expected_topic", "tracking")
+        ]
+
+
+def test_conversation_simulator_dataframe_preserves_nested_values():
+    context = {"missing": pd.NA, "nested": {"value": float("nan")}}
+    expectations = {"answer": None, "score": 0, "allowed": False}
+    guidelines = ["Ask a short question", "Wait for a reply"]
+    simulator = ConversationSimulator(
+        test_cases=pd.DataFrame([
+            {
+                "goal": "Learn about tracking",
+                "context": context,
+                "expectations": expectations,
+                "simulation_guidelines": guidelines,
+            },
+            {"goal": "Learn about registry"},
+        ])
+    )
+
+    assert simulator.test_cases[0]["context"] is context
+    assert simulator.test_cases[0]["expectations"] == expectations
+    assert simulator.test_cases[0]["simulation_guidelines"] == guidelines
+    assert simulator.test_cases[1] == {
+        "goal": "Learn about registry",
+        "context": None,
+        "expectations": None,
+        "simulation_guidelines": None,
+    }
+
+
+@pytest.mark.parametrize("missing_value", [float("nan"), None, pd.NA, pd.NaT])
+def test_conversation_simulator_dataframe_rejects_missing_goal(missing_value):
+    with pytest.raises(ValueError, match=r"indices \[1\].*'goal' field"):
+        ConversationSimulator(
+            test_cases=pd.DataFrame([{"goal": "Learn about tracking"}, {"goal": missing_value}])
+        )
+
+
 def test_conversation_simulator_accepts_dataframe_with_missing_context_values():
     test_cases_df = pd.DataFrame([
         {"goal": "Debug an error", "context": {"user_id": "U001"}},
@@ -506,6 +648,39 @@ def test_conversation_simulator_evaluation_dataset_valid(inputs):
     simulator = ConversationSimulator(test_cases=mock_dataset, max_turns=2)
     assert len(simulator.test_cases) == len(inputs)
     assert simulator.test_cases == inputs
+
+
+@pytest.mark.parametrize("expectations", [{"expected_topic": "MLflow"}, {}, None, float("nan")])
+@pytest.mark.parametrize("input_expectations", [None, {"expected_topic": "nested"}])
+def test_conversation_simulator_evaluation_dataset_expectations(expectations, input_expectations):
+    inputs = [{"goal": "Learn about MLflow"}, {"goal": "Debug an issue"}]
+    if input_expectations is not None:
+        inputs[0]["expectations"] = input_expectations
+    mock_dataset = create_mock_evaluation_dataset(inputs)
+    df = pd.DataFrame({
+        "inputs": inputs,
+        "expectations": [expectations, {"expected_response": "Debugging steps"}],
+        "tags": [{"topic": "learning"}, {}],
+    })
+    mock_dataset.to_df.return_value = df
+    mock_dataset._to_mlflow_entity.return_value.name = "conversation_dataset"
+
+    simulator = ConversationSimulator(test_cases=mock_dataset)
+
+    expected_first = {"goal": "Learn about MLflow"}
+    if isinstance(expectations, dict):
+        expected_first["expectations"] = expectations
+    elif input_expectations is not None:
+        expected_first["expectations"] = input_expectations
+    assert simulator.test_cases == [
+        expected_first,
+        {"goal": "Debug an issue", "expectations": {"expected_response": "Debugging steps"}},
+    ]
+    assert inputs[0].get("expectations") == input_expectations
+    assert "expectations" not in inputs[1]
+    assert simulator._source_dataset is mock_dataset._to_mlflow_entity.return_value
+    assert simulator._get_dataset_name() == "conversation_dataset"
+    mock_dataset.to_df.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -779,10 +954,11 @@ def test_conversation_simulator_uses_default_persona(mock_predict_fn):
         assert TraceMetadataKey.TRACE_SESSION in metadata
 
 
+@pytest.mark.parametrize("use_evaluation_dataset", [False, True])
 @pytest.mark.parametrize("async_logging", [True, False])
 @pytest.mark.parametrize("traced_predict_fn", [True, False])
 def test_conversation_simulator_logs_expectations_to_first_trace(
-    mock_predict_fn, monkeypatch, async_logging, traced_predict_fn
+    mock_predict_fn, monkeypatch, use_evaluation_dataset, async_logging, traced_predict_fn
 ):
     monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", str(async_logging))
     # Keep spans queued until an explicit flush to reproduce the expectation-write race.
@@ -792,6 +968,12 @@ def test_conversation_simulator_logs_expectations_to_first_trace(
         mock_predict_fn = mlflow.trace(mock_predict_fn)
 
     expectations = {"expected_topic": "MLflow", "expected_sentiment": "positive"}
+    if use_evaluation_dataset:
+        test_cases = create_mock_evaluation_dataset([{"goal": "Test goal"}])
+        test_cases.to_df.return_value["expectations"] = [expectations]
+        test_cases._to_mlflow_entity.return_value.name = "conversation_dataset"
+    else:
+        test_cases = [{"goal": "Test goal", "expectations": expectations}]
 
     with patch("mlflow.genai.simulators.simulator.invoke_model_without_tracing") as mock_invoke:
         mock_invoke.side_effect = [
@@ -802,7 +984,7 @@ def test_conversation_simulator_logs_expectations_to_first_trace(
         ]
 
         simulator = ConversationSimulator(
-            test_cases=[{"goal": "Test goal", "expectations": expectations}],
+            test_cases=test_cases,
             max_turns=2,
         )
 

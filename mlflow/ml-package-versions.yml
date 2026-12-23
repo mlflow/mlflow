@@ -7,13 +7,13 @@ sklearn:
 
   models:
     minimum: "1.6.1"
-    maximum: "1.9.1"
+    maximum: "1.10.0"
     run: |
       pytest tests/sklearn/test_sklearn_model_export.py
 
   autologging:
     minimum: "1.6.1"
-    maximum: "1.9.1"
+    maximum: "1.10.0"
     requirements:
       ">= 0.0.0": ["matplotlib", "polars"]
     run: |
@@ -67,7 +67,7 @@ pytorch-lightning:
       uv pip install --system git+https://github.com/PytorchLightning/pytorch-lightning.git
 
   autologging:
-    minimum: "2.4.0"
+    minimum: "2.5.1"
     maximum: "2.6.6"
     requirements:
       ">= 0.0.0":
@@ -83,7 +83,7 @@ pytorch-lightning:
       pytest tests/pytorch/test_pytorch_autolog.py
 
   models:
-    minimum: "2.4.0"
+    minimum: "2.5.1"
     maximum: "2.6.6"
     requirements:
       ">= 0.0.0": ["pytorch-forecasting"]
@@ -287,7 +287,7 @@ spacy:
 
   models:
     minimum: "3.8.4"
-    maximum: "3.8.18"
+    maximum: "3.8.21"
     run: |
       pytest tests/spacy/test_spacy_model_export.py
 
@@ -394,7 +394,7 @@ prophet:
 
   models:
     minimum: "1.1.7"
-    maximum: "1.5.0"
+    maximum: "1.6.0"
     requirements:
       # Prophet does not handle numpy 2 yet. https://github.com/facebook/prophet/issues/2595
       ">= 0.0.0": ["numpy<2"]
@@ -479,8 +479,8 @@ transformers:
     install_dev: |
       uv pip install --system git+https://github.com/huggingface/transformers
   models:
-    minimum: "4.47.1"
-    maximum: "5.27.0"
+    minimum: "4.48.0"
+    maximum: "5.27.1"
     test_every_n_versions: 4
     unsupported: [
         # Avoid this patch: https://github.com/huggingface/transformers/pull/29032
@@ -532,8 +532,8 @@ transformers:
       uv pip uninstall --system accelerate
       pytest tests/transformers/test_transformers_model_export.py -k "test_transformers_pt_model_save_dependencies_without_accelerate"
   autologging:
-    minimum: "4.47.1"
-    maximum: "5.27.0"
+    minimum: "4.48.0"
+    maximum: "5.27.1"
     test_every_n_versions: 4
     unsupported: [
         # https://github.com/huggingface/transformers/issues/38269
@@ -589,8 +589,8 @@ openai:
     install_dev: |
       uv pip install --system git+https://github.com/openai/openai-python
   models:
-    minimum: "2.13.0"
-    maximum: "3.66.0"
+    minimum: "2.15.0"
+    maximum: "3.68.0"
     requirements:
       ">= 0.0.0": [
           "pyspark",
@@ -607,8 +607,8 @@ openai:
     # many test tasks for openai. Reducing the number of testing only for every 10 version.
     test_every_n_versions: 10
   autologging:
-    minimum: "2.13.0"
-    maximum: "3.66.0"
+    minimum: "2.15.0"
+    maximum: "3.68.0"
     requirements:
       ">= 0.0.0": [
           "tiktoken",
@@ -658,7 +658,7 @@ langchain:
   models:
     # Where the large package update was made (langchain-core, community, ...)
     minimum: "1.2.1"
-    maximum: "1.5.3"
+    maximum: "1.6.0"
     requirements:
       ">= 0.0.0": [
           "pyspark",
@@ -714,7 +714,7 @@ langchain:
       pytest tests/langchain --ignore tests/langchain/test_langchain_autolog.py
   autologging:
     minimum: "1.2.1"
-    maximum: "1.5.3"
+    maximum: "1.6.0"
     requirements:
       ">= 0.0.0": [
           "openai<3",
@@ -758,7 +758,7 @@ langgraph:
 
   models:
     minimum: "1.0.6"
-    maximum: "1.3.0"
+    maximum: "1.3.3"
     requirements:
       ">= 0.0.0": [
           "langchain",
@@ -776,7 +776,7 @@ langgraph:
 
   autologging:
     minimum: "1.0.6"
-    maximum: "1.3.0"
+    maximum: "1.3.3"
     requirements:
       ">= 0.0.0": [
           "langchain",
@@ -845,7 +845,7 @@ ag2:
   autologging:
     # ag2 1.x removed the top-level `autogen` module the tests import, so hold
     # the max at the last known-good release until the integration supports 1.x.
-    minimum: "0.10.1"
+    minimum: "0.10.4"
     maximum: "0.14.0"
     requirements:
       ">= 0.0.0": [
@@ -890,8 +890,8 @@ gemini:
     install_dev: |
       uv pip install --system git+https://github.com/googleapis/python-genai
   autologging:
-    minimum: "1.56.0"
-    maximum: "3.8.0"
+    minimum: "1.57.0"
+    maximum: "3.9.0"
     requirements:
     run: |
       # Install legacy gemini SDK to ensure the integration works for the legacy SDK
@@ -909,7 +909,7 @@ anthropic:
       uv pip install --system git+https://github.com/anthropics/anthropic-sdk-python
   autologging:
     minimum: "0.76.0"
-    maximum: "2.18.0"
+    maximum: "2.20.0"
     requirements:
     run: pytest tests/anthropic
     # Our CI runs tests for every minor version of the library by default, which results in
@@ -941,8 +941,8 @@ crewai:
     install_dev: |
       uv pip install --system git+https://github.com/crewAIInc/crewAI#subdirectory=lib/crewai
   autologging:
-    minimum: "1.7.2"
-    maximum: "1.15.51"
+    minimum: "1.8.0"
+    maximum: "1.15.52"
     requirements:
       # crewai tests import litellm directly (ModelResponse, litellm.completion mock).
       # The tracing-sdk install path skips test-requirements.txt, so litellm must be listed here.
@@ -960,8 +960,8 @@ agno:
     install_dev: |
       uv pip install --system git+https://github.com/agno-agi/agno.git#subdirectory=libs/agno
   autologging:
-    minimum: "2.3.14"
-    maximum: "3.3.2"
+    minimum: "2.3.20"
+    maximum: "3.3.3"
     requirements:
       ">= 0.0.0": ["anthropic", "yfinance"]
       ">= 2.0.0": ["opentelemetry-exporter-otlp", "openinference-instrumentation-agno"]
@@ -993,8 +993,8 @@ pydantic_ai:
         "git+https://github.com/pydantic/pydantic-ai.git#egg=pydantic-ai-slim&subdirectory=pydantic_ai_slim" \
         "git+https://github.com/pydantic/pydantic-ai.git#egg=pydantic-ai"
   autologging:
-    minimum: "1.34.0"
-    maximum: "2.80.0"
+    minimum: "1.38.0"
+    maximum: "2.81.0"
     unsupported: [">=2.0.0,<2.5.0"]
     requirements:
       # pydantic-ai < 2.0.0 does `from mcp.client.streamable_http import GetSessionIdCallback`,
@@ -1049,7 +1049,7 @@ haystack:
       uv pip install --system git+https://github.com/deepset-ai/haystack
   autologging:
     minimum: "2.8.1"
-    maximum: "3.5.0"
+    maximum: "3.6.0"
     requirements:
       # `OpenTelemetryTracer` moved out of the core package in haystack 3.0
       ">= 3.0.0": ["opentelemetry-haystack"]
@@ -1071,7 +1071,7 @@ mistral:
       uv pip install --system .
       rm -rf $TMP_DIR
   autologging:
-    minimum: "1.10.0"
+    minimum: "1.10.1"
     maximum: "3.11.0"
     requirements:
       # mistralai 2.x hard-pins opentelemetry-semantic-conventions==0.60b1, which is only
@@ -1137,7 +1137,7 @@ groq:
     install_dev: |
       uv pip install --system git+https://github.com/groq/groq-python
   autologging:
-    minimum: "1.0.0"
+    minimum: "1.1.0"
     maximum: "1.7.0"
     requirements:
     run: pytest tests/groq
@@ -1151,7 +1151,7 @@ bedrock:
     module_name: "boto3"
   autologging:
     # BedrockRuntime client is added in boto3 1.33
-    minimum: "1.42.11"
-    maximum: "1.44.21"
+    minimum: "1.42.15"
+    maximum: "1.44.23"
     run: pytest tests/bedrock
     test_tracing_sdk: true

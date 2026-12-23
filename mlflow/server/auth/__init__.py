@@ -392,9 +392,11 @@ from mlflow.server.auth.routes import (
     AJAX_ONLINE_SCORING_CONFIGS,
     AJAX_REMOVE_ROLE_PERMISSION,
     AJAX_REVOKE_USER_PERMISSION,
+    AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
     AJAX_UNASSIGN_ROLE,
     AJAX_UPDATE_ROLE,
     AJAX_UPDATE_ROLE_PERMISSION,
+    AJAX_UPDATE_SCORER_TAGS,
     AJAX_UPDATE_USER_ADMIN,
     AJAX_UPDATE_USER_PASSWORD,
     ASSIGN_ROLE,
@@ -441,12 +443,14 @@ from mlflow.server.auth.routes import (
     REVOKE_USER_PERMISSION,
     SEARCH_DATASETS,
     SERVER_VERSION,
+    SET_REVIEW_QUEUE_ITEM_ASSIGNEES,
     SIGNUP,
     SYNC_ISSUE_DETECTION_SCHEDULE_STATE,
     UI_TELEMETRY,
     UNASSIGN_ROLE,
     UPDATE_ROLE,
     UPDATE_ROLE_PERMISSION,
+    UPDATE_SCORER_TAGS,
     UPDATE_USER_ADMIN,
     UPDATE_USER_PASSWORD,
     UPLOAD_ARTIFACT,
@@ -469,6 +473,7 @@ from mlflow.server.handlers import (
     _get_normalized_request_json,
     _get_request_message,
     _get_scoped_experiment_ids,
+    _get_scorer_tag_update,
     _get_tracking_store,
     _get_validated_flask_request_json,
     _raw_request_has_field,
@@ -479,6 +484,7 @@ from mlflow.server.handlers import (
 from mlflow.server.handlers import (
     _disable_if_workspaces_disabled as _disable_if_workspaces_disabled,
 )
+from mlflow.server.issue_merge_api import ISSUE_MERGE_WEBHOOK_PATH
 from mlflow.server.job_api import search_jobs as _search_jobs_endpoint
 from mlflow.server.jobs import get_job
 from mlflow.server.mcp_server_api import (
@@ -3229,6 +3235,18 @@ def validate_can_view_request_workspace() -> bool:
 
 
 # Scorers
+def _scorer_experiment_not_denied(experiment_id: str, name: str) -> Requirement:
+    # The scorer tier decides the level, but a DENY on its experiment still vetoes, as it does
+    # for the scorer listing and the experiment's runs and traces. With no experiment grant, the
+    # scorer grant answers, so a DENY default_permission does not override it.
+    return Requirement(
+        RESOURCE_TYPE_EXPERIMENT,
+        experiment_id,
+        ACTION_NOT_DENIED,
+        fallback_if_no_grant=((RESOURCE_TYPE_SCORER, store._scorer_pattern(experiment_id, name)),),
+    )
+
+
 def _scorer_version_not_denied() -> bool:
     experiment_id = _get_request_param("experiment_id")
     name = _get_request_param("name")
@@ -3237,12 +3255,13 @@ def _scorer_version_not_denied() -> bool:
         authenticate_request().username,
         (RESOURCE_TYPE_EXPERIMENT, experiment_id),
         [
+            _scorer_experiment_not_denied(experiment_id, name),
             Requirement(
                 RESOURCE_TYPE_SCORER_VERSION,
                 "*",
                 ACTION_NOT_DENIED,
                 fallback_if_no_grant=(scorer,),
-            )
+            ),
         ],
     )
 
@@ -3252,7 +3271,18 @@ def validate_can_read_scorer():
 
 
 def validate_can_update_scorer():
-    return _get_permission_from_scorer_name().can_update
+    experiment_id = _get_request_param("experiment_id")
+    name = _get_request_param("name")
+    return _get_permission_from_scorer_name().can_update and authorize(
+        authenticate_request().username,
+        (RESOURCE_TYPE_EXPERIMENT, experiment_id),
+        [_scorer_experiment_not_denied(experiment_id, name)],
+    )
+
+
+def validate_can_update_scorer_tags():
+    _get_scorer_tag_update()
+    return validate_can_update_scorer()
 
 
 def _scorer_version_delete_allowed() -> bool:
@@ -3263,6 +3293,7 @@ def _scorer_version_delete_allowed() -> bool:
         authenticate_request().username,
         (RESOURCE_TYPE_EXPERIMENT, experiment_id),
         [
+            _scorer_experiment_not_denied(experiment_id, name),
             Requirement(
                 RESOURCE_TYPE_SCORER_VERSION,
                 "*",
@@ -5792,6 +5823,12 @@ def validate_can_view_review_queue_by_name():
     )
 
 
+def validate_can_set_review_queue_item_assignees():
+    username = authenticate_request().username
+    queue = _get_tracking_store().get_review_queue(_get_request_param("queue_id"))
+    return _can_own_or_manage_review_queue(queue, username)
+
+
 def validate_can_review_queue_item():
     # Submitting / reopening review work: EDIT on the queue plus membership in its
     # assigned-user pool (even a manager must assign themselves first).
@@ -6171,6 +6208,10 @@ BEFORE_REQUEST_VALIDATORS.update({
     # INVOKE_SCORER applies a scorer to EXISTING traces and creates no run, despite what
     # the grouping below suggests; it reads traces and may write assessments.
     (INVOKE_SCORER, "POST"): validate_can_invoke_scorer,
+    (UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
+    (AJAX_UPDATE_SCORER_TAGS, "POST"): validate_can_update_scorer_tags,
+    (SET_REVIEW_QUEUE_ITEM_ASSIGNEES, "POST"): validate_can_set_review_queue_item_assignees,
+    (AJAX_SET_REVIEW_QUEUE_ITEM_ASSIGNEES, "POST"): validate_can_set_review_queue_item_assignees,
     # The schedule dialog calls this right after writing the schedule as experiment tags, and
     # it writes the schedule state back as tags, so it takes the same check as SetExperimentTag.
     (SYNC_ISSUE_DETECTION_SCHEDULE_STATE, "POST"): validate_can_update_experiment,
@@ -6910,10 +6951,16 @@ _HANDLER_INTERNAL_AUTHZ_SUFFIXES = (
 # exception for a route awaiting a validator.
 _KNOWN_UNGATED_ROUTE_MARKERS = ()
 
-# Native FastAPI routes (served by the FastAPI permission middleware, not _before_request)
-# that lack an authorization validator. Empty today — a coverage test asserts every native
-# route resolves a validator.
-_KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS = ()
+# Exact native FastAPI POST routes whose handlers authenticate requests themselves.
+_KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS = (
+    ISSUE_MERGE_WEBHOOK_PATH,  # The handler verifies the provider signature or webhook token.
+)
+
+
+def _is_known_ungated_fastapi_route(path: str, method: str) -> bool:
+    return method == "POST" and any(
+        path == _add_static_prefix(marker) for marker in _KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS
+    )
 
 
 def _is_known_ungated_route(path: str) -> bool:
@@ -10966,7 +11013,7 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
             if (
                 MLFLOW_BASIC_AUTH_FAIL_CLOSED.get()
                 and _scope_matches_native_route(native_routes, request.scope)
-                and not any(marker in path for marker in _KNOWN_UNGATED_FASTAPI_ROUTE_MARKERS)
+                and not _is_known_ungated_fastapi_route(path, request.method)
             ):
                 return PlainTextResponse("Permission denied", status_code=HTTPStatus.FORBIDDEN)
             return await call_next(request)
@@ -10974,7 +11021,9 @@ def add_fastapi_permission_middleware(app: FastAPI) -> None:
         # Authenticate using either the custom authorization_function (via Flask
         # request context bridge) or the native FastAPI Basic Auth path.
         try:
-            auth_result = authenticate_fastapi_request_user(request)
+            # Off the event loop: password verification is CPU-bound and would otherwise
+            # stall every request on this worker.
+            auth_result = await asyncio.to_thread(authenticate_fastapi_request_user, request)
             if isinstance(auth_result, StarletteResponse):
                 return auth_result
             user = auth_result

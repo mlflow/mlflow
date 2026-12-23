@@ -85,10 +85,12 @@ class _BooleanEnvironmentVariable(_EnvironmentVariable):
             )
             return val.lower() in ["true", "1"]
 
-        if not self.defined:
+        if (val := os.environ.get(self.name)) is None:
             return self.default
 
-        val = os.environ.get(self.name)
+        return self.parse(val)
+
+    def parse(self, val: str) -> bool:
         lowercased = val.lower()
         if lowercased not in ["true", "false", "1", "0"]:
             raise ValueError(
@@ -1054,7 +1056,7 @@ MLFLOW_GENAI_OPTIMIZE_MAX_WORKERS = _EnvironmentVariable(
 #: Default LLM judge model URI used by built-in judges and scorers (e.g.
 #: ``Guidelines``, ``Safety``) when no ``model`` is passed explicitly. When unset,
 #: MLflow falls back to the Databricks managed judge on Databricks tracking URIs
-#: and ``openai:/gpt-4.1-mini`` otherwise. Set this to point every default judge
+#: and ``openai:/gpt-6-luna`` otherwise. Set this to point every default judge
 #: at a single model URI, e.g. ``openai:/gpt-5-mini``. (default: unset)
 MLFLOW_GENAI_JUDGE_DEFAULT_MODEL = _EnvironmentVariable(
     "MLFLOW_GENAI_JUDGE_DEFAULT_MODEL", str, None
@@ -1700,6 +1702,26 @@ MLFLOW_WEBHOOK_CACHE_TTL = _EnvironmentVariable("MLFLOW_WEBHOOK_CACHE_TTL", int,
 #: This should only be enabled for local development. (default: ``false``)
 _MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS = _BooleanEnvironmentVariable(
     "MLFLOW_WEBHOOK_ALLOW_PRIVATE_IPS", False
+)
+
+#: Deployment-provided secret that authenticates inbound issue merge webhooks.
+MLFLOW_ISSUE_MERGE_WEBHOOK_SECRET = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_SECRET", str, None
+)
+
+#: HTTPS repository whose merge events can resolve linked issues on this server.
+MLFLOW_ISSUE_MERGE_WEBHOOK_REPOSITORY = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_REPOSITORY", str, None
+)
+
+#: Experiment where the issue merge webhook can resolve linked issues.
+MLFLOW_ISSUE_MERGE_WEBHOOK_EXPERIMENT_ID = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_EXPERIMENT_ID", int, None
+)
+
+#: Workspace for the issue merge webhook on servers with workspaces enabled.
+MLFLOW_ISSUE_MERGE_WEBHOOK_WORKSPACE = _EnvironmentVariable(
+    "MLFLOW_ISSUE_MERGE_WEBHOOK_WORKSPACE", str, None
 )
 
 

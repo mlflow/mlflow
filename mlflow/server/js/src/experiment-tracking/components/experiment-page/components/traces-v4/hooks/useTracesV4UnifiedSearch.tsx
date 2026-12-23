@@ -2,21 +2,24 @@ import { useCallback, useMemo, useState, type RefObject } from 'react';
 import type { InputRef } from '@databricks/design-system';
 import type { ModelTraceInfoV3 } from '@databricks/web-shared/model-trace-explorer';
 import { FilterOp, type FilterClause, type TraceFilterModel } from '@databricks/web-shared/traces-table';
-import { TracesV4Search } from '../components/TracesV4Search';
+import { TracesV4DraftSearch, TracesV4Search, type TracesV4SearchProps } from '../components/TracesV4Search';
 import type { TracesV4ToolbarSlots } from '../components/TracesV4Toolbar';
 import type { UseDebouncedSearchInputResult } from './useDebouncedSearchInput';
+import type { UseTracesV4SearchDraftResult } from './useTracesV4SearchDraft';
 
 interface UseTracesV4UnifiedSearchParams {
   filterModel: TraceFilterModel;
   setFilterModel: (next: TraceFilterModel) => void;
   tagFilters: { key: string; value: string }[];
   setTagFilters: (filters: { key: string; value: string }[]) => void;
-  searchInput: UseDebouncedSearchInputResult;
+  searchInput: UseTracesV4SearchDraftResult | UseDebouncedSearchInputResult;
+  enableAiFilter?: boolean;
 }
 
 interface RenderSearchControlParams {
   renderFilterEditor: TracesV4ToolbarSlots['renderFilterEditor'];
   traces: ModelTraceInfoV3[];
+  filterFields?: TracesV4SearchProps['filterFields'];
   inputRef: RefObject<InputRef>;
   /** Resets the in-memory recent searches when it changes (e.g. another experiment or run). */
   resetKey: string;
@@ -27,7 +30,9 @@ const isSameClause = (left: FilterClause, right: FilterClause) =>
   left.field === right.field &&
   left.key === right.key &&
   left.operator === right.operator &&
-  left.value === right.value;
+  left.value === right.value &&
+  left.values?.length === right.values?.length &&
+  (left.values?.every((value, index) => value === right.values?.[index]) ?? true);
 
 /**
  * State for the unified traces search, which shows the applied filters as pills inside the search box
@@ -39,6 +44,7 @@ export const useTracesV4UnifiedSearch = ({
   tagFilters,
   setTagFilters,
   searchInput,
+  enableAiFilter,
 }: UseTracesV4UnifiedSearchParams) => {
   const [searchMinimumWidth, setSearchMinimumWidth] = useState(340);
 
@@ -80,6 +86,14 @@ export const useTracesV4UnifiedSearch = ({
     [filterModel, searchFilterModel, setFilterModel, searchInput],
   );
 
+  const addAiFilters = (clauses: FilterClause[]) => {
+    const next = [...searchFilterModel];
+    for (const clause of clauses) {
+      if (!next.some((existing) => isSameClause(existing, clause))) next.push(clause);
+    }
+    setSearchFilters(next);
+  };
+
   const runTextSearch = useCallback(
     (text: string) => {
       searchInput.setInput(text);
@@ -91,28 +105,34 @@ export const useTracesV4UnifiedSearch = ({
   const renderSearchControl = ({
     renderFilterEditor,
     traces,
+    filterFields,
     inputRef,
     resetKey,
     isSearchPending,
-  }: RenderSearchControlParams) =>
-    renderFilterEditor((openEditor) => (
-      <TracesV4Search
-        key={resetKey}
-        traces={traces}
-        value={searchInput.input}
-        onChange={searchInput.setInput}
-        onClear={searchInput.clear}
-        onSubmit={searchInput.submit}
-        filterModel={searchFilterModel}
-        onOpenFilter={openEditor}
-        onRemoveFilter={(index) => setSearchFilters(searchFilterModel.filter((_, i) => i !== index))}
-        onRunTextSearch={runTextSearch}
-        onApplyFilter={addSearchFilter}
-        onMinimumWidthChange={setSearchMinimumWidth}
-        inputRef={inputRef}
-        isSearchPending={isSearchPending}
-      />
-    ));
+  }: RenderSearchControlParams) => {
+    const commonProps = {
+      traces,
+      filterFields,
+      onChange: searchInput.setInput,
+      onClear: searchInput.clear,
+      onSubmit: searchInput.submit,
+      filterModel: searchFilterModel,
+      onRemoveFilter: (index: number) => setSearchFilters(searchFilterModel.filter((_, i) => i !== index)),
+      onRunTextSearch: runTextSearch,
+      onApplyFilter: addSearchFilter,
+      onApplyAiFilters: enableAiFilter ? addAiFilters : undefined,
+      onMinimumWidthChange: setSearchMinimumWidth,
+      inputRef,
+      isSearchPending,
+    };
+    return renderFilterEditor((openEditor) =>
+      'draft' in searchInput ? (
+        <TracesV4DraftSearch {...commonProps} key={resetKey} draft={searchInput.draft} onOpenFilter={openEditor} />
+      ) : (
+        <TracesV4Search {...commonProps} key={resetKey} value={searchInput.input} onOpenFilter={openEditor} />
+      ),
+    );
+  };
 
   return { searchFilterModel, setSearchFilters, searchMinimumWidth, renderSearchControl };
 };

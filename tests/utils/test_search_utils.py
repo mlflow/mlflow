@@ -1219,6 +1219,40 @@ def test_search_trace_utils_filter_tag_is_null():
     assert {t.trace_id for t in result} == {"t2"}
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "expected_trace_ids"),
+    [
+        ("attributes.name IN ('chat', 'plan')", {"t0", "t1"}),
+        ("trace.name NOT IN ('chat')", {"t1", "t2", "t3"}),
+        (r"attributes.name IN ('O''Reilly\new')", {"t3"}),
+        (r"attributes.name = 'O''Reilly\new'", {"t3"}),
+        (r"tag.`mlflow.traceName` IN ('O''Reilly\new')", {"t3"}),
+        (r"tag.`mlflow.traceName` = 'O''Reilly\new'", {"t3"}),
+    ],
+)
+def test_search_trace_utils_filter_trace_name(filter_string, expected_trace_ids):
+    loc = trace_location.TraceLocation.from_experiment_id("0")
+    traces = [
+        TraceInfo(
+            trace_id=f"t{i}",
+            trace_location=loc,
+            request_time=0,
+            state=TraceState.OK,
+            tags={"mlflow.traceName": name},
+        )
+        for i, name in enumerate(["chat", "plan", "summarize", r"O'Reilly\new"])
+    ]
+
+    result = SearchTraceUtils.filter(traces, filter_string)
+    assert {t.trace_id for t in result} == expected_trace_ids
+
+
+@pytest.mark.parametrize("operator", ["IN", "in", "NOT IN"])
+def test_search_trace_utils_rejects_other_tag_lists(operator):
+    with pytest.raises(MlflowException, match=r"Invalid comparator .* for tag 'env'"):
+        SearchTraceUtils.parse_search_filter_for_search_traces(f"tag.env {operator} ('prod')")
+
+
 def test_search_trace_utils_filter_metadata_is_null():
     loc = trace_location.TraceLocation.from_experiment_id("0")
     trace1 = TraceInfo(
@@ -1356,3 +1390,16 @@ def test_json_pattern_comparison_decodes_strings_with_openjson_on_mssql(comparat
     assert "COLLATE" in sql
     # The OPENJSON subquery is correlated with the outer assessments table
     assert sql.count("FROM assessments") == 1
+
+
+def test_trace_preview_alias_does_not_replace_tag_or_metadata_keys():
+    parsed = SearchTraceUtils.parse_search_filter_for_search_traces(
+        "request RLIKE 'input' AND tag.request = 'tag' AND metadata.response = 'metadata'"
+    )
+    assert [clause["key"] for clause in parsed] == ["request_preview", "request", "response"]
+
+
+@pytest.mark.parametrize("field", ["request", "response"])
+def test_trace_preview_regex_requires_sql_store(field):
+    with pytest.raises(MlflowException, match="require a SQL-backed tracking store"):
+        SearchTraceUtils.filter([], f"{field} RLIKE 'pattern'")

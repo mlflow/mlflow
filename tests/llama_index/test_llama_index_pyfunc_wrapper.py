@@ -8,15 +8,14 @@ import threading
 import time
 from unittest import mock
 
-import llama_index.core
 import numpy as np
 import pandas as pd
 import pytest
 from llama_index.core import QueryBundle
 from llama_index.core.llms import ChatMessage
-from packaging.version import Version
 
 import mlflow
+from mlflow.exceptions import MlflowException
 from mlflow.llama_index.pyfunc_wrapper import (
     _CHAT_MESSAGE_HISTORY_PARAMETER_NAME,
     CHAT_ENGINE_NAME,
@@ -99,6 +98,132 @@ def test_format_predict_input_message_history_chat_invalid_type(single_index):
     wrapped_model = create_pyfunc_wrapper(single_index, CHAT_ENGINE_NAME)
     with pytest.raises(ValueError, match="It must be a list of dicts"):
         _ = wrapped_model._format_predict_input(payload)
+
+
+_DATA_URL = "data:text/plain;base64,aGVsbG8="
+
+
+@pytest.mark.parametrize(
+    ("message", "match"),
+    [
+        (
+            {
+                "role": "user",
+                "blocks": [
+                    {
+                        "block_type": "document",
+                        "path": "notes.txt",
+                        "document_mimetype": "text/plain",
+                    }
+                ],
+            },
+            "'path'",
+        ),
+        (
+            {"role": "user", "blocks": [{"block_type": "image", "path": "image.png"}]},
+            "'path'",
+        ),
+        (
+            {
+                "role": "user",
+                "content": [{"block_type": "audio", "path": "a.wav", "format": "wav"}],
+            },
+            "'path'",
+        ),
+        (
+            {"role": "user", "blocks": [{"block_type": "document", "url": "http://example.com/a"}]},
+            "'url'",
+        ),
+        (
+            {
+                "role": "user",
+                "blocks": [{"block_type": "image", "url": "https://example.com/a.png"}],
+            },
+            "'url'",
+        ),
+        (
+            {"role": "user", "blocks": [{"block_type": "video", "url": "file:///tmp/a.mp4"}]},
+            "'url'",
+        ),
+        (
+            {
+                "role": "user",
+                "blocks": [{"block_type": "image", "url": f"https://example.com/{_DATA_URL}"}],
+            },
+            "'url'",
+        ),
+        (
+            {
+                "role": "user",
+                "blocks": [{"block_type": "image", "url": "https://[not-an-ip]/notes.txt"}],
+            },
+            "'url'",
+        ),
+        (
+            {
+                "role": "user",
+                "blocks": [
+                    {
+                        "block_type": "citable",
+                        "title": "t",
+                        "source": "s",
+                        "content": [{"block_type": "document", "path": "notes.txt"}],
+                    }
+                ],
+            },
+            "'path'",
+        ),
+    ],
+)
+def test_format_predict_input_message_history_chat_rejects_resource_reference(
+    single_index, message, match
+):
+    wrapped_model = create_pyfunc_wrapper(single_index, CHAT_ENGINE_NAME)
+    payload = {"message": "string", _CHAT_MESSAGE_HISTORY_PARAMETER_NAME: [message]}
+    with pytest.raises(MlflowException, match=match):
+        wrapped_model._format_predict_input(payload)
+
+    with pytest.raises(MlflowException, match=match):
+        wrapped_model._format_predict_input(pd.DataFrame([payload]))
+
+
+def test_chat_predict_rejects_resource_reference_in_params(single_index):
+    wrapped_model = create_pyfunc_wrapper(single_index, CHAT_ENGINE_NAME)
+    params = {
+        _CHAT_MESSAGE_HISTORY_PARAMETER_NAME: [
+            {"role": "user", "blocks": [{"block_type": "document", "path": "notes.txt"}]}
+        ]
+    }
+    with mock.patch.object(wrapped_model._llama_model, "chat") as mock_chat:
+        with pytest.raises(MlflowException, match="'path'"):
+            wrapped_model.predict("string", params=params)
+    mock_chat.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"block_type": "text", "text": "hi"},
+        {
+            "block_type": "image",
+            "url": "data:image/png;base64,aGVsbG8=",
+            "image_mimetype": "image/png",
+        },
+        {"block_type": "document", "url": _DATA_URL, "document_mimetype": "text/plain"},
+        {"block_type": "image", "image": "aGVsbG8=", "image_mimetype": "image/png"},
+        {"block_type": "image", "path": None, "url": None, "image": "aGVsbG8="},
+    ],
+)
+def test_format_predict_input_message_history_chat_accepts_inline_content(single_index, block):
+    wrapped_model = create_pyfunc_wrapper(single_index, CHAT_ENGINE_NAME)
+    payload = {
+        "message": "string",
+        _CHAT_MESSAGE_HISTORY_PARAMETER_NAME: [{"role": "user", "blocks": [block]}],
+    }
+    formatted_data = wrapped_model._format_predict_input(payload)
+    (message,) = formatted_data[_CHAT_MESSAGE_HISTORY_PARAMETER_NAME]
+    assert isinstance(message, ChatMessage)
+    assert message.blocks[0].block_type == block["block_type"]
 
 
 @pytest.mark.parametrize(
@@ -268,10 +393,6 @@ def test_spark_udf_chat(model_path, spark, single_index):
     assert isinstance(pdf["predictions"].tolist()[0], str)
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.asyncio
 async def test_wrap_workflow():
     from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
@@ -301,10 +422,6 @@ async def test_wrap_workflow():
     assert results == ["Hi, Eve!", "Hi, Frank!"]
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.asyncio
 async def test_wrap_workflow_raise_exception():
     from llama_index.core.workflow import (
@@ -323,14 +440,80 @@ async def test_wrap_workflow_raise_exception():
     w = MyWorkflow(timeout=10, verbose=False)
     wrapper = create_pyfunc_wrapper(w)
 
-    with pytest.raises(
-        (
-            ValueError,  # llama_index < 0.12.1
-            WorkflowRuntimeError,  # llama_index >= 0.12.1
-        ),
-        match="Expected error",
-    ):
+    with pytest.raises((ValueError, WorkflowRuntimeError), match="Expected error"):
         wrapper.predict({"name": "Alice"})
+
+
+@pytest.mark.parametrize(
+    ("data", "match"),
+    [
+        (
+            {
+                "user_msg": "hi",
+                "chat_history": [
+                    {"role": "user", "blocks": [{"block_type": "document", "path": "notes.txt"}]}
+                ],
+            },
+            "'path'",
+        ),
+        (
+            pd.DataFrame({
+                "user_msg": ["hi"],
+                "chat_history": [
+                    [
+                        {
+                            "role": "user",
+                            "blocks": [{"block_type": "image", "url": "http://example.com"}],
+                        }
+                    ]
+                ],
+            }),
+            "'url'",
+        ),
+        (
+            [
+                {"user_msg": "hi"},
+                {
+                    "user_msg": "hi",
+                    "chat_history": [
+                        {"role": "user", "blocks": [{"block_type": "image", "path": "a.png"}]}
+                    ],
+                },
+            ],
+            "'path'",
+        ),
+    ],
+)
+def test_wrap_workflow_rejects_resource_reference(data, match):
+    from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
+
+    step_calls = []
+
+    class MyWorkflow(Workflow):
+        @step
+        async def my_step(self, ev: StartEvent) -> StopEvent:
+            step_calls.append(ev)
+            return StopEvent(result="done")
+
+    wrapper = create_pyfunc_wrapper(MyWorkflow(timeout=10, verbose=False))
+    with pytest.raises(MlflowException, match=match):
+        wrapper.predict(data)
+    assert step_calls == []
+
+    result = wrapper.predict(
+        pd.DataFrame([
+            {
+                "url": "https://example.com",
+                "path": "notes.txt",
+                "snippet": {"block_type": "code", "path": "src/main.py"},
+                "chat_history": [
+                    {"role": "user", "blocks": [{"block_type": "text", "text": "hi"}]}
+                ],
+            }
+        ])
+    )
+    assert result == "done"
+    assert len(step_calls) == 1
 
 
 def _create_workflow_with_loop_bound_state():
@@ -353,10 +536,6 @@ def _create_workflow_with_loop_bound_state():
     return MyWorkflow(timeout=10, verbose=False)
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_repeated_predict_with_loop_bound_state():
     wrapper = create_pyfunc_wrapper(_create_workflow_with_loop_bound_state())
 
@@ -368,10 +547,6 @@ def test_wrap_workflow_repeated_predict_with_loop_bound_state():
     ]
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.asyncio
 async def test_wrap_workflow_repeated_predict_with_loop_bound_state_in_running_loop():
     wrapper = create_pyfunc_wrapper(_create_workflow_with_loop_bound_state())
@@ -380,10 +555,6 @@ async def test_wrap_workflow_repeated_predict_with_loop_bound_state_in_running_l
     assert wrapper.predict({"name": "Bob"}) == "Hi, Bob!"
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_propagates_context():
     from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
 
@@ -403,10 +574,6 @@ def test_wrap_workflow_propagates_context():
         var.reset(token)
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_stops_event_loop_on_garbage_collection():
     wrapper = create_pyfunc_wrapper(_create_workflow_with_loop_bound_state())
     assert wrapper.predict({"name": "Alice"}) == "Hi, Alice!"
@@ -422,10 +589,6 @@ def test_wrap_workflow_stops_event_loop_on_garbage_collection():
     assert loop.is_closed()
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_cancels_task_when_wait_is_interrupted():
     wrapper = create_pyfunc_wrapper(_create_workflow_with_loop_bound_state())
     started = threading.Event()
@@ -454,10 +617,6 @@ def test_wrap_workflow_cancels_task_when_wait_is_interrupted():
     assert wrapper.predict({"name": "Alice"}) == "Hi, Alice!"
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_cancels_other_items_when_one_fails():
     from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
 
@@ -482,10 +641,6 @@ def test_wrap_workflow_cancels_other_items_when_one_fails():
     assert cancelled.wait(5)
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 def test_wrap_workflow_cancels_steps_when_wait_is_interrupted():
     from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step
 
@@ -521,10 +676,6 @@ def _predict_in_child(wrapper, queue):
     queue.put(wrapper.predict({"name": "Bob"}))
 
 
-@pytest.mark.skipif(
-    Version(llama_index.core.__version__) < Version("0.11.0"),
-    reason="Workflow was introduced in 0.11.0",
-)
 @pytest.mark.skipif(sys.platform == "win32", reason="fork is not available on Windows")
 def test_wrap_workflow_predict_after_fork():
     from llama_index.core.workflow import StartEvent, StopEvent, Workflow, step

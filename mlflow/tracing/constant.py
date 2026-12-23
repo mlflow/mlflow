@@ -34,6 +34,7 @@ class TraceMetadataKey:
 
     # Gateway-specific metadata keys
     GATEWAY_ENDPOINT_ID = "mlflow.gateway.endpointId"
+    GATEWAY_SPAN_ID = "mlflow.gateway.spanId"
     GATEWAY_REQUEST_TYPE = "mlflow.gateway.requestType"
     GATEWAY_CALLER = "mlflow.gateway.caller"
     # "true" on traces of endpoints with `exclude_content` enabled: request/response content
@@ -186,9 +187,10 @@ class AssessmentMetadataKey:
     JUDGE_OUTPUT_TOKENS = "mlflow.assessment.judgeOutputTokens"
     # When the scorer generates a trace for assessment scoring, log the trace ID here.
     SCORER_TRACE_ID = "mlflow.assessment.scorerTraceId"
-    # The registered scorer name and version that generated the assessment.
+    # The registered scorer that generated the assessment.
     SCORER_NAME = "mlflow.assessment.scorerName"
     SCORER_VERSION = "mlflow.assessment.scorerVersion"
+    SCORER_EXPERIMENT_ID = "mlflow.assessment.scorerExperimentId"
     SCORER_RESOURCE_NAME = "mlflow.assessment.scorerResourceName"
     SCORER_RESOURCE_NAME_TYPE = "mlflow.assessment.scorerResourceNameType"
     # Digest of the definition of the scorer that generated the assessment, registered or not.
@@ -278,6 +280,10 @@ class TraceMetricDimensionKey:
 
     TRACE_NAME = "trace_name"
     TRACE_STATUS = "trace_status"
+    TAG_KEY = "tag_key"
+    TAG_VALUE = "tag_value"
+    # Specify a tag key after this prefix. The response dimension is TAG_VALUE.
+    TAG_VALUE_PREFIX = "tag_value:"
     # Who made an AI Gateway request, from the trace's ``mlflow.gateway.caller`` metadata.
     # Traces without it (non-gateway traces) are left out of the results.
     GATEWAY_CALLER = "gateway_caller"

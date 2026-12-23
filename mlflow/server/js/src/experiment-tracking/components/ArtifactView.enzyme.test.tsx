@@ -149,7 +149,7 @@ describe('ArtifactView', () => {
     expect(wrapper.length).toBe(1);
   });
   test.each([
-    ['logged model fallback', { isFallbackToLoggedModelArtifacts: true }, undefined],
+    ['logged model artifacts', { isLoggedModelsMode: true }, undefined],
     ['run artifacts', {}, 'test_root'],
   ])('resolves the artifact root for %s', (_mode, modeProps, expectedRoot) => {
     wrapper = getWrapper(minimalStore, { ...minimalProps, artifactRootUri: undefined, ...modeProps });

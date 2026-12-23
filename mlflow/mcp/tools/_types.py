@@ -135,8 +135,7 @@ class AssessmentInfo(BaseModel):
             else None,
             create_time_ms=assessment.create_time_ms,
             last_update_time_ms=assessment.last_update_time_ms,
-            # Only feedback supports overrides; some stores also set valid on expectations.
-            valid=assessment.valid if isinstance(assessment, Feedback) else None,
+            valid=assessment.valid,
             overrides=assessment.overrides,
         )
 

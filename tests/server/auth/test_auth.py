@@ -148,6 +148,36 @@ def test_scorer_scope_ordinary_rest_client_loopback(client, monkeypatch, request
         assert [s.scorer_name for s in remote.list_scorers(e)] == ["allowed"]
 
 
+@pytest.mark.parametrize(
+    "client", [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}], indirect=True
+)
+def test_scorer_tag_update_rest_permissions(client, monkeypatch):
+    with User(ADMIN_USERNAME, ADMIN_PASSWORD, monkeypatch):
+        experiment_id = client.create_experiment(f"tag-http-{random_str()}")
+        client._tracking_client.store.register_scorer(experiment_id, "judge", "{}")
+
+    endpoint = client.tracking_uri + "/api/3.0/mlflow/scorers"
+    scorer = {"experiment_id": experiment_id, "name": "judge"}
+    username, password = create_user(client.tracking_uri)
+    auth = (username, password)
+    grant_role_permission(client.tracking_uri, username, "experiment", experiment_id, "READ")
+    grant_role_permission(client.tracking_uri, username, "scorer", f"{experiment_id}/judge", "READ")
+    payload = {**scorer, "tags": {"team": "support"}}
+    assert requests.post(f"{endpoint}/update-tags", json=payload, auth=auth).status_code == 403
+
+    grant_role_permission(client.tracking_uri, username, "scorer", f"{experiment_id}/judge", "EDIT")
+    requests.post(f"{endpoint}/update-tags", json=payload, auth=auth).raise_for_status()
+    response = requests.get(f"{endpoint}/get", params=scorer, auth=auth)
+    response.raise_for_status()
+    assert response.json()["scorer"]["tags"] == {"team": "support"}
+
+    payload = {**scorer, "tags": {"status": "active"}, "delete_keys": ["team"]}
+    requests.post(f"{endpoint}/update-tags", json=payload, auth=auth).raise_for_status()
+    response = requests.get(f"{endpoint}/list", params={"experiment_id": experiment_id}, auth=auth)
+    response.raise_for_status()
+    assert [s["tags"] for s in response.json()["scorers"]] == [{"status": "active"}]
+
+
 def _isolate_auth_config(extra_env: dict[str, str], tmp_path: Path) -> dict[str, str]:
     """Redirect the auth store's SQLite DB to a tmp_path-scoped file.
 
@@ -3215,6 +3245,92 @@ def test_scorer_read_permission(client, monkeypatch):
         )
         with pytest.raises(requests.HTTPError, match="403"):
             response.raise_for_status()
+
+
+def test_experiment_deny_applies_to_scorer_routes(client, monkeypatch):
+    owner, owner_pw = create_user(client.tracking_uri)
+    with User(owner, owner_pw, monkeypatch):
+        experiment_id = client.create_experiment(f"scorer-experiment-deny-{random_str()}")
+    _send_rest_tracking_post_request(
+        client.tracking_uri,
+        "/api/3.0/mlflow/scorers/register",
+        json_payload={
+            "experiment_id": experiment_id,
+            "name": "judge",
+            "serialized_scorer": '{"name": "judge", "type": "pyfunc"}',
+        },
+        auth=(owner, owner_pw),
+    ).raise_for_status()
+
+    endpoint = client.tracking_uri + "/api/3.0/mlflow/scorers"
+    scorer = {"experiment_id": experiment_id, "name": "judge"}
+    pattern = auth_module.store._scorer_pattern(experiment_id, "judge")
+
+    def statuses(auth):
+        return [
+            requests.get(f"{endpoint}/get", params=scorer, auth=auth).status_code,
+            requests.get(f"{endpoint}/versions", params=scorer, auth=auth).status_code,
+            requests.post(
+                f"{endpoint}/update-tags", json={**scorer, "tags": {"k": "v"}}, auth=auth
+            ).status_code,
+        ]
+
+    editor, editor_pw = create_user(client.tracking_uri)
+    grant_role_permission(client.tracking_uri, editor, "scorer", pattern, "EDIT")
+    assert statuses((editor, editor_pw)) == [200, 200, 200]
+
+    # A DENY on the experiment vetoes the scorer routes, even over a grant on the scorer.
+    grant_role_permission(client.tracking_uri, editor, "experiment", experiment_id, "DENY")
+    assert statuses((editor, editor_pw)) == [403, 403, 403]
+
+    manager, manager_pw = create_user(client.tracking_uri)
+    grant_role_permission(client.tracking_uri, manager, "scorer", pattern, "MANAGE")
+    grant_role_permission(client.tracking_uri, manager, "experiment", experiment_id, "DENY")
+    for body in [scorer, {**scorer, "version": 1}]:
+        response = requests.delete(f"{endpoint}/delete", json=body, auth=(manager, manager_pw))
+        assert response.status_code == 403
+
+    # Without a DENY, the default READ still lets other users read the scorer.
+    reader, reader_pw = create_user(client.tracking_uri)
+    assert statuses((reader, reader_pw)) == [200, 200, 403]
+
+
+@pytest.mark.parametrize(
+    "client",
+    [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/deny_auth.ini"}],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    ("deny_experiment", "expected_status"),
+    [(False, 200), (True, 403)],
+)
+def test_scorer_grant_under_deny_default(client, monkeypatch, deny_experiment, expected_status):
+    admin_auth = (ADMIN_USERNAME, ADMIN_PASSWORD)
+    with User(*admin_auth, monkeypatch):
+        experiment_id = client.create_experiment(f"scorer-deny-default-{random_str()}")
+    endpoint = client.tracking_uri + "/api/3.0/mlflow/scorers"
+    scorer = {"experiment_id": experiment_id, "name": "judge"}
+    for _ in range(2):
+        requests.post(
+            f"{endpoint}/register",
+            json={**scorer, "serialized_scorer": '{"name": "judge", "type": "pyfunc"}'},
+            auth=admin_auth,
+        ).raise_for_status()
+
+    auth = create_user(client.tracking_uri)
+    pattern = auth_module.store._scorer_pattern(experiment_id, "judge")
+    grant_role_permission(client.tracking_uri, auth[0], "scorer", pattern, "MANAGE")
+    if deny_experiment:
+        grant_role_permission(client.tracking_uri, auth[0], "experiment", experiment_id, "DENY")
+
+    responses = [
+        requests.get(f"{endpoint}/get", params=scorer, auth=auth),
+        requests.get(f"{endpoint}/versions", params=scorer, auth=auth),
+        requests.post(f"{endpoint}/update-tags", json={**scorer, "tags": {"k": "v"}}, auth=auth),
+        requests.delete(f"{endpoint}/delete", json={**scorer, "version": 1}, auth=auth),
+        requests.delete(f"{endpoint}/delete", json=scorer, auth=auth),
+    ]
+    assert [r.status_code for r in responses] == [expected_status] * 5
 
 
 def _graphql_query(tracking_uri, query, variables=None, auth=None):
@@ -9583,6 +9699,40 @@ def test_evaluation_dataset_and_issue_apis_require_experiment_permission(client)
 
 _DATASETS_SEARCH = "/api/3.0/mlflow/datasets/search"
 _DATASETS_CREATE = "/api/3.0/mlflow/datasets/create"
+
+
+@pytest.mark.parametrize("prefix", ["api", "ajax-api"])
+@pytest.mark.parametrize(
+    "client", [{"MLFLOW_AUTH_CONFIG_PATH": "fixtures/no_permission_auth.ini"}], indirect=True
+)
+@pytest.mark.parametrize("legacy", [False, True])
+def test_dataset_tag_deletion_requires_update_permission(client, prefix, legacy):
+    base = client.tracking_uri
+    owner_auth = create_user(base)
+    other_auth = create_user(base)
+    experiment_id = _create_experiment(base, owner_auth, "tag-delete-auth")
+    dataset_id = _create_dataset(base, owner_auth, "tag-delete-auth", experiment_id)
+    key = "legacy" if legacy else "a/b?#%"
+    tags = {key: "target", "keep": "value"}
+    response = requests.patch(
+        f"{base}/api/3.0/mlflow/datasets/{dataset_id}/tags",
+        json={"tags": json.dumps(tags)},
+        auth=owner_auth,
+    )
+    assert response.status_code == 200, response.text
+    path = f"{base}/{prefix}/3.0/mlflow/datasets/{dataset_id}/tags"
+    if legacy:
+        path = f"{path}/{key}"
+    body = None if legacy else {"key": key}
+    response = requests.delete(path, json=body, auth=other_auth)
+    assert response.status_code == 403
+    get_path = f"{base}/api/3.0/mlflow/datasets/{dataset_id}"
+    assert json.loads(requests.get(get_path, auth=owner_auth).json()["dataset"]["tags"]) == tags
+    response = requests.delete(path, json=body, auth=owner_auth)
+    assert response.status_code == 200
+    assert json.loads(requests.get(get_path, auth=owner_auth).json()["dataset"]["tags"]) == {
+        "keep": "value"
+    }
 
 
 def _send_json(base, method, path, auth, data, params=None):

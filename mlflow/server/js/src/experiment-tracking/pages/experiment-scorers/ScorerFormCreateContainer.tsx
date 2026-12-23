@@ -5,20 +5,28 @@ import { useCreateScheduledScorerMutation } from './hooks/useCreateScheduledScor
 import { convertFormDataToScheduledScorer, type ScorerFormData } from './utils/scorerTransformUtils';
 import ScorerFormRenderer from './ScorerFormRenderer';
 import { SCORER_FORM_MODE, ScorerEvaluationScope } from './constants';
+import { EDITABLE_TEMPLATES, TEMPLATE_INSTRUCTIONS_MAP } from './prompts';
+import { LLM_TEMPLATE } from './types';
 
 interface ScorerFormCreateContainerProps {
   experimentId: string;
   onClose: () => void;
+  onCreated?: (scorerName: string) => void;
+  cancelLabel?: React.ReactNode;
   initialScorerType?: ScorerFormData['scorerType'];
   initialScope?: ScorerEvaluationScope;
+  initialTemplate?: string;
   initialItemId?: string;
 }
 
 const ScorerFormCreateContainer: React.FC<ScorerFormCreateContainerProps> = ({
   experimentId,
   onClose,
+  onCreated,
+  cancelLabel,
   initialScorerType = 'llm',
   initialScope,
+  initialTemplate = LLM_TEMPLATE.CUSTOM,
   initialItemId,
 }) => {
   // Local error state for synchronous errors
@@ -37,10 +45,11 @@ const ScorerFormCreateContainer: React.FC<ScorerFormCreateContainerProps> = ({
       name: '',
       sampleRate: 100,
       filterString: '',
-      llmTemplate: 'Custom',
+      llmTemplate: initialTemplate,
+      instructions: TEMPLATE_INSTRUCTIONS_MAP[initialTemplate],
       model: '',
       disableMonitoring: false,
-      isInstructionsJudge: true, // Custom template is an instructions judge
+      isInstructionsJudge: EDITABLE_TEMPLATES.has(initialTemplate),
       // Default to Boolean rather than letting the backend fall back to `str`: a bool verdict
       // runs on both chat and TypeSafe/Jev (System One) models, whereas `str` only works on
       // chat models. Users can still switch to Categorical or another output type.
@@ -77,6 +86,7 @@ const ScorerFormCreateContainer: React.FC<ScorerFormCreateContainerProps> = ({
         {
           onSuccess: () => {
             setComponentError(null);
+            onCreated?.(scheduledScorer.name);
             onClose();
             reset();
           },
@@ -119,6 +129,7 @@ const ScorerFormCreateContainer: React.FC<ScorerFormCreateContainerProps> = ({
           mutation={createScorerMutation}
           componentError={componentError}
           handleCancel={handleCancel}
+          cancelLabel={cancelLabel}
           isSubmitDisabled={isSubmitDisabled}
           experimentId={experimentId}
           initialSelectedItemIds={initialItemId ? [initialItemId] : undefined}

@@ -26,7 +26,7 @@ export const IssueDetailColumn = ({
         minWidth: 0,
         minHeight: 0,
         overflow: 'hidden',
-        borderLeft: `1px solid ${theme.colors.border}`,
+        borderLeft: '1px solid var(--db-border-base)',
       }}
       data-testid={testId}
     >
@@ -35,8 +35,8 @@ export const IssueDetailColumn = ({
           key={`${issueKey}-header`}
           css={{
             flexShrink: 0,
-            padding: `${theme.spacing.md}px ${theme.spacing.lg}px`,
-            borderBottom: `1px solid ${theme.colors.border}`,
+            padding: 'var(--db-space-4) var(--db-space-6)',
+            borderBottom: '1px solid var(--db-border-base)',
           }}
         >
           {header}

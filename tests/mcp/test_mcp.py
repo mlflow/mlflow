@@ -241,3 +241,12 @@ def test_fn_wrapper_converts_boolean_params(value, expected):
     fn_wrapper(cmd)(flag=value)
 
     assert captured["flag"] is expected
+
+
+@pytest.mark.asyncio
+async def test_search_traces_tool_omits_cli_only_pagination(client: Client):
+    tools = await client.list_tools()
+    tool = next(tool for tool in tools if tool.name == "search_traces")
+    assert "page_token" in tool.inputSchema["properties"]
+    assert "output" not in tool.inputSchema["properties"]
+    assert "all_pages" not in tool.inputSchema["properties"]

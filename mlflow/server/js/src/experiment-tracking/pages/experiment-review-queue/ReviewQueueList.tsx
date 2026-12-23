@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import {
   Button,
   Checkbox,
   CheckCircleIcon,
   DropdownMenu,
+  PencilIcon,
   GearIcon,
   LinkOffIcon,
   NewWindowIcon,
@@ -26,6 +27,7 @@ import { FormattedMessage, useIntl, type IntlShape } from 'react-intl';
 
 import { displayUser } from './hooks/useReviewer';
 import { ReviewQueueEmptyState } from './ReviewQueueEmptyState';
+import { ReviewQueueItemAssigneesModal } from './ReviewQueueItemAssigneesModal';
 import type { ReviewQueueItem, ReviewStatus } from './types';
 
 const CID = 'mlflow.experiment-review-queue.list';
@@ -37,15 +39,15 @@ const STATUS_META: Record<ReviewStatus, { color: 'turquoise' | 'lime' | 'charcoa
 };
 
 const PendingDot = () => {
-  const { theme } = useDesignSystemTheme();
   return (
     <span
       css={{
         display: 'inline-block',
-        width: 8,
-        height: 8,
+        width: 'var(--db-size-2)',
+        height: 'var(--db-size-2)',
         borderRadius: '50%',
-        backgroundColor: theme.colors.yellow600,
+        // The dot is the tag's icon; caution text keeps contrast against the lemon fill.
+        backgroundColor: 'var(--db-caution-text)',
         flexShrink: 0,
       }}
     />
@@ -111,6 +113,8 @@ type StatusFilter = 'all' | 'PENDING' | 'completed';
 
 const STATUS_ORDER: Record<ReviewStatus, number> = { PENDING: 0, COMPLETE: 1, DECLINED: 2 };
 
+const ASSIGNEES_COLUMN_STYLE = { flex: 1, minWidth: 120 };
+
 const COLUMNS: { key: ColumnKey; label: React.ReactNode; flex: number; sortable?: boolean }[] = [
   {
     key: 'request',
@@ -136,6 +140,35 @@ const COLUMNS: { key: ColumnKey; label: React.ReactNode; flex: number; sortable?
   },
 ];
 
+export interface ReviewSourceFilterProps {
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}
+
+export const ReviewSourceFilter = ({ value, options, onChange }: ReviewSourceFilterProps) => (
+  <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Trigger asChild>
+      <Button componentId={`${CID}.source-filter`}>
+        {options.find((option) => option.value === value)?.label ?? options[0]?.label}
+      </Button>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Content align="start">
+      {options.map((option) => (
+        <DropdownMenu.CheckboxItem
+          key={option.value}
+          componentId={`${CID}.source-filter.option`}
+          checked={option.value === value}
+          onCheckedChange={() => onChange(option.value)}
+        >
+          <DropdownMenu.ItemIndicator />
+          {option.label}
+        </DropdownMenu.CheckboxItem>
+      ))}
+    </DropdownMenu.Content>
+  </DropdownMenu.Root>
+);
+
 export const ReviewQueueList = ({
   items,
   title,
@@ -143,12 +176,20 @@ export const ReviewQueueList = ({
   onOpen,
   nowMs,
   latestQuestionCreatedAtMs,
+  latestQuestionCreatedAtMsByQueueId,
+  unavailableSourceNames,
   onRemoveItems,
   isRemovingItems,
   onCopyLink,
   onManageQueue,
   onDeleteQueue,
   onGoToTraces,
+  queueReviewers,
+  canAssignItems,
+  isAvailableForReview,
+  getItemKey = (item) => item.item_id,
+  getSourceLabel,
+  sourceFilter,
 }: {
   items: ReviewQueueItem[];
   /** Queue name shown in the header, next to the question count + gear menu. */
@@ -159,6 +200,10 @@ export const ReviewQueueList = ({
   nowMs: number;
   /** Newest question's creation time; flags completed traces reviewed before it. */
   latestQuestionCreatedAtMs?: number;
+  /** Per-source equivalent for a personal view spanning multiple queues. */
+  latestQuestionCreatedAtMsByQueueId?: Map<string, number>;
+  /** Sources omitted because their items could not be loaded. */
+  unavailableSourceNames?: string[];
   /** When provided, rows become checkbox-selectable and a delete action appears
    *  so the queue's manager can remove traces from this view. The returned promise
    *  MUST reject if the removal fails: on rejection the list keeps the selection so
@@ -176,11 +221,21 @@ export const ReviewQueueList = ({
   onManageQueue?: () => void;
   onDeleteQueue?: () => void;
   onGoToTraces?: () => void;
+  /** Present for custom queues that support item assignments. */
+  queueReviewers?: string[];
+  canAssignItems?: boolean;
+  isAvailableForReview?: (item: ReviewQueueItem) => boolean;
+  /** Stable row key when the same trace appears in more than one source queue. */
+  getItemKey?: (item: ReviewQueueItem) => string;
+  getSourceLabel?: (item: ReviewQueueItem) => string | undefined;
+  sourceFilter?: ReviewSourceFilterProps;
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const selectionAnchor = useRef<string>();
   const selectable = Boolean(onRemoveItems);
+  const [editingAssignees, setEditingAssignees] = useState<ReviewQueueItem>();
 
   const [sortKey, setSortKey] = useState<ColumnKey | null>(null);
   const [sortDir, setSortDir] = useState<SortDirection>('none');
@@ -239,20 +294,37 @@ export const ReviewQueueList = ({
   }, [items, statusFilter, sortKey, sortDir]);
 
   const toDo = useMemo(() => items.filter((i) => i.status === 'PENDING'), [items]);
+  const firstToReview = toDo.find((item) => isAvailableForReview?.(item) ?? true);
 
   const allSelected = filteredItems.length > 0 && filteredItems.every((i) => selected.has(i.item_id));
-  const toggleSelect = (itemId: string, checked: boolean) =>
+  const toggleSelect = (itemId: string, checked: boolean, selectRange: boolean) => {
+    const anchor = selectionAnchor.current;
+    selectionAnchor.current = itemId;
+    const startIndex = selectRange ? filteredItems.findIndex((item) => item.item_id === anchor) : -1;
+    let itemIds = [itemId];
+    if (startIndex >= 0) {
+      const endIndex = filteredItems.findIndex((item) => item.item_id === itemId);
+      itemIds = filteredItems
+        .slice(Math.min(startIndex, endIndex), Math.max(startIndex, endIndex) + 1)
+        .map((item) => item.item_id);
+    }
+
     setSelected((prev) => {
       const next = new Set(prev);
-      if (checked) {
-        next.add(itemId);
-      } else {
-        next.delete(itemId);
-      }
+      itemIds.forEach((id) => {
+        if (checked) {
+          next.add(id);
+        } else {
+          next.delete(id);
+        }
+      });
       return next;
     });
-  const toggleAll = (checked: boolean) =>
+  };
+  const toggleAll = (checked: boolean) => {
+    selectionAnchor.current = undefined;
     setSelected(checked ? new Set(filteredItems.map((i) => i.item_id)) : new Set());
+  };
   const handleDelete = async () => {
     if (!onRemoveItems || selected.size === 0) {
       return;
@@ -260,6 +332,9 @@ export const ReviewQueueList = ({
     const removing = [...selected];
     try {
       await onRemoveItems(removing);
+      if (selectionAnchor.current !== undefined && removing.includes(selectionAnchor.current)) {
+        selectionAnchor.current = undefined;
+      }
       // Drop only the ids we actually removed, once the removal lands. Rebuilding
       // from the live `selected` preserves any rows the reviewer checked while the
       // request was in flight; on failure the selection is left intact for retry
@@ -278,7 +353,7 @@ export const ReviewQueueList = ({
   // the delete action targeting rows the user can no longer see.
   const handleStatusFilterChange = (value: StatusFilter) => {
     setStatusFilter(value);
-    setSelected(new Set());
+    toggleAll(false);
   };
 
   const colFlex = useMemo(() => {
@@ -288,24 +363,49 @@ export const ReviewQueueList = ({
   }, []);
 
   const renderRow = (item: ReviewQueueItem) => {
+    const itemKey = getItemKey(item);
+    const itemLatestQuestionCreatedAtMs =
+      latestQuestionCreatedAtMsByQueueId?.get(item.queue_id) ?? latestQuestionCreatedAtMs;
     const hasNewQuestions =
       item.status === 'COMPLETE' &&
       item.completed_time_ms != null &&
-      latestQuestionCreatedAtMs != null &&
-      latestQuestionCreatedAtMs > item.completed_time_ms;
+      itemLatestQuestionCreatedAtMs != null &&
+      itemLatestQuestionCreatedAtMs > item.completed_time_ms;
     const previews = previewsById.get(item.item_id);
     return (
       <TableRow
-        key={item.item_id}
+        key={itemKey}
         onClick={() => onOpen(item)}
-        css={{ cursor: 'pointer', '&:hover': { backgroundColor: theme.colors.actionDefaultBackgroundHover } }}
+        css={{ cursor: 'pointer', '&:hover': { backgroundColor: 'var(--db-accent-surface-subtle)' } }}
       >
         {selectable && (
-          <TableCell css={{ flex: '0 0 36px' }} onClick={(e) => e.stopPropagation()}>
+          <TableCell
+            css={{ flex: '0 0 36px' }}
+            onMouseDown={(event) => {
+              if (event.shiftKey) {
+                // Suppressing text selection also suppresses native focus.
+                event.preventDefault();
+                if (event.target instanceof Element) {
+                  event.target.closest('label')?.control?.focus();
+                }
+              }
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.shiftKey && event.target instanceof Element) {
+                const control = event.target.closest('label')?.control;
+                // The checkbox label forwards a click without its modifier keys.
+                if (control && control !== event.target) {
+                  event.preventDefault();
+                  toggleSelect(item.item_id, !selected.has(item.item_id), true);
+                }
+              }
+            }}
+          >
             <Checkbox
               componentId={`${CID}.select-row`}
               isChecked={selected.has(item.item_id)}
-              onChange={(checked) => toggleSelect(item.item_id, checked)}
+              onChange={(checked, event) => toggleSelect(item.item_id, checked, event.nativeEvent.shiftKey)}
             />
           </TableCell>
         )}
@@ -335,6 +435,44 @@ export const ReviewQueueList = ({
         <TableCell css={{ flex: colFlex.get('creation_time_ms') }}>
           {formatAgo(item.creation_time_ms, nowMs, intl)}
         </TableCell>
+        {queueReviewers && (
+          <TableCell css={ASSIGNEES_COLUMN_STYLE}>
+            <div css={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+              <Typography.Text ellipsis color="secondary" css={{ minWidth: 0 }}>
+                {item.assignees?.length ? (
+                  item.assignees.join(', ')
+                ) : (
+                  <FormattedMessage
+                    defaultMessage="Unassigned"
+                    description="Review queue item with no specific assignees"
+                  />
+                )}
+              </Typography.Text>
+              {canAssignItems && queueReviewers.length > 0 && (
+                <Button
+                  componentId="mlflow.experiment-review-queue.list.edit-assignees"
+                  size="small"
+                  type="tertiary"
+                  icon={<PencilIcon />}
+                  css={{ flexShrink: 0 }}
+                  aria-label={intl.formatMessage({
+                    defaultMessage: 'Edit assignees',
+                    description: 'Review queue row action that opens the assignee editor',
+                  })}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setEditingAssignees(item);
+                  }}
+                />
+              )}
+            </div>
+          </TableCell>
+        )}
+        {getSourceLabel && (
+          <TableCell css={{ flex: 1 }}>
+            <Typography.Text ellipsis>{getSourceLabel(item)}</Typography.Text>
+          </TableCell>
+        )}
       </TableRow>
     );
   };
@@ -391,9 +529,10 @@ export const ReviewQueueList = ({
               </Typography.Text>
             )}
           </div>
+          {sourceFilter && <ReviewSourceFilter {...sourceFilter} />}
           <div css={{ flex: 1 }} />
-          {toDo.length > 0 && (
-            <Button componentId={`${CID}.start-review`} type="primary" onClick={() => onOpen(toDo[0])}>
+          {firstToReview && (
+            <Button componentId={`${CID}.start-review`} type="primary" onClick={() => onOpen(firstToReview)}>
               <FormattedMessage defaultMessage="Start review" description="Review queue: start-review button" />
             </Button>
           )}
@@ -455,6 +594,16 @@ export const ReviewQueueList = ({
             </Tooltip>
           )}
         </div>
+      )}
+
+      {unavailableSourceNames && unavailableSourceNames.length > 0 && (
+        <Typography.Text color="error" aria-live="polite">
+          <FormattedMessage
+            defaultMessage="Could not load reviews from: {sources}"
+            description="Personal review list: source queues whose items could not be loaded"
+            values={{ sources: unavailableSourceNames.join(', ') }}
+          />
+        </Typography.Text>
       )}
 
       {items.length === 0 ? (
@@ -542,6 +691,19 @@ export const ReviewQueueList = ({
                     {col.label}
                   </TableHeader>
                 ))}
+                {queueReviewers && (
+                  <TableHeader
+                    componentId="mlflow.experiment-review-queue.list.assignees-header"
+                    css={ASSIGNEES_COLUMN_STYLE}
+                  >
+                    <FormattedMessage defaultMessage="Assignees" description="Review queue item assignees column" />
+                  </TableHeader>
+                )}
+                {getSourceLabel && (
+                  <TableHeader componentId={`${CID}.source-header`} css={{ flex: 1 }}>
+                    <FormattedMessage defaultMessage="Source" description="Personal review queue source column" />
+                  </TableHeader>
+                )}
               </TableRow>
 
               {filteredItems.length === 0 ? (
@@ -561,6 +723,13 @@ export const ReviewQueueList = ({
             </Table>
           </div>
         </>
+      )}
+      {editingAssignees && queueReviewers && (
+        <ReviewQueueItemAssigneesModal
+          item={editingAssignees}
+          reviewers={queueReviewers}
+          onClose={() => setEditingAssignees(undefined)}
+        />
       )}
     </div>
   );

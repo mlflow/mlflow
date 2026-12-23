@@ -10,7 +10,6 @@ from openai.resources.chat.completions import Completions as ChatCompletions
 from openai.resources.completions import Completions
 from openai.resources.embeddings import Embeddings
 from openai.types.chat import ChatCompletion
-from packaging.version import Version
 from pydantic import BaseModel
 
 import mlflow
@@ -111,9 +110,6 @@ def embedding_models():
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.66"), reason="Cost tracking does not work before 1.66"
-)
 async def test_chat_completions_autolog(client, mock_litellm_cost):
     mlflow.openai.autolog()
 
@@ -187,9 +183,6 @@ def test_get_span_type_resolves_subclasses():
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.66"), reason="Cost tracking does not work before 1.66"
-)
 async def test_chat_completions_autolog_with_cached_tokens(client, mock_litellm_cost):
     mlflow.openai.autolog()
 
@@ -290,9 +283,6 @@ def test_parse_usage_cache_tokens(cache_usage, expected_cache_usage):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.66"), reason="Cost tracking does not work before 1.66"
-)
 async def test_chat_completions_autolog_under_current_active_span(client):
     # If a user have an active span, the autologging should create a child span under it.
     mlflow.openai.autolog()
@@ -336,11 +326,6 @@ async def test_chat_completions_autolog_under_current_active_span(client):
 async def test_chat_completions_autolog_streaming(client, include_usage):
     mlflow.openai.autolog()
 
-    stream_options_supported = Version(openai.__version__) >= Version("1.26")
-
-    if not stream_options_supported and include_usage:
-        pytest.skip("OpenAI SDK version does not support usage tracking in streaming")
-
     messages = [{"role": "user", "content": "test"}]
 
     input_params = {
@@ -348,9 +333,8 @@ async def test_chat_completions_autolog_streaming(client, include_usage):
         "model": "gpt-4o-mini",
         "temperature": 0,
         "stream": True,
+        "stream_options": {"include_usage": include_usage},
     }
-    if stream_options_supported:
-        input_params["stream_options"] = {"include_usage": include_usage}
 
     stream = client.chat.completions.create(**input_params)
 
@@ -1095,9 +1079,6 @@ async def test_autolog_raw_response_stream(client):
     assert span.attributes[SpanAttributeKey.CHAT_TOOLS] == MOCK_TOOLS
 
 
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.40"), reason="Requires OpenAI SDK >= 1.40"
-)
 @pytest.mark.asyncio
 async def test_response_format(client):
     mlflow.openai.autolog()
@@ -1439,9 +1420,6 @@ async def test_model_loading_set_active_model_id_without_fetching_logged_model(
     assert span.model_name == model_dict["model"]
 
 
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.66"), reason="Requires OpenAI SDK >= 1.66"
-)
 @skip_when_testing_trace_sdk
 def test_reconstruct_response_from_stream():
     from openai.types.responses import (
@@ -1560,9 +1538,6 @@ async def test_tracing_headers_preserve_user_headers(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    Version(openai.__version__) < Version("1.66"), reason="Cost tracking does not work before 1.66"
-)
 @pytest.mark.parametrize(
     ("cache_usage", "expected_cache_usage"),
     [
